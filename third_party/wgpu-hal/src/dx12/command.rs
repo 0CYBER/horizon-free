@@ -442,7 +442,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
     unsafe fn reset_all<I: Iterator<Item = super::CommandBuffer>>(&mut self, command_buffers: I) {
         // These buffers back the copies in `command_buffers`; resetting means those copies
         // are done, so give their allocations back instead of leaking them with the resource.
-        let intermediate = core::mem::take(&mut self.intermediate_copy_bufs);
+        let intermediate = mem::take(&mut self.intermediate_copy_bufs);
         {
             let context = super::suballocation::DeviceAllocationContext::from(&*self);
             for buffer in intermediate {
