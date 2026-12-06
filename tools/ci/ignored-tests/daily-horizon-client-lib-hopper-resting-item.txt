@@ -1,0 +1,2 @@
+horizon-client game::machines::brewing_fuel_transfer_tests::a_hopper_catches_a_resting_item_on_a_tick_it_does_not_move lib daily resources
+horizon-client game::machines::brewing_fuel_transfer_tests::a_hopper_leaves_a_resting_item_that_did_not_tick_to_its_own_tick lib daily resources

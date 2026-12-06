@@ -1220,18 +1220,24 @@ impl Game<'_> {
         }
     }
     /// `HopperBlockEntity.entityInside` for the item entities that moved this
-    /// tick: an item whose box meets `Hopper.SUCK_AABB` runs `tryMoveItems`
-    /// with that item as the pickup, in the entity phase, before the hopper's
-    /// own tick counts its cooldown down.
-    pub(super) fn hoppers_catch_items(&mut self, original_moves: &FxHashMap<u32, Vec3>) {
+    /// tick or ran their tick (`item_ticks`, from `tick_items`, with each
+    /// one's original displacement when it moved): an item whose box meets
+    /// `Hopper.SUCK_AABB` runs `tryMoveItems` with that item as the pickup, in
+    /// the entity phase, before the hopper's own tick counts its cooldown down.
+    pub(super) fn hoppers_catch_items(&mut self, item_ticks: &FxHashMap<u32, Option<Vec3>>) {
         let mut i = 0;
         while i < self.dropped.len() {
             let item = &self.dropped[i];
-            // `ItemEntity.tick` moves 1 of 4 ticks while resting;
-            // `checkInsideBlocks` only follows a move.
-            let moved = item.position != item.previous
-                || item.ticks.wrapping_add(item.id).is_multiple_of(4);
-            if !moved || item.stack.count == 0 {
+            // `ItemEntity.tick` moves 1 of 4 ticks while resting. A resting
+            // item that ran its tick without moving is still inside the
+            // hopper: the parity fuzzer's rows show vanilla catching it then
+            // too (the hopper that unlocks under it reads 7 after the tick,
+            // not the 8 of a block-tick pickup). An item that didn't tick (a
+            // chunk that doesn't tick entities, one that joined during the
+            // entity pass, a tick a mod canceled) is left to the block tick,
+            // whichever of the four ticks its count stopped on.
+            let moved = item.position != item.previous;
+            if item.stack.count == 0 || !(moved || item_ticks.contains_key(&item.id)) {
                 i += 1;
                 continue;
             }
@@ -1239,23 +1245,26 @@ impl Game<'_> {
             let movement = MovementRecord {
                 from: item.previous,
                 to: item.position,
-                original: original_moves.get(&item.id).copied(),
+                original: item_ticks.get(&item.id).copied().flatten(),
             };
             let epsilon = f64::from(1.0e-5_f32);
             let deflation = Vec3::new(epsilon, epsilon, epsilon);
             // Axis segments and the final-box retry share the visited hoppers.
             let mut tried = Vec::new();
             let mut visit = |pos: BlockPos| {
-                let state = self.world.block(pos.x, pos.y, pos.z);
                 // Hopper.SUCK_AABB is tested against the item's actual box,
-                // while the block visitor uses the deflated movement box.
+                // while the block visitor uses the deflated movement box. The
+                // box test comes first: it is the cheap one, and it fails for
+                // every item resting on a plain floor.
                 let suction = Aabb::new(Vec3::new(0.0, 11.0 / 16.0, 0.0), Vec3::new(1.0, 2.0, 1.0))
                     .move_by(Vec3::from_block(pos));
+                if !bounds.intersects(suction) || tried.contains(&pos) {
+                    return true;
+                }
+                let state = self.world.block(pos.x, pos.y, pos.z);
                 if horizon_client::block_entity_types::factory_block(
                     &self.res.facts().get(state).name,
                 ) == "minecraft:hopper"
-                    && bounds.intersects(suction)
-                    && !tried.contains(&pos)
                 {
                     tried.push(pos);
                     return !self.hopper_take_item((pos.x, pos.y, pos.z), i);
@@ -2349,6 +2358,82 @@ mod brewing_fuel_transfer_tests {
         });
     }
 
+    /// A hopper with a stone item (id 2) resting in its bowl, `ticks` old: with 1, a tick the item
+    /// does not move (1 + 2 is not a multiple of 4); with 2, the one tick of four it moves.
+    fn hopper_under_a_resting_item(game: &mut Game<'_>, ticks: u32) -> Pos {
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        let pos = (8, 64, 8);
+        let hopper = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:hopper")
+            .unwrap();
+        game.world.set(pos.0, pos.1, pos.2, hopper).unwrap();
+        game.hoppers.insert(pos, HopperState::default());
+        game.world
+            .block_entities
+            .insert(pos, BlockEntity::Chest(vec![None; HOPPER_SLOTS]));
+        let at = Vec3::new(8.5, 64.0 + 11.0 / 16.0, 8.5);
+        let mut item =
+            ItemEntity::new(2, ItemStack::new("minecraft:stone", 3), at, Vec3::ZERO, 0.0);
+        item.previous = at;
+        item.on_ground = true;
+        item.ticks = ticks;
+        game.dropped.push(item);
+        pos
+    }
+
+    /// An item resting in the bowl that ran its tick without moving is caught
+    /// in the entity phase all the same: the hopper's own tick then counts
+    /// the new cooldown down to 7 in that tick.
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_catches_a_resting_item_on_a_tick_it_does_not_move() {
+        with_game(|game| {
+            let pos = hopper_under_a_resting_item(game, 1);
+            game.hoppers_catch_items(&FxHashMap::from_iter([(2, None)]));
+            assert!(game.dropped.is_empty(), "the resting item was not taken");
+            assert_eq!(game.hoppers[&pos].cooldown, 8);
+            game.tick_hopper(pos);
+            assert_eq!(game.hoppers[&pos].cooldown, 7);
+            let containers = game.containers();
+            let view = containers.view(pos, false).unwrap();
+            assert_eq!(containers.get(&view, 0).unwrap().count, 3);
+        });
+    }
+
+    /// A resting item that did not run its tick (an entity-ticking chunk it is
+    /// not in, a tick a mod canceled) is not caught in the entity phase, also
+    /// when its count stopped on the tick of four it would move: the hopper's
+    /// own tick takes it, and keeps the full cooldown of 8.
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_leaves_a_resting_item_that_did_not_tick_to_its_own_tick() {
+        for ticks in [1, 2] {
+            with_game(|game| {
+                let pos = hopper_under_a_resting_item(game, ticks);
+                let cooldown = game.hoppers[&pos].cooldown;
+                game.hoppers_catch_items(&FxHashMap::default());
+                assert_eq!(
+                    game.dropped.len(),
+                    1,
+                    "an item {ticks} ticks old that did not tick was taken"
+                );
+                assert_eq!(game.hoppers[&pos].cooldown, cooldown);
+                game.tick_hopper(pos);
+                assert!(
+                    game.dropped.is_empty(),
+                    "the hopper's own tick did not take it"
+                );
+                assert_eq!(game.hoppers[&pos].cooldown, 8);
+            });
+        }
+    }
+
     #[test]
     #[ignore = "daily"]
     fn an_enabled_hopper_catches_an_item_overlapping_a_disabled_hopper() {
@@ -2399,7 +2484,7 @@ mod brewing_fuel_transfer_tests {
 
             let original_moves = game.tick_items();
             for (id, start, velocity) in cases {
-                assert_eq!(original_moves.get(&id), Some(&velocity));
+                assert_eq!(original_moves.get(&id), Some(&Some(velocity)));
                 let item = game.dropped.iter().find(|item| item.id == id).unwrap();
                 assert_eq!(item.position, start.add_vector(velocity));
             }
@@ -2450,7 +2535,7 @@ mod brewing_fuel_transfer_tests {
             );
             item.previous = Vec3::new(previous_x, 64.7, 8.5);
             let original_moves =
-                FxHashMap::from_iter([(item.id, item.position.subtract(item.previous))]);
+                FxHashMap::from_iter([(item.id, Some(item.position.subtract(item.previous)))]);
             game.dropped.push(item);
             game.hoppers_catch_items(&original_moves);
 
