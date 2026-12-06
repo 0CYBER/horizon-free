@@ -14,8 +14,8 @@ pub(super) fn local(directory: &Dir) -> Result<(), Error> {
         // SAFETY: a successful fstatfs initialized the result.
         let status = unsafe { status.assume_init() };
         #[cfg(target_os = "linux")]
-        // ext*, tmpfs, overlayfs, XFS, Btrfs, ZFS, ramfs, F2FS, FAT and exFAT. Unknown
-        // implementations (including NFS, SMB and FUSE) must not silently inherit trust.
+        // In-kernel local file systems whose locks the kernel keeps itself (see `supported_linux`).
+        // Unknown implementations (including NFS, SMB and FUSE) must not silently inherit trust.
         let supported = supported_linux(status.f_type as u64);
         #[cfg(target_os = "macos")]
         let supported = status.f_flags & libc::MNT_LOCAL as u32 != 0 && {
@@ -80,27 +80,40 @@ pub(super) fn local(directory: &Dir) -> Result<(), Error> {
     }
 }
 
+/// None of these implements its own lock operations, so the kernel's generic `flock` locks hold for
+/// every process on this machine that reaches the folder through the same mount. Stacked file systems
+/// (overlayfs, eCryptfs, as in an encrypted home folder) lock their own upper files: a process that
+/// opened the lower files directly, or through a second mount of the same lower folder, would not
+/// see those locks. No launcher or game does that.
 #[cfg(target_os = "linux")]
 fn supported_linux(kind: u64) -> bool {
     matches!(
         kind,
-        0xef53
-            | 0x01021994
-            | 0x794c7630
-            | 0x58465342
-            | 0x9123683e
-            | 0x2fc12fc1
-            | 0x858458f6
-            | 0xf2f52010
-            | 0x4d44
-            | 0x2011bab0
+        0xef53 // ext2, ext3, ext4
+            | 0x01021994 // tmpfs
+            | 0x794c7630 // overlayfs
+            | 0x58465342 // XFS
+            | 0x9123683e // Btrfs
+            | 0x2fc12fc1 // ZFS
+            | 0x858458f6 // ramfs
+            | 0xf2f52010 // F2FS
+            | 0x4d44 // FAT
+            | 0x2011bab0 // exFAT
+            | 0xf15f // eCryptfs
+            | 0xca451a4e // bcachefs
+            | 0x3153464a // JFS
+            | 0x52654973 // ReiserFS
+            | 0x3434 // NILFS2
     )
 }
 
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 fn local_filesystem_contract() {
-    for kind in [0xef53, 0x01021994, 0x794c7630, 0x58465342, 0x9123683e] {
+    for kind in [
+        0xef53, 0x01021994, 0x794c7630, 0x58465342, 0x9123683e, 0xf15f, 0xca451a4e, 0x3153464a,
+        0x52654973, 0x3434,
+    ] {
         assert!(supported_linux(kind));
     }
     for kind in [
