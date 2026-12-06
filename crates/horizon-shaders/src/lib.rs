@@ -22,6 +22,7 @@ mod condition;
 mod config;
 mod custom;
 mod discover;
+mod glsl;
 mod lang;
 mod macros;
 mod options;
@@ -46,6 +47,9 @@ pub use config::{
 };
 pub use custom::{Custom, Val};
 pub use discover::{Found, discover};
+pub use glsl::{
+    GLSL_NESTING_LIMIT, GLSL_PARSE_STACK, on_glsl_stack, parse_glsl, spawn_on_glsl_stack,
+};
 pub use lang::Lang;
 pub use macros::{MC_VERSION, Macros, RENDER_STAGES, render_stage};
 pub use options::{

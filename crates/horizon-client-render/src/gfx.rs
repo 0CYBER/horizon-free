@@ -7690,9 +7690,8 @@ impl Renderer {
                 None => built,
             }
         };
-        let thread = std::thread::Builder::new()
-            .name("Shader pack".into())
-            .spawn(build);
+        // wgpu validates each of the pack's modules again, and runs its backend, on this thread.
+        let thread = horizon_shaders::spawn_on_glsl_stack("Shader pack", build);
         match thread {
             Ok(thread) => {
                 // The last pack doesn't draw this dimension meanwhile.

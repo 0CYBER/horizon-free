@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 
 use naga::ShaderStage;
-use naga::front::glsl::{Frontend, Options};
+use naga::front::glsl::Options;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 mod glsl_fixups;
@@ -658,7 +658,31 @@ fn compile(
         let (name, value) = define.split_once(' ').unwrap_or((define, ""));
         options.defines.insert(name.to_owned(), value.to_owned());
     }
-    let module = Frontend::default().parse(&options, code).map_err(|e| {
+    // Both recurse per level of the shader's nesting: on the stack sized for it.
+    let (module, info) = horizon_shaders::on_glsl_stack(|| parse_and_validate(&options, code))??;
+    let entry = info.get_entry_point(0);
+    for (handle, global) in module.global_variables.iter() {
+        let Some(binding) = global.binding.as_ref().map(|b| b.binding) else {
+            continue;
+        };
+        if binding >= OTHER_BINDINGS && !entry[handle].is_empty() {
+            // The name it was declared with (a block's instance may have none).
+            let index = ((binding - OTHER_BINDINGS) / 2) as usize;
+            let name = names.other.get(index).map_or("?", String::as_str);
+            if provided(name) {
+                continue;
+            }
+            return Err(format!("{name} is not a block or sampler of this pipeline"));
+        }
+    }
+    Ok(module)
+}
+
+fn parse_and_validate(
+    options: &Options,
+    code: &str,
+) -> Result<(naga::Module, naga::valid::ModuleInfo), String> {
+    let module = horizon_shaders::parse_glsl(options, code).map_err(|e| {
         e.errors
             .iter()
             .map(|e| {
@@ -682,22 +706,7 @@ fn compile(
             }
             message
         })?;
-    let entry = info.get_entry_point(0);
-    for (handle, global) in module.global_variables.iter() {
-        let Some(binding) = global.binding.as_ref().map(|b| b.binding) else {
-            continue;
-        };
-        if binding >= OTHER_BINDINGS && !entry[handle].is_empty() {
-            // The name it was declared with (a block's instance may have none).
-            let index = ((binding - OTHER_BINDINGS) / 2) as usize;
-            let name = names.other.get(index).map_or("?", String::as_str);
-            if provided(name) {
-                continue;
-            }
-            return Err(format!("{name} is not a block or sampler of this pipeline"));
-        }
-    }
-    Ok(module)
+    Ok((module, info))
 }
 
 /// The locations the entry point reads (`inputs`) or writes.

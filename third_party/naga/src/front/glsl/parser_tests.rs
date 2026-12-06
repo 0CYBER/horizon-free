@@ -1,4 +1,4 @@
-use alloc::{borrow::ToOwned, vec};
+use alloc::{borrow::ToOwned, format, vec};
 
 use pp_rs::token::PreprocessorError;
 
@@ -102,6 +102,53 @@ void main() {}
             2,
         )
         .unwrap();
+}
+
+#[test]
+fn each_array_dimension_is_a_nesting_step() {
+    let options = Options::from(ShaderStage::Vertex);
+    let mut frontend = Frontend::default();
+    // A global declaration starts with the whole budget.
+    let source = |rank: usize| {
+        format!(
+            "#version 450\nfloat values{};\nvoid main() {{}}",
+            "[1]".repeat(rank)
+        )
+    };
+    frontend
+        .parse_with_nesting_limit(&options, &source(3), 3)
+        .unwrap();
+    let errors = frontend
+        .parse_with_nesting_limit(&options, &source(4), 3)
+        .unwrap_err();
+    assert!(
+        errors
+            .errors
+            .iter()
+            .any(|e| e.kind == ErrorKind::NestingLimitExceeded),
+        "{errors:?}"
+    );
+    // The declarator's dimensions add to those of its type.
+    let split = |on_type: usize, on_name: usize| {
+        format!(
+            "#version 450\nfloat{} values{};\nvoid main() {{}}",
+            "[1]".repeat(on_type),
+            "[1]".repeat(on_name)
+        )
+    };
+    frontend
+        .parse_with_nesting_limit(&options, &split(2, 1), 3)
+        .unwrap();
+    let errors = frontend
+        .parse_with_nesting_limit(&options, &split(2, 2), 3)
+        .unwrap_err();
+    assert!(
+        errors
+            .errors
+            .iter()
+            .any(|e| e.kind == ErrorKind::NestingLimitExceeded),
+        "{errors:?}"
+    );
 }
 
 #[test]
