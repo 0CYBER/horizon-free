@@ -1,0 +1,2 @@
+# Boat push pass order regression using prepared vanilla resources.
+horizon-client game::boat_passengers::tests::a_boat_meets_a_cart_and_a_mob_in_the_order_they_joined lib daily resources
