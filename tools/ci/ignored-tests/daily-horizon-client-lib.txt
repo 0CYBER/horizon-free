@@ -141,6 +141,8 @@ horizon-client-lib mobs::ai::iron_golem_push_tests::a_held_weapon_adds_its_attac
 horizon-client-lib mobs::ai::iron_golem_push_tests::an_iron_golem_targets_the_monster_that_bumps_it lib daily resources
 horizon-client-lib mobs::ai::nautilus_noai_air_tests::noai_nautilus_keeps_superclass_refill_in_both_media lib daily resources
 horizon-client-lib mobs::ai::nautilus_noai_air_tests::normal_nautilus_keeps_its_custom_handler lib daily resources
+horizon-client-lib mobs::ai::no_ai_block_effect_tests::a_no_ai_mob_in_a_bubble_column_takes_its_lift_without_moving lib daily resources
+horizon-client-lib mobs::ai::no_ai_block_effect_tests::a_no_ai_mob_without_physics_takes_no_column_effects lib daily resources
 horizon-client-lib mobs::ai::ravager_noai_tests::ravager_counters_tick_without_ai_and_stun_starts_a_full_roar lib daily resources
 horizon-client-lib mobs::ai::ridden_tests::the_server_leaves_a_horse_to_its_riders_client lib daily resources
 horizon-client-lib mobs::ai::same_vehicle_push_tests::a_camel_and_its_rider_never_push_each_other lib daily resources
