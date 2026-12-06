@@ -587,8 +587,7 @@ impl Game<'_> {
             && let Some((selected, state)) = stone
         {
             // The same: the list and selection between clicks, then the result.
-            menu.data[0] = selected;
-            menu.stone = state;
+            menu.stone_restore(&env, selected, state);
             menu.set_slot(&env, 1, before[1].clone());
         }
         if anvil_open && let Some(s) = self.station.as_ref() {

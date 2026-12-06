@@ -4,7 +4,10 @@
 //! read from the data pack's recipe files.
 use super::data::SyncData;
 use horizon_core::identifier::parse_or_keep;
-use horizon_protocol::buf::Writer;
+use horizon_protocol::{
+    buf::Writer,
+    packets::recipes::{HolderSet, SlotDisplay},
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -36,16 +39,26 @@ enum Ingredient {
 }
 
 /// An ingredient as its HolderSet: a tag by name, or the items listed. `Item.CODEC` reads
-/// an item id before the registry lookup; a tag's name stays as written.
+/// an item id before the registry lookup, and a tag its name as an id.
 fn ingredient(v: &Value) -> Option<Ingredient> {
     match v {
         Value::String(s) => Some(match s.strip_prefix('#') {
-            Some(tag) => Ingredient::Tag(tag.to_owned()),
+            // `TagKey.hashedCodec`: a bare `#planks` names `minecraft:planks`,
+            // the canonical name a client looks the tag up by.
+            Some(tag) => Ingredient::Tag(parse_or_keep(tag)),
             None => Ingredient::Items(vec![parse_or_keep(s)]),
         }),
+        // A `#tag` member stays a tag, its items put in its place (`net_items`),
+        // as the station's own parse does.
         Value::Array(a) => Some(Ingredient::Items(
             a.iter()
-                .filter_map(|s| s.as_str().map(parse_or_keep))
+                .filter_map(|s| {
+                    let s = s.as_str()?;
+                    Some(match s.strip_prefix('#') {
+                        Some(tag) => format!("#{}", parse_or_keep(tag)),
+                        None => parse_or_keep(s),
+                    })
+                })
                 .collect(),
         )),
         // A brewing slot: the item predicate's `item` ingredient.
@@ -203,6 +216,173 @@ fn normalize_ingredients(r: &mut Value, items: &horizon_client::items::Items) ->
     parsed
 }
 
+/// The synchronized ids an ingredient goes out with.
+struct NetIds<'a> {
+    sync: &'a SyncData,
+    tags: BTreeMap<&'a str, &'a [i32]>,
+}
+impl<'a> NetIds<'a> {
+    fn new(sync: &'a SyncData) -> Self {
+        let tags = sync
+            .tags
+            .registries
+            .iter()
+            .filter(|r| r.registry == "minecraft:item")
+            .flat_map(|r| r.tags.iter())
+            .map(|t| (t.name.trim_start_matches("minecraft:"), t.ids.as_slice()))
+            .collect();
+        Self { sync, tags }
+    }
+    /// An item the registries do not know is left out, not sent as id 0.
+    fn item(&self, name: &str) -> Option<i32> {
+        self.sync.id("minecraft:item", name)
+    }
+    fn tag(&self, name: &str) -> &[i32] {
+        self.tags
+            .get(name.trim_start_matches("minecraft:"))
+            .copied()
+            .unwrap_or_default()
+    }
+    /// The ingredient's item ids, a listed tag's in its place, each once.
+    fn items(&self, i: &Ingredient) -> Vec<i32> {
+        match i {
+            Ingredient::Tag(t) => self.tag(t).to_vec(),
+            Ingredient::Items(list) => {
+                let mut ids = Vec::new();
+                for member in list {
+                    let more = match member.strip_prefix('#') {
+                        Some(tag) => self.tag(tag).to_vec(),
+                        None => self.item(member).into_iter().collect(),
+                    };
+                    for id in more {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+                ids
+            }
+        }
+    }
+    /// A recipe with any required empty ingredient contributes to no property
+    /// set and never appears in the selectable stonecutter list.
+    fn placeable(&self, recipe: &Value) -> bool {
+        [
+            "ingredient",
+            "template",
+            "base",
+            "addition",
+            "input",
+            "reagent",
+        ]
+        .into_iter()
+        .filter_map(|key| recipe.get(key))
+        .all(|value| ingredient(value).is_some_and(|i| !self.items(&i).is_empty()))
+    }
+}
+
+/// `SelectableRecipe.SingleInputSet`s: the stonecutter's choices, each
+/// recipe's id with its input and its result as an `ItemStackSlotDisplay`, in
+/// registration order. The one source of the packet's list and of a remote
+/// player's list on this server ([`remote_stonecutting`]), so both number
+/// their buttons alike.
+pub(crate) fn stonecutter_choices(
+    all: &BTreeMap<String, Box<str>>,
+    sync: &SyncData,
+) -> Vec<(String, HolderSet, SlotDisplay)> {
+    let net = NetIds::new(sync);
+    let mut ordered: Vec<_> = all
+        .iter()
+        .filter(|(_, text)| text.contains("minecraft:stonecutting"))
+        .collect();
+    ordered.sort_by_cached_key(|(id, _)| horizon_client::crafting::registration_key(id));
+    // The payload goes to every client: no component a client must have
+    // agreed to (`custom_components`).
+    let synced = |registry: &str, name: &str| {
+        if registry == "minecraft:data_component_type" {
+            return sync.builtin.get(registry)?.id(name);
+        }
+        sync.id(registry, name)
+    };
+    let item_id = |name: &str| net.item(name).unwrap_or(0);
+    ordered
+        .into_iter()
+        .filter_map(|(id, text)| {
+            let r = serde_json::from_str::<Value>(text).ok()?;
+            if r["type"] != "minecraft:stonecutting" || !net.placeable(&r) {
+                return None;
+            }
+            let input = match ingredient(&r["ingredient"]) {
+                Some(Ingredient::Tag(t)) => HolderSet::Tag(t),
+                Some(i) => HolderSet::Items(net.items(&i)),
+                None => HolderSet::Items(Vec::new()),
+            };
+            let result = horizon_client::crafting::Template::parse(&r["result"])
+                .map(|t| t.create())
+                .unwrap_or_else(|| horizon_client::items::ItemStack::new("minecraft:air", 1));
+            let result = super::guest::network_stack(&item_id, &synced, &result);
+            Some((id.clone(), input, SlotDisplay::ItemStack(result)))
+        })
+        .collect()
+}
+
+/// A remote player's stonecutter table on this server: the packet's choices
+/// as their client reads them (`PacketNames::stonecutting`), each with its
+/// recipe's id, so the player's menu numbers its buttons as the client does.
+pub fn remote_stonecutting(
+    all: &BTreeMap<String, Box<str>>,
+    sync: &SyncData,
+) -> Vec<horizon_client::stations::Stonecutting> {
+    let choices = stonecutter_choices(all, sync);
+    let ids = sync.builtin.get("minecraft:item");
+    let name = |id: i32| ids.and_then(|ids| ids.name(id)).map(str::to_owned);
+    let net = NetIds::new(sync);
+    let tag = |tag: &str| net.tag(tag).iter().filter_map(|&id| name(id)).collect();
+    let names = horizon_client::recipe_book::PacketNames {
+        item: &name,
+        category: &|_| None,
+        tag: &tag,
+    };
+    let sent: Vec<_> = choices
+        .iter()
+        .map(|(_, input, result)| (input.clone(), result.clone()))
+        .collect();
+    let decode = |stack: &horizon_protocol::item::Stack| {
+        Some(horizon_client::item_sync::from_network(
+            stack,
+            &sync.builtin,
+            &sync.dynamic,
+        ))
+        .filter(|s| s.count > 0 && &*s.item != "minecraft:air")
+    };
+    names
+        .stonecutting(&sent, true, &decode)
+        .into_iter()
+        .zip(choices)
+        .map(|(mut entry, (id, ..))| {
+            entry.id = id;
+            entry
+        })
+        .collect()
+}
+
+/// A network copy of `recipes` as `network_recipes` makes it: each file
+/// with its ingredient objects flattened.
+#[cfg(test)]
+pub(crate) fn network_copy_for_tests(
+    recipes: &[(&str, Value)],
+    items: &horizon_client::items::Items,
+) -> BTreeMap<String, Box<str>> {
+    recipes
+        .iter()
+        .map(|(id, recipe)| {
+            let mut recipe = recipe.clone();
+            assert!(normalize_ingredients(&mut recipe, items), "{id} parses");
+            ((*id).to_owned(), recipe.to_string().into_boxed_str())
+        })
+        .collect()
+}
+
 /// The packet's payload for the network copy's recipes (`network_recipes`).
 pub fn update_recipes(
     all: &BTreeMap<String, Box<str>>,
@@ -216,40 +396,10 @@ pub fn update_recipes(
         .into_iter()
         .filter_map(|text| serde_json::from_str::<Value>(text).ok())
         .collect();
-    let tags: BTreeMap<&str, &[i32]> = sync
-        .tags
-        .registries
-        .iter()
-        .filter(|r| r.registry == "minecraft:item")
-        .flat_map(|r| r.tags.iter())
-        .map(|t| (t.name.trim_start_matches("minecraft:"), t.ids.as_slice()))
-        .collect();
-    // An item the registries do not know is left out, not sent as id 0.
-    let item = |name: &str| sync.id("minecraft:item", name);
-    let items = |i: &Ingredient| -> Vec<i32> {
-        match i {
-            Ingredient::Tag(t) => tags
-                .get(t.trim_start_matches("minecraft:"))
-                .map(|ids| ids.to_vec())
-                .unwrap_or_default(),
-            Ingredient::Items(list) => list.iter().filter_map(|n| item(n)).collect(),
-        }
-    };
-    // A recipe with any required empty ingredient contributes to no property
-    // set and never appears in the selectable stonecutter list.
-    let placeable = |recipe: &Value| {
-        [
-            "ingredient",
-            "template",
-            "base",
-            "addition",
-            "input",
-            "reagent",
-        ]
-        .into_iter()
-        .filter_map(|key| recipe.get(key))
-        .all(|value| ingredient(value).is_some_and(|i| !items(&i).is_empty()))
-    };
+    let net = NetIds::new(sync);
+    let item = |name: &str| net.item(name);
+    let items = |i: &Ingredient| net.items(i);
+    let placeable = |recipe: &Value| net.placeable(recipe);
     let mut w = Writer::new();
     let custom: BTreeMap<_, _> = additions.custom().collect();
     w.varint((PROPERTY_SETS.len() + custom.len()) as i32);
@@ -292,37 +442,11 @@ pub fn update_recipes(
             w.varint(id);
         }
     }
-    // SelectableRecipe.SingleInputSet: each stonecutting recipe's input and
-    // its result as an ItemStackSlotDisplay.
-    let stonecutting: Vec<&Value> = chosen
-        .iter()
-        .filter(|r| r["type"] == "minecraft:stonecutting" && placeable(r))
-        .collect();
-    let item_stack = sync
-        .id("minecraft:slot_display", "minecraft:item_stack")
-        .unwrap_or(0);
-    w.varint(stonecutting.len() as i32);
-    for r in stonecutting {
-        match ingredient(&r["ingredient"]) {
-            Some(Ingredient::Tag(t)) => {
-                w.varint(0);
-                w.string(&t);
-            }
-            Some(i) => {
-                let ids = items(&i);
-                w.varint(ids.len() as i32 + 1);
-                for id in ids {
-                    w.varint(id);
-                }
-            }
-            None => w.varint(1),
-        }
-        w.varint(item_stack);
-        let result = horizon_world::loot::recipe_result_id(&r["result"]);
-        w.varint(item(result.as_deref().unwrap_or("minecraft:air")).unwrap_or(0));
-        w.varint(r["result"]["count"].as_i64().unwrap_or(1) as i32);
-        w.varint(0); // no components added
-        w.varint(0); // nor removed
+    let choices = stonecutter_choices(all, sync);
+    w.varint(choices.len() as i32);
+    for (_, input, result) in &choices {
+        input.write(&mut w);
+        result.write(&mut w);
     }
     w.data
 }
@@ -1068,4 +1192,82 @@ fn a_bare_ingredient_id_is_read_before_the_item_lookup() {
     );
     let stonecutter: Vec<&HolderSet> = packet.stonecutter.iter().map(|(i, _)| i).collect();
     assert_eq!(stonecutter, [&HolderSet::Items(vec![1])]);
+}
+
+/// A data pack's bare `#dyes` stonecutter input goes out as the canonical
+/// `minecraft:dyes`, the name a client looks its tag up by (#21322).
+#[cfg(test)]
+#[test]
+fn a_bare_stonecutter_tag_is_sent_by_its_canonical_name() {
+    use horizon_protocol::{
+        buf::{Codec, Reader},
+        packets::{
+            configuration::{RegistryTags, TagEntry},
+            recipes::{HolderSet, UpdateRecipes},
+        },
+        registry::Ids,
+    };
+    let mut sync = SyncData::empty();
+    sync.builtin.registries.insert(
+        "minecraft:item".into(),
+        Ids::from_names(vec!["minecraft:air".into(), "minecraft:red_dye".into()]),
+    );
+    sync.tags.registries.push(RegistryTags {
+        registry: "minecraft:item".into(),
+        tags: vec![TagEntry {
+            name: "minecraft:dyes".into(),
+            ids: vec![1],
+        }],
+    });
+    let recipe = serde_json::json!({"type":"minecraft:stonecutting","ingredient":"#dyes","result":{"id":"minecraft:red_dye"}});
+    let all = BTreeMap::from([(
+        "minecraft:red_dye_from_dyes".to_owned(),
+        recipe.to_string().into_boxed_str(),
+    )]);
+    let bytes = update_recipes(&all, &sync, &Default::default());
+    let packet = UpdateRecipes::read(&mut Reader::new(&bytes)).unwrap();
+    let inputs: Vec<&HolderSet> = packet.stonecutter.iter().map(|(i, _)| i).collect();
+    assert_eq!(inputs, [&HolderSet::Tag("minecraft:dyes".into())]);
+}
+
+/// A stonecutter result's components go out with it, encoded as a slot's
+/// are, so a client's grid shows the stack the recipe makes (#21322).
+#[cfg(test)]
+#[test]
+fn a_stonecutter_result_is_sent_with_its_components() {
+    use horizon_protocol::{
+        buf::{Codec, Reader},
+        packets::recipes::UpdateRecipes,
+        registry::Ids,
+    };
+    let mut sync = SyncData::empty();
+    sync.builtin.registries.insert(
+        "minecraft:item".into(),
+        Ids::from_names(vec![
+            "minecraft:air".into(),
+            "minecraft:iron_ingot".into(),
+            "minecraft:iron_sword".into(),
+        ]),
+    );
+    // The component type the client reads the damage back by.
+    let damage = horizon_protocol::item::component::DAMAGE as usize;
+    let mut types: Vec<String> = (0..damage).map(|i| format!("test:unused_{i}")).collect();
+    types.push("minecraft:damage".into());
+    sync.builtin.registries.insert(
+        "minecraft:data_component_type".into(),
+        Ids::from_names(types),
+    );
+    let recipe = serde_json::json!({"type":"minecraft:stonecutting","ingredient":"minecraft:iron_ingot",
+        "result":{"id":"minecraft:iron_sword","components":{"minecraft:damage":3}}});
+    let all = BTreeMap::from([(
+        "test:worn_sword".to_owned(),
+        recipe.to_string().into_boxed_str(),
+    )]);
+    let bytes = update_recipes(&all, &sync, &Default::default());
+    let packet = UpdateRecipes::read(&mut Reader::new(&bytes)).unwrap();
+    let SlotDisplay::ItemStack(sent) = &packet.stonecutter[0].1 else {
+        panic!("a stack display, not {:?}", packet.stonecutter[0].1);
+    };
+    let read = horizon_client::item_sync::from_network(sent, &sync.builtin, &sync.dynamic);
+    assert_eq!((&*read.item, read.damage), ("minecraft:iron_sword", 3));
 }

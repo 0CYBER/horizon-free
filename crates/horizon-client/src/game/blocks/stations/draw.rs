@@ -544,16 +544,15 @@ impl Game<'_> {
                         // graphics.item: the icon only, without the count.
                         let shown: Vec<(usize, ItemStack)> = (start
                             ..(start + 12).min(s.stone.recipes.len()))
-                            .map(|i| {
-                                (
+                            .filter_map(|i| {
+                                let recipe = s.stone.recipes.get(i)?;
+                                Some((
                                     i,
                                     ItemStack {
                                         count: 1,
-                                        ..self.stations().recipes.stonecutting[s.stone.recipes[i]]
-                                            .result
-                                            .clone()
+                                        ..recipe.result.clone()
                                     },
-                                )
+                                ))
                             })
                             .collect();
                         for (index, result) in shown {

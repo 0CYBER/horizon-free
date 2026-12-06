@@ -11,7 +11,7 @@ fn cut(env: &Env, menu: &mut Menu, item: &str) -> i32 {
         .stone
         .recipes
         .iter()
-        .position(|&r| &*env.station_recipes.stonecutting[r].result.item == item)
+        .position(|r| &*r.result.item == item)
         .unwrap_or_else(|| panic!("no stonecutter recipe for {item}"));
     assert!(menu.button(env, i as i32), "the recipe button");
     i as i32

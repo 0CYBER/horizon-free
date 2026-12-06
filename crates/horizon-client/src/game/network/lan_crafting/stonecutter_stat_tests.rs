@@ -20,9 +20,7 @@ fn a_guest_stonecutter_take_counts_the_item_crafted() {
             .stone
             .recipes
             .iter()
-            .position(|&r| {
-                &*env.station_recipes.stonecutting[r].result.item == "minecraft:stone_bricks"
-            })
+            .position(|r| &*r.result.item == "minecraft:stone_bricks")
             .expect("stone cuts into stone bricks");
         assert!(menu.button(env, bricks as i32));
         menu.click(env, 1, 0, Input::Pickup).unwrap();

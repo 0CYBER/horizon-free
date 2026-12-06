@@ -1061,3 +1061,108 @@ fn custom_server_crafting_recipe_is_shown_and_searchable() {
     assert!(book.collection_matches(&[custom_index], "minecraft:blaze", &lines));
     assert!(!book.collection_matches(&[custom_index], "iron", &lines));
 }
+
+/// A server's stonecutter choices (#21322): every choice stays, in the
+/// server's order, with its input named and its result resolved; one whose
+/// result this client has no name for keeps its place as air.
+#[test]
+fn a_servers_stonecutter_choices_keep_their_order_and_results() {
+    use horizon_protocol::item::Stack;
+    let tags = |tag: &str| match tag {
+        "minecraft:explosives" => vec!["minecraft:tnt".to_owned()],
+        _ => Vec::new(),
+    };
+    let choices = [
+        (
+            HolderSet::Items(vec![3]),
+            SlotDisplay::ItemStack(Stack::new(2, 4)),
+        ),
+        (HolderSet::Items(vec![0]), SlotDisplay::Item(99)),
+        (
+            HolderSet::Tag("minecraft:explosives".into()),
+            SlotDisplay::Item(1),
+        ),
+    ];
+    let stack = |sent: &horizon_protocol::item::Stack| {
+        item_name(sent.item).map(|n| ItemStack::new(&n, sent.count as u32))
+    };
+    let table = names(&tags).stonecutting(&choices, true, &stack);
+    let shown: Vec<_> = table
+        .iter()
+        .map(|r| {
+            (
+                r.input.order.clone(),
+                r.result.item.to_string(),
+                r.result.count,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                vec!["minecraft:diamond".to_owned()],
+                "minecraft:stick".into(),
+                4
+            ),
+            (vec!["minecraft:tnt".to_owned()], "minecraft:air".into(), 0),
+            (
+                vec!["minecraft:tnt".to_owned()],
+                "minecraft:piston".into(),
+                1
+            ),
+        ]
+    );
+}
+
+/// An older Horizon server names a data pack's `#explosives` by its bare
+/// path: the client reads it as `minecraft:explosives`, as an id (#21322).
+#[test]
+fn a_bare_stonecutter_tag_name_is_minecrafts() {
+    let tags = |tag: &str| match tag {
+        "minecraft:explosives" => vec!["minecraft:tnt".to_owned()],
+        _ => Vec::new(),
+    };
+    let choices = [(HolderSet::Tag("explosives".into()), SlotDisplay::Item(1))];
+    let table = names(&tags).stonecutting(&choices, true, &|_| None);
+    assert_eq!(table[0].input.order, ["minecraft:tnt"]);
+}
+
+/// A result sent as a whole stack keeps its components for the grid's icon
+/// (#21322): the connection decodes it, not just its item and count.
+#[test]
+fn a_stonecutter_result_stack_keeps_what_the_connection_decodes() {
+    use horizon_protocol::item::Stack;
+    let tags = |_: &str| Vec::new();
+    let choices = [(
+        HolderSet::Items(vec![3]),
+        SlotDisplay::ItemStack(Stack::new(2, 1)),
+    )];
+    let decoded = |sent: &Stack| {
+        let mut stack = ItemStack::new(&item_name(sent.item)?, sent.count as u32);
+        stack.damage = 5;
+        Some(stack)
+    };
+    let table = names(&tags).stonecutting(&choices, true, &decoded);
+    assert_eq!(
+        (&*table[0].result.item, table[0].result.damage),
+        ("minecraft:stick", 5)
+    );
+}
+
+/// A result stack the connection cannot decode still shows its item and
+/// count, not air (#21322).
+#[test]
+fn an_undecodable_stonecutter_result_shows_its_item() {
+    use horizon_protocol::item::Stack;
+    let tags = |_: &str| Vec::new();
+    let choices = [(
+        HolderSet::Items(vec![3]),
+        SlotDisplay::ItemStack(Stack::new(2, 3)),
+    )];
+    let table = names(&tags).stonecutting(&choices, true, &|_| None);
+    assert_eq!(
+        (&*table[0].result.item, table[0].result.count),
+        ("minecraft:stick", 3)
+    );
+}
