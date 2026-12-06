@@ -1,0 +1,2 @@
+# Boat small-move regression using prepared vanilla resources.
+horizon-client game::boats::small_move_tests::a_boat_creeping_on_the_ground_does_not_move lib daily resources
