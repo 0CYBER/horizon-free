@@ -1,0 +1,4 @@
+horizon-client game::armor_stands::stand_stuck_tests::a_stand_falling_fast_through_a_cobweb_is_stuck_by_it lib daily resources
+horizon-client game::armor_stands::stand_stuck_tests::a_stand_in_a_cobweb_is_stuck lib daily resources
+horizon-client game::armor_stands::stand_stuck_tests::a_stand_in_powder_snow_is_stuck_and_forgets_its_fall lib daily resources
+horizon-client game::piston_push::h255_mob_piston_ground_tests::a_piston_push_of_a_stuck_stand_is_whole_and_clears_the_multiplier lib daily resources
