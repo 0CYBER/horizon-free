@@ -206,3 +206,53 @@ fn orbs_keep_their_section_entry_order_after_reload() {
         assert_eq!(pickup_order(game), [1, 7]);
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn items_keep_their_section_entry_order_after_reload() {
+    with_game(|game| {
+        let chunk = (0, 0);
+        game.world
+            .chunks
+            .insert(chunk, Arc::new(Chunk::empty(0, 0)));
+        let item = |name, y, kind: &str| {
+            let stack = Tag::compound([
+                ("id", Tag::String(kind.into())),
+                ("count", Tag::Int(1)),
+            ]);
+            saved("minecraft:item", name, [2.5, y, 2.5], vec![("Item", stack)])
+        };
+        game.world.queue_entity_nbt(
+            chunk,
+            vec![
+                item(1, 63.75, "minecraft:stone"),
+                saved("minecraft:armor_stand", 2, [4.5, 64.5, 4.5], vec![]),
+                item(3, 64.5, "minecraft:dirt"),
+                saved("minecraft:tnt", 4, [5.5, 64.5, 5.5], vec![]),
+            ],
+        );
+        game.spawn_loaded_entities();
+        assert_eq!(lookup_order(game), [1, 2, 3, 4]);
+        // The stone joined first, but enters the dirt's section after it.
+        game.dropped[0].set_position(Vec3::new(2.5, 64.25, 2.5));
+
+        let entry_order = |game: &Game<'_>| {
+            let mut items: Vec<_> = game.dropped.iter().collect();
+            items.sort_by_key(|item| item.section_order);
+            items
+                .into_iter()
+                .map(|item| item.stack.item.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(entry_order(game), ["minecraft:dirt", "minecraft:stone"]);
+
+        let unloaded = game.entity_chunks(&HashSet::from([chunk]), true);
+        assert_eq!(saved_order(&unloaded), [vec![0, 0, 3, 2, 1, 4]]);
+        assert!(game.dropped.is_empty());
+        for (chunk, tags) in unloaded {
+            game.world.queue_entity_nbt(chunk, tags);
+        }
+        game.spawn_loaded_entities();
+        assert_eq!(entry_order(game), ["minecraft:dirt", "minecraft:stone"]);
+    });
+}

@@ -1961,6 +1961,12 @@ impl Game<'_> {
             .filter(|orb| keys.contains(&chunk_of(orb.position)))
             .map(|orb| (orb.join, orb.section_order))
             .collect();
+        let item_entries: HashMap<_, _> = self
+            .dropped
+            .iter()
+            .filter(|item| keys.contains(&chunk_of(item.position)))
+            .map(|item| (item.join, item.section_order))
+            .collect();
         {
             let admission = self.resident_entities.table.get_mut().admission_order();
             for tags in roots.values_mut() {
@@ -1970,22 +1976,26 @@ impl Game<'_> {
             }
         }
         for (key, mut tags) in roots {
-            if !orb_entries.is_empty() {
-                // Reorder only the root-orb slots so pickups preserve section entry
-                // order across reload. Passenger orbs are written with their vehicles.
+            // Reorder only the root-orb slots, then the root-item slots, so pickups
+            // preserve section entry order across reload. Passengers are written with
+            // their vehicles.
+            for entries in [&orb_entries, &item_entries] {
+                if entries.is_empty() {
+                    continue;
+                }
                 let mut slots = Vec::new();
-                let mut orbs = Vec::new();
+                let mut moved = Vec::new();
                 for (_, join, tag) in &mut tags {
-                    if let Some(&entry) = orb_entries.get(join)
+                    if let Some(&entry) = entries.get(join)
                         && self.saved_entity_is_root(tag)
                     {
                         let order = (section_order(tag), entry);
-                        orbs.push((order, std::mem::replace(tag, Tag::End)));
+                        moved.push((order, std::mem::replace(tag, Tag::End)));
                         slots.push(tag);
                     }
                 }
-                orbs.sort_by_key(|(order, _)| *order);
-                for (slot, (_, tag)) in slots.into_iter().zip(orbs) {
+                moved.sort_by_key(|(order, _)| *order);
+                for (slot, (_, tag)) in slots.into_iter().zip(moved) {
                     *slot = tag;
                 }
             }

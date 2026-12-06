@@ -94,9 +94,12 @@ horizon-client game::levels::tests::a_write_after_a_close_is_listed_keeps_the_le
 horizon-client game::levels::tests::a_write_while_an_idle_close_waits_keeps_the_level_for_its_save lib daily resources
 horizon-client game::levels::tests::an_idle_close_keeps_the_level_until_its_save_is_on_disk lib daily resources
 horizon-client game::machines::brewing_fuel_transfer_tests::a_hopper_catches_an_item_on_its_outer_rim lib daily resources
+horizon-client game::machines::brewing_fuel_transfer_tests::a_hopper_takes_a_lower_sections_item_before_one_that_joined_first lib daily resources
+horizon-client game::machines::brewing_fuel_transfer_tests::a_hopper_takes_one_sections_items_in_the_order_they_entered_it lib daily resources
 horizon-client game::machines::brewing_fuel_transfer_tests::a_rising_item_clears_the_hoppers_cell_before_crossing_its_edge lib daily resources
 horizon-client game::machines::brewing_fuel_transfer_tests::a_westbound_item_between_hoppers_goes_into_the_east_hopper lib daily resources
 horizon-client game::machines::brewing_fuel_transfer_tests::an_enabled_hopper_catches_an_item_overlapping_a_disabled_hopper lib daily resources
+horizon-client game::machines::brewing_fuel_transfer_tests::data_on_an_item_keeps_its_place_in_its_section_unless_it_moves_it_out lib daily resources
 horizon-client game::maps::tests::map_on_banner_in_adventure_mode_honours_can_place_on lib daily game-boot
 horizon-client game::mob_zero_damage_tests::a_blow_with_no_attack_damage_takes_nothing_and_posts_no_damage_event lib daily resources
 horizon-client game::mob_zero_damage_tests::two_hits_in_one_tick_each_post_a_damage_vibration lib daily resources
@@ -225,6 +228,7 @@ horizon-client game::persist::completion_tests::nested_tree_transfer_keeps_uuid_
 horizon-client game::persist::completion_tests::nosave_riders_transfer_live_without_becoming_saved lib daily resources
 horizon-client game::persist::completion_tests::registered_nosave_riders_are_live_but_not_serialized_or_vehicles lib daily resources
 horizon-client game::persist::completion_tests::valid_nonmob_rider_is_live_and_merge_does_not_adopt_passengers lib daily resources
+horizon-client game::persist::lookup_order_tests::items_keep_their_section_entry_order_after_reload lib daily resources
 horizon-client game::persist::lookup_order_tests::orbs_keep_their_section_entry_order_after_reload lib daily resources
 horizon-client game::piglins::tests::an_alerted_zombified_piglin_targets_the_attacker_not_its_nearest_player lib daily resources
 horizon-client game::rectangular_recipe_remainder_tests::rectangular_recipe_for_preserves_two_custom_remainder_cells lib daily resources

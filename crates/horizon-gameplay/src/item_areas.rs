@@ -196,6 +196,7 @@ mod tests {
             ),
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             health: 5,
             fire_ticks: 0,
             id: 1,

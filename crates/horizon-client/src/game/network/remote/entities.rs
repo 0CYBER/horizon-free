@@ -269,7 +269,7 @@ impl Game<'_> {
             // updates (`tick_remote_entities`, `tick_remote_projectiles`).
             let at = Vec3::new(position[0], position[1], position[2]);
             if let Some(d) = self.dropped.iter_mut().find(|d| d.id == id as u32) {
-                d.position = at;
+                d.set_position(at);
                 d.on_ground = on_ground;
                 return;
             }

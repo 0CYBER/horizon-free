@@ -623,6 +623,12 @@ impl Game<'_> {
                     new.join = slot.join;
                     new.bob_offset = slot.bob_offset;
                     new.random = slot.random.clone();
+                    // The item keeps its place in its section; a `Pos` into another
+                    // section files it there after the items already in it.
+                    let at = new.position;
+                    new.position = slot.position;
+                    new.section_order = slot.section_order;
+                    new.set_position(at);
                     horizon_client::join_seq::store_back(slot, new);
                 }
             }

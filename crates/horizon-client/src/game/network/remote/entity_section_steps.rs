@@ -78,6 +78,7 @@ pub(super) fn tick_items(
         let from = items[i].previous;
         let to = items[i].position;
         if !discarded {
+            items[i].moved_from(from);
             let live = game.entity_section_step_visible(
                 items[i].id,
                 [from.x, from.y, from.z],

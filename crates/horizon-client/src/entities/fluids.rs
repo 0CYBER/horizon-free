@@ -429,6 +429,7 @@ mod tests {
             ),
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             id: 1,
             health: 5,

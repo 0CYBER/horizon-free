@@ -76,6 +76,7 @@ mod tests {
             attachment_lifetime: Default::default(),
             rotation: [0.0; 2],
             join: Default::default(),
+            section_order: 0,
             health: 5,
             fire_ticks: 0,
             id: 8,
