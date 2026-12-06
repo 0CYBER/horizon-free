@@ -89,7 +89,7 @@ impl Game<'_> {
             None => own.inflate(Vec3::new(1.0, 0.5, 1.0)),
         }
     }
-    pub(super) fn tick_items(&mut self) -> FxHashMap<u32, Vec3> {
+    pub(super) fn tick_items(&mut self) -> FxHashMap<u32, Option<Vec3>> {
         let mut round = self.item_update_round();
         let original_moves = self.tick_dropped_items(&mut round);
         horizon_threads::work::clear_work();
@@ -109,11 +109,12 @@ impl Game<'_> {
     pub(super) fn joined_during_entity_pass(&self, id: u32) -> bool {
         id > self.ticked_entities_through || self.contact_drops.contains(&id)
     }
-    /// Return the original physics displacements for the hopper pass after the item tick.
+    /// Return, for the hopper pass after the item tick, every item that ran its tick, with its
+    /// original physics displacement when it moved.
     pub(super) fn tick_dropped_items(
         &mut self,
         round: &mut native_ticks::TickRound,
-    ) -> FxHashMap<u32, Vec3> {
+    ) -> FxHashMap<u32, Option<Vec3>> {
         let mut items = self.dropped.lift();
         let mut original_moves = FxHashMap::default();
         // ServerLevel.tick: only entities in entity-ticking chunks tick.
@@ -413,7 +414,7 @@ impl Game<'_> {
                 finish_each_item!();
                 continue;
             }
-            if merging && let Some(original) = original {
+            if merging {
                 original_moves.insert(item.id, original);
             }
             finish_each_item!();
