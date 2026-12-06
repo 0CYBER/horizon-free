@@ -88,10 +88,15 @@ impl ItemEntity {
             || horizontal > 1.0e-5
             || self.ticks.wrapping_add(self.id).is_multiple_of(4)
         {
+            // `PowderSnowBlock.getCollisionShape`: a fall over 2.5 blocks lands on the falling
+            // shape; an item never walks on powder snow.
             let scene = SceneCollisions {
                 world,
                 binding: collision,
-                subject: None,
+                subject: Some(crate::collisions::PowderSnowSubject {
+                    fall_distance: self.fall_distance,
+                    ..Default::default()
+                }),
             };
             let from = self.position;
             let wanted = self.velocity;
