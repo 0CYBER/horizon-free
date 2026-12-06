@@ -1,0 +1,1 @@
+horizon-client-lib mobs::ai::burn_and_rose_tests::a_mob_killed_in_fire_counts_its_death_from_the_next_tick_and_burns_down lib daily resources

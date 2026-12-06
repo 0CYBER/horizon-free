@@ -2191,11 +2191,17 @@ fn base_tick(
     };
     // LavaCauldronBlock.entityInside: LAVA_IGNITE and lavaHurt, as in lava.
     let lava = lava || crate::entities::lava_cauldron_contacts(w.world, w.registry, m.bounds()) > 0;
-    block_contact_damage(m, w, level, fire, lava);
+    // A dead mob's fire is not lit again, and a death from this contact is
+    // counted from the next tick: the parity fuzzer's rows show a pig killed
+    // in fire with DeathTime 0 on that tick and its Fire running down after.
+    let alive = m.alive();
+    if alive {
+        block_contact_damage(m, w, level, fire, lava);
+    }
     // Enderman.hurtServer and Shulker.hurtServer teleport inside the hurt
     // (fire, lava, a block, an effect).
     hurt_teleports(m, w, events);
-    if !m.alive() {
+    if !alive {
         m.death_time += 1;
     }
     // Hurt sounds of the damage above come before the ambient sound.
@@ -6582,6 +6588,35 @@ mod burn_and_rose_tests {
                 }
                 assert_eq!(m.health, start - 8.0, "second hit on tick 11");
                 assert_eq!(m.fire_ticks, 300);
+            },
+        );
+        assert!(ran, "the vanilla test resources must be available");
+    }
+
+    /// A mob killed by a fire block's hit starts counting its death on the
+    /// next tick, and the fire it lies in does not light it again: its Fire
+    /// runs down from 160.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mob_killed_in_fire_counts_its_death_from_the_next_tick_and_burns_down() {
+        let mut test_level = crate::health::TestLevel::new(0);
+        let level = &mut test_level.level();
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            build_with("minecraft:fire"),
+            |w, types| {
+                let mut m = golem(types);
+                m.health = 1.0;
+                let mut events = Vec::new();
+                base_tick(&mut m, w, level, &mut events);
+                assert!(!m.alive(), "the fire's hit kills it");
+                assert_eq!(m.fire_ticks, 160, "lit to the full time by the hit");
+                assert_eq!(m.death_time, 0, "killed after the death count");
+                for tick in 1..=3 {
+                    base_tick(&mut m, w, level, &mut events);
+                    assert_eq!(m.death_time, tick);
+                    assert_eq!(m.fire_ticks, 160 - tick, "not lit again while dead");
+                }
             },
         );
         assert!(ran, "the vanilla test resources must be available");
