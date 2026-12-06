@@ -28,6 +28,7 @@ horizon-client-lib control::tests::tcp_refuses_a_wrong_token lib daily network
 horizon-client-lib datapack_net::transport::tests::incompressible_large_registry_snapshot_fits_each_frame_and_activates_only_when_complete lib daily slow
 horizon-client-lib entities::armor_stand_motion_tests::a_no_gravity_stand_stays_put lib daily resources
 horizon-client-lib entities::armor_stand_motion_tests::a_stand_falling_far_lands_on_top_of_powder_snow lib daily resources
+horizon-client-lib entities::armor_stand_motion_tests::a_shulker_shove_of_a_stand_stuck_in_a_cobweb_is_scaled_and_clears_it lib daily resources
 horizon-client-lib entities::armor_stand_motion_tests::a_stand_lands_on_and_stops_at_the_entity_boxes_it_is_given lib daily resources
 horizon-client-lib entities::armor_stand_motion_tests::a_stand_on_a_ladder_over_powder_snow_goes_into_it_after_the_climb_reset lib daily resources
 horizon-client-lib entities::armor_stand_motion_tests::a_tick_keeps_the_previous_position_for_interpolation lib daily resources
