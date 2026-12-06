@@ -627,8 +627,10 @@ impl Minecart {
             Vec3::new(p.x + w, p.y + HEIGHT, p.z + w),
         )
     }
+    /// The horizontal speed as `sqrt(x * x + z * z)`: `hypot` rounds differently in the last
+    /// bit when both components are set (a cart on a curve or a diagonal push).
     pub fn horizontal(&self) -> f64 {
-        self.velocity.x.hypot(self.velocity.z)
+        self.velocity.horizontal_distance()
     }
     /// `AbstractContainerMenu.getRedstoneSignalFromContainer` of `slots`.
     pub fn container_signal(slots: &[Option<ItemStack>], items: &Items) -> i32 {
@@ -939,5 +941,25 @@ impl horizon_client::entity_rules::EntityRules for Minecart {
     /// `AbstractMinecart.getDefaultGravity`.
     fn get_default_gravity(&self) -> f64 {
         if self.in_water { 0.005 } else { 0.04 }
+    }
+}
+
+#[cfg(test)]
+mod horizontal_speed_tests {
+    use super::{CartKind, Minecart};
+    use horizon_core::geometry::Vec3;
+
+    /// Both components set: `sqrt(x * x + z * z)` is 1.5538481772378294 here. `hypot` depends on
+    /// the platform's libm: glibc's gives 1.5538481772378296, so this catches it on Linux only.
+    #[test]
+    fn a_carts_horizontal_speed_is_the_square_root_of_the_summed_squares() {
+        let mut cart = Minecart::new(1, CartKind::Rideable, Vec3::ZERO);
+        let (x, z) = (0.9948098104480063_f64, 1.1936488591464942_f64);
+        cart.velocity = Vec3::new(x, 0.0, z);
+        assert_eq!(
+            cart.horizontal().to_bits(),
+            (x * x + z * z).sqrt().to_bits()
+        );
+        assert_eq!(cart.horizontal(), 1.5538481772378294);
     }
 }
