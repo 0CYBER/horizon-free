@@ -108,7 +108,9 @@ mod item_move;
 mod item_no_physics;
 pub mod nameplate;
 mod obstacles;
-pub use fluids::{fall_reset_hit, fluid_flow, update_entity_fluids, water_clip};
+pub use fluids::{
+    fall_reset_hit, fluid_flow, update_entity_fluids, update_entity_water, water_clip,
+};
 pub use item_merge::{ItemCells, merge_with_neighbours};
 pub use obstacles::ObstacleGrid;
 
@@ -2448,6 +2450,32 @@ impl ArmorStand {
         entities: &[Aabb],
         context: &horizon_world::native_load_context::LoopContext,
     ) -> Option<StandStep> {
+        self.tick_move_looking(
+            scene,
+            facts,
+            climbing,
+            in_water,
+            border,
+            entities,
+            context,
+            &mut |_| {},
+        )
+    }
+    /// [`ArmorStand::tick_move`], with `after_move` run where `Entity.move` calls
+    /// `checkFallDamage`: after the move, before a collided axis loses its speed (and before
+    /// the travel's drag and gravity), so a current it adds is treated as the mob's is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_move_looking(
+        &mut self,
+        scene: &mut crate::collisions::SceneCollisions,
+        facts: &BlockFacts,
+        climbing: &horizon_world::climbing::ClimbingRegistry<'_>,
+        in_water: bool,
+        border: Option<&BorderGeometry>,
+        entities: &[Aabb],
+        context: &horizon_world::native_load_context::LoopContext,
+        after_move: &mut dyn FnMut(&mut Self),
+    ) -> Option<StandStep> {
         use crate::entity_rules::EntityRules;
         self.previous = self.position;
         if self.marker {
@@ -2534,6 +2562,9 @@ impl ArmorStand {
             self.on_ground = wanted.y < 0.0 && moved.y > wanted.y;
             // Entity.setOnGroundWithMovement: the block under the feet.
             self.ground_support(scene, wanted);
+            self.velocity = velocity;
+            after_move(self);
+            velocity = self.velocity;
             if (wanted.x - moved.x).abs() >= f64::from(1.0e-5_f32) {
                 horizontal_collision = true;
                 velocity.x = 0.0;
