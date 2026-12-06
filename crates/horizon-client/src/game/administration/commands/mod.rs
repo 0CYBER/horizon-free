@@ -1671,7 +1671,7 @@ impl Game<'_> {
             }
             Target::Item(id) => {
                 if let Some(i) = self.dropped.iter_mut().find(|i| i.id == id) {
-                    i.position = v;
+                    i.set_position(v);
                     i.previous = v;
                     if let Some(r) = rotation {
                         Entity::set_rotation(i, r);

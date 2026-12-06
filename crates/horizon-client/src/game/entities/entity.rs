@@ -1753,6 +1753,10 @@ impl Entity for Mob {
 }
 
 impl Entity for ItemEntity {
+    fn set_position(&mut self, position: Vec3) {
+        ItemEntity::set_position(self, position);
+    }
+
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
@@ -1760,8 +1764,7 @@ impl Entity for ItemEntity {
         if gate.skipped() {
             return;
         }
-        let position = self.position_mut();
-        *position = position.add_vector(movement);
+        ItemEntity::set_position(self, self.position.add_vector(movement));
     }
 
     fn set_on_ground(&mut self, on_ground: bool) {

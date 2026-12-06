@@ -289,6 +289,9 @@ impl Game<'_> {
                 );
             }
             cells.moved(i, item.previous, item.position);
+            // `Entity.setPosRaw`'s `onMove`: a move into another section files the item
+            // there after the items already in it (a hopper's pickup order).
+            item.moved_from(item.previous);
             // Entity.handleOnAboveBubbleColumn: the server sends the particles of
             // the surface of a bubble column the item is at the top of.
             if merging {

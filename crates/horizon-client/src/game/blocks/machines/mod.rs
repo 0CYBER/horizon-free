@@ -1906,7 +1906,9 @@ impl Game<'_> {
         }
     }
     /// The item half of `HopperBlockEntity.suckInItems` (`getItemsAtAndAbove`):
-    /// adds the item entities that meet the box, until one is taken whole.
+    /// adds the item entities that meet the box, until one is taken whole, in
+    /// `getEntitiesOfClass` order: the sections in their walk order, and each
+    /// section's items in the order they entered it.
     fn suck_item_entities(
         &mut self,
         hopper_pos: Option<Pos>,
@@ -1914,40 +1916,47 @@ impl Game<'_> {
         min: [f64; 3],
         max: [f64; 3],
     ) -> bool {
-        let mut i = 0;
-        while i < self.dropped.len() {
-            let b = self.dropped[i].bounds();
-            let (lo, hi) = (b.min_position(), b.max_position());
-            let inside = lo.x < max[0]
-                && hi.x > min[0]
-                && lo.y < max[1]
-                && hi.y > min[1]
-                && lo.z < max[2]
-                && hi.z > min[2];
-            if inside {
-                let stack = self.dropped[i].stack.clone();
-                let allowed = hopper_pos.is_none_or(|pos| {
-                    self.with_level(|_, level, _| {
-                        level.allow_hopper_pickup_item(
-                            BlockPos::new(pos.0, pos.1, pos.2),
-                            &stack.item,
-                            stack.count,
-                        )
-                    })
-                });
-                if !allowed {
-                    i += 1;
-                    continue;
-                }
-                match self.add_item(None, hopper, stack, None) {
-                    None => {
-                        self.remove_dropped(i);
-                        return true;
-                    }
-                    Some(rest) => self.dropped[i].stack = rest,
-                }
+        let mut meeting: Vec<usize> = (0..self.dropped.len())
+            .filter(|&i| {
+                let b = self.dropped[i].bounds();
+                let (lo, hi) = (b.min_position(), b.max_position());
+                lo.x < max[0]
+                    && hi.x > min[0]
+                    && lo.y < max[1]
+                    && hi.y > min[1]
+                    && lo.z < max[2]
+                    && hi.z > min[2]
+            })
+            .collect();
+        meeting.sort_by_key(|&i| {
+            let item = &self.dropped[i];
+            (
+                super::entity_sections::section_order(item.position),
+                item.section_order,
+            )
+        });
+        // A whole take ends the walk, so the indices stay valid until then.
+        for i in meeting {
+            let stack = self.dropped[i].stack.clone();
+            let allowed = hopper_pos.is_none_or(|pos| {
+                self.with_level(|_, level, _| {
+                    level.allow_hopper_pickup_item(
+                        BlockPos::new(pos.0, pos.1, pos.2),
+                        &stack.item,
+                        stack.count,
+                    )
+                })
+            });
+            if !allowed {
+                continue;
             }
-            i += 1;
+            match self.add_item(None, hopper, stack, None) {
+                None => {
+                    self.remove_dropped(i);
+                    return true;
+                }
+                Some(rest) => self.dropped[i].stack = rest,
+            }
         }
         false
     }
@@ -2446,6 +2455,115 @@ mod brewing_fuel_transfer_tests {
         check_adjacent_hopper_pickup(true, 9.05);
     }
 
+    /// A hopper at y 79 reaches from its bowl (section 4) into the block above (section 5).
+    /// Each item is (kind, y); items get ids from 1 and join in this order, then `then`
+    /// runs. Returns the kind the hopper takes.
+    fn hopper_takes_first(items: &[(&str, f64)], then: impl FnOnce(&mut Game<'_>)) -> String {
+        let mut taken = String::new();
+        with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let pos = (8, 79, 8);
+            let hopper = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:hopper")
+                .unwrap();
+            game.world.set(pos.0, pos.1, pos.2, hopper).unwrap();
+            game.world
+                .block_entities
+                .insert(pos, BlockEntity::Chest(vec![None; HOPPER_SLOTS]));
+            for (id, &(kind, y)) in (1..).zip(items) {
+                let at = Vec3::new(8.5, y, 8.5);
+                let mut item = ItemEntity::new(id, ItemStack::new(kind, 3), at, Vec3::ZERO, 0.0);
+                item.no_gravity = true;
+                game.dropped.push(item);
+            }
+            then(game);
+            game.hopper_try_move_items(pos);
+            assert_eq!(game.dropped.len(), items.len() - 1, "one item is taken");
+            let containers = game.containers();
+            let view = containers.view(pos, false).unwrap();
+            taken = containers.get(&view, 0).unwrap().item.to_string();
+        });
+        taken
+    }
+
+    fn set(tag: &mut Tag, key: &str, value: Tag) {
+        let Tag::Compound(tag) = tag else {
+            panic!("an entity's compound")
+        };
+        tag.insert(key.into(), value);
+    }
+
+    /// `/data merge entity` on item `id`, as `edit` changes its saved compound.
+    fn edit_item(game: &mut Game<'_>, id: u32, edit: impl FnOnce(&mut Tag)) {
+        let item = game.dropped.iter().find(|item| item.id == id).unwrap();
+        let mut tag = horizon_client::entity_nbt::item_entity_to_nbt(item, [0, 0, 0, 1], None);
+        edit(&mut tag);
+        game.apply_entity_nbt(crate::game::commands::Target::Item(id), tag)
+            .unwrap();
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_takes_a_lower_sections_item_before_one_that_joined_first() {
+        let taken = hopper_takes_first(
+            &[("minecraft:stone", 80.5), ("minecraft:dirt", 79.75)],
+            |_| {},
+        );
+        assert_eq!(taken, "minecraft:dirt");
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_takes_one_sections_items_in_the_order_they_entered_it() {
+        // The first is higher, so this is not the lower one first.
+        let taken = hopper_takes_first(
+            &[("minecraft:stone", 79.9), ("minecraft:dirt", 79.75)],
+            |_| {},
+        );
+        assert_eq!(taken, "minecraft:stone");
+        // It joined first, but `/tp` moved it into the bowl's section after the dirt.
+        let taken = hopper_takes_first(
+            &[("minecraft:stone", 80.5), ("minecraft:dirt", 79.75)],
+            |game| {
+                game.teleport_to_in_level(
+                    crate::game::commands::Target::Item(1),
+                    [8.5, 79.9, 8.5],
+                    None,
+                    [false; 3],
+                    false,
+                )
+            },
+        );
+        assert_eq!(taken, "minecraft:dirt");
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn data_on_an_item_keeps_its_place_in_its_section_unless_it_moves_it_out() {
+        // An edit that leaves it in its section keeps the dirt behind the stone.
+        let taken = hopper_takes_first(
+            &[("minecraft:stone", 79.9), ("minecraft:dirt", 79.75)],
+            |game| edit_item(game, 2, |tag| set(tag, "Age", Tag::Short(7))),
+        );
+        assert_eq!(taken, "minecraft:stone");
+        // A `Pos` into the bowl's section files the stone there after the dirt.
+        let taken = hopper_takes_first(
+            &[("minecraft:stone", 80.5), ("minecraft:dirt", 79.75)],
+            |game| {
+                edit_item(game, 1, |tag| {
+                    let pos = [8.5, 79.9, 8.5].map(|v: f64| Tag::Double(v.to_bits()));
+                    set(tag, "Pos", Tag::List(pos.to_vec()));
+                })
+            },
+        );
+        assert_eq!(taken, "minecraft:dirt");
+    }
+
     #[test]
     #[ignore = "daily"]
     fn a_rising_item_clears_the_hoppers_cell_before_crossing_its_edge() {
@@ -2635,6 +2753,7 @@ mod item_column_tests {
             ),
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             health: 5,
             fire_ticks: 0,

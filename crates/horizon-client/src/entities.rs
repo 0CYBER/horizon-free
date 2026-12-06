@@ -231,6 +231,10 @@ pub struct ItemEntity {
     pub rotation: [f32; 2],
     /// When it joined its list ([`crate::join_seq`]); set by the list, not by the spawn site.
     pub join: crate::join_seq::JoinSeq,
+    /// Order of entry into the current entity section, as for an orb: a hopper or a
+    /// hopper minecart takes the items it meets in sections' order, then this. Zero
+    /// before joining the level.
+    pub section_order: u64,
     pub health: i32,
     pub fire_ticks: i32,
     pub id: u32,
@@ -491,6 +495,28 @@ impl ItemEntity {
     }
 }
 impl ItemEntity {
+    /// `PersistentEntitySectionManager.Callback.onMove` appends the item to the section it
+    /// moves into, as joining appends it to its first.
+    pub fn enter_section(&mut self) {
+        self.section_order = NEXT_ITEM_SECTION_ORDER.fetch_add(1, Ordering::Relaxed);
+    }
+    /// The item's own tick moved it here from `from`: into another section, it is filed
+    /// there after the items already in it.
+    pub fn moved_from(&mut self, from: Vec3) {
+        if SectionPos::containing(from) != SectionPos::containing(self.position) {
+            self.enter_section();
+        }
+    }
+    /// A move by something other than the item's own tick (a piston, a teleport): into
+    /// another section, it is filed there after the items already in it.
+    pub fn set_position(&mut self, position: Vec3) {
+        if self.join.is_joined()
+            && SectionPos::containing(self.position) != SectionPos::containing(position)
+        {
+            self.enter_section();
+        }
+        self.position = position;
+    }
     pub const WIDTH: f64 = 0.25;
     /// `EntityType.ITEM` declares `eyeHeight(0.2125)`: an item is lit from the
     /// block its eye is in, most of a block above the one its base rests in.
@@ -863,6 +889,7 @@ pub const ORB_QUAD: [[f32; 2]; 4] = [[-0.5, -0.25], [0.5, -0.25], [0.5, 0.75], [
 /// `poseStack.scale(0.3F, 0.3F, 0.3F)`.
 pub const ORB_QUAD_SCALE: f32 = 0.3;
 static NEXT_ORB_SECTION_ORDER: AtomicU64 = AtomicU64::new(1);
+static NEXT_ITEM_SECTION_ORDER: AtomicU64 = AtomicU64::new(1);
 
 /// ExperienceOrb: gravity 0.03, homing towards the player within 8 blocks.
 #[derive(Clone, Debug)]
@@ -2754,6 +2781,7 @@ mod fire_environment_tests {
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             id: 1,
             thrower: None,
@@ -2954,6 +2982,7 @@ mod destroyed_bundle_environment_tests {
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             id: 1,
             thrower: None,
@@ -3058,6 +3087,7 @@ mod merge_tests {
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             id: 0,
             thrower: None,
@@ -3613,6 +3643,7 @@ mod honey_slide_tests {
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             id: 1,
             thrower: None,
@@ -3767,6 +3798,7 @@ mod slime_bounce_tests {
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             id: 1,
             thrower: None,
@@ -4641,6 +4673,7 @@ mod item_destroyed_tests {
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             id: 1,
             thrower: None,
@@ -4842,6 +4875,7 @@ mod dropped_item_light_tests {
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
             join: Default::default(),
+            section_order: 0,
             no_gravity: false,
             id: 1,
             thrower: None,
@@ -4958,7 +4992,18 @@ impl crate::join_seq::Joined for ArmorStand {
     }
 }
 
-crate::impl_joined!(ItemEntity, Painting, Cushion, ItemFrame);
+crate::impl_joined!(Painting, Cushion, ItemFrame);
+
+impl crate::join_seq::Joined for ItemEntity {
+    fn join_seq(&self) -> crate::join_seq::JoinSeq {
+        self.join
+    }
+
+    fn set_join_seq(&mut self, join: crate::join_seq::JoinSeq) {
+        self.join = join;
+        self.enter_section();
+    }
+}
 horizon_mod_runtime::impl_attachment_lifetime!(
     ItemEntity,
     ExperienceOrb,
