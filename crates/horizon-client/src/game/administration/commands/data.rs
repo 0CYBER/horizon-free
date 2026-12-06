@@ -468,9 +468,9 @@ impl Game<'_> {
                     c.insert("Tags".into(), Tag::List(kept));
                 }
             }
-            let bad_name = c.get(&"CustomName".into()).is_some_and(|t| {
-                !matches!(t, Tag::String(_) | Tag::Compound(_) | Tag::List(_))
-            });
+            let bad_name = c
+                .get(&"CustomName".into())
+                .is_some_and(|t| !matches!(t, Tag::String(_) | Tag::Compound(_) | Tag::List(_)));
             if bad_name {
                 c.remove(&"CustomName".into());
             }
@@ -1021,7 +1021,10 @@ impl Game<'_> {
     fn normalize_command_block_components(&self, pos: [i32; 3], tag: &mut Tag) {
         let key = (pos[0], pos[1], pos[2]);
         if tag.get("components").is_some()
-            && !matches!(self.world.block_entities.get(&key), Some(BlockEntity::Mod(_)))
+            && !matches!(
+                self.world.block_entities.get(&key),
+                Some(BlockEntity::Mod(_))
+            )
         {
             save::normalize_block_entity_components(tag, &self.ui.registries);
         }
@@ -1426,7 +1429,12 @@ impl Game<'_> {
     pub(in crate::game) fn block_entity_updated(&mut self, key: (i32, i32, i32)) {
         use horizon_client::block_entity_types::{WATER_CAULDRON, type_for};
         if type_for(WATER_CAULDRON).is_some()
-            && self.res.facts().get(self.world.block(key.0, key.1, key.2)).name.as_ref()
+            && self
+                .res
+                .facts()
+                .get(self.world.block(key.0, key.1, key.2))
+                .name
+                .as_ref()
                 == WATER_CAULDRON
         {
             self.after_commit(super::super::transactions::After::CauldronData(key));

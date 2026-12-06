@@ -964,9 +964,23 @@ mod tests {
         use horizon_core::nbt::Tag;
         super::super::native_entity_refs::tests::with_game(|game| {
             let shapes: Vec<Option<Tag>> = {
-                let mut v = vec![None, Some(Tag::Int(3)), Some(Tag::Compound(Default::default()))];
-                for flag in [None, Some(Tag::Byte(1)), Some(Tag::Byte(0)), Some(Tag::Int(1))] {
-                    for window in [None, Some(Tag::Int(7)), Some(Tag::Int(-2)), Some(Tag::Byte(5))] {
+                let mut v = vec![
+                    None,
+                    Some(Tag::Int(3)),
+                    Some(Tag::Compound(Default::default())),
+                ];
+                for flag in [
+                    None,
+                    Some(Tag::Byte(1)),
+                    Some(Tag::Byte(0)),
+                    Some(Tag::Int(1)),
+                ] {
+                    for window in [
+                        None,
+                        Some(Tag::Int(7)),
+                        Some(Tag::Int(-2)),
+                        Some(Tag::Byte(5)),
+                    ] {
                         let mut map = std::collections::BTreeMap::new();
                         if let Some(f) = &flag {
                             map.insert("Invulnerable".into(), f.clone());

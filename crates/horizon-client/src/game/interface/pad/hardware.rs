@@ -2,11 +2,11 @@
 //! own output over HID: rumble, adaptive triggers, lights, HD haptics and impulse triggers. A build
 //! without the feature (the server build) has the stub in pad.rs instead, and only `horizon-ctl
 //! pad`'s virtual pad.
-use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
 use super::{
     super::{Game, Screen},
     Connection, PadEvent, Pads,
 };
+use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
 use horizon_client::controller_ui::Device;
 use horizon_client::gamepad::{self, Button, GlyphStyle, PadState, Rumble, TriggerFeel};
 use horizon_dualsense::xbox;
@@ -267,11 +267,7 @@ fn xbox_steps(
     impulse_strength: f32,
 ) -> Vec<(xbox::Motors, Duration)> {
     let triggers = |pulse: gamepad::Pulse| {
-        if impulse {
-            pulse.triggers
-        } else {
-            [0.0; 2]
-        }
+        if impulse { pulse.triggers } else { [0.0; 2] }
     };
     if let Rumble::Hurt(_) = rumble
         && let Some(p) = rumble.pulse()

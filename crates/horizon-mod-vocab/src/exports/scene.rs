@@ -4,6 +4,9 @@ pub use client::scene::{
 };
 pub use client::scene::{
     Scene, SceneBlock, SceneBlockEntity, SceneClock, SceneDepth, SceneEntity, SceneError,
-    SceneOverlay, SceneOverlayError, SceneParticle, SceneSection, SceneSectionError,
-    SceneTexturedQuad, SceneView, SceneWithQuadsError,
+    SceneOverlay,
+};
+pub use client::scene::{
+    SceneOverlayError, SceneParticle, SceneSection, SceneSectionError, SceneTexturedQuad,
+    SceneView, SceneWithQuadsError,
 };

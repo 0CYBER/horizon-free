@@ -294,12 +294,10 @@ fn a_save_all_keeps_the_feedback_rule_of_its_command() {
     // What `/save-all` records while it runs, with the rule on...
     let deferred = game.deferred_save_all();
     // ...and the rest of the turn turning it off.
-    assert!(
-        game.ui.rules.set(
-            "send_command_feedback",
-            horizon_client::gamerules::Value::Bool(false)
-        )
-    );
+    assert!(game.ui.rules.set(
+        "send_command_feedback",
+        horizon_client::gamerules::Value::Bool(false)
+    ));
     assert!(!game.accepts_success(), "the rule is off at the turn's end");
     let mut lines = Vec::new();
     assert!(

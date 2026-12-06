@@ -432,7 +432,9 @@ impl Game<'_> {
                 delta.loaded = chunks.contains_key(&(x, z));
             }
         }
-        Some(mod_api::__private::built::chunk_deltas(cursor, full, changes))
+        Some(mod_api::__private::built::chunk_deltas(
+            cursor, full, changes,
+        ))
     }
     /// Whether this chunk is loaded; false on a client or for a stale handle.
     pub(super) fn chunk_loaded(&self, chunk: ChunkRef) -> bool {
@@ -1591,11 +1593,17 @@ mod tests {
 
             // The locked flag changes alone: the pixels stay; refusals change nothing.
             assert!(level.set_map_locked(game, id, true));
-            assert!(level.set_map_locked(game, id, true), "already locked is still true");
+            assert!(
+                level.set_map_locked(game, id, true),
+                "already locked is still true"
+            );
             let locked = level.map_data(game, id).unwrap();
             assert_eq!((locked.locked, locked.colors[5 + 2 * 128]), (true, 34));
             assert!(!stale.set_map_locked(game, id, false));
-            assert!(!level.set_map_locked(game, i32::MAX, false), "a map nothing made");
+            assert!(
+                !level.set_map_locked(game, i32::MAX, false),
+                "a map nothing made"
+            );
             assert!(level.map_data(game, id).unwrap().locked);
             // A new map keeps the centre, scale and colours it is given, in the level's dimension.
             let mut painted = vec![0u8; 128 * 128];
@@ -1604,9 +1612,16 @@ mod tests {
             assert_ne!(made, id);
             let new = level.map_data(game, made).unwrap();
             assert_eq!(new.center, [64, -64]);
-            assert_eq!((new.scale, new.dimension.as_str()), (2, "minecraft:overworld"));
+            assert_eq!(
+                (new.scale, new.dimension.as_str()),
+                (2, "minecraft:overworld")
+            );
             assert_eq!((new.colors[7 + 3 * 128], new.locked), (52, false));
-            assert_eq!(level.new_map(game, [0, 0], 5, &painted), None, "scale over 4");
+            assert_eq!(
+                level.new_map(game, [0, 0], 5, &painted),
+                None,
+                "scale over 4"
+            );
             assert_eq!(level.new_map(game, [0, 0], 0, &painted[..10]), None);
             assert_eq!(stale.new_map(game, [0, 0], 0, &painted), None);
 
@@ -4008,8 +4023,14 @@ mod environment_read_tests {
         let ore_key = mod_api::__private::block_key("minecraft:diamond_ore").unwrap();
         let gold_key = mod_api::__private::block_key("minecraft:gold_ore").unwrap();
 
-        assert_eq!(loaded.sections_with_block(&game, ore_key), Some(vec![-3, 1]));
-        assert_eq!(loaded.sections_with_block(&game, gold_key), Some(Vec::new()));
+        assert_eq!(
+            loaded.sections_with_block(&game, ore_key),
+            Some(vec![-3, 1])
+        );
+        assert_eq!(
+            loaded.sections_with_block(&game, gold_key),
+            Some(Vec::new())
+        );
         assert_eq!(unloaded.sections_with_block(&game, ore_key), None);
     }
 }

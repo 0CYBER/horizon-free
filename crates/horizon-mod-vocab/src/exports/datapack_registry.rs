@@ -1,7 +1,7 @@
 pub use world::datapack_registry::{
-    canonicalize_datapack_defaults, DatapackDecodeError, DatapackEntry, DatapackField,
-    DatapackFieldKind, DatapackRegistrationError, DatapackRegistryDeclaration,
-    DatapackRegistrySync, DatapackValue,
+    DatapackDecodeError, DatapackEntry, DatapackField, DatapackFieldKind,
+    DatapackRegistrationError, DatapackRegistryDeclaration, DatapackRegistrySync, DatapackValue,
+    canonicalize_datapack_defaults,
 };
 pub use world::datapack_registry_set::{
     DatapackCandidate, DatapackGenerationExhausted, DatapackHandle, DatapackLoadError,

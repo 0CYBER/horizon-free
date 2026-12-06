@@ -70,7 +70,10 @@ pub(super) struct NativeShaders {
     resolved: PathBuf,
     resolved_at: Option<Instant>,
     /// `shape`'s last reading, with the look and the outcome it was read for.
-    shape: Option<((Option<Instant>, Option<bool>), super::shader_packs::PickedPack)>,
+    shape: Option<(
+        (Option<Instant>, Option<bool>),
+        super::shader_packs::PickedPack,
+    )>,
     /// The runs of this frame's entity geometry that the pack's `[entity]` stage lights
     /// (`Game::lit_entity`), up to the renderer taking them (`Renderer::take_entity_runs`).
     pub entity_runs: std::cell::RefCell<EntityRuns>,
@@ -953,18 +956,34 @@ mod tests {
         let mut state = NativeShaders::default();
         state.resolve_path(&dir, "pack", true);
         assert!(traced(state.shape(None, read)));
-        assert!(traced(state.shape(None, read)), "the frame after gets the same reading");
+        assert!(
+            traced(state.shape(None, read)),
+            "the frame after gets the same reading"
+        );
         assert_eq!(reads.get(), 1, "every frame asks; the disk is read once");
         state.resolve_path(&dir, "pack", true);
         assert!(traced(state.shape(None, read)));
-        assert_eq!(reads.get(), 1, "a lookup before `LOOK_EVERY` doesn't look again");
-        assert!(!traced(state.shape(Some(true), read)), "a new outcome reads it again");
+        assert_eq!(
+            reads.get(),
+            1,
+            "a lookup before `LOOK_EVERY` doesn't look again"
+        );
+        assert!(
+            !traced(state.shape(Some(true), read)),
+            "a new outcome reads it again"
+        );
         assert_eq!(reads.get(), 2);
         state.resolved_at = Some(std::time::Instant::now() - super::LOOK_EVERY);
         state.resolve_path(&dir, "pack", true);
-        assert!(traced(state.shape(Some(true), read)), "a new look reads it again");
+        assert!(
+            traced(state.shape(Some(true), read)),
+            "a new look reads it again"
+        );
         state.check_now();
-        assert!(!traced(state.shape(Some(true), read)), "so does `check_now`");
+        assert!(
+            !traced(state.shape(Some(true), read)),
+            "so does `check_now`"
+        );
         assert_eq!(reads.get(), 4);
     }
 }

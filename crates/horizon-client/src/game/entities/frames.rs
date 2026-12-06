@@ -1540,7 +1540,11 @@ mod game_event_tests {
         let me = game.own_entity_id() as u32;
         assert_eq!(me, 1, "the blast's owner is this player");
         // (creative, the blast's owner is the player, the frame breaks)
-        for (creative, owned, breaks) in [(true, true, true), (false, true, false), (true, false, false)] {
+        for (creative, owned, breaks) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
             game.creative = creative;
             game.dropped.clear();
             game.item_frames.clear();
@@ -1548,7 +1552,8 @@ mod game_event_tests {
             f.fixed = true;
             game.item_frames.extend(vec![f]);
             game.combat = Default::default();
-            game.combat.blast_owner = owned.then(|| (me, horizon_client::text::Text::literal("Steve")));
+            game.combat.blast_owner =
+                owned.then(|| (me, horizon_client::text::Text::literal("Steve")));
             game.combat.blast_owner_player = owned;
             game.explosion_breaks_frames(
                 [0.5, 64.5, 1.0],
@@ -1560,7 +1565,10 @@ mod game_event_tests {
             if !breaks {
                 assert!(game.item_frames[0].item.is_some(), "{case}: the item stays");
             }
-            assert!(game.dropped.is_empty(), "{case}: a fixed frame drops nothing");
+            assert!(
+                game.dropped.is_empty(),
+                "{case}: a fixed frame drops nothing"
+            );
         }
     }
 }

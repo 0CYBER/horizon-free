@@ -1,7 +1,7 @@
 //! Who gets an input source: each player's game its own, a server's game none.
 
-use crate::game::execution_role::ExecutionRole;
 use super::play_input::input_source_for;
+use crate::game::execution_role::ExecutionRole;
 use horizon_client::input_source::{Factory, InputHost, InputSource};
 use horizon_hooks::input::Slot;
 use std::cell::Cell;
@@ -88,10 +88,16 @@ fn a_servers_game_leaves_the_registry_open() {
     ] {
         assert!(input_source_for(role, || SERVER_FIRST.get()).is_none());
     }
-    assert!(SERVER_FIRST.register(&FACTORY).is_ok(), "the slot isn't sealed");
+    assert!(
+        SERVER_FIRST.register(&FACTORY).is_ok(),
+        "the slot isn't sealed"
+    );
     assert!(input_source_for(ExecutionRole::Client, || SERVER_FIRST.get()).is_some());
 
     // A player's game reads the slot, which seals it.
     assert!(input_source_for(ExecutionRole::Client, || CLIENT_FIRST.get()).is_none());
-    assert!(CLIENT_FIRST.register(&FACTORY).is_err(), "too late after a player's game");
+    assert!(
+        CLIENT_FIRST.register(&FACTORY).is_err(),
+        "too late after a player's game"
+    );
 }

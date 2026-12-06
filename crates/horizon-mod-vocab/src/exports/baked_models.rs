@@ -1,5 +1,6 @@
 pub use client::baked_models::{
-    BakedModelEditError, BakedModelKey, BakedModelQuad, BakedModelView, BakedModels, BakedQuadChange,
+    BakedModelEditError, BakedModelKey, BakedModelQuad, BakedModelView, BakedModels,
+    BakedQuadChange,
 };
 mod __private {
     mod built {

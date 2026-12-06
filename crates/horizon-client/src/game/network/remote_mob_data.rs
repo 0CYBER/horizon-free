@@ -1283,13 +1283,21 @@ mod tests {
             let mut mob = fixture_mob(kind);
             apply(
                 &mut mob,
-                &[(19, s::OPTIONAL_LIVING_ENTITY_REFERENCE, Value::OptUuid(Some(uuid)))],
+                &[(
+                    19,
+                    s::OPTIONAL_LIVING_ENTITY_REFERENCE,
+                    Value::OptUuid(Some(uuid)),
+                )],
             );
             assert_eq!(mob.extra.owner, expected, "{kind} receives its owner");
 
             apply(
                 &mut mob,
-                &[(19, s::OPTIONAL_LIVING_ENTITY_REFERENCE, Value::OptUuid(None))],
+                &[(
+                    19,
+                    s::OPTIONAL_LIVING_ENTITY_REFERENCE,
+                    Value::OptUuid(None),
+                )],
             );
             assert_eq!(mob.extra.owner, None, "{kind} clears a removed owner");
         }

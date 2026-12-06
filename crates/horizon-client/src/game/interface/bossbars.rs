@@ -942,8 +942,7 @@ pub(super) mod audience_tests {
         use horizon_core::geometry::Vec3;
 
         super::super::native_entity_refs::tests::with_game(|game| {
-            game.player =
-                Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
             game.load_bossbars();
             assert!(!game.has_boss_bar_sources());
             assert!(game.bosses.sent.is_empty());
@@ -958,7 +957,12 @@ pub(super) mod audience_tests {
                 .push(ints);
             game.publish_boss_bars();
             assert!(!game.bosses.sent.is_empty());
-            assert!(!game.boss_overlay.bars(boss_overlay::now_millis()).is_empty());
+            assert!(
+                !game
+                    .boss_overlay
+                    .bars(boss_overlay::now_millis())
+                    .is_empty()
+            );
 
             game.bosses.remove_bar("test:skip_reset");
             game.publish_boss_bars();
@@ -967,7 +971,11 @@ pub(super) mod audience_tests {
                 game.bosses.sent.is_empty(),
                 "empty viewer maps must be pruned so publish_boss_bars can skip again"
             );
-            assert!(game.boss_overlay.bars(boss_overlay::now_millis()).is_empty());
+            assert!(
+                game.boss_overlay
+                    .bars(boss_overlay::now_millis())
+                    .is_empty()
+            );
         });
     }
 }

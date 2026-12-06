@@ -1,9 +1,6 @@
 use super::super::Target;
 use crate::game::Game;
-use horizon_client::{
-    command::Context,
-    text::Text,
-};
+use horizon_client::{command::Context, text::Text};
 use horizon_gameplay::commands::{
     entity::{EntityHost, EntityRef},
     host::R,

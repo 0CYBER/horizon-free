@@ -2,7 +2,6 @@
 //! server's own flying speed, and Ctrl-pick with `include_data` prints an
 //! avatar's profile.
 use crate::game::*;
-use mod_api::{self, Hooks, PlayerToggleFlightEvent, ServerHost};
 use horizon_client::{
     items::ItemStack,
     lan::{
@@ -23,6 +22,7 @@ use horizon_protocol::{
         play::{self, Clientbound as C, Serverbound as S},
     },
 };
+use mod_api::{self, Hooks, PlayerToggleFlightEvent, ServerHost};
 use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
 fn output(rx: &mpsc::Receiver<Out>) -> Vec<C> {
@@ -236,7 +236,11 @@ fn a_refused_flight_toggle_keeps_the_servers_flying_speed() {
 
 fn a_refused_flight_toggle_keeps_the_servers_flying_speed_in_own_process() {
     mod_platform::testing::with_mods(
-        vec![mod_api::ModEntry::new("refuse-flight", Box::new(RefuseFlight))].into(),
+        vec![mod_api::ModEntry::new(
+            "refuse-flight",
+            Box::new(RefuseFlight),
+        )]
+        .into(),
         || {
             let (mut game, rx) = lan_game("flight-abilities-test");
             game.lan_flight_toggled(1, true);
@@ -504,4 +508,3 @@ fn a_rider_flight_toggle_sends_one_ability_packet_from_the_client_tick() {
         assert!(game.player.as_ref().unwrap().flying);
     });
 }
-

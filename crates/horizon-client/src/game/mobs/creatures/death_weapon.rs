@@ -210,7 +210,9 @@ impl Game<'_> {
             };
             let direct = match &m.last_direct {
                 // A command or mod's explicit direct entity, which the damage type cannot name.
-                Some(Some(kind)) if source.as_ref().is_some_and(|s| s.kind == *kind) => source.clone(),
+                Some(Some(kind)) if source.as_ref().is_some_and(|s| s.kind == *kind) => {
+                    source.clone()
+                }
                 Some(Some(kind)) => Some(LootEntity {
                     kind: kind.clone(),
                     ..LootEntity::default()

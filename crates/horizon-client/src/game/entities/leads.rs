@@ -1397,10 +1397,12 @@ mod attach_tests {
             game.inventory[game.selected].is_some(),
             "the other player's lead is not spent"
         );
-        assert!(!game
-            .dropped
-            .iter()
-            .any(|d| &*d.stack.item == "minecraft:lead"));
+        assert!(
+            !game
+                .dropped
+                .iter()
+                .any(|d| &*d.stack.item == "minecraft:lead")
+        );
     }
 
     /// `Leashable.canHaveALeashAttachedTo` measures with the leashee's own

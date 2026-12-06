@@ -460,7 +460,9 @@ mod tests {
             let registry = game.pack.assets.registry;
             let water = registry.default_state("minecraft:water").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
-            let powder = registry.default_state("minecraft:red_concrete_powder").unwrap();
+            let powder = registry
+                .default_state("minecraft:red_concrete_powder")
+                .unwrap();
             let concrete = registry.default_state("minecraft:red_concrete").unwrap();
             game.world.set(0, 50, 0, stone).unwrap();
             game.world.set(0, 61, 0, water).unwrap();
@@ -492,7 +494,11 @@ mod tests {
                 game.tick_one_falling(0, &[]).unwrap();
                 ticks += 1;
             }
-            assert_eq!(game.world.block(0, 62, 0), concrete, "it sets in the top water cell");
+            assert_eq!(
+                game.world.block(0, 62, 0),
+                concrete,
+                "it sets in the top water cell"
+            );
             assert_eq!(game.world.block(0, 61, 0), water, "the water below stays");
             assert!(game.dropped.is_empty(), "it does not break into an item");
         });

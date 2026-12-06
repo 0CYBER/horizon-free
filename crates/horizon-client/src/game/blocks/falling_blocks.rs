@@ -308,7 +308,8 @@ impl Game<'_> {
             // moving piston's cell the place/drop/discard branch is skipped and
             // the entity goes on to the air drag below.
             let facts = self.res.facts();
-            if &*facts.get(self.world.block(at[0], at[1], at[2])).name != "minecraft:moving_piston" {
+            if &*facts.get(self.world.block(at[0], at[1], at[2])).name != "minecraft:moving_piston"
+            {
                 return Ok(FallStep::Landed(at));
             }
             f.velocity = f.velocity.multiply(Vec3::new(0.7, -0.5, 0.7));
@@ -323,12 +324,20 @@ impl Game<'_> {
     }
     /// `FallingBlockEntity.tick`'s `isStuckInWater`: a concrete-powder block
     /// whose cell `at` holds water stops falling there.
-    pub(in crate::game) fn concrete_stuck_in_water(&self, state: BlockStateId, at: [i32; 3]) -> bool {
+    pub(in crate::game) fn concrete_stuck_in_water(
+        &self,
+        state: BlockStateId,
+        at: [i32; 3],
+    ) -> bool {
         self.res
             .behaviours()
             .data(state)
             .is(horizon_world::level::classes::Class::ConcretePowder)
-            && self.res.facts().get(self.world.block(at[0], at[1], at[2])).fluid
+            && self
+                .res
+                .facts()
+                .get(self.world.block(at[0], at[1], at[2]))
+                .fluid
                 == horizon_client::blocks::Fluid::Water
     }
     /// `Entity.spawnAtLocation`: an item entity where the block was.

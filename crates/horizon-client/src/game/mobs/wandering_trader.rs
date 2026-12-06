@@ -72,12 +72,7 @@ impl Game<'_> {
     }
     /// The closest bell (`PoiTypes.MEETING`) within `range` blocks.
     fn nearest_bell(&self, from: [i32; 3], range: i32) -> Option<[i32; 3]> {
-        horizon_gameplay::wandering_trader::nearest_bell(
-            &self.world,
-            self.res.facts(),
-            from,
-            range,
-        )
+        horizon_gameplay::wandering_trader::nearest_bell(&self.world, self.res.facts(), from, range)
     }
 }
 

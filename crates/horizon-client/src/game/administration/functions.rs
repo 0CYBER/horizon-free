@@ -3884,7 +3884,9 @@ mod required_tag_tests {
             }
             store.function_tags.insert(
                 "minecraft:tick".into(),
-                ids.iter().map(|id| ((*id).to_owned(), true, false)).collect(),
+                ids.iter()
+                    .map(|id| ((*id).to_owned(), true, false))
+                    .collect(),
             );
             store
         };

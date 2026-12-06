@@ -99,7 +99,7 @@ impl Game<'_> {
                 game.selected = selected;
                 game.station_command(words)
             })
-                .ok_or("could not enter the owner's player state")?
+            .ok_or("could not enter the owner's player state")?
         });
         if result.is_ok()
             && words[0] == "effect"

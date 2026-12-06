@@ -204,7 +204,10 @@ impl QuietLog {
         f.ran += b.ran;
         f.failed += b.failed;
         f.dropped += b.dropped;
-        if self.last.is_some_and(|t| now.duration_since(t) < Self::EVERY) {
+        if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < Self::EVERY)
+        {
             return None;
         }
         self.last = Some(now);
@@ -233,7 +236,13 @@ impl QuietLog {
 
 /// The batch's line in the server's log.
 fn summary(name: &str, b: &QuietBatch) -> String {
-    log_line(name, &format!("mod {}", b.mod_id), b.ran, b.failed, b.dropped)
+    log_line(
+        name,
+        &format!("mod {}", b.mod_id),
+        b.ran,
+        b.failed,
+        b.dropped,
+    )
 }
 
 fn log_line(name: &str, source: &str, ran: usize, failed: usize, dropped: usize) -> String {

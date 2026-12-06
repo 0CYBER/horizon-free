@@ -12,7 +12,8 @@ use std::sync::Arc;
 fn a_queued_gateway_survives_a_save_and_is_placed_whole_only_in_the_end() {
     let mut resources = None;
     let mut game = server_game(&mut resources);
-    let world = std::env::temp_dir().join(format!("horizon-pending-gateway-{}", std::process::id()));
+    let world =
+        std::env::temp_dir().join(format!("horizon-pending-gateway-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&world);
     game.world_root = world.clone();
     game.dim = Dim::End;

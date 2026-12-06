@@ -138,7 +138,10 @@ fn a_refused_locked_container_still_awards_its_open_stat() {
             "minecraft:interact_with_blast_furnace",
         ),
         ("minecraft:smoker", "minecraft:interact_with_smoker"),
-        ("minecraft:brewing_stand", "minecraft:interact_with_brewingstand"),
+        (
+            "minecraft:brewing_stand",
+            "minecraft:interact_with_brewingstand",
+        ),
     ]
     .iter()
     .enumerate()

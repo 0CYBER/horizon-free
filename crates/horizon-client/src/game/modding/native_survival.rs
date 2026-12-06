@@ -231,7 +231,9 @@ mod tests {
             parts.as_ref(),
             &block_state::current().unwrap(),
             registry,
-            Arc::new(super::super::native_world_read::prepare_block_tags(&block_tags)),
+            Arc::new(super::super::native_world_read::prepare_block_tags(
+                &block_tags,
+            )),
         );
         let root = std::env::temp_dir().join("horizon-survival-no-settings");
         let load = LoadContext::new(

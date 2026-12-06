@@ -2349,13 +2349,10 @@ impl Game<'_> {
                 MobEvent::Sound(name, at, volume, pitch) => {
                     self.audio.play(&full_id(name), Some(at), volume, pitch)
                 }
-                MobEvent::SourcedSound(name, source, at, volume, pitch) => self.audio.play_on(
-                    source.index(),
-                    &full_id(name),
-                    Some(at),
-                    volume,
-                    pitch,
-                ),
+                MobEvent::SourcedSound(name, source, at, volume, pitch) => {
+                    self.audio
+                        .play_on(source.index(), &full_id(name), Some(at), volume, pitch)
+                }
                 MobEvent::ProfessionWorkSound(name, at, volume, pitch) => {
                     self.audio.play(&name, Some(at), volume, pitch)
                 }
@@ -5673,7 +5670,11 @@ impl Game<'_> {
                                 let victim = self.mob_entity(m);
                                 let weapon =
                                     p.arrow.as_ref().and_then(|a| a.fired_from_weapon.as_ref());
-                                match arrow.arrow.as_mut().and_then(|a| a.pierced_and_killed.as_mut()) {
+                                match arrow
+                                    .arrow
+                                    .as_mut()
+                                    .and_then(|a| a.pierced_and_killed.as_mut())
+                                {
                                     Some(list) => {
                                         if killed {
                                             list.push(victim);
@@ -5681,7 +5682,9 @@ impl Game<'_> {
                                         let victims = list.clone();
                                         self.trigger_killed_by_arrow(&victims, weapon);
                                     }
-                                    None if killed => self.trigger_killed_by_arrow(&[victim], weapon),
+                                    None if killed => {
+                                        self.trigger_killed_by_arrow(&[victim], weapon)
+                                    }
                                     None => {}
                                 }
                             }
@@ -6030,7 +6033,10 @@ impl Game<'_> {
                         self.spawn_mob_raw("minecraft:endermite", [from.x, from.y, from.z], false);
                     }
                     // ServerPlayer.teleport: removeVehicle before the placement.
-                    let origin = self.player.as_ref().map(|pl| [pl.position.x, pl.position.y, pl.position.z]);
+                    let origin = self
+                        .player
+                        .as_ref()
+                        .map(|pl| [pl.position.x, pl.position.y, pl.position.z]);
                     section_steps::teleport_player(self, to);
                     if let Some(origin) = origin {
                         self.acting_teleport_cause(origin, "ender_pearl");
@@ -9102,9 +9108,7 @@ mod local_sound_event_tests {
             Some(&1)
         );
         assert_eq!(
-            game.audio
-                .heard
-                .get("minecraft:block.amethyst_block.chime"),
+            game.audio.heard.get("minecraft:block.amethyst_block.chime"),
             Some(&1)
         );
         let shared = game.audio.capture.as_ref().unwrap();

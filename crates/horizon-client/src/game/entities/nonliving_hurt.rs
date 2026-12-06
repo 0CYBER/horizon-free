@@ -105,7 +105,11 @@ impl Game<'_> {
             };
             let vanilla = self.saved_refuses_damage(id, "minecraft:cactus", false);
             let refused = crate::game::entity::damage_level_of!(self).invulnerability_check(
-                horizon_client::health::Hurting::Entity(id as i32, "minecraft:experience_orb", source),
+                horizon_client::health::Hurting::Entity(
+                    id as i32,
+                    "minecraft:experience_orb",
+                    source,
+                ),
                 vanilla,
             );
             !refused && self.orbs[i].hurt(1.0)

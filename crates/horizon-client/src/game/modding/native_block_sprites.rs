@@ -408,7 +408,11 @@ mod sprite_pixels_tests {
                 "stone is opaque"
             );
             assert!(
-                stone.as_chunks::<4>().0.iter().any(|p| p[..3] != stone[..3]),
+                stone
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[..3] != stone[..3]),
                 "stone is not one flat colour"
             );
             assert!(

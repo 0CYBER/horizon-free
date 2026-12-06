@@ -78,18 +78,24 @@ impl Game<'_> {
             return None;
         }
         let bottom = world.shape.min_y;
-        if max[1] <= bottom || i64::from(min[1]) >= i64::from(bottom) + i64::from(world.shape.height)
+        if max[1] <= bottom
+            || i64::from(min[1]) >= i64::from(bottom) + i64::from(world.shape.height)
         {
             return None;
         }
         // `max` is past the box, so its last block is `max - 1`: no overflow, min < max.
-        let (chunk_min, chunk_max) = ([min[0] >> 4, min[2] >> 4], [(max[0] - 1) >> 4, (max[2] - 1) >> 4]);
+        let (chunk_min, chunk_max) = (
+            [min[0] >> 4, min[2] >> 4],
+            [(max[0] - 1) >> 4, (max[2] - 1) >> 4],
+        );
         let across = |axis: usize| i64::from(chunk_max[axis]) - i64::from(chunk_min[axis]) + 1;
         if across(0) * across(1) > MAX_BLOCK_ENTITY_CHUNKS {
             return None;
         }
         let inside = |(x, y, z): (i32, i32, i32)| {
-            (min[0]..max[0]).contains(&x) && (min[1]..max[1]).contains(&y) && (min[2]..max[2]).contains(&z)
+            (min[0]..max[0]).contains(&x)
+                && (min[1]..max[1]).contains(&y)
+                && (min[2]..max[2]).contains(&z)
         };
         let mut found = Vec::new();
         for chunk_x in chunk_min[0]..=chunk_max[0] {
@@ -654,7 +660,9 @@ impl Game<'_> {
         }
         self.journal_block_entity(key);
         match self.world.block_entities.get_mut(&key) {
-            Some(BlockEntity::Banner(banner)) => banner.name = name.map(|name| Tag::String(name.into())),
+            Some(BlockEntity::Banner(banner)) => {
+                banner.name = name.map(|name| Tag::String(name.into()))
+            }
             _ => {
                 match name {
                     Some(name) => self.world.block_names.insert(key, Tag::String(name.into())),
@@ -857,9 +865,21 @@ mod tests {
             let level = game.level("minecraft:overworld").unwrap();
             let state = |id: &str| game.pack.assets.registry.default_state(id).unwrap();
             let placed = [
-                ((20, 70, 3), state("minecraft:daylight_detector"), BlockEntity::DaylightDetector),
-                ((1, 64, 1), state("minecraft:chest"), BlockEntity::Chest(vec![None; 27])),
-                ((1, 64, 0), state("minecraft:barrel"), BlockEntity::Chest(vec![None; 27])),
+                (
+                    (20, 70, 3),
+                    state("minecraft:daylight_detector"),
+                    BlockEntity::DaylightDetector,
+                ),
+                (
+                    (1, 64, 1),
+                    state("minecraft:chest"),
+                    BlockEntity::Chest(vec![None; 27]),
+                ),
+                (
+                    (1, 64, 0),
+                    state("minecraft:barrel"),
+                    BlockEntity::Chest(vec![None; 27]),
+                ),
             ];
             for ((x, y, z), block, entity) in placed {
                 game.world.set(x, y, z, block).unwrap();
@@ -939,7 +959,10 @@ mod tests {
                 assert!(game.block_entity(level, pos).is_none());
                 Err(())
             });
-            assert!(game.block_entity(level, pos).is_some(), "the abort puts it back");
+            assert!(
+                game.block_entity(level, pos).is_some(),
+                "the abort puts it back"
+            );
             assert!(matches!(
                 game.world.block_entities.get(&(1, 64, 1)),
                 Some(BlockEntity::Chest(items)) if items[0].as_ref().is_some_and(|s| s.count == 3)
@@ -953,7 +976,10 @@ mod tests {
                     Err(())
                 });
             }
-            assert_eq!(game.world.block_entities.generation(&(1, 64, 1)), generation);
+            assert_eq!(
+                game.world.block_entities.generation(&(1, 64, 1)),
+                generation
+            );
 
             // A block a mod set over it in the transaction stays, without the chest under it.
             let stone = game
@@ -997,7 +1023,10 @@ mod tests {
                 Err(())
             });
             assert_eq!(game.world.block(1, 64, 1), chest);
-            assert_ne!(game.world.block_entities.generation(&(1, 64, 1)), generation);
+            assert_ne!(
+                game.world.block_entities.generation(&(1, 64, 1)),
+                generation
+            );
             assert!(matches!(
                 game.world.block_entities.get(&(1, 64, 1)),
                 Some(BlockEntity::Chest(items)) if items.iter().all(Option::is_none)
@@ -1047,8 +1076,14 @@ mod tests {
             assert!(game.block_entity(level, pos).is_none());
             assert!(!game.world.block_names.contains_key(&(1, 64, 1)));
             assert_eq!(game.world.block(1, 64, 1), chest, "the block stays");
-            assert!(!game.level_remove_block_entity(level, pos), "nothing left there");
-            assert!(!game.level_remove_block_entity(level, [40, 64, 1]), "not loaded");
+            assert!(
+                !game.level_remove_block_entity(level, pos),
+                "nothing left there"
+            );
+            assert!(
+                !game.level_remove_block_entity(level, [40, 64, 1]),
+                "not loaded"
+            );
 
             // An end gateway's beam goes with it, and an abort puts it back as it was.
             let gateway = [3, 64, 3];

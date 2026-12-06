@@ -49,7 +49,10 @@ fn an_entity_kept_out_of_the_saves_is_not_written_until_put_back() {
         assert!(!game.entity_set_saved(pig, false));
         // Unloading the chunk writes what is left, and takes the kept entity away unwritten.
         let unloaded = game.entity_chunks(&keys, true);
-        assert_eq!(unloaded.iter().map(|(_, tags)| tags.len()).sum::<usize>(), 1);
+        assert_eq!(
+            unloaded.iter().map(|(_, tags)| tags.len()).sum::<usize>(),
+            1
+        );
     });
 }
 
@@ -64,7 +67,12 @@ fn a_rider_does_not_carry_a_kept_out_vehicle_into_its_file() {
         game.native_joins_skip();
         let dimension = game.dim.id().to_owned();
         let id = game
-            .summon(&dimension, "minecraft:pig", [1.5, 70.0, 1.5], Compound::new())
+            .summon(
+                &dimension,
+                "minecraft:pig",
+                [1.5, 70.0, 1.5],
+                Compound::new(),
+            )
             .expect("a summoned entity");
         let pig = game.entity(id).expect("its handle");
         // `ServerPlayer.saveParentVehicle`: the ridden pig is the root vehicle.
@@ -87,7 +95,12 @@ fn an_entity_kept_out_of_the_saves_stays_out_after_a_change_of_level() {
         game.native_joins_skip();
         let dimension = game.dim.id().to_owned();
         let id = game
-            .summon(&dimension, "minecraft:pig", [1.5, 70.0, 1.5], Compound::new())
+            .summon(
+                &dimension,
+                "minecraft:pig",
+                [1.5, 70.0, 1.5],
+                Compound::new(),
+            )
             .expect("a summoned entity");
         let pig = game.entity(id).expect("its handle");
         assert!(game.entity_set_saved(pig, false));
@@ -97,7 +110,11 @@ fn an_entity_kept_out_of_the_saves_stays_out_after_a_change_of_level() {
             assert!(found.iter().all(|(_, tags)| tags.is_empty()));
             // Written once with the flag off, to carry the entity's own tag across.
             assert!(game.entity_set_saved(pig, true));
-            let tags: Vec<_> = game.entity_chunks(&keys, false).into_iter().flat_map(|(_, t)| t).collect();
+            let tags: Vec<_> = game
+                .entity_chunks(&keys, false)
+                .into_iter()
+                .flat_map(|(_, t)| t)
+                .collect();
             assert_eq!(tags.len(), 1);
             assert!(game.entity_set_saved(pig, false));
             tags.into_iter().next().unwrap()
@@ -121,7 +138,11 @@ fn an_entity_kept_out_of_the_saves_stays_out_after_a_change_of_level() {
         );
         let moved = game.entity(moved).expect("its handle");
         assert!(game.entity_set_saved(moved, true));
-        let saved: usize = game.entity_chunks(&keys, false).iter().map(|(_, t)| t.len()).sum();
+        let saved: usize = game
+            .entity_chunks(&keys, false)
+            .iter()
+            .map(|(_, t)| t.len())
+            .sum();
         assert_eq!(saved, 1);
     });
 }

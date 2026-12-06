@@ -1579,7 +1579,8 @@ impl Game<'_> {
                 candidates.clear();
                 for (pos, &(ai, ci)) in list.iter().enumerate() {
                     let a = &tree.list[ai];
-                    if self.adv.progress.done(a) || self.adv.progress.has(&a.id, &a.criteria[ci].name)
+                    if self.adv.progress.done(a)
+                        || self.adv.progress.has(&a.id, &a.criteria[ci].name)
                     {
                         continue;
                     }

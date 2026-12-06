@@ -3192,7 +3192,10 @@ mod tests {
     #[test]
     fn a_relist_leaves_the_servers_input_as_it_is() {
         use horizon_client::{
-            banner::Banners, brewing::Brewing, crafting::Recipes, menu::Env,
+            banner::Banners,
+            brewing::Brewing,
+            crafting::Recipes,
+            menu::Env,
             stations::{StationRecipes, Stonecutting},
         };
         let root = std::env::temp_dir().join(format!("horizon-relist-{}", std::process::id()));
@@ -3238,7 +3241,12 @@ mod tests {
         s.inputs[0] = Some(input.clone());
         s.relist_stonecutter(&env);
         assert_eq!(s.inputs[0], Some(input));
-        let listed: Vec<_> = s.stone.recipes.iter().map(|r| r.result.item.to_string()).collect();
+        let listed: Vec<_> = s
+            .stone
+            .recipes
+            .iter()
+            .map(|r| r.result.item.to_string())
+            .collect();
         assert_eq!(listed, ["minecraft:stone_bricks"]);
     }
 }

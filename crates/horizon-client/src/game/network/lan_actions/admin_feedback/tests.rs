@@ -10,9 +10,9 @@ use crate::game::Game;
 use crate::game::lan::LanSettings;
 use crate::game::lan_actions::GuestCommand;
 use horizon_client::lan::{Joined, NetConfig, Out, PlayerSender, guest::Guest, hub::HubConfig};
+use horizon_core::nbt::Tag;
 use horizon_protocol::packets::configuration::ClientInformation;
 use horizon_protocol::packets::play::Clientbound as C;
-use horizon_core::nbt::Tag;
 use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
 const ISSUER: u32 = 2;

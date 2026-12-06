@@ -214,7 +214,11 @@ fn a_client_reads_the_entities_and_menu_the_server_shows_it() {
     assert_eq!(game.entity_vehicle(me), None);
     assert_eq!(game.entity_vehicle(stand), None);
     // A retained relationship cannot resolve a vehicle the client lacks.
-    game.remote.as_mut().unwrap().passenger_vehicles.insert(20, 999);
+    game.remote
+        .as_mut()
+        .unwrap()
+        .passenger_vehicles
+        .insert(20, 999);
     assert_eq!(game.entity_vehicle(stand), None);
     game.remote.as_mut().unwrap().passenger_vehicles.remove(&20);
 

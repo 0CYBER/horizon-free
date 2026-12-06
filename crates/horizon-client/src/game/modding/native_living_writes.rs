@@ -1082,15 +1082,20 @@ mod tests {
 #[cfg(test)]
 mod sprint_tests {
     use super::super::native_entity_refs::tests::with_game;
-    use horizon_core::geometry::Vec3;
     use horizon_client::mobs::Mob;
+    use horizon_core::geometry::Vec3;
 
     #[test]
     #[ignore = "daily"]
     fn living_set_sprinting_writes_a_mob_and_marks_it_for_sync() {
         with_game(|game| {
             game.options.dedicated = Some(Vec::new());
-            let kind = game.res.mob_types().get("minecraft:zombie").unwrap().clone();
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
             game.mobs.push(Mob::new(42, kind, Vec3::ZERO, 0.0));
             let living = game.living(game.entity(42).unwrap()).unwrap();
             game.mobs[0].needs_sync = false;

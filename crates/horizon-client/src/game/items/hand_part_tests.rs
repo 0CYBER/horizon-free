@@ -150,10 +150,7 @@ fn a_part_decides_whether_the_hand_lowers_for_a_new_stack() {
                     &[(0.6, 1), (0.2, 1), (0.0, 1), (0.4, 1), (0.8, 1), (1.0, 1)],
                 );
                 // The slot-aware hook arrived with that `true`.
-                assert_eq!(
-                    SLOT_ASKED.lock().unwrap()[0],
-                    ("mainhand".to_owned(), true)
-                );
+                assert_eq!(SLOT_ASKED.lock().unwrap()[0], ("mainhand".to_owned(), true));
 
                 // From one stick to two in the same slot: vanilla dips, the part's
                 // `false` shows them at once.

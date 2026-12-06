@@ -246,11 +246,7 @@ fn tag_contains(env: &PredicateEnv<'_>, registry: &str, tag: &str, candidate: &s
 }
 
 /// `CollectionPredicate.test`: `contains`, `count`, and `size`.
-fn matches_collection<T>(
-    pred: &Tag,
-    elements: &[T],
-    test_elem: impl Fn(&Tag, &T) -> bool,
-) -> bool {
+fn matches_collection<T>(pred: &Tag, elements: &[T], test_elem: impl Fn(&Tag, &T) -> bool) -> bool {
     let Tag::Compound(c) = pred else {
         return false;
     };
@@ -1104,10 +1100,7 @@ fn exact_component_equals(
             let (Some(a), Some(b)) = (list_slice(have), list_slice(want)) else {
                 return false;
             };
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b)
-                    .all(|(x, y)| text_component_equal(x, y))
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| text_component_equal(x, y))
         }
         "minecraft:fireworks" => {
             matches!((norm_fireworks(have), norm_fireworks(want)), (Some(a), Some(b)) if a == b)
@@ -1140,7 +1133,9 @@ fn exact_component_equals(
             matches!((tag_str(have), tag_str(want)), (Some(a), Some(b)) if canonical_id(&a) == canonical_id(&b))
         }
         "minecraft:instrument" => instrument_equal(have, want),
-        "minecraft:map_color" => matches!((int_of(have), int_of(want)), (Some(a), Some(b)) if a == b),
+        "minecraft:map_color" => {
+            matches!((int_of(have), int_of(want)), (Some(a), Some(b)) if a == b)
+        }
         "minecraft:interact_animation" => {
             matches!((SwingAnimation::decode(have), SwingAnimation::decode(want)), (Some(a), Some(b)) if a == b)
         }
@@ -1658,7 +1653,9 @@ fn instrument_equal(a: &Tag, b: &Tag) -> bool {
                 ca.get(&"use_duration".into()).and_then(float_of),
                 cb.get(&"use_duration".into()).and_then(float_of),
             ) {
-                (Some(da), Some(db)) if da.is_finite() && da > 0.0 && db.is_finite() && db > 0.0 => {
+                (Some(da), Some(db))
+                    if da.is_finite() && da > 0.0 && db.is_finite() && db > 0.0 =>
+                {
                     f32_bits_key(da) == f32_bits_key(db)
                 }
                 _ => false,
@@ -1667,7 +1664,9 @@ fn instrument_equal(a: &Tag, b: &Tag) -> bool {
                 ca.get(&"range".into()).and_then(float_of),
                 cb.get(&"range".into()).and_then(float_of),
             ) {
-                (Some(ra), Some(rb)) if ra.is_finite() && ra > 0.0 && rb.is_finite() && rb > 0.0 => {
+                (Some(ra), Some(rb))
+                    if ra.is_finite() && ra > 0.0 && rb.is_finite() && rb > 0.0 =>
+                {
                     f32_bits_key(ra) == f32_bits_key(rb)
                 }
                 _ => false,
@@ -2271,10 +2270,7 @@ struct NormMobEffect {
     show_icon: bool,
 }
 
-fn validate_mob_effect_details(
-    tag: &Tag,
-    depth: usize,
-) -> Option<(u8, i32, bool, bool, bool)> {
+fn validate_mob_effect_details(tag: &Tag, depth: usize) -> Option<(u8, i32, bool, bool, bool)> {
     if depth > MAX_NESTING_DEPTH {
         return None;
     }
@@ -2719,19 +2715,17 @@ mod tests {
         );
         defaults.insert(
             "minecraft:writable_book".into(),
-            with_extra(
-                r#"{"minecraft:max_stack_size": 1, "minecraft:writable_book_content": {}}"#,
-            ),
+            with_extra(r#"{"minecraft:max_stack_size": 1, "minecraft:writable_book_content": {}}"#),
         );
         defaults.insert(
             "minecraft:enchanted_book".into(),
-            with_extra(
-                r#"{"minecraft:max_stack_size": 1, "minecraft:stored_enchantments": {}}"#,
-            ),
+            with_extra(r#"{"minecraft:max_stack_size": 1, "minecraft:stored_enchantments": {}}"#),
         );
         defaults.insert(
             "minecraft:music_disc_cat".into(),
-            with_extra(r#"{"minecraft:max_stack_size": 1, "minecraft:jukebox_playable": "minecraft:cat"}"#),
+            with_extra(
+                r#"{"minecraft:max_stack_size": 1, "minecraft:jukebox_playable": "minecraft:cat"}"#,
+            ),
         );
         defaults.insert(
             "minecraft:potion".into(),
@@ -2780,28 +2774,64 @@ mod tests {
 
         // 1. custom_data~{}: CustomDataPredicate defaults absent component to CustomData.EMPTY.
         let plain_stone = stack_with("minecraft:stone", 1, None);
-        assert!(stack_matches_in(&env, &pred("[minecraft:custom_data~{}]"), &plain_stone));
-        assert!(stack_matches_in(&env, &pred(r#"[minecraft:custom_data~"{}"]"#), &plain_stone));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:custom_data~{a:1b}]"), &plain_stone));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:custom_data~{}]"),
+            &plain_stone
+        ));
+        assert!(stack_matches_in(
+            &env,
+            &pred(r#"[minecraft:custom_data~"{}"]"#),
+            &plain_stone
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:custom_data~{a:1b}]"),
+            &plain_stone
+        ));
         let tagged_stone = stack_with(
             "minecraft:stone",
             1,
             Some(r#"{"minecraft:custom_data":{a:1b,b:2}}"#),
         );
-        assert!(stack_matches_in(&env, &pred("[minecraft:custom_data~{a:1b}]"), &tagged_stone));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:custom_data~{a:1}]"), &tagged_stone));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:custom_data~{a:1b}]"),
+            &tagged_stone
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:custom_data~{a:1}]"),
+            &tagged_stone
+        ));
 
         // 2. enchantments~[] and stored_enchantments~[]: plain stack has prototype enchantments={}.
-        assert!(stack_matches_in(&env, &pred("[minecraft:enchantments~[]]"), &plain_stone));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:stored_enchantments~[]]"), &plain_stone));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:enchantments~[]]"),
+            &plain_stone
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:stored_enchantments~[]]"),
+            &plain_stone
+        ));
         let plain_ench_book = stack_with("minecraft:enchanted_book", 1, None);
-        assert!(stack_matches_in(&env, &pred("[minecraft:stored_enchantments~[]]"), &plain_ench_book));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:stored_enchantments~[]]"),
+            &plain_ench_book
+        ));
         let no_ench_stone = stack_with(
             "minecraft:stone",
             1,
             Some(r#"{"!minecraft:enchantments":{}}"#),
         );
-        assert!(!stack_matches_in(&env, &pred("[minecraft:enchantments~[]]"), &no_ench_stone));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:enchantments~[]]"),
+            &no_ench_stone
+        ));
         let sharp_sword = stack_with(
             "minecraft:diamond_sword",
             1,
@@ -2809,23 +2839,51 @@ mod tests {
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:enchantments~[{enchantments:"minecraft:sharpness",levels:{min:2}}]]"#),
+            &pred(
+                r#"[minecraft:enchantments~[{enchantments:"minecraft:sharpness",levels:{min:2}}]]"#
+            ),
             &sharp_sword
         ));
         assert!(!stack_matches_in(
             &env,
-            &pred(r#"[minecraft:enchantments~[{enchantments:"minecraft:sharpness",levels:{min:4}}]]"#),
+            &pred(
+                r#"[minecraft:enchantments~[{enchantments:"minecraft:sharpness",levels:{min:4}}]]"#
+            ),
             &sharp_sword
         ));
-        assert!(stack_matches_in(&env, &pred("[minecraft:enchantments~[{}]]"), &sharp_sword));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:enchantments~[{}]]"), &plain_stone));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:enchantments~[{}]]"),
+            &sharp_sword
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:enchantments~[{}]]"),
+            &plain_stone
+        ));
 
         // 3. damage~: both damage and durability bounds, respecting prototype and !damage removal.
         let plain_sword = stack_with("minecraft:diamond_sword", 1, None);
-        assert!(stack_matches_in(&env, &pred("[minecraft:damage~{damage:0}]"), &plain_sword));
-        assert!(stack_matches_in(&env, &pred("[minecraft:damage~{durability:1561}]"), &plain_sword));
-        assert!(stack_matches_in(&env, &pred("[minecraft:damage~{durability:{min:1000}}]"), &plain_sword));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:damage~{damage:0}]"), &plain_stone));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:damage~{damage:0}]"),
+            &plain_sword
+        ));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:damage~{durability:1561}]"),
+            &plain_sword
+        ));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:damage~{durability:{min:1000}}]"),
+            &plain_sword
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:damage~{damage:0}]"),
+            &plain_stone
+        ));
         let worn_sword = stack_with(
             "minecraft:diamond_sword",
             1,
@@ -2841,21 +2899,41 @@ mod tests {
             1,
             Some(r#"{"!minecraft:damage":{}}"#),
         );
-        assert!(!stack_matches_in(&env, &pred("[minecraft:damage~{}]"), &no_dmg_sword));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:damage~{}]"),
+            &no_dmg_sword
+        ));
 
         // 4. fireworks~ and firework_explosion~: prototype rocket has flight_duration=1, explosions=[].
         let plain_rocket = stack_with("minecraft:firework_rocket", 1, None);
-        assert!(stack_matches_in(&env, &pred("[minecraft:fireworks~{flight_duration:1}]"), &plain_rocket));
-        assert!(stack_matches_in(&env, &pred("[minecraft:fireworks~{explosions:{size:0}}]"), &plain_rocket));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:fireworks~{flight_duration:2}]"), &plain_rocket));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:fireworks~{flight_duration:1}]"),
+            &plain_rocket
+        ));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:fireworks~{explosions:{size:0}}]"),
+            &plain_rocket
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:fireworks~{flight_duration:2}]"),
+            &plain_rocket
+        ));
         let star_rocket = stack_with(
             "minecraft:firework_rocket",
             1,
-            Some(r#"{"minecraft:fireworks":{flight_duration:2b,explosions:[{shape:"star",has_twinkle:1b}]}}"#),
+            Some(
+                r#"{"minecraft:fireworks":{flight_duration:2b,explosions:[{shape:"star",has_twinkle:1b}]}}"#,
+            ),
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:fireworks~{flight_duration:2,explosions:{contains:[{shape:"star",has_twinkle:true,has_trail:false}]}}]"#),
+            &pred(
+                r#"[minecraft:fireworks~{flight_duration:2,explosions:{contains:[{shape:"star",has_twinkle:true,has_trail:false}]}}]"#
+            ),
             &star_rocket
         ));
         let star = stack_with(
@@ -2865,15 +2943,29 @@ mod tests {
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:firework_explosion~{shape:"creeper",has_trail:true,has_twinkle:false}]"#),
+            &pred(
+                r#"[minecraft:firework_explosion~{shape:"creeper",has_trail:true,has_twinkle:false}]"#
+            ),
             &star
         ));
 
         // 5. container~ and bundle_contents~: empty prototypes & nested ItemPredicates.
         let plain_shulker = stack_with("minecraft:shulker_box", 1, None);
-        assert!(stack_matches_in(&env, &pred("[minecraft:container~{items:{size:0}}]"), &plain_shulker));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:container~{items:{size:{min:1}}}]"), &plain_shulker));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:container~{items:{size:0}}]"), &plain_stone));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:container~{items:{size:0}}]"),
+            &plain_shulker
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:container~{items:{size:{min:1}}}]"),
+            &plain_shulker
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:container~{items:{size:0}}]"),
+            &plain_stone
+        ));
         let filled_shulker = stack_with(
             "minecraft:shulker_box",
             1,
@@ -2881,7 +2973,9 @@ mod tests {
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:container~{items:{size:1,contains:[{items:"minecraft:stone",count:3}]}}]"#),
+            &pred(
+                r#"[minecraft:container~{items:{size:1,contains:[{items:"minecraft:stone",count:3}]}}]"#
+            ),
             &filled_shulker
         ));
         let filled_bundle = stack_with(
@@ -2891,21 +2985,33 @@ mod tests {
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:bundle_contents~{items:{count:[{test:{items:"minecraft:stone"},count:1}]}}]"#),
+            &pred(
+                r#"[minecraft:bundle_contents~{items:{count:[{test:{items:"minecraft:stone"},count:1}]}}]"#
+            ),
             &filled_bundle
         ));
 
         // 6. attribute_modifiers~: plain stacks have prototype []; diamond_sword has attack_damage.
-        assert!(stack_matches_in(&env, &pred("[minecraft:attribute_modifiers~{modifiers:{size:0}}]"), &plain_stone));
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:attribute_modifiers~{modifiers:{size:{min:1},contains:[{attribute:"minecraft:attack_damage",amount:6.0d,operation:"add_value",slot:"mainhand"}]}}]"#),
+            &pred("[minecraft:attribute_modifiers~{modifiers:{size:0}}]"),
+            &plain_stone
+        ));
+        assert!(stack_matches_in(
+            &env,
+            &pred(
+                r#"[minecraft:attribute_modifiers~{modifiers:{size:{min:1},contains:[{attribute:"minecraft:attack_damage",amount:6.0d,operation:"add_value",slot:"mainhand"}]}}]"#
+            ),
             &plain_sword
         ));
 
         // 7. writable_book_content~ and written_book_content~.
         let plain_book = stack_with("minecraft:writable_book", 1, None);
-        assert!(stack_matches_in(&env, &pred("[minecraft:writable_book_content~{pages:{size:0}}]"), &plain_book));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:writable_book_content~{pages:{size:0}}]"),
+            &plain_book
+        ));
         let draft_book = stack_with(
             "minecraft:writable_book",
             1,
@@ -2919,11 +3025,15 @@ mod tests {
         let written = stack_with(
             "minecraft:written_book",
             1,
-            Some(r#"{"minecraft:written_book_content":{title:"Tales",author:"Alex",pages:["Page 1"]}}"#),
+            Some(
+                r#"{"minecraft:written_book_content":{title:"Tales",author:"Alex",pages:["Page 1"]}}"#,
+            ),
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:written_book_content~{author:"Alex",title:"Tales",generation:0,resolved:false,pages:{contains:["Page 1"]}}]"#),
+            &pred(
+                r#"[minecraft:written_book_content~{author:"Alex",title:"Tales",generation:0,resolved:false,pages:{contains:["Page 1"]}}]"#
+            ),
             &written
         ));
 
@@ -2935,7 +3045,9 @@ mod tests {
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:potion_contents~{potions:"minecraft:swiftness",effects:{contains:[{"minecraft:speed":{amplifier:0}}]}}]"#),
+            &pred(
+                r#"[minecraft:potion_contents~{potions:"minecraft:swiftness",effects:{contains:[{"minecraft:speed":{amplifier:0}}]}}]"#
+            ),
             &swift_potion
         ));
         let trimmed = stack_with(
@@ -2949,16 +3061,28 @@ mod tests {
             &trimmed
         ));
         let disc = stack_with("minecraft:music_disc_cat", 1, None);
-        assert!(stack_matches_in(&env, &pred(r#"[minecraft:jukebox_playable~{song:"minecraft:cat"}]"#), &disc));
+        assert!(stack_matches_in(
+            &env,
+            &pred(r#"[minecraft:jukebox_playable~{song:"minecraft:cat"}]"#),
+            &disc
+        ));
         let egg = stack_with(
             "minecraft:stone",
             1,
             Some(r#"{"minecraft:villager/variant":"minecraft:plains"}"#),
         );
-        assert!(stack_matches_in(&env, &pred(r#"[minecraft:villager/variant~"minecraft:plains"]"#), &egg));
+        assert!(stack_matches_in(
+            &env,
+            &pred(r#"[minecraft:villager/variant~"minecraft:plains"]"#),
+            &egg
+        ));
 
         // 9. Existence predicates (`comp~{}`) and `count` pseudo-component presence.
-        assert!(stack_matches_in(&env, &pred("[minecraft:max_stack_size~{}]"), &plain_stone));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:max_stack_size~{}]"),
+            &plain_stone
+        ));
         assert!(stack_matches_in(&env, &pred("[count]"), &plain_stone));
         assert!(!stack_matches_in(&env, &pred("[!count]"), &plain_stone));
         assert!(stack_matches_in(&env, &pred("[count=1b]"), &plain_stone));
@@ -2967,8 +3091,16 @@ mod tests {
             1,
             Some(r#"{"!minecraft:use_effects":{}}"#),
         );
-        assert!(stack_matches_in(&env, &pred("[!minecraft:use_effects]"), &removed_use_effects));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:use_effects~{}]"), &removed_use_effects));
+        assert!(stack_matches_in(
+            &env,
+            &pred("[!minecraft:use_effects]"),
+            &removed_use_effects
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:use_effects~{}]"),
+            &removed_use_effects
+        ));
     }
 
     #[test]
@@ -3012,16 +3144,24 @@ mod tests {
         let armor_item = stack_with(
             "minecraft:stone",
             1,
-            Some(r#"{"minecraft:attribute_modifiers":[{type:"minecraft:armor",amount:1.0d,id:"minecraft:fz",operation:"add_value"}]}"#),
+            Some(
+                r#"{"minecraft:attribute_modifiers":[{type:"minecraft:armor",amount:1.0d,id:"minecraft:fz",operation:"add_value"}]}"#,
+            ),
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:attribute_modifiers=[{type:"armor",amount:1,id:"fz",operation:"add_value",slot:"any"}]]"#),
+            &pred(
+                r#"[minecraft:attribute_modifiers=[{type:"armor",amount:1,id:"fz",operation:"add_value",slot:"any"}]]"#
+            ),
             &armor_item
         ));
 
         // Death protection `{}` equals `{death_effects:[]}`.
-        let dp = stack_with("minecraft:stone", 1, Some(r#"{"minecraft:death_protection":{}}"#));
+        let dp = stack_with(
+            "minecraft:stone",
+            1,
+            Some(r#"{"minecraft:death_protection":{}}"#),
+        );
         assert!(stack_matches_in(
             &env,
             &pred("[minecraft:death_protection={death_effects:[]}]"),
@@ -3051,9 +3191,21 @@ mod tests {
         ));
 
         // Raw custom_data stays tag-type strict (`1b != 1`).
-        let custom = stack_with("minecraft:stone", 1, Some(r#"{"minecraft:custom_data":{a:1b}}"#));
-        assert!(stack_matches_in(&env, &pred("[minecraft:custom_data={a:1b}]"), &custom));
-        assert!(!stack_matches_in(&env, &pred("[minecraft:custom_data={a:1}]"), &custom));
+        let custom = stack_with(
+            "minecraft:stone",
+            1,
+            Some(r#"{"minecraft:custom_data":{a:1b}}"#),
+        );
+        assert!(stack_matches_in(
+            &env,
+            &pred("[minecraft:custom_data={a:1b}]"),
+            &custom
+        ));
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[minecraft:custom_data={a:1}]"),
+            &custom
+        ));
 
         // Fireworks flight_duration 128..=255 survives Horizon's signed Tag::Byte serialization
         // in both `~` and `=`.
@@ -3159,11 +3311,15 @@ mod tests {
         let book_list_page = stack_with(
             "minecraft:written_book",
             1,
-            Some(r#"{"minecraft:written_book_content":{title:"Tales",author:"Alex",pages:[["Page 1"],[{text:"Hi",color:"red",bold:true},"!"]]}}"#),
+            Some(
+                r#"{"minecraft:written_book_content":{title:"Tales",author:"Alex",pages:[["Page 1"],[{text:"Hi",color:"red",bold:true},"!"]]}}"#,
+            ),
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r##"[minecraft:written_book_content~{pages:{contains:["Page 1",{text:"Hi",color:"#ff5555",bold:1b,extra:["!"]}]}}]"##),
+            &pred(
+                r##"[minecraft:written_book_content~{pages:{contains:["Page 1",{text:"Hi",color:"#ff5555",bold:1b,extra:["!"]}]}}]"##
+            ),
             &book_list_page
         ));
         assert!(stack_matches_in(
@@ -3173,7 +3329,9 @@ mod tests {
         ));
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:written_book_content={title:"Tales",author:"Alex",pages:[{type:"text",text:"Page 1",extra:[]},{text:"Hi",color:"red",bold:true,extra:["!"]}]}]"#),
+            &pred(
+                r#"[minecraft:written_book_content={title:"Tales",author:"Alex",pages:[{type:"text",text:"Page 1",extra:[]},{text:"Hi",color:"red",bold:true,extra:["!"]}]}]"#
+            ),
             &book_list_page
         ));
         let named = stack_with(
@@ -3185,7 +3343,9 @@ mod tests {
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:custom_name="Page 1",minecraft:item_name={text:"Blade"},minecraft:lore=["Line 1",{text:"A",italic:0b,extra:["B"]}]]"#),
+            &pred(
+                r#"[minecraft:custom_name="Page 1",minecraft:item_name={text:"Blade"},minecraft:lore=["Line 1",{text:"A",italic:0b,extra:["B"]}]]"#
+            ),
             &named
         ));
 
@@ -3254,11 +3414,15 @@ mod tests {
         let byte_array_star = stack_with(
             "minecraft:firework_star",
             1,
-            Some(r#"{"minecraft:firework_explosion":{shape:"star",colors:[B;1b,-1b],fade_colors:[L;2L]}}"#),
+            Some(
+                r#"{"minecraft:firework_explosion":{shape:"star",colors:[B;1b,-1b],fade_colors:[L;2L]}}"#,
+            ),
         );
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:firework_explosion={shape:"star",colors:[B;1b,-1b],fade_colors:[L;2L]}]"#),
+            &pred(
+                r#"[minecraft:firework_explosion={shape:"star",colors:[B;1b,-1b],fade_colors:[L;2L]}]"#
+            ),
             &byte_array_star
         ));
         assert!(stack_matches_in(
@@ -3284,7 +3448,9 @@ mod tests {
         ));
         assert!(stack_matches_in(
             &env,
-            &pred(r#"[minecraft:firework_explosion~{shape:"star",has_trail:true,has_twinkle:true}]"#),
+            &pred(
+                r#"[minecraft:firework_explosion~{shape:"star",has_trail:true,has_twinkle:true}]"#
+            ),
             &float_star
         ));
     }

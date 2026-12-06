@@ -185,7 +185,9 @@ impl Game<'_> {
             .map(|t| t.screen_key())
             .hash(&mut hasher);
         match self.active_editor_overlay() {
-            Some(super::EditorOverlay::Book) => self.book.as_ref().map(super::BookScreen::editor_id),
+            Some(super::EditorOverlay::Book) => {
+                self.book.as_ref().map(super::BookScreen::editor_id)
+            }
             Some(super::EditorOverlay::Sign) => self.sign_overlay_id(),
             None => None,
         }

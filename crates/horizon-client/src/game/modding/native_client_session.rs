@@ -82,8 +82,8 @@ impl Game<'_> {
         let subtitle = title.as_ref().and(t.subtitle.clone());
         let action_bar = t.overlay.clone().filter(|_| t.overlay_time > 0);
         Some(mod_api::ClientTitles::new(
-            title.as_ref().map(&text),
-            subtitle.as_ref().map(&text),
+            title.as_ref().map(text),
+            subtitle.as_ref().map(text),
             action_bar.as_ref().map(text),
         ))
     }
@@ -434,8 +434,8 @@ pub(super) mod tests {
     #[test]
     #[ignore = "daily"]
     fn title_and_boss_bar_reads_follow_what_the_server_sent() {
-        use horizon_protocol::packets::play::{self, Clientbound as C};
         use horizon_core::nbt::Tag;
+        use horizon_protocol::packets::play::{self, Clientbound as C};
 
         fn s(text: &str) -> Tag {
             Tag::String(text.into())
@@ -479,14 +479,8 @@ pub(super) mod tests {
             game.handle_packet(C::SetActionBarText(play::Text { text: s("bar") }))
                 .unwrap();
             let titles = game.client_session().client_titles().unwrap();
-            assert_eq!(
-                titles.title.as_ref().map(plain).as_deref(),
-                Some("big")
-            );
-            assert_eq!(
-                titles.subtitle.as_ref().map(plain).as_deref(),
-                Some("sub")
-            );
+            assert_eq!(titles.title.as_ref().map(plain).as_deref(), Some("big"));
+            assert_eq!(titles.subtitle.as_ref().map(plain).as_deref(), Some("sub"));
             assert_eq!(
                 titles.action_bar.as_ref().map(plain).as_deref(),
                 Some("bar")

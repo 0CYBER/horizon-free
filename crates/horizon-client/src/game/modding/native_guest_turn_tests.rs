@@ -1733,8 +1733,14 @@ fn multiple_players_cannot_ride_same_mount() {
         // Guest 13 attempts to interact with the horse while host is riding:
         // boarding and feeding are both refused (AbstractHorse isVehicle).
         game.as_guest(13, |game| {
-            assert!(!game.interact_mount(horse_index, "minecraft:air"), "guest cannot board horse host is riding");
-            assert!(!game.interact_mount(horse_index, "minecraft:golden_apple"), "guest cannot feed horse host is riding");
+            assert!(
+                !game.interact_mount(horse_index, "minecraft:air"),
+                "guest cannot board horse host is riding"
+            );
+            assert!(
+                !game.interact_mount(horse_index, "minecraft:golden_apple"),
+                "guest cannot feed horse host is riding"
+            );
         })
         .unwrap();
 
@@ -1764,7 +1770,10 @@ fn multiple_players_cannot_ride_same_mount() {
 
         // Guest 13 can board the camel as second rider.
         game.as_guest(13, |game| {
-            assert!(game.interact_mount(camel_index, "minecraft:air"), "guest can board camel as second rider");
+            assert!(
+                game.interact_mount(camel_index, "minecraft:air"),
+                "guest can board camel as second rider"
+            );
         })
         .unwrap();
         assert_eq!(
@@ -1781,19 +1790,30 @@ fn multiple_players_cannot_ride_same_mount() {
 
         // Third rider (guest 12) is refused because camel is full (2 riders).
         game.as_guest(12, |game| {
-            assert!(!game.interact_mount(camel_index, "minecraft:air"), "third rider cannot board camel");
+            assert!(
+                !game.interact_mount(camel_index, "minecraft:air"),
+                "third rider cannot board camel"
+            );
         })
         .unwrap();
 
         // Nautilus seats 1: host riding refuses guest boarding.
-        let nautilus = game.res.mob_types().get("minecraft:nautilus").unwrap().clone();
+        let nautilus = game
+            .res
+            .mob_types()
+            .get("minecraft:nautilus")
+            .unwrap()
+            .clone();
         let mut n = Mob::new(44, nautilus, Vec3::new(3.0, 64.0, 5.0), 0.0);
         n.extra.tame = true;
         game.mobs.push(n);
         let nautilus_index = game.mobs.iter().position(|m| m.id == 44).unwrap();
         game.riding = Some(44);
         game.as_guest(13, |game| {
-            assert!(!game.interact_nautilus(nautilus_index, "minecraft:air"), "guest cannot board nautilus host is riding");
+            assert!(
+                !game.interact_nautilus(nautilus_index, "minecraft:air"),
+                "guest cannot board nautilus host is riding"
+            );
         })
         .unwrap();
 
@@ -1805,16 +1825,34 @@ fn multiple_players_cannot_ride_same_mount() {
         let llama_index = game.mobs.iter().position(|m| m.id == 45).unwrap();
         game.riding = Some(45);
         game.as_guest(13, |game| {
-            assert!(!game.interact_mount(llama_index, "minecraft:air"), "guest cannot board llama host is riding");
-            assert!(!game.interact_mount(llama_index, "minecraft:wheat"), "guest cannot feed llama host is riding");
-            assert!(!game.interact_llama(llama_index, "minecraft:air"), "guest direct interact_llama cannot board llama host is riding");
-            assert!(!game.interact_llama(llama_index, "minecraft:wheat"), "guest direct interact_llama cannot feed llama host is riding");
+            assert!(
+                !game.interact_mount(llama_index, "minecraft:air"),
+                "guest cannot board llama host is riding"
+            );
+            assert!(
+                !game.interact_mount(llama_index, "minecraft:wheat"),
+                "guest cannot feed llama host is riding"
+            );
+            assert!(
+                !game.interact_llama(llama_index, "minecraft:air"),
+                "guest direct interact_llama cannot board llama host is riding"
+            );
+            assert!(
+                !game.interact_llama(llama_index, "minecraft:wheat"),
+                "guest direct interact_llama cannot feed llama host is riding"
+            );
         })
         .unwrap();
 
         // Boat capacities: normal boat = 2, chest boat = 1.
-        game.boats.push(crate::game::boats::Boat::new(50, "oak".into(), Vec3::ZERO, 0.0));
-        game.boats.push(crate::game::boats::Boat::new(51, "oak".into(), Vec3::ZERO, 0.0).with_chest());
+        game.boats.push(crate::game::boats::Boat::new(
+            50,
+            "oak".into(),
+            Vec3::ZERO,
+            0.0,
+        ));
+        game.boats
+            .push(crate::game::boats::Boat::new(51, "oak".into(), Vec3::ZERO, 0.0).with_chest());
         assert_eq!(game.vehicle_capacity(50), 2, "normal boat capacity is 2");
         assert_eq!(game.vehicle_capacity(51), 1, "chest boat capacity is 1");
     });

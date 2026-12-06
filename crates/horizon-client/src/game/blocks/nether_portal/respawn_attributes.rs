@@ -42,7 +42,10 @@ fn hold(early: &mut Vec<AttributeSnapshot>, catalog: &Catalog, values: Vec<Attri
         {
             continue;
         }
-        match early.iter_mut().find(|held| held.attribute == value.attribute) {
+        match early
+            .iter_mut()
+            .find(|held| held.attribute == value.attribute)
+        {
             Some(held) => *held = value,
             None => early.push(value),
         }

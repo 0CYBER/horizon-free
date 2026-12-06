@@ -20,7 +20,8 @@ fn manifest(shadow: bool) -> String {
 fn pack(shadow: bool) -> horizon_shader_api::Report {
     use horizon_shader_api::{MANIFEST, Pack, check};
     let manifest = manifest(shadow);
-    let material = "fn material(input: MaterialInput) -> Surface { return Surface(input.albedo); }\n";
+    let material =
+        "fn material(input: MaterialInput) -> Surface { return Surface(input.albedo); }\n";
     let files = [(MANIFEST, manifest.as_str()), ("material.wgsl", material)]
         .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()));
     check(&Pack::from_files(files.into_iter().collect()).unwrap()).unwrap()
@@ -28,7 +29,13 @@ fn pack(shadow: bool) -> horizon_shader_api::Report {
 
 fn install(game: &mut super::Game<'_>, shadow: bool) {
     let renderer = game.renderer.as_mut().unwrap();
-    let pack = (pack(shadow), Vec::new(), Vec::new(), Vec::new(), Default::default());
+    let pack = (
+        pack(shadow),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Default::default(),
+    );
     renderer.set_native_shader_pack(Some(pack)).unwrap();
 }
 
@@ -83,8 +90,15 @@ fn held_as_handed(game: &mut super::Game<'_>, key: (i32, i32, i32), case: &str) 
             part.handed.iter().any(|l| l.0[0] != 0),
             "{case}: {name} looks are set"
         );
-        let held = part.held.as_ref().unwrap_or_else(|| panic!("{case}: {name} has no looks"));
-        let wrong = held.iter().zip(&part.handed).filter(|(a, b)| a != b).count();
+        let held = part
+            .held
+            .as_ref()
+            .unwrap_or_else(|| panic!("{case}: {name} has no looks"));
+        let wrong = held
+            .iter()
+            .zip(&part.handed)
+            .filter(|(a, b)| a != b)
+            .count();
         assert!(
             held.len() == part.handed.len() && wrong == 0,
             "{case}: {name}: {wrong} of {} slots differ",
@@ -153,7 +167,8 @@ fn install_and_upload(game: &mut super::Game<'_>, key: (i32, i32, i32), shadow: 
 #[test]
 #[ignore = "daily"]
 fn terrain_looks_stay_with_their_quads_through_pack_changes() {
-    let name = "game::shader_pack_looks_tests::terrain_looks_stay_with_their_quads_through_pack_changes";
+    let name =
+        "game::shader_pack_looks_tests::terrain_looks_stay_with_their_quads_through_pack_changes";
     if run_fresh_cases(name, "HORIZON_TERRAIN_LOOKS", &["1"]) {
         return;
     }
@@ -201,8 +216,14 @@ fn terrain_looks_go_with_the_world_to_a_new_renderer() {
         make_again(game, &event_loop);
         frame(game);
         frame(game);
-        assert!(!game.renderer.as_mut().unwrap().take_dropped_sections(), "kept for the pack");
-        assert!(game.renderer.as_ref().unwrap().terrain_looks(), "held for the pack");
+        assert!(
+            !game.renderer.as_mut().unwrap().take_dropped_sections(),
+            "kept for the pack"
+        );
+        assert!(
+            game.renderer.as_ref().unwrap().terrain_looks(),
+            "held for the pack"
+        );
         assert!(game.streaming.looks, "the game meshes with looks still");
         install(game, true);
         frame(game);
@@ -242,11 +263,17 @@ fn a_world_held_for_a_pack_that_no_longer_builds_follows_no_pack() {
         install_and_upload(game, key, false);
         make_again(game, &event_loop);
         frame(game);
-        assert!(game.renderer.as_ref().unwrap().terrain_looks(), "held for the pack");
+        assert!(
+            game.renderer.as_ref().unwrap().terrain_looks(),
+            "held for the pack"
+        );
         let files = tempfile::tempdir().unwrap();
         let file = |name: &str, text: &str| std::fs::write(files.path().join(name), text).unwrap();
         file(horizon_shader_api::MANIFEST, &manifest(false));
-        file("material.wgsl", "fn material(input: MaterialInput) -> Surface {");
+        file(
+            "material.wgsl",
+            "fn material(input: MaterialInput) -> Surface {",
+        );
         game.tick_native_shader_pack(files.path());
         game.wait_native_shader_pack();
         frame(game);
@@ -271,7 +298,10 @@ fn a_world_held_for_a_pack_whose_folder_is_gone_follows_no_pack() {
         install_and_upload(game, key, false);
         make_again(game, &event_loop);
         frame(game);
-        assert!(game.renderer.as_ref().unwrap().terrain_looks(), "held for the pack");
+        assert!(
+            game.renderer.as_ref().unwrap().terrain_looks(),
+            "held for the pack"
+        );
         let files = tempfile::tempdir().unwrap();
         game.tick_native_shader_pack(&files.path().join("gone"));
         frame(game);
@@ -302,13 +332,19 @@ fn pages_past_the_look_limit_are_dropped_when_looks_turn_on() {
         let renderer = game.renderer.as_mut().unwrap();
         assert!(renderer.section_looks(key).is_some(), "uploaded");
         // A translucent page holds 2^18 slots or more from its first: a quarter of that.
-        assert!(renderer.section_looks(key).unwrap().1, "translucent quads apart");
+        assert!(
+            renderer.section_looks(key).unwrap().1,
+            "translucent quads apart"
+        );
         renderer.limit_translucent_look_pages(1 << 16);
         let _ = renderer.take_dropped_sections();
         // Without `[shadow]`, as without a pack: the same layout of translucent quads.
         install(game, false);
         frame(game);
-        assert!(game.renderer.as_mut().unwrap().section_looks(key).is_none(), "dropped");
+        assert!(
+            game.renderer.as_mut().unwrap().section_looks(key).is_none(),
+            "dropped"
+        );
         // The game meshes them again with the looks at once, not without and then again.
         assert!(!game.streaming.looks);
         game.update_world();

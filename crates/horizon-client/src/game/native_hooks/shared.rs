@@ -4711,7 +4711,14 @@ mod tests {
         assert_eq!(posed_roll(-382.5), -22.5);
         assert_eq!(posed_roll(1_000_000_000.0), 1_000_000_000.0 % 360.0);
         assert!(posed_roll(1_000_000_000.0).abs() < 360.0);
-        for roll in [720.0, -720.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for roll in [
+            720.0,
+            -720.0,
+            -0.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
             assert_eq!(posed_roll(roll).to_bits(), 0.0f32.to_bits(), "{roll}");
         }
     }

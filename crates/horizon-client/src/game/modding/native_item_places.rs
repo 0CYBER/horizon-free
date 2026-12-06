@@ -750,7 +750,12 @@ pub(super) mod tests {
     fn editing_worn_equipment_updates_in_place_without_reequipping() {
         use mod_api::{EquipmentSlot, HostTransaction, ItemPlace, Tag};
         with_game(|game| {
-            let kind = game.res.mob_types().get("minecraft:zombie").unwrap().clone();
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
             let mut mob = horizon_client::mobs::Mob::new(
                 9010,
                 kind,

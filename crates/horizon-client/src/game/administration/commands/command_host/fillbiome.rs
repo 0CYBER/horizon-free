@@ -27,8 +27,7 @@ impl FillbiomeHost for Game<'_> {
     }
     fn set_biome_cell_at(&mut self, x: i32, y: i32, z: i32, target: usize) {
         let key = (x >> 4, z >> 4);
-        let qy =
-            ((y - self.world.bottom_y()) >> 2).clamp(0, self.world.layout().height() / 4 - 1);
+        let qy = ((y - self.world.bottom_y()) >> 2).clamp(0, self.world.layout().height() / 4 - 1);
         self.world.chunks.mutate_chunk(key, |chunk| {
             let chunk = std::sync::Arc::make_mut(chunk);
             chunk.set_biome_cell((x & 15) >> 2, qy, (z & 15) >> 2, target as u16);

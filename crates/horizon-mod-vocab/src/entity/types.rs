@@ -1406,11 +1406,7 @@ mod apply_effect_tick_tests {
             fn subscribed(&self) -> &'static [Option<crate::HookId>] {
                 &[Some(crate::HookId::ApplyEffectTick)]
             }
-            fn apply_effect_tick(
-                &self,
-                _: &dyn crate::Host,
-                event: &mut ApplyEffectTickEvent<'_>,
-            ) {
+            fn apply_effect_tick(&self, _: &dyn crate::Host, event: &mut ApplyEffectTickEvent<'_>) {
                 self.calls.fetch_add(1, Ordering::SeqCst);
                 self.saw_present
                     .store(event.has_effect(self.present), Ordering::SeqCst);

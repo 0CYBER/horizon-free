@@ -4984,24 +4984,26 @@ fn options_page_name(screen: Screen, page: horizon_client::options_ui::Page) -> 
         return None;
     }
     use horizon_client::options_ui::Page;
-    Some(match page {
-        Page::Main => "main",
-        Page::Video => "video",
-        Page::Sound => "sound",
-        Page::Controls => "controls",
-        Page::KeyBinds => "key_binds",
-        Page::Mouse => "mouse",
-        Page::Chat => "chat",
-        Page::Accessibility => "accessibility",
-        Page::Language => "language",
-        Page::Font => "font",
-        Page::Packs => "packs",
-        Page::Mods => "mods",
-        Page::Graphics => "graphics",
-        Page::ShaderPacks => "shader_packs",
-        _ => "other",
-    }
-    .to_owned())
+    Some(
+        match page {
+            Page::Main => "main",
+            Page::Video => "video",
+            Page::Sound => "sound",
+            Page::Controls => "controls",
+            Page::KeyBinds => "key_binds",
+            Page::Mouse => "mouse",
+            Page::Chat => "chat",
+            Page::Accessibility => "accessibility",
+            Page::Language => "language",
+            Page::Font => "font",
+            Page::Packs => "packs",
+            Page::Mods => "mods",
+            Page::Graphics => "graphics",
+            Page::ShaderPacks => "shader_packs",
+            _ => "other",
+        }
+        .to_owned(),
+    )
 }
 
 #[cfg(test)]

@@ -496,14 +496,13 @@ impl Game<'_> {
             let facts = self.res.facts();
             let was = facts.get(old).name.as_ref();
             let now = facts.get(state).name.as_ref();
-            if was == WATER_CAULDRON
-                || (was == "minecraft:cauldron" && now == WATER_CAULDRON)
-            {
+            if was == WATER_CAULDRON || (was == "minecraft:cauldron" && now == WATER_CAULDRON) {
                 if self.world_debug {
                     return Ok(false);
                 }
-                return Ok(old != state
-                    && self.journal_set_block_with_flags(pos, state, flags.bits()));
+                return Ok(
+                    old != state && self.journal_set_block_with_flags(pos, state, flags.bits())
+                );
             }
         }
         Ok(self.native_set_block(level.dimension_id(), pos, state, flags.bits()))

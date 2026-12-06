@@ -77,7 +77,10 @@ mod motion_tests {
 
     #[test]
     fn local_player_velocity_rejects_non_finite_components() {
-        assert_eq!(finite_velocity([0.25, 0.42, -0.5]), Some([0.25, 0.42, -0.5]));
+        assert_eq!(
+            finite_velocity([0.25, 0.42, -0.5]),
+            Some([0.25, 0.42, -0.5])
+        );
         assert_eq!(finite_velocity([f64::NAN, 0.0, 0.0]), None);
         assert_eq!(finite_velocity([0.0, f64::INFINITY, 0.0]), None);
         assert_eq!(finite_velocity([0.0, 0.0, f64::NEG_INFINITY]), None);
@@ -100,20 +103,29 @@ mod motion_tests {
         <dyn mod_api::ClientHost>::set_local_player_velocity(&mut game, [0.3, 0.42, -0.15]);
         <dyn mod_api::ClientHost>::set_local_player_on_ground(&mut game, false);
         let p = game.player.as_ref().unwrap();
-        assert_eq!([p.velocity.x, p.velocity.y, p.velocity.z], [0.3, 0.42, -0.15]);
+        assert_eq!(
+            [p.velocity.x, p.velocity.y, p.velocity.z],
+            [0.3, 0.42, -0.15]
+        );
         assert!(!p.ground.on_ground);
 
         // Non-finite velocity is ignored without disturbing existing velocity.
         <dyn mod_api::ClientHost>::set_local_player_velocity(&mut game, [f64::NAN, 1.0, 0.0]);
         let p = game.player.as_ref().unwrap();
-        assert_eq!([p.velocity.x, p.velocity.y, p.velocity.z], [0.3, 0.42, -0.15]);
+        assert_eq!(
+            [p.velocity.x, p.velocity.y, p.velocity.z],
+            [0.3, 0.42, -0.15]
+        );
 
         // Spectators are left alone by both setters.
         game.player.as_mut().unwrap().spectator = true;
         <dyn mod_api::ClientHost>::set_local_player_velocity(&mut game, [1.0, 2.0, 3.0]);
         <dyn mod_api::ClientHost>::set_local_player_on_ground(&mut game, true);
         let p = game.player.as_ref().unwrap();
-        assert_eq!([p.velocity.x, p.velocity.y, p.velocity.z], [0.3, 0.42, -0.15]);
+        assert_eq!(
+            [p.velocity.x, p.velocity.y, p.velocity.z],
+            [0.3, 0.42, -0.15]
+        );
         assert!(!p.ground.on_ground);
     }
 }

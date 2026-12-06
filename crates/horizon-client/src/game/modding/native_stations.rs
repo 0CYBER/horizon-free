@@ -153,11 +153,7 @@ impl Game<'_> {
         if !self.is_portable_station(conn, window) {
             return None;
         }
-        self.lan
-            .as_ref()?
-            .hub
-            .guest(conn)
-            .map(block_pos)
+        self.lan.as_ref()?.hub.guest(conn).map(block_pos)
     }
 
     /// `conn`'s station `window` closes: forgets it as a mod's station with no block. Whether

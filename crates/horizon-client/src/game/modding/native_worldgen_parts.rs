@@ -29,8 +29,7 @@ pub(in crate::game) fn publish(
     registry: &'static BlockRegistry,
     tags: Arc<BlockTags>,
 ) {
-    *INDEX.write().unwrap_or_else(PoisonError::into_inner) =
-        Some((index.clone(), registry, tags));
+    *INDEX.write().unwrap_or_else(PoisonError::into_inner) = Some((index.clone(), registry, tags));
     mod_api::__private::publish_worldgen_parts(parts.cloned());
 }
 
@@ -74,7 +73,10 @@ pub(in crate::game) fn with_host<R>(
 pub(in crate::game) fn block_in_tag(block: BlockKey, tag: &str) -> Option<bool> {
     let (_, _, tags) = published()?;
     let tag = horizon_client::command::args::normalized(tag);
-    Some(tags.get(tag.as_ref()).is_some_and(|set| set.contains(&block)))
+    Some(
+        tags.get(tag.as_ref())
+            .is_some_and(|set| set.contains(&block)),
+    )
 }
 
 /// The engine's feature callback: one feature's Part lookups read the tables published when it

@@ -164,8 +164,7 @@ impl Game<'_> {
     ) {
         // AnvilUpdateEvent after createResult; a cancelled take's undo
         // is no createResult.
-        let anvil_created =
-            kind == StationKind::Anvil && menu.anvil_created() && !cancelled;
+        let anvil_created = kind == StationKind::Anvil && menu.anvil_created() && !cancelled;
         if anvil_created
             && mod_api::__private::listened(mod_api::HookId::AnvilUpdate)
             && let Some(mut update) = menu.anvil_update()

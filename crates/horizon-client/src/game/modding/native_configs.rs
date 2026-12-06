@@ -13,8 +13,8 @@
 //! symbolic link on the path, at most `CONFIG_FILE_MAX` bytes.
 use super::Game;
 use super::native_config_files::{read_config, write_config};
-use mod_api::{ConfigFileError, ConfigPath};
 pub use mod_api::game::ConfigFile;
+use mod_api::{ConfigFileError, ConfigPath};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -480,8 +480,7 @@ mod tests {
         fs::create_dir_all(root.0.join("elsewhere/gt")).unwrap();
         fs::write(root.0.join("elsewhere/gt/ores.toml"), "veins = 9\n").unwrap();
         fs::create_dir_all(&linked).unwrap();
-        std::os::unix::fs::symlink(root.0.join("elsewhere"), linked.join("serverconfig"))
-            .unwrap();
+        std::os::unix::fs::symlink(root.0.join("elsewhere"), linked.join("serverconfig")).unwrap();
         // B's `serverconfig/gt` is a file, so it holds no `gt/ores.toml`.
         fs::create_dir_all(blocked.join("serverconfig")).unwrap();
         fs::write(blocked.join("serverconfig/gt"), "").unwrap();
@@ -531,8 +530,7 @@ mod tests {
         let config = root.0.join("config");
         fs::create_dir_all(config.join("gt")).unwrap();
         fs::write(root.0.join("secret.txt"), "outside config/").unwrap();
-        std::os::unix::fs::symlink(root.0.join("secret.txt"), config.join("gt/link.toml"))
-            .unwrap();
+        std::os::unix::fs::symlink(root.0.join("secret.txt"), config.join("gt/link.toml")).unwrap();
         let mut configs = NativeConfigs::default();
         let loaded = configs.load(
             vec![

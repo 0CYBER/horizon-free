@@ -1042,7 +1042,10 @@ impl Game<'_> {
             }),
             Value::String(id) => match self.fns.store.item_modifiers.get(id).cloned() {
                 Some(f) => self.apply_item_modifier(
-                    ItemModifier { json: &f, snbt: None },
+                    ItemModifier {
+                        json: &f,
+                        snbt: None,
+                    },
                     stack,
                     rng,
                     this,
@@ -1061,7 +1064,9 @@ impl Game<'_> {
                 match m["type"].as_str().unwrap_or("") {
                     "minecraft:sequence" | "sequence" => {
                         #[allow(clippy::manual_try_fold)]
-                        return modifier.field("functions").elements()
+                        return modifier
+                            .field("functions")
+                            .elements()
                             .fold(Some(stack), |s, f| {
                                 self.apply_item_modifier(f, s, rng, this, origin, depth + 1)
                             });
@@ -1195,9 +1200,11 @@ impl Game<'_> {
                         // SetComponentsFunction.run validates before ItemCommands limits the count.
                         let components = modifier.field("components");
                         let patch = components.snbt.map_or_else(
-                            || std::borrow::Cow::Owned(
-                                horizon_client::scoreboard::json_to_tag(components.json)
-                            ),
+                            || {
+                                std::borrow::Cow::Owned(horizon_client::scoreboard::json_to_tag(
+                                    components.json,
+                                ))
+                            },
                             std::borrow::Cow::Borrowed,
                         );
                         if let Tag::Compound(patch) = patch.as_ref() {
@@ -1324,7 +1331,10 @@ impl Game<'_> {
             return Ok(0);
         };
         let (json, snbt) = self.item_modifier_arg(ctx, "modifier")?;
-        let modifier = ItemModifier { json: &json, snbt: snbt.as_ref() };
+        let modifier = ItemModifier {
+            json: &json,
+            snbt: snbt.as_ref(),
+        };
         let source = self.command_source.unwrap_or_else(|| self.player_source());
         let view = source.entity.map(|t| self.entity_view_asked(t, &json));
         let seed = std::time::SystemTime::now()
@@ -1489,7 +1499,10 @@ impl Game<'_> {
             // ItemCommands.applyModifier on each source stack.
             if ctx.get("modifier").is_some() {
                 let (json, snbt) = self.item_modifier_arg(ctx, "modifier")?;
-                let modifier = ItemModifier { json: &json, snbt: snbt.as_ref() };
+                let modifier = ItemModifier {
+                    json: &json,
+                    snbt: snbt.as_ref(),
+                };
                 let source = self.command_source.unwrap_or_else(|| self.player_source());
                 let view = source.entity.map(|t| self.entity_view_asked(t, &json));
                 let mut rng = horizon_core::random::LegacyRandom::new(0);

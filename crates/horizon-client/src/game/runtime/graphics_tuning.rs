@@ -158,8 +158,7 @@ fn undo_path(dir: &Path, options_path: &Path) -> PathBuf {
 
 fn resolve_resources(dir: &Path, resources: PathBuf) -> PathBuf {
     let absolute = if resources.is_relative() {
-        std::env::current_dir()
-            .map_or_else(|_| dir.join(&resources), |cwd| cwd.join(&resources))
+        std::env::current_dir().map_or_else(|_| dir.join(&resources), |cwd| cwd.join(&resources))
     } else {
         resources
     };
@@ -327,7 +326,12 @@ struct Undo {
 }
 
 impl Tuning {
-    fn open(dir: PathBuf, options_path: PathBuf, resources: PathBuf, settings: &Settings) -> Option<Self> {
+    fn open(
+        dir: PathBuf,
+        options_path: PathBuf,
+        resources: PathBuf,
+        settings: &Settings,
+    ) -> Option<Self> {
         let resources = resolve_resources(&dir, resources);
         let adapter = horizon_client::gfx::adapter()?;
         let build = option_env!("HORIZON_COMMIT").map_or_else(
@@ -400,7 +404,11 @@ impl Tuning {
     }
 
     fn effective_recommendation(&self) -> Option<Profile> {
-        let mut next = self.session.as_ref().and_then(Session::recommendation)?.clone();
+        let mut next = self
+            .session
+            .as_ref()
+            .and_then(Session::recommendation)?
+            .clone();
         // With VSync enabled the renderer forces FIFO, so skip recommending an overridden present mode.
         if self.vsync {
             next.present_mode = self.current.present_mode.clone();

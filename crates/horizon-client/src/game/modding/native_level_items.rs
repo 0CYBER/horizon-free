@@ -277,7 +277,11 @@ mod tests {
             game.orbs.clear();
             assert!(game.level_award_experience(level, 100.5, 70.0, 0.5, u32::MAX));
             assert!(game.orbs.len() <= 410);
-            let total: u64 = game.orbs.iter().map(|o| u64::from(o.points()) * u64::from(o.count)).sum();
+            let total: u64 = game
+                .orbs
+                .iter()
+                .map(|o| u64::from(o.points()) * u64::from(o.count))
+                .sum();
             assert_eq!(total, u64::from(super::MAX_AWARD));
 
             let stale = LevelRef::new(WorldEpoch::new(0), game.dim.key());

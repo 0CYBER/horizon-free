@@ -3019,7 +3019,9 @@ mod container_drop_tests {
                 .insert(1, horizon_core::nbt::Tag::Compound(tag));
             game.cart_fire_tick(1, 0);
             assert_eq!(game.carts[0].damage, 0.0);
-            let fire_ticks = game.persist.raw[&1].get("Fire").and_then(horizon_client::nbt_path::int_value);
+            let fire_ticks = game.persist.raw[&1]
+                .get("Fire")
+                .and_then(horizon_client::nbt_path::int_value);
             assert_eq!(fire_ticks, Some(160));
         });
     }

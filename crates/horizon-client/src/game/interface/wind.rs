@@ -691,7 +691,8 @@ impl Game<'_> {
         // the changes of the bursts before it, and the rest come back after.
         let mut undone = vec![false; changes.len()];
         for (i, &([x, y, z], before, after)) in changes.iter().enumerate().rev() {
-            undone[i] = self.world.block(x, y, z) == after && self.world.set_stored(x, y, z, before);
+            undone[i] =
+                self.world.block(x, y, z) == after && self.world.set_stored(x, y, z, before);
         }
         let mut redone = 0;
         let mut redo_to = |game: &mut Self, end: usize| {

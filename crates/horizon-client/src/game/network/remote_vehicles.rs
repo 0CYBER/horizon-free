@@ -333,13 +333,7 @@ impl Game<'_> {
         // client has: the window's player and the tracked ones.
         let listed: Vec<u32> = passengers
             .iter()
-            .filter(|&&p| {
-                p == me
-                    || self
-                        .remote
-                        .as_ref()
-                        .is_some_and(|r| r.tracked(p).is_some())
-            })
+            .filter(|&&p| p == me || self.remote.as_ref().is_some_and(|r| r.tracked(p).is_some()))
             .map(|&p| p as u32)
             .collect();
         if let Some(i) = self.boats.iter().position(|b| b.id == vehicle_id) {
@@ -386,9 +380,7 @@ impl Game<'_> {
             }
         }
         let aboard = riders.contains(&me);
-        if aboard
-            && let Some(r) = self.remote.as_mut()
-        {
+        if aboard && let Some(r) = self.remote.as_mut() {
             r.first_passenger = passengers.first() == Some(&me);
             r.passenger_index = passengers.iter().position(|&p| p == me).unwrap_or(0);
         }

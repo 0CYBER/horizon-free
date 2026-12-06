@@ -21,7 +21,8 @@ const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
 const ARROW: &str = "minecraft:arrow";
 
 const DEFAULT_CROSSBOW_CHARGE_SECONDS: f32 = 1.25;
-pub(super) const DEFAULT_CROSSBOW_CHARGE_TICKS: i32 = (DEFAULT_CROSSBOW_CHARGE_SECONDS * 20.0) as i32;
+pub(super) const DEFAULT_CROSSBOW_CHARGE_TICKS: i32 =
+    (DEFAULT_CROSSBOW_CHARGE_SECONDS * 20.0) as i32;
 
 /// `ChargedProjectiles.ofNonEmpty` caps the stored volley before it is shot.
 const MAX_CHARGED_PROJECTILES: i32 = 1024;
@@ -85,7 +86,11 @@ fn charge_sounds(
 
 impl Game<'_> {
     /// `CrossbowItem.getChargeDuration` and `EnchantmentHelper.modifyCrossbowChargingTime`.
-    fn charge_ticks(enchantments: &Enchantments, stack: &ItemStack, random: &mut EntityRandom) -> i32 {
+    fn charge_ticks(
+        enchantments: &Enchantments,
+        stack: &ItemStack,
+        random: &mut EntityRandom,
+    ) -> i32 {
         let seconds = enchantments.modify_unfiltered_value(
             stack,
             "minecraft:crossbow_charge_time",
@@ -96,7 +101,10 @@ impl Game<'_> {
     }
 
     /// `CrossbowItem.getChargingSounds`: a selected set can omit individual sounds.
-    fn charging_sounds<'a>(enchantments: &'a Enchantments, stack: &ItemStack) -> [Option<&'a str>; 3] {
+    fn charging_sounds<'a>(
+        enchantments: &'a Enchantments,
+        stack: &ItemStack,
+    ) -> [Option<&'a str>; 3] {
         enchantments
             .pick_highest_level(stack, "minecraft:crossbow_charging_sounds")
             .map_or(
@@ -127,7 +135,8 @@ impl Game<'_> {
             return;
         };
         let charge = Self::charge_ticks(&enchantments, stack, &mut player.random);
-        if held as f32 / charge as f32 >= 1.0 && stack.data().is_some_and(|d| !d.charged.is_empty()) {
+        if held as f32 / charge as f32 >= 1.0 && stack.data().is_some_and(|d| !d.charged.is_empty())
+        {
             self.apply_use_cooldown(stack);
         }
     }

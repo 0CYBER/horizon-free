@@ -51,7 +51,8 @@ impl Game<'_> {
                     category: &|_| None,
                     tag: &tag,
                 };
-                let stack = |sent: &horizon_protocol::item::Stack| self.to_stack(&Some(sent.clone()));
+                let stack =
+                    |sent: &horizon_protocol::item::Stack| self.to_stack(&Some(sent.clone()));
                 properties.stonecutting_table(&r.registries, &names, &stack)
             }
             _ => None,
@@ -59,5 +60,4 @@ impl Game<'_> {
         self.recipe_ui.server_properties.stonecutting = table;
         self.relist_stonecutter();
     }
-
 }

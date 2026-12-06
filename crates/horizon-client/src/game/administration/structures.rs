@@ -91,7 +91,9 @@ pub(super) fn cached_structures_reaching_in(
         return Some(Vec::new());
     }
     let locator = locator()?;
-    reaching(chunk, pos, &|_| true, &|x, z| locator.cached_starts_at(x, z))
+    reaching(chunk, pos, &|_| true, &|x, z| {
+        locator.cached_starts_at(x, z)
+    })
 }
 
 /// The structures `chunk` refers to that hold `pos` by either read ([`Reach`]); `starts`
@@ -194,8 +196,16 @@ mod tests {
                 in_piece,
             }]
         };
-        assert_eq!(at([100, 60, 200]), reach(false, true), "in the settled hull");
-        assert_eq!(at([100, 90, 200]), reach(true, false), "in the box it left, in no piece");
+        assert_eq!(
+            at([100, 60, 200]),
+            reach(false, true),
+            "in the settled hull"
+        );
+        assert_eq!(
+            at([100, 90, 200]),
+            reach(true, false),
+            "in the box it left, in no piece"
+        );
         assert_eq!(at([100, 80, 200]), Vec::new(), "between the two");
     }
 }

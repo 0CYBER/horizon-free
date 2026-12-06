@@ -636,7 +636,9 @@ impl ItemPlace {
         }
         matches!(
             place,
-            ItemPlace::Equipment { .. } | ItemPlace::PlayerHand { .. } | ItemPlace::PlayerSlot { .. }
+            ItemPlace::Equipment { .. }
+                | ItemPlace::PlayerHand { .. }
+                | ItemPlace::PlayerSlot { .. }
         )
         .then_some(place)
     }

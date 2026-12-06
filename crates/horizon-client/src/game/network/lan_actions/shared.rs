@@ -365,10 +365,7 @@ pub(super) fn built_bodies(guests: &GuestList) -> (u64, HubBodies) {
 
 /// The cached bodies, if they were built for these guests as they are laid out, else bodies
 /// built afresh from the guests.
-pub(super) fn bodies_of(
-    guests: &GuestList,
-    cache: Option<&(u64, HubBodies)>,
-) -> HubBodies {
+pub(super) fn bodies_of(guests: &GuestList, cache: Option<&(u64, HubBodies)>) -> HubBodies {
     match cache {
         Some((built_for, bodies)) if *built_for == guests.layout() => bodies.clone(),
         _ => shared(guests.simulation_iter().map(building_player)),
@@ -423,10 +420,7 @@ thread_local! {
 
 /// Test only: the refresh of every body, whatever was written.
 #[cfg(test)]
-fn refresh_every_guest(
-    guests: &GuestList,
-    (built_for, bodies): &(u64, HubBodies),
-) {
+fn refresh_every_guest(guests: &GuestList, (built_for, bodies): &(u64, HubBodies)) {
     if *built_for == guests.layout() {
         for (cell, g) in bodies.iter().zip(guests.simulation_iter()) {
             cell.set(building_player(g));

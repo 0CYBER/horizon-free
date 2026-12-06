@@ -100,11 +100,18 @@ fn a_suffocating_block_above_the_bed_obstructs_sleep() {
     let glass = registry.default_state("minecraft:glass").unwrap();
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 64.0, 3.5)).unwrap());
 
-    game.world.set(head[0], head[1] + 1, head[2], soul_sand).unwrap();
+    game.world
+        .set(head[0], head[1] + 1, head[2], soul_sand)
+        .unwrap();
     game.try_sleep(head);
-    assert!(game.sleeping.is_none(), "soul sand above the head blocks sleep");
+    assert!(
+        game.sleeping.is_none(),
+        "soul sand above the head blocks sleep"
+    );
 
-    game.world.set(head[0], head[1] + 1, head[2], glass).unwrap();
+    game.world
+        .set(head[0], head[1] + 1, head[2], glass)
+        .unwrap();
     game.try_sleep(head);
     assert_eq!(game.sleeping, Some(head), "glass does not block sleep");
 }

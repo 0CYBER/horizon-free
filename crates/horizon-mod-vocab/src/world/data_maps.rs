@@ -1,9 +1,9 @@
 //! Typed reads of data maps (NeoForge's `DataMapType` and `IWithData.getData`): the value the
 //! server's data packs and mods' files gave a registry entry, after every pack was applied.
 use crate::{
-    AttachmentCodec, AttachmentError, AttachmentType, Backend, BiomeKey, BlockEntityTypeKey, BlockKey, DataMapType,
-    EffectKey, EnchantmentKey, EntityTypeKey, FluidKey, Holder, Host, ItemKey, NoBackend,
-    ProfessionKey, ServerHost,
+    AttachmentCodec, AttachmentError, AttachmentType, Backend, BiomeKey, BlockEntityTypeKey,
+    BlockKey, DataMapType, EffectKey, EnchantmentKey, EntityTypeKey, FluidKey, Holder, Host,
+    ItemKey, NoBackend, ProfessionKey, ServerHost,
 };
 use horizon_core::nbt::{Limits, NamedTag, Tag};
 use std::collections::BTreeMap;
@@ -304,7 +304,10 @@ pub fn project_data_map<M: DataMap>(
 /// The bytes an attachment value takes when the engine encodes its sync
 /// message. A value too large for the connection is never written, so other
 /// pending changes for the holder still reach clients.
-fn encoded_projection_len<T>(codec: &AttachmentCodec<T>, value: &T) -> Result<usize, AttachmentError> {
+fn encoded_projection_len<T>(
+    codec: &AttachmentCodec<T>,
+    value: &T,
+) -> Result<usize, AttachmentError> {
     let compound = (codec.encode)(value)?;
     let named = NamedTag {
         name: "".into(),

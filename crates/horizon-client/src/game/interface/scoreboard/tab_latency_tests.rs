@@ -11,7 +11,9 @@ use horizon_protocol::{
     connection::Pipe,
     packets::play::{self, Clientbound as C},
 };
-use mod_api::{ClientHost, Flow, Hooks, ModEntry, TabListLatencyDrawEvent, TabListLatencyWidthEvent};
+use mod_api::{
+    ClientHost, Flow, Hooks, ModEntry, TabListLatencyDrawEvent, TabListLatencyWidthEvent,
+};
 use std::sync::{Arc, Mutex};
 use winit::keyboard::KeyCode;
 
@@ -123,7 +125,11 @@ fn live_tab_latency_hooks_keep_scores_and_replace_clipped_ping_icons() {
         let stock = draw(game);
         let rows = Rows::default();
         let custom = mod_platform::testing::with_mods(
-            vec![ModEntry::new("numeric_ping", Box::new(NumericPing(Arc::clone(&rows))))].into(),
+            vec![ModEntry::new(
+                "numeric_ping",
+                Box::new(NumericPing(Arc::clone(&rows))),
+            )]
+            .into(),
             || draw(game),
         );
         let restored = draw(game);
@@ -144,7 +150,10 @@ fn live_tab_latency_hooks_keep_scores_and_replace_clipped_ping_icons() {
             .iter()
             .zip([(1, "Alice", 47, 10), (2, "Zara", 210, 19)])
         {
-            assert_eq!((*uuid, name.as_str(), *latency, slot[1]), (id, profile, ms, y));
+            assert_eq!(
+                (*uuid, name.as_str(), *latency, slot[1]),
+                (id, profile, ms, y)
+            );
             let [left, _, right, bottom] = *slot;
             assert_eq!(right - left, MAX_LATENCY_WIDTH - 2);
             assert_eq!(bottom, y + 8);
@@ -158,7 +167,10 @@ fn live_tab_latency_hooks_keep_scores_and_replace_clipped_ping_icons() {
             let sprite = format!("gui/sprites/{}", ping_sprite(ms));
             let region = game.gui.atlas.sprites[sprite.as_str()];
             let has_ping = |batch: &HudBatch| {
-                batch.vertices.iter().any(|v| v.uv == [region.u0, region.v0])
+                batch
+                    .vertices
+                    .iter()
+                    .any(|v| v.uv == [region.u0, region.v0])
             };
             assert!(has_ping(&stock), "stock row uses {sprite}");
             assert!(!has_ping(&custom), "the mod canceled {sprite}");

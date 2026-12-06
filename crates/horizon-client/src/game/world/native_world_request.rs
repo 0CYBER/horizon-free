@@ -90,15 +90,15 @@ fn adjacent_manifests(executable: &Path) -> Vec<horizon_mod_package::Manifest> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|entry| {
-            match horizon_mod_package::packages::read_native(&entry.path()) {
+        .filter_map(
+            |entry| match horizon_mod_package::packages::read_native(&entry.path()) {
                 Ok(package) => Some(package.manifest),
                 Err(why) => {
                     log::warn!("native package {}: not read: {why}", entry.path().display());
                     None
                 }
-            }
-        })
+            },
+        )
         .collect()
 }
 

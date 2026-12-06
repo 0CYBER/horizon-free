@@ -202,7 +202,10 @@ fn death_weapon_harming_potion_does_not_read_thrower_sword() {
         game.splash(&potion, at, Some(at), None, 3, &owner, true, Vec3::ZERO);
         let dead = game.mobs.iter().find(|mob| mob.id == 70).unwrap().clone();
         assert_eq!(dead.health, 0.0);
-        assert_eq!(dead.last_direct.as_ref().and_then(|d| d.as_deref()), Some("minecraft:splash_potion"));
+        assert_eq!(
+            dead.last_direct.as_ref().and_then(|d| d.as_deref()),
+            Some("minecraft:splash_potion")
+        );
         assert_eq!(
             game.mob_damage_source(&dead),
             ("minecraft:indirect_magic", 11)
@@ -339,12 +342,7 @@ fn command_trident_by_its_player_keeps_the_player_as_direct() {
         use horizon_client::motion::PlayerMotion;
         game.build_registries();
         game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
-        let pig = game
-            .res
-            .mob_types()
-            .get("minecraft:pig")
-            .unwrap()
-            .clone();
+        let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
         game.mobs
             .push(Mob::new(91, pig, Vec3::new(0.5, 64.0, 0.5), 0.0));
         let hurt = game.hurt_target(

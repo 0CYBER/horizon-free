@@ -91,7 +91,10 @@ fn a_registered_source_answers_in_the_pads_place() {
         // A click the source makes is a device's, so the native mods' mouse hooks skip it.
         assert!(!game.pad_synthetic_input());
         script.pointer.set(true);
-        assert!(game.pad_synthetic_input(), "the source's click isn't the mouse");
+        assert!(
+            game.pad_synthetic_input(),
+            "the source's click isn't the mouse"
+        );
         script.pointer.set(false);
 
         assert!(!game.input_takes_stack_drop(), "the pad's mark isn't asked");
@@ -178,7 +181,10 @@ fn a_scripted_run_leaves_the_source_unread() {
 
         assert!(!game.input_holds("key.use"), "no hold from the source");
         assert!(!game.input_made_pointer_event(), "no click from the source");
-        assert!(!game.input_takes_stack_drop(), "no stack drop from the source");
+        assert!(
+            !game.input_takes_stack_drop(),
+            "no stack drop from the source"
+        );
 
         assert_eq!(game.input_move(), None, "no move from the source");
         let yaw = game.yaw;

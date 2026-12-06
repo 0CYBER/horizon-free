@@ -1272,7 +1272,10 @@ impl Game<'_> {
         let active_effects: Vec<mod_api::EffectKey> = effects
             .list
             .iter()
-            .filter_map(|e| e.registry_index.and_then(mod_api::__private::effect_key_by_index))
+            .filter_map(|e| {
+                e.registry_index
+                    .and_then(mod_api::__private::effect_key_by_index)
+            })
             .collect();
         let (actions, raid_omen_added) = effects.tick_with(
             &mut |e, t, actions, dispatch| {

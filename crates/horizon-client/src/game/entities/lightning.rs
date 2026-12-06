@@ -67,11 +67,7 @@ fn thunder_strike_column(ticks: &mut Ticks, cx: i32, cz: i32) -> (i32, i32) {
 
 /// The block an entity's feet are in (`Entity.blockPosition`).
 fn block_position(p: Vec3) -> [i32; 3] {
-    [
-        p.x.floor() as i32,
-        p.y.floor() as i32,
-        p.z.floor() as i32,
-    ]
+    [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
 }
 
 /// `findLightningTargetAround`'s search box:
@@ -276,11 +272,9 @@ impl Game<'_> {
             .collect();
         // The players are living entities too: every one in the level, as a
         // server has no player of its own, only the ones it serves.
-        candidates.extend(players_to_strike(
-            self.level_players_iter(),
-            search,
-            |p| sees_sky(self, p),
-        ));
+        candidates.extend(players_to_strike(self.level_players_iter(), search, |p| {
+            sees_sky(self, p)
+        }));
         // `ArmorStand extends LivingEntity`: `getEntitiesOfClass` includes a
         // stand in the box like any other living entity.
         candidates.extend(
@@ -907,8 +901,8 @@ mod tests {
     use horizon_client::entities::ArmorStand;
     use horizon_client::mobs::{Anim, Brain, Mob, MobType, Part, Species};
     use horizon_core::geometry::Vec3;
-    use mod_api::{self, ServerHost};
     use horizon_core::random::LegacyRandom;
+    use mod_api::{self, ServerHost};
     use std::sync::Arc;
 
     /// `LightningBolt.spawnFire` places nothing, and draws no extra sources,
@@ -1032,10 +1026,7 @@ mod tests {
                 position,
                 // A player's 0.6 x 1.8 box, so the test can tell a box from
                 // its centre.
-                bounds: Aabb::new(
-                    Vec3::new(x - 0.3, y, 0.2),
-                    Vec3::new(x + 0.3, y + 1.8, 0.8),
-                ),
+                bounds: Aabb::new(Vec3::new(x - 0.3, y, 0.2), Vec3::new(x + 0.3, y + 1.8, 0.8)),
                 alive,
                 creative: false,
                 spectator: false,

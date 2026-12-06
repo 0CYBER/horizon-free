@@ -22,8 +22,9 @@ impl Game<'_> {
         let Some(lod) = &self.lod else { return };
         let every = lod.summarizes_arrivals();
         let (center, radius) = (self.streaming.center, self.streaming.radius);
-        self.lod_observe.extend(columns.into_iter().filter(|&(x, z)| {
-            every || !horizon_client::streaming::in_view_distance(center, radius, x, z)
-        }));
+        self.lod_observe
+            .extend(columns.into_iter().filter(|&(x, z)| {
+                every || !horizon_client::streaming::in_view_distance(center, radius, x, z)
+            }));
     }
 }

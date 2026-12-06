@@ -111,7 +111,10 @@ impl Game<'_> {
             title.set_alt_down(state.alt_key());
         }
         // Whether another device (the pad, or a registered source) still holds sneak or sprint.
-        let elsewhere = [self.input_holds("key.sneak"), self.input_holds("key.sprint")];
+        let elsewhere = [
+            self.input_holds("key.sneak"),
+            self.input_holds("key.sprint"),
+        ];
         horizon_client_input::modifiers::reconcile(
             self.modifiers,
             &mut self.physical_keys,

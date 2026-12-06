@@ -522,9 +522,7 @@ impl Game<'_> {
                 }
                 "player_loop" => {
                     let ticks = op["n"].as_u64().unwrap_or(1);
-                    let count = |g: &mut Self| {
-                        Ok(g.stats.get("custom", "minecraft:play_time"))
-                    };
+                    let count = |g: &mut Self| Ok(g.stats.get("custom", "minecraft:play_time"));
                     let before = self.harness_owner(count)?;
                     self.chat_capture = Some(Vec::new());
                     for _ in 0..ticks {

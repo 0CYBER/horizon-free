@@ -163,7 +163,11 @@ impl Hooks for Probe {
         cancel_if(event.c == '!')
     }
 
-    fn screen_preedit_pre(&self, _: &dyn ClientHost, event: &mut ScreenPreeditPreEvent<'_>) -> Flow {
+    fn screen_preedit_pre(
+        &self,
+        _: &dyn ClientHost,
+        event: &mut ScreenPreeditPreEvent<'_>,
+    ) -> Flow {
         cancel_if(self.record("preedit", event.screen))
     }
 }
@@ -223,7 +227,10 @@ fn key(game: &mut Game<'_>, command: &str) {
 }
 
 fn composition(game: &mut Game<'_>) {
-    send_event(game, WindowEvent::Ime(Ime::Preedit("語".into(), Some((3, 3)))));
+    send_event(
+        game,
+        WindowEvent::Ime(Ime::Preedit("語".into(), Some((3, 3)))),
+    );
 }
 
 fn commit_text(game: &mut Game<'_>, text: &str) {
@@ -232,7 +239,10 @@ fn commit_text(game: &mut Game<'_>, text: &str) {
 
 fn check_events(trace: &Mutex<Trace>, id: &str, stages: &[&str]) -> [f32; 4] {
     let events = std::mem::take(&mut trace.lock().unwrap().events);
-    assert_eq!(events.iter().map(|event| event.0).collect::<Vec<_>>(), stages);
+    assert_eq!(
+        events.iter().map(|event| event.0).collect::<Vec<_>>(),
+        stages
+    );
     let rect = events[0].2;
     assert!(rect[2] > 0.0 && rect[3] > 0.0);
     assert!(
@@ -270,7 +280,11 @@ fn editor_overlays_dispatch_and_preserve_stock_interaction() {
         return;
     }
     let trace = Arc::new(Mutex::new(Trace::default()));
-    let mods = vec![ModEntry::new("editor-overlay", Box::new(Probe(trace.clone())))].into();
+    let mods = vec![ModEntry::new(
+        "editor-overlay",
+        Box::new(Probe(trace.clone())),
+    )]
+    .into();
     mod_platform::testing::with_mods(mods, || {
         with_client_game(|game| {
             let mut builder = EventLoop::builder();
@@ -305,7 +319,11 @@ fn editor_overlays_dispatch_and_preserve_stock_interaction() {
             });
             assert!(matches!(
                 game.editor_overlay(),
-                Some(EditorOverlayView::BookView { page: 0, page_count: 2, .. })
+                Some(EditorOverlayView::BookView {
+                    page: 0,
+                    page_count: 2,
+                    ..
+                })
             ));
             let mut toast =
                 SystemToast::new(Text::literal("Still visible"), None).with_title_color(TOAST);
@@ -345,7 +363,14 @@ fn editor_overlays_dispatch_and_preserve_stock_interaction() {
             check_events(
                 &trace,
                 "book_view",
-                &["press", "drag", "drag-post", "release", "scroll", "scroll-post"],
+                &[
+                    "press",
+                    "drag",
+                    "drag-post",
+                    "release",
+                    "scroll",
+                    "scroll-post",
+                ],
             );
             assert!(matches!(
                 game.editor_overlay(),
@@ -396,7 +421,10 @@ fn editor_overlays_dispatch_and_preserve_stock_interaction() {
             for (hanging, id) in [(false, "sign_edit"), (true, "hanging_sign_edit")] {
                 game.world.block_entities.insert(
                     POS,
-                    BlockEntity::Sign(SignData { hanging, ..SignData::default() }),
+                    BlockEntity::Sign(SignData {
+                        hanging,
+                        ..SignData::default()
+                    }),
                 );
                 game.remote_open_sign_editor(play::OpenSignEditor {
                     pos: [POS.0, POS.1, POS.2],
@@ -432,7 +460,11 @@ fn editor_overlays_dispatch_and_preserve_stock_interaction() {
                 game.pad_back().unwrap();
                 check_events(&trace, id, &["key"]);
                 assert!(game.sign_edit.is_some());
-                assert!(!sent(&mut reader).into_iter().any(|p| matches!(p, S::SignUpdate(_))));
+                assert!(
+                    !sent(&mut reader)
+                        .into_iter()
+                        .any(|p| matches!(p, S::SignUpdate(_)))
+                );
                 trace.lock().unwrap().replace = false;
                 composition(game);
                 check_events(&trace, id, &["preedit"]);

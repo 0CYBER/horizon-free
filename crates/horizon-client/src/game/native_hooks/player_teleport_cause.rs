@@ -13,7 +13,10 @@ impl Game<'_> {
         let Some(uuid) = self.lan_acting_uuid else {
             return;
         };
-        let Some(to) = self.player.as_ref().map(|p| [p.position.x, p.position.y, p.position.z])
+        let Some(to) = self
+            .player
+            .as_ref()
+            .map(|p| [p.position.x, p.position.y, p.position.z])
         else {
             return;
         };

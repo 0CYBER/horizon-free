@@ -58,13 +58,20 @@ fn a_marker_stand_is_a_point_for_the_selector_box() {
     game.block_ticks
         .add_empty_chunk(ChunkPos::new(0, 0))
         .unwrap();
-    assert!(game.run_command(
-        "summon armor_stand 1.5 64 1.5 {NoGravity:1b,Marker:1b,Tags:[\"m\"]}"
-    ));
-    let mut inside = |selector: &str| game.run_command(&format!("execute if entity @e[tag=m,{selector}]"));
+    assert!(
+        game.run_command("summon armor_stand 1.5 64 1.5 {NoGravity:1b,Marker:1b,Tags:[\"m\"]}")
+    );
+    let mut inside =
+        |selector: &str| game.run_command(&format!("execute if entity @e[tag=m,{selector}]"));
     assert!(!inside("x=1,y=64,z=1,dx=0,dy=0,dz=0"), "on the lower face");
-    assert!(!inside("x=0,y=64,z=0,dx=1,dy=1,dz=1"), "on the lower face of a larger box");
-    assert!(!inside("x=1.5,y=64,z=1.5,dx=0,dy=0,dz=0"), "on the lower face, at the stand");
+    assert!(
+        !inside("x=0,y=64,z=0,dx=1,dy=1,dz=1"),
+        "on the lower face of a larger box"
+    );
+    assert!(
+        !inside("x=1.5,y=64,z=1.5,dx=0,dy=0,dz=0"),
+        "on the lower face, at the stand"
+    );
     assert!(!inside("x=1,y=63,z=1,dx=0,dy=0,dz=0"), "on the upper face");
     assert!(inside("x=1.4,y=63.9,z=1.4,dx=0,dy=0,dz=0"), "inside");
 }

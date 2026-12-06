@@ -518,8 +518,7 @@ mod tests {
                     let _ = game.block_ticks.add_empty_chunk(ChunkPos::new(cx, cz));
                 }
             }
-            game.player =
-                Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 65.0, 8.5)).unwrap());
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 65.0, 8.5)).unwrap());
             game.update_chunk_tickets();
             game.world.random = horizon_core::random::LevelRandom::for_level(
                 horizon_core::random::LegacyRandom::new(12345),
