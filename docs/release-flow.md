@@ -501,8 +501,8 @@ so a signed list can't be reused under another tag.
   nothing else. It is the only job that holds the private key, the `RELEASE_SIGNING_KEY` secret of the
   repository's `release` environment, which only real releases from main enter (`environment:` is empty in dry
   runs, which sign with a throwaway key). No code from the repository runs beside the key, so no pull request
-  can read it by changing what a build compiles; the key is in no file, no log and no password vault, and nobody
-  needs to read it.
+  can read it by changing what a build compiles; GitHub's key is in no file, no log and no password vault, and
+  nobody needs to read it (GitLab's has one backup copy with the owner: "Two keys since December 2026" below).
 - The publish job then checks the signature the way launchers do (`horizon-release-sign verify --publishing`,
   crates/horizon-release-sign), against the public keys built in from
   `crates/horizon-release-sign/release-keys.txt`. While that file lists no key, releases go out with SHA256SUMS
@@ -524,14 +524,27 @@ with every key the environment holds, `RELEASE_SIGNING_KEY` and `RELEASE_SIGNING
 turns:
 
 1. `tools/ci/new_release_key.sh <the empty name>` makes the next key; add its public key to release-keys.txt
-   beside the old one. From then on every release is signed with both keys (one line each).
+   and to the installers' copies (`packaging/server/install.sh`, `install.ps1`) beside the old one. From then on
+   every release is signed with both keys (one line each).
 2. Wait until launchers and servers built with both keys are in use (a few weeks: launchers update themselves).
-3. Delete the old key's secret (`gh secret delete <its name> --env release`) and its line in release-keys.txt.
+3. Delete the old key's secret (`gh secret delete <its name> --env release`) and its line in release-keys.txt
+   and the installers.
    The next rotation makes its new key under the name just freed.
 
-If the old key may have leaked, skip the wait: remove its public key from release-keys.txt at once and delete
-its secret. Launchers built before the new key cannot check releases signed only with it: they refuse to install
-them with a clear message, and players download the launcher again from the website once.
+If the old key may have leaked, skip the wait: stop publishing, remove its public key from release-keys.txt (and
+the installers' copies) at once and delete its secret. Removing a key from the source doesn't untrust it in
+binaries already installed, so ship new launchers, servers and installers through a channel players can check.
+Launchers built before the new key cannot check releases signed only with it: they refuse to install them with a
+clear message, and players download the launcher again from the website once.
+
+**Two keys since December 2026.** While GitHub hid the organisation, its `release` environment's key (the first
+in release-keys.txt) couldn't sign anything, so a second key was made for GitLab's `release` environment and
+added beside it. It stays with the owner alone until GitLab CI has the same protected signing job as GitHub's,
+then becomes the `RELEASE_SIGNING_KEY` variable of GitLab's `release` environment (the owner keeps one backup
+copy). Until GitHub's key can sign again, releases carry the GitLab key's signature alone: launchers and servers
+built before the second key refuse them. Moving those over takes one release signed with GitHub's key whose
+binaries list both keys, or a launcher installed again by hand. A release can carry both signatures without either
+key leaving its environment: each environment signs the same SHA256SUMS bytes, and the lines are joined.
 
 ### Starting one by hand
 

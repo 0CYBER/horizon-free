@@ -65,10 +65,12 @@ and some are waiting for Ludovic:
   stay installable, for going back to an older version, but only with the exact files they had when signing
   began: their checksums are built into the launcher and the server too. This covers what they download from
   GitHub's releases: `horizon-server update --archive FILE --version NAME` installs a local archive, such as the
-  owner's own build, without checking a release signature or pinned checksum. The private key exists only as
-  a secret of GitHub's `release` environment, which only real releases from main can use. The job that signs runs
-  nothing from the repository but a short script calling OpenSSL, so no pull request can read the key by changing
-  the code that gets built. Nobody, Ludovic included, ever needs to see it.
+  owner's own build, without checking a release signature or pinned checksum. The first private key is a
+  secret of GitHub's `release` environment, which only real releases from main can use. The second, made on
+  2026-12-06 while GitHub hid the organisation, is held by the owner until GitLab CI has the same protected signing
+  job; it then becomes a secret of GitLab's `release` environment, and the owner keeps one backup copy. The job
+  that signs runs nothing from the repository but a short script calling OpenSSL, so no pull request can read the
+  key by changing the code that gets built. Nobody, Ludovic included, ever needs to see it.
 - **Native build queue.** Before dispatching a new build, the public registry requires GitHub to confirm that
   the exact requested game commit is `horizon-rust/horizon`'s `main` tip or one of its ancestors. Older releases
   on `main` can still build. This admission check is separate from the signature check on downloaded artifacts.
