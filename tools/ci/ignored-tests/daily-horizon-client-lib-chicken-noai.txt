@@ -1,0 +1,1 @@
+horizon-client-lib mobs::ai::no_ai_chicken_tests::a_no_ai_chicken_summoned_falling_slows_by_six_tenths_a_tick lib daily resources
