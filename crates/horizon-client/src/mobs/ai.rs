@@ -366,6 +366,9 @@ mod inside_walk_tests {
 mod fall_flying_tests;
 #[path = "ai_glide.rs"]
 mod glide;
+#[cfg(test)]
+#[path = "no_ai_chicken_tests.rs"]
+mod no_ai_chicken_tests;
 use glide::update_fall_flying;
 #[cfg(test)]
 #[path = "cramming_tests.rs"]
@@ -1221,7 +1224,9 @@ fn ai_and_finish_tick(
         ageable_step(m, w, level, events);
         animal_step(m, events);
         if m.species() == Species::Chicken {
-            farm::chicken_egg_step(m, events);
+            // Chicken.aiStep runs without AI too: the wings, the slowed fall
+            // (a chicken summoned falling stops by 0.6 a tick) and the eggs.
+            farm::chicken_ai_step(m, w, events);
         }
         if m.species() == Species::Allay {
             super::allay::passive_heal(m, w.loop_context);
