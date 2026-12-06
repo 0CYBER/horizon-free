@@ -178,14 +178,28 @@ impl ItemEntity {
             }
             let vertical_contact = if self.vertical_collision && !no_physics {
                 let contact = self.vertical_contact(world, collision, blocks, moved);
-                let slime =
-                    self.on_ground && contact.is_some_and(|pos| slime_at(world, facts, pos));
-                self.velocity.y = vertical_collision_velocity(
+                // Entity.getBlockBounciness: the restitution of the block landed on (slime's,
+                // a bed's), none where the block suppresses bounces.
+                let restitution = match contact.filter(|_| self.on_ground) {
+                    Some(pos) => {
+                        let block = blocks
+                            .and_then(|blocks| blocks.get(world.block(pos.x, pos.y, pos.z)).ok());
+                        if block.is_some_and(|block| block.suppresses_bounce) {
+                            0.0
+                        } else if slime_at(world, facts, pos) {
+                            1.0
+                        } else {
+                            block.map_or(0.0, |block| block.coefficients.bounce_restitution)
+                        }
+                    }
+                    None => 0.0,
+                };
+                self.velocity.y = vertical_bounce_velocity(
                     wanted.y,
                     moved.y,
                     ITEM_GRAVITY,
                     self.on_ground,
-                    slime,
+                    restitution,
                 );
                 contact
             } else {

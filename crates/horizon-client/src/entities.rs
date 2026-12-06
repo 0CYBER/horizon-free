@@ -42,10 +42,24 @@ pub fn vertical_collision_velocity(
     below: bool,
     slime: bool,
 ) -> f64 {
-    if !(below && slime && -current_y > gravity) {
+    let block = if slime { 1.0 } else { 0.0 };
+    vertical_bounce_velocity(current_y, moved_y, gravity, below, block)
+}
+
+/// [`vertical_collision_velocity`] for any block: `block` is the restitution of the block
+/// landed on (`getBlockBounciness`: slime's 1.0, a bed's), which a non-living entity gets 0.8
+/// of. 0 (or a hit from below) zeroes Y.
+pub fn vertical_bounce_velocity(
+    current_y: f64,
+    moved_y: f64,
+    gravity: f64,
+    below: bool,
+    block: f32,
+) -> f64 {
+    if !(below && block > 0.0 && -current_y > gravity) {
         return 0.0;
     }
-    let restitution = f64::from(1.0_f32 * ITEM_SLIME_BOUNCE);
+    let restitution = f64::from(block * ITEM_SLIME_BOUNCE);
     let portion = moved_y / current_y;
     let drag = 1.0 + portion * (f64::from(0.98_f32) - 1.0);
     (portion * gravity - current_y) * drag * restitution
@@ -3679,7 +3693,110 @@ mod honey_slide_tests {
 
 #[cfg(test)]
 mod slime_bounce_tests {
+    use super::honey_slide_tests::falling_item;
     use super::*;
+
+    /// `Entity.restituteMovementAfterCollisions` reads the restitution of the block an item
+    /// lands on (`getBlockBounciness`), 0.8 of it for an item: a bed's bounces it as slime's
+    /// does (vanilla 26.3: an item dropped on a bed leaves it upward); stone's does not.
+    #[test]
+    #[ignore = "daily"]
+    fn an_item_landing_on_a_bed_bounces() {
+        let Some(v) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let (assets, facts, collision) = (&v.assets, &v.facts, &v.collision);
+        let registry = assets.registry;
+        let fluids = crate::motion::FluidResources::new(assets, facts).unwrap();
+        let state = |name: &str, properties: &[(&str, &str)]| {
+            let mut state = registry
+                .state(registry.default_state(name).unwrap())
+                .unwrap()
+                .clone();
+            for (key, value) in properties {
+                state.properties.insert((*key).into(), (*value).into());
+            }
+            registry.id(&state).unwrap()
+        };
+        let drop = |block| {
+            let mut world = World::new(registry.default_state("minecraft:air").unwrap(), 3);
+            world.chunks.insert(
+                (1, 1),
+                std::sync::Arc::new(crate::chunk::Chunk::empty(1, 1)),
+            );
+            world.set(20, 10, 20, block).unwrap();
+            let mut item = falling_item(20.5, 11.0, 20.5, 0.0, -0.5, 0.0);
+            item.tick(
+                &world,
+                registry,
+                facts,
+                collision,
+                false,
+                &fluids,
+                &[],
+                None,
+                Some(&v.motion.blocks),
+            );
+            assert!(item.on_ground, "it landed");
+            item.velocity.y
+        };
+        let bed = drop(state(
+            "minecraft:red_bed",
+            &[("part", "foot"), ("facing", "east")],
+        ));
+        assert!(bed > 0.0, "the bed bounces it: {bed}");
+        let stone = drop(state("minecraft:stone", &[]));
+        assert!(stone <= 0.0, "stone does not: {stone}");
+    }
+
+    /// `Entity.restituteMovementAfterCollisions`: a block in `minecraft:suppresses_bounce`
+    /// gives no bounce, slime too when a datapack puts it there.
+    #[test]
+    #[ignore = "daily"]
+    fn an_item_on_slime_in_suppresses_bounce_does_not_bounce() {
+        let Some(v) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let (assets, facts, collision) = (&v.assets, &v.facts, &v.collision);
+        let registry = assets.registry;
+        let fluids = crate::motion::FluidResources::new(assets, facts).unwrap();
+        let file = horizon_world::registry::BlockTableFile::open(
+            &v.root.join("movement-properties.nbt"),
+            registry,
+        )
+        .unwrap();
+        let properties = horizon_world::movement_properties::MovementProperties::from_table(
+            file.table("movement").unwrap(),
+        )
+        .unwrap();
+        let blocks = properties
+            .bind(&horizon_world::movement_properties::MovementTags {
+                suppresses_bounce: ["minecraft:slime_block".to_owned()].into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut world = World::new(registry.default_state("minecraft:air").unwrap(), 3);
+        world.chunks.insert(
+            (1, 1),
+            std::sync::Arc::new(crate::chunk::Chunk::empty(1, 1)),
+        );
+        let slime = registry.default_state("minecraft:slime_block").unwrap();
+        world.set(20, 10, 20, slime).unwrap();
+        let mut item = falling_item(20.5, 11.0, 20.5, 0.0, -0.5, 0.0);
+        item.tick(
+            &world,
+            registry,
+            facts,
+            collision,
+            false,
+            &fluids,
+            &[],
+            None,
+            Some(&blocks),
+        );
+        assert!(item.on_ground, "it landed");
+        assert!(item.velocity.y <= 0.0, "no bounce: {}", item.velocity.y);
+    }
 
     #[test]
     fn landing_on_slime_bounces_a_dropped_item_like_vanilla() {

@@ -53,6 +53,8 @@ horizon-client-lib entities::orb_lava_tests::legacy_orb_in_air_or_water_or_non_l
 horizon-client-lib entities::orb_lava_tests::negative_case_non_contact_or_client_orb_does_not_play_burn_sound lib daily resources
 horizon-client-lib entities::orb_lava_tests::positive_case_server_orb_in_lava_plays_generic_burn_sound lib daily resources
 horizon-client-lib entities::slime_bounce_tests::a_slime_bounce_marks_the_item_for_immediate_sync lib daily resources
+horizon-client-lib entities::slime_bounce_tests::an_item_landing_on_a_bed_bounces lib daily resources
+horizon-client-lib entities::slime_bounce_tests::an_item_on_slime_in_suppresses_bounce_does_not_bounce lib daily resources
 horizon-client-lib entities::world_border_tests::a_dropped_item_on_soul_sand_or_honey_is_slowed_by_the_move lib daily resources
 horizon-client-lib entities::world_border_tests::the_world_border_stops_items_and_experience_orbs lib daily resources
 horizon-client-lib export::sink::tests::a_stalled_encoder_releases_submission_and_shutdown_with_a_timeout lib daily child-process
