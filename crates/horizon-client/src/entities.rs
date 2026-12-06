@@ -561,7 +561,7 @@ impl ItemEntity {
     }
     /// `Entity.updateFluidInteraction`: water resets the fall, and entering
     /// it after the first tick runs `doWaterSplashEffect` at `velocity`, the
-    /// motion before the fluids' currents push it.
+    /// motion before the fluids' currents push it, from the item's own random.
     pub fn water_entry<F: FnMut(ItemSplash)>(
         &mut self,
         in_water: bool,
@@ -573,13 +573,11 @@ impl ItemEntity {
             self.fall_distance = 0.0;
         }
         if in_water && !self.was_touching_water && !first_tick {
-            let mut random = horizon_core::random::LegacyRandom::new(
-                (self.id as i64)
-                    .wrapping_mul(0x5DEECE66D)
-                    .wrapping_add(self.ticks as i64),
-            );
+            // The splash draws from the item's own random, which its escape speed
+            // (`moveTowardsClosestSpace`) also draws from: the fuzzer's rows show
+            // vanilla's escape value 62 steps further along that random per water entry.
             let width = Self::WIDTH as f32;
-            water_splash_effect(self.position, velocity, width, &mut random, splash);
+            water_splash_effect(self.position, velocity, width, &mut self.random, splash);
         }
         self.was_touching_water = in_water;
     }
@@ -3582,6 +3580,29 @@ mod honey_slide_tests {
         // Straddling the two top blocks, it is still at the top of one column.
         assert_eq!(surfaces(7.9), vec![BlockPos::new(20, 8, 20)]);
         assert_eq!(surfaces(9.0), Vec::new());
+    }
+
+    /// A water entry's splash draws from the item's own random: 62 steps of it
+    /// (2 floats for the pitch, 6 bubbles of 3 doubles, 6 splashes of 2), and
+    /// none on the first tick or while it stays in water.
+    #[test]
+    fn a_splash_advances_the_items_own_random_by_62() {
+        let mut item = falling_item(0.5, 64.0, 0.5, 0.0, -0.5, 0.0);
+        let mut expected = item.random.clone();
+        for _ in 0..62 {
+            expected.next_int();
+        }
+        let mut splashes = 0;
+        item.water_entry(true, false, item.velocity, &mut |_| splashes += 1);
+        assert!(splashes > 0);
+        assert_eq!(item.random.state(), expected.state());
+        let after = item.random.state();
+        item.water_entry(true, false, item.velocity, &mut |_| {});
+        assert_eq!(item.random.state(), after, "still in water: no second splash");
+        let mut first = falling_item(0.5, 64.0, 0.5, 0.0, -0.5, 0.0);
+        let before = first.random.state();
+        first.water_entry(true, true, first.velocity, &mut |_| {});
+        assert_eq!(first.random.state(), before, "no splash on the first tick");
     }
 
     pub(super) fn falling_item(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64) -> ItemEntity {
