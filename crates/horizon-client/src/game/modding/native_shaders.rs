@@ -69,6 +69,8 @@ pub(super) struct NativeShaders {
     selection: String,
     resolved: PathBuf,
     resolved_at: Option<Instant>,
+    /// `shape`'s last reading, with the look and the outcome it was read for.
+    shape: Option<((Option<Instant>, Option<bool>), super::shader_packs::PickedPack)>,
     /// The runs of this frame's entity geometry that the pack's `[entity]` stage lights
     /// (`Game::lit_entity`), up to the renderer taking them (`Renderer::take_entity_runs`).
     pub entity_runs: std::cell::RefCell<EntityRuns>,
@@ -116,6 +118,25 @@ impl NativeShaders {
         self.resolved.clone()
     }
 
+    /// The pick's shape, read by `read` again only when `resolve_path` looked at the disk again,
+    /// the pack's `outcome` changed or `check_now` asked: `follow_frame` asks every frame, and
+    /// reading it scans the packs and reads the pick's manifest.
+    pub fn shape(
+        &mut self,
+        outcome: Option<bool>,
+        read: impl FnOnce() -> super::shader_packs::PickedPack,
+    ) -> super::shader_packs::PickedPack {
+        let key = (self.resolved_at, outcome);
+        match self.shape {
+            Some((read_for, shape)) if read_for == key => shape,
+            _ => {
+                let shape = read();
+                self.shape = Some((key, shape));
+                shape
+            }
+        }
+    }
+
     /// No pick: the next `resolve_path` looks again, as one asked with no pick would, without
     /// the disk now (`follow_frame` asks every frame; title screens don't call `resolve_path`).
     pub fn forget_selection(&mut self) {
@@ -131,10 +152,12 @@ impl NativeShaders {
         self.looked = None;
     }
 
-    /// Forces the next `tick_native_shader_pack` to check the pack's files immediately instead of
-    /// waiting for `LOOK_EVERY` (used after explicit option Apply/save).
+    /// Forces the next `tick_native_shader_pack` to check the pack's files, and the next `shape`
+    /// to read the pick's, immediately instead of waiting for `LOOK_EVERY` (used after explicit
+    /// option Apply/save, and before a deterministic capture).
     pub fn check_now(&mut self) {
         self.looked = None;
+        self.shape = None;
     }
 
     /// Reconciles a due fingerprint scan for `path` against the last recorded stamp.
@@ -290,7 +313,9 @@ impl Game<'_> {
                 renderer.drop_shader_packs();
             }
         }
-        // Ensure the renderer's frame format matches the newly selected pack before compiling it.
+        // Ensure the renderer's frame format matches the newly selected pack before compiling it,
+        // with its manifest as it is now.
+        self.native_shaders.check_now();
         self.follow_frame();
         let native = !picked.is_empty()
             && ((super::shader_packs::dev_pack().is_none() && selected.starts_with("horizon:"))
@@ -908,5 +933,38 @@ mod tests {
         assert_eq!(not_drawn(&manifest(kept)), None);
         let traced = format!("{kept}[ray_tracing]\n");
         assert_eq!(not_drawn(&manifest(&traced)), None);
+    }
+
+    #[test]
+    fn the_picks_shape_is_read_again_only_when_its_path_is_looked_up_or_its_outcome_changes() {
+        use super::NativeShaders;
+        use crate::game::shader_packs::PickedPack;
+        let dir = std::env::temp_dir();
+        let reads = std::cell::Cell::new(0);
+        // Each reading differs from the one before it.
+        let read = || {
+            reads.set(reads.get() + 1);
+            PickedPack {
+                ray_tracing: reads.get() % 2 == 1,
+                ..PickedPack::default()
+            }
+        };
+        let traced = |shape: PickedPack| shape.ray_tracing;
+        let mut state = NativeShaders::default();
+        state.resolve_path(&dir, "pack", true);
+        assert!(traced(state.shape(None, read)));
+        assert!(traced(state.shape(None, read)), "the frame after gets the same reading");
+        assert_eq!(reads.get(), 1, "every frame asks; the disk is read once");
+        state.resolve_path(&dir, "pack", true);
+        assert!(traced(state.shape(None, read)));
+        assert_eq!(reads.get(), 1, "a lookup before `LOOK_EVERY` doesn't look again");
+        assert!(!traced(state.shape(Some(true), read)), "a new outcome reads it again");
+        assert_eq!(reads.get(), 2);
+        state.resolved_at = Some(std::time::Instant::now() - super::LOOK_EVERY);
+        state.resolve_path(&dir, "pack", true);
+        assert!(traced(state.shape(Some(true), read)), "a new look reads it again");
+        state.check_now();
+        assert!(!traced(state.shape(Some(true), read)), "so does `check_now`");
+        assert_eq!(reads.get(), 4);
     }
 }

@@ -98,8 +98,16 @@ impl Game<'_> {
             (path, outcome)
         });
         // The renderer's offer can change while the game runs (Vulkan's formats follow desktop
-        // HDR and the window's output), and the frame with it.
-        let request = shader_packs::picked_pack_shape(&self.settings).frame();
+        // HDR and the window's output), and the frame with it. The pick's shape is read as often
+        // as `resolve_path` looks: reading it scans every pack.
+        let request = if picked.is_empty() {
+            shader_packs::PickedPack::default()
+        } else {
+            let settings = &self.settings;
+            self.native_shaders
+                .shape(outcome, || shader_packs::picked_pack_shape(settings))
+        }
+        .frame();
         let wanted = self
             .renderer
             .as_ref()
