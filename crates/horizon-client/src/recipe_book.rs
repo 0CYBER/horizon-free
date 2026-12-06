@@ -730,7 +730,11 @@ pub struct PacketNames<'a> {
 impl PacketNames<'_> {
     fn holder_set(&self, set: &HolderSet) -> Vec<String> {
         match set {
-            HolderSet::Tag(tag) => (self.tag)(tag.strip_prefix('#').unwrap_or(tag)),
+            // A bare name is `minecraft`'s (`Identifier.read`), as an older
+            // Horizon server wrote a data pack's `#planks`.
+            HolderSet::Tag(tag) => (self.tag)(&horizon_core::identifier::parse_or_keep(
+                tag.strip_prefix('#').unwrap_or(tag),
+            )),
             HolderSet::Items(ids) => ids.iter().filter_map(|&id| (self.item)(id)).collect(),
         }
     }
@@ -767,6 +771,46 @@ impl PacketNames<'_> {
             }
         }
         Ingredient::of(items)
+    }
+    /// A server's stonecutter choices (`ClientboundUpdateRecipesPacket`) as the
+    /// stonecutter's table: one entry per choice, in the server's order, so a
+    /// recipe button's index is the one the server expects. A result no name
+    /// resolves stays, as air. `stack` decodes a result sent as a whole stack,
+    /// its components with it; one it cannot shows its item and count. Before
+    /// the server's item tags came (`item_tags`), a choice naming a tag waits.
+    pub fn stonecutting(
+        &self,
+        choices: &[(HolderSet, SlotDisplay)],
+        item_tags: bool,
+        stack: &dyn Fn(&horizon_protocol::item::Stack) -> Option<ItemStack>,
+    ) -> Vec<crate::stations::Stonecutting> {
+        choices
+            .iter()
+            .map(|(input, result)| {
+                let mut stacks = Vec::new();
+                if let SlotDisplay::ItemStack(sent) = result {
+                    stacks.extend(stack(sent));
+                }
+                // A stack the connection cannot decode shows its item and count.
+                if stacks.is_empty() {
+                    self.stacks(result, &mut stacks);
+                }
+                let waiting = !item_tags && matches!(input, HolderSet::Tag(_));
+                crate::stations::Stonecutting {
+                    id: String::new(),
+                    waiting,
+                    input: Ingredient::of(if waiting {
+                        Vec::new()
+                    } else {
+                        self.holder_set(input)
+                    }),
+                    result: stacks
+                        .into_iter()
+                        .next()
+                        .unwrap_or_else(|| ItemStack::new("minecraft:air", 0)),
+                }
+            })
+            .collect()
     }
 }
 

@@ -177,6 +177,9 @@ pub struct SyncData {
     pub commands: Option<super::commands::CommandTree>,
     /// ClientboundUpdateRecipesPacket's payload.
     pub recipes: Vec<u8>,
+    /// A remote player's stonecutter table, made with `recipes`
+    /// (`recipes::remote_stonecutting`).
+    pub stonecutting: std::sync::Arc<[crate::stations::Stonecutting]>,
     pub advancements: super::advancements::ServerAdvancements,
     /// The registry ids of the particle types effects show, looked up once (`effect_meta`).
     effect_particle_ids: std::sync::Mutex<super::effect_meta::ParticleTypeIds>,
@@ -360,6 +363,7 @@ impl SyncData {
             features: Vec::new(),
             commands: None,
             recipes: Vec::new(),
+            stonecutting: Default::default(),
             advancements: super::advancements::ServerAdvancements::load(
                 Path::new(""),
                 &horizon_world::loot::PackOverlay::NONE,
@@ -698,6 +702,7 @@ impl SyncData {
                 super::commands::CommandTree::load(resources)
             }),
             recipes: Vec::new(),
+            stonecutting: Default::default(),
             advancements: match kept.filter(|_| same_files) {
                 Some(kept) => kept.advancements.clone(),
                 None => {
@@ -722,6 +727,8 @@ impl SyncData {
                 &sources.property_additions,
             )
         });
+        sync.stonecutting =
+            super::recipes::remote_stonecutting(&sync.advancements.recipes, &sync).into();
         Ok(sync)
     }
 

@@ -676,9 +676,13 @@ pub enum Smithing {
 }
 #[derive(Clone, Debug)]
 pub struct Stonecutting {
+    /// Empty for a choice a client read from a server's packet.
     pub id: String,
     pub input: Ingredient,
     pub result: ItemStack,
+    /// A server's choice whose input names an item tag before this client
+    /// received the server's item tags: it lists for no input until they come.
+    pub waiting: bool,
 }
 /// One canonical parse shared by the station tables and the mod recipe view.
 #[derive(Clone, Debug)]
@@ -731,6 +735,7 @@ impl ParsedStationRecipe {
                 id,
                 input: Ingredient::parse(&v["ingredient"], items)?,
                 result: crate::crafting::Template::parse(&v["result"])?.create(),
+                waiting: false,
             })),
             _ => None,
         }
@@ -2331,6 +2336,7 @@ mod tests {
             brewing: &brewing,
             banners: &banners,
             station_recipes: &stations,
+            stonecutting: None,
             enchantments: &e,
             names: &names,
             trade: None,

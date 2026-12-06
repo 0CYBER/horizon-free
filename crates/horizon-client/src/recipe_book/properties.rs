@@ -12,6 +12,10 @@ use std::{
 pub struct ServerRecipeProperties {
     pub sets: Option<Arc<HashMap<String, HashSet<i32>>>>,
     pub stonecutter: Arc<[(HolderSet, SlotDisplay)]>,
+    /// `stonecutter` resolved with the connection's names and tags, which a
+    /// remote client's stonecutter lists instead of its own recipes. None on
+    /// a client of its own world, or before the first packet.
+    pub stonecutting: Option<Arc<[crate::stations::Stonecutting]>>,
 }
 impl ServerRecipeProperties {
     /// Replace, never merge, including on data-pack reload.
@@ -25,6 +29,29 @@ impl ServerRecipeProperties {
         ));
         self.stonecutter = packet.stonecutter.into();
     }
+    /// The stonecutter's table from `stonecutter` (`PacketNames::stonecutting`)
+    /// once the packet came, an empty list being an answer too. A choice
+    /// naming an item tag waits until the connection received the server's
+    /// item tags (`received`, see [`item_tags_received`]); the rest list now.
+    pub fn stonecutting_table(
+        &self,
+        received: &horizon_protocol::registry::Dynamic,
+        names: &super::PacketNames,
+        stack: &dyn Fn(&horizon_protocol::item::Stack) -> Option<crate::items::ItemStack>,
+    ) -> Option<Arc<[crate::stations::Stonecutting]>> {
+        self.sets.is_some().then(|| {
+            names
+                .stonecutting(&self.stonecutter, item_tags_received(received), stack)
+                .into()
+        })
+    }
+}
+
+/// Whether the connection received the server's item tags, from
+/// `ClientboundUpdateTagsPacket` in configuration or play: an item registry
+/// it named counts even with no tags, another registry's tags don't.
+pub fn item_tags_received(received: &horizon_protocol::registry::Dynamic) -> bool {
+    received.tags.contains_key("minecraft:item")
 }
 
 #[cfg(test)]

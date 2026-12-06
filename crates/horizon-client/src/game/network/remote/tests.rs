@@ -4627,6 +4627,7 @@ fn a_predicted_throw_from_a_slot_swings_the_hand() {
         brewing: &brewing,
         banners: &banners,
         station_recipes: &station_recipes,
+        stonecutting: None,
         enchantments: &enchantments,
         names: &names,
         trade: None,
