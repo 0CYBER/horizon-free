@@ -9,12 +9,12 @@ use horizon_world::native_load_context::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The server-side jumps the installed `living_jump` heard.
-pub(crate) static JUMPS: AtomicUsize = AtomicUsize::new(0);
-/// The asks the installed `menu_still_valid` heard.
-pub(crate) static STILL_VALID_ASKED: AtomicUsize = AtomicUsize::new(0);
-
 thread_local! {
+    /// The server-side jumps the installed `living_jump` heard on this thread. Per thread, as the
+    /// hooks are process-wide: every other test's mobs jump through them too.
+    static JUMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The asks the installed `menu_still_valid` heard on this thread.
+    static STILL_VALID_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The item hooks this thread asked: the hook, the stack's item, and the answer it arrived
     /// with.
     static ITEM_ASKS: std::cell::RefCell<Vec<(&'static str, String, bool)>> =
@@ -25,6 +25,16 @@ thread_local! {
 /// item, and the answer it arrived with.
 pub(crate) fn item_asks() -> Vec<(&'static str, String, bool)> {
     ITEM_ASKS.with_borrow_mut(std::mem::take)
+}
+
+/// The server-side jumps the installed `living_jump` heard on this thread.
+pub(crate) fn jumps() -> usize {
+    JUMPS.get()
+}
+
+/// The asks the installed `menu_still_valid` heard on this thread.
+pub(crate) fn still_valid_asked() -> usize {
+    STILL_VALID_ASKED.get()
 }
 
 /// A server loop context whose `item_parts` setting `hook` holds `answers`: comma-separated
@@ -66,7 +76,7 @@ pub(crate) fn install() {
     ONCE.call_once(|| {
         let installed = super::install(NativeClientHooks {
             menu_still_valid: |context, player, menu, _, eye, valid| {
-                STILL_VALID_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                STILL_VALID_ASKED.set(STILL_VALID_ASKED.get() + 1);
                 if menu == "test:rules" && player == 2 && eye[2] == 0.0 {
                     *valid = context.setting("rules_mod", "stack").is_some();
                 }
@@ -128,10 +138,7 @@ pub(crate) fn install() {
                 }
             },
             living_jump: |context, _, _| {
-                JUMPS.fetch_add(
-                    usize::from(context.side() == LoopSide::Server),
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                JUMPS.set(JUMPS.get() + usize::from(context.side() == LoopSide::Server));
             },
             living_jump_power: |context, _, _, power| {
                 *power += context.setting("rules_mod", "stack").map_or(0.0, |_| 1.0);
