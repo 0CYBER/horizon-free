@@ -3,6 +3,8 @@
 
 import argparse
 import collections
+import hashlib
+import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -205,11 +207,66 @@ def table_blobs(shas):
             return found
 
 
-def table_blobs_in_revisions(revisions, range_spec):
-    """Paths whose newly introduced blobs hold retired data fixer tables, even if later deleted."""
+CLEAN_BLOBS = "public-tree-clean-blobs"  # in the repository's git directory, shared by its worktrees
+OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def table_rule_key():
+    """The table rule as this process loaded it: table_blobs' code and the fingerprints it applies. A blob's verdict
+    depends on its bytes and these alone, and a blob id fixes its bytes."""
+    code = table_blobs.__code__
+    # Not marshal: its output varies with reference counts. The bytecode is the interpreter's: sys.version keys it.
+    rule = repr((code.co_code, code.co_consts, code.co_names, code.co_varnames,
+                 [(regex.pattern, regex.flags) for regex in FINGERPRINT_RES], TABLE_ENTRIES, sys.version))
+    return hashlib.sha256(rule.encode()).hexdigest()
+
+
+def clean_blobs_path():
+    return Path(os.fsdecode(git_output("rev-parse", "--git-common-dir").removesuffix(b"\n"))) / CLEAN_BLOBS
+
+
+def known_clean_blobs(key):
+    """Blob ids an earlier push found to hold no table under this same rule; none on any failure."""
+    try:
+        lines = clean_blobs_path().read_text(encoding="ascii").splitlines()
+    except (OSError, RuntimeError, UnicodeDecodeError):
+        return set()
+    if not lines or lines[0] != key:
+        return set()
+    return {line for line in lines[1:] if OBJECT_ID.fullmatch(line)}
+
+
+def remember_clean_blobs(key, blobs):
+    """Best effort: a failure only costs the next push its time. Its own file per writer, renamed into place."""
+    try:
+        path = clean_blobs_path()
+        with tempfile.NamedTemporaryFile("w", encoding="ascii", dir=path.parent, prefix=CLEAN_BLOBS + ".",
+                                         delete=False) as temporary:
+            temporary.write("".join(f"{line}\n" for line in [key, *sorted(blobs)]))
+        try:
+            os.replace(temporary.name, path)
+        except OSError:
+            os.unlink(temporary.name)
+            raise
+    except (OSError, RuntimeError):
+        pass
+
+
+def table_blobs_in_revisions(revisions, range_spec, remember=False):
+    """Paths whose newly introduced blobs hold retired data fixer tables, even if later deleted.
+
+    remember (pre-push only): skip the blobs an earlier push found clean, and record the ones found clean now. Reading
+    every blob main ever added took 28+ minutes on 2026-11-26; which commits are scanned is unchanged. Never in CI: a
+    runner keeps .git between jobs, and a pull request's job could leave a record there."""
     baseline = baseline_blobs(revisions, range_spec)
     candidates = candidate_blobs(revisions, baseline)
-    guilty = table_blobs(sorted({blob for _, blob in candidates}))
+    blobs = {blob for _, blob in candidates}
+    key = table_rule_key() if remember else None
+    known = known_clean_blobs(key) if remember else set()
+    unknown = blobs - known
+    guilty = table_blobs(sorted(unknown))
+    if remember and unknown - guilty:
+        remember_clean_blobs(key, known | (unknown - guilty))
     return {path for path, blob in candidates if blob in guilty}
 
 
@@ -260,7 +317,7 @@ def main():
         # staged work that is not published, so inspecting it here would reject a deletion-only or
         # empty push for unrelated staged content. No revisions means no table scan at all.
         if revisions:
-            tables.update(table_blobs_in_revisions(revisions, args.range))
+            tables.update(table_blobs_in_revisions(revisions, args.range, remember=args.pre_push))
     else:
         tables.update(copied_tables())
     if tables:

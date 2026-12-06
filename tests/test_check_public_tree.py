@@ -134,5 +134,90 @@ class MergeScopeTests(unittest.TestCase):
             self.assertIn("side.json", result.stderr)
 
 
+class CleanBlobRecordTests(unittest.TestCase):
+    """A push skips blobs an earlier push found clean under the same table rule; every commit is still scanned."""
+
+    def commit(self, directory, name, text):
+        (Path(directory) / name).write_text(text)
+        git(directory, "add", "-A")
+        git(directory, "commit", "-qm", name)
+
+    def blob(self, directory, path):
+        return subprocess.run(["git", "-C", directory, "rev-parse", f"HEAD:{path}"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def push(self, directory):
+        head = subprocess.run(["git", "-C", directory, "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        return subprocess.run(["python3", str(SCRIPT), "--pre-push"], cwd=directory,
+                              input=f"refs/heads/feature {head} refs/heads/feature {'0' * 40}\n",
+                              capture_output=True, text=True)
+
+    def record(self, directory):
+        return Path(directory) / ".git" / "public-tree-clean-blobs"
+
+    def rule_key(self):
+        # The key holds the Python version: compute it with the interpreter the pushes run under.
+        return subprocess.run(["python3", "-c", "import importlib.util, sys; "
+                               "s = importlib.util.spec_from_file_location('c', sys.argv[1]); "
+                               "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+                               "print(m.table_rule_key())", str(SCRIPT)],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def repository_with_a_table(self, directory):
+        git(directory, "init", "-q", "-b", "main")
+        self.commit(directory, "readme.md", "public\n")
+        self.commit(directory, "data.json", TABLE)
+        return self.blob(directory, "data.json")
+
+    def test_a_passing_push_records_the_blobs_it_read_under_the_rule(self):
+        with TemporaryDirectory() as directory:
+            git(directory, "init", "-q", "-b", "main")
+            self.commit(directory, "readme.md", "public\n")
+            self.commit(directory, "notes.md", "notes\n")
+            self.assertEqual(self.push(directory).returncode, 0)
+            key, *blobs = self.record(directory).read_text().splitlines()
+            self.assertEqual(key, self.rule_key())
+            self.assertEqual(blobs, [self.blob(directory, "notes.md")])
+
+    def test_a_table_is_never_recorded_clean(self):
+        with TemporaryDirectory() as directory:
+            table = self.repository_with_a_table(directory)
+            result = self.push(directory)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("data.json", result.stderr)
+            recorded = self.record(directory).read_text() if self.record(directory).exists() else ""
+            self.assertNotIn(table, recorded)
+
+    def test_a_record_under_another_rule_is_not_used(self):
+        with TemporaryDirectory() as directory:
+            table = self.repository_with_a_table(directory)
+            self.record(directory).write_text(f"{'0' * 64}\n{table}\n")
+            self.assertEqual(self.push(directory).returncode, 1)
+
+    def test_a_record_under_the_rule_is_used_by_pushes_only(self):
+        with TemporaryDirectory() as directory:
+            table = self.repository_with_a_table(directory)
+            # A record (here a wrong one, to show it is read) skips the blob in a push only.
+            self.record(directory).write_text(f"{self.rule_key()}\n{table}\n")
+            self.assertEqual(self.push(directory).returncode, 0)
+            for args in (["--history"], ["--range", "HEAD~1..HEAD"]):
+                with self.subTest(args=args):
+                    result = subprocess.run(["python3", str(SCRIPT), *args], cwd=directory, capture_output=True,
+                                            text=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("data.json", result.stderr)
+
+    def test_history_and_range_checks_write_no_record(self):
+        with TemporaryDirectory() as directory:
+            git(directory, "init", "-q", "-b", "main")
+            self.commit(directory, "readme.md", "public\n")
+            self.commit(directory, "notes.md", "notes\n")
+            for args in (["--history"], ["--range", "HEAD~1..HEAD"]):
+                self.assertEqual(subprocess.run(["python3", str(SCRIPT), *args], cwd=directory,
+                                                capture_output=True).returncode, 0)
+            self.assertFalse(self.record(directory).exists())
+
+
 if __name__ == "__main__":
     unittest.main()
