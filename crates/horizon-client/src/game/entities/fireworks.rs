@@ -1076,4 +1076,3 @@ mod tests {
 #[cfg(test)]
 #[path = "fireworks/hit_attempt_tests.rs"]
 mod hit_attempt_tests;
-

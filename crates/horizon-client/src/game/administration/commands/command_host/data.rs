@@ -1,5 +1,5 @@
-use crate::game::Game;
 use super::super::data::DataRef;
+use crate::game::Game;
 use horizon_client::{nbt_path::NbtPath, text::Text};
 use horizon_core::nbt::Tag;
 use horizon_gameplay::commands::{
@@ -14,7 +14,11 @@ pub(in crate::game) struct DataTarget<'a, 'g> {
 }
 
 impl CommandHost for DataTarget<'_, '_> {
-    fn error(&self, key: &str, args: &[&dyn std::fmt::Display]) -> horizon_client::command::CommandError {
+    fn error(
+        &self,
+        key: &str,
+        args: &[&dyn std::fmt::Display],
+    ) -> horizon_client::command::CommandError {
         <Game as CommandHost>::error(self.game, key, args)
     }
     fn feedback(&mut self, message: Text) {

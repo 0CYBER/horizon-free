@@ -1,5 +1,5 @@
-use super::entity::{entity_ref, target_of};
 use super::super::{Target, without_knots, world_cmds};
+use super::entity::{entity_ref, target_of};
 use crate::game::Game;
 use horizon_client::command::Context;
 use horizon_gameplay::commands::{entity::EntityRef, host::R, rotate::RotateHost};

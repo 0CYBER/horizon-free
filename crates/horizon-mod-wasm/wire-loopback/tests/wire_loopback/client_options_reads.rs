@@ -89,7 +89,12 @@ fn a_wasm_mod_can_round_trip_a_resolved_input_glyph() {
     assert_eq!(glyph, client.0);
     let at = [21.0, 7.0];
     let argb = 0xFFFF_7788;
-    assert!(DrawContext::input_glyph(&mut guest::Guest, &glyph, at, argb));
+    assert!(DrawContext::input_glyph(
+        &mut guest::Guest,
+        &glyph,
+        at,
+        argb
+    ));
     guest::set_transport(None);
     assert_eq!(draw.0, Some((client.0, at, argb)));
 }

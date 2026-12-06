@@ -83,11 +83,18 @@ fn the_facing_is_read_back_and_other_kinds_answer_none() {
         let painting = game.entity(PAINTING).expect("the painting's handle");
         // Both start south (data value 3 for the frame, 0 for the painting).
         assert_eq!(game.entity_hanging_direction(frame), Some(Direction::South));
-        assert_eq!(game.entity_hanging_direction(painting), Some(Direction::South));
+        assert_eq!(
+            game.entity_hanging_direction(painting),
+            Some(Direction::South)
+        );
         assert!(game.entity_set_hanging_direction(painting, Direction::East));
-        assert_eq!(game.entity_hanging_direction(painting), Some(Direction::East));
+        assert_eq!(
+            game.entity_hanging_direction(painting),
+            Some(Direction::East)
+        );
         // A stale handle answers None, as a set does.
-        let stale = mod_api::EntityRef::new(mod_api::WorldEpoch::new(frame.epoch().get() + 1), FRAME);
+        let stale =
+            mod_api::EntityRef::new(mod_api::WorldEpoch::new(frame.epoch().get() + 1), FRAME);
         assert_eq!(game.entity_hanging_direction(stale), None);
     });
 }
@@ -137,7 +144,10 @@ fn a_hanging_entity_is_valid_until_it_is_gone() {
     with_hanging(|game| {
         let frame = game.entity(FRAME).expect("the frame's handle");
         assert!(game.entity_is_valid(frame));
-        let stale = mod_api::EntityRef::new(mod_api::WorldEpoch::new(frame.epoch().get().wrapping_add(1)), FRAME);
+        let stale = mod_api::EntityRef::new(
+            mod_api::WorldEpoch::new(frame.epoch().get().wrapping_add(1)),
+            FRAME,
+        );
         assert!(!game.entity_is_valid(stale));
         game.item_frames.clear();
         assert!(!game.entity_is_valid(frame));

@@ -11,6 +11,13 @@ impl Game<'_> {
         draw: &mut HudBatch,
         canceled: &mut bool,
     ) {
-        self.fire_tab_list_latency_draw(player_uuid, player_name, latency_ms, bounds, draw, canceled);
+        self.fire_tab_list_latency_draw(
+            player_uuid,
+            player_name,
+            latency_ms,
+            bounds,
+            draw,
+            canceled,
+        );
     }
 }

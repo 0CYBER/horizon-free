@@ -1,7 +1,7 @@
 //! Abilities, pushing, and ticking the server's entities on the client.
 
-use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
 use super::*;
+use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
 
 impl Game<'_> {
     /// The last `ClientboundPlayerAbilities` the server sent, on a client.

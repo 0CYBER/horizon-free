@@ -216,10 +216,7 @@ fn items_keep_their_section_entry_order_after_reload() {
             .chunks
             .insert(chunk, Arc::new(Chunk::empty(0, 0)));
         let item = |name, y, kind: &str| {
-            let stack = Tag::compound([
-                ("id", Tag::String(kind.into())),
-                ("count", Tag::Int(1)),
-            ]);
+            let stack = Tag::compound([("id", Tag::String(kind.into())), ("count", Tag::Int(1))]);
             saved("minecraft:item", name, [2.5, y, 2.5], vec![("Item", stack)])
         };
         game.world.queue_entity_nbt(

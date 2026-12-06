@@ -2369,13 +2369,8 @@ mod tests {
     fn a_raid_shares_one_group_beside_a_herd() {
         let mut game = separated_herds_game();
         for x in [2.5, 194.5] {
-            game.spawn_mob(
-                "minecraft:pillager",
-                [x, 66.0, 2.5],
-                true,
-                SpawnSite::Plain,
-            )
-            .unwrap();
+            game.spawn_mob("minecraft:pillager", [x, 66.0, 2.5], true, SpawnSite::Plain)
+                .unwrap();
             let raider = game.mobs.len() - 1;
             let state = horizon_client::mobs::raider::state_mut(&mut game.mobs[raider]);
             state.raid_id = Some(42);

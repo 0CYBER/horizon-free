@@ -92,7 +92,11 @@ fn a_function_tag_condition_stops_at_its_first_return() {
         &["scoreboard players add #failing t 1", "return fail"],
     );
     add_function(&mut game, "t:third", &["scoreboard players add #third t 1"]);
-    let tag = |ids: &[&str]| ids.iter().map(|id| ((*id).to_owned(), true, false)).collect();
+    let tag = |ids: &[&str]| {
+        ids.iter()
+            .map(|id| ((*id).to_owned(), true, false))
+            .collect()
+    };
     let tags = &mut game.fns.store.function_tags;
     tags.insert("t:p".into(), tag(&["t:first", "t:second"]));
     tags.insert("t:r".into(), tag(&["t:failing", "t:third"]));

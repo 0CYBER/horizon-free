@@ -236,7 +236,10 @@ mod ghastling_hatch_tests {
                 !hatched.persistent,
                 "DriedGhastBlock.spawnGhastling must not mark hatched ghastlings persistent"
             );
-            assert!(hatched.is_baby(), "hatched ghastling should start as a baby");
+            assert!(
+                hatched.is_baby(),
+                "hatched ghastling should start as a baby"
+            );
         });
     }
 }

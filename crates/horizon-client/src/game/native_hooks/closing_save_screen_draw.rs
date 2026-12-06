@@ -29,7 +29,12 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
-    type Observation = (ClosingSaveOperation, ClosingSaveStage, Option<f32>, [f32; 2]);
+    type Observation = (
+        ClosingSaveOperation,
+        ClosingSaveStage,
+        Option<f32>,
+        [f32; 2],
+    );
 
     #[derive(Clone, Default)]
     struct Painter(Arc<PaintState>);

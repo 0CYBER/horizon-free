@@ -2192,13 +2192,8 @@ impl Game<'_> {
                     .play("minecraft:entity.sulfur_cube.eject", sound_at, 1.0, 1.0);
             }
             Species::Sheep if !m.extra.sheared && !m.is_baby() => {
-                let color =
-                    horizon_client::mobs::render::DYE_NAMES[m.extra.color as usize & 15];
-                self.play_bound_sound(
-                    shear_sound("minecraft:entity.sheep.shear"),
-                    entity_id,
-                    None,
-                );
+                let color = horizon_client::mobs::render::DYE_NAMES[m.extra.color as usize & 15];
+                self.play_bound_sound(shear_sound("minecraft:entity.sheep.shear"), entity_id, None);
                 let drops = self.sequence_loot(
                     "minecraft:shearing/sheep",
                     &format!("minecraft:shearing/sheep/{color}"),

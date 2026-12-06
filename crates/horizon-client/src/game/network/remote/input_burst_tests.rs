@@ -228,7 +228,11 @@ fn sprint_hit_on_boat_cart_crystal_or_shulker_bullet_slows_attacker() {
             let p = game.player.as_ref().unwrap();
             if should_slow {
                 assert!(!p.sprinting, "{label} should stop sprinting");
-                assert!((p.velocity.x - 0.6).abs() < 1e-6, "{label}: {:?}", p.velocity);
+                assert!(
+                    (p.velocity.x - 0.6).abs() < 1e-6,
+                    "{label}: {:?}",
+                    p.velocity
+                );
                 assert!(
                     (p.velocity.y - 0.25).abs() < 1e-6,
                     "{label}: {:?}",
@@ -241,7 +245,11 @@ fn sprint_hit_on_boat_cart_crystal_or_shulker_bullet_slows_attacker() {
                 );
             } else {
                 assert!(p.sprinting, "{label} must not stop sprinting");
-                assert!((p.velocity.x - 1.0).abs() < 1e-6, "{label}: {:?}", p.velocity);
+                assert!(
+                    (p.velocity.x - 1.0).abs() < 1e-6,
+                    "{label}: {:?}",
+                    p.velocity
+                );
             }
         }
     });

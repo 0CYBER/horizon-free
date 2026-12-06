@@ -1419,12 +1419,7 @@ impl Game<'_> {
             // LecternBlock` schedules a block tick to clear POWERED; the
             // saved tick restores the pulse after a reload or unload.
             self.with_level(|b, level, ticks| {
-                b.schedule_tick(
-                    level,
-                    ticks,
-                    BlockPos::new(key.0, key.1, key.2),
-                    2,
-                )
+                b.schedule_tick(level, ticks, BlockPos::new(key.0, key.1, key.2), 2)
             });
             self.lectern_pulses.push((key, 2));
             self.level_event_at(1043, [key.0, key.1, key.2], 0);

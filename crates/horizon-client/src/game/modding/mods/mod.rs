@@ -1259,7 +1259,9 @@ fn register_block_entity_types(
             && let Some(owner) = types.type_for(block)
             && owner != kind
         {
-            return Err(format!("block {block} is already owned by block entity type {owner}").into());
+            return Err(
+                format!("block {block} is already owned by block entity type {owner}").into(),
+            );
         }
         if let Some(base) = bases.get(kind)
             && !classes
@@ -1313,7 +1315,13 @@ fn register_mob_effects(mods: &[horizon_client::mod_content::ContentMod]) {
             EffectCategory::Harmful => Category::Harmful,
             EffectCategory::Neutral => Category::Neutral,
         };
-        (owner.to_owned(), e.id.clone(), e.color, category, e.sort_order)
+        (
+            owner.to_owned(),
+            e.id.clone(),
+            e.color,
+            category,
+            e.sort_order,
+        )
     }));
     if !set
         && brewing::mod_effects()

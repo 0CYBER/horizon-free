@@ -17,12 +17,8 @@ fn game() -> Option<Game<'static>> {
 }
 
 fn spawn(game: &mut Game<'_>, kind: &str) -> u32 {
-    game.spawn_mob_spawned(
-        kind,
-        [4.5, 100.0, 4.5],
-        SpawnSite::Plain,
-    )
-    .unwrap()
+    game.spawn_mob_spawned(kind, [4.5, 100.0, 4.5], SpawnSite::Plain)
+        .unwrap()
 }
 
 #[test]

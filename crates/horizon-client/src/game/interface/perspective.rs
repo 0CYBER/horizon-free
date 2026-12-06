@@ -2,8 +2,8 @@
 //! in front, cycled by F5), the detached camera (`Camera.setup` with
 //! `getMaxZoom`), and the local player drawn as a model: in third person
 //! and in the inventory (`InventoryScreen.extractEntityInInventoryFollowsMouse`).
-use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
 use super::{Game, Screen, native_mob_draw::PlayerRender, shoulders::shoulder_variants};
+use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
 use horizon_client::{
     blocks::BlockFacts,
     camera::{CameraEntity, CameraType, LivingCamera},

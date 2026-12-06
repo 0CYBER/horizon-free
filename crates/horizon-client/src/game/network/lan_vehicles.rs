@@ -230,13 +230,10 @@ impl Game<'_> {
     /// (`Entity.canAddPassenger`: a boat or minecart seats one player here).
     pub(super) fn ridden_by_guest(&self, vehicle: u32) -> bool {
         let other_guest = self.lan.as_ref().is_some_and(|h| {
-            h.hub
-                .guests
-                .iter()
-                .any(|g| {
-                    Some(g.conn) != self.lan_acting
-                        && self.guest_current_vehicle(g.conn) == Some(vehicle)
-                })
+            h.hub.guests.iter().any(|g| {
+                Some(g.conn) != self.lan_acting
+                    && self.guest_current_vehicle(g.conn) == Some(vehicle)
+            })
         });
         let host_rides = self.lan_acting.is_some() && self.host_current_vehicle() == Some(vehicle);
         other_guest || host_rides
@@ -1784,8 +1781,7 @@ mod controller_tests {
         game.tick_lan_packets();
         host = game.lan.take().unwrap();
         assert_eq!(
-            host.hub.guests[0].known_movement,
-            [0.0; 3],
+            host.hub.guests[0].known_movement, [0.0; 3],
             "a client tick with no move of either has none"
         );
         game.lan = Some(host);

@@ -196,11 +196,7 @@ fn tag_remove_completes_from_the_targets_own_tags() {
     // the limit still is.
     let longest = format!("{}a", "\u{1f600}".repeat(16383));
     let too_long = "\u{1f600}".repeat(16384);
-    let list = crate::game::chat::tag_suggestions(
-        remove,
-        at(remove),
-        &[longest.clone(), too_long],
-    );
+    let list = crate::game::chat::tag_suggestions(remove, at(remove), &[longest.clone(), too_long]);
     assert_eq!(
         list.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
         [longest.as_str()]

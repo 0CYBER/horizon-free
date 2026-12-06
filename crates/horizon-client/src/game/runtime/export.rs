@@ -1357,7 +1357,10 @@ fn check_export_server_command(blocked: bool, words: &[&str]) -> Result<()> {
     let local_query = allowed_while_running(words)
         && !matches!(
             words,
-            ["simulation" | "mobs" | "memory" | "getblock" | "container", ..] | ["lan", "status"]
+            [
+                "simulation" | "mobs" | "memory" | "getblock" | "container",
+                ..
+            ] | ["lan", "status"]
         );
     if local_query
         || matches!(

@@ -190,7 +190,10 @@ impl Game<'_> {
                 if &*saddle.item != "minecraft:saddle" || self.kept_on(&saddle) {
                     return None;
                 }
-                (horizon_items::equipment::SADDLE, "minecraft:item.saddle.unequip")
+                (
+                    horizon_items::equipment::SADDLE,
+                    "minecraft:item.saddle.unequip",
+                )
             }
         };
         self.shear_equipment(index, slot, sound);
@@ -199,7 +202,10 @@ impl Game<'_> {
     /// `EnchantmentHelper.has(stack, PREVENT_ARMOR_CHANGE)` for a survival
     /// player: `attemptToShearEquipment` leaves such an item on.
     pub(super) fn kept_on(&self, stack: &ItemStack) -> bool {
-        !self.creative && world_stations!(self).enchantments.prevents_armor_change(stack)
+        !self.creative
+            && world_stations!(self)
+                .enchantments
+                .prevents_armor_change(stack)
     }
     /// `Mob.shearItem` on mob `index`'s `slot` (BODY or SADDLE), then
     /// `attemptToShearEquipment`'s `playSound(equippable.shearingSound())`:

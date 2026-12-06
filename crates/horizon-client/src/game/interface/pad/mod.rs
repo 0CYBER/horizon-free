@@ -584,7 +584,11 @@ impl Game<'_> {
         self.pad.radial.cancel();
         self.direct_craft_stop();
         let held_sticks = [
-            self.pad_stick_held(0, self.pad.state.left, self.settings.controller.move_deadzone),
+            self.pad_stick_held(
+                0,
+                self.pad.state.left,
+                self.settings.controller.move_deadzone,
+            ),
             self.pad_stick_held(
                 1,
                 self.pad.state.right,

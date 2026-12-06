@@ -92,7 +92,12 @@ fn a_table_with_no_block_keeps_to_its_item_and_lets_the_mods_keep_its_grid() {
         let table = |game: &crate::game::Game<'_>| {
             let menus = game.lan.as_ref().unwrap().menus.get(&1)?;
             let (w, _, menu, pos) = menus.crafting.table.as_ref()?;
-            Some((*w, menu.slot(1).cloned(), menu.slot(0).map(|r| r.item.clone()), *pos))
+            Some((
+                *w,
+                menu.slot(1).cloned(),
+                menu.slot(0).map(|r| r.item.clone()),
+                *pos,
+            ))
         };
         let (w, first, result, pos) = table(game).unwrap();
         assert_eq!(w, window);
@@ -193,7 +198,10 @@ fn a_station_opened_with_inputs_is_prepared_and_a_leaving_player_asks_no_mod() {
             .unwrap();
         let menus = game.lan.as_ref().unwrap().menus.get(&1).unwrap();
         let station = menus.station.as_ref().unwrap();
-        assert_eq!(station.menu.slot(3).map(|s| &*s.item), Some("minecraft:emerald"));
+        assert_eq!(
+            station.menu.slot(3).map(|s| &*s.item),
+            Some("minecraft:emerald")
+        );
 
         game.guest_disconnected(1);
         assert_eq!(*CLOSED.lock().unwrap(), ["minecraft:crafting"]);

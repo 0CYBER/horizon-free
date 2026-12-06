@@ -65,6 +65,9 @@ fn tab_list_latency_width_and_clipped_draw_contract_cross_wire() {
         draw: &mut draw,
         cancelled: false,
     };
-    assert_eq!(guest.tab_list_latency_draw(&Client, &mut event), Flow::Cancel);
+    assert_eq!(
+        guest.tab_list_latency_draw(&Client, &mut event),
+        Flow::Cancel
+    );
     assert_eq!(draw.0, Some(([181.0, 29.0, 10.0, 6.0], 0xff50_7060)));
 }

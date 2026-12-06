@@ -2395,7 +2395,9 @@ mod entity_collision_tests {
                 .unwrap();
             assert!(game.run_command("forceload add 0 0"));
             for x in [3, 6, 9] {
-                assert!(game.run_command(&format!("summon tnt {x}.5 200 8.5 {{fuse:400,NoGravity:1b}}")));
+                assert!(game.run_command(&format!(
+                    "summon tnt {x}.5 200 8.5 {{fuse:400,NoGravity:1b}}"
+                )));
             }
             assert!(game.run_command("summon experience_orb 12.5 200 2.5 {Value:3,NoGravity:1b}"));
             game.tick_world(true).unwrap();

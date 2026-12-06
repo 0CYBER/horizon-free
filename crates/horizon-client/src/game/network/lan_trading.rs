@@ -88,7 +88,10 @@ impl Game<'_> {
             state.session.reputation = self.villager_reputation_of(id, uuid);
             state.session.update_special_prices();
         }
-        if let Some(mob) = state.mob.and_then(|id| self.mobs.iter_mut().find(|m| m.id == id)) {
+        if let Some(mob) = state
+            .mob
+            .and_then(|id| self.mobs.iter_mut().find(|m| m.id == id))
+        {
             mob.extra.trade.get_or_insert_default().offers = state.session.offers.clone();
         }
         let title = self.merchant_display_name(&state);
@@ -361,7 +364,10 @@ impl Game<'_> {
                 }
             });
         }
-        let opaque = gm.merchant.mob.is_some_and(|id| self.lan_merchant_opaque(id));
+        let opaque = gm
+            .merchant
+            .mob
+            .is_some_and(|id| self.lan_merchant_opaque(id));
         let offers_refreshed = session
             .events
             .iter()
@@ -584,7 +590,12 @@ impl Game<'_> {
                         .iter()
                         .find(|g| g.conn == conn && host.hub.here(g))
                 })
-                .map(|g| (uuid_words(g.uuid), g.effects.amplifier("hero_of_the_village")))
+                .map(|g| {
+                    (
+                        uuid_words(g.uuid),
+                        g.effects.amplifier("hero_of_the_village"),
+                    )
+                })
             else {
                 continue;
             };

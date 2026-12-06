@@ -1433,9 +1433,9 @@ mod criterion_tests;
 #[cfg(test)]
 mod empty_tag_tests;
 #[cfg(test)]
-mod team_without_members_tests;
-#[cfg(test)]
 mod guest_advancement_tests;
+#[cfg(test)]
+mod team_without_members_tests;
 
 #[cfg(test)]
 mod source_holder_tests;

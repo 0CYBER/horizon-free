@@ -47,8 +47,7 @@ fn scratch(tag: &str) -> std::path::PathBuf {
 /// One dedicated command, parsed from the dedicated tree (the process-wide one
 /// stays integrated for the other tests).
 fn run_dedicated(game: &mut Game<'_>, command: &str) -> R<i32> {
-    game.options.execution_role =
-        crate::game::execution_role::ExecutionRole::DedicatedServer;
+    game.options.execution_role = crate::game::execution_role::ExecutionRole::DedicatedServer;
     let dispatcher = horizon_client::command::vanilla::build_for(false, true);
     game.ui.registries.permission = 4;
     let parsed = dispatcher.parse(command, &game.ui.registries);

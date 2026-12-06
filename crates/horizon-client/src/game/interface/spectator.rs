@@ -157,22 +157,26 @@ mod tests {
             game.mode = GameMode::Spectator;
             game.spectator_action_key();
             assert!(game.spectator_gui.is_menu_active());
-            with_mods(vec![ModEntry::new("layers", Box::new(Layers))].into(), || {
-                let mut frame = |hidden: &'static str| {
-                    *HIDDEN.lock().unwrap() = hidden;
-                    FIRED.lock().unwrap().clear();
-                    game.hud_layers([320, 240]).vertices.len()
-                };
-                let shown = frame("");
-                let fired = FIRED.lock().unwrap().clone();
-                let at = |layer: &str| fired.iter().position(|fired| fired == layer);
-                let prompt = at("minecraft:spectator_tooltip").expect("the prompt's layer fired");
-                assert!(at("minecraft:contextual_info_bar").unwrap() < prompt);
-                assert!(prompt < at("minecraft:sleep_overlay").unwrap());
-                assert_eq!(at("minecraft:selected_item_name"), None);
-                assert_eq!(frame("minecraft:selected_item_name"), shown);
-                assert!(frame("minecraft:spectator_tooltip") < shown);
-            });
+            with_mods(
+                vec![ModEntry::new("layers", Box::new(Layers))].into(),
+                || {
+                    let mut frame = |hidden: &'static str| {
+                        *HIDDEN.lock().unwrap() = hidden;
+                        FIRED.lock().unwrap().clear();
+                        game.hud_layers([320, 240]).vertices.len()
+                    };
+                    let shown = frame("");
+                    let fired = FIRED.lock().unwrap().clone();
+                    let at = |layer: &str| fired.iter().position(|fired| fired == layer);
+                    let prompt =
+                        at("minecraft:spectator_tooltip").expect("the prompt's layer fired");
+                    assert!(at("minecraft:contextual_info_bar").unwrap() < prompt);
+                    assert!(prompt < at("minecraft:sleep_overlay").unwrap());
+                    assert_eq!(at("minecraft:selected_item_name"), None);
+                    assert_eq!(frame("minecraft:selected_item_name"), shown);
+                    assert!(frame("minecraft:spectator_tooltip") < shown);
+                },
+            );
         });
     }
 }

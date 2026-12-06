@@ -192,7 +192,11 @@ fn terrain_targets(root: &Path, id: &str) -> std::io::Result<Vec<Target>> {
         .iter()
         .map(|sub| inside(folder.join(sub), true))
         .collect();
-    targets.extend(TERRAIN_DATA.iter().map(|file| inside(folder.join(file), false)));
+    targets.extend(
+        TERRAIN_DATA
+            .iter()
+            .map(|file| inside(folder.join(file), false)),
+    );
     targets.push(Target {
         path: super::world_loading::structure_references_file(root, id),
         base: root.join("data"),
@@ -207,8 +211,11 @@ fn terrain_targets(root: &Path, id: &str) -> std::io::Result<Vec<Target>> {
 fn check_terrain(root: &Path) -> std::io::Result<()> {
     for dim in VANILLA {
         for target in terrain_targets(root, dim.id())? {
-            let checked =
-                super::runtime_levels::ensure_no_links(&target.path, &target.base, target.whole_folder);
+            let checked = super::runtime_levels::ensure_no_links(
+                &target.path,
+                &target.base,
+                target.whole_folder,
+            );
             super::runtime_levels::ignore_missing(checked)?;
         }
     }
@@ -292,7 +299,10 @@ mod tests {
         // A link under one level refuses the whole reset up front, so no other level is erased first.
         write(&root.join("dimensions/minecraft/the_nether/region/r.0.0.mca"));
         assert!(super::check_terrain(&root).is_err());
-        assert!(root.join("dimensions/minecraft/the_nether/region/r.0.0.mca").exists());
+        assert!(
+            root.join("dimensions/minecraft/the_nether/region/r.0.0.mca")
+                .exists()
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 }

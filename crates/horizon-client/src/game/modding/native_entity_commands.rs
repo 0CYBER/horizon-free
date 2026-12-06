@@ -150,13 +150,17 @@ impl Game<'_> {
             if silent { None } else { Some(Vec::new()) },
         );
         let level = std::mem::replace(&mut self.ui.registries.permission, permission);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_command(line)));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_command(line)));
         self.ui.registries.permission = level;
         let lines = std::mem::replace(&mut self.chat_capture, capture).unwrap_or_default();
         self.console_broadcast = console;
         self.native_command_filter = filter;
         self.command_source = outer;
-        (result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)), lines)
+        (
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            lines,
+        )
     }
 }
 

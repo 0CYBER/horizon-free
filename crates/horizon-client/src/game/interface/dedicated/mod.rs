@@ -2526,10 +2526,12 @@ impl Game<'_> {
             let parse = dispatcher.parse(line, &g.ui.registries);
             match parse.executable() {
                 Ok((ctx, _)) => match ctx.get("message") {
-                    Some(horizon_client::command::Arg::Str(s)) => {
-                        Ok(g.expand_selectors(s).plain())
-                    }
-                    _ => Ok(line.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")),
+                    Some(horizon_client::command::Arg::Str(s)) => Ok(g.expand_selectors(s).plain()),
+                    _ => Ok(line
+                        .split_whitespace()
+                        .skip(1)
+                        .collect::<Vec<_>>()
+                        .join(" ")),
                 },
                 Err(e) => {
                     g.chat_capture = Some(Vec::new());
@@ -3665,9 +3667,13 @@ mod console_source_tests {
         game.block_ticks
             .add_empty_chunk(ChunkPos::new(0, 0))
             .unwrap();
-        assert_eq!(game.console_say_message("say hello"), Ok("hello".to_owned()));
         assert_eq!(
-            game.console_say_message("say hello @s").map(|m| m.trim_end().to_owned()),
+            game.console_say_message("say hello"),
+            Ok("hello".to_owned())
+        );
+        assert_eq!(
+            game.console_say_message("say hello @s")
+                .map(|m| m.trim_end().to_owned()),
             Ok("hello".to_owned())
         );
         let (ok, _) = console(&mut game, "summon pig 0 80 0 {NoAI:1b}");
@@ -3696,7 +3702,11 @@ mod console_command_hook_tests {
     struct Probe(Arc<Mutex<Vec<(String, String)>>>);
     #[mod_api::__subscriptions]
     impl Hooks for Probe {
-        fn console_command(&self, _: &mut dyn ServerHost, event: &mut ConsoleCommandEvent<'_>) -> Flow {
+        fn console_command(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut ConsoleCommandEvent<'_>,
+        ) -> Flow {
             self.0
                 .lock()
                 .unwrap()
@@ -3714,8 +3724,11 @@ mod console_command_hook_tests {
     #[ignore = "daily"]
     fn a_mod_hears_and_cancels_a_console_line() {
         let heard = Arc::new(Mutex::new(Vec::new()));
-        let mods: mod_api::Mods =
-            vec![ModEntry::new("console-probe", Box::new(Probe(Arc::clone(&heard))))].into();
+        let mods: mod_api::Mods = vec![ModEntry::new(
+            "console-probe",
+            Box::new(Probe(Arc::clone(&heard))),
+        )]
+        .into();
         mod_platform::testing::with_mods(mods, || {
             with_game(|game| {
                 assert!(game.console_line_allowed("list"));

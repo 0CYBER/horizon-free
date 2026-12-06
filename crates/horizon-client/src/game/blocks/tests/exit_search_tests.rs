@@ -73,7 +73,10 @@ fn an_exit_portal_in_an_unloaded_chunk_waits_for_it() {
     // nothing (`ensureLoadedAndValid`).
     assert_eq!(game.resolve_exit_portal(&plan), Exit::Waiting);
     assert!(
-        game.tickets.portal_tickets().iter().any(|t| t.chunk == (2, 0)),
+        game.tickets
+            .portal_tickets()
+            .iter()
+            .any(|t| t.chunk == (2, 0)),
         "the found portal's chunk has a ticket"
     );
     // The methods mods call keep their old answers: nothing while it waits.
@@ -136,7 +139,10 @@ fn an_exit_portal_spanning_two_chunks_waits_for_both() {
     assert_eq!(game.resolve_exit_portal(&plan), Exit::Waiting);
     for chunk in [(1, 0), (2, 0)] {
         assert!(
-            game.tickets.portal_tickets().iter().any(|t| t.chunk == chunk),
+            game.tickets
+                .portal_tickets()
+                .iter()
+                .any(|t| t.chunk == chunk),
             "chunk {chunk:?} has a ticket"
         );
     }
@@ -163,9 +169,7 @@ fn the_chunk_of_the_first_non_portal_position_waits() {
     let found = BlockPos::new(30, 64, 8);
     // A run the scan cut at x=47: the rectangle continues to x=50 once
     // chunk (3, 0) is loaded.
-    let portals: Vec<_> = (31..=47)
-        .map(|x| BlockPos::new(x, 64, 8))
-        .collect();
+    let portals: Vec<_> = (31..=47).map(|x| BlockPos::new(x, 64, 8)).collect();
     assert_eq!(
         exit_rectangle_chunks(&portals, found),
         vec![(1, 0), (2, 0), (3, 0)]

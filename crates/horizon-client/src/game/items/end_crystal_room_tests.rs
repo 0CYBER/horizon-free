@@ -274,10 +274,7 @@ fn a_dragon_over_the_cell_refuses_the_crystal_and_its_flight_frees_it() {
     );
     // The server's next move: one step straight to the far side of the island.
     game.tick_remote_dragon(Some(([100.0, 100.0, 100.0], None, 1)));
-    assert!(
-        game.remote_use_block(Hand::Main),
-        "the cell is free again"
-    );
+    assert!(game.remote_use_block(Hand::Main), "the cell is free again");
     assert!(
         game.held().is_none(),
         "a dragon that flew away does not hold the cell"

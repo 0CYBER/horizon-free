@@ -1467,7 +1467,10 @@ fn a_reset_regenerates_the_vanilla_levels_from_the_new_seed_and_keeps_the_world_
         assert_eq!(game.dim, super::Dim::Overworld);
         // The world spawn the reset cleared is found again in the new terrain, as the Overworld's turn does.
         assert!(game.level.world_spawn.is_none() && game.world_spawn_pending);
-        assert!(game.levels_to_tick().contains(&super::Dim::Overworld), "the search needs the Overworld's turn");
+        assert!(
+            game.levels_to_tick().contains(&super::Dim::Overworld),
+            "the search needs the Overworld's turn"
+        );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while game.world_spawn_pending {
             game.find_pending_world_spawn().unwrap();

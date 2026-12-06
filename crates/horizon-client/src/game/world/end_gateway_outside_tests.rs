@@ -111,13 +111,14 @@ fn a_worldgen_return_gateway_on_an_outer_island_leads_to_the_spawn_island() {
     // EndGatewayFeature.place: setExitPosition(exit, exact) on the new block
     // entity. The gateway sits on an outer island, far past the old 512 blocks.
     let gateway = [702, 80, 0];
-    game.world
-        .block_entities
-        .insert((gateway[0], gateway[1], gateway[2]), BlockEntity::EndGateway(EndGateway {
+    game.world.block_entities.insert(
+        (gateway[0], gateway[1], gateway[2]),
+        BlockEntity::EndGateway(EndGateway {
             exit_portal: Some(exit),
             exact_teleport: true,
             ..Default::default()
-        }));
+        }),
+    );
     let (job, target) = game.gateway_job(gateway);
     assert_eq!(job, GatewayJob::Known { exit, exact: true });
     assert_eq!(
@@ -138,7 +139,9 @@ fn a_non_exact_exit_outside_the_end_searches_the_levels_own_height() {
     game.dim = Dim::Overworld;
     // findExitPosition reads 5 blocks around the exit: chunks (12, -1) and (12, 0).
     for c in [(12, -1), (12, 0)] {
-        game.world.chunks.insert(c, Arc::new(Chunk::empty(c.0, c.1)));
+        game.world
+            .chunks
+            .insert(c, Arc::new(Chunk::empty(c.0, c.1)));
     }
     let stone = game
         .pack
@@ -160,13 +163,14 @@ fn a_non_exact_exit_outside_the_end_searches_the_levels_own_height() {
         .default_state("minecraft:end_gateway")
         .unwrap();
     game.world.set(0, 64, 0, gateway).unwrap();
-    game.world
-        .block_entities
-        .insert((0, 64, 0), BlockEntity::EndGateway(EndGateway {
+    game.world.block_entities.insert(
+        (0, 64, 0),
+        BlockEntity::EndGateway(EndGateway {
             exit_portal: Some(exit),
             exact_teleport: false,
             ..Default::default()
-        }));
+        }),
+    );
     let (job, target) = game.gateway_job([0, 64, 0]);
     assert_eq!(job, GatewayJob::Known { exit, exact: false });
 
@@ -191,9 +195,8 @@ fn a_non_exact_exit_outside_the_end_searches_the_levels_own_height() {
 #[ignore = "daily"]
 fn a_fast_fall_through_a_gateway_outside_the_end_is_caught() {
     let mut resources = None;
-    let (mut game, scratch) = super::server_travel::credits_respawn_tests::server_with_a_nether_anchor(
-        &mut resources,
-    );
+    let (mut game, scratch) =
+        super::server_travel::credits_respawn_tests::server_with_a_nether_anchor(&mut resources);
     let gateway = game
         .pack
         .assets

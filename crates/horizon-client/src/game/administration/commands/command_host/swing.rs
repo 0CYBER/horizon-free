@@ -1,12 +1,8 @@
-use super::entity::{entity_ref, target_of};
 use super::super::Target;
+use super::entity::{entity_ref, target_of};
 use crate::game::Game;
 use horizon_client::first_person::SwingAnimation;
-use horizon_gameplay::commands::{
-    entity::EntityRef,
-    host::R,
-    swing::SwingHost,
-};
+use horizon_gameplay::commands::{entity::EntityRef, host::R, swing::SwingHost};
 
 impl SwingHost for Game<'_> {
     fn implied_entity(&self) -> R<EntityRef> {

@@ -173,7 +173,12 @@ fn piglin_picks_up_wanted_item_in_reach_without_line_of_sight() {
             g.creatures.ticked.insert(id);
 
             // Block line of sight with a stone pillar between the piglin and the item.
-            let stone = g.pack.assets.registry.default_state("minecraft:stone").unwrap();
+            let stone = g
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
             g.world.set(1, 64, 1, stone).unwrap();
             g.world.set(1, 65, 1, stone).unwrap();
 
@@ -189,7 +194,10 @@ fn piglin_picks_up_wanted_item_in_reach_without_line_of_sight() {
             let w = g.mob_world();
             let eye = horizon_core::geometry::Vec3::new(1.5, g.mobs[0].eye_y(), 1.5);
             let at = horizon_core::geometry::Vec3::new(0.875, 65.0 + 0.2125, 0.875);
-            assert!(!w.line_of_sight(eye, at), "line of sight should be obstructed");
+            assert!(
+                !w.line_of_sight(eye, at),
+                "line of sight should be obstructed"
+            );
 
             // Piglin should still pick up the item because it is in reach (#20557).
             g.piglin_pickups();
@@ -198,4 +206,3 @@ fn piglin_picks_up_wanted_item_in_reach_without_line_of_sight() {
         })
     });
 }
-

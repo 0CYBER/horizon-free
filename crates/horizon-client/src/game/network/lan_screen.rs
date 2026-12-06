@@ -2201,7 +2201,12 @@ mod tests {
             tip(&o, Button::Force),
             Some("guest.force_game_mode.off.scope.tooltip")
         );
-        for b in [Button::Lock, Button::Restrictions, Button::Apply, Button::Cancel] {
+        for b in [
+            Button::Lock,
+            Button::Restrictions,
+            Button::Apply,
+            Button::Cancel,
+        ] {
             assert_eq!(tip(&o, b), None, "{b:?}");
         }
         // LAN on: the switches say what they do, Force its value.
@@ -2311,9 +2316,7 @@ mod tests {
     fn a_hovered_or_keyboard_focused_widget_shows_its_tooltip() {
         let size = (427.0, 240.0);
         let key = |t: Option<(Text, [f32; 4], bool)>| {
-            t.and_then(|(t, rect, focused)| {
-                Some((t.translation_key()?.to_owned(), rect, focused))
-            })
+            t.and_then(|(t, rect, focused)| Some((t.translation_key()?.to_owned(), rect, focused)))
         };
         let o = options(false, true);
         // Difficulty at (217, 110), greyed out in hardcore.

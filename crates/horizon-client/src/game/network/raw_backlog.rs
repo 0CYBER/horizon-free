@@ -12,7 +12,10 @@ use std::sync::Arc;
 /// carry no lease when they belong to a bundle; the group holds the original
 /// ingress credit until its last item is applied.
 pub(super) enum Received {
-    Event(Event, Option<horizon_client::net::ingress::ReceiveLease<Event>>),
+    Event(
+        Event,
+        Option<horizon_client::net::ingress::ReceiveLease<Event>>,
+    ),
     Chunk(
         Arc<ChunkFormat>,
         Option<horizon_client::net::ingress::ReceiveLease<Event>>,

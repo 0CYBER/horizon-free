@@ -1343,10 +1343,7 @@ mod tests {
             })
             .unwrap();
             let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
-            assert_eq!(
-                guest.position,
-                [3.0, 64.0 + f64::from(1.1999999_f32), 5.0]
-            );
+            assert_eq!(guest.position, [3.0, 64.0 + f64::from(1.1999999_f32), 5.0]);
             let teleports = packets(&rx)
                 .into_iter()
                 .filter(|p| matches!(p, C::PlayerPosition(_)))

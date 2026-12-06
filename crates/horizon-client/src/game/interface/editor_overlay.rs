@@ -1,7 +1,7 @@
 //! The visible editor owns the screen hooks without becoming a `Screen` or a server menu.
 use super::{Game, Screen, books::book_rect, sign_edit::sign_editor_rect};
 use horizon_client::hud::HudBatch;
-use mod_api::{EditorOverlayView, HookId, ScreenView, __private::listened};
+use mod_api::{__private::listened, EditorOverlayView, HookId, ScreenView};
 use std::borrow::Cow;
 use winit::keyboard::KeyCode;
 
@@ -84,8 +84,12 @@ impl Game<'_> {
         let view = editor
             .filter(|_| self.screen_render_listened())
             .and_then(|editor| self.editor_screen_view(batch, editor));
-        let sign = view.as_ref().filter(|_| editor == Some(EditorOverlay::Sign));
-        let book = view.as_ref().filter(|_| editor == Some(EditorOverlay::Book));
+        let sign = view
+            .as_ref()
+            .filter(|_| editor == Some(EditorOverlay::Sign));
+        let book = view
+            .as_ref()
+            .filter(|_| editor == Some(EditorOverlay::Book));
         if sign.is_none_or(|view| self.screen_render_begin(batch, view)) {
             self.draw_sign_editor(batch, sign);
         }

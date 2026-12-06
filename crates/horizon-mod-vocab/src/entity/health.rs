@@ -277,8 +277,14 @@ mod scale_original_tests {
     #[test]
     fn refuses_non_finite_and_negative_factors_without_change() {
         let mut container = DamageContainer::new(10.0);
-        assert_eq!(container.scale_original(f32::NAN), Err(ScaleRefusal::NotFinite));
-        assert_eq!(container.scale_original(f32::INFINITY), Err(ScaleRefusal::NotFinite));
+        assert_eq!(
+            container.scale_original(f32::NAN),
+            Err(ScaleRefusal::NotFinite)
+        );
+        assert_eq!(
+            container.scale_original(f32::INFINITY),
+            Err(ScaleRefusal::NotFinite)
+        );
         assert_eq!(container.scale_original(-1.0), Err(ScaleRefusal::Negative));
         assert_eq!(container.original(), 10.0);
         assert_eq!(container.new_damage(), 10.0);

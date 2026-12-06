@@ -2625,11 +2625,7 @@ mod tests {
             let half = f64::from(width) / 2.0;
             Aabb::new(
                 Vec3::new(pos.x - half, pos.y, pos.z - half),
-                Vec3::new(
-                    pos.x + half,
-                    pos.y + f64::from(height),
-                    pos.z + half,
-                ),
+                Vec3::new(pos.x + half, pos.y + f64::from(height), pos.z + half),
             )
         };
         // A dropped item falling through the slab, or in it.

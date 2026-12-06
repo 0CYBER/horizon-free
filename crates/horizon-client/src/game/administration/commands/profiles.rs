@@ -7,7 +7,9 @@
 //! Also `/stop`, `/save-all`, `/save-off` and `/save-on` (StopCommand,
 //! SaveAllCommand, SaveOffCommand, SaveOnCommand), on the switches the lists
 //! share.
-use super::{Arg, Context, DeferredSaveAll, Game, R, Target, command_host::profiles::ListsTarget, err};
+use super::{
+    Arg, Context, DeferredSaveAll, Game, R, Target, command_host::profiles::ListsTarget, err,
+};
 use horizon_client::{
     server::user_lists::{BanEntry, NameAndId, OpEntry},
     text::Text,

@@ -182,7 +182,12 @@ impl Game<'_> {
             if each_item {
                 self.put_back_dropped(items);
                 let mut canceled = false;
-                self.native_entity_tick_pre(self.dim.id(), tick_item_id, "minecraft:item", &mut canceled);
+                self.native_entity_tick_pre(
+                    self.dim.id(),
+                    tick_item_id,
+                    "minecraft:item",
+                    &mut canceled,
+                );
                 let halted = !canceled
                     && update_hook
                     && self
@@ -900,7 +905,11 @@ impl Game<'_> {
         }
         let (velocity, pitch) = match self.player.as_mut() {
             Some(player) => flash_draws(&mut player.random, self.yaw, self.pitch),
-            None => flash_draws(&mut horizon_client::random_source::entity(), self.yaw, self.pitch),
+            None => flash_draws(
+                &mut horizon_client::random_source::entity(),
+                self.yaw,
+                self.pitch,
+            ),
         };
         let stack = ItemStack {
             item: item.into(),
@@ -1224,11 +1233,11 @@ mod escape_tests {
 }
 
 #[cfg(test)]
-#[path = "tests/item_cactus_damage_tests.rs"]
-mod item_cactus_damage_tests;
-#[cfg(test)]
 #[path = "tests/give_fake_item_tests.rs"]
 mod give_fake_item_tests;
+#[cfg(test)]
+#[path = "tests/item_cactus_damage_tests.rs"]
+mod item_cactus_damage_tests;
 #[cfg(test)]
 #[path = "tests/item_rain_fire_tests.rs"]
 mod item_rain_fire_tests;

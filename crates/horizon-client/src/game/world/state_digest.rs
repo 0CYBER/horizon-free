@@ -60,7 +60,6 @@ fn join_key(seq: u64, rank: u64) -> u64 {
     }
 }
 
-
 fn hasher() -> DefaultHasher {
     DefaultHasher::new()
 }

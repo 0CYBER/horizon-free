@@ -109,8 +109,8 @@ impl Game<'_> {
         let deferred = Deferred::new(endpoint.side(), id, epoch, prepared);
         // Inside a transaction the send goes with it: a handler that fails and rolls back
         // sends nothing. With none open it waits for the next tick's flush.
-        if let Some(super::transactions::After::Payload(deferred)) = self
-            .stage_after_commit(super::transactions::After::Payload(deferred))
+        if let Some(super::transactions::After::Payload(deferred)) =
+            self.stage_after_commit(super::transactions::After::Payload(deferred))
         {
             self.native_net.shared_payloads.push(deferred);
         }

@@ -164,12 +164,7 @@ impl Game<'_> {
 
     /// `handlePickItemFromEntity`'s `include_data`: a game master who picks
     /// an avatar prints its profile (`FetchProfileCommand.printForAvatar`).
-    pub(super) fn guest_pick_avatar_profile(
-        &mut self,
-        conn: u32,
-        id: i32,
-        include_data: bool,
-    ) {
+    pub(super) fn guest_pick_avatar_profile(&mut self, conn: u32, id: i32, include_data: bool) {
         if !include_data {
             return;
         }
@@ -323,6 +318,12 @@ mod frame_pick_tests {
         assert_eq!(picked.custom_name().as_deref(), Some("Gallery"));
         // The framed item still wins over the frame itself.
         f.item = Some(ItemStack::new("minecraft:diamond", 1));
-        assert_eq!(&*f.item.clone().unwrap_or_else(|| f.item_stack_with_data()).item, "minecraft:diamond");
+        assert_eq!(
+            &*f.item
+                .clone()
+                .unwrap_or_else(|| f.item_stack_with_data())
+                .item,
+            "minecraft:diamond"
+        );
     }
 }

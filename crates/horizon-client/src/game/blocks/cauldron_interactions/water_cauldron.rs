@@ -8,7 +8,9 @@ use horizon_protocol::{
     packets::play::{BlockEntityData, BlockUpdate, Clientbound, ForgetLevelChunk},
     registry::Builtin,
 };
-use mod_api::{BlockEntityDataReceivedEvent, BlockEntityPart, BlockEntityUpdateTagEvent, BlockPart};
+use mod_api::{
+    BlockEntityDataReceivedEvent, BlockEntityPart, BlockEntityUpdateTagEvent, BlockPart,
+};
 use std::sync::Mutex;
 
 const DATA: &str = "test:bottle";
@@ -25,7 +27,10 @@ struct CauldronPart(Arc<Mutex<Vec<Compound>>>);
 impl BlockPart for CauldronPart {}
 #[mod_api::horizon_part]
 impl BlockEntityPart for CauldronPart {
-    fn block_entity_update_tag(&self, event: &mut BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+    fn block_entity_update_tag(
+        &self,
+        event: &mut BlockEntityUpdateTagEvent<'_>,
+    ) -> Option<Compound> {
         Some(event.entity.nbt.clone())
     }
 
@@ -34,7 +39,10 @@ impl BlockEntityPart for CauldronPart {
         host: &dyn mod_api::ClientHost,
         event: &mut BlockEntityDataReceivedEvent<'_>,
     ) {
-        self.0.lock().unwrap().push(event.entity.data(host).unwrap());
+        self.0
+            .lock()
+            .unwrap()
+            .push(event.entity.data(host).unwrap());
     }
 }
 
@@ -50,10 +58,18 @@ impl mod_api::Interaction for Pour {
         })
     }
 
-    fn fire(&self, host: &mut dyn ServerHost, input: &CauldronUse, _: &CauldronPlan) -> CauldronFire {
+    fn fire(
+        &self,
+        host: &mut dyn ServerHost,
+        input: &CauldronUse,
+        _: &CauldronPlan,
+    ) -> CauldronFire {
         let level = host.level(&input.dimension.to_string()).unwrap();
         let holder = host.block_entity(level, input.pos).unwrap();
-        assert_eq!(holder.kind(host).unwrap().id(host), "test:cauldron_contents");
+        assert_eq!(
+            holder.kind(host).unwrap().id(host),
+            "test:cauldron_contents"
+        );
         let stack = input.held.to_nbt(host).unwrap();
         assert!(holder.replace_data(host, bottle(stack)).unwrap());
         CauldronFire::Applied
@@ -137,7 +153,13 @@ fn native_water_cauldron_saves_syncs_and_rolls_back_the_complete_bottle() {
         .unwrap();
     let mut proof = None;
     with_game_at(root.clone(), |game| {
-        setup(game, "minecraft:cauldron", None, "minecraft:splash_potion", 1);
+        setup(
+            game,
+            "minecraft:cauldron",
+            None,
+            "minecraft:splash_potion",
+            1,
+        );
         install(game.prepare_cauldron_interactions(game.items()).unwrap());
         let (poison_item, poison) = stack(game, POISON);
         let (Tag::Compound(expected), _) = horizon_core::nbt::parse_snbt(POISON).unwrap() else {
@@ -211,7 +233,9 @@ fn native_water_cauldron_saves_syncs_and_rolls_back_the_complete_bottle() {
             panic!("the saved holder did not contain a bottle");
         };
         assert_eq!(
-            mod_api::ItemStack::from_nbt(game, item).unwrap().to_nbt(game),
+            mod_api::ItemStack::from_nbt(game, item)
+                .unwrap()
+                .to_nbt(game),
             Some(poison.clone())
         );
 
@@ -250,7 +274,12 @@ fn native_water_cauldron_saves_syncs_and_rolls_back_the_complete_bottle() {
         let entity = game.world.block_entities.get(&(0, 64, 0)).unwrap();
         let tag = encoder.change_tag((0, 64, 0), state_two.0, entity).unwrap();
         assert_eq!(tag, Tag::Compound(bottle(new_bottle.clone())));
-        let dirt = game.pack.assets.registry.default_state("minecraft:dirt").unwrap();
+        let dirt = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:dirt")
+            .unwrap();
         game.level_set(POS, dirt).unwrap();
         assert_eq!(reloaded.data(game), None);
         game.level_set(POS, state_two).unwrap();
@@ -269,10 +298,12 @@ fn native_water_cauldron_saves_syncs_and_rolls_back_the_complete_bottle() {
         let level = game.native_client_level().unwrap();
         let mut stock = packet.clone();
         stock.chunk.block_entities.clear();
-        game.apply_packet(Clientbound::LevelChunkWithLight(stock)).unwrap();
+        game.apply_packet(Clientbound::LevelChunkWithLight(stock))
+            .unwrap();
         assert_eq!(state(game).1.as_deref(), Some("1"));
         assert!(game.block_entity(level, POS).is_none());
-        game.apply_packet(Clientbound::LevelChunkWithLight(packet)).unwrap();
+        game.apply_packet(Clientbound::LevelChunkWithLight(packet))
+            .unwrap();
         let holder = game.block_entity(level, POS).unwrap();
         assert_eq!(holder.data(game), Some(bottle(poison.clone())));
         let send_block = |game: &mut Game<'_>, state: horizon_world::registry::BlockStateId| {
@@ -290,13 +321,18 @@ fn native_water_cauldron_saves_syncs_and_rolls_back_the_complete_bottle() {
         }))
         .unwrap();
         assert_eq!(holder.data(game), Some(bottle(new_bottle.clone())));
-        assert_eq!(*notices.lock().unwrap(), [bottle(poison), bottle(new_bottle)]);
+        assert_eq!(
+            *notices.lock().unwrap(),
+            [bottle(poison), bottle(new_bottle)]
+        );
         send_block(game, dirt);
         assert_eq!(holder.data(game), None);
         send_block(game, state_two);
         assert!(game.block_entity(level, POS).is_none());
-        game.apply_packet(Clientbound::ForgetLevelChunk(ForgetLevelChunk { pos: [0, 0] }))
-            .unwrap();
+        game.apply_packet(Clientbound::ForgetLevelChunk(ForgetLevelChunk {
+            pos: [0, 0],
+        }))
+        .unwrap();
         assert!(!game.world.loaded(0, 0));
     });
 }

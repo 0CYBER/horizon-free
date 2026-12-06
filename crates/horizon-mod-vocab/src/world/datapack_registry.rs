@@ -282,18 +282,16 @@ impl DatapackFieldKind {
                 Identifier::parse(v).is_ok_and(|id| id.to_string() == *v)
             }
             (Self::List { element, max_len }, DatapackValue::List(values)) => {
-                values.len() <= *max_len as usize && values.iter().all(|value| element.accepts(value))
+                values.len() <= *max_len as usize
+                    && values.iter().all(|value| element.accepts(value))
             }
             // A decoded object holds every field in schema order, so that is the only form
             // accepted: a partial or reordered default would differ from the explicit `{}`.
             (Self::Object { fields, max_len }, DatapackValue::Object(values)) => {
                 values.len() == fields.len()
-                    && fields
-                        .iter()
-                        .zip(values)
-                        .all(|(field, (name, value))| {
-                            field.name == *name && field.kind.accepts(value)
-                        })
+                    && fields.iter().zip(values).all(|(field, (name, value))| {
+                        field.name == *name && field.kind.accepts(value)
+                    })
                     && object_json_len(values) <= *max_len as usize
             }
             _ => false,
@@ -337,9 +335,7 @@ fn to_json(value: &DatapackValue) -> Value {
 /// file: an id such as `stone` is normalized to `minecraft:stone` first.
 fn json_len(value: &DatapackValue) -> usize {
     serde_json::to_string(&to_json(value))
-        .map(|text| {
-            text.len()
-        })
+        .map(|text| text.len())
         .unwrap_or(usize::MAX)
 }
 
@@ -351,9 +347,7 @@ fn object_json_len(values: &[(String, DatapackValue)]) -> usize {
         .map(|(name, value)| (name.clone(), to_json(value)))
         .collect();
     serde_json::to_string(&Value::Object(object))
-        .map(|text| {
-            text.len()
-        })
+        .map(|text| text.len())
         .unwrap_or(usize::MAX)
 }
 
@@ -373,7 +367,9 @@ pub fn canonicalize_datapack_defaults(
     Ok(())
 }
 
-fn canonicalize_child_defaults(kind: &mut DatapackFieldKind) -> Result<(), DatapackRegistrationError> {
+fn canonicalize_child_defaults(
+    kind: &mut DatapackFieldKind,
+) -> Result<(), DatapackRegistrationError> {
     match kind {
         DatapackFieldKind::List { element, .. } => canonicalize_child_defaults(element),
         DatapackFieldKind::Object { fields, .. } => canonicalize_datapack_defaults(fields),
@@ -405,14 +401,10 @@ fn canonicalize_value(
             // Materialize the default as the decoder would build it from the same object:
             // every field in schema order, an omitted one from its (already canonical) default.
             // An unknown or repeated name, or an omitted required field, is a bad default.
-            if values
-                .iter()
-                .enumerate()
-                .any(|(index, (name, _))| {
-                    !fields.iter().any(|field| field.name == *name)
-                        || values[..index].iter().any(|(seen, _)| seen == name)
-                })
-            {
+            if values.iter().enumerate().any(|(index, (name, _))| {
+                !fields.iter().any(|field| field.name == *name)
+                    || values[..index].iter().any(|(seen, _)| seen == name)
+            }) {
                 return Err(DatapackRegistrationError::InvalidDefault);
             }
             let mut given = std::mem::take(values);
@@ -441,10 +433,7 @@ pub(crate) fn check_schema(fields: &[DatapackField]) -> Result<(), DatapackRegis
     check_schema_at(fields, 0)
 }
 
-fn check_schema_at(
-    fields: &[DatapackField],
-    depth: u8,
-) -> Result<(), DatapackRegistrationError> {
+fn check_schema_at(fields: &[DatapackField], depth: u8) -> Result<(), DatapackRegistrationError> {
     if depth > MAX_FIELD_DEPTH {
         return Err(DatapackRegistrationError::InvalidFieldKind);
     }
@@ -586,7 +575,7 @@ fn decode_kind(
             let object = json.as_object().ok_or_else(wrong)?;
             if let Some(unknown) = object
                 .keys()
-                .find(|key| !fields.iter().any(|field| { field.name == **key }))
+                .find(|key| !fields.iter().any(|field| field.name == **key))
             {
                 return Err(DatapackDecodeError::UnknownField {
                     field: format!("{path}.{unknown}"),
@@ -904,9 +893,7 @@ mod tests {
         let decl = nested();
         assert_eq!(check_schema(&decl.fields), Ok(()));
         let entry = decl
-            .decode_entry(
-                r#"{"tags":["curios:ring","example:face"],"display":{"label":"Ring"}}"#,
-            )
+            .decode_entry(r#"{"tags":["curios:ring","example:face"],"display":{"label":"Ring"}}"#)
             .expect("nested fields decode");
         assert_eq!(
             entry.get("tags"),
@@ -942,22 +929,22 @@ mod tests {
             }
         );
         assert_eq!(
-            decl.decode_entry(r#"{"tags":[],"display":{}}"#).unwrap_err(),
+            decl.decode_entry(r#"{"tags":[],"display":{}}"#)
+                .unwrap_err(),
             DatapackDecodeError::MissingField {
                 field: "display.label".into()
             }
         );
         assert_eq!(
-            decl.decode_entry(
-                r#"{"tags":["a:b","c:d","e:f","g:h"],"display":{"label":"R"}}"#
-            )
-            .unwrap_err(),
+            decl.decode_entry(r#"{"tags":["a:b","c:d","e:f","g:h"],"display":{"label":"R"}}"#)
+                .unwrap_err(),
             DatapackDecodeError::TooLong {
                 field: "tags".into()
             }
         );
         assert_eq!(
-            decl.decode_entry(r#"{"tags":[],"display":"x"}"#).unwrap_err(),
+            decl.decode_entry(r#"{"tags":[],"display":"x"}"#)
+                .unwrap_err(),
             DatapackDecodeError::WrongType {
                 field: "display".into(),
                 expected: "object"
@@ -1029,10 +1016,7 @@ mod tests {
             "layers",
             DatapackFieldKind::List {
                 element: Box::new(DatapackFieldKind::Object {
-                    fields: vec![DatapackField::required(
-                        "id",
-                        DatapackFieldKind::Identifier,
-                    )],
+                    fields: vec![DatapackField::required("id", DatapackFieldKind::Identifier)],
                     max_len: 128,
                 }),
                 max_len: 2,
@@ -1091,7 +1075,10 @@ mod tests {
         )];
         canonicalize_datapack_defaults(&mut fields).expect("shorthand normalizes");
         assert_eq!(check_schema(&fields), Ok(()));
-        let DatapackFieldKind::Object { fields: children, .. } = &fields[0].kind else {
+        let DatapackFieldKind::Object {
+            fields: children, ..
+        } = &fields[0].kind
+        else {
             panic!("object kind");
         };
         assert_eq!(
@@ -1186,10 +1173,7 @@ mod tests {
         for (index, kind) in [
             DatapackFieldKind::Bool,
             DatapackFieldKind::Int { min: 0, max: 1 },
-            DatapackFieldKind::Float {
-                min: 0.0,
-                max: 1.0,
-            },
+            DatapackFieldKind::Float { min: 0.0, max: 1.0 },
             DatapackFieldKind::Text { max_len: 4 },
             DatapackFieldKind::Identifier,
             DatapackFieldKind::Reference {

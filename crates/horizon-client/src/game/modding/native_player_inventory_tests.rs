@@ -332,17 +332,27 @@ fn an_update_in_place_is_silent_and_another_item_is_an_equip() {
                     r#"{{id:"minecraft:iron_boots",count:1,components:{{"minecraft:custom_data":{{energy:{energy}}}}}}}"#
                 ),
             );
-            assert_eq!(player.update_inventory_slot(game, 36, charged.clone()), Ok(()));
+            assert_eq!(
+                player.update_inventory_slot(game, 36, charged.clone()),
+                Ok(())
+            );
             assert_eq!(player.inventory_slots(game), Some(vec![(36, charged)]));
         }
         // iron boots: 2 armour points (`ArmorMaterials.IRON`, boots)
         assert_eq!(armor(game), Some(2.0));
-        assert!(game.audio.capture.as_ref().unwrap().is_empty(), "no equip sound in place");
+        assert!(
+            game.audio.capture.as_ref().unwrap().is_empty(),
+            "no equip sound in place"
+        );
         let diamond = stack(game, r#"{id:"minecraft:diamond_boots",count:1}"#);
         assert_eq!(player.update_inventory_slot(game, 36, diamond), Ok(()));
         // diamond boots: 3 armour points
         assert_eq!(armor(game), Some(3.0));
-        assert_eq!(game.audio.capture.as_ref().unwrap().len(), 1, "another item is an equip");
+        assert_eq!(
+            game.audio.capture.as_ref().unwrap().len(),
+            1,
+            "another item is an equip"
+        );
         // The offhand (slot 40): the new stack's own armour modifier holds once updated in place.
         let shard = |game: &super::Game<'_>, amount: u32| {
             stack(

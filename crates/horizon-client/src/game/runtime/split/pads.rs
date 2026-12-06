@@ -118,7 +118,10 @@ pub(super) fn claim<Id>(
 
 /// The `turn` index of the guest found at `seat`, if any: `turn(i)` selects guest `i - 1`.
 fn guest_turn(seats: impl IntoIterator<Item = usize>, seat: usize) -> Option<usize> {
-    seats.into_iter().position(|s| s == seat).map(|index| index + 1)
+    seats
+        .into_iter()
+        .position(|s| s == seat)
+        .map(|index| index + 1)
 }
 
 impl Split<'_> {

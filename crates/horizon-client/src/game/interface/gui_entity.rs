@@ -423,7 +423,11 @@ mod tests {
         assert_eq!(quads.len(), 65, "the face seen from behind is kept");
         assert_eq!(quads.last().unwrap().0, 3.0);
         let order = |depth: f32| -> Vec<u32> {
-            quads.iter().filter(|q| q.0 == depth).map(|q| q.3 >> 24).collect()
+            quads
+                .iter()
+                .filter(|q| q.0 == depth)
+                .map(|q| q.3 >> 24)
+                .collect()
         };
         assert_eq!(order(1.0), (0..64u32).step_by(2).collect::<Vec<_>>());
         assert_eq!(order(2.0), (1..64u32).step_by(2).collect::<Vec<_>>());

@@ -1059,7 +1059,11 @@ mod tests {
         );
         as_mod("fd", || {
             write(&config_root.0, &path("fd/settings.toml"), b"a = 1").unwrap();
-            assert!(stat(&config_root.0, &path("fd/settings.toml")).unwrap().is_some());
+            assert!(
+                stat(&config_root.0, &path("fd/settings.toml"))
+                    .unwrap()
+                    .is_some()
+            );
             assert_eq!(
                 delete(&config_root.0, &path("fd")),
                 Err(ConfigFileError::NotAFile)
@@ -1073,7 +1077,10 @@ mod tests {
                 Err(ConfigFileError::NotOwned)
             );
             delete(&config_root.0, &path("fd/settings.toml")).unwrap();
-            assert_eq!(stat(&config_root.0, &path("fd/settings.toml")).unwrap(), None);
+            assert_eq!(
+                stat(&config_root.0, &path("fd/settings.toml")).unwrap(),
+                None
+            );
             assert_eq!(
                 delete(&config_root.0, &path("fd/settings.toml")),
                 Err(ConfigFileError::NotFound)

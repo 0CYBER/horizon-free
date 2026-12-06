@@ -84,7 +84,8 @@ mod tests {
     #[ignore = "daily"]
     fn a_type_id_is_looked_up_as_written() {
         with_game(|game| {
-            game.spawners.entity_types = Some(["minecraft:zombie".to_owned()].into_iter().collect());
+            game.spawners.entity_types =
+                Some(["minecraft:zombie".to_owned()].into_iter().collect());
             assert!(game.entity_type_exists("minecraft:zombie"));
             assert!(!game.entity_type_exists("zombie"));
             assert!(!game.entity_type_exists("minecraft:no_such_mob"));

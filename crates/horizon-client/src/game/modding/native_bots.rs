@@ -403,11 +403,13 @@ mod tests {
             let result = game.player_simulate_move(player, input(0.0, 0.0)).unwrap();
             assert_eq!(result.position[0], 3.0);
             assert_eq!(result.position[2], 5.0);
-            assert!(result
-                .position
-                .iter()
-                .chain(result.velocity.iter())
-                .all(|value| value.is_finite()));
+            assert!(
+                result
+                    .position
+                    .iter()
+                    .chain(result.velocity.iter())
+                    .all(|value| value.is_finite())
+            );
             let after = {
                 let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
                 let motion = guest.motion.as_deref().unwrap();
@@ -432,9 +434,10 @@ mod tests {
             );
             let wrong_entity = mod_api::__private::game::player_ref(other.entity(), player.uuid());
             assert!(game.player_simulate_move(stale, input(0.0, 0.0)).is_none());
-            assert!(game
-                .player_simulate_move(wrong_entity, input(0.0, 0.0))
-                .is_none());
+            assert!(
+                game.player_simulate_move(wrong_entity, input(0.0, 0.0))
+                    .is_none()
+            );
 
             let level = game.level(game.dim.id()).unwrap();
             let fake = game.fake_player(level, 999, "bot_fake").unwrap();
@@ -446,7 +449,9 @@ mod tests {
             edit_guest(game, 12, |guest| guest.dead = true);
             assert!(game.player_simulate_move(player, input(0.0, 0.0)).is_none());
             edit_guest(game, 12, |guest| guest.dead = false);
-            edit_guest(game, 12, |guest| guest.dimension = "minecraft:the_nether".into());
+            edit_guest(game, 12, |guest| {
+                guest.dimension = "minecraft:the_nether".into()
+            });
             assert!(game.player_simulate_move(player, input(0.0, 0.0)).is_none());
             let dimension = game.dim.id().to_owned();
             edit_guest(game, 12, |guest| guest.dimension = dimension);
@@ -465,8 +470,14 @@ mod tests {
                     )
                 })
                 .unwrap();
-            assert!(acting.is_some(), "the acting guest uses its swapped-in body");
-            assert!(outer.is_none(), "a displaced outer guest remains unavailable");
+            assert!(
+                acting.is_some(),
+                "the acting guest uses its swapped-in body"
+            );
+            assert!(
+                outer.is_none(),
+                "a displaced outer guest remains unavailable"
+            );
         });
     }
 

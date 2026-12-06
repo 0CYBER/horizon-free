@@ -161,8 +161,7 @@ fn an_offhand_fishing_rod_break_is_reported_in_the_offhand_slot() {
     use horizon_client::first_person::Hand;
     mod_platform::testing::with_mods(Default::default(), || {
         crate::game::native_entity_refs::tests::with_game(|game| {
-            game.player =
-                Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
             game.lan_acting = Some(7);
             game.next_entity = 1000;
             game.hand = Hand::Off;
