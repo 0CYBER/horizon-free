@@ -8,12 +8,20 @@ use super::{Game, boats::Boat, lan_mobs::guest_bounds};
 use horizon_client::{
     camera::wrap_degrees,
     fast_hash::FxHashMap,
-    join_seq::ListStamp,
+    join_seq::{JoinSeq, ListStamp},
     mobs::{BoxReach, Mob, Species, Who, drops::is_animal, riders, seen_grid::SeenGrid},
     scoreboard::pushable_by,
 };
 use horizon_core::geometry::{Aabb, Vec3};
 use std::cell::{Cell, RefCell};
+
+/// What a boat's push pass meets, by id: a mob (touched by the boat's sweep, its own
+/// `pushEntities` reaches the boat), another boat, or a minecart.
+enum Met {
+    Mob(u32, bool, bool),
+    Boat(u32),
+    Cart(u32),
+}
 
 /// `Entity.boardingCooldown` once a mob leaves its boat.
 pub(super) const BOARDING_COOLDOWN: i32 = 60;
@@ -434,13 +442,15 @@ impl Game<'_> {
             || outside
                 .iter()
                 .any(|(pb, _)| pb.intersects(area) || pb.intersects(bb));
-        // (mob, touched by the boat's sweep, its own pushEntities reaches the boat)
         let teams = if touching {
             self.mob_teams()
         } else {
             Default::default()
         };
-        let mobs: Vec<(u32, bool, bool)> = near
+        // The mobs, other boats and minecarts it touches, met in the order they joined the
+        // level (`getEntities`): a mob it picks up counts as a passenger only for what
+        // joined after it, so a cart that joined first still pushes the empty boat back.
+        let mut met: Vec<(JoinSeq, Met)> = near
             .into_iter()
             .filter_map(|j| {
                 let m = &self.mobs[j];
@@ -454,9 +464,18 @@ impl Game<'_> {
                 let pushes = m.species() != Species::Bat
                     && mb.intersects(bb)
                     && pushable_by(team, None, true);
-                (touched || pushes).then_some((m.id, touched, pushes))
+                (touched || pushes).then_some((m.join, Met::Mob(m.id, touched, pushes)))
             })
             .collect();
+        met.extend(self.boats.iter().enumerate().filter_map(|(k, ob)| {
+            (k != i && ob.bounds().intersects(area) && boat_pushes(bb, ob.bounds(), true))
+                .then_some((ob.join, Met::Boat(ob.id)))
+        }));
+        met.extend(self.carts.iter().filter_map(|c| {
+            (c.bounds().intersects(area) && boat_pushes(bb, c.bounds(), false))
+                .then_some((c.join, Met::Cart(c.id)))
+        }));
+        met.sort_by_key(|&(join, _)| join);
         let player_team = teams.of(Who::Player);
         let players: Vec<(Aabb, bool, bool, bool)> = outside
             .into_iter()
@@ -471,7 +490,24 @@ impl Game<'_> {
             })
             .collect();
         drop(teams);
-        for (mob, touched, pushes) in mobs {
+        for (_, met) in met {
+            // A mod's hooks (mount, unleash) have `&mut self` and may have moved the boat
+            // in its list: find it again before each contact.
+            let Some(bi) = self.boats.iter().position(|b| b.id == id) else {
+                return;
+            };
+            i = bi;
+            let (mob, touched, pushes) = match met {
+                Met::Mob(mob, touched, pushes) => (mob, touched, pushes),
+                Met::Boat(other) => {
+                    self.boat_push_boat(i, other, count, area, bb);
+                    continue;
+                }
+                Met::Cart(cart) => {
+                    self.boat_push_cart(i, cart, count, area, bb);
+                    continue;
+                }
+            };
             // By id: a mod's mount hook may have removed mobs since the list
             // was made, which moves the others' indices.
             let Some(j) = self.mobs.iter().position(|m| m.id == mob) else {
@@ -493,18 +529,18 @@ impl Game<'_> {
                     // is under water, or when a mod cancels it
                     // (EntityMountEvent).
                     let ready = m.extra.boarding_cooldown <= 0 && species_can_ride(m.species());
-                    if room && ready && self.native_mob_may_ride(mob, id, true) {
-                        // The hook had `&mut self`: find the boat and the mob
-                        // again by id and check the boarding still holds.
-                        let Some(bi) = self.boats.iter().position(|b| b.id == id) else {
+                    if room && ready {
+                        let allowed = self.native_mob_may_ride(mob, id, true);
+                        // The hook had `&mut self`, allowed or not: check the boat is
+                        // still there, count its passengers again, and check the boarding
+                        // still holds.
+                        if !self.boats.iter().any(|b| b.id == id) {
                             return;
-                        };
-                        i = bi;
-                        let fresh = self.boat_passengers(id);
-                        if fresh >= max {
+                        }
+                        count = self.boat_passengers(id);
+                        if !allowed || count >= max {
                             continue;
                         }
-                        count = fresh;
                         let Some(m) = self
                             .mobs
                             .iter_mut()
@@ -516,12 +552,13 @@ impl Game<'_> {
                         m.extra.mount = Some(id);
                         m.extra.passenger = true;
                         m.ai.nav.stop();
-                        count += 1;
                         self.seat_mob(mob);
                         // Mob.startRiding drops its lead.
                         self.break_leash(mob, true, false);
                         self.note_started_riding(id);
                         self.vehicle_picked_up();
+                        // The unleash and advancement hooks have `&mut self` too.
+                        count = self.boat_passengers(id);
                     }
                     continue;
                 }
@@ -531,6 +568,10 @@ impl Game<'_> {
                 self.boat_push_mob(i, j, count);
             }
         }
+        let Some(bi) = self.boats.iter().position(|b| b.id == id) else {
+            return;
+        };
+        i = bi;
         for (pb, own, touched, pushes) in players {
             let Some(v) = push_impulse(self.boats[i].position, pb.center())
                 .filter(|_| boat_pushes(bb, pb, false))
@@ -547,44 +588,54 @@ impl Game<'_> {
                 }
             }
         }
-        for k in 0..self.boats.len() {
-            let ob = self.boats[k].bounds();
-            if k == i || !ob.intersects(area) || !boat_pushes(bb, ob, true) {
-                continue;
-            }
-            let Some(v) = push_impulse(self.boats[i].position, self.boats[k].position) else {
-                continue;
-            };
-            if count == 0 {
-                self.boats
-                    .update(i, |b| b.velocity = b.velocity.subtract(v));
-            }
-            if self.boat_passengers(self.boats[k].id) == 0 {
-                self.boats
-                    .update(k, |b| b.velocity = b.velocity.add_vector(v));
-            }
+    }
+    /// `AbstractBoat.push(boat)` from boat `i`, which has `count` passengers, against the
+    /// boat with id `other`, if it is still there and still touches `area` (a mod's hook
+    /// may have removed or moved it since the pass began).
+    fn boat_push_boat(&mut self, i: usize, other: u32, count: usize, area: Aabb, bb: Aabb) {
+        let Some(k) = self.boats.iter().position(|b| b.id == other) else {
+            return;
+        };
+        let ob = self.boats[k].bounds();
+        if !ob.intersects(area) || !boat_pushes(bb, ob, true) {
+            return;
         }
-        let guest_carts = self.guest_vehicles();
-        for c in 0..self.carts.len() {
-            let cb = self.carts[c].bounds();
-            if !cb.intersects(area) || !boat_pushes(bb, cb, false) {
-                continue;
-            }
-            let Some(v) = push_impulse(self.boats[i].position, self.carts[c].position) else {
-                continue;
-            };
-            if count == 0 {
-                self.boats
-                    .update(i, |b| b.velocity = b.velocity.subtract(v));
-            }
-            let cid = self.carts[c].id;
-            let ridden = self.riding == Some(cid)
-                || guest_carts.contains(&cid)
-                || self.mobs.iter().any(|m| m.extra.mount == Some(cid));
-            if !ridden {
-                self.carts
-                    .update(c, |c| c.velocity = c.velocity.add_vector(v));
-            }
+        let Some(v) = push_impulse(self.boats[i].position, self.boats[k].position) else {
+            return;
+        };
+        if count == 0 {
+            self.boats
+                .update(i, |b| b.velocity = b.velocity.subtract(v));
+        }
+        if self.boat_passengers(other) == 0 {
+            self.boats
+                .update(k, |b| b.velocity = b.velocity.add_vector(v));
+        }
+    }
+    /// `Entity.push` from boat `i`, which has `count` passengers, against the minecart
+    /// with id `cart`, if it is still there and still touches `area`; a ridden cart is not
+    /// moved.
+    fn boat_push_cart(&mut self, i: usize, cart: u32, count: usize, area: Aabb, bb: Aabb) {
+        let Some(c) = self.carts.iter().position(|c| c.id == cart) else {
+            return;
+        };
+        let cb = self.carts[c].bounds();
+        if !cb.intersects(area) || !boat_pushes(bb, cb, false) {
+            return;
+        }
+        let Some(v) = push_impulse(self.boats[i].position, self.carts[c].position) else {
+            return;
+        };
+        if count == 0 {
+            self.boats
+                .update(i, |b| b.velocity = b.velocity.subtract(v));
+        }
+        let ridden = self.riding == Some(cart)
+            || self.guest_vehicles().contains(&cart)
+            || self.mobs.iter().any(|m| m.extra.mount == Some(cart));
+        if !ridden {
+            self.carts
+                .update(c, |c| c.velocity = c.velocity.add_vector(v));
         }
     }
     /// `AbstractBoat.push(mob)` from boat `i`, which has `count` passengers.
@@ -974,6 +1025,36 @@ mod tests {
             velocity(1)
         });
         assert_eq!(pushed[0], pushed[1]);
+    }
+
+    /// A boat picking up a sheep in its push pass takes the push back from a minecart that
+    /// joined before the sheep (the boat was still empty when it met the cart), and none
+    /// from one that joined after it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_boat_meets_a_cart_and_a_mob_in_the_order_they_joined() {
+        use super::super::minecarts::{CartKind, Minecart};
+        let back = [true, false].map(|cart_first| {
+            let mut resources = None;
+            let mut game = super::super::game_tests::tests::server_game(&mut resources);
+            let sheep = game.res.mob_types().get("minecraft:sheep").unwrap().clone();
+            let at = Vec3::new(0.5, 64.0, 0.5);
+            game.boats.push(Boat::new(1, "oak".into(), at, 0.0));
+            let cart = Minecart::new(2, CartKind::Rideable, Vec3::new(0.5, 64.0, 0.34));
+            let sheep = Mob::new(3, sheep, at, 0.0);
+            if cart_first {
+                game.carts.push(cart);
+                game.mobs.push(sheep);
+            } else {
+                game.mobs.push(sheep);
+                game.carts.push(cart);
+            }
+            game.boat_contacts(0);
+            assert!(game.mob_rides(1), "the sheep is picked up either way");
+            game.boats[0].velocity.z
+        });
+        assert!(back[0] > 0.0, "cart first: pushed back south, {}", back[0]);
+        assert_eq!(back[1], 0.0, "sheep first: the boat already carries it");
     }
 
     /// A vehicle's box query during a stretch of vehicle ticks names the mobs a walk over
