@@ -757,26 +757,25 @@ impl PostEffects {
         let (tx, rx) = mpsc::channel();
         let (device, queue, root) = (device.clone(), queue.clone(), root.to_owned());
         let format = format.remove_srgb_suffix();
-        let spawned = std::thread::Builder::new()
-            .name("Post effects".into())
-            .spawn({
-                let ids = ids.clone();
-                move || {
-                    for id in ids {
-                        let mut chain = Self::load(&root, &device, &queue, &id, &Extras::default());
-                        if let Ok(Some(chain)) = &mut chain {
-                            for pass in &mut chain.passes {
-                                if let Some(translated) = &mut pass.translated {
-                                    translated.ensure_pipeline(&device, format);
-                                }
+        // wgpu validates each pass's module again, and runs its backend, on this thread.
+        let spawned = horizon_shaders::spawn_on_glsl_stack("Post effects", {
+            let ids = ids.clone();
+            move || {
+                for id in ids {
+                    let mut chain = Self::load(&root, &device, &queue, &id, &Extras::default());
+                    if let Ok(Some(chain)) = &mut chain {
+                        for pass in &mut chain.passes {
+                            if let Some(translated) = &mut pass.translated {
+                                translated.ensure_pipeline(&device, format);
                             }
                         }
-                        if tx.send((id, chain)).is_err() {
-                            return;
-                        }
+                    }
+                    if tx.send((id, chain)).is_err() {
+                        return;
                     }
                 }
-            });
+            }
+        });
         if let Ok(worker) = spawned {
             #[cfg(test)]
             self.test_workers.push(worker);

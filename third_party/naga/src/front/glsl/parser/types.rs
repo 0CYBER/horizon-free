@@ -23,7 +23,17 @@ impl ParsingContext<'_> {
         span: &mut Span,
         ty: &mut Handle<Type>,
     ) -> Result<()> {
-        while self.parse_array_specifier_single(frontend, ctx, span, ty)? {}
+        // Each dimension nests the type one level deeper, and entry-point inputs and outputs
+        // are flattened by walking it recursively: each is a nesting step. A declarator's
+        // specifiers add to those its type already has, so the whole rank is counted.
+        while self.parse_array_specifier_single(frontend, ctx, span, ty)? {
+            let mut nesting = frontend.nesting;
+            let mut inner = *ty;
+            while let TypeInner::Array { base, .. } = ctx.module.types[inner].inner {
+                nesting = nesting.descend(*span)?;
+                inner = base;
+            }
+        }
         Ok(())
     }
 
