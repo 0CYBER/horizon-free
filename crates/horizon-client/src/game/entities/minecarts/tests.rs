@@ -703,3 +703,42 @@ fn a_pass_with_carts_blowing_up_plays_the_same_with_and_without_the_boxes_taken_
     assert_ne!(with.first(), with.last());
     assert_eq!(without, with);
 }
+
+/// `Entity.move` drops a step cut short to under `sqrt(1e-7)`: a derailed cart on the
+/// ground, whose fall the floor cuts, stays put once its halved speed is that small,
+/// and still moves while the step is longer.
+#[test]
+#[ignore = "daily"]
+fn a_derailed_cart_on_the_ground_drops_a_step_under_the_move_threshold() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        for x in 0..16 {
+            game.world.set(x, 63, 8, stone).unwrap();
+        }
+        let step = |game: &mut Game<'_>, speed: f64| {
+            let at = Vec3::new(8.5, 64.0, 8.5);
+            let mut cart = Minecart::new(1, CartKind::Rideable, at);
+            cart.velocity = Vec3::new(speed, 0.0, 0.0);
+            cart.on_ground = true;
+            cart.first_tick = false;
+            game.tick_cart(&mut cart, [0.0; 2], 0, &mut CartIndex::default());
+            (cart.position.x - at.x, cart.position.y)
+        };
+        // Halved on the ground to 2.93e-4: under sqrt(1e-7) (3.16e-4) once the floor cuts the fall.
+        let (moved, y) = step(game, 5.859375e-4);
+        assert_eq!(moved, 0.0);
+        assert_eq!(y, 64.0);
+        // Halved to 5.86e-4: over it, so the cart moves by it.
+        let (moved, _) = step(game, 1.171875e-3);
+        assert!((moved - 5.859375e-4).abs() < 1e-9, "{moved}");
+    });
+}
