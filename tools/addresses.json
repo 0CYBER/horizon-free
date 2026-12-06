@@ -36,7 +36,6 @@
     "horizon.mods.dev": "a translation key"
   },
   "allowed": [
-    "crates/cargo-horizon-mod/src/registry.rs horizon-rust.github.io",
     "crates/horizon-client-render/src/pack_browser.rs api.modrinth.com",
     "crates/horizon-client/src/mod_registry.rs horizon-rust.github.io",
     "crates/horizon-client/src/mod_registry.rs playhorizon.dev",
@@ -50,10 +49,9 @@
     "crates/horizon-port-pack/src/fetch.rs raw.githubusercontent.com",
     "crates/horizon-port-pack/src/modrinth.rs api.modrinth.com",
     "crates/horizon-port-pack/src/worldgen.rs maven.neoforged.net",
-    "crates/horizon-server/src/service.rs github.com",
+    "crates/horizon-server/src/service.rs gitlab.com",
     "crates/horizon-server/src/update.rs api.github.com",
     "launcher/src/backend.rs api.github.com",
-    "launcher/src/backend.rs github.com",
     "launcher/src/backend.rs playhorizon.dev",
     "launcher/src/backend.rs raw.githubusercontent.com",
     "launcher/src/browser.rs modrinth.com",
@@ -91,7 +89,6 @@
     "launcher/src/loaders/forge.rs maven.neoforged.net",
     "launcher/src/native_mods.rs api.github.com",
     "launcher/src/native_mods.rs codeload.github.com",
-    "launcher/src/native_mods.rs github.com",
     "launcher/src/rust_toolchain.rs github.com",
     "launcher/src/rust_toolchain.rs static.rust-lang.org",
     "launcher/src/shop.rs playhorizon.dev",
