@@ -51,6 +51,11 @@ horizon-client-lib entities::orb_lava_tests::a_burning_server_orb_is_hurt_every_
 horizon-client-lib entities::orb_lava_tests::a_server_orb_takes_lava_damage_after_moving_and_discards_at_zero lib daily resources
 horizon-client-lib entities::orb_lava_tests::an_invulnerable_orb_keeps_its_health_and_makes_no_lava_sound lib daily resources
 horizon-client-lib entities::orb_lava_tests::an_invulnerable_orb_keeps_its_health_on_fire lib daily resources
+horizon-client-lib entities::orb_lava_tests::an_orb_crossing_a_bubble_column_on_its_x_leg_is_pushed lib daily resources
+horizon-client-lib entities::orb_lava_tests::an_orb_in_a_bubble_column_is_lifted_or_dragged lib daily resources
+horizon-client-lib entities::orb_lava_tests::an_orb_leaving_a_bubble_column_sideways_takes_its_last_lift lib daily resources
+horizon-client-lib entities::orb_lava_tests::an_orb_moving_diagonally_past_a_bubble_column_is_not_pushed lib daily resources
+horizon-client-lib entities::orb_lava_tests::an_orb_rising_out_of_a_column_cell_is_pushed_by_the_cell_it_ends_in lib daily resources
 horizon-client-lib entities::orb_lava_tests::boundary_case_surviving_and_discarding_and_multi_contact_in_one_tick lib daily resources
 horizon-client-lib entities::orb_lava_tests::legacy_orb_in_air_or_water_or_non_lava_does_not_play_sound_or_consume_random lib daily resources
 horizon-client-lib entities::orb_lava_tests::negative_case_non_contact_or_client_orb_does_not_play_burn_sound lib daily resources

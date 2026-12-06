@@ -152,7 +152,8 @@ pub mod ladder;
 pub mod surface;
 pub use fluids::{
     BubbleColumn, FluidResources, FluidTags, LAVA, PlayerFluids, RiddenBoat, WATER,
-    bubble_column_at, bubble_column_push, bubble_column_push_over, bubble_column_surfaces,
+    bubble_column_at, bubble_column_at_fluids, bubble_column_push, bubble_column_push_over,
+    bubble_column_surfaces,
 };
 pub(crate) use surface::ModBlockFactors;
 pub use surface::{

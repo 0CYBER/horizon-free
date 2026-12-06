@@ -439,6 +439,7 @@ horizon-client game::creatures::living_visibility_tests::a_mod_halves_a_guests_v
 horizon-client game::creatures::loaded_arrow_shot_tests::a_falling_rocket_hits_the_ground_and_one_in_water_splashes lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::a_landing_orb_posts_hit_ground_after_a_fall lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::a_rocket_posts_its_shot_once_and_a_silent_one_launches_quietly lib daily resources
+horizon-client game::creatures::loaded_arrow_shot_tests::an_orb_dropping_into_a_bubble_column_forgets_its_fall lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::bow_launch_uses_only_the_first_tick_event lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::crossbow_launch_uses_only_the_first_tick_event lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::damage_by_a_shulker_bullet_teleports_an_open_shulker lib daily resources

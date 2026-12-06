@@ -456,6 +456,10 @@ impl Game<'_> {
             }
             fall = 0.0;
         }
+        // applyEffectsFromBlocks runs after checkFallDamage: a bubble column resets the fall.
+        if step.reset_fall {
+            fall = 0.0;
+        }
         self.orbs[i].fall_distance = fall;
     }
 }
