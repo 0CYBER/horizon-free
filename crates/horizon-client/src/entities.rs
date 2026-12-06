@@ -2395,6 +2395,19 @@ impl ArmorStand {
             .as_ref()
             .is_some_and(|s| &*s.item == "minecraft:leather_boots")
     }
+    /// What powder snow asks of the stand (`PowderSnowBlock.getCollisionShape`): its fall,
+    /// which over 2.5 blocks lands it on the falling shape, and leather boots, which walk on it.
+    /// Without boots the stand keeps the position context's class for content shapes declared
+    /// per entity class, as it collided before powder snow read its fall.
+    fn powder_snow_subject(&self) -> crate::collisions::PowderSnowSubject<'static> {
+        let leather_boots = self.feet_are_leather_boots();
+        crate::collisions::PowderSnowSubject {
+            fall_distance: self.enchantment_fall_distance,
+            leather_boots,
+            position_class: !leather_boots,
+            ..Default::default()
+        }
+    }
     /// LivingEntity.travel (armor stands have no other movement): clamp tiny
     /// velocity components (`LivingEntity.aiStep`), move by the velocity (a
     /// landing stops the fall, `Block.updateEntityMovementAfterFallOn`, and a
@@ -2426,12 +2439,6 @@ impl ArmorStand {
         if self.marker {
             return None;
         }
-        scene.subject =
-            self.feet_are_leather_boots()
-                .then_some(crate::collisions::PowderSnowSubject {
-                    leather_boots: true,
-                    ..Default::default()
-                });
         let v = self.velocity;
         let mut wanted = Vec3::new(
             if v.x.abs() < 0.003 { 0.0 } else { v.x },
@@ -2474,6 +2481,8 @@ impl ArmorStand {
                 wanted.y = wanted.y.max(-limit);
             }
         }
+        // After the climb: powder snow reads the fall `handleOnClimbable` may have forgotten.
+        scene.subject = Some(self.powder_snow_subject());
         let mut velocity = wanted;
         let mut horizontal_collision = false;
         // The stand's Entity.move goes through the move gate (arismoko/horizon#2414); PR 1a
@@ -2567,12 +2576,7 @@ impl ArmorStand {
         context: &horizon_world::native_load_context::LoopContext,
     ) {
         let mut scene = SceneCollisions {
-            subject: self.feet_are_leather_boots().then_some(
-                crate::collisions::PowderSnowSubject {
-                    leather_boots: true,
-                    ..Default::default()
-                },
-            ),
+            subject: Some(self.powder_snow_subject()),
             ..scene
         };
         // The lid's `Entity.move(mover, delta)` goes through the
@@ -4103,6 +4107,49 @@ mod entity_collision_tests {
         assert!(snow < free, "powder snow slows it: {snow} vs {free}");
     }
 
+    /// `PowderSnowBlock.getCollisionShape` for an item: one that has fallen over 2.5 blocks
+    /// lands on the 0.9 high falling shape, as a falling stand does (vanilla 26.3: an item
+    /// dropped 6 blocks stops at y 301.9 on powder snow at 301).
+    #[test]
+    #[ignore = "daily"]
+    fn an_item_falling_far_lands_on_top_of_powder_snow() {
+        let Some(v) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let (assets, render, facts) = (&v.assets, &v.render, &v.facts);
+        let fluids = crate::motion::FluidResources::new(assets, facts).unwrap();
+        let collision = &v.collision;
+        let mut world = World::test_scene(assets, render, 3).unwrap();
+        let snow = assets
+            .registry
+            .default_state("minecraft:powder_snow")
+            .unwrap();
+        world.set(20, 10, 20, snow).unwrap();
+        let top = 10.0 + f64::from(0.9f32);
+        let drop = |fall_distance: f64| {
+            let mut item = falling_item(20.5, 11.2, 20.5, 0.0, -0.5, 0.0);
+            item.fall_distance = fall_distance;
+            item.tick(
+                &world,
+                assets.registry,
+                facts,
+                collision,
+                false,
+                &fluids,
+                &[],
+                None,
+                None,
+            );
+            item.position.y
+        };
+        let landed = drop(3.0);
+        assert!(
+            (landed - top).abs() < 1.0e-9,
+            "a fall over 2.5 blocks lands on the falling shape, y={landed}"
+        );
+        assert!(drop(1.0) < top, "a short fall goes into the snow");
+    }
+
     #[test]
     fn obstacle_grid_returns_only_the_boxes_near_an_item() {
         // A boat every 100 blocks along a line, 1000 of them.
@@ -4654,6 +4701,98 @@ mod armor_stand_motion_tests {
             "leather boots must walk on powder snow, y={}",
             booted.position.y
         );
+    }
+
+    /// `PowderSnowBlock.getCollisionShape`: a stand that has fallen over 2.5 blocks lands on
+    /// the 0.9 high falling shape (vanilla 26.3: a stand dropped 6 blocks stops at y 301.9 on
+    /// powder snow at 301); with a shorter fall it goes into the snow.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stand_falling_far_lands_on_top_of_powder_snow() {
+        let Some(v) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let (assets, render, collision, facts) = (&v.assets, &v.render, &v.collision, &v.facts);
+        let mut world = World::test_scene(assets, render, 3).unwrap();
+        let snow = assets
+            .registry
+            .default_state("minecraft:powder_snow")
+            .unwrap();
+        world.set(20, 10, 20, snow).unwrap();
+        let top = 10.0 + f64::from(0.9f32);
+        let drop = |fall_distance: f64| {
+            let mut stand = ArmorStand::new(1, Vec3::new(20.5, 11.2, 20.5), 0.0);
+            stand.velocity = Vec3::new(0.0, -0.5, 0.0);
+            stand.enchantment_fall_distance = fall_distance;
+            tick_stand(&mut stand, &world, facts, collision);
+            stand.position.y
+        };
+        let landed = drop(3.0);
+        assert!(
+            (landed - top).abs() < 1.0e-9,
+            "a fall over 2.5 blocks lands on the falling shape, y={landed}"
+        );
+        assert!(drop(1.0) < top, "a short fall goes into the snow");
+    }
+
+    /// `LivingEntity.handleOnClimbable` forgets the fall before the move, so powder snow sees
+    /// the forgotten fall: a stand that fell 3 blocks onto a ladder over powder snow climbs down
+    /// into the snow (0.15 a tick) instead of landing on its 0.9 high falling shape.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stand_on_a_ladder_over_powder_snow_goes_into_it_after_the_climb_reset() {
+        let Some(v) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let (assets, facts) = (&v.assets, &v.facts);
+        let (collision, motion) = (&v.collision, &v.motion);
+        let registry = assets.registry;
+        let mut ladder = registry
+            .state(registry.default_state("minecraft:ladder").unwrap())
+            .unwrap()
+            .clone();
+        ladder.properties.insert("facing".into(), "west".into());
+        let mut world = World::new(registry.default_state("minecraft:air").unwrap(), 3);
+        world.chunks.insert(
+            (1, 1),
+            std::sync::Arc::new(crate::chunk::Chunk::empty(1, 1)),
+        );
+        world
+            .set(20, 11, 20, registry.id(&ladder).unwrap())
+            .unwrap();
+        let snow = registry.default_state("minecraft:powder_snow").unwrap();
+        world.set(20, 10, 20, snow).unwrap();
+        let mut stand = ArmorStand::new(1, Vec3::new(20.5, 11.0, 20.5), 0.0);
+        stand.velocity.y = -0.5;
+        stand.enchantment_fall_distance = 3.0;
+        let mut scene = SceneCollisions {
+            world: &world,
+            binding: collision,
+            subject: None,
+        };
+        stand.tick(&mut scene, facts, &motion.climbing, false, None);
+        let climbed = 11.0 - f64::from(0.15f32);
+        assert!(
+            (stand.position.y - climbed).abs() < 1.0e-9,
+            "the climb forgot the fall: into the snow, y={}",
+            stand.position.y
+        );
+    }
+
+    /// A stand without leather boots collides in the context it always had for content
+    /// shapes declared per entity class (none, as a position context), with the entity
+    /// powder snow asks about; with boots it is the living context it had.
+    #[test]
+    fn a_stand_keeps_its_collision_context_class() {
+        use horizon_world::collision_context::EntityContextKind;
+        let mut stand = ArmorStand::new(1, Vec3::new(0.5, 64.0, 0.5), 0.0);
+        stand.enchantment_fall_distance = 3.0;
+        let bare = SceneCollisions::subject_context(Some(stand.powder_snow_subject()), 64.0);
+        assert_eq!(bare.entity_kind(), EntityContextKind::None);
+        assert!(bare.entity().is_some(), "powder snow sees the stand");
+        stand.equipment[2] = Some(ItemStack::new("minecraft:leather_boots", 1));
+        let booted = SceneCollisions::subject_context(Some(stand.powder_snow_subject()), 64.0);
+        assert_eq!(booted.entity_kind(), EntityContextKind::Living);
     }
 }
 

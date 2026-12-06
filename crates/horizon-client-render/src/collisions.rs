@@ -53,6 +53,9 @@ pub struct PowderSnowSubject<'a> {
     /// A strider: lava sources hold it up (`canStandOnFluid`), on its
     /// `getLiquidCollisionShape`.
     pub lava_walker: bool,
+    /// Collide with the position context's entity class (none), so content shapes declared
+    /// for the living class do not apply: an armor stand without leather boots.
+    pub position_class: bool,
 }
 /// `Strider.getLiquidCollisionShape`: `Block.column(16.0, 0.0, 8.0)`.
 fn strider_liquid_shape() -> VoxelShape {
@@ -294,14 +297,22 @@ impl<'w> SceneCollisions<'w, '_> {
         )?)
     }
     fn context(&self, bounds: Aabb) -> CollisionContext<'w> {
-        let y = bounds.min_position().y;
-        let Some(subject) = self.subject else {
+        Self::subject_context(self.subject, bounds.min_position().y)
+    }
+    /// The context a move with `subject` at feet height `y` collides in: a position context
+    /// without a subject, otherwise the subject's entity context.
+    pub fn subject_context(subject: Option<PowderSnowSubject<'w>>, y: f64) -> CollisionContext<'w> {
+        let Some(subject) = subject else {
             return CollisionContext::position(y);
         };
         CollisionContext::for_entity(
             CollisionEntity {
                 identity: EntityIdentity(0),
-                kind: horizon_world::collision_context::EntityContextKind::Living,
+                kind: if subject.position_class {
+                    horizon_world::collision_context::EntityContextKind::None
+                } else {
+                    horizon_world::collision_context::EntityContextKind::Living
+                },
                 y,
                 descending: false,
                 main_hand: Some(subject.main_hand.unwrap_or(CollisionItem::EMPTY)),
