@@ -15,9 +15,9 @@ pub const REPO: &str = "horizon-rust/horizon";
 
 /// Where a crash is reported.
 pub fn issues_url() -> String {
-    format!("https://github.com/{REPO}/issues")
+    horizon_addresses::ISSUES.to_owned()
 }
-pub const README_URL: &str = "https://github.com/horizon-rust/horizon/blob/main/launcher/README.md";
+pub const README_URL: &str = horizon_addresses::LAUNCHER_README;
 /// The players' page on connecting an AI agent (the website's docs/agents.md).
 pub const AGENT_DOCS_URL: &str = "https://playhorizon.dev/docs/agents";
 /// This launcher's version: the release workflow sets `HORIZON_LAUNCHER_VERSION` from the
@@ -4711,7 +4711,7 @@ mod tests {
         assert!(!dir.exists());
     }
 
-    /// [#18393](https://github.com/horizon-rust/horizon/issues/18393): a client from before the
+    /// [#18393](https://gitlab.com/horizon-rust/horizon/-/issues/18393): a client from before the
     /// capability marker takes no runtime lease and never can, so nothing but the process check
     /// can prove its folder unused — and a shared cache, which any installed build reads without
     /// a lease, stays refused.
@@ -4766,7 +4766,7 @@ mod tests {
         assert_eq!(installed_in(&versions), ["v0.2.0"]);
     }
 
-    /// [#18393](https://github.com/horizon-rust/horizon/issues/18393): the proof is the check that
+    /// [#18393](https://gitlab.com/horizon-rust/horizon/-/issues/18393): the proof is the check that
     /// nothing runs from the version, so a version somebody still runs is refused whole — the
     /// completion marker stays and the folder stays listed — and the same call removes it once
     /// that program is gone.
@@ -4825,7 +4825,7 @@ mod tests {
         assert_eq!(installed_in(&versions), ["v0.2.0"]);
     }
 
-    /// [#18393](https://github.com/horizon-rust/horizon/issues/18393): the dependency veto belongs
+    /// [#18393](https://gitlab.com/horizon-rust/horizon/-/issues/18393): the dependency veto belongs
     /// to the one removal path, so an automatic cleanup stops at a base an installed native build
     /// takes its resources from as well — not only a removal a player asks for.
     #[test]
@@ -4905,7 +4905,7 @@ mod tests {
         );
     }
 
-    /// [#5189](https://github.com/horizon-rust/horizon/issues/5189): MinGW-w64's tools can't
+    /// [#5189](https://gitlab.com/horizon-rust/horizon/-/issues/5189): MinGW-w64's tools can't
     /// read a non-ASCII path, so the build root is the data folder's resolved ASCII spelling —
     /// which a link's target or a short (8.3) name already is.
     #[test]
@@ -4936,7 +4936,7 @@ mod tests {
         }
     }
 
-    /// [#6009](https://github.com/horizon-rust/horizon/issues/6009): with a Cyrillic user name the
+    /// [#6009](https://gitlab.com/horizon-rust/horizon/-/issues/6009): with a Cyrillic user name the
     /// build folder is a real ASCII folder of ProgramData's (not a short name of the data folder,
     /// which rustc resolves back to the Cyrillic one), its own for each data folder.
     #[test]

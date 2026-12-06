@@ -41,7 +41,7 @@ and file-extension layout. Read with `grep`/`sed` for key names, directive forms
 - Any source or binary of Iris, OptiFine, Oculus, Canvas, Sodium or any other loader or renderer.
 - Horizon's shader code and docs (`crates/horizon-shaderpack`, `java_pack.rs`, `gfx/java_stages.rs`,
   `gfx/java_terrain.rs`, `gfx/pack_stages.rs`, `shader_pack.rs`, `docs/shader-packs.md`, `docs/java-packs.md`), their git
-  history and their PRs. No file of the Horizon repository was read.
+  history and their MRs. No file of the Horizon repository was read.
 - A private folder holding an earlier experiment with another loader's code (seen in a directory listing; not opened).
 - Links inside the documents that lead to code: the documentation site's links to its own GLSL transformer and to the
   loader's repository (`Reference/Miscellaneous/patcher`), the tutorial's links to example pack code, ShaderDoc's link to
@@ -49,7 +49,7 @@ and file-extension layout. Read with `grep`/`sed` for key names, directive forms
 
 ## 4. Incidents and caveats
 
-1. **A search result summarised another project's PRs.** The second web search returned two pull requests of a
+1. **A search result summarised another project's MRs.** The second web search returned two merge requests of a
    third-party project (`cinnabar-mc/cinnabar`) about the `MC_VERSION` and `IRIS_VERSION` macros, and the search tool's
    summary quoted their content (a proposed 26.x value, a remark about another loader's macros, and one pack's reaction
    to `MC_ANISOTROPIC_FILTERING`). The pages were not opened and nothing from that summary is used. The spec's OQ-1
@@ -99,7 +99,7 @@ No `.vsh`, `.fsh`, `.gsh`, `.csh` or `.glsl` file of any pack was opened.
 
 None.
 
-### Slices 2 to 5 (PRs #1599, #1600, #1601 and the slice 5 PRs), 2026-10-24
+### Slices 2 to 5 (MRs #1599, #1600, #1601 and the slice 5 MRs), 2026-10-24
 
 | Source | What for | Sections it fed |
 |---|---|---|
@@ -117,7 +117,7 @@ ternary; I then reproduced it with my own GLSL in a probe and fixed it in the re
 the shape was not kept. Flagging it so the auditor can judge.
 
 **Bug found by the first draw (slice 5):** `gl_FragCoord` in programs drawing to buffers was never set (the translator
-only set it for `final`); fixed in the slice 5 uniforms PR with a test.
+only set it for `final`); fixed in the slice 5 uniforms MR with a test.
 
 **Slice 6 debugging (2026-10-25):** with the coordinator's agreement that a pack's GLSL is input data, I ran locally
 modified copies of BSL (in a scratch folder, never committed) to find why its terrain was black or the whole image went black:
@@ -160,12 +160,12 @@ error. No other loader's code was read; nothing from the packs went into Horizon
 - Test packs used as data, for debugging only: BSL's `settings.glsl` shadow constants (`shadowMapResolution`, `shadowDistance`, the lines that set them, to read which values the loader should report) and its `shaders.properties` profiles; BSL, Complementary and Sildurs otherwise as black boxes (screenshots, `HORIZON_SHADER_PACK_TIMING`, the loader's notes). Two local debug packs of our own (`shadow.vsh/fsh` writing the occluder height, a `final` that tests it) checked the camera and the map.
 - No other loader, renderer or pre-removal Horizon history read.
 
-## 2026-10-25 cleanroom-impl-1, slice 8 PR 41 #1900 (entities and block entities in the shadow pass) and the shadowtex1 copy measurement
+## 2026-10-25 cleanroom-impl-1, slice 8 MR 41 #1900 (entities and block entities in the shadow pass) and the shadowtex1 copy measurement
 - Sources: the spec (rev 1) §2.4, §3.2, OQ-19; Horizon's current main (`pack_entities.rs`, `game/entity_culling.rs`); wgpu's docs for depth attachments, `frag_depth` and depth texture bindings (the dropped fill variant).
 - Test packs used as data: `shaders.properties` lines with `shadowEntities`/`shadowBlockEntities` in BSL (under `#ifndef SHADOW_ENTITY`) and Complementary (under `ENTITY_SHADOW`), read to explain which entity shadows each pack asks for; otherwise black boxes (screenshots, timing).
 - No other loader, renderer or pre-removal Horizon history read.
 
-## 2026-10-25 cleanroom-impl-1, slice 8 PR 42 (shadow casters: culled entities, first-person player, shadowPlayer, shadowLightBlockEntities)
+## 2026-10-25 cleanroom-impl-1, slice 8 MR 42 (shadow casters: culled entities, first-person player, shadowPlayer, shadowLightBlockEntities)
 - Sources: the spec (rev 1) §2.4, §3.2 (`shadowPlayer`, `shadowLightBlockEntities`); Horizon's current main (`entity_culling.rs`, `game/entity_culling.rs`, `game/perspective.rs`, `Game::entity_geometry`, block state light emission in `StateFacts`).
 - Test packs: not opened; only our own debug packs (shadow map and height visualisers, local, uncommitted) used for the checks.
 - No other loader, renderer or pre-removal Horizon history read.

@@ -321,7 +321,7 @@ Horizon's own releases are read through Kira's read-only mirror
 off); when both fail the last saved answer is used, else the error names both. The release files
 themselves come from their download links, which that limit doesn't cover.
 
-It also updates itself from GitHub releases tagged `launcher@X.Y.Z` (the game's are `nightly`, and
+It also updates itself from GitLab releases tagged `launcher@X.Y.Z` (the game's are `nightly`, and
 `vX.Y.Z` before 2026-10-28; neither is ever taken for the other). Before 0.2 they were `launcher-vX.Y.Z` and `vYYYY.MM.DD`:
 every 0.2 tag counts as newer than all of those ([docs/versioning.md](../docs/versioning.md)). It downloads the new build, checks it
 against the release's signed `SHA256SUMS`, and says "A new version is available" in the sidebar with
@@ -400,7 +400,7 @@ and PowerShell don't wait for a windowed program: they show the prompt again bef
 and don't set `%ERRORLEVEL%` / `$LASTEXITCODE`. Scripts that need the exit code use
 `start /wait horizon-launcher …` or `Start-Process -Wait`, or read its output through a pipe.
 
-    horizon-launcher versions [--installed]       releases on GitHub, or what is installed (* = selected)
+    horizon-launcher versions [--installed]       releases on GitLab, or what is installed (* = selected)
     horizon-launcher install <tag|latest>
     horizon-launcher remove <tag>
     horizon-launcher import-build <path> [--version <tag>] --trust-unsigned   a game program you have, as its own version

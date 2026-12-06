@@ -1,4 +1,4 @@
-# Game internals a native mod could declare (internals.json) that a pull request removed on purpose, checked by
+# Game internals a native mod could declare (internals.json) that a merge request removed on purpose, checked by
 # tools/check_mod_api_unchanged.py. A removal passes only when its path is listed here; a listed path the game still
 # has fails, so a line goes when its internal comes back.
 #
