@@ -1363,7 +1363,7 @@ impl ExperienceOrb {
             // (and counts it), but `BubbleColumnBlock.entityInside` pushes only on a precise
             // visit.
             let Some(column) =
-                crate::motion::bubble_column_at_fluids(&**world, fluids, facts, collision, p)
+                crate::motion::bubble_column_at_fluids(world, fluids, facts, collision, p)
             else {
                 return false;
             };
@@ -3766,7 +3766,11 @@ mod honey_slide_tests {
         assert_eq!(item.random.state(), expected.state());
         let after = item.random.state();
         item.water_entry(true, false, item.velocity, &mut |_| {});
-        assert_eq!(item.random.state(), after, "still in water: no second splash");
+        assert_eq!(
+            item.random.state(),
+            after,
+            "still in water: no second splash"
+        );
         let mut first = falling_item(0.5, 64.0, 0.5, 0.0, -0.5, 0.0);
         let before = first.random.state();
         first.water_entry(true, true, first.velocity, &mut |_| {});
