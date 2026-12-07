@@ -365,7 +365,7 @@ fn container_click(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>> {
     w.i16(r.i16()?);
     w.i8(r.i8()?);
     w.varint(r.varint()?);
-    let n = r.count(r.remaining())?;
+    let n = r.count(crate::packets::play::MAX_CHANGED_SLOTS)?;
     w.varint(n as i32);
     for _ in 0..n {
         w.i16(r.i16()?);
@@ -1102,5 +1102,24 @@ mod tests {
         };
         let back = translate::client_layout_v1_21_4::container_click(&pinned).unwrap();
         assert_eq!(back, older);
+    }
+
+    #[test]
+    fn a_container_click_with_more_than_128_changed_slots_is_refused() {
+        let id = packet_ids::play::serverbound::CONTAINER_CLICK;
+        let ids = ServerVersion::V1_21_4.ids().unwrap();
+        let mut w = Writer::new();
+        w.varint(1); // window
+        w.varint(2); // state
+        w.i16(36);
+        w.i8(0);
+        w.varint(0); // mode
+        w.varint(129);
+        for _ in 0..129 {
+            w.i16(36);
+            w.varint(0); // empty
+        }
+        w.varint(0); // carried: empty
+        assert!(serverbound(State::Play, id, &w.data, Some(ids)).is_err());
     }
 }
