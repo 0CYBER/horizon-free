@@ -1,0 +1,2 @@
+# Ender dragon ring pathing (holding pattern, strafe) against the prepared vanilla resources.
+horizon-client game::dragon::tests::the_holding_pattern_aims_at_the_outer_ring_with_no_crystal_left lib daily resources
