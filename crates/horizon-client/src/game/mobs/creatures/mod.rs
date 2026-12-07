@@ -16,6 +16,7 @@ mod hoglin_target;
 mod mob_conversion;
 #[cfg(test)]
 mod mob_dispatch_panic_tests;
+mod player_cramming;
 mod player_loot_entity;
 mod projectile_targets;
 mod projectile_world;
