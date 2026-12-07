@@ -10,7 +10,15 @@ impl Hub {
         let kick = self.guests.update(i, |g| {
             if g.client_is_floating && !g.sleeping && g.vehicle.is_none() && !g.dead {
                 g.above_ground_ticks += 1;
-                if g.above_ground_ticks > maximum_flying_ticks(PLAYER_GRAVITY) {
+                // `getMaximumFlyingTicks(this.player)`: `Entity.getGravity` is
+                // `LivingEntity.getDefaultGravity`, the body's live `minecraft:gravity`
+                // attribute (a player is never `NoGravity`). At 0 or below it never kicks.
+                let gravity = g
+                    .motion
+                    .as_mut()
+                    .and_then(|m| m.attribute("minecraft:gravity").ok())
+                    .unwrap_or(PLAYER_GRAVITY);
+                if g.above_ground_ticks > maximum_flying_ticks(gravity) {
                     events.push(HostEvent::Warn(format!(
                         "{} was kicked for floating too long!",
                         g.name
