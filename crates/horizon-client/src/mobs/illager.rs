@@ -467,6 +467,8 @@ struct CrossbowAttack {
     see_time: i32,
     attack_delay: i32,
     path_delay: i32,
+    /// `CrossbowItem.startSoundPlayed` and `midLoadSoundPlayed`.
+    sounds_played: [bool; 2],
 }
 impl CrossbowAttack {
     fn new(speed: f64, radius: f64) -> Self {
@@ -477,6 +479,7 @@ impl CrossbowAttack {
             see_time: 0,
             attack_delay: 0,
             path_delay: 0,
+            sounds_played: [false; 2],
         }
     }
 }
@@ -487,6 +490,57 @@ pub fn crossbow_goal(speed: f64, radius: f64) -> impl Goal {
 /// `CrossbowItem.getChargeDuration` (25 ticks, 5 fewer per level of Quick Charge).
 pub fn charge_ticks(m: &Mob) -> i32 {
     25 - 5 * super::gear::level(m, super::gear::MAIN, "minecraft:quick_charge") as i32
+}
+/// `CrossbowItem.getChargingSounds`: the start and middle sounds of the
+/// highest-level `crossbow_charging_sounds` effect (Quick Charge I–III, a
+/// higher level taking the last), else `DEFAULT_SOUNDS`. Every set ends on
+/// `loading_end`.
+fn charging_sounds(quick_charge: u32) -> [Option<&'static str>; 2] {
+    match quick_charge {
+        0 => [
+            Some("item.crossbow.loading_start"),
+            Some("item.crossbow.loading_middle"),
+        ],
+        1 => [Some("item.crossbow.quick_charge_1"), None],
+        2 => [Some("item.crossbow.quick_charge_2"), None],
+        _ => [Some("item.crossbow.quick_charge_3"), None],
+    }
+}
+/// `CrossbowItem.onUseTick`'s start and middle sounds for a mob that has
+/// used its crossbow for `used` ticks of a `charge`-tick charge: each plays
+/// once its point (20 % and 50 %) is reached, and both are unheard again
+/// while the charge is under the first one. `level.playSound(null, x, y, z,
+/// sound, SoundSource.PLAYERS, 0.5F, 1.0F)` at the mob's feet.
+fn loading_sounds(
+    m: &Mob,
+    used: i32,
+    charge: i32,
+    played: &mut [bool; 2],
+    events: &mut Vec<MobEvent>,
+) {
+    let sounds = charging_sounds(super::gear::level(
+        m,
+        super::gear::MAIN,
+        "minecraft:quick_charge",
+    ));
+    let percent = used as f32 / charge as f32;
+    if percent < 0.2 {
+        *played = [false; 2];
+    }
+    for (i, point) in [0.2f32, 0.5].into_iter().enumerate() {
+        if percent >= point && !played[i] {
+            played[i] = true;
+            if let Some(sound) = sounds[i] {
+                events.push(MobEvent::SourcedSound(
+                    sound,
+                    mod_api::SoundSource::Players,
+                    [m.position.x, m.position.y, m.position.z],
+                    0.5,
+                    1.0,
+                ));
+            }
+        }
+    }
 }
 fn holding_crossbow(m: &Mob) -> bool {
     m.extra.main_hand_id() == Some("minecraft:crossbow")
@@ -584,23 +638,36 @@ impl Goal for CrossbowAttack {
         m.look_at_speed([t.position.x, t.eye_y, t.position.z], 30.0, 30.0);
         match self.state {
             Crossbow::Uncharged => {
+                // `startUsingItem`: the sounds come from the item as it is used.
                 if !needs_to_move {
                     self.state = Crossbow::Charging;
                     m.extra.flag = true;
                     m.extra.using_item = 0;
-                    let pitch = (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0;
-                    cx.events.push(MobEvent::Sound(
-                        "item.crossbow.loading_start",
-                        m.center(),
-                        1.0,
-                        pitch,
-                    ));
                 }
             }
             Crossbow::Charging => {
+                // `LivingEntity.updateUsingItem` runs before the goals: the
+                // item's `onUseTick` sees the ticks used before this one.
+                let charge = charge_ticks(m);
+                loading_sounds(
+                    m,
+                    m.extra.using_item,
+                    charge,
+                    &mut self.sounds_played,
+                    cx.events,
+                );
                 // A mod may have set the use's ticks left to anything.
                 m.extra.using_item = m.extra.using_item.saturating_add(1);
-                if m.extra.using_item >= charge_ticks(m) {
+                if m.extra.using_item >= charge {
+                    // `releaseUsingItem`: a crossbow is used on release, so
+                    // `onUseTick` runs once more, now at the full charge.
+                    loading_sounds(
+                        m,
+                        m.extra.using_item,
+                        charge,
+                        &mut self.sounds_played,
+                        cx.events,
+                    );
                     m.extra.using_item = 0;
                     m.extra.flag = false;
                     self.state = Crossbow::Charged;
@@ -610,15 +677,17 @@ impl Goal for CrossbowAttack {
                         .cloned()
                         .unwrap_or_else(|| ItemStack::new("minecraft:crossbow", 1));
                     set_crossbow_charged(m, true);
-                    // The attack delay is drawn before the sound's pitch, as before.
-                    self.attack_delay = 20 + m.random.next_int_bound(20).unwrap_or(0);
-                    let pitch = 1.0 / (m.random.next_float() * 0.5 + 1.0) + 0.2;
+                    // `onUseTick`'s end sound: its pitch from the level's
+                    // random, the attack delay after it from the mob's.
+                    let pitch = 1.0 / (cx.level.random().next_float() * 0.5 + 1.0) + 0.2;
                     cx.events.push(MobEvent::CrossbowLoad {
                         mob: m.id,
-                        at: m.center(),
+                        at: [m.position.x, m.position.y, m.position.z],
+                        source: m.sound_source(),
                         pitch,
                         weapon,
                     });
+                    self.attack_delay = 20 + m.random.next_int_bound(20).unwrap_or(0);
                 }
             }
             Crossbow::Charged => {
@@ -688,12 +757,14 @@ fn shoot_crossbow(m: &mut Mob, who: Who, cx: &mut Cx) {
         (14 - i32::from(cx.w.difficulty.id) * 4) as f32,
     );
     cx.events.push(MobEvent::CrossbowShot { ammo, arrow: p });
-    let pitch = 1.0 / (m.random.next_float() * 0.5 + 1.8) + 0.53;
-    cx.events.push(MobEvent::Sound(
+    // `CrossbowItem.shootProjectile`: `getShotPitch` is 1.0 for the first
+    // projectile, with no draw, in the shooter's own sound source at its feet.
+    cx.events.push(MobEvent::SourcedSound(
         "item.crossbow.shoot",
-        m.center(),
+        m.sound_source(),
+        [m.position.x, m.position.y, m.position.z],
         1.0,
-        pitch,
+        1.0,
     ));
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1036,6 +1107,104 @@ mod tests {
                 .charged
                 .is_empty()
         );
+    }
+
+    /// `RangedCrossbowAttackGoal` plays nothing itself: the item's
+    /// `CrossbowItem.onUseTick` plays the start and middle sounds on Players
+    /// at volume 0.5 and pitch 1 when the charge is 20 % and 50 % done
+    /// (Quick Charge has its own start sound and no middle one), and the
+    /// load and the shot (`shootProjectile`, pitch 1 for one arrow) on the
+    /// mob's own Hostile source.
+    #[test]
+    #[ignore = "daily"]
+    fn a_pillager_s_crossbow_sounds_like_the_item_as_it_charges_and_fires() {
+        use crate::mobs::world::{test_player, with_test_world};
+        use mod_api::SoundSource::{Hostile, Players};
+        // (Quick Charge level, charge ticks, sounds by tick of the charge).
+        let cases: [(u32, i32, Vec<(i32, &str)>); 2] = [
+            (
+                0,
+                25,
+                vec![
+                    (6, "item.crossbow.loading_start"),
+                    (14, "item.crossbow.loading_middle"),
+                ],
+            ),
+            (3, 10, vec![(3, "item.crossbow.quick_charge_3")]),
+        ];
+        let ran = with_test_world(&[], |w, types| {
+            let mut w = w.clone();
+            w.player = Some(test_player(Vec3::new(4.5, 64.0, 0.5)));
+            for (quick_charge, charge, want) in &cases {
+                let kind = Arc::new(types.types["minecraft:pillager"].clone());
+                let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                m.extra
+                    .set_main_hand_stack(Some(ItemStack::new("minecraft:crossbow", 1)));
+                if *quick_charge > 0 {
+                    crate::mobs::gear::set(
+                        &mut m,
+                        crate::mobs::gear::MAIN,
+                        vec![("minecraft:quick_charge".into(), *quick_charge)],
+                    );
+                }
+                m.ai.target = Some(Who::Player);
+                let mut goal = CrossbowAttack::new(1.0, 8.0);
+                let mut test_level = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut charging_tick = 0;
+                let mut heard = Vec::new();
+                let mut loaded = None;
+                let mut shot = None;
+                for _ in 0..200 {
+                    m.ai.seen_cache = vec![(Who::Player, true)];
+                    let was_charging = goal.state == Crossbow::Charging;
+                    events.clear();
+                    goal.tick(
+                        &mut m,
+                        &mut Cx {
+                            w: &w,
+                            level: &mut test_level.level(),
+                            events: &mut events,
+                        },
+                    );
+                    if was_charging {
+                        charging_tick += 1;
+                    }
+                    for e in events.drain(..) {
+                        match e {
+                            MobEvent::SourcedSound(s, source, _, volume, pitch)
+                                if s.starts_with("item.crossbow.loading_")
+                                    || s.starts_with("item.crossbow.quick_charge") =>
+                            {
+                                assert_eq!((source, volume, pitch), (Players, 0.5, 1.0), "{s}");
+                                heard.push((charging_tick, s));
+                            }
+                            MobEvent::SourcedSound("item.crossbow.shoot", source, _, _, pitch) => {
+                                shot = Some((source, pitch));
+                            }
+                            MobEvent::Sound(s, ..) if s.starts_with("item.crossbow") => {
+                                panic!("{s} without the item's source")
+                            }
+                            MobEvent::CrossbowLoad { source, .. } => {
+                                loaded = Some((charging_tick, source));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if shot.is_some() {
+                        break;
+                    }
+                }
+                assert_eq!(&heard, want, "quick charge {quick_charge}");
+                assert_eq!(
+                    loaded,
+                    Some((*charge, Hostile)),
+                    "quick charge {quick_charge}"
+                );
+                assert_eq!(shot, Some((Hostile, 1.0)), "quick charge {quick_charge}");
+            }
+        });
+        assert!(ran, "vanilla data is missing");
     }
 
     /// A shot crossbow keeps its stack; only the loaded arrow goes.
