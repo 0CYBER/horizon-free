@@ -552,13 +552,13 @@ pub fn uninstall(remove_data: bool, progress: impl Fn(Step, f32)) -> Result<Vec<
     Ok(left)
 }
 
-/// After a self-update: the Uninstall entry names the new version and size. Only for the install
-/// this launcher runs from; a launcher unpacked from the ZIP touches nothing.
-pub fn after_update(version: &str) {
+/// After a self-update put `version` at `exe`: the Uninstall entry names the new version and size.
+/// Only for the registered install; a launcher unpacked from the ZIP touches nothing. `exe` is the
+/// file replaced, which on the mirror launchers' bridge is not the running installer.
+pub fn after_update(exe: &Path, version: &str) {
     let Some(registered) = registered() else {
         return;
     };
-    let exe = backend::exe_path();
     if !exe
         .parent()
         .is_some_and(|dir| same_path(dir, &registered.dir))
