@@ -1163,20 +1163,16 @@ impl Loading {
             }
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::ModifiersChanged(modifiers) => self.menu.modifiers = modifiers.state(),
-            // `PackSelectionScreen.onFilesDrop`: a pack dropped on the window
-            // joins the Create New World screen's data packs.
+            // `PackSelectionScreen.onFilesDrop`: a drop on the Resource Packs or
+            // Data Packs screen; every other screen ignores it.
             WindowEvent::DroppedFile(path) => {
                 let batch = HudBatch::new(self.menu_size(), self.settings.gui_scale_inputs());
-                let handled = self.menu.options_open
-                    && self.gui.as_ref().is_some_and(|gui| {
-                        self.menu.options.drop_resource_pack(
-                            path.clone(),
-                            &gui.atlas,
-                            (batch.width, batch.height),
-                        )
-                    });
-                if !handled && let Some(title) = &mut self.menu.title {
-                    title.drop_file(path);
+                if self.menu.options_open
+                    && let Some(gui) = &self.gui
+                {
+                    self.menu
+                        .options
+                        .drop_pack(path, &gui.atlas, (batch.width, batch.height));
                 }
             }
             WindowEvent::Focused(false) => {

@@ -170,25 +170,13 @@ pub(super) fn import_resource_packs(
     paths: &[PathBuf],
     additional: &[Pack],
 ) {
-    let dir = packs_dir();
-    let mut failed = false;
-    for path in paths {
-        match packs::copy_pack(path, &dir) {
-            Ok(()) => log::info!("Horizon: added resource pack {}", path.display()),
-            Err(error) => {
-                log::warn!(
-                    "Horizon: could not copy resource pack {}: {error}",
-                    path.display()
-                );
-                failed = true;
-            }
-        }
+    let outcome = packs::import_dropped(paths, &packs_dir(), &packs::DirectoryValidator::game());
+    // `onFilesDrop` reloads only when it copied something.
+    if outcome.copied {
+        ui.update_pack_infos(pack_infos(vanilla, server, additional));
+        ui.pack_configs = pack_configs(vanilla);
     }
-    ui.update_pack_infos(pack_infos(vanilla, server, additional));
-    ui.pack_configs = pack_configs(vanilla);
-    if failed {
-        ui.resource_error = Some(Text::translate("pack.copyFailure", &[]).plain());
-    }
+    ui.show_drop_outcome(&outcome);
 }
 /// The player changed Pack Options: `chosen` replaces their choices for `entries`, kept in
 /// `polytone-configs.json`.
@@ -207,16 +195,11 @@ pub(super) fn save_pack_options(
 impl Game<'_> {
     pub(super) fn drop_pack_file(&mut self, path: &Path) {
         let size = self.gui_size();
-        let handled = self.screen == super::Screen::Options
-            && self
-                .ui
+        // `Screen.onFilesDrop` does nothing but on a pack screen.
+        if self.screen == super::Screen::Options {
+            self.ui
                 .options
-                .drop_resource_pack(path.to_path_buf(), &self.gui.atlas, size);
-        if !handled
-            && self.title_input_active()
-            && let Some(title) = &mut self.title
-        {
-            title.drop_file(path.to_path_buf());
+                .drop_pack(path.to_path_buf(), &self.gui.atlas, size);
         }
     }
     pub(super) fn resource_pack_infos(&mut self) -> Vec<PackInfo> {

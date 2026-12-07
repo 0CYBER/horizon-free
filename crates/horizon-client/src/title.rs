@@ -1227,26 +1227,6 @@ impl Title {
             options.refresh_presets(&self.resources, self.preset_data.as_deref());
         }
     }
-    /// `PackSelectionScreen.onFilesDrop`: a pack dropped on the window joins
-    /// the Create New World screen's data packs (the screen's watcher lists
-    /// it within a second).
-    pub fn drop_file(&mut self, path: std::path::PathBuf) {
-        let Mode::Create { options, .. } = &mut self.mode else {
-            return;
-        };
-        if options.pack_dir.is_none() {
-            options.pack_dir = crate::datapack::temp_folder().ok();
-        }
-        let Some(dir) = options.pack_dir.clone() else {
-            return;
-        };
-        if !crate::datapack::copy_pack(&path, &dir) {
-            log::warn!(
-                "Horizon: {} is not a data pack that could be copied",
-                path.display()
-            );
-        }
-    }
     /// The world's data pack selection, for the game to reoffer.
     pub fn data_packs(&self) -> Vec<String> {
         match &self.mode {

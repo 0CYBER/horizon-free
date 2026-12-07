@@ -361,70 +361,6 @@ pub fn temp_folder() -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
-/// `PackSelectionScreen.onFilesDrop`'s `PackDetector`: a zip is a pack; a
-/// folder is one when it holds a `pack.mcmeta`, or exactly one folder that
-/// does (a folder zipped by the system, which adds a wrapper). Copied into
-/// `dir`; false when `path` is no pack, or when part of it could not be copied.
-pub fn copy_pack(path: &Path, dir: &Path) -> bool {
-    fn copy_dir(from: &Path, at: &Path) -> bool {
-        let mut whole = true;
-        if let Err(e) = std::fs::create_dir_all(at) {
-            log::warn!("Horizon: {} is not made: {e}", at.display());
-            whole = false;
-        }
-        for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
-            let path = entry.path();
-            let to = at.join(entry.file_name());
-            let copied = if path.is_dir() {
-                copy_dir(&path, &to)
-            } else {
-                match std::fs::copy(&path, &to) {
-                    Ok(_) => true,
-                    Err(e) => {
-                        log::warn!(
-                            "Horizon: {} is not copied into the pack: {e}",
-                            path.display()
-                        );
-                        false
-                    }
-                }
-            };
-            whole &= copied;
-        }
-        whole
-    }
-    let name = || {
-        path.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
-    if path.is_file() {
-        return path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-            && {
-                let _ = std::fs::create_dir_all(dir);
-                std::fs::copy(path, dir.join(name())).is_ok()
-            };
-    }
-    if !path.is_dir() {
-        return false;
-    }
-    if path.join("pack.mcmeta").is_file() {
-        return copy_dir(path, &dir.join(name()));
-    }
-    let own: Vec<PathBuf> = std::fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.join("pack.mcmeta").is_file())
-        .collect();
-    match own.as_slice() {
-        [one] => copy_dir(one, &dir.join(one.file_name().unwrap_or_default())),
-        _ => false,
-    }
-}
 /// What's in a folder of packs, to notice packs added or removed while the
 /// screen shows it (`PackSelectionScreen.Watcher`).
 pub fn folder_stamp(dir: &Path) -> Vec<(String, Option<std::time::SystemTime>)> {
@@ -1874,9 +1810,13 @@ mod tests {
         // A file where the pack's folder goes: every copy under it fails.
         let blocked = root.join("blocked");
         std::fs::write(&blocked, "").unwrap();
-        assert!(!copy_pack(&pack, &blocked));
+        let validator = crate::packs::DirectoryValidator::default();
+        let failed =
+            crate::packs::import_dropped(std::slice::from_ref(&pack), &blocked, &validator);
+        assert!(failed.copied && failed.copy_failed);
         let dir = root.join("packs");
-        assert!(copy_pack(&pack, &dir));
+        let copied = crate::packs::import_dropped(&[pack], &dir, &validator);
+        assert!(copied.copied && !copied.copy_failed && copied.rejected.is_empty());
         assert!(dir.join("pack/pack.mcmeta").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
