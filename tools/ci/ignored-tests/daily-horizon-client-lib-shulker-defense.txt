@@ -1,0 +1,2 @@
+# ShulkerDefenseAttackGoal: a teamed shulker targets monsters off its team (prepared vanilla resources).
+horizon-client-lib mobs::shulker::tests::a_shulker_on_a_team_targets_monsters_off_its_team lib daily resources
