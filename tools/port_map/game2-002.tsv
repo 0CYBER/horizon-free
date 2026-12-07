@@ -81,14 +81,14 @@ Ghast.RandomFloatAroundGoal.getSuitableFlyToPosition	port	crates/horizon-client/
 Ghast.RandomFloatAroundGoal.isGoodTarget	port	crates/horizon-client/src/mobs/happy_ghast.rs::FloatAround::good
 Ghast.RandomFloatAroundGoal.chooseRandomPosition	inline	crates/horizon-client/src/mobs/happy_ghast.rs::FloatAround::start	the random point pick is in start
 Ghast.RandomFloatAroundGoal.chooseRandomPositionWithRestriction	inline	crates/horizon-client/src/mobs/happy_ghast.rs::FloatAround::start	the home check is in start; plain ghasts have no home
-Guardian.registerGoals	port	crates/horizon-client/src/mobs/guardian.rs::register	gap: minor: no MoveTowardsRestriction goal (5) and no look-at-guardian goal (8)
+Guardian.registerGoals	port	crates/horizon-client/src/mobs/guardian.rs::register
 Guardian.createAttributes	skip:data		attribute defaults come from data tables
 Guardian.defineSynchedData	skip:other		moving flag and attack target are Mob extra state read by beam
 Guardian.hasActiveAttackTarget	inline	crates/horizon-client/src/mobs/guardian.rs::beam	the beam is shown while the flag and target are set
 Guardian.getActiveAttackTarget	inline	crates/horizon-client/src/mobs/guardian.rs::beam	the target is m.ai.target
 Guardian.checkGuardianSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	the Guardian and ElderGuardian arm
 Guardian.GuardianAttackGoal.canContinueToUse	port	crates/horizon-client/src/mobs/guardian.rs::GuardianAttack::can_continue
-Guardian.GuardianAttackSelector.test	inline	crates/horizon-client/src/mobs/guardian.rs::register	the selector is the player, squid and axolotl beyond 9 filters in register
+Guardian.GuardianAttackSelector.test	inline	crates/horizon-client/src/mobs/guardian.rs::register	one Prey::PlayerOrSpecies target goal beyond 9 in register, the nearest of players, squid and axolotls
 Monster.updateNoActionTime	port	crates/horizon-client/src/mobs/ai.rs::server_ai_step	the idle counter is counted up there and read by the despawn path in raids.rs
 Monster.getProjectile	port	crates/horizon-client/src/game/items/crossbow.rs::Game::mob_vanilla_ammo	the weapon's supported stack from the off hand then the main hand, else a new arrow; the ProjectileWeaponItem guard and the per-weapon supported set are not kept (an arrow or a firework rocket for a crossbow)
 PatrollingMonster.addAdditionalSaveData	port	crates/horizon-client/src/mobs/raider.rs::write_nbt

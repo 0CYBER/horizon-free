@@ -7,7 +7,8 @@ use super::{
     anim::{Poses, State},
     control::{MoveKind, Operation, rotlerp},
     goals::{
-        Cx, Goal, LOOK, LookAtPlayer, MOVE, NearestTarget, RandomLookAround, Stroll, goal_clone,
+        Cx, Goal, LOOK, LookAtPlayer, MOVE, NearestTarget, Prey, RandomLookAround, Stroll,
+        goal_clone,
     },
     nav::NavKind,
     path::PathType,
@@ -64,18 +65,13 @@ pub fn register(m: &mut Mob) {
         LookAtPlayer::species(GUARDIAN_CLASS, 12.0).probability(0.01),
     );
     g.add(9, RandomLookAround::default());
-    // GuardianAttackSelector: players, squid and axolotls beyond 3 blocks.
+    // `NearestAttackableTargetGoal<>(this, LivingEntity.class, 10, true,
+    // false, GuardianAttackSelector)`: one search over players, squid and
+    // axolotls beyond 3 blocks, keeping the nearest of them all.
     m.ai.targets.add(
         1,
-        NearestTarget::player(true).when(|m, w| {
-            w.selected_player()
-                .is_some_and(|p| p.position.distance_squared(m.position) > 9.0)
-        }),
-    );
-    m.ai.targets.add(
-        1,
-        NearestTarget::species(
-            &[Species::Squid, Species::GlowSquid, Species::Axolotl],
+        NearestTarget::new(
+            Prey::PlayerOrSpecies(vec![Species::Squid, Species::GlowSquid, Species::Axolotl]),
             true,
         )
         .beyond(9.0),

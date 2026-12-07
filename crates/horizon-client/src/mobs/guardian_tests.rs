@@ -452,3 +452,90 @@ fn a_guardian_looks_at_another_guardian_elder_included() {
         assert!(looked, "a {me} never looked at the {other} 10 blocks off");
     }
 }
+
+/// The first target a guardian at (0.5, 62, 0.5) picks, guardian `id`, with
+/// an axolotl `axolotl` blocks east and the player `player` blocks west.
+fn first_target(
+    types: &super::MobTypes,
+    w: &MobWorld<'_>,
+    id: u32,
+    axolotl: f64,
+    player: f64,
+) -> Option<Who> {
+    let mut m = Mob::new(
+        id,
+        Arc::new(types.types["minecraft:guardian"].clone()),
+        Vec3::new(0.5, 62.0, 0.5),
+        0.0,
+    );
+    register(&mut m);
+    let seen = [Mob::new(
+        1000,
+        Arc::new(types.types["minecraft:axolotl"].clone()),
+        Vec3::new(0.5 + axolotl, 62.0, 0.5),
+        0.0,
+    )
+    .seen(None, &crate::items::Items::empty())];
+    let mut world = MobWorld {
+        others: &seen,
+        ..w.clone()
+    };
+    world.player = Some(crate::mobs::world::test_player(Vec3::new(
+        0.5 - player,
+        62.0,
+        0.5,
+    )));
+    let (mut test_level, mut events) = (crate::health::TestLevel::new(0), Vec::new());
+    let mut targets = std::mem::take(&mut m.ai.targets);
+    for _ in 0..400 {
+        let mut cx = Cx {
+            w: &world,
+            level: &mut test_level.level(),
+            events: &mut events,
+        };
+        targets.tick(&mut m, &mut cx);
+        if m.ai.target.is_some() {
+            break;
+        }
+    }
+    m.ai.target
+}
+
+/// `Guardian.registerGoals`' one `NearestAttackableTargetGoal` over
+/// `LivingEntity.class` with `GuardianAttackSelector`: players, squid and
+/// axolotls share one search, so the nearest of them beyond 3 blocks is the
+/// target, whichever kind it is.
+#[test]
+#[ignore = "daily"]
+fn a_guardian_targets_the_nearest_of_the_player_and_an_axolotl() {
+    let mut out = Vec::new();
+    let ran = with_test_world(&[], |w, types| {
+        for id in 1..=20 {
+            out.push((
+                first_target(types, w, id, 4.0, 12.0),
+                first_target(types, w, id, 12.0, 4.0),
+                first_target(types, w, id, 2.0, 12.0),
+            ));
+        }
+    });
+    if !ran {
+        return;
+    }
+    for (id, (near_axolotl, near_player, axolotl_too_near)) in (1..).zip(out) {
+        assert_eq!(
+            near_axolotl,
+            Some(Who::Mob(1000)),
+            "guardian {id}: an axolotl 4 blocks away wins over the player 12 away"
+        );
+        assert_eq!(
+            near_player,
+            Some(Who::Player),
+            "guardian {id}: the player 4 blocks away wins over an axolotl 12 away"
+        );
+        assert_eq!(
+            axolotl_too_near,
+            Some(Who::Player),
+            "guardian {id}: an axolotl within 3 blocks is never picked"
+        );
+    }
+}

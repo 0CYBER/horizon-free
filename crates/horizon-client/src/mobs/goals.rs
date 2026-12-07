@@ -1565,6 +1565,10 @@ pub enum Prey {
     Species(Vec<Species>),
     /// Any mob matching a predicate on its snapshot.
     Filter(fn(&Seen) -> bool),
+    /// The player and the mobs of these species in one search, the nearest
+    /// of them all (`LivingEntity.class` with a selector naming `Player` and
+    /// some mob classes, as `GuardianAttackSelector`).
+    PlayerOrSpecies(Vec<Species>),
 }
 /// NearestAttackableTargetGoal (+ TargetGoal's continue rules).
 #[derive(Clone, Debug)]
@@ -1781,13 +1785,16 @@ impl Goal for NearestTarget {
                         && (own.is_none()
                             || !crate::scoreboard::teams_allied(own, teams.of(Who::Mob(s.id))))
                         && match prey {
-                            Prey::Species(list) => list.contains(&s.species),
+                            Prey::Species(list) | Prey::PlayerOrSpecies(list) => {
+                                list.contains(&s.species)
+                            }
                             Prey::Filter(f) => f(s),
                             Prey::Player => false,
                         }
                 };
+                let mut nearest = None;
                 let candidates: Vec<(u32, Vec3)> = match prey {
-                    Prey::Species(list) => {
+                    Prey::Species(list) | Prey::PlayerOrSpecies(list) => {
                         cx.w.nearby_species(pos, range, list, accepts)
                             .map(|s| (s.id, s.position))
                             .collect()
@@ -1809,7 +1816,21 @@ impl Goal for NearestTarget {
                         continue;
                     }
                     self.found = Some(Who::Mob(cid));
+                    nearest = Some(cpos.distance_squared(pos));
                     break;
+                }
+                // `getNearestEntity` over one list of players and mobs: the
+                // player wins only when it is nearer to the eyes than the
+                // nearest mob that passed.
+                if matches!(prey, Prey::PlayerOrSpecies(_))
+                    && let Some(p) = cx.w.selected_player().map(|p| p.position)
+                    && nearest.is_none_or(|d| p.distance_squared(pos) < d)
+                    && !self
+                        .beyond_sqr
+                        .is_some_and(|d| m.distance_sqr(p) <= d)
+                    && m.can_target_player(cx.w, range, true)
+                {
+                    self.found = Some(Who::Player);
                 }
             }
         }
