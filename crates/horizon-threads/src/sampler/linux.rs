@@ -29,7 +29,34 @@ impl Target {
 }
 
 pub fn arm(target: &Target, hz: u32) -> io::Result<Timer> {
+    rt_time_allows_cpu_timers()?;
     arm_clock(target, hz, None)
+}
+
+/// Whether a thread CPU-clock timer can fire without the kernel killing the process.
+///
+/// Each time one fires, the kernel compares the thread's real-time runtime with RLIMIT_RTTIME
+/// (`check_thread_timers`) and is satisfied only while that runtime is below the limit. A thread
+/// that is not real-time has a runtime of 0, so a soft limit of 0 sends SIGXCPU and a hard limit of
+/// 0 sends SIGKILL at the first sample. PipeWire's `module-rt` leaves both at 0 when it cannot get
+/// real-time scheduling (no rtkit): `/profiler start` then killed the game with no crash report.
+fn rt_time_allows_cpu_timers() -> io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: libc::RLIM_INFINITY,
+        rlim_max: libc::RLIM_INFINITY,
+    };
+    // SAFETY: limit is a live out-pointer.
+    if unsafe { libc::getrlimit(libc::RLIMIT_RTTIME, &mut limit) } != 0 {
+        return Ok(());
+    }
+    if limit.rlim_cur == 0 || limit.rlim_max == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "RLIMIT_RTTIME is 0 (left so by the audio system's real-time module), \
+             so a CPU timer would kill the game",
+        ));
+    }
+    Ok(())
 }
 
 /// A timer on the monotonic clock, signalling SIGRTMIN: it queues, so it never merges with a CPU-time SIGPROF.
