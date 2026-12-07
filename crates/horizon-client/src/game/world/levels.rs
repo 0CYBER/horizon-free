@@ -1403,6 +1403,13 @@ impl Game<'_> {
                 }
             }
         }
+        // The levels left out still tick their border, as every `ServerLevel.tick` does. Before
+        // the view passes, which leave the last viewed level in place: every level left out is
+        // parked here, and a viewed one is sent its border as it now is.
+        if result.is_ok() && running == Some(true) {
+            let _span = horizon_client::spans::guard("idle_borders");
+            result = self.tick_idle_borders(&order);
+        }
         // The levels only `Loaded` areas name: streamed and sent, never ticked.
         if result.is_ok() {
             result = self.run_view_passes(&order);
@@ -1649,6 +1656,39 @@ impl Game<'_> {
         dims
     }
 
+    /// `ServerLevel.tick`'s `getWorldBorder().tick()` for the parked levels this server tick
+    /// leaves out (`levels_to_tick`): `MinecraftServer.tickChildren` ticks every level, players
+    /// or not, so a border set to move keeps moving with nobody in its level. Nobody watches
+    /// such a level (a player in it has it ticked), so what its players were told is brought
+    /// up to date without a packet; whoever enters gets the whole border
+    /// (`PlayerList.sendLevelInfo`). A change that ends here fires the finish hook with its
+    /// level in place, as it does from the level's own tick (`tick_worldborder`).
+    fn tick_idle_borders(&mut self, ticked: &[Dim]) -> Result<()> {
+        let mut finished = Vec::new();
+        for (dim, p) in &mut self.levels.parked {
+            // A static border's tick changes nothing (`StaticBorderExtent.update`).
+            if ticked.contains(dim) || p.border.remaining_ticks() <= 0 {
+                continue;
+            }
+            p.border.tick();
+            if let Some(sent) = p.border_sent.as_mut() {
+                *sent = horizon_client::lan::border::Sent::of(&p.border);
+            }
+            if p.border.remaining_ticks() == 0 {
+                finished.push(*dim);
+            }
+        }
+        if finished.is_empty() || (self.serving.is_none() && self.options.dedicated.is_none()) {
+            return Ok(());
+        }
+        let back = self.dim;
+        for dim in finished {
+            self.enter_level(dim)?;
+            self.native_world_border_bounds_change_finish();
+        }
+        self.enter_level(back)
+    }
+
     /// The portal tickets of `dim`'s level (`placePortalTicket`, or saved).
     pub(super) fn portal_tickets_in(&self, dim: Dim) -> &[PortalTicket] {
         if dim == self.dim {
@@ -1697,7 +1737,10 @@ impl Game<'_> {
         // A level at its idle limit, and one whose queued save may be on disk.
         let (mut to_save, mut to_finish) = (Vec::new(), Vec::new());
         for (dim, p) in &mut self.levels.parked {
-            if occupied.contains(dim) || waiting.contains(dim) {
+            // A level whose border is moving stays open, so that its border keeps ticking
+            // (`tick_idle_borders`): vanilla never closes a level, and a closed one's border
+            // would stand still until it opened again.
+            if occupied.contains(dim) || waiting.contains(dim) || p.border.remaining_ticks() > 0 {
                 p.not_closing();
                 continue;
             }
@@ -2135,6 +2178,41 @@ mod tests {
         assert_eq!(game.border.size(), 1000.0);
         let nether = game.levels.parked_border(Dim::Nether).unwrap();
         assert_eq!(nether.size(), 100.0);
+    }
+
+    /// `MinecraftServer.tickChildren` ticks every level, and `ServerLevel.tick` its border
+    /// first: a border moving in the Nether while the player is in the Overworld reaches its
+    /// size in the change's time, and its level is not closed for idling while it moves.
+    #[test]
+    #[ignore = "daily"]
+    fn a_border_keeps_moving_in_a_level_nobody_is_in() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let home =
+            std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap()).join("h20686");
+        let world = home.join("saves/h20686");
+        let _ = std::fs::remove_dir_all(&home);
+        let mut resources = None;
+        let mut game = open_game(&mut resources, &root, &home, &world);
+        // One second: 20 server ticks.
+        assert!(game.run_command("execute in minecraft:the_nether run worldborder set 100 1s"));
+        assert_eq!(game.dim, Dim::Overworld);
+        assert_eq!(game.levels_to_tick(), [Dim::Overworld]);
+        // The Nether is one tick short of its idle limit.
+        game.levels.parked_mut(Dim::Nether).unwrap().idle = IDLE_TICKS - 1;
+        for tick in 1..=20 {
+            game.tick_server(false).unwrap();
+            let nether = game
+                .levels
+                .parked
+                .get(&Dim::Nether)
+                .unwrap_or_else(|| panic!("the Nether closed at tick {tick}"));
+            assert!(
+                tick == 20 || !nether.closing,
+                "the Nether began closing at tick {tick}, its border still moving"
+            );
+        }
+        let nether = game.levels.parked_border(Dim::Nether).unwrap();
+        assert_eq!((nether.size(), nether.remaining_ticks()), (100.0, 0));
     }
 
     /// `Game::find_portals` asks every tick whether a palette of the level's chunks may hold a

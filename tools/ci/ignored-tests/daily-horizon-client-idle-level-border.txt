@@ -1,0 +1,2 @@
+# A world border keeps moving in a level nobody is in, which stays open while it moves (#20686), using prepared vanilla resources.
+horizon-client game::levels::tests::a_border_keeps_moving_in_a_level_nobody_is_in lib daily resources
