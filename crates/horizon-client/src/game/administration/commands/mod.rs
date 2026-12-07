@@ -5790,5 +5790,8 @@ mod ride_tests;
 mod mob_display_name_tests;
 
 #[cfg(test)]
+mod spreadplayers_teams_tests;
+
+#[cfg(test)]
 #[path = "item_count_predicate_tests.rs"]
 mod item_count_predicate_tests;

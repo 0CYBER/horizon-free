@@ -1849,10 +1849,12 @@ impl Game<'_> {
         if targets.is_empty() {
             return Err(err("argument.entity.notfound.entity", &[]));
         }
-        // SpreadPlayersCommand: one position per entity, or per team (every
-        // non-player and team-less player sharing one) with respectTeams.
+        // SpreadPlayersCommand.getNumberOfTeams and setPlayerPositions: one
+        // position per entity, or per team with respectTeams. Every `Player`
+        // (the one in place and a server's other players alike) is keyed by
+        // `getTeam()`; a non-player and a team-less player share one.
         let team_of = |g: &mut Self, t: Target| -> Option<String> {
-            if t != Target::Player {
+            if !matches!(t, Target::Player | Target::Guest(_)) {
                 return None;
             }
             g.holder_name(t)
