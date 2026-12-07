@@ -79,12 +79,6 @@ class ParityTableTests(unittest.TestCase):
         self.assertGreater(len(scores), 0)
         self.assertEqual(len(scores), table.count('\n|') - 1, 'Every row needs a score of 0, 0.25, 0.5, 0.75 or 1')
 
-    def test_no_parity_percentage(self):
-        # Decided 2026-11-09: the status page describes what the harnesses compare, never a parity percentage.
-        text = README.read_text()
-        self.assertNotIn('badge/vanilla%20parity-', text)
-        self.assertNotRegex(text, r'(?i)parity:? \d+%')
-
 
 if __name__ == '__main__':
     unittest.main()

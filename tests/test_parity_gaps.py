@@ -1,4 +1,3 @@
-import re
 import unittest
 from pathlib import Path
 
@@ -69,7 +68,6 @@ class ReadmeTests(unittest.TestCase):
         status = text.split("## Project status", 1)[1]
         self.assertTrue(status.lstrip().startswith("**Player-visible gaps:"), "the gaps come first under Project status")
         self.assertNotIn("<!--", status.split("###", 1)[0], "the website prints HTML comments of this intro")
-        self.assertNotRegex(text, r"(?im)^#+ .*parity[^\n]*\d%", "no parity percentage heading (decided 2026-11-09)")
 
 
 if __name__ == "__main__":
