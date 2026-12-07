@@ -409,7 +409,8 @@ impl Game<'_> {
         }
         let g = &host.hub.guests[gi];
         // SpawnEggItem.use calls ServerLevel.mayInteract at its own
-        // fluid ray's position, unlike useOn's packet-supplied block.
+        // fluid ray's position, unlike useOn's packet-supplied block:
+        // spawn protection, then the world border.
         let held = if hand == Hand::Off {
             g.offhand.as_ref()
         } else {
@@ -420,7 +421,12 @@ impl Game<'_> {
                 .as_guest_at(gi, conn, |g| g.with_hand(hand, |g| g.spawn_egg_fluid_hit()))
                 .ok()
                 .flatten();
-            if hit.is_some_and(|h| self.under_spawn_protection(gi, h.pos)) {
+            if hit.is_some_and(|h| {
+                self.under_spawn_protection(gi, h.pos)
+                    || !self
+                        .border
+                        .contains(f64::from(h.pos[0]), f64::from(h.pos[2]))
+            }) {
                 return Err(ActionRefused::Protected);
             }
         }

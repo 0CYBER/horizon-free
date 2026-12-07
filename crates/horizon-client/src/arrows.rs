@@ -121,6 +121,9 @@ pub enum ArrowEvent {
         reaction: BlockReaction,
         /// The arrow's owner (`Projectile.getOwner`), who owns a TNT it primes.
         owner: Option<Who>,
+        /// On a server, the guest (by connection) a `Who::Player` owner means:
+        /// the side that applies the reaction asks their `mayInteract`.
+        guest: Option<u32>,
     },
     /// The SPLASH and PROJECTILE_SHOOT game events.
     SplashEvent,
@@ -1198,6 +1201,7 @@ impl Ticker<'_, '_, '_, '_> {
                 pos,
                 reaction,
                 owner: self.p.owner,
+                guest: self.p.guest,
             });
         }
         let v = self.p.velocity;
@@ -1222,6 +1226,8 @@ impl Ticker<'_, '_, '_, '_> {
     }
     /// `Projectile.mayInteract`: a mob's arrows need `mob_griefing`, or a
     /// mod's yes for the owner (NeoForge's `canEntityGrief(level, owner)`).
+    /// A player's (`ServerPlayer.mayInteract`: spawn protection and the world
+    /// border) is asked where the event lands, which knows the player.
     fn may_interact(&self) -> bool {
         match self.p.owner {
             Some(Who::Mob(owner)) => match self.scene.mob_hooks {

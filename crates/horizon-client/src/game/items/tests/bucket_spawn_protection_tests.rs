@@ -2,6 +2,8 @@
 //! (`BucketItem.java:59`), so on a dedicated server a guest who is not an
 //! operator neither empties nor fills a bucket inside the spawn protection
 //! radius, while an operator does both, and a non-operator outside it does.
+//! The same `ServerLevel.mayInteract` refuses a block outside the world
+//! border to buckets, glass bottles and spawn eggs alike.
 use super::*;
 use horizon_client::chunk::Chunk;
 use horizon_client::lan::{Joined, NetConfig, PlayerSender, guest::Guest, hub::HubConfig};
@@ -32,11 +34,10 @@ fn use_item(sequence: i32) -> Serverbound {
     })
 }
 
-#[test]
-#[ignore = "daily"]
-fn a_guest_without_build_rights_neither_empties_nor_fills_a_bucket_under_spawn_protection() {
-    let mut resources = None;
-    let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+/// A dedicated server with one guest (`CONN`, not an operator) standing on
+/// the stone floor at the protected world spawn, holding nothing yet.
+fn guest_server(resources: &mut Option<Arc<crate::game::Resources>>) -> Game<'_> {
+    let mut game = crate::game::game_tests::tests::server_game(resources);
     game.options.execution_role = crate::game::execution_role::ExecutionRole::DedicatedServer;
     game.build_registries();
     game.set_allow_commands(true);
@@ -107,38 +108,48 @@ fn a_guest_without_build_rights_neither_empties_nor_fills_a_bucket_under_spawn_p
     // operator: `PlayerList.getOps()` is not empty, so the radius holds.
     host.hub.spawn_protection = 16;
     host.hub.ops.insert(900, 4);
+    game
+}
 
+fn state(game: &Game<'_>, pos: [i32; 3]) -> u32 {
+    game.world.block(pos[0], pos[1], pos[2]).0
+}
+fn held(game: &Game<'_>) -> Option<String> {
+    game.lan.as_ref().unwrap().hub.guests[0].inventory[0]
+        .as_ref()
+        .map(|s| s.item.to_string())
+}
+fn give(game: &mut Game<'_>, item: &str) {
+    game.lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .guests
+        .update(0, |g| g.inventory[0] = Some(ItemStack::new(item, 1)));
+}
+fn move_to(game: &mut Game<'_>, at: [f64; 3]) {
+    game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+        g.position = at;
+        g.previous_position = at;
+    });
+}
+fn op(game: &mut Game<'_>, on: bool) {
+    let ops = &mut game.lan.as_mut().unwrap().hub.ops;
+    if on {
+        ops.insert(GUEST_UUID, 4);
+    } else {
+        ops.remove(&GUEST_UUID);
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_guest_without_build_rights_neither_empties_nor_fills_a_bucket_under_spawn_protection() {
+    let mut resources = None;
+    let mut game = guest_server(&mut resources);
     let registry = game.pack.assets.registry;
     let air = registry.default_state("minecraft:air").unwrap().0;
     let water = registry.default_state("minecraft:water").unwrap().0;
-    let state = |game: &Game<'_>, pos: [i32; 3]| game.world.block(pos[0], pos[1], pos[2]).0;
-    let held = |game: &Game<'_>| {
-        game.lan.as_ref().unwrap().hub.guests[0].inventory[0]
-            .as_ref()
-            .map(|s| s.item.to_string())
-    };
-    let give = |game: &mut Game<'_>, item: &str| {
-        game.lan
-            .as_mut()
-            .unwrap()
-            .hub
-            .guests
-            .update(0, |g| g.inventory[0] = Some(ItemStack::new(item, 1)));
-    };
-    let move_to = |game: &mut Game<'_>, at: [f64; 3]| {
-        game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
-            g.position = at;
-            g.previous_position = at;
-        });
-    };
-    let op = |game: &mut Game<'_>, on: bool| {
-        let ops = &mut game.lan.as_mut().unwrap().hub.ops;
-        if on {
-            ops.insert(GUEST_UUID, 4);
-        } else {
-            ops.remove(&GUEST_UUID);
-        }
-    };
 
     // Emptying a water bucket on the floor: the non-operator is refused, and
     // keeps the full bucket.
@@ -202,5 +213,65 @@ fn a_guest_without_build_rights_neither_empties_nor_fills_a_bucket_under_spawn_p
         held(&game).as_deref(),
         Some("minecraft:water_bucket"),
         "and gets the full bucket"
+    );
+}
+
+/// `ServerLevel.mayInteract`'s world-border half: with the guest's water
+/// outside the border (`/worldborder center 1000 1000`, `/worldborder set
+/// 100`), an empty bucket takes no water, a glass bottle fills nothing and a
+/// cod spawn egg spawns no cod. Inside the border all three work.
+#[test]
+#[ignore = "daily"]
+fn outside_the_world_border_buckets_bottles_and_spawn_eggs_leave_the_water_alone() {
+    let mut resources = None;
+    let mut game = guest_server(&mut resources);
+    // No spawn protection gets in the way: the guest is an operator.
+    op(&mut game, true);
+    move_to(&mut game, [10.5, 200.0, 10.5]);
+    game.border.set_center([1000.0, 1000.0]);
+    game.border.set_size(100.0);
+    let water = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:water")
+        .unwrap()
+        .0;
+    let mobs = |game: &Game<'_>| game.mobs.len();
+    let before = mobs(&game);
+
+    give(&mut game, "minecraft:bucket");
+    game.lan_guest_packet(CONN, use_item(1));
+    assert_eq!(state(&game, SOURCE), water, "the bucket takes no water");
+    assert_eq!(held(&game).as_deref(), Some("minecraft:bucket"));
+    give(&mut game, "minecraft:glass_bottle");
+    game.lan_guest_packet(CONN, use_item(2));
+    assert_eq!(
+        held(&game).as_deref(),
+        Some("minecraft:glass_bottle"),
+        "the bottle stays empty"
+    );
+    give(&mut game, "minecraft:cod_spawn_egg");
+    game.lan_guest_packet(CONN, use_item(3));
+    assert_eq!(mobs(&game), before, "the egg spawns nothing");
+    assert_eq!(held(&game).as_deref(), Some("minecraft:cod_spawn_egg"));
+
+    // The border back around the guest: each use goes through.
+    game.border.set_center([0.0, 0.0]);
+    game.lan_guest_packet(CONN, use_item(4));
+    assert_eq!(mobs(&game), before + 1, "the egg spawns a cod");
+    give(&mut game, "minecraft:glass_bottle");
+    game.lan_guest_packet(CONN, use_item(5));
+    assert_eq!(
+        held(&game).as_deref(),
+        Some("minecraft:potion"),
+        "the bottle fills"
+    );
+    give(&mut game, "minecraft:bucket");
+    game.lan_guest_packet(CONN, use_item(6));
+    assert_eq!(
+        held(&game).as_deref(),
+        Some("minecraft:water_bucket"),
+        "the bucket fills"
     );
 }
