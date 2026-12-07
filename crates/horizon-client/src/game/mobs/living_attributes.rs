@@ -1359,4 +1359,38 @@ mod tests {
             });
         });
     }
+
+    /// `LivingEntity.maxUpStep` is the step_height attribute: the write
+    /// `/attribute … base set` makes reaches the mob's step, MoveControl's jump
+    /// and its pathfinder, and so does the value a save left, before anything
+    /// builds the loaded mob's map (horizon-rust/horizon#20733).
+    #[test]
+    #[ignore = "daily"]
+    fn a_mobs_step_height_attribute_is_its_max_up_step() {
+        with_game(|game| {
+            spawn(game);
+            let catalog = game.motion.attributes.clone();
+            assert_eq!(game.mobs[0].max_up_step(&catalog), 0.6);
+            assert_eq!(
+                game.write_attribute(
+                    Target::Mob(12),
+                    "minecraft:step_height",
+                    AttributeWrite::Base(2.5)
+                ),
+                Some(true)
+            );
+            assert_eq!(game.mobs[0].max_up_step(&catalog), 2.5);
+            assert_eq!(game.mobs[0].path_mob(&catalog, 2).max_up_step, 2.5);
+            let mut saved = Vec::new();
+            game.mobs[0].extra.live.save_into(&mut saved);
+            let mut loaded = game.mobs[0].clone();
+            loaded.extra.live = Default::default();
+            loaded
+                .extra
+                .live
+                .load(Some(&horizon_core::nbt::Tag::List(saved)), |_| true);
+            assert!(loaded.extra.live.built().is_none());
+            assert_eq!(loaded.max_up_step(&catalog), 2.5);
+        });
+    }
 }

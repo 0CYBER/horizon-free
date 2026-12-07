@@ -255,7 +255,8 @@ fn a_block_part_gives_its_block_a_path_type() {
             .get("minecraft:zombie")
             .unwrap()
             .clone();
-        let mut zombie = Mob::new(50, kind, Vec3::new(0.5, 65.0, 1.5), 0.0).path_mob(2);
+        let mut zombie =
+            Mob::new(50, kind, Vec3::new(0.5, 65.0, 1.5), 0.0).path_mob(&game.motion.attributes, 2);
         zombie.on_ground = true;
         let path = Finder::new(&world, &zombie, Evaluator::Walk).find(&[[8, 65, 1]], 16.0, 0, 256);
         assert!(path.is_none_or(

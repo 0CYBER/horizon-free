@@ -319,7 +319,7 @@ impl Mob {
                 let top = w.data.state(state).top;
                 let name = &w.facts.get(state).name;
                 let door_or_fence = name.ends_with("_door") || name.ends_with("fence");
-                if yd > self.kind.step_height
+                if yd > f64::from(self.max_up_step(w.attributes))
                     && xd * xd + zd * zd < f64::from(self.width().max(1.0))
                     || top > 0.0
                         && self.position.y < f64::from(top) + f64::from(by)

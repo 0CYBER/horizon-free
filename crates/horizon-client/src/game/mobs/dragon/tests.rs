@@ -1695,7 +1695,7 @@ fn an_aborted_respawn_leaves_the_surviving_portal_crystals_beams_on() {
             c.beam = beam;
             game.crystals.push(c);
         }
-        game.fight.respawn_crystals = portal.to_vec();
+        game.fight.respawn_crystals = portal.map(RespawnCrystal::At).to_vec();
         game.fight.respawn = Some((Respawn::Pillars, 40));
         game.kill_crystal(9000);
         assert!(game.fight.respawn.is_none(), "the respawn is aborted");

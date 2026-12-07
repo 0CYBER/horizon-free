@@ -620,8 +620,13 @@ struct NavigationLoan<'a> {
 }
 
 impl<'a> NavigationLoan<'a> {
-    fn new(rider: &'a mut Mob, vehicle: &'a mut Mob, difficulty: u8) -> Self {
-        let body = vehicle.path_mob(difficulty);
+    fn new(
+        rider: &'a mut Mob,
+        vehicle: &'a mut Mob,
+        catalog: &std::sync::Arc<horizon_world::attributes::entity::Catalog>,
+        difficulty: u8,
+    ) -> Self {
+        let body = vehicle.path_mob(catalog, difficulty);
         std::mem::swap(&mut rider.ai.nav, &mut vehicle.ai.nav);
         rider.ai.navigation_redirect = Some(Box::new(super::nav::Redirect {
             own: std::mem::take(&mut vehicle.ai.nav),
@@ -720,7 +725,7 @@ pub fn tick_slots<M: super::MobSlot>(
     }
     let [rider, vehicle] = mobs.get_disjoint_mut([index, owner]).unwrap();
     Mob::tick(
-        NavigationLoan::new(rider.mob_mut(), vehicle.mob_mut(), w.difficulty.id).rider,
+        NavigationLoan::new(rider.mob_mut(), vehicle.mob_mut(), w.attributes, w.difficulty.id).rider,
         w,
         level,
         events,
@@ -786,7 +791,7 @@ fn tick_with<R>(
         }
         let [rider, vehicle] = mobs.get_disjoint_mut([index, owner]).unwrap();
         return step(
-            NavigationLoan::new(rider, vehicle, w.difficulty.id).rider,
+            NavigationLoan::new(rider, vehicle, w.attributes, w.difficulty.id).rider,
             w,
             level,
             events,
@@ -808,7 +813,7 @@ fn tick_with<R>(
             .expect("tick index is present");
     }
     mobs.with_two_and_rest(index, owner, |rider, vehicle, before, between, after| {
-        let loan = NavigationLoan::new(rider, vehicle, w.difficulty.id);
+        let loan = NavigationLoan::new(rider, vehicle, w.attributes, w.difficulty.id);
         let live = LiveOthers {
             before,
             between,
@@ -1005,8 +1010,16 @@ mod tests {
             vehicle.ai.nav.target_pos = Some([4, 5, 6]);
             vehicle.ai.nav.speed_modifier = 2.5;
             let payload = std::sync::Arc::new(17);
+            let catalog = std::sync::Arc::new(
+                horizon_world::attributes::entity::Catalog::from_json(&serde_json::json!({
+                    "data_version": horizon_world::DATA_VERSION,
+                    "attributes": [],
+                    "entities": {}
+                }))
+                .unwrap(),
+            );
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let loan = NavigationLoan::new(&mut rider, &mut vehicle, 2);
+                let loan = NavigationLoan::new(&mut rider, &mut vehicle, &catalog, 2);
                 assert_eq!(loan.rider.ai.nav.target_pos, Some([4, 5, 6]));
                 loan.rider.ai.nav.target_pos = Some([7, 8, 9]);
                 loan.rider.ai.nav.speed_modifier = 3.75;

@@ -1702,6 +1702,8 @@ impl Entity for Mob {
     fn on_ground(&self) -> bool {
         self.on_ground
     }
+    /// The type's default: the piston push reads [`Mob::max_up_step`], with
+    /// the mob's attribute map.
     fn get_step_height(&self) -> f32 {
         self.kind.step_height as f32
     }

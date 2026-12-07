@@ -523,7 +523,8 @@ impl Game<'_> {
             )
         } else if let Some(i) = mount {
             let m = &self.mobs[i];
-            let step = m.kind.step_height as f32;
+            // `maxUpStep`: its rider controls it, so at least 1.
+            let step = m.max_up_step(&self.motion.attributes);
             (
                 m.id,
                 m.position,

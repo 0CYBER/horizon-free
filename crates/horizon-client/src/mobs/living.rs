@@ -792,7 +792,7 @@ impl Mob {
             self.stuck_multiplier = Vec3::ZERO;
             self.velocity = Vec3::ZERO;
         }
-        let step = self.kind.step_height as f32;
+        let step = self.max_up_step(w.attributes);
         let from = self.position;
         let scene = SceneCollisions {
             world: w.world,
@@ -1785,6 +1785,46 @@ impl Mob {
         };
         let instance = instance.clone();
         instance.value() as f32
+    }
+    /// `LivingEntity.maxUpStep`: `(float)getAttributeValue(STEP_HEIGHT)`, at
+    /// least 1 while a player controls the mob (`getControllingPassenger()
+    /// instanceof Player`); `SulfurCube.maxUpStep`: 0 while it holds a body.
+    /// The attribute is the live map's (`/attribute`, the save, a mod's and the
+    /// worn items' modifiers); a mob whose map is not built and holds nothing of
+    /// it has its type's default, read without building the map.
+    pub fn max_up_step(
+        &self,
+        catalog: &std::sync::Arc<horizon_world::attributes::entity::Catalog>,
+    ) -> f32 {
+        const STEP_HEIGHT: &str = "minecraft:step_height";
+        if self.species() == super::Species::SulfurCube && super::sulfur_cube::has_body(self) {
+            return 0.0;
+        }
+        let live = &self.extra.live;
+        let value = if live.built().is_some() || live.holds(STEP_HEIGHT) {
+            live.read(
+                catalog,
+                &self.kind.id,
+                STEP_HEIGHT,
+                horizon_world::attribute_map::ValueKind::Computed,
+                || {
+                    crate::entity_nbt::attribute_entries(self)
+                        .into_iter()
+                        .map(|(_, entry)| entry)
+                        .collect()
+                },
+            )
+            .unwrap_or(self.kind.step_height)
+        } else {
+            self.kind.step_height
+        };
+        let step = value as f32;
+        // `Math.max(float, float)`: the attribute is sanitized, never NaN.
+        if super::equine::controlled(self) {
+            step.max(1.0)
+        } else {
+            step
+        }
     }
     /// `getAttributeValue(BOUNCINESS)`.
     fn entity_bounciness(&self) -> f64 {
