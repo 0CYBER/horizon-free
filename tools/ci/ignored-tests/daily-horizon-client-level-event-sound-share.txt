@@ -1,0 +1,2 @@
+# A hosting game's level-event sounds reach the guests only as the level event (#20866), using prepared vanilla resources.
+horizon-client game::level_event_sound_share_tests::level_event_sounds_reach_guests_only_as_the_level_event lib daily resources
