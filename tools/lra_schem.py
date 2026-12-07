@@ -94,7 +94,8 @@ def parse_state(text):
 
 
 def read(path):
-    """The schematic at `path`: size, data version, cells [(x, y, z, state string)] without air, block entities."""
+    """The schematic at `path`: size, data version, cells [(x, y, z, state string)] without air, block entities,
+    entities (as saved)."""
     root = _nbt(gzip.decompress(path.read_bytes()))
     if 'Schematic' in root and isinstance(root['Schematic'], dict):
         root = root['Schematic']
@@ -116,4 +117,5 @@ def read(path):
     for entity in blocks.get('BlockEntities', root.get('TileEntities', [])):
         data = entity.get('Data', entity) if version >= 3 else entity
         entities.append({'pos': list(entity['Pos']), 'id': entity.get('Id', data.get('id', '')), 'data': data})
-    return {'size': [width, height, length], 'data_version': root.get('DataVersion', 0), 'cells': cells, 'block_entities': entities}
+    return {'size': [width, height, length], 'data_version': root.get('DataVersion', 0), 'cells': cells, 'block_entities': entities,
+            'entities': root.get('Entities', [])}

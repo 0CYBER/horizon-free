@@ -2,6 +2,7 @@
 """Redstone machines through the real tick loop in vanilla 26.3 and in Horizon, one tick at a time.
 
   redstone_diff.py [--machines N] [--seed S] [--ticks T] [--only NAME...] [--keep DIR]
+  redstone_diff.py --build FILE [--floor BLOCK] [--ticks T] [--keep DIR]
 
 The component harnesses (tools/test_block_update_parity.py and the others) call one block's code in a
 synthetic level. This runs whole machines: each is a list of /setblock commands (a random "soup" of
@@ -16,9 +17,14 @@ Vanilla is the client of tools/perf_bench.py's driver (mods/horizon/src/bench: R
 the box around every stepped overworld tick; no server, no EULA); Horizon is horizon-ctl on the same
 commands, reading `simulation blocks`. Needs the same artifacts as perf_bench.py (your own client
 jar, built horizon-client and horizon-ctl, prepared resources).
+
+--build runs one build of your own: a structure (.nbt or Sponge .schem) or a manifest in the shape the
+real-builds suite of #4187 proposes, whose lever and button inputs are a player's right-click on both sides.
 """
 import argparse
+import gzip
 import json
+import math
 import os
 import random
 import re
@@ -29,9 +35,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 try:
-    from . import lab
+    from . import lab, lra_schem, world_compare
 except ImportError:  # running as a script
     import lab
+    import lra_schem
+    import world_compare
 
 ORIGIN = (200, 250, 200)
 SPACING = 24
@@ -44,6 +52,7 @@ FOUR = SIX[:4]
 PRELUDE = [
     'gamerule send_command_feedback false', 'gamerule spawn_mobs false', 'gamerule advance_time false',
     'gamerule advance_weather false', 'gamerule random_tick_speed 0', 'time set 6000', 'weather clear',
+    'clear',  # an empty hand: a click on a lever or button uses the block, never places an item
 ]
 
 
@@ -248,10 +257,11 @@ def build(count, seed, ticks, only):
 
 
 def narrow(m, near, drop):
-    """The machine with only the setblock commands near a point (offsets from its origin), in order."""
+    """The machine with only the setblock commands near a point (offsets from its origin), in order. A build
+    file's inputs stay: its commands, and the clicks on a switch that is still placed."""
     dx, dy, dz, r = near
-    ox, oy, oz = m['box'][0] + 1, m['box'][1] + 1, m['box'][2] + 1
-    keep, n = [], 0
+    ox, oy, oz = m.get('origin') or (m['box'][0] + 1, m['box'][1] + 1, m['box'][2] + 1)
+    keep, kept, n = [], set(), 0
     for line in m['setup']:
         w = line.split()
         if w[0] == 'setblock':
@@ -259,6 +269,7 @@ def narrow(m, near, drop):
             if max(abs(x - dx), abs(y - dy), abs(z - dz)) <= r:
                 if n not in drop:
                     keep.append(line)
+                    kept.add((int(w[1]), int(w[2]), int(w[3])))
                 print('  [%d] %s' % (n, line))
                 n += 1
         else:
@@ -266,7 +277,314 @@ def narrow(m, near, drop):
     out = dict(m)
     out['setup'] = keep
     out['events'] = {}
+    if 'origin' in m:
+        for tick, events in m['events'].items():
+            left = [e for e in events if not isinstance(e, dict) or tuple(e['use']) in kept]
+            if left:
+                out['events'][tick] = left
     return out
+
+
+# ---- build files -------------------------------------------------------------------------------
+# --build FILE runs one build of your own instead of the built-in machines: a structure (.nbt, as a structure
+# block saves it, or a Sponge .schem through lra_schem) or a manifest in the shape #4187 proposes for the
+# real-builds suite: {"build", "structure", "inputs": [{"tick", "action", "pos"}], "measure_ticks"}. Inputs
+# are offsets from the structure's minimum corner; an input at tick T runs before tick T+1 is stepped.
+
+BUILD_MARGIN = 2  # blocks recorded around the build, for what pistons push out and dust that pops
+CLICKED = ('lever', 'button')  # manifest actions that are a player's right-click on the block at pos
+SKIP = ('minecraft:air', 'minecraft:cave_air', 'minecraft:void_air', 'minecraft:structure_void')
+
+
+def move(line, origin):
+    """A command with the coordinates of setblock, fill and clone moved from offsets to the world. Any other
+    command with coordinates in it is refused: they would be world coordinates, nowhere near the build."""
+    w = line.split()
+    count = {'setblock': 3, 'fill': 6, 'clone': 9}.get(w[0].lstrip('/'))
+    if not count:
+        coordinate = r'(?:[~^]-?[\d.]*|-?[\d.]+)'  # a number, or ~ and ^ with or without one
+        if re.search(rf'(?<!\S){coordinate}(\s+{coordinate}){{2}}(?!\S)', line):
+            raise SystemExit(f'build: {line!r}: only setblock, fill and clone may hold coordinates (offsets from the build\'s origin)')
+        return line
+    if len(w) <= count or not all(re.fullmatch(r'-?\d+', t) for t in w[1:count + 1]):
+        raise SystemExit(f'build: {line!r}: coordinates must be whole-number offsets from the build\'s origin')
+    world = [int(t) + origin[i % 3] for i, t in enumerate(w[1:count + 1])]
+    return ' '.join([w[0].lstrip('/'), *map(str, world), *w[count + 1:]])
+
+
+class TypedNbt(world_compare.Nbt):
+    """world_compare's reader, keeping each value's tag so block entities can be written back as SNBT."""
+
+    def payload(self, t):
+        if t == 9:
+            item = self.unpack('>B')
+            return (t, [self.payload(item) for _ in range(self.unpack('>i'))])
+        if t == 10:
+            out = {}
+            while True:
+                item = self.unpack('>B')
+                if item == 0:
+                    return (t, out)
+                name = self.string()
+                out[name] = self.payload(item)
+        return (t, super().payload(t))
+
+
+def plain(node):
+    t, v = node
+    if t == 9:
+        return [plain(x) for x in v]
+    if t == 10:
+        return {k: plain(x) for k, x in v.items()}
+    return v
+
+
+def signed_bytes(v):
+    return [b - 256 if b > 127 else b for b in v]
+
+
+def finite(v):
+    if not math.isfinite(v):
+        raise SystemExit(f'build: a block entity holds the number {v}, which SNBT cannot write')
+    return repr(v)
+
+
+def snbt_of(node):
+    """SNBT of a tagged value (TypedNbt), each number and array with the type it was saved as."""
+    t, v = node
+    if t in (5, 6):
+        return finite(v) + 'fd'[t - 5]
+    if t in (1, 2, 4):
+        return repr(v) + {1: 'b', 2: 's', 4: 'L'}[t]
+    if t == 3:
+        return str(v)
+    if t == 8:
+        return json.dumps(v)
+    if t in (7, 11, 12):
+        return '[' + 'BIL'[(7, 11, 12).index(t)] + ';' + ','.join(map(str, signed_bytes(v) if t == 7 else v)) + ']'
+    if t == 9:
+        return '[' + ','.join(snbt_of(x) for x in v) + ']'
+    return '{' + ','.join(f'{json.dumps(k)}:{snbt_of(x)}' for k, x in v.items()) + '}'
+
+
+def data_version():
+    """The world version of the pinned game (26.3), from horizon-core."""
+    text = (ROOT / 'crates' / 'horizon-core' / 'src' / 'version.rs').read_text()
+    return int(re.search(r'pub const DATA_VERSION: i32 = (\d+);', text).group(1))
+
+
+def check_version(path, version):
+    if version != data_version():
+        print(f'build: {path.name} was saved at DataVersion {version}, not {data_version()} (26.3): blocks renamed '
+              'since then will not place, and the run stops if one does not', file=sys.stderr)
+
+
+def tagged_root(data):
+    r = TypedNbt(data)
+    tag = r.unpack('>B')
+    r.string()
+    return r.payload(tag)[1]
+
+
+def schem_block_entities(path):
+    """A .schem's block entities with their tags, {(x, y, z): compound}: lra_schem reads plain values, and SNBT
+    written from those would make a byte an int and an int array a list."""
+    root = tagged_root(gzip.decompress(path.read_bytes()))
+    if 'Schematic' in root and root['Schematic'][0] == 10:
+        root = root['Schematic'][1]
+    newer = 'Version' in root and root['Version'][1] >= 3
+    listed = (root['Blocks'][1] if newer else root).get('BlockEntities') or root.get('TileEntities') or (9, [])
+    return {tuple(e['Pos'][1]): e['Data'][1] if newer and 'Data' in e else e for _, e in listed[1]}
+
+
+def structure_cells(path):
+    """A structure's blocks as {(x, y, z): (state, SNBT of its block entity or '')}, without air and voids."""
+    if not path.is_file():
+        raise SystemExit(f'build: {path}: no such file')
+    if path.suffix == '.schem':
+        if path.read_bytes()[:2] != b'\x1f\x8b':
+            raise SystemExit(f'build: {path}: a .schem is gzipped NBT, and this file is not gzipped')
+        schem = lra_schem.read(path)
+        check_version(path, schem['data_version'])
+        if schem['entities']:
+            print(f'build: {path.name} has {len(schem["entities"])} entities; they are not placed', file=sys.stderr)
+        cells = {(x, y, z): (state, '') for x, y, z, state in schem['cells'] if state not in SKIP}
+        for pos, entity in schem_block_entities(path).items():
+            data = {k: v for k, v in entity.items() if k not in ('Id', 'id', 'Pos', 'x', 'y', 'z')}
+            if pos in cells and data:
+                cells[pos] = (cells[pos][0], snbt_of((10, data)))
+        return cells
+    data = path.read_bytes()
+    if data[:2] == b'\x1f\x8b':
+        data = gzip.decompress(data)
+    root = tagged_root(data)
+    check_version(path, plain(root['DataVersion']) if 'DataVersion' in root else 0)
+    palette = root['palette'] if 'palette' in root else root['palettes'][1][0]
+    states = []
+    for entry in plain(palette):
+        props = entry.get('Properties', {})
+        states.append(entry['Name'] + ('[' + ','.join(f'{k}={v}' for k, v in sorted(props.items())) + ']' if props else ''))
+    cells = {}
+    for block in root['blocks'][1]:
+        b = block[1]
+        state = states[plain(b['state'])]
+        if state.split('[')[0] in SKIP:
+            continue
+        nbt = {k: v for k, v in b['nbt'][1].items() if k not in ('id', 'x', 'y', 'z')} if 'nbt' in b else {}
+        cells[tuple(plain(b['pos']))] = (state, snbt_of((10, nbt)) if nbt else '')
+    if root.get('entities') and root['entities'][1]:
+        print(f'build: {path.name} has {len(root["entities"][1])} entities; they are not placed', file=sys.stderr)
+    return cells
+
+
+def clear_ray(cells, eye, pos):
+    """No block of the build on the straight line from the eye to the centre of the block at pos (sampled every
+    0.1 block): Horizon's click aims along it, and a block in the way stops it."""
+    to = [pos[k] + 0.5 for k in range(3)]
+    steps = max(1, int(math.dist(eye, to) * 10))
+    for i in range(steps):
+        c = tuple(math.floor(eye[k] + (to[k] - eye[k]) * i / steps) for k in range(3))
+        if c != tuple(pos) and c in cells:
+            return False
+    return True
+
+
+def stand_point(cells, floor_y, pos):
+    """Where a player stands to click the block at pos: the nearest two open cells (feet and head) whose eye is
+    within 4 blocks of it and sees it, not below it if it can be helped. Standing in a block would push the
+    player out, the server drops a click from out of reach, and Horizon's click needs a line of sight (where
+    there is none, the nearest spot in reach is used and Horizon's side may refuse the click)."""
+    def open_(c):
+        return c not in cells and c[1] != floor_y
+    best = None
+    for dx in range(-4, 5):
+        for dy in range(-5, 5):
+            for dz in range(-4, 5):
+                f = (pos[0] + dx, pos[1] + dy, pos[2] + dz)
+                if not (open_(f) and open_((f[0], f[1] + 1, f[2]))):
+                    continue
+                d = (dx * dx + (dy + 1.12) ** 2 + dz * dz) ** 0.5  # eye (feet + 1.62) to the block's centre
+                if d > 4:
+                    continue
+                seen = clear_ray(cells, (f[0] + 0.5, f[1] + 1.62, f[2] + 0.5), pos)
+                key = (not seen, dy < 0, round(d, 3), -dy, dx, dz)
+                if best is None or key < best[0]:
+                    best = (key, f)
+    if best is None:
+        raise SystemExit(f'build: no open place within reach of {list(pos)} to click it from')
+    x, y, z = best[1]
+    return [x + 0.5, y, z + 0.5]
+
+
+INPUT_KEYS = {'tick', 'action', 'pos', 'command', 'state'}
+
+
+def from_build(path, ticks, floor):
+    """The machine a build file describes, in slot 0: a structure (.nbt or .schem) or a manifest (.json)."""
+    path = Path(path)
+    manifest = {'structure': path.name}
+    if path.suffix == '.json':
+        manifest = json.loads(path.read_text())
+        unused = sorted(set(manifest) - {'build', 'structure', 'inputs', 'measure_ticks'})
+        if unused:
+            print(f'build: {path.name}: not applied by this tool: {", ".join(unused)}', file=sys.stderr)
+        if 'structure' not in manifest:
+            raise SystemExit(f'build: {path.name}: a manifest names its structure ("structure": "x.schem")')
+    structure = path.parent / manifest['structure']
+    if structure.suffix not in ('.nbt', '.schem'):
+        raise SystemExit(f'build: {structure}: a structure is a .nbt or a .schem')
+    cells = structure_cells(structure)
+    if not cells:
+        raise SystemExit(f'build: {structure} places no blocks')
+    lo = [min(p[k] for p in cells) for k in range(3)]
+    hi = [max(p[k] for p in cells) for k in range(3)]
+    if floor:
+        lo[1] -= 1
+    # A tall build starts lower, so its top and margin stay under the build limit.
+    origin = (ORIGIN[0], min(ORIGIN[1], 319 - BUILD_MARGIN - hi[1]), ORIGIN[2])
+    at = lambda p: [origin[k] + p[k] for k in range(3)]
+    placed = [f'setblock {" ".join(map(str, at(pos)))} {state}{nbt}'
+              for pos, (state, nbt) in sorted(cells.items(), key=lambda c: (c[0][1], c[0][0], c[0][2]))]
+    if floor:
+        placed.insert(0, f'fill {origin[0] + lo[0]} {origin[1] + lo[1]} {origin[2] + lo[2]} '
+                         f'{origin[0] + hi[0]} {origin[1] + lo[1]} {origin[2] + hi[2]} {floor}')
+    box = [origin[k] + lo[k] - BUILD_MARGIN for k in range(3)] + [origin[k] + hi[k] + BUILD_MARGIN for k in range(3)]
+    if box[1] < -64:
+        raise SystemExit(f'build: {structure} is {hi[1] - lo[1] + 1} blocks tall; with its margin it must fit in -64..319')
+    centre = [(box[0] + box[3]) / 2, box[4] + 4.0, (box[2] + box[5]) / 2]
+    ticks = ticks if ticks is not None else int(manifest.get('measure_ticks', 40))
+    # Each lever's power as the clicks before an input leave it, so an input with a "state" that its click would
+    # undo stops here, before either game starts. That holds while only clicks have run: a command input can
+    # change a lever, so after one the saved state says nothing, and what each game's click left decides (left).
+    powered = {pos: 'powered=true' in state for pos, (state, _) in cells.items()}
+    events = {}
+    inputs = manifest.get('inputs', [])
+    for n, step in sorted(enumerate(inputs), key=lambda e: int(e[1]['tick'])):
+        unknown = sorted(set(step) - INPUT_KEYS)
+        if unknown:
+            print(f'build: input {n}: not applied by this tool: {", ".join(unknown)}', file=sys.stderr)
+        tick, action, want = int(step['tick']), step.get('action'), step.get('state')
+        if tick >= ticks:
+            print(f'build: input {n} at tick {tick} never runs: the run steps {ticks} ticks', file=sys.stderr)
+        if want not in (None, 'on', 'off') or (want is not None and action not in CLICKED):
+            raise SystemExit(f'build: input {n}: "state" is "on" or "off", on a lever or a button')
+        if action in CLICKED:
+            pos = tuple(step['pos'])
+            name = cells.get(pos, ('air', ''))[0].split('[')[0].removeprefix('minecraft:')
+            if not (name == 'lever' if action == 'lever' else name.endswith('_button')):
+                raise SystemExit(f'build: input {n}: {action} at {list(pos)}, but the structure has {name} there')
+            if action == 'button' and want == 'off':
+                raise SystemExit(f'build: input {n}: a click presses a button; it cannot turn one off')
+            if action == 'lever' and powered is not None:
+                if want is not None and powered[pos] == (want == 'on'):
+                    raise SystemExit(f'build: input {n}: the lever at {list(pos)} is already {want} at tick {tick} '
+                                     '(as saved, and after the clicks before it); its click would turn it '
+                                     + ('off' if want == 'on' else 'on'))
+                powered[pos] = not powered[pos]
+            event = {'use': at(pos), 'stand': at(stand_point(cells, lo[1] if floor else None, pos)), 'back': centre}
+            if want:
+                event['want'] = want
+        elif action == 'command':
+            event = move(step['command'], origin)
+            powered = None
+        else:
+            raise SystemExit(f'build: input {n}: action {action!r}; this tool runs lever, button and command')
+        events.setdefault(tick, []).append(event)
+    return {'name': manifest.get('build', structure.stem), 'setup': placed, 'events': events, 'box': box,
+            'ticks': ticks, 'origin': list(origin), 'centre': centre}
+
+
+def unplaced(m, frame):
+    """The blocks a build's setup placed that the snapshot after it doesn't have: [(pos, wanted id, found)].
+    A setblock that fails (a block renamed since the build was saved, SNBT the game refuses) fails the same way
+    on both sides, so the diff alone would call the missing blocks identical."""
+    out = []
+    for line in m['setup']:
+        w = line.split(' ', 4)
+        if w[0] != 'setblock':
+            continue
+        pos = (int(w[1]), int(w[2]), int(w[3]))
+        want = re.split(r'[\[{]', w[4], maxsplit=1)[0]
+        want = want if ':' in want else 'minecraft:' + want
+        got = re.split(r'[\[ ]', frame['blocks'].get(pos, 'minecraft:air'), maxsplit=1)[0]
+        if got != want:
+            out.append((pos, want, got))
+    return out
+
+
+def clicks(m):
+    """A machine's clicks in the order they run."""
+    return [e for tick in sorted(m['events']) if tick < m['ticks'] for e in m['events'][tick] if isinstance(e, dict)]
+
+
+def left(event, state, side):
+    """Stops the run if a click left its switch in another state than its input's "state". state is the block
+    as that game has it right after the click: the saved state and the clicks before it (from_build) say
+    nothing once a command input has changed the switch."""
+    want = event.get('want')
+    if want and ('powered=true' in state) != (want == 'on'):
+        x, y, z = event['use']
+        raise SystemExit(f'{side}: the click on {x} {y} {z} left {state}, and its input\'s "state" is "{want}"')
 
 
 def norm(state):
@@ -293,6 +611,15 @@ def clean_blocks(lines, signals=()):
     return out
 
 
+def view_centre(batch):
+    """Where both games stand: over a build file's machine, or the middle of the eight slots."""
+    m = batch[0][1]
+    if 'centre' in m:
+        return tuple(m['centre'])
+    ox, oy, oz = ORIGIN
+    return (ox + SPACING * 3.5, oy + 6.0, oz + 4.0)
+
+
 # ---- vanilla -----------------------------------------------------------------------------------
 
 def run_vanilla(batch, args, work):
@@ -309,8 +636,7 @@ def run_vanilla(batch, args, work):
     shutil.copy(mod, game_dir / 'mods')
     natives = work / 'natives'
     pb.extract_natives(jars, natives)
-    ox, oy, oz = ORIGIN
-    centre = (ox + SPACING * 3.5, oy + 6.0, oz + 4.0)
+    centre = view_centre(batch)
     machines = []
     for _, m in batch:
         entry = dict(m)
@@ -352,6 +678,8 @@ def run_vanilla(batch, args, work):
             result[e['machine']] = [
                 {'tick': s['tick'], 'blocks': clean_blocks(s['blocks'], s['signals']), 'entities': s['entities']}
                 for s in e['snapshots']]
+            for click, state in zip(clicks(next(m for _, m in batch if m['name'] == e['machine'])), e['clicked']):
+                left(click, state, 'vanilla')
         if e.get('event') == 'timeout':
             raise SystemExit('vanilla driver timed out in ' + e.get('phase', '?'))
     return result
@@ -379,6 +707,33 @@ class Ctl:
         return self.json('simulation')['game_time']
 
 
+def click(ctl, event):
+    """A player's right-click on a lever or button: stand over it in creative, click, and wait until the
+    server's block has changed, so the click is in before the tick is stepped. A button still pressed doesn't
+    change on a click, in vanilla too, so that click isn't waited for. (Vanilla's side uses the block on its
+    server directly, without the reach and line-of-sight checks this click goes through.) The block the click
+    left is checked against the input's "state" (left)."""
+    x, y, z = event['use']
+    def state():
+        return ctl.json('simulation', 'blocks', x, y, z, x, y, z)['blocks']
+    before = state()
+    pressed = any(b[3].split('[')[0].endswith('_button') and 'powered=true' in b[3] for b in before)
+    ctl.command('gamemode creative')
+    ctl.run('tp', *event['stand'])
+    time.sleep(0.2)
+    ctl.run('interact', x, y, z)
+    for _ in range(300):
+        after = before if pressed else state()
+        if after != before or pressed:
+            break
+        time.sleep(0.01)
+    else:
+        raise SystemExit(f'horizon: the click on {x} {y} {z} did not change the block')
+    left(event, after[0][3] if after else 'minecraft:air', 'horizon')
+    ctl.run('tp', *event['back'])
+    ctl.command('gamemode spectator')
+
+
 def run_horizon(batch, args, work):
     ctl_path = ROOT / 'target' / args.profile / ('horizon-ctl.exe' if os.name == 'nt' else 'horizon-ctl')
     sock = work / 'horizon.sock'
@@ -394,9 +749,8 @@ def run_horizon(batch, args, work):
                             env=env, capture_output=True, text=True, timeout=900)
     if launch.returncode:
         raise SystemExit('horizon launch failed: ' + launch.stdout + launch.stderr)
-    ox, oy, oz = ORIGIN
     ctl.command('gamemode spectator')
-    ctl.run('tp', ox + SPACING * 3.5, oy + 6.0, oz + 4.0)
+    ctl.run('tp', *view_centre(batch))
     time.sleep(8)
     result = {}
     try:
@@ -425,7 +779,10 @@ def run_horizon(batch, args, work):
             snapshot(0)
             for tick in range(m['ticks']):
                 for line in m['events'].get(tick, []):
-                    ctl.command(line)
+                    if isinstance(line, dict):
+                        click(ctl, line)
+                    else:
+                        ctl.command(line)
                 before = ctl.game_time()
                 ctl.command('tick step 1')
                 for _ in range(200):
@@ -469,11 +826,18 @@ def diff_frames(a, b):
     return None
 
 
+def save(keep, vanilla, horizon, machines):
+    keep = Path(keep)
+    keep.mkdir(parents=True, exist_ok=True)
+    dump = lambda t: {k: [{'tick': f['tick'], 'blocks': {','.join(map(str, q)): s for q, s in f['blocks'].items()}, 'entities': f['entities']} for f in v] for k, v in t.items()}
+    (keep / 'timelines.json').write_text(json.dumps({'vanilla': dump(vanilla), 'horizon': dump(horizon), 'machines': [m for _, m in machines]}))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--machines', type=int, default=24, help='machines to run: the hand-built ones, then soups')
     p.add_argument('--seed', type=int, default=1)
-    p.add_argument('--ticks', type=int, default=40)
+    p.add_argument('--ticks', type=int, help='ticks to step (default 40, or a manifest\'s measure_ticks)')
     p.add_argument('--only', nargs='*', help='machine names')
     p.add_argument('--profile', default='fast', help='the cargo profile of the built horizon-client and horizon-ctl')
     p.add_argument('--resources', default=str(lab.RESOURCES))
@@ -481,9 +845,17 @@ def main():
                    help='keep only the setup commands within R blocks of this offset from the machine\'s origin')
     p.add_argument('--drop', nargs='*', type=int, default=[], help='with --near: leave out these setblock commands (by index)')
     p.add_argument('--keep', help='write the machines and both timelines here')
+    p.add_argument('--build', metavar='FILE', help='run this build instead: a structure (.nbt or .schem) or a manifest '
+                   '(.json, the shape of #4187: structure, inputs, measure_ticks)')
+    p.add_argument('--floor', metavar='BLOCK', help='with --build: lay a floor of BLOCK one below the build')
     p.add_argument('--skip-vanilla', help='reuse this vanilla timelines file (from --keep)')
     args = p.parse_args()
-    machines = build(args.machines, args.seed, args.ticks, args.only)
+    if args.build:
+        machines = [(0, from_build(args.build, args.ticks, args.floor))]
+    else:
+        if args.floor:
+            p.error('--floor goes with --build')
+        machines = build(args.machines, args.seed, args.ticks or 40, args.only)
     if args.near:
         machines = [(b, narrow(m, args.near, args.drop)) for b, m in machines]
     work = ROOT / '.local' / 'redstone-diff'
@@ -499,6 +871,15 @@ def main():
             vanilla = {k: [{'tick': f['tick'], 'blocks': {tuple(map(int, q.split(','))): s for q, s in f['blocks'].items()}, 'entities': f['entities']} for f in v] for k, v in vanilla.items()}
         else:
             vanilla.update(run_vanilla(batch, args, work))
+            if args.keep:
+                save(args.keep, vanilla, {}, machines)  # kept if Horizon's side stops
+        for _, m in batch:
+            missing = 'origin' in m and vanilla.get(m['name']) and unplaced(m, vanilla[m['name']][0])
+            if missing:
+                for pos, want, got in missing[:6]:
+                    print(f'    {pos}: placed {want}, found {got}', file=sys.stderr)
+                raise SystemExit(f'build: {len(missing)} of the build\'s blocks did not place in vanilla (above); '
+                                 'a comparison of the rest would hide them')
         horizon.update(run_horizon(batch, args, work))
     different = 0
     for _, m in machines:
@@ -516,12 +897,10 @@ def main():
         tick, rows = d
         print(f'{name}: DIFFERS from tick {tick}: {len(rows)} blocks')
         for pos, x, y in rows[:6]:
-            print(f'    {pos}: vanilla {x}  horizon {y}')
+            offset = f' (offset {pos[0] - m["origin"][0]} {pos[1] - m["origin"][1]} {pos[2] - m["origin"][2]})' if 'origin' in m else ''
+            print(f'    {pos}{offset}: vanilla {x}  horizon {y}')
     if args.keep:
-        keep = Path(args.keep)
-        keep.mkdir(parents=True, exist_ok=True)
-        dump = lambda t: {k: [{'tick': f['tick'], 'blocks': {','.join(map(str, q)): s for q, s in f['blocks'].items()}, 'entities': f['entities']} for f in v] for k, v in t.items()}
-        (keep / 'timelines.json').write_text(json.dumps({'vanilla': dump(vanilla), 'horizon': dump(horizon), 'machines': [m for _, m in machines]}))
+        save(args.keep, vanilla, horizon, machines)
     print(f'{different} of {len(machines)} machines differ')
     return 1 if different else 0
 
