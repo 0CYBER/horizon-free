@@ -122,12 +122,19 @@ impl Game<'_> {
     /// `ShulkerBullet.hurtServer` from a player's blow: the hurt sound, fifteen crit
     /// particles (`sendParticles`, spread 0.2) and `destroy`. The blow is
     /// `Player.attack` on a target that is not a mob: its sounds, then the swing.
+    /// A blow with neither base nor enchantment damage (a bare hand under
+    /// Weakness) skips `hurtOrSimulate`: the bullet stays and nothing plays.
     pub(super) fn hit_shulker_bullet(&mut self, i: usize) {
-        let (_, _, _, magic) = self.melee_damage(
+        let ((_, _, _, magic), admitted) = self.melee_damage_with_admission(
             "minecraft:shulker_bullet",
             false,
             Some(self.creatures.projectiles[i].id),
         );
+        if !admitted {
+            self.reset_attack_strength();
+            self.swing_arm();
+            return;
+        }
         let sweep = self.sweep_before_hit("minecraft:shulker_bullet", false);
         let p = self.remove_projectile_at(i);
         let at = [p.position.x, p.position.y, p.position.z];

@@ -188,12 +188,20 @@ impl Game<'_> {
     }
 
     /// The attacker's side of `Player.attack` (the host, or a guest swapped
-    /// in): the damage, the charge reset and the swing.
+    /// in): the damage, the charge reset and the swing. None when the blow has
+    /// neither base nor enchantment damage (a bare hand under Weakness):
+    /// `Player.attack` then skips the hurt, so the victim's shoulder parrots
+    /// stay and no sound plays.
     pub(super) fn pvp_strike(&mut self, victim: u32) -> Option<Strike> {
         let p = self.player.as_ref()?;
         let from = [p.position.x, p.position.y, p.position.z];
-        let (amount, scale, crit, magic) =
-            self.melee_damage("minecraft:player", true, Some(victim));
+        let ((amount, scale, crit, magic), admitted) =
+            self.melee_damage_with_admission("minecraft:player", true, Some(victim));
+        if !admitted {
+            self.attack_ticks = 0;
+            self.swing_arm();
+            return None;
+        }
         let sweep = self.sweep_attack_position(scale, crit, "minecraft:player");
         let (strength, knockback_attack) = self.extra_knockback("minecraft:player", scale);
         let (xd, zd) = self.extra_knockback_direction();

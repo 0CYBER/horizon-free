@@ -132,6 +132,104 @@ fn a_hit_that_deals_no_damage_has_no_knockback_anger_or_exhaustion() {
     );
 }
 
+/// Look at the center of `area`.
+fn aim_at_box(game: &mut Game<'_>, area: horizon_core::geometry::Aabb) {
+    let (lo, hi) = (area.min_position(), area.max_position());
+    let center = [
+        (lo.x + hi.x) / 2.0,
+        (lo.y + hi.y) / 2.0,
+        (lo.z + hi.z) / 2.0,
+    ];
+    let eye = game.eye_position().expect("player");
+    let (dx, dy, dz) = (center[0] - eye[0], center[1] - eye[1], center[2] - eye[2]);
+    game.yaw = (-dx).atan2(dz).to_degrees() as f32;
+    game.pitch = (-dy).atan2((dx * dx + dz * dz).sqrt()).to_degrees() as f32;
+}
+
+/// A bare hand under Weakness (`ATTACK_DAMAGE` 1 - 4, clamped to 0): `Player.attack`'s
+/// `baseDamage > 0.0F || magicBoost > 0.0F` gate holds for every target, not only mobs. A
+/// creative player's punch leaves a boat and a minecart standing (`VehicleEntity.hurtServer`
+/// is never reached), a shulker bullet keeps flying (`ShulkerBullet.hurtServer` is skipped),
+/// and a blow on another player never reaches `Player.hurtServer`. `Player.onAttack` still
+/// starts the attack strength again each time.
+#[test]
+#[ignore = "daily"]
+fn a_hit_that_deals_no_damage_leaves_vehicles_bullets_and_players_alone() {
+    let mut game = game(true);
+    set_base(
+        game.player.as_mut().unwrap(),
+        "minecraft:attack_damage",
+        0.0,
+    );
+    assert!(game.run_command("summon minecraft:oak_boat 0.5 64.0 2.5 {NoGravity:1b}"));
+    assert_eq!(game.boats.len(), 1, "the boat was summoned");
+    let area = game.boats[0].bounds();
+    aim_at_box(&mut game, area);
+    assert!(game.attack(), "the attack reached the boat");
+    assert_eq!(
+        game.boats.len(),
+        1,
+        "a creative punch with no damage broke the boat"
+    );
+    assert_eq!(
+        game.attack_ticks, 0,
+        "Player.onAttack did not reset the charge"
+    );
+
+    game.run_command("kill @e[type=minecraft:oak_boat]");
+    game.attack_ticks = 20;
+    assert!(game.run_command("summon minecraft:minecart 0.5 64.0 2.5 {NoGravity:1b}"));
+    assert_eq!(game.carts.len(), 1, "the minecart was summoned");
+    let area = game.carts[0].bounds();
+    aim_at_box(&mut game, area);
+    assert!(game.attack(), "the attack reached the minecart");
+    assert_eq!(
+        game.carts.len(),
+        1,
+        "a creative punch with no damage broke the minecart"
+    );
+    assert_eq!(
+        game.attack_ticks, 0,
+        "Player.onAttack did not reset the charge"
+    );
+
+    game.attack_ticks = 20;
+    let mut bullet = horizon_client::projectiles::Projectile::new(
+        horizon_client::projectiles::ProjectileKind::ShulkerBullet {
+            target: None,
+            dir: None,
+            steps: 0,
+            delta: [0.0; 3],
+            seed: 0,
+        },
+        Vec3::new(0.5, 65.0, 2.5),
+        None,
+    );
+    bullet.id = game.take_entity_id();
+    let id = bullet.id;
+    game.creatures.projectiles.push(bullet);
+    let i = game.creatures.projectiles.len() - 1;
+    game.hit_shulker_bullet(i);
+    assert!(
+        game.creatures.projectiles.iter().any(|p| p.id == id),
+        "a punch with no damage destroyed the shulker bullet"
+    );
+    assert_eq!(
+        game.attack_ticks, 0,
+        "Player.onAttack did not reset the charge"
+    );
+
+    game.attack_ticks = 20;
+    assert!(
+        game.pvp_strike(13).is_none(),
+        "a blow with no damage went on to hurt the other player"
+    );
+    assert_eq!(
+        game.attack_ticks, 0,
+        "Player.onAttack did not reset the charge"
+    );
+}
+
 /// `LivingEntity.getKnockback` halves the attacker's `ATTACK_KNOCKBACK` attribute:
 /// `causeExtraKnockback` adds it on top of the 0.4 `dealDefaultKnockback` already applied,
 /// halving what the default left.

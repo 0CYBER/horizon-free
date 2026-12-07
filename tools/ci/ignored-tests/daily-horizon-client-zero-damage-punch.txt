@@ -1,0 +1,3 @@
+# A punch with no damage on a non-mob target: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::melee::hit_tests::a_hit_that_deals_no_damage_leaves_vehicles_bullets_and_players_alone lib daily resources

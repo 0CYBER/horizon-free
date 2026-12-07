@@ -11,7 +11,7 @@ impl Game<'_> {
         self.remote.is_none() && self.pvp_legacy_rules()
     }
 
-    /// `melee_damage` under legacy rules: (damage, attack strength, critical, enchanted).
+    /// `melee_damage_with_admission` under legacy rules: (damage, attack strength, critical, enchanted).
     /// The strength is always full: 1.8.9 had no cooldown.
     pub(super) fn legacy_melee_damage(
         &mut self,
