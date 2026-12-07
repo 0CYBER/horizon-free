@@ -79,6 +79,8 @@ pub struct PartRegistrar {
     pub(crate) dimensions: Vec<DimensionInfo>,
     pub(crate) dimension_shape: fn(&crate::DimensionSettings) -> bool,
     pub(crate) chunk_generators: Vec<ChunkGeneratorInfo>,
+    /// `(level, generator, mod)` of each `replace_level_generator`.
+    pub(crate) level_generators: Vec<(Box<str>, Box<str>, &'static str)>,
     pub(crate) biome_sources: Vec<BiomeSourceInfo>,
     pub(crate) density_function_types: Vec<DensityFunctionTypeInfo>,
     pub(crate) refused: Vec<String>,
@@ -126,6 +128,7 @@ impl PartRegistrar {
             dimensions: Vec::new(),
             dimension_shape: |_| false,
             chunk_generators: Vec::new(),
+            level_generators: Vec::new(),
             biome_sources: Vec::new(),
             density_function_types: Vec::new(),
             refused: Vec::new(),
@@ -319,6 +322,11 @@ pub(crate) fn install_registrar(
         structure_types: registrar.structure_types,
         dimensions: registrar.dimensions,
         chunk_generators: registrar.chunk_generators,
+        level_generators: registrar
+            .level_generators
+            .into_iter()
+            .map(|(level, generator, _)| (level, generator))
+            .collect(),
         biome_sources: registrar.biome_sources,
         density_function_types: registrar.density_function_types,
         warnings: registrar.warnings,

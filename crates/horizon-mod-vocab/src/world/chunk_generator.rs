@@ -110,6 +110,17 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     }
 }
 
+/// The vanilla levels whose generator a mod replaced (`replace_level_generator`), `(level,
+/// generator id)`, for the executable to hand to the engine before any world opens.
+// hidden: the game's startup adapter reads them; mods declare them through the registrar.
+#[doc(hidden)]
+pub fn level_generator_replacements() -> Vec<(String, String)> {
+    crate::parts::installed_level_generator_list()
+        .iter()
+        .map(|(level, generator)| (level.to_string(), generator.to_string()))
+        .collect()
+}
+
 /// A registered API generator, before the game builds its worker adapter.
 pub(crate) struct ChunkGeneratorInfo {
     pub(crate) id: Box<str>,

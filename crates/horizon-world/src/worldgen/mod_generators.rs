@@ -107,3 +107,33 @@ pub fn install_mod_chunk_generators(
 pub fn mod_chunk_generators() -> &'static ModChunkGenerators {
     MOD_GENERATORS.get().unwrap_or(&EMPTY)
 }
+
+/// The vanilla levels a mod's generator owns, `level` → generator id (`replace_level_generator`).
+/// Set once, with the generators.
+pub type LevelGeneratorReplacements = BTreeMap<String, String>;
+
+static LEVEL_REPLACEMENTS: OnceLock<LevelGeneratorReplacements> = OnceLock::new();
+static NO_REPLACEMENTS: LevelGeneratorReplacements = BTreeMap::new();
+
+/// Install the process-wide table once; a second installation keeps the first.
+pub fn install_level_generator_replacements(
+    replacements: LevelGeneratorReplacements,
+) -> Result<(), LevelGeneratorReplacements> {
+    LEVEL_REPLACEMENTS.set(replacements)
+}
+
+/// The installed replacements: empty until the executable installs the mods'.
+pub fn level_generator_replacements() -> &'static LevelGeneratorReplacements {
+    LEVEL_REPLACEMENTS.get().unwrap_or(&NO_REPLACEMENTS)
+}
+
+/// `stem` (a level stem as JSON) with its generator's type swapped for `generator`, keeping the
+/// stem's own settings and biome source: the stem `{"type": generator, "settings": ...,
+/// "biome_source": ...}` the level would have been given. None when the stem has no generator object.
+pub fn with_generator_type(stem: &serde_json::Value, generator: &str) -> Option<serde_json::Value> {
+    let mut stem = stem.clone();
+    stem.get_mut("generator")?
+        .as_object_mut()?
+        .insert("type".to_owned(), generator.into());
+    Some(stem)
+}
