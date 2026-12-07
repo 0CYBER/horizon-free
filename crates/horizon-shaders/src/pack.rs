@@ -252,7 +252,8 @@ impl Pack {
     }
 }
 
-/// `a/./b/../c` → `a/c`; `None` for a path that climbs out of `shaders`.
+/// `a/./b/../c` → `a/c`; `None` for a path that climbs out of `shaders` or names a drive (`C:/x`, `C:x`),
+/// which `Path::join` would take in place of the pack's folder.
 pub(crate) fn normalize(path: &str) -> Option<String> {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split(['/', '\\']) {
@@ -260,6 +261,13 @@ pub(crate) fn normalize(path: &str) -> Option<String> {
             "" | "." => {}
             ".." => {
                 parts.pop()?;
+            }
+            _ if part.contains(':')
+                || !Path::new(part)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))) =>
+            {
+                return None;
             }
             _ => parts.push(part),
         }
@@ -291,6 +299,17 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_path_naming_a_drive_is_refused() {
+        assert_eq!(normalize("C:/Windows/win.ini"), None);
+        assert_eq!(normalize("C:x"), None);
+        assert_eq!(normalize("lib/../C:\\x"), None);
+        assert_eq!(
+            normalize("/lib/common.glsl").as_deref(),
+            Some("lib/common.glsl")
+        );
     }
 
     #[test]
