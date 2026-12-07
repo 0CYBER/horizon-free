@@ -3842,8 +3842,18 @@ impl Game<'_> {
     }
     /// The game's file of tag `ns:path` of `registry`, or `None` when a part of
     /// the id is no path segment vanilla would read (`FileUtil.isValidPathSegment`),
-    /// so a tag such as `#../..` never reaches outside the game's files.
+    /// so a tag such as `#../..` never reaches outside the game's files, or
+    /// when a world pack's `filter` hides it.
     fn tag_file(&self, registry: &str, ns: &str, path: &str) -> Option<std::path::PathBuf> {
+        if self.world_tables.as_ref().is_some_and(|tables| {
+            horizon_world::pack_filter::any_hides(
+                &tables.filters,
+                ns,
+                &format!("tags/{registry}/{path}.json"),
+            )
+        }) {
+            return None;
+        }
         let segment = |s: &str| {
             !s.is_empty()
                 && s != "."

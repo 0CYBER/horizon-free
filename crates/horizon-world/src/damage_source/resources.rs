@@ -59,6 +59,8 @@ pub fn resource_tags<T: Clone + Ord>(
     for (id, bytes) in resource_files(root, "tags/damage_type")? {
         files.entry(id).or_default().push(bytes);
     }
+    // A pack's filter hides the root's own tag files, the exported ones too.
+    files.retain(|id, _| !overlay.hides_id("tags/damage_type", id));
     for (id, versions) in overlay.tag_kind("damage_type") {
         files
             .entry(id)

@@ -574,6 +574,8 @@ impl SyncData {
                 }
                 damage_entries = Some(decoded);
             } else if PACK_REGISTRIES.contains(key) {
+                // A pack's filter hides the root's own entries.
+                entries.retain(|((ns, p), _, _)| !overlay.hides(ns, &format!("{path}/{p}.json")));
                 if *key == "minecraft:dimension_type" {
                     mod_dimension_types(
                         horizon_world::worldgen::overrides::mod_dimensions(),
@@ -907,7 +909,10 @@ impl SyncData {
                 Some((ns, path)) => format!("{ns}/{path}"),
                 None => key.clone(),
             };
-            if key != "minecraft:dialog" && overlay.tag_kind(&kind).next().is_none() {
+            if key != "minecraft:dialog"
+                && overlay.hidden.is_empty()
+                && overlay.tag_kind(&kind).next().is_none()
+            {
                 continue;
             }
             Self::merge_registry_tags(tags, root, overlay, builtin, dynamic, key, &kind);
@@ -935,8 +940,13 @@ impl SyncData {
         let mut raw: HashMap<String, TagLayers> = HashMap::new();
         let mut own = BTreeMap::new();
         walk(&root.join("tags").join(kind), &mut own, false);
+        // A pack's filter hides the game's own tag files.
+        let folder = format!("tags/{kind}");
         for (name, value) in own {
-            raw.entry(qualified(&name)).or_default().push(&value);
+            let id = qualified(&name);
+            if !overlay.hides_id(&folder, &id) {
+                raw.entry(id).or_default().push(&value);
+            }
         }
         for (id, packs) in overlay.tag_kind(kind) {
             for bytes in packs {

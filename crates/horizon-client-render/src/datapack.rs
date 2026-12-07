@@ -10,6 +10,7 @@ use std::{
 };
 use {
     horizon_core::nbt::Tag,
+    horizon_world::pack_filter::PackFilter,
     horizon_world::worldgen::{
         overrides,
         overrides::{PackFile, WorldgenOverrides},
@@ -90,10 +91,15 @@ impl DataPack {
             })
             .unwrap_or_default()
     }
+    /// The `filter` section of `pack.mcmeta` (`ResourceFilterSection`): what
+    /// the pack hides of every pack below it, the built-in one included.
+    pub fn filter(&self) -> Option<PackFilter> {
+        PackFilter::from_meta(&self.id, &self.mcmeta())
+    }
     /// The `pack.mcmeta` as JSON, empty when it is missing or unreadable.
     fn mcmeta(&self) -> serde_json::Value {
         self.read("pack.mcmeta")
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| crate::packs::parse_meta(&b))
             .unwrap_or_default()
     }
 }
@@ -754,6 +760,10 @@ pub struct DataStore {
     pub files: BTreeMap<String, Vec<Vec<u8>>>,
     /// Functions that failed to parse (id, message), for logging.
     pub errors: Vec<(String, String)>,
+    /// The loaded packs' `pack.mcmeta` filters, lowest pack first. Each has
+    /// already hidden what it matches of the packs below it here; the tables
+    /// apply them to the resource root, below every pack.
+    pub filters: Vec<PackFilter>,
 }
 /// `<kind-dir>/<ns>:<path>` for a pack file the content tables read:
 /// `recipe/`, `recipe_filter/`, `loot_table/`, `advancement/`, `trade_set/`,
@@ -778,6 +788,14 @@ fn content_id(file: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{kind}/{ns}:{}", rest.strip_suffix(".json")?))
+}
+/// Whether `filter` hides the file a [`DataStore::files`] key names:
+/// `<kind>/<ns>:<path>` is `data/<ns>/<kind>/<path>.json`, tags included
+/// (`tags/<ns>:<registry>/<path>`).
+pub fn hides_content(filter: &PackFilter, key: &str) -> bool {
+    key.split_once('/')
+        .and_then(|(kind, id)| Some((kind, id.split_once(':')?)))
+        .is_some_and(|(kind, (ns, path))| filter.hides(ns, &format!("{kind}/{path}.json")))
 }
 /// `ns:path` for a file `data/<ns>/<kind>/<path>.<ext>`.
 fn resource_id(file: &str, kind: &str, ext: &str) -> Option<String> {
@@ -894,6 +912,12 @@ impl DataStore {
         // when a lower pack's copy of that function failed.
         let mut failed_functions = std::collections::BTreeSet::<String>::new();
         for pack in packs {
+            // `MultiPackResourceManager`: a pack's filter hides the matching
+            // files of every pack pushed before it.
+            if let Some(filter) = pack.filter() {
+                s.hide_lower(&filter);
+                s.filters.push(filter);
+            }
             // `tags` walks the whole tags tree, so a `tags/function` file is
             // listed by both kinds: handle every file once.
             let mut seen = std::collections::BTreeSet::new();
@@ -1027,6 +1051,33 @@ impl DataStore {
                 .retain(|id, value| conditions.allows_id(value, "item_modifier", id));
         }
         s
+    }
+    /// Drops what the packs loaded so far hold of the files `filter` hides
+    /// (`FallbackResourceManager`'s `PackEntry.filterAll`): a filtering
+    /// pack and the packs above it start those ids afresh.
+    fn hide_lower(&mut self, filter: &PackFilter) {
+        // `ns:path` of the files `data/<ns>/<folder>/<path><ext>`.
+        let hidden = |folder: &str, id: &str, ext: &str| {
+            id.split_once(':')
+                .is_some_and(|(ns, path)| filter.hides(ns, &format!("{folder}/{path}{ext}")))
+        };
+        self.files.retain(|key, _| !hides_content(filter, key));
+        self.functions
+            .retain(|id, _| !hidden("function", id, ".mcfunction"));
+        self.errors
+            .retain(|(id, _)| !hidden("function", id, ".mcfunction"));
+        self.function_tags
+            .retain(|id, _| !hidden("tags/function", id, ".json"));
+        self.predicates
+            .retain(|id, _| !hidden("predicate", id, ".json"));
+        self.item_modifiers
+            .retain(|id, _| !hidden("item_modifier", id, ".json"));
+        self.slot_sources
+            .retain(|id, _| !hidden("slot_source", id, ".json"));
+        self.slot_source_errors
+            .retain(|(id, _)| !hidden("slot_source", id, ".json"));
+        self.slot_source_tags
+            .retain(|id, _| !hidden("tags/slot_source", id, ".json"));
     }
     /// `ServerFunctionLibrary.getTag`: only valid function tags expand
     /// (nested tags included, each function once, each tag resolved once).
@@ -1578,6 +1629,47 @@ pub fn worldgen_overrides_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `MultiPackResourceManager`: a pack's `filter` hides the matching files
+    /// of the packs below it, never its own.
+    #[test]
+    fn a_higher_packs_filter_hides_the_lower_packs_files() {
+        let root = std::env::temp_dir().join(format!("hz-pack-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write("a_lower/pack.mcmeta", r#"{"pack":{"description":"lower"}}"#);
+        write("a_lower/data/test/function/lower.mcfunction", "say lower");
+        write("a_lower/data/test/recipe/lower.json", "{}");
+        write(
+            "a_lower/data/test/tags/function/load.json",
+            r#"{"values":["test:lower"]}"#,
+        );
+        // With a byte order mark, which the metadata reader skips as discovery's does.
+        write(
+            "b_higher/pack.mcmeta",
+            concat!(
+                "\u{FEFF}",
+                r#"{"pack":{"description":"higher"},
+                "filter":{"block":[{"namespace":"test","path":"^function/|^recipe/"}]}}"#
+            ),
+        );
+        write(
+            "b_higher/data/test/function/higher.mcfunction",
+            "say higher",
+        );
+        let packs = discover_folder(&root);
+        let store = DataStore::load(&packs.iter().collect::<Vec<_>>());
+        assert_eq!(store.functions.keys().collect::<Vec<_>>(), ["test:higher"]);
+        assert!(!store.files.contains_key("recipe/test:lower"));
+        // `tags/function/` doesn't match `^function/`: the tag stays.
+        assert!(store.function_tags.contains_key("test:load"));
+        assert_eq!(store.filters.len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     /// A winning definition that cannot be read fails the load: the lower pack's is no fallback.
     #[cfg(unix)]

@@ -18,7 +18,7 @@ pub mod lang;
 pub mod nbt_path;
 pub mod nbt_value;
 pub mod particle_type;
-pub mod pattern;
+pub use horizon_world::pattern;
 pub mod potions;
 pub mod registries;
 pub mod scoreboard;

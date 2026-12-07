@@ -61,6 +61,7 @@ impl RecipeFilters {
             let dir = root.join("data").join(&ns).join("recipe_filter");
             read_dir(&dir, &format!("{ns}:"), &mut files);
         }
+        files.retain(|id, _| !overlay.hides_id("recipe_filter", id));
         for (id, versions) in overlay.kind("recipe_filter") {
             files.insert(id.to_owned(), PackOverlay::top(versions).to_vec());
         }

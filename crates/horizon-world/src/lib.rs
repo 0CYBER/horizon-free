@@ -112,6 +112,8 @@ pub mod native_load_hooks;
 pub mod native_worldgen_hooks;
 pub mod object_open_map;
 pub mod object_open_set;
+pub mod pack_filter;
+pub mod pattern;
 pub mod piston_movement;
 pub mod piston_push;
 pub mod piston_shape;

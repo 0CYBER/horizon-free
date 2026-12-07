@@ -76,14 +76,20 @@ pub fn sources(root: &Path, overlay: &PackOverlay) -> Result<Vec<(String, Value)
         .conditions
         .with_mod_inventory(inventory.server_ids())
         .with_diagnostics();
+    // A pack's filter hides the root's own files (`FallbackResourceManager`).
     for file in &horizon_world::json_folder::read(&root.join("data/minecraft/recipe"))?.files {
-        sources.push((file.name.clone(), file.bytes()?.to_vec()));
+        if !overlay.hides_id("recipe", &file.name) {
+            sources.push((file.name.clone(), file.bytes()?.to_vec()));
+        }
     }
     for namespace in crate::content_namespaces::namespaces(root) {
         let dir = root.join(format!("data/{namespace}/recipe"));
         if dir.is_dir() {
             for file in &horizon_world::json_folder::read(&dir)?.files {
-                sources.push((format!("{namespace}:{}", file.name), file.bytes()?.to_vec()));
+                let id = format!("{namespace}:{}", file.name);
+                if !overlay.hides_id("recipe", &id) {
+                    sources.push((id, file.bytes()?.to_vec()));
+                }
             }
         }
     }
@@ -150,6 +156,46 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::fs;
+
+    /// A pack's `filter` hides the root's own recipes, and the pack's stay.
+    #[test]
+    fn a_pack_filter_hides_the_roots_recipes() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-recipe-filter-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data/minecraft/recipe")).unwrap();
+        let recipe = json!({"type": "minecraft:crafting_shapeless",
+            "ingredients": ["minecraft:stick"], "result": {"id": "minecraft:stick"}});
+        for name in ["hidden", "kept"] {
+            fs::write(
+                root.join(format!("data/minecraft/recipe/{name}.json")),
+                recipe.to_string(),
+            )
+            .unwrap();
+        }
+        let filter = horizon_world::pack_filter::PackFilter::from_meta(
+            "file/test",
+            &json!({"filter": {"block": [{"namespace": "minecraft", "path": "recipe/hidden"}]}}),
+        )
+        .unwrap();
+        let files = [(
+            "recipe/minecraft:own".to_owned(),
+            vec![recipe.to_string().into_bytes()],
+        )];
+        let overlay = PackOverlay {
+            files: &files,
+            hidden: &[filter],
+            ..PackOverlay::NONE
+        };
+        let mut loaded: Vec<String> = sources(&root, &overlay)
+            .unwrap()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        loaded.sort();
+        assert_eq!(loaded, ["kept", "own"]);
+        let _ = fs::remove_dir_all(&root);
+    }
 
     /// A content mod's recipes guarded by NeoForge's item conditions are
     /// answered from the root's items and item tags, and the load goes on.

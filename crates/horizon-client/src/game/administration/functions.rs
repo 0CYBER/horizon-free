@@ -286,7 +286,16 @@ pub(super) fn overlay_files(
         files.entry(path).or_default().push(bytes);
     }
     let packs = stack.enabled_packs().collect::<Vec<_>>();
-    for (path, versions) in DataStore::load(&packs).files {
+    let store = DataStore::load(&packs);
+    // The world's packs' filters hide what they match of the content and
+    // the mods' files below them, as of each other's (`DataStore::load`).
+    files.retain(|key, _| {
+        !store
+            .filters
+            .iter()
+            .any(|filter| datapack::hides_content(filter, key))
+    });
+    for (path, versions) in store.files {
         files.entry(path).or_default().extend(versions);
     }
     files.into_iter().collect()
@@ -303,6 +312,13 @@ fn datapack_names(enabled: &[String], packs: &[Arc<DataPack>]) -> (Vec<String>, 
         .map(|p| p.id.clone())
         .collect();
     (selected, available)
+}
+
+/// The `pack.mcmeta` filters of the world's enabled packs, lowest first: all
+/// of them sit above the resource root, so each hides what it matches of the
+/// root's own data (`PackOverlay::hidden`).
+pub(super) fn pack_filters(stack: &PackStack) -> Vec<horizon_world::pack_filter::PackFilter> {
+    stack.enabled_packs().filter_map(DataPack::filter).collect()
 }
 
 impl FnState {

@@ -5447,6 +5447,7 @@ mod sources_tests {
             overlay_key(&PackOverlay {
                 conditions: &horizon_world::conditions::LoadConditions::vanilla(),
                 files,
+                hidden: &[],
             })
         };
         assert_eq!(key(&files), key(&files.clone()));

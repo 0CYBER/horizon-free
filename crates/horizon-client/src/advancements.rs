@@ -171,7 +171,7 @@ impl Tree {
     /// (`ServerAdvancements`) and its game's criteria read the same files, and each kept its own
     /// copy (7 MB). A world whose packs bring advancements gets its own ([`Tree::load_with`]).
     pub fn shared(data: &Path, overlay: &horizon_world::loot::PackOverlay) -> Arc<Tree> {
-        if overlay.kind("advancement").next().is_some() {
+        if overlay.kind("advancement").next().is_some() || !overlay.hidden.is_empty() {
             return Arc::new(Tree::load_with(data, overlay));
         }
         type TreeKey = (PathBuf, horizon_world::conditions::LoadConditions);
@@ -212,8 +212,13 @@ impl Tree {
             };
             let ns = ns.file_name().to_string_lossy().into_owned();
             for file in &folder.files {
+                // A pack's filter hides the game's own file.
+                let id = format!("{ns}:{}", file.name);
+                if overlay.hides_id("advancement", &id) {
+                    continue;
+                }
                 if let Ok(v) = serde_json::from_slice::<Value>(file.bytes().unwrap_or_default()) {
-                    json.insert(format!("{ns}:{}", file.name), v);
+                    json.insert(id, v);
                 }
             }
         }

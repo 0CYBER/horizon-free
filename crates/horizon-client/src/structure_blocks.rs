@@ -176,6 +176,7 @@ fn loot_key(root: &Path, overlay: &horizon_world::loot::PackOverlay) -> u64 {
     let mut hasher = DefaultHasher::new();
     root.hash(&mut hasher);
     overlay.files.hash(&mut hasher);
+    overlay.hidden.hash(&mut hasher);
     overlay.conditions.hash(&mut hasher);
     hasher.finish()
 }

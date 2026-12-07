@@ -58,6 +58,7 @@ fn pack_files(world_tables: &Option<WorldTables>) -> horizon_world::loot::PackOv
         Some(t) => horizon_world::loot::PackOverlay {
             conditions: &t.conditions,
             files: &t.files,
+            hidden: &t.filters,
         },
         None => horizon_world::loot::PackOverlay::NONE,
     }
@@ -696,6 +697,9 @@ struct WorldTables {
     /// The pack files the tables were built from (a native mod's among
     /// them), for the advancement tree reload and the loot data.
     files: Vec<(String, Vec<Vec<u8>>)>,
+    /// The enabled packs' `pack.mcmeta` filters: what they hide of the
+    /// resource root's own data (`PackOverlay::hidden`).
+    filters: Vec<horizon_world::pack_filter::PackFilter>,
     items: Arc<Items>,
     recipes: Recipes,
     stations: horizon_client::stations::StationData,

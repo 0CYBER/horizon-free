@@ -914,6 +914,7 @@ mod tests {
             &horizon_world::loot::PackOverlay {
                 files: &f,
                 conditions: &enabled,
+                hidden: &[],
             },
             &Fixture::default(),
         );

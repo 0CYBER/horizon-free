@@ -41,12 +41,17 @@ pub struct PackOverlay<'a> {
     /// Immutable enabled package IDs for this owning server data load.
     pub conditions: &'a crate::conditions::LoadConditions,
     pub files: &'a [(String, Vec<Vec<u8>>)],
+    /// The `pack.mcmeta` filters of the packs, all above the resource root:
+    /// each hides the root's files it matches ([`PackOverlay::hides`]).
+    /// `files` already lacks what a higher pack's filter hides of a lower one.
+    pub hidden: &'a [crate::pack_filter::PackFilter],
 }
 impl PackOverlay<'static> {
     /// No packs: the tables are the resource root's alone.
     pub const NONE: Self = Self {
         files: &[],
         conditions: &crate::conditions::LoadConditions::vanilla(),
+        hidden: &[],
     };
 }
 impl Default for PackOverlay<'_> {
@@ -61,7 +66,28 @@ impl<'a> PackOverlay<'a> {
         Self {
             files,
             conditions: PackOverlay::NONE.conditions,
+            hidden: &[],
         }
+    }
+    /// Whether the packs leave the resource root as it is: no files over it
+    /// and no filter hiding any of its own.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.hidden.is_empty()
+    }
+    /// `FallbackResourceManager`'s filter: whether a pack's `filter` hides the
+    /// resource root's file `data/<namespace>/<path>` (`path` with its folder
+    /// and extension, `recipe/stick.json`). A table reading the root skips it.
+    pub fn hides(&self, namespace: &str, path: &str) -> bool {
+        crate::pack_filter::any_hides(self.hidden, namespace, path)
+    }
+    /// [`Self::hides`] for the root's JSON file of `kind` an id names: `ns:path`
+    /// is `data/<ns>/<kind>/<path>.json`, a bare `path` is `minecraft`'s.
+    pub fn hides_id(&self, kind: &str, id: &str) -> bool {
+        if self.hidden.is_empty() {
+            return false;
+        }
+        let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
+        self.hides(namespace, &format!("{kind}/{path}.json"))
     }
     /// The overlay's files under `<kind>/`, with the prefix stripped.
     pub fn kind(&self, kind: &str) -> impl Iterator<Item = (&str, &Vec<Vec<u8>>)> {
@@ -846,6 +872,7 @@ pub fn shared_tables(root: &Path, overlay: &PackOverlay) -> io::Result<Arc<LootT
         overlay
             .kind("loot_table")
             .for_each(|file| file.hash(&mut hasher));
+        overlay.hidden.hash(&mut hasher);
         hasher.finish()
     };
     let held = |loaded: &mut Vec<(u64, Weak<LootTables>)>| {
@@ -859,7 +886,7 @@ pub fn shared_tables(root: &Path, overlay: &PackOverlay) -> io::Result<Arc<LootT
         return Ok(tables);
     }
     let mut tables = HashMap::new();
-    load_kind(&root.join("data"), "loot_table", &mut tables)?;
+    load_kind(&root.join("data"), "loot_table", &mut tables, overlay)?;
     overlay_map(overlay, "loot_table", &mut tables);
     let tables: LootTables = tables.into_iter().collect();
     let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
@@ -909,7 +936,7 @@ impl LootData {
         let all = root.join("data");
         let tables = shared_tables(root, overlay)?;
         let mut modifiers = HashMap::new();
-        load_kind(&all, "item_modifier", &mut modifiers)?;
+        load_kind(&all, "item_modifier", &mut modifiers, overlay)?;
         overlay_map(overlay, "item_modifier", &mut modifiers);
         let predicates = load_predicates(root, overlay)?;
         let items = defaults
@@ -931,7 +958,7 @@ impl LootData {
         // Every namespace's, as the item tables read them: a content mod's
         // `data/<ns>/enchantment/` lands in the root beside vanilla's.
         let mut raw_enchantments = HashMap::new();
-        load_kind(&all, "enchantment", &mut raw_enchantments)?;
+        load_kind(&all, "enchantment", &mut raw_enchantments, overlay)?;
         overlay_map(overlay, "enchantment", &mut raw_enchantments);
         let mut names: Vec<&String> = raw_enchantments.keys().collect();
         names.sort();
@@ -974,7 +1001,7 @@ impl LootData {
             "worldgen/structure",
         ] {
             let mut raw = HashMap::new();
-            load_kind(&all, &format!("tags/{registry}"), &mut raw)?;
+            load_kind(&all, &format!("tags/{registry}"), &mut raw, overlay)?;
             for (name, value) in raw {
                 let layers = crate::tag_layers::TagLayers::from_file(&value);
                 tags.insert((registry.to_owned(), name), layers);
@@ -993,7 +1020,7 @@ impl LootData {
             }
         }
         let mut recipes = HashMap::new();
-        load_kind(&all, "recipe", &mut recipes)?;
+        load_kind(&all, "recipe", &mut recipes, overlay)?;
         overlay_map(overlay, "recipe", &mut recipes);
         let mut ids: Vec<&String> = recipes.keys().collect();
         ids.sort();
@@ -2667,6 +2694,41 @@ fn enchant(stack: &mut LootStack, name: &str, level: i32) {
 mod namespace_tests {
     use super::*;
 
+    /// A pack's `filter` hides the root's own loot tables.
+    #[test]
+    fn a_pack_filter_hides_the_roots_loot_tables() {
+        let root = std::env::temp_dir().join(format!("horizon-loot-filter-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data/minecraft/loot_table/blocks")).unwrap();
+        for name in ["blocks/stone", "blocks/dirt"] {
+            fs::write(
+                root.join(format!("data/minecraft/loot_table/{name}.json")),
+                r#"{"pools":[]}"#,
+            )
+            .unwrap();
+        }
+        let filter = crate::pack_filter::PackFilter::from_meta(
+            "file/test",
+            &serde_json::json!({"filter":{"block":[{"path":"^loot_table/blocks/stone"}]}}),
+        )
+        .unwrap();
+        let hidden = [filter];
+        let overlay = PackOverlay {
+            hidden: &hidden,
+            ..PackOverlay::NONE
+        };
+        let tables = shared_tables(&root, &overlay).unwrap();
+        assert!(!tables.contains_key("minecraft:blocks/stone"));
+        assert!(tables.contains_key("minecraft:blocks/dirt"));
+        // The unfiltered tables are another load, not the filtered one's.
+        assert!(
+            shared_tables(&root, &PackOverlay::NONE)
+                .unwrap()
+                .contains_key("minecraft:blocks/stone")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn conditional_loot_selection_and_cache_follow_the_owning_inventory() {
         let root =
@@ -2697,6 +2759,7 @@ mod namespace_tests {
         let on = PackOverlay {
             files: &files,
             conditions: &enabled,
+            hidden: &[],
         };
         let absent = shared_tables(&root, &off).unwrap();
         assert!(!absent.contains_key("demo:base"));
@@ -2842,7 +2905,15 @@ mod namespace_tests {
         let unrelated = root.join("data/enchantment/recipe/enchantment/broken.json");
         fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
         fs::write(&unrelated, b"{").unwrap();
-        assert!(load_kind(&root.join("data"), "recipe", &mut HashMap::new()).is_err());
+        assert!(
+            load_kind(
+                &root.join("data"),
+                "recipe",
+                &mut HashMap::new(),
+                &PackOverlay::NONE
+            )
+            .is_err()
+        );
         fs::remove_file(unrelated).unwrap();
         let defaults = crate::item_defaults::read(&root).unwrap();
         let data = LootData::load(&root, &PackOverlay::NONE, &defaults).unwrap();
@@ -3410,6 +3481,7 @@ mod namespace_tests {
                     vec![br#"{"values": ["minecraft:infinity"]}"#.to_vec()],
                 ),
             ],
+            hidden: &[],
         };
         let item: Vec<_> = overlay.tag_kind("item").map(|(id, _)| id).collect();
         assert_eq!(item, ["minecraft:food"]);
@@ -3441,6 +3513,7 @@ mod namespace_tests {
                     br#"{"replace": true, "values": ["minecraft:apple"]}"#.to_vec(),
                 ],
             )],
+            hidden: &[],
         };
         let defaults = crate::item_defaults::read(&root).unwrap();
         let data = LootData::load(&root, &overlay, &defaults).unwrap();

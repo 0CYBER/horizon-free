@@ -204,6 +204,7 @@ fn default_drop_rng_continues_identically_with_table_sequence_or_level_fallback(
                     &horizon_world::loot::PackOverlay {
                         files: &files,
                         conditions: &horizon_world::conditions::LoadConditions::default(),
+                        hidden: &[],
                     },
                     game.res.item_defaults(),
                 )

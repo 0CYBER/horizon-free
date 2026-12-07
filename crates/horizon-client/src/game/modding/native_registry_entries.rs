@@ -438,6 +438,8 @@ fn load_registry_tags(
     let mut files: BTreeMap<String, Vec<Vec<u8>>> = resource_files(root, &tag_folder)
         .map_err(|error| error.to_string())?
         .into_iter()
+        // A pack's filter hides the root's own tag files.
+        .filter(|(id, _)| !overlay.hides_id(&tag_folder, id))
         .map(|(id, bytes)| (id, vec![bytes]))
         .collect();
     for (id, versions) in overlay.tag_kind(folder) {
