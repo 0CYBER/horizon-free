@@ -1268,6 +1268,9 @@ fn entity_value(ids: &Ids, kind: i32, value: &mut Value) -> bool {
         }
     };
     match value {
+        // DYE_COLOR (43) came with 26.3 and only the cushion (also new in 26.3, never spawned for an older
+        // client) uses it: no older client can read it ("Unknown serializer type 43" drops the connection).
+        _ if kind == serializer::DYE_COLOR => false,
         Value::Id(id)
             if matches!(
                 kind,
@@ -2627,6 +2630,33 @@ mod tests {
         }
     }
 
+    /// A cushion (new in 26.3) is not spawned for an older client, but its entity data still arrives: its colour
+    /// uses serializer 43 (`DYE_COLOR`, added in 26.3), which no older client can read ("Unknown serializer type
+    /// 43" drops the connection). The value is left out; the rest of the packet goes through.
+    #[test]
+    fn a_dye_colour_value_never_reaches_an_older_client() {
+        let data = play::Clientbound::SetEntityData(play::SetEntityData {
+            id: 5,
+            values: vec![
+                (8, serializer::DYE_COLOR, Value::Id(14)),
+                (0, serializer::BYTE, Value::Byte(0)),
+            ],
+        })
+        .encode();
+        for version in [
+            ServerVersion::V26_2,
+            ServerVersion::V1_21_11,
+            ServerVersion::V1_21_5,
+            ServerVersion::V1_20_6,
+        ] {
+            let s = ClientSession::new(version);
+            s.reading.store(to_u8(State::Play), Ordering::Release);
+            s.writing.store(to_u8(State::Play), Ordering::Release);
+            let sent = s.clientbound(&data).unwrap().unwrap();
+            // Entity id 5, index 0 as a byte (serializer 0) set to 0, the end marker: no index 8.
+            assert!(sent.ends_with(&[5, 0, 0, 0, 0xff]), "{version:?}: {sent:?}");
+        }
+    }
     /// 1.21.2 split `boat` and `chest_boat` into one type per wood; a client through 1.21.1 knows the two
     /// types (10 and 17) and takes the wood from entity data index 11 (Boat.Type's ordinal), where the
     /// paddles and the bubble time move up by one.
