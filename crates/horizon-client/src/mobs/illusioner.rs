@@ -123,7 +123,7 @@ impl Goal for Spell {
         self.warmup = reduced(20);
         m.extra.counter = casting;
         self.next = i64::from(m.age) + interval;
-        cx.events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
+        cx.events.extend(m.play_sound(sound, 1.0, 1.0));
         m.extra.variant2 = self.spell;
         if self.spell == BLINDNESS_SPELL {
             self.last_target = m.ai.target;
@@ -158,12 +158,8 @@ impl Goal for Spell {
                 None => {}
             }
         }
-        cx.events.push(MobEvent::Sound(
-            "entity.illusioner.cast_spell",
-            m.center(),
-            1.0,
-            1.0,
-        ));
+        cx.events
+            .extend(m.play_sound("entity.illusioner.cast_spell", 1.0, 1.0));
     }
 }
 

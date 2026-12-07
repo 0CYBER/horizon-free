@@ -301,12 +301,7 @@ impl Goal for UseSpell {
         self.warmup = reduced(warmup);
         m.extra.counter = casting;
         self.next = i64::from(m.age) + interval;
-        cx.events.push(MobEvent::Sound(
-            sound,
-            [m.position.x, m.position.y, m.position.z],
-            1.0,
-            1.0,
-        ));
+        cx.events.extend(m.play_sound(sound, 1.0, 1.0));
         m.extra.variant2 = self.spell as u8;
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
@@ -329,12 +324,8 @@ impl Goal for UseSpell {
                 }
             }
         }
-        cx.events.push(MobEvent::Sound(
-            "entity.evoker.cast_spell",
-            [m.position.x, m.position.y, m.position.z],
-            1.0,
-            1.0,
-        ));
+        cx.events
+            .extend(m.play_sound("entity.evoker.cast_spell", 1.0, 1.0));
     }
 }
 /// `EvokerSummonSpellGoal.performSpellCasting`: three vexes nearby for 30

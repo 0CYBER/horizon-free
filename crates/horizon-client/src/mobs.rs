@@ -4937,8 +4937,14 @@ impl Mob {
     }
     /// `Entity.playSound(event, 1.0, 1.0)`: at the feet, and nothing while silent.
     pub fn sound(&self, event: &'static str, events: &mut Vec<MobEvent>) {
+        events.extend(self.play_sound(event, 1.0, 1.0));
+    }
+    /// `Entity.playSound(event, volume, pitch)`: the sound at the entity's
+    /// feet, or nothing while it is silent. Draw a random pitch before calling
+    /// it, as Java computes its arguments before `isSilent` is read.
+    pub fn play_sound(&self, event: &'static str, volume: f32, pitch: f32) -> Option<MobEvent> {
         let at = [self.position.x, self.position.y, self.position.z];
-        events.extend((!self.silent).then_some(MobEvent::Sound(event, at, 1.0, 1.0)));
+        (!self.silent).then_some(MobEvent::Sound(event, at, volume, pitch))
     }
     /// `Mob.getAmbientSoundInterval`; `HappyGhast` waits six times as long
     /// while it carries a passenger.

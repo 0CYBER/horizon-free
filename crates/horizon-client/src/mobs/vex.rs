@@ -2,7 +2,7 @@
 //! bound origin, charging at their target, and wasting away after their
 //! limited life.
 use super::{
-    Damage, DamageKind, Mob, MobEvent, Species, Who,
+    Damage, DamageKind, Mob, Species, Who,
     anim::{Poses, State},
     control::Operation,
     goals::{
@@ -79,12 +79,7 @@ impl Goal for Charge {
             set_wanted(m, [t.position.x, t.eye_y, t.position.z], 1.0);
         }
         m.extra.flag = true;
-        cx.events.push(MobEvent::Sound(
-            "entity.vex.charge",
-            [m.position.x, m.position.y, m.position.z],
-            1.0,
-            1.0,
-        ));
+        cx.events.extend(m.play_sound("entity.vex.charge", 1.0, 1.0));
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         m.extra.flag = false;

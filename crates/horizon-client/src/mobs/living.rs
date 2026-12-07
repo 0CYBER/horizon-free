@@ -1410,8 +1410,7 @@ impl Mob {
     ) -> bool {
         // Breeze.causeFallDamage: a landing from higher than three blocks.
         if self.species() == super::Species::Breeze && distance > 3.0 {
-            let at = [self.position.x, self.position.y, self.position.z];
-            events.push(MobEvent::Sound("entity.breeze.land", at, 1.0, 1.0));
+            events.extend(self.play_sound("entity.breeze.land", 1.0, 1.0));
         }
         // Creeper.causeFallDamage: the fall swells the fuse, up to five ticks
         // short of exploding.

@@ -825,7 +825,7 @@ fn shake_tick(m: &mut Mob, wet: bool, server: bool, events: &mut Vec<MobEvent>) 
         if m.anim.v[SHAKE] == 0.0 {
             let pitch = (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0;
             if server {
-                events.push(MobEvent::Sound("entity.wolf.shake", m.center(), 0.4, pitch));
+                events.extend(m.play_sound("entity.wolf.shake", 0.4, pitch));
                 // Wolf.tick: `gameEvent(GameEvent.ENTITY_ACTION)` with the sound (a client's
                 // level hears no game events).
                 events.push(MobEvent::GameEvent {

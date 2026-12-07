@@ -723,15 +723,15 @@ pub fn harness_texture(item: &str) -> Option<std::borrow::Cow<'static, str>> {
         other => std::borrow::Cow::Owned(format!("entity/equipment/happy_ghast_body/{other}")),
     })
 }
-/// Events for the player getting on or off.
-pub fn goggles(down: bool, m: &Mob) -> MobEvent {
-    MobEvent::Sound(
+/// `HappyGhast.addPassenger` / `removePassenger`: `playSound(HARNESS_GOGGLES_DOWN/UP)`
+/// for the player getting on or off, nothing for a silent ghast.
+pub fn goggles(down: bool, m: &Mob) -> Option<MobEvent> {
+    m.play_sound(
         if down {
             "entity.happy_ghast.harness_goggles_down"
         } else {
             "entity.happy_ghast.harness_goggles_up"
         },
-        m.center(),
         1.0,
         1.0,
     )

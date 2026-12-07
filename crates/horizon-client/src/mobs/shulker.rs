@@ -398,12 +398,7 @@ fn teleport(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) -> bool {
         });
         super::riders::stop_riding(m, None);
         m.extra.variant3 = face;
-        events.push(MobEvent::Sound(
-            "entity.shulker.teleport",
-            [m.position.x, m.position.y, m.position.z],
-            1.0,
-            1.0,
-        ));
+        events.extend(m.play_sound("entity.shulker.teleport", 1.0, 1.0));
         super::living::teleports::snap_to_with(
             m,
             Vec3::new(
@@ -484,12 +479,7 @@ fn set_peek(
     } else {
         "entity.shulker.open"
     };
-    events.push(MobEvent::Sound(
-        sound,
-        [m.position.x, m.position.y, m.position.z],
-        1.0,
-        1.0,
-    ));
+    events.extend(m.play_sound(sound, 1.0, 1.0));
     // Shulker.setRawPeekAmount: CONTAINER_CLOSE as the lid shuts, CONTAINER_OPEN as it opens.
     events.push(MobEvent::GameEvent {
         event: if amount == 0 {
@@ -875,12 +865,8 @@ impl Goal for ShulkerAttack {
         cx.events
             .push(cx.w.route_player_event(MobEvent::Projectile(bullet)));
         let pitch = (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0;
-        cx.events.push(MobEvent::Sound(
-            "entity.shulker.shoot",
-            [m.position.x, m.position.y, m.position.z],
-            2.0,
-            pitch,
-        ));
+        cx.events
+            .extend(m.play_sound("entity.shulker.shoot", 2.0, pitch));
     }
 }
 /// `ShulkerPeekGoal`: idle peeks of one to three seconds.
