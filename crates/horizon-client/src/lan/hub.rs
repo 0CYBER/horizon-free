@@ -1193,6 +1193,18 @@ impl Hub {
             overlay: true,
         }));
     }
+    /// [`Self::overlay_message`] to the players of the level in place only
+    /// (`ServerLevel.announceSleepStatus`'s `this.players`).
+    pub fn overlay_message_here(&self, content: Tag) {
+        let packet = C::SystemChat(play::SystemChat {
+            content,
+            overlay: true,
+        });
+        self.broadcast_to(
+            &packet,
+            self.guests.simulation_iter().filter(|g| self.here(g)),
+        );
+    }
     /// A chat message from the host (a disguised chat: the host has no connection to sign with).
     pub fn chat(&self, sender: &str, text: &str) {
         self.broadcast(&C::DisguisedChat(play::DisguisedChat {

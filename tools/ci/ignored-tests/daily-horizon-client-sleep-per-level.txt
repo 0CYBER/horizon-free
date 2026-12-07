@@ -1,0 +1,3 @@
+# #20803: each level counts, tells and wakes only its own sleepers (prepared vanilla resources).
+horizon-client game::lan_actions::sleep::sleep_level_tests::a_player_in_another_level_neither_counts_hears_nor_wakes lib daily resources
+horizon-client game::lan_actions::sleep::sleep_level_tests::a_record_sharing_the_uuid_in_another_level_is_not_woken_instead lib daily resources

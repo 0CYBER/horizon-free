@@ -210,6 +210,8 @@ pub(super) struct Parked {
     /// last told of it (`LanHost::border_sent`).
     border: horizon_client::worldborder::WorldBorder,
     border_sent: Option<horizon_client::lan::border::Sent>,
+    /// The level's own `SleepStatus` counts at its last announcement (`Game::sleep_seen`).
+    sleep_seen: (i64, i64),
 }
 
 impl Parked {
@@ -856,6 +858,7 @@ impl Game<'_> {
             closing: false,
             border: self.load_border(dim),
             border_sent: None,
+            sleep_seen: (0, 0),
         })
     }
 
@@ -1019,6 +1022,7 @@ impl Game<'_> {
         self.creaking.swap_level(&mut p.creaking);
         swap(&mut self.spawn_scratch, &mut p.spawn_scratch);
         swap(&mut self.border, &mut p.border);
+        swap(&mut self.sleep_seen, &mut p.sleep_seen);
         // What only the client draws starts over.
         self.clear_client_particles();
     }
