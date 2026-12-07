@@ -374,8 +374,10 @@ impl RegionStorageUpgrader {
             // A chunk the old file kept in its own `c.X.Z.mcc` is written back
             // with the compression its payload already has: the payload is
             // replaced before the stub is, so a stop in between leaves the old
-            // stub reading a stream of the same kind (`super::files`). Vanilla
-            // writes every chunk zlib, inline ones included. Asked only here:
+            // stub reading a stream of the same kind (`super::files`). An inline
+            // chunk takes the selected compression, as vanilla's `RegionFile`
+            // (`RegionFileVersion.getSelected`): deflate unless a dedicated
+            // server's `region-file-compression` chose another. Asked only here:
             // the stub read it costs is a syscall on every chunk of the world.
             let external = match open.reader.as_mut() {
                 Some((_, reader)) => reader.is_external(pos)?,
@@ -384,7 +386,7 @@ impl RegionStorageUpgrader {
             let compression = if external {
                 record.compression
             } else {
-                Compression::Zlib
+                Compression::selected()
             };
             let out = ChunkRecord::from_nbt(&root, compression, timestamp, limits)?;
             let target = if self.builder.recreate_region_files {
