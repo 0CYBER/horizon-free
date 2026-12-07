@@ -118,6 +118,7 @@ pub fn main() -> Result<()> {
                             mob_hooks: None,
                             owners: &(),
                             can_harm_player: &(),
+                            border: None,
                         };
                         let targets: Vec<_> = target.iter().map(|t| (Who::Mob(2), t.0)).collect();
                         let (_, hit) = arrows::tick(&mut arrow, &view, &targets);

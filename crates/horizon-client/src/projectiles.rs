@@ -426,6 +426,15 @@ pub fn stuck_speed_of(name: &str) -> Option<Vec3> {
 }
 pub trait ProjectileWorld {
     fn clip(&self, from: Vec3, to: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])>;
+    /// [`Self::clip`], and whether its hit is the world border's
+    /// (`BlockHitResult.isWorldBorderHit`); a world with no border never says so.
+    fn clip_with_border_flag(
+        &self,
+        from: Vec3,
+        to: Vec3,
+    ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
+        (self.clip(from, to), false)
+    }
     /// `Entity.isInWater` as `updateFluidInteraction` sets it: some water
     /// block's surface reaches the bottom of the box (deflated by 0.001).
     fn in_water(&self, bounds: Aabb) -> bool;
@@ -485,12 +494,43 @@ pub fn clip_including_border(
     to: Vec3,
     bounds: [f64; 4],
 ) -> Option<(Vec3, [i32; 3], [i32; 3])> {
+    let end = hit.map_or(to, |h| h.0);
+    match border_stop(from, end, bounds) {
+        Some(stop) => Some(stop.hit()),
+        None => hit,
+    }
+}
+/// Where `CollisionGetter.clipIncludingBorder` stops a ray on the world
+/// border: a hit whose `BlockHitResult.isWorldBorderHit` is true.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BorderStop {
+    /// `WorldBorder.clampVec3ToBound` of the clip's end.
+    pub at: Vec3,
+    /// `BlockPos.containing(at)`.
+    pub block: BlockPos,
+    /// `Direction.getApproximateNearest` of the travel.
+    pub face: Direction,
+}
+impl BorderStop {
+    /// The stop as a block clip's (location, block, face normal).
+    pub fn hit(self) -> (Vec3, [i32; 3], [i32; 3]) {
+        (
+            self.at,
+            [self.block.x, self.block.y, self.block.z],
+            self.face.normal(),
+        )
+    }
+}
+/// `CollisionGetter.clipIncludingBorder`'s border test on a block clip that
+/// ran from `from` to `end` (its hit location, or its end on a miss): a ray
+/// from inside the border whose end lies outside stops on the border. None
+/// when the border does not stop it. `bounds` is [minX, minZ, maxX, maxZ].
+pub fn border_stop(from: Vec3, end: Vec3, bounds: [f64; 4]) -> Option<BorderStop> {
     let [min_x, min_z, max_x, max_z] = bounds;
     // WorldBorder.isWithinBounds(x, z): the far edges are outside.
     let within = |p: Vec3| p.x >= min_x && p.x < max_x && p.z >= min_z && p.z < max_z;
-    let end = hit.map_or(to, |h| h.0);
     if !within(from) || within(end) {
-        return hit;
+        return None;
     }
     // Mth.clamp, up to 1.0E-5F inside the far edges.
     let clamp = |v: f64, low: f64, high: f64| if v < low { low } else { v.min(high) };
@@ -502,8 +542,23 @@ pub fn clip_including_border(
     );
     let face =
         Direction::approximate_nearest(Vec3::new(end.x - from.x, end.y - from.y, end.z - from.z));
-    let pos = BlockPos::containing(at);
-    Some((at, [pos.x, pos.y, pos.z], face.normal()))
+    Some(BorderStop {
+        at,
+        block: BlockPos::containing(at),
+        face,
+    })
+}
+/// The world border's branch of `Projectile.hitTargetOrDeflectSelf`, for a
+/// projectile whose `shouldBounceOnWorldBorder` is true (`AbstractArrow`,
+/// `FishingHook`): `deflect(REVERSE, null, owner, false, 0.2)`. The yaw turns `170 +
+/// nextFloat * 20` (one draw from the projectile's random) and the movement
+/// goes back at a tenth (`-0.2 * 0.5` per axis). `onHit` never runs: no hit
+/// sound, no sticking. Returns the new movement and the degrees of the turn.
+pub fn border_bounce(velocity: Vec3, random: &mut impl RandomSource) -> (Vec3, f32) {
+    match Turn::Reverse.apply(velocity, [0.2; 3], random) {
+        Some(turned) => turned,
+        None => (velocity, 0.0),
+    }
 }
 /// Direction steps by 3D data value: down, up, north, south, west, east.
 pub const STEPS: [[i32; 3]; 6] = [
