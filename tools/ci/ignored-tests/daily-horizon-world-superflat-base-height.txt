@@ -1,0 +1,3 @@
+# A superflat base height read with prepared worldgen data (#20690).
+# PACKAGE TEST TARGET daily REASON
+horizon-world worldgen::generator::tests::a_superflat_base_height_reads_layers_up_to_the_top_y_as_an_index lib daily resources
