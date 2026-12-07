@@ -2,7 +2,8 @@
 //! counters a mob or a block posts: a ground jump (`ServerPlayer.jumpFromGround`),
 //! a worn-out piece of equipment (`ServerPlayer.onEquippedItemBroken`) and the
 //! bed slept in (`ServerPlayer.startSleepInBed`, whose statistic the bed picks:
-//! `StrawBedBlock.getSleptInBedStatType`).
+//! `StrawBedBlock.getSleptInBedStatType`), and the sneak time
+//! `ServerPlayer.doTick` counts while the sneak key is held.
 use super::super::*;
 use crate::game::game_tests::tests::server_game;
 use crate::motion::{MotionWorld, PlayerMotion};
@@ -188,4 +189,29 @@ fn only_a_bed_that_can_set_the_spawn_triggers_slept_in_bed() {
         game.adv.progress.done(&game.adv.tree.list[slept]),
         "an ordinary bed fires slept_in_bed"
     );
+}
+
+/// `ServerPlayer.doTick` counts `custom.sneak_time` while `isDiscrete()`, the
+/// held sneak key (`isShiftKeyDown`), whatever the pose.
+#[test]
+#[ignore = "daily"]
+fn sneak_time_follows_the_sneak_key_not_the_pose() {
+    use horizon_client::pose::Pose;
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    let mut player = PlayerMotion::new(game.motion, Vec3::new(2.5, 64.0, 2.5)).unwrap();
+    // Flying in creative with sneak held to descend: standing pose, key down.
+    player.flying = true;
+    player.shift_key_down = true;
+    player.pose = Pose::Standing;
+    game.player = Some(player);
+    game.count_tick_stats(false);
+    assert_eq!(game.stats.get("custom", "minecraft:sneak_time"), 1);
+    // Under a 1.5-block ceiling with the key up: crouching pose, key up.
+    let player = game.player.as_mut().unwrap();
+    player.flying = false;
+    player.shift_key_down = false;
+    player.pose = Pose::Crouching;
+    game.count_tick_stats(false);
+    assert_eq!(game.stats.get("custom", "minecraft:sneak_time"), 1);
 }

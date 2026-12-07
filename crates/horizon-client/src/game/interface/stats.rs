@@ -174,14 +174,18 @@ impl Game<'_> {
             return;
         };
         let alive = !p.health.dead_or_dying();
-        let crouching = p.pose == horizon_client::pose::Pose::Crouching;
+        // ServerPlayer.doTick awards CROUCH_TIME while `isDiscrete()`, which is
+        // `isShiftKeyDown()`: the held sneak key, not the crouching pose. Sneaking
+        // to descend in flight, in water or while gliding counts; a pose forced
+        // to crouch under a low ceiling with the key up does not.
+        let discrete = p.shift_key_down;
         if !self.lan_acting_fake && !mod_api::__private::listened(mod_api::HookId::PlayerStatAward)
         {
             let mut mask = (1 << 0) | (1 << 1);
             if alive {
                 mask |= 1 << 2;
             }
-            if crouching {
+            if discrete {
                 mask |= 1 << 3;
             }
             if !sleeping {
@@ -196,7 +200,7 @@ impl Game<'_> {
         if alive {
             self.award_custom_stat("time_since_death", 1);
         }
-        if crouching {
+        if discrete {
             self.award_custom_stat("sneak_time", 1);
         }
         // ServerPlayer.doTick: dead or alive, every tick out of bed.
