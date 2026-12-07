@@ -183,8 +183,7 @@ impl BlockLandingWorld for MobLanding<'_, '_, '_> {
             && !self.mob.silent
             && !self.mob.extra.client_side
         {
-            let at = self.at();
-            self.events.push(MobEvent::Sound(name, at, volume, pitch));
+            self.events.push(self.mob.played_sound(name, volume, pitch));
         }
         Ok(())
     }

@@ -1965,6 +1965,16 @@ impl Game<'_> {
                         MobEvent::Sound(s, _, volume, pitch) => {
                             self.audio.play(&full_id(s), Some(center), volume, pitch);
                         }
+                        // Entity.playSound: where the event recorded it (the feet).
+                        MobEvent::SourcedSound(s, sound_source, at, volume, pitch) => {
+                            self.audio.play_on(
+                                sound_source.index(),
+                                &full_id(s),
+                                Some(at),
+                                volume,
+                                pitch,
+                            );
+                        }
                         MobEvent::Infested { at, velocities } => infested.push((at, velocities)),
                         other => {
                             // Left for the end of the tick.
@@ -2405,6 +2415,10 @@ impl Game<'_> {
                 }
                 MobEvent::SoundId(name, at, volume, pitch) => {
                     self.audio.play(&name, Some(at), volume, pitch)
+                }
+                MobEvent::SourcedSoundId(name, source, at, volume, pitch) => {
+                    self.audio
+                        .play_on(source.index(), &full_id(&name), Some(at), volume, pitch)
                 }
                 MobEvent::GameEvent {
                     event, at, source, ..

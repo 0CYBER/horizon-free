@@ -411,6 +411,15 @@ impl Game<'_> {
                         self.audio
                             .play(&format!("minecraft:{s}"), Some(at), volume, pitch);
                     }
+                    horizon_client::mobs::MobEvent::SourcedSound(s, source, at, volume, pitch) => {
+                        self.audio.play_on(
+                            source.index(),
+                            &format!("minecraft:{s}"),
+                            Some(at),
+                            volume,
+                            pitch,
+                        );
+                    }
                     horizon_client::mobs::MobEvent::Infested { at, velocities } => {
                         infested.push((at, velocities))
                     }

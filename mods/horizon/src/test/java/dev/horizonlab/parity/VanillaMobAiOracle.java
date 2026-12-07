@@ -391,10 +391,13 @@ public final class VanillaMobAiOracle {
         }
 
         static void capture(Packet<?> packet) {
+            // The sound, its volume and pitch, and the SoundSource the packet carries.
             if (packet instanceof ClientboundSoundPacket p) {
-                SOUNDS.add(p.getSound().value().location() + " " + f(p.getVolume()) + " " + f(p.getPitch()));
+                SOUNDS.add(p.getSound().value().location() + " " + f(p.getVolume()) + " " + f(p.getPitch())
+                    + " " + p.getSource().getName());
             } else if (packet instanceof ClientboundSoundEntityPacket p) {
-                SOUNDS.add(p.getSound().value().location() + " " + f(p.getVolume()) + " " + f(p.getPitch()));
+                SOUNDS.add(p.getSound().value().location() + " " + f(p.getVolume()) + " " + f(p.getPitch())
+                    + " " + p.getSource().getName());
             }
         }
 

@@ -3422,8 +3422,10 @@ fn harvest_tick(
                 source: m.id,
                 state: crop,
             });
-            cx.events.push(MobEvent::Sound(
+            // HarvestFarmland.tick: CROP_PLANTED on SoundSource.BLOCKS.
+            cx.events.push(MobEvent::SourcedSound(
                 "item.crop.plant",
+                mod_api::SoundSource::Blocks,
                 [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])],
                 1.0,
                 1.0,
