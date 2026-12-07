@@ -323,6 +323,27 @@ pub mod built {
             finalizing,
         }
     }
+
+    /// A saved recording as `recordings` lists it, constructed by the game and only read by mods.
+    pub fn recording_info(
+        id: String,
+        name: String,
+        duration_ms: u32,
+        [size, date]: [u64; 2],
+        [server, version]: [String; 2],
+        singleplayer: bool,
+    ) -> crate::RecordingInfo {
+        crate::RecordingInfo {
+            id,
+            name,
+            duration_ms,
+            size,
+            date,
+            server,
+            version,
+            singleplayer,
+        }
+    }
     /// The mod export's status snapshot, constructed by the game.
     pub fn export_status(
         request: u32,
