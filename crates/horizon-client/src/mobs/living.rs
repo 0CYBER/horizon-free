@@ -978,6 +978,34 @@ impl Mob {
         self.supporting = self.supporting_block(w, delta);
         self.species_check_fall_damage(w, level, delta, events);
     }
+    /// `Entity.move(PLAYER, delta)` in `handleMoveVehicle` for a mount its
+    /// rider's client moves, from `from` to where the server's own collisions
+    /// let it go (`movement`): `setOnGroundWithMovement` only when the move
+    /// went up or down (the server isn't the mount's authority), then
+    /// `applyMovementEmissionAndPlaySound`, since the server is not the
+    /// client (`!level().isClientSide()`). So the server plays the hoof
+    /// steps, gallops and swim strokes and sends the step game event to
+    /// every player, the rider too. The move's position is left to the
+    /// caller's `absSnapTo`, and the steps walked stay even when the move is
+    /// put back.
+    pub fn client_moved_emission(
+        &mut self,
+        w: &MobWorld,
+        from: Vec3,
+        delta: Vec3,
+        movement: Vec3,
+        events: &mut Vec<MobEvent>,
+    ) {
+        let before = self.position;
+        self.position = from.add_vector(movement);
+        if delta.y.abs() > 0.0 {
+            // verticalCollisionBelow, then checkSupportingBlock.
+            self.on_ground = delta.y != movement.y && delta.y < 0.0;
+            self.supporting = self.supporting_block(w, movement);
+        }
+        self.movement_emission(w, movement, events);
+        self.position = before;
+    }
     /// LivingEntity.checkFallDamage: the fluid state refreshed out of water
     /// (touching water resets the fall), then Entity.checkFallDamage.
     fn check_fall_damage(

@@ -1,0 +1,2 @@
+horizon-client game::lan_vehicles::controller_tests::a_guests_horse_steps_on_the_server lib daily resources
+horizon-client game::remote_vehicles::tests::a_driven_horse_leaves_its_steps_to_the_server lib daily resources

@@ -606,6 +606,18 @@ impl Game<'_> {
         let free_after = scene
             .unobstructed(moved_box.deflate(Vec3::new(1.0E-5, 1.0E-5, 1.0E-5)))
             .unwrap_or(true);
+        // Entity.move's applyMovementEmissionAndPlaySound runs on the server,
+        // before the checks: a living mount's hoof steps, gallops and swim
+        // strokes go from here to every player in range, its rider too, and
+        // its step game event to the sculk around (#20784). A move put back
+        // below has already stepped.
+        if let Some(i) = mount {
+            let mut m = self.mobs[i].clone();
+            let mut steps = Vec::new();
+            m.client_moved_emission(&self.mob_world_base(&[]), old, wanted, resolved, &mut steps);
+            self.mobs[i] = m;
+            let _ = self.handle_mob_events(steps);
+        }
         // Entity.move in `vehicle.move`, before the checks: a long move through
         // water or a reset block resets the fall, which a move put back keeps
         // (`absSnapTo` restores only the position).
@@ -1617,6 +1629,132 @@ mod controller_tests {
         assert_eq!(
             game.mobs[0].fall_distance, 0.0,
             "a move put back keeps the cobweb's reset"
+        );
+    }
+
+    /// handleMoveVehicle's `vehicle.move(PLAYER, ...)` runs
+    /// `Entity.applyMovementEmissionAndPlaySound` on the server for a horse
+    /// its guest's client moves: `AbstractHorse.playStepSound` plays there
+    /// and reaches every player, the rider too (#20784). A ridden horse's
+    /// first five steps are `entity.horse.step_wood` whatever it walks on.
+    #[test]
+    #[ignore = "daily"]
+    fn a_guests_horse_steps_on_the_server() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let settings = Settings::default();
+        let loaded = load_resources(
+            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+            Vec::new(),
+            None,
+            &root,
+            &settings,
+            std::time::Instant::now(),
+            false,
+            crate::game::execution_role::ExecutionRole::IntegratedServer,
+            &Progress::new(),
+            &mut |_, _| unreachable!(),
+        )
+        .unwrap();
+        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+        options.resources = root.clone();
+        options.game_dir = Some(
+            std::env::temp_dir().join(format!("horizon-horse-steps-unit-{}", std::process::id())),
+        );
+        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
+        let mut game = Game::new(
+            &loaded.resources,
+            loaded.pack,
+            loaded.gui.unwrap(),
+            options,
+            settings,
+            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+                root.clone(),
+            )),
+            None,
+        )
+        .unwrap();
+        game.build_registries();
+        game.set_allow_commands(true);
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap()
+            .0;
+        let mut chunk = Chunk::empty(0, 0);
+        for x in 0..16 {
+            for z in 0..16 {
+                chunk.set(x, 199, z, stone);
+            }
+        }
+        game.world.chunks.insert((0, 0), Arc::new(chunk));
+        game.block_ticks
+            .add_empty_chunk(ChunkPos::new(0, 0))
+            .unwrap();
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("summon minecraft:horse 1.5 200 4.5 {NoAI:1b,Tame:1b}"));
+        let horse = game.mobs[0].id;
+        game.mobs[0].extra.set_saddled(true);
+        game.mobs[0].on_ground = true;
+        game.mobs[0].rider = Some(horizon_client::mobs::equine::Rider {
+            client: true,
+            ..Default::default()
+        });
+        game.lan_host(
+            super::super::lan::LanSettings {
+                port: 0,
+                guest_commands: true,
+                force_game_mode: false,
+            },
+            NetConfig {
+                announce: false,
+                ..NetConfig::loopback(0, "horse-steps-test".into(), 3)
+            },
+            HubConfig {
+                default_game_mode: 0,
+                guest_commands: true,
+                force_game_mode: false,
+                hardcore: false,
+                view_distance: 2,
+                simulation_distance: 2,
+                dimension: "minecraft:overworld".into(),
+                allow_flight: false,
+                seed: 0,
+                max_players: 3,
+                integrated: false,
+                levels: Default::default(),
+                level_seeds: Default::default(),
+            },
+        )
+        .unwrap();
+        let (mut rider, _packets) = guest_with_packets(2, 21);
+        (rider.vehicle, rider.vehicle_order) = (Some(horse), 1);
+        game.lan.as_mut().unwrap().hub.guests.push(rider);
+        game.audio.heard.clear();
+        // Ten half-block moves east on the stone: 3 blocks of moveDist (×0.6).
+        for step in 1..=10 {
+            game.guest_move_vehicle(
+                2,
+                &play::MoveVehicleRequest {
+                    position: [1.5 + 0.5 * f64::from(step), 200.0, 4.5],
+                    yaw: -90.0,
+                    pitch: 0.0,
+                    on_ground: true,
+                },
+            );
+        }
+        assert_eq!(game.mobs[0].position.x, 6.5, "the guest moves the horse");
+        let steps = game
+            .audio
+            .heard
+            .get("minecraft:entity.horse.step_wood")
+            .copied()
+            .unwrap_or(0);
+        assert!(
+            (2..=3).contains(&steps),
+            "the server plays the ridden horse's steps: {:?}",
+            game.audio.heard
         );
     }
 
