@@ -91,6 +91,7 @@ fn a_pearl_feels_the_water_its_box_touches() {
         others_solid: None,
         daylight: true,
         monsters_burn: false,
+        entity_tags: None,
         game_time: 1000,
         day_time: 1000,
         raining: false,

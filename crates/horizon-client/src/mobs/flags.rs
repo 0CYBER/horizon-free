@@ -15,8 +15,6 @@ pub struct Flags {
     /// LivingEntity.omnidirectionalAirMover (bees and parrots).
     pub omnidirectional: bool,
     pub fire_immune: bool,
-    /// EntityTypeTags.BURN_IN_DAYLIGHT
-    pub burns_in_day: bool,
     pub undead: bool,
     pub breathes_water: bool,
     /// Drowns out of water (fish, squid, dolphins after their air runs out).

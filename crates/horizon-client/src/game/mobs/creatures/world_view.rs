@@ -51,6 +51,10 @@ impl Game<'_> {
             thundering: weather && thunder > 0.9,
             level: self.level_key(),
             block_tags: &self.items().block_tags,
+            entity_tags: self
+                .world_tables
+                .as_ref()
+                .and_then(|t| t.pack_tags.get("entity_type")),
             landing: &self.motion.landing,
             biomes: world_biomes!(self),
             mob_griefing: self
