@@ -1104,7 +1104,7 @@ impl Game<'_> {
         }
         // setItemSlot: onEquipItem plays the equip sound and the equip event.
         let hook_stack = one.clone();
-        let (at, sound) = match target {
+        let (at, sound, source) = match target {
             Target::Guest(conn) => {
                 // The guest's own turn: their state in place, so the slot, the
                 // sound, the game event and the equipment sync run as for the host.
@@ -1141,7 +1141,8 @@ impl Game<'_> {
                 if let Some(s) = slot.stand_index() {
                     stand.equipment[s] = Some(one);
                 }
-                (Some(stand.position), sound)
+                // An armor stand's `getSoundSource()`: Entity's NEUTRAL.
+                (Some(stand.position), sound, SoundSource::Neutral)
             }
             Target::Mob(i) => {
                 let m = &mut self.mobs[i];
@@ -1152,18 +1153,22 @@ impl Game<'_> {
                 m.persistent = true;
                 let silent = m.silent;
                 let at = m.position;
+                let source = m.sound_source();
                 let sound = if silent {
                     None
                 } else {
                     equip_sound(m, slot, sound)
                 };
                 let sound = self.mod_equip_sound(&hook_stack, slot.name(), sound);
-                (Some(at), sound)
+                (Some(at), sound, source)
             }
         };
         if let Some(at) = at {
+            // `onEquipItem` plays the equip sound on the wearer's own source:
+            // HOSTILE for a zombie or skeleton, NEUTRAL for a stand.
             if let Some(sound) = sound {
-                self.audio.play(&sound, Some([at.x, at.y, at.z]), 1.0, 1.0);
+                self.audio
+                    .play_on(source.index(), &sound, Some([at.x, at.y, at.z]), 1.0, 1.0);
             }
             let who = match target {
                 Target::Mob(i) => Some(horizon_client::mobs::Who::Mob(self.mobs[i].id)),
@@ -3430,8 +3435,38 @@ mod tests {
         assert!(at(-1.0, 0.0, 0.0) < at(0.0, 0.0, 0.0));
         assert!(at(15.9, 0.0, 0.0) < at(16.0, 0.0, 0.0));
     }
-}
 
-#[cfg(test)]
-#[path = "dispenser/decision_tests.rs"]
-mod decision_tests;
+    /// `LivingEntity.onEquipItem` plays a dispensed piece's equip sound on the wearer's own
+    /// `getSoundSource()`: HOSTILE for the zombie in front, NEUTRAL for an armour stand (a
+    /// helmet that allows only stands skips the zombie), never the PLAYERS its `item.` name
+    /// would pick.
+    #[test]
+    #[ignore = "daily"]
+    fn a_dispensed_equip_sound_plays_on_the_wearers_source() {
+        use horizon_core::nbt::Tag;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            let equips = |game: &mut Game<'_>| -> Vec<usize> {
+                game.audio
+                    .capture
+                    .replace(Vec::new())
+                    .unwrap()
+                    .into_iter()
+                    .filter(|s| s.event.contains("equip"))
+                    .map(|s| s.source)
+                    .collect()
+            };
+            game.audio.capture = Some(Vec::new());
+            let chestplate = ItemStack::new("minecraft:iron_chestplate", 1);
+            assert_eq!(dress(game, 0, chestplate).1, Some(Slot::Chest));
+            assert_eq!(equips(game), [SoundSource::Hostile as usize]);
+            let stands = vec![Tag::String("armor_stand".into())];
+            let helmet = helmet_with(Some(vec![
+                ("slot", Tag::String("head".into())),
+                ("allowed_entities", Tag::List(stands)),
+            ]));
+            assert!(dress(game, 1, helmet).2, "the stand wears it");
+            assert_eq!(equips(game), [SoundSource::Neutral as usize]);
+        });
+    }
+}

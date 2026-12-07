@@ -111,7 +111,6 @@ fn captured(events: &[MobEvent]) -> Vec<crate::audio::CapturedSound> {
             sound.volume,
             sound.pitch,
             42,
-            Some(sound.source),
         );
     }
     assert_eq!(remote.heard.values().sum::<u32>() as usize, captured.len());

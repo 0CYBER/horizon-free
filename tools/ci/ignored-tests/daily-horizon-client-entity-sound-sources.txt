@@ -1,0 +1,8 @@
+# Entity-owned sounds on the entity's own source (#20971): these tests load prepared game data.
+horizon-client game::dispenser::tests::a_dispensed_equip_sound_plays_on_the_wearers_source lib daily resources
+horizon-client game::creatures::entity_sound_source_tests::a_bucketed_fish_is_heard_at_its_feet_on_its_own_source lib daily resources
+horizon-client game::creatures::entity_sound_source_tests::wolf_armor_put_on_and_repaired_is_heard_on_the_wolfs_source lib daily resources
+horizon-client game::creatures::entity_sound_source_tests::a_sheared_saddle_is_heard_on_the_mobs_source lib daily resources
+horizon-client game::creatures::entity_sound_source_tests::horse_armor_put_on_in_the_mount_menu_is_heard_at_the_horses_feet_on_its_source lib daily resources
+horizon-client game::creatures::entity_sound_source_tests::placing_an_armor_stand_is_heard_on_blocks lib daily resources
+horizon-client game::creatures::entity_sound_source_tests::a_returning_trident_is_heard_on_neutral lib daily resources

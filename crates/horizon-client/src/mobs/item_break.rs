@@ -232,7 +232,16 @@ mod tests {
         let cracks = |events: &[MobEvent]| {
             events
                 .iter()
-                .filter(|e| matches!(e, MobEvent::Sound("item.wolf_armor.crack", ..)))
+                .filter(|e| {
+                    matches!(
+                        e,
+                        MobEvent::SourcedSound(
+                            "item.wolf_armor.crack",
+                            mod_api::SoundSource::Neutral,
+                            ..
+                        )
+                    )
+                })
                 .count()
         };
         // Three points: still the first level.

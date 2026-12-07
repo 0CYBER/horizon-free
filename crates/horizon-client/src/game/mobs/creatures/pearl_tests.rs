@@ -98,7 +98,6 @@ fn a_pearl_feels_the_water_its_box_touches() {
         thundering: false,
         level: horizon_core::LevelKey::OVERWORLD,
         block_tags: &items.block_tags,
-        entity_tags: None,
         landing: &motion.landing,
         biomes: &biomes,
         mob_griefing: true,
