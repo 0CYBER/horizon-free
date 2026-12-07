@@ -142,8 +142,6 @@ pub(super) struct Fight {
     /// for the fight (`dragonEvent.getPlayers()` is not empty).
     player_scan: i32,
     players: bool,
-    /// The spikes' crystals have been placed (worldgen does not place entities here).
-    crystals_placed: bool,
     /// The respawn sequence (`DragonRespawnStage`) and its tick count.
     respawn: Option<(Respawn, i32)>,
     /// `respawnCrystals`: the crystals on the exit portal driving the
@@ -1288,7 +1286,6 @@ impl Game<'_> {
             needs_scan: flag("needs_state_scanning", true),
             killed: flag("dragon_killed", false),
             previously_killed: flag("previously_killed", false),
-            crystals_placed: flag("horizon_crystals_placed", false),
             gateways: match data.and_then(|d| d.get("gateways")) {
                 Some(Tag::IntArray(v)) => v.clone(),
                 Some(Tag::List(v)) => v
@@ -1341,7 +1338,6 @@ impl Game<'_> {
         if tag.is_none() && self.end_portal_active() {
             fight.killed = true;
             fight.previously_killed = true;
-            fight.crystals_placed = true;
             fight.needs_scan = false;
         }
         if let Some(Tag::IntArray(v)) = data.and_then(|d| d.get("horizon_pending_gateways")) {
@@ -1386,7 +1382,6 @@ impl Game<'_> {
             ("previously_killed", b(f.previously_killed)),
             ("respawn_time", Tag::Int(f.respawn.map_or(0, |r| r.1))),
             ("gateways", Tag::IntArray(f.gateways.clone())),
-            ("horizon_crystals_placed", b(f.crystals_placed)),
         ];
         if let Some(p) = f.exit_portal {
             data.push(("exit_portal_location", Tag::IntArray(p.to_vec())));
@@ -1553,11 +1548,9 @@ impl Game<'_> {
         if !self.arena_loaded() {
             return;
         }
-        if !self.fight.crystals_placed {
-            self.place_spike_crystals();
-            self.fight.crystals_placed = true;
-            self.fight.dirty = true;
-        }
+        // The spikes' crystals are not placed here: `EndSpikeFeature.placeSpike`
+        // adds them once, as fresh entities of the generating chunk, so a
+        // destroyed one stays destroyed.
         if self.fight.players {
             if self.fight.needs_scan {
                 self.scan_state();
@@ -1610,43 +1603,6 @@ impl Game<'_> {
         // The spikes' crystals too (EndCrystal's constructor): an id whether
         // or not a client has tracked them yet, to be aimed at by it.
         self.assign_resident_crystal_ids();
-    }
-    /// EndSpikeFeature's crystals (with fire under them on the bedrock).
-    fn place_spike_crystals(&mut self) {
-        for spike in horizon_world::worldgen::end_spike::spikes_for_seed(self.level.seed) {
-            let at = Vec3::new(
-                f64::from(spike.center_x) + 0.5,
-                f64::from(spike.height + 1),
-                f64::from(spike.center_z) + 0.5,
-            );
-            if self
-                .crystals
-                .iter()
-                .any(|c| (c.position.x - at.x).abs() < 1.0 && (c.position.z - at.z).abs() < 1.0)
-            {
-                continue;
-            }
-            let drawn = self.world.random.next_int_bound(100_000).unwrap_or(0);
-            let time = Crystal::start_time(at, drawn, self.clock.still());
-            // EndCrystal's constructor takes an id from the entity counter.
-            self.next_entity += 1;
-            self.crystals.push(Crystal {
-                attachment_lifetime: Default::default(),
-                join: Default::default(),
-                id: self.next_entity,
-                position: at,
-                show_bottom: true,
-                time,
-                beam: None,
-                invulnerable: false,
-                fall: (false, 0.0),
-                motion: Vec3::ZERO,
-                rotation: [0.0, 0.0],
-            });
-            self.world
-                .modified
-                .insert((at.x.floor() as i32 >> 4, at.z.floor() as i32 >> 4));
-        }
     }
     /// `updateCrystalCount`: crystals on the spike tops.
     fn count_crystals(&mut self) {
@@ -5385,6 +5341,9 @@ mod egg_tests;
 #[cfg(test)]
 #[path = "dragon/residency_tests.rs"]
 mod residency_tests;
+#[cfg(test)]
+#[path = "dragon/spike_crystal_tests.rs"]
+mod spike_crystal_tests;
 #[cfg(test)]
 #[path = "dragon/thorns_tests.rs"]
 mod thorns_tests;
