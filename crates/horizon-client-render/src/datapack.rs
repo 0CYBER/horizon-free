@@ -149,27 +149,51 @@ pub(crate) fn discover_folder_with(
                 continue;
             }
         };
-        if path.is_dir() && folder_metadata_present(&path) {
-            packs.push(DataPack {
-                id: format!("file/{name}"),
-                source: ResourceSource::directory(path),
-                selection: None,
-            });
+        let id = format!("file/{name}");
+        let source = if path.is_dir() && folder_metadata_present(&path) {
+            ResourceSource::directory(path)
         } else if path
             .file_name()
             .is_some_and(|n| n.to_string_lossy().ends_with(".zip"))
             && let Ok(z) = Zip::open(&path)
             && z.contains("pack.mcmeta")
         {
+            ResourceSource::opened_archive(z)
+        } else {
+            continue;
+        };
+        if let Some(source) = with_overlays(&id, source) {
             packs.push(DataPack {
-                id: format!("file/{name}"),
-                source: ResourceSource::opened_archive(z),
+                id,
+                source,
                 selection: None,
             });
         }
     }
     packs.sort_by(|a, b| a.id.cmp(&b.id));
     packs
+}
+/// `Pack.readPackMetadata` and `Pack.open`: the pack's resources with the
+/// `overlays` entries that apply to the data pack format laid over its base
+/// (`OverlayedPackResources`), so every reader of the pack sees them. None
+/// when the overlay section does not parse: vanilla then drops the pack.
+fn with_overlays(id: &str, base: ResourceSource) -> Option<ResourceSource> {
+    let meta = base
+        .read("pack.mcmeta")
+        .ok()
+        .and_then(|bytes| crate::packs::parse_meta(&bytes))
+        .unwrap_or_default();
+    let overlays = match crate::packs::overlays_for(&meta, horizon_core::version::DATA_PACK_FORMAT)
+    {
+        Ok(overlays) => overlays,
+        Err(error) => {
+            log::warn!("Failed to read pack {id} metadata: {error}");
+            return None;
+        }
+    };
+    ResourceSource::overlaid(base, &overlays)
+        .inspect_err(|error| log::warn!("Failed to open pack {id}: {error}"))
+        .ok()
 }
 /// `Pack.readPackMetadata`: even its fallback codec requires a pack section
 /// and description. Keep this folder gate separate from format compatibility
@@ -200,9 +224,13 @@ pub fn feature_packs(resources: &Path) -> Vec<DataPack> {
     for e in entries.flatten() {
         let path = e.path();
         if path.join("pack.mcmeta").exists() {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let Some(source) = with_overlays(&id, ResourceSource::directory(path)) else {
+                continue;
+            };
             let mut pack = DataPack {
-                id: e.file_name().to_string_lossy().into_owned(),
-                source: ResourceSource::directory(path),
+                id,
+                source,
                 selection: None,
             };
             let meta = pack.mcmeta();
@@ -2080,6 +2108,87 @@ mod tests {
         assert_eq!(dollar.parameters, ["who"]);
         assert!(store.functions.contains_key("t:plain"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overlays_that_match_the_data_format_lie_over_the_pack() {
+        // `Pack.readPackMetadata` keeps the `overlays` entries for the data pack
+        // format, and `OverlayedPackResources` reads the last of them first.
+        let dir = tempfile::tempdir().unwrap();
+        let write = |p: &str, t: &str| {
+            let path = dir.path().join("datapacks").join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, t).unwrap();
+        };
+        write(
+            "ov/pack.mcmeta",
+            r#"{"pack":{"description":"base","min_format":[94,0],"max_format":[200,0]},
+                "overlays":{"entries":[
+                    {"min_format":[94,0],"max_format":[200,0],"directory":"new"},
+                    {"min_format":[95,0],"max_format":[100,0],"directory":"old"},
+                    {"min_format":121,"max_format":121,"directory":"newer"}]}}"#,
+        );
+        write("ov/data/ov/function/hello.mcfunction", "say base");
+        write("ov/data/ov/function/kept.mcfunction", "say kept");
+        write(
+            "ov/new/pack.mcmeta",
+            r#"{"pack":{"description":"overlay"}}"#,
+        );
+        write("ov/new/data/ov/function/hello.mcfunction", "say overlay");
+        write("ov/new/data/ov/function/only.mcfunction", "say only");
+        write("ov/new/data/ov/function/both.mcfunction", "say new");
+        write("ov/newer/data/ov/function/both.mcfunction", "say newer");
+        write("ov/old/data/ov/function/kept.mcfunction", "say old");
+        // An overlay section the codec refuses drops the pack.
+        write(
+            "broken/pack.mcmeta",
+            r#"{"pack":{"description":"broken","min_format":94,"max_format":200},
+                "overlays":{"entries":[{"min_format":94,"max_format":200,"directory":"a/b"}]}}"#,
+        );
+        write("broken/data/broken/function/f.mcfunction", "say broken");
+
+        let packs = discover(dir.path());
+        assert_eq!(
+            packs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["file/ov"]
+        );
+        assert_eq!(packs[0].description(), "base");
+        let store = DataStore::load(&[&packs[0]]);
+        let said = |id: &str| store.functions.get(id).map(|f| f.lines.clone());
+        let say = |text: &str| Some(vec![FunctionLine::Command(format!("say {text}"))]);
+        assert_eq!(said("ov:hello"), say("overlay"));
+        assert_eq!(said("ov:only"), say("only"));
+        assert_eq!(said("ov:both"), say("newer"));
+        assert_eq!(said("ov:kept"), say("kept"));
+        assert_eq!(store.functions.len(), 4);
+    }
+
+    #[test]
+    fn an_overlay_cannot_leave_its_pack() {
+        // `DIR_VALIDATOR` accepts `..`: the overlay must not read the folder
+        // that holds the pack.
+        let dir = tempfile::tempdir().unwrap();
+        let write = |p: &str, t: &str| {
+            let path = dir.path().join("datapacks").join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, t).unwrap();
+        };
+        write(
+            "up/pack.mcmeta",
+            r#"{"pack":{"description":"up","min_format":[94,0],"max_format":[200,0]},
+                "overlays":{"entries":[{"min_format":[94,0],"max_format":[200,0],"directory":".."}]}}"#,
+        );
+        write("up/data/up/function/own.mcfunction", "say own");
+        write("data/up/function/outside.mcfunction", "say outside");
+
+        let packs = discover(dir.path());
+        assert_eq!(
+            packs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["file/up"]
+        );
+        let store = DataStore::load(&[&packs[0]]);
+        assert!(store.functions.contains_key("up:own"));
+        assert!(!store.functions.contains_key("up:outside"));
     }
 
     #[test]

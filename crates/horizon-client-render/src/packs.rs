@@ -437,6 +437,140 @@ fn overlay_applies(entry: &serde_json::Value) -> bool {
         _ => false,
     }
 }
+/// `OverlayMetadataSection` for the pack type whose format is `current`, then
+/// `overlaysForVersion(current)`: the `overlays.entries` directories that apply,
+/// in the order the pack lists them. An error is a section the codec refuses,
+/// which makes `Pack.readPackMetadata` drop the whole pack.
+pub fn overlays_for(meta: &serde_json::Value, current: Format) -> Result<Vec<String>, String> {
+    let section = &meta["overlays"];
+    if section.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(entries) = section["entries"].as_array() else {
+        return Err("Overlay section field entries does not parse".into());
+    };
+    let last_pre_minor = last_pre_minor(current);
+    // `IntermediateEntry.CODEC`: `PackFormat.IntermediaryFormat.OVERLAY_CODEC`
+    // and a `directory` that `DIR_VALIDATOR` accepts.
+    let mut parsed = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let bad = |field: &str| format!("Overlay field {field} does not parse");
+        let min = optional(&entry["min_format"], |v| format_codec(v, 0))
+            .map_err(|()| bad("min_format"))?;
+        let max = optional(&entry["max_format"], |v| {
+            format_codec(v, i64::from(i32::MAX))
+        })
+        .map_err(|()| bad("max_format"))?;
+        // `InclusiveRange.codec(Codec.INT)` also takes one int as `[n, n]`.
+        let supported = optional(&entry["formats"], |v| {
+            int_range_codec(v).or_else(|| {
+                codec_int(v)
+                    .filter(|n| i32::try_from(*n).is_ok())
+                    .map(|n| (n, n))
+            })
+        })
+        .map_err(|()| bad("formats"))?;
+        let directory = entry["directory"]
+            .as_str()
+            .filter(|d| {
+                !d.is_empty()
+                    && d.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            })
+            .ok_or_else(|| bad("directory"))?;
+        parsed.push((min, max, supported, directory));
+    }
+    // `PackFormat.validateHolderList`.
+    let min_version = parsed
+        .iter()
+        .map(|(min, _, supported, _)| match (min, supported) {
+            (Some(min), Some(s)) => min.0.min(s.0),
+            (Some(min), None) => min.0,
+            (None, Some(s)) => s.0,
+            (None, None) => i64::from(i32::MAX),
+        })
+        .min()
+        .unwrap_or(i64::from(i32::MAX));
+    let require_old = min_version <= last_pre_minor;
+    let mut out = Vec::new();
+    for (min, max, supported, directory) in parsed {
+        let context = format!("Overlay \"{directory}\"");
+        let range = match (min, max, supported) {
+            (None, None, None) => {
+                log::warn!("Unknown or broken overlay entry {directory}");
+                continue;
+            }
+            (Some(_), None, _) | (None, Some(_), _) => {
+                return Err(format!(
+                    "{context} missing field, must declare both min_format and max_format"
+                ));
+            }
+            (_, _, None) if require_old => {
+                return Err(format!(
+                    "{context} missing required field formats, must be present in all overlays for any overlays to work across game versions"
+                ));
+            }
+            (Some(min), Some(max), supported) => {
+                if min > max {
+                    return Err(format!(
+                        "{context} min_format ({}) is greater than max_format ({})",
+                        format_text(min),
+                        format_text(max)
+                    ));
+                }
+                if min.0 > last_pre_minor && !require_old {
+                    if supported.is_some() {
+                        return Err(format!(
+                            "{context} key formats is deprecated starting from pack format {}. Remove formats from your pack.mcmeta.",
+                            last_pre_minor + 1
+                        ));
+                    }
+                } else {
+                    let Some((old_min, old_max)) = supported else {
+                        return Err(format!(
+                            "{context} declares support for format {}, but game versions supporting formats 15 to {last_pre_minor} require a formats field",
+                            min.0
+                        ));
+                    };
+                    if old_min != min.0 {
+                        return Err(format!(
+                            "{context} version declaration mismatch between formats (from {old_min}) and min_format ({})",
+                            format_text(min)
+                        ));
+                    }
+                    if old_max != max.0 && old_max != last_pre_minor {
+                        return Err(format!(
+                            "{context} version declaration mismatch between formats (up to {old_max}) and max_format ({})",
+                            format_text(max)
+                        ));
+                    }
+                }
+                (min, max)
+            }
+            // `validateOldFormat`, with no `pack_format` field.
+            (None, None, Some((old_min, old_max))) => {
+                if old_max > last_pre_minor {
+                    return Err(format!(
+                        "{context} declares support for version newer than {last_pre_minor}, but is missing mandatory fields min_format and max_format"
+                    ));
+                }
+                ((old_min, 0), (old_max, 0))
+            }
+        };
+        // `OverlayEntry.isApplicable`.
+        if range.0 <= current && current <= range.1 {
+            // `DIR_VALIDATOR` lets `.` and `..` through, and vanilla's
+            // `Path.resolve` then opens the pack or the folder holding it.
+            // Keep every overlay inside the pack.
+            if !stays_inside(directory) {
+                log::warn!("Ignoring overlay \"{directory}\": not a folder inside the pack");
+                continue;
+            }
+            out.push(directory.to_owned());
+        }
+    }
+    Ok(out)
+}
 fn overlays_of(meta: &serde_json::Value, configs: &horizon_polytone::pack::Configs) -> Vec<String> {
     meta["overlays"]["entries"]
         .as_array()
