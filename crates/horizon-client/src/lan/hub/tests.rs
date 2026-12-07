@@ -7,6 +7,7 @@ mod effect_meta_tests;
 #[path = "far_tests.rs"]
 mod far_tests;
 mod glide_motion_tests;
+mod gravity_floating_tests;
 mod ground_claim_tests;
 mod impulse_grace_tests;
 mod live_player_limit_tests;
@@ -2668,7 +2669,9 @@ fn maximum_flying_ticks_follow_gravity() {
     assert_eq!(maximum_flying_ticks(0.16), 80);
     assert_eq!(maximum_flying_ticks(0.04), 160);
     assert_eq!(maximum_flying_ticks(0.03), 214);
+    assert_eq!(maximum_flying_ticks(0.02), 320);
     assert_eq!(maximum_flying_ticks(0.0), i32::MAX);
+    assert_eq!(maximum_flying_ticks(-0.08), i32::MAX);
     assert_eq!(maximum_flying_ticks(1.0E-6), i32::MAX);
 }
 
