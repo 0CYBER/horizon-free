@@ -1,0 +1,2 @@
+horizon-client game::native_hooks::world_actions_hooks_tests::tests::command_block_command_is_asked_and_can_stop_the_block lib daily resources
+horizon-client game::native_hooks::world_actions_hooks_tests::tests::item_durability_cancel_is_asked_for_every_item_and_changes_the_wear lib daily resources

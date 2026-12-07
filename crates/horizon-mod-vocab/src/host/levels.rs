@@ -1704,6 +1704,43 @@ pub trait LevelsBackendMut {
         pos: [i32; 3],
         feature: &str,
     ) -> Result<bool, FeatureRefusal>;
+    /// Side: server.
+    /// Place the registry structure `structure` (`minecraft:village_plains`, `minecraft:shipwreck`)
+    /// with its start in the chunk of `pos`, as `/place structure` does (`Structure.generate` for
+    /// that chunk, then `StructureStart.placeInChunk` for every chunk of the start's box with the
+    /// level's random): its pieces, their block entities and loot, and the entities they carry.
+    /// `Ok(true)` when it placed, `Ok(false)` when the structure found no start there, a chunk of
+    /// its box is not loaded, `pos` is locked by a carrier transfer, or a piece failed to place.
+    /// Each refusal queues nothing and is named by `StructureRefusal`: `Stale`, `Client`,
+    /// `NotInPlace` and `UnknownStructure`. The changed blocks go out as the level's own writes do.
+    #[access(WorldOnly)]
+    fn level_generate_structure(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        structure: &str,
+    ) -> Result<bool, StructureRefusal>;
+    /// Side: server.
+    /// Use `item` on the block at `pos` from `face` as a survival player standing beside that
+    /// face would, with no player of the caller's: the engine runs the path a player's right
+    /// click takes (`ServerGamePacketListenerImpl.handleUseItemOn`: reach, protection and the
+    /// border, the block's use, then the item's `useOn`, with the mods' hooks) for a
+    /// connectionless actor that exists for this call only, so every item does what it does in
+    /// a hand (bucket, flint and steel, hoe, shovel, axe, bone meal, spawn eggs, mod items).
+    /// `item` is a value: nothing is taken from anywhere, and what the use costs is the mod's to
+    /// decide. `Success` when the click was consumed, `Pass` when nothing took the item, `Fail`
+    /// when the click was refused (an unloaded or locked position, out of reach, protected) or
+    /// started an effect an actor cannot take part in (a menu, sleep, a ride). Each refusal acts
+    /// on nothing and is named by `UseRefusal`: `Stale`, `Client`, `NotInPlace` and
+    /// `UnknownItem`.
+    #[access(WorldOnly)]
+    fn level_use_item_on_block(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        item: ItemStack,
+        face: Direction,
+    ) -> Result<InteractionResult, UseRefusal>;
     /// Side: both.
     /// Apply bone meal to the block at `pos` as a dispenser does (`BoneMealItem.growCrop`, then
     /// `growWaterPlant`), with no player and no item: the mods' `bonemeal` hook first, level event

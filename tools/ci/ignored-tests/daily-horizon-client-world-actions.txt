@@ -1,0 +1,2 @@
+horizon-client game::native_entity_refs::tests::a_level_generates_a_structure_and_refuses_an_unknown_one lib daily resources
+horizon-client game::native_entity_refs::tests::a_level_uses_items_on_a_block_with_no_player lib daily resources
