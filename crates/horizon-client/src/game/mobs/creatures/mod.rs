@@ -8378,6 +8378,15 @@ impl Game<'_> {
                     packed,
                     out,
                 );
+            // The sulfur cube's CustomHeadLayer (the skull it swallowed, or a head item) sits
+            // inside its translucent shell, which writes depth: drawn before the body, as the
+            // opaque core is.
+            let worn_first = mob.species() == Species::SulfurCube
+                && !modded
+                && horizon_client::mobs::render::layers_shown(mob);
+            if worn_first {
+                self.mob_block_geometry(mob, camera, alpha, packed, None, out);
+            }
             // Other players on a server: PlayerRenderer's HumanoidArmorLayer.
             let armor = if is_player {
                 self.worn_armor_layers(mob)
@@ -8546,7 +8555,7 @@ impl Game<'_> {
             }
             // CustomHeadLayer (a pumpkin, skull or head item) included.
             if layers {
-                if !modded {
+                if !modded && !worn_first {
                     // Held items join the GPU path's draws, their silhouette too.
                     let skin = (skinning && silhouette_on_gpu).then_some(&mut skinned);
                     self.mob_block_geometry(mob, camera, alpha, packed, skin, out);

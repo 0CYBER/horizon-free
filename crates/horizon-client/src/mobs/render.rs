@@ -3015,7 +3015,20 @@ pub fn part_transform(
     data: &MobData,
     part: &str,
 ) -> Option<glam::Mat4> {
-    let base = base_transform(m, alpha, camera);
+    scaled_part_transform(m, alpha, camera, data, part, glam::Vec3::ONE)
+}
+/// [`part_transform`] under a layer's own scale before the model's root, as
+/// `CustomHeadLayer.submit` scales by its `Transforms` (`horizontalScale`,
+/// `verticalScale`, `horizontalScale`) before `root().translateAndRotate`.
+pub fn scaled_part_transform(
+    m: &Mob,
+    alpha: f32,
+    camera: glam::DVec3,
+    data: &MobData,
+    part: &str,
+    scale: glam::Vec3,
+) -> Option<glam::Mat4> {
+    let base = base_transform(m, alpha, camera) * glam::Mat4::from_scale(scale);
     let (model, poses, _) = posed_body(m, alpha, data);
     part_matrix(&model, base, &poses, part, 0.0)
 }
