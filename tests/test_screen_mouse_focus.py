@@ -11,14 +11,87 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ScreenMouseFocusTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_cancel_precedes_widget_focus(self):
         game = (ROOT / "crates/horizon-client/src/game.rs").read_text()
-        pre = game.index("// ScreenEvent.MouseButtonPressed.Pre")
-        focus = game.index("self.key_focus_mouse_press(&event)")
-        self.assertLess(game.index("self.key_focus_mouse(event_loop, &event)"), pre)
-        self.assertLess(game.index("if canceled {", pre), focus)
-        self.assertIn("return Ok(());", game[game.index("if canceled {", pre):focus])
-        self.assertLess(focus, game.index("match event {", pre))
+        start = game.index("// ScreenEvent.MouseButtonPressed.Pre")
+        end = game.index("            match event {", start)
+        focus = (next(ROOT.glob('crates/horizon-client/src/game/*/pad_menu/keys.rs'))).read_text()
+        focus = focus.replace("pub(in crate::game) fn", "fn")
+        fixture = r"""
+#![allow(dead_code)]
+#[derive(Clone, Copy, PartialEq)]
+enum ElementState { Pressed, Released }
+#[derive(Clone, Copy, PartialEq)]
+enum MouseButton { Left, Right }
+enum WindowEvent { MouseInput { state: ElementState, button: MouseButton }, MouseWheel }
+mod native_hooks {
+    pub enum ScreenMousePost { Button { button: i32, pressed: bool } }
+}
+fn glfw_button(_: MouseButton) -> i32 { 0 }
+fn glfw_modifiers(_: u8) -> i32 { 0 }
+#[derive(Clone, Copy)]
+struct Target { rect: [f32; 4] }
+struct Menu { synthetic: bool, origin: Option<[f32; 4]> }
+struct Pad { menu: Menu }
+struct Game {
+    pad: Pad, cursor: (f32, f32), modifiers: u8,
+    cancel_screen: bool, cancel_container: bool, handled: bool,
+}
+impl Game {
+    fn pad_in_menu(&self) -> bool { true }
+    fn key_focus_screen(&self) -> bool { true }
+    fn key_targets(&self) -> Vec<Target> { vec![Target { rect: [0., 0., 10., 10.] }] }
+    fn screen_mouse_hooks_input(&self) -> bool { true }
+    fn screen_view_now(&self) -> Option<()> { Some(()) }
+    fn native_screen_mouse_button_pressed_pre(&self, _: &(), _: i32, _: i32, cancel: &mut bool) {
+        *cancel = self.cancel_screen;
+    }
+    fn native_screen_mouse_button_released_pre(&self, _: &(), _: i32, _: i32, cancel: &mut bool) {
+        *cancel = self.cancel_screen;
+    }
+    fn container_mouse_input_pre(&self, _: &native_hooks::ScreenMousePost) -> bool {
+        self.cancel_container
+    }
+    FOCUS
+    fn press(&mut self) -> Option<native_hooks::ScreenMousePost> {
+        let event = WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left };
+        let mut mouse_post = None;
+        let _: Result<(), ()> = (|| {
+            ROUTING
+            self.handled = true;
+            Ok(())
+        })();
+        mouse_post
+    }
+}
+#[test]
+fn cancellation_leaves_focus_and_widgets_unchanged() {
+    let old = Some([20., 20., 10., 10.]);
+    for (cancel_screen, cancel_container) in [(true, false), (false, true), (false, false)] {
+        let mut game = Game {
+            pad: Pad { menu: Menu { synthetic: false, origin: old } }, cursor: (5., 5.),
+            modifiers: 0, cancel_screen, cancel_container, handled: false,
+        };
+        let post = game.press();
+        if cancel_screen || cancel_container {
+            assert_eq!(game.pad.menu.origin, old);
+            assert!(!game.handled);
+            assert!(post.is_none());
+        } else {
+            assert_eq!(game.pad.menu.origin, Some([0., 0., 10., 10.]));
+            assert!(game.handled);
+            assert!(matches!(post, Some(native_hooks::ScreenMousePost::Button { button: 0, pressed: true })));
+        }
+    }
+}
+""".replace("FOCUS", method(focus, "key_focus_mouse_press")).replace("ROUTING", game[start:end])
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "cancel.rs"
+            exe = Path(folder) / "cancel.exe"
+            src.write_text(fixture)
+            subprocess.run(["rustc", "--edition=2024", "--test", str(src), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_accepted_press_focus(self):

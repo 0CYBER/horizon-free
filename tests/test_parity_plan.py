@@ -1,6 +1,8 @@
 """tools/parity_plan.py: shards grouped by the probe each harness builds, and the dependency lists a runner without
 parity state of its own selects with."""
 import argparse
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -93,9 +95,28 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-3:], ["--changed", "origin/main", "--list"])
 
     def test_the_left_out_lines_are_parity_pys_own(self):
-        source = Path(parity.__file__).read_text(encoding="utf-8")
-        self.assertIn('print(f"not selected (runs when named, and nightly): {name}: {manual[base_name(name)]}"', source)
-        self.assertIn('print(f"skipped on {HOST} ({sys.platform}): {name}: {skips[base_name(name)]}"', source)
+        found = {name: Path(f"test_{name}_parity.py") for name in ("food", "save_roundtrip", "lan")}
+        config = {"linux_only": {"save_roundtrip": "needs vscreen"},
+                  "named_only": {"lan": "slow: 20 min"}}
+        output = io.StringIO()
+        with mock.patch.object(parity, "harnesses", return_value=found), \
+                mock.patch.object(parity, "load_state", return_value={"hashes": {}, "harnesses": {}}), \
+                mock.patch.object(parity, "save_state"), \
+                mock.patch.object(parity, "environment_key", return_value="test"), \
+                mock.patch.object(parity, "stale", return_value=True), \
+                mock.patch.object(parity, "host_config", return_value=config), \
+                mock.patch.object(parity, "exit_on_termination"), \
+                mock.patch.object(parity, "HOST", "mini"), \
+                mock.patch.object(parity.sys, "platform", "darwin"), \
+                mock.patch.object(parity.sys, "argv", ["parity", "--list"]), \
+                contextlib.redirect_stdout(output):
+            code = parity.main()
+        with mock.patch.object(parity_plan.subprocess, "run", return_value=SimpleNamespace(
+                returncode=code, stdout=output.getvalue(), stderr="")), \
+                mock.patch.object(parity, "harnesses", return_value=found):
+            self.assertEqual(parity_plan.selection([]), (
+                ["food"], {"save_roundtrip": "skipped on mini (darwin): needs vscreen",
+                           "lan": "named only: slow: 20 min"}))
 
 
 class MainTests(unittest.TestCase):

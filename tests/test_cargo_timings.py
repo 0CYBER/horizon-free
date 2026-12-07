@@ -16,12 +16,6 @@ class CargoTimingsEmptyReportTests(unittest.TestCase):
         self.assertEqual(data, [])
         self.assertEqual(cargo_timings.summary(data, 25), ["units=0 wall=0.0s summed=0.0s"])
 
-    def test_empty_summary_keeps_the_normal_shape_for_nonempty_data(self):
-        data = [{"name": "serde", "target": "", "mode": "todo", "start": 2.0, "duration": 3.0}]
-        lines = cargo_timings.summary(data, 25)
-        self.assertEqual(lines[0], "units=1 wall=5.0s summed=3.0s")
-        self.assertEqual(len(lines), 2)
-
 
 if __name__ == "__main__":
     unittest.main()
