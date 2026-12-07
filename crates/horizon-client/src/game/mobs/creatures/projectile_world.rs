@@ -15,6 +15,13 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
         self.w.world.below_world_y()
     }
     fn clip(&self, from: Vec3, to: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])> {
+        self.clip_with_border_flag(from, to).0
+    }
+    fn clip_with_border_flag(
+        &self,
+        from: Vec3,
+        to: Vec3,
+    ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
         let mut scene = SceneCollisions {
             world: self.w.world,
             binding: self.w.collision,
@@ -42,9 +49,13 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
                 hit.direction.normal(),
             )
         });
-        match self.border {
-            Some(bounds) => clip_including_border(hit, from, to, bounds),
-            None => hit,
+        let end = hit.map_or(to, |h| h.0);
+        match self
+            .border
+            .and_then(|bounds| border_stop(from, end, bounds))
+        {
+            Some(stop) => (Some(stop.hit()), true),
+            None => (hit, false),
         }
     }
     /// Entity.updateFluidInteraction over the projectile's box, not the

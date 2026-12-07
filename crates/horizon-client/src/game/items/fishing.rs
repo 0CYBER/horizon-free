@@ -329,6 +329,17 @@ impl Hook {
         EntityCollision::Hooked
     }
 
+    /// The world border's branch of `Projectile.hitTargetOrDeflectSelf`
+    /// (`FishingHook.shouldBounceOnWorldBorder`): `deflect(REVERSE, 0.2)`,
+    /// one draw from its random, and no `onHit`: the cast comes back at a
+    /// tenth of its speed and doesn't land outside.
+    fn border_bounce(&mut self) {
+        let (velocity, _) =
+            horizon_client::projectiles::border_bounce(self.velocity, &mut self.random);
+        self.velocity = velocity;
+        self.needs_sync = true;
+    }
+
     pub(super) fn bounds(&self) -> Aabb {
         bounds(self.position)
     }
@@ -1099,7 +1110,12 @@ impl Game<'_> {
                 // segment so a fast hook cannot tunnel or catch through a wall.
                 let to = h.position.add_vector(h.velocity);
                 let block_hit = self.hook_block_hit(h.position, to);
-                let entity_end = block_hit.map_or(to, |hit| hit.location);
+                // `clipIncludingBorder`: a cast that would leave the world
+                // border stops on it, and entities past it are out of reach.
+                let block_end = block_hit.map_or(to, |hit| hit.location);
+                let border = self.hook_border_stop(h.position, block_end);
+                let entity_end = border.map_or(block_end, |b| b.at);
+                let block_hit = block_hit.filter(|_| border.is_none());
                 let owner = self.lan_acting;
                 let own_vehicle = self.own_vehicle();
                 let hit = first_entity_hit(
@@ -1206,6 +1222,8 @@ impl Game<'_> {
                         [hit.location.x, hit.location.y, hit.location.z],
                     );
                     h.velocity = rebound(h.velocity, hit.location, h.position);
+                } else if border.is_some() && hit.is_none() {
+                    h.border_bounce();
                 }
             }
             State::Hooked(id) => {
@@ -2048,6 +2066,16 @@ impl Game<'_> {
         .flatten()
     }
 
+    /// The stop on this level's world border of a hook's clip from `from`
+    /// that ended at `end` (`CollisionGetter.clipIncludingBorder`).
+    fn hook_border_stop(
+        &self,
+        from: Vec3,
+        end: Vec3,
+    ) -> Option<horizon_client::projectiles::BorderStop> {
+        horizon_client::projectiles::border_stop(from, end, self.border.bounds())
+    }
+
     /// `FishingHook.tick`: one tick of movement without the fishing (the
     /// server's): position, motion, state and whether it rests on the ground.
     fn client_hook_step(
@@ -2081,7 +2109,12 @@ impl Game<'_> {
                 return (position, velocity, state, on_ground);
             }
             State::Flying => {
-                if let Some(hit) = self.hook_block_hit(position, position.add_vector(velocity)) {
+                let to = position.add_vector(velocity);
+                let hit = self.hook_block_hit(position, to);
+                // A border hit's `deflect` turns nothing on a client, and
+                // `onHit` does not run there either.
+                let end = hit.map_or(to, |hit| hit.location);
+                if let Some(hit) = hit.filter(|_| self.hook_border_stop(position, end).is_none()) {
                     velocity = rebound(velocity, hit.location, position);
                 }
             }

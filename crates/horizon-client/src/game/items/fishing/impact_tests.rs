@@ -169,3 +169,23 @@ fn removing_a_bobber_in_its_impact_clears_the_line_without_rewards() {
         });
     }
 }
+
+/// `FishingHook.checkCollision` clips through `clipIncludingBorder`, and
+/// `hitTargetOrDeflectSelf` turns a border hit back (`REVERSE` at 0.2)
+/// without `onHit`: no impact, no landing, and the cast comes back inside.
+#[test]
+#[ignore = "daily"]
+fn a_bobber_bounces_back_off_the_world_border_without_an_impact() {
+    with_probe(Action::Allow, true, |game, observed| {
+        // The border's east edge at x = 3, short of the cast's 4.5.
+        game.border.set_size(6.0);
+        cast(game);
+        game.tick_fishing();
+        assert!(observed.hits.lock().unwrap().is_empty());
+        let h = game.hook.as_ref().unwrap();
+        assert_eq!(h.state, State::Flying);
+        // Moved back by the reversed tenth of (4, 0, 0).
+        assert!((h.position.x - 0.1).abs() < 1.0e-6, "{:?}", h.position);
+        assert!(h.velocity.x < 0.0);
+    });
+}

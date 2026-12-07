@@ -51,15 +51,18 @@ fn shape_tag(shape: &VoxelShape) -> Tag {
 }
 
 const TNT: u32 = 20;
+#[derive(Clone, Copy)]
 struct Rules<'o> {
     mob_griefing: bool,
     owners: &'o dyn OwnerLookup,
     server: bool,
+    border: Option<[f64; 4]>,
 }
 const CLIENT: Rules<'static> = Rules {
     mob_griefing: true,
     owners: &(),
     server: false,
+    border: None,
 };
 fn run(cells: &[([i32; 3], u32)], ticks: usize, shared_fire: bool) -> Vec<Projectile> {
     run_with(cells, ticks, shared_fire, |_| {})
@@ -171,6 +174,7 @@ fn run_in(
         tnt_explodes: true,
         owners: rules.owners,
         can_harm_player: &(),
+        border: rules.border,
     };
     let mut p = Projectile::new(
         ProjectileKind::Arrow {
@@ -233,6 +237,7 @@ fn primes_tnt(owner_uuid: Option<[i32; 4]>, mob_griefing: bool) -> bool {
         mob_griefing,
         owners: &ArmorStand,
         server: true,
+        border: None,
     };
     let steps = run_in(&[([1, 18, 0], TNT)], 2, false, rules, |p| {
         p.owner_uuid = owner_uuid;
@@ -495,4 +500,43 @@ fn a_client_arrow_hitting_stone_or_entering_water_plays_no_sound_itself() {
             "{events:?}"
         );
     }
+}
+
+/// `AbstractArrow.tick`'s `clipIncludingBorder`, then `hitTargetOrDeflectSelf`'s
+/// border branch: an arrow shot east at a border whose east edge is x = 1
+/// stops on it and comes back at a tenth of its speed, unstuck and silent.
+/// A client's `deflect` turns nothing, so its copy only stops there.
+#[test]
+fn an_arrow_bounces_back_off_the_world_border() {
+    let border = Some([-4.5, -4.5, 1.0, 5.5]);
+    let at_border = 1.0 - f64::from(1.0e-5_f32);
+    let server = Rules {
+        mob_griefing: true,
+        owners: &(),
+        server: true,
+        border,
+    };
+    let steps = run_in(&[], 1, false, server, |_| {});
+    let p = &steps[0];
+    let st = p.arrow.as_ref().unwrap();
+    assert_eq!(p.position, Vec3::new(at_border, 18.7, 0.5));
+    // (1, 0.2, 0) * -0.1, then the air drag and gravity.
+    let drag = f64::from(0.99_f32);
+    assert_eq!(p.velocity.x, -0.1 * drag);
+    assert_eq!(p.velocity.y, 0.2 * -0.1 * drag - 0.05);
+    assert!(!st.in_ground && !st.removed);
+    assert!(p.needs_sync);
+    assert!(
+        !st.events
+            .iter()
+            .any(|e| matches!(e, ArrowEvent::Sound { .. }))
+    );
+
+    let client = Rules {
+        server: false,
+        ..server
+    };
+    let p = &run_in(&[], 1, false, client, |_| {})[0];
+    assert_eq!(p.position, Vec3::new(at_border, 18.7, 0.5));
+    assert!(p.velocity.x > 0.0);
 }

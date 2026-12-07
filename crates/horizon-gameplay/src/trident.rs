@@ -358,17 +358,26 @@ impl ThrownTrident {
         self.turn_towards_movement();
         let m = self.velocity;
         let to = self.position.add_vector(m);
-        if !self.no_physics
-            && let Some((at, _, _)) = w.clip(self.position, to)
-        {
-            // AbstractArrow.onHitBlock's back-off, as the server's tick does it.
-            self.position = back_off(at, m);
-            self.velocity = Vec3::ZERO;
-            self.in_ground = true;
-            self.shake = 7;
-            return;
+        let (hit, border) = if self.no_physics {
+            (None, false)
+        } else {
+            w.clip_with_border_flag(self.position, to)
+        };
+        match hit {
+            // `hitTargetOrDeflectSelf` on the world border: a client's
+            // `deflect` turns nothing and `onHit` doesn't run, so it only
+            // stops on the border and flies on.
+            Some((at, _, _)) if border => self.position = at,
+            Some((at, _, _)) => {
+                // AbstractArrow.onHitBlock's back-off, as the server's tick does it.
+                self.position = back_off(at, m);
+                self.velocity = Vec3::ZERO;
+                self.in_ground = true;
+                self.shake = 7;
+                return;
+            }
+            None => self.position = to,
         }
-        self.position = to;
         // A trident's water inertia (0.99) equals the air drag.
         self.velocity = self.velocity.scale(0.99);
         if !self.no_physics && !self.no_gravity {
@@ -411,6 +420,17 @@ pub fn breeze_deflect(t: &mut ThrownTrident, jitter: f32) {
         t.velocity.z * -0.5,
     );
     t.yaw += 170.0 + jitter * 20.0;
+    t.needs_sync = true;
+}
+/// The world border's branch of `Projectile.hitTargetOrDeflectSelf`
+/// (`AbstractArrow.shouldBounceOnWorldBorder`): `deflect(REVERSE, null,
+/// owner, false, 0.2)`, one draw from its random, and no `onHit`, so it
+/// neither sticks nor sounds. Loyalty still calls it back from the inside.
+pub fn border_bounce(t: &mut ThrownTrident) {
+    let (velocity, rotation) =
+        horizon_client::projectiles::border_bounce(t.velocity, &mut t.random);
+    t.velocity = velocity;
+    t.yaw += rotation;
     t.needs_sync = true;
 }
 /// The entry distance of a segment into a box, if it crosses it.

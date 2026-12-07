@@ -400,6 +400,9 @@ pub struct ArrowScene<'a, 'r> {
     pub owners: &'a dyn OwnerLookup,
     /// `AbstractArrow.canHitEntity`'s `Player.canHarmPlayer` rule.
     pub can_harm_player: &'a dyn CanHarmPlayer,
+    /// The world border's [minX, minZ, maxX, maxZ], which stops the arrow's
+    /// ray (`clipIncludingBorder`); None: no border.
+    pub border: Option<[f64; 4]>,
 }
 /// `EntityReference.getEntity` for an owner the arrow only knows by UUID.
 pub trait OwnerLookup {
@@ -491,6 +494,25 @@ impl ArrowScene<'_, '_> {
         });
         let hit = hit.ok().flatten()?;
         Some((hit.location, hit.block, hit.direction.normal()))
+    }
+    /// The arrow's clip with the world border (`CollisionGetter.clipIncludingBorder`
+    /// over [`Self::clip`]): the block hit, or the stop on the border, and
+    /// whether it is the border's (`BlockHitResult.isWorldBorderHit`).
+    fn clip_including_border(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        ignored: Option<BlockPos>,
+    ) -> (Option<(Vec3, BlockPos, [i32; 3])>, bool) {
+        let hit = self.clip(from, to, ignored);
+        let end = hit.map_or(to, |h| h.0);
+        match self
+            .border
+            .and_then(|bounds| crate::projectiles::border_stop(from, end, bounds))
+        {
+            Some(stop) => (Some((stop.at, stop.block, stop.face.normal())), true),
+            None => (hit, false),
+        }
     }
     /// `CollisionGetter.noCollision(null, box)` over blocks.
     pub fn no_block_collision(&self, b: Aabb) -> bool {
@@ -1004,7 +1026,7 @@ impl Ticker<'_, '_, '_, '_> {
             .st
             .canceled_impact_inside
             .then(|| self.block_position());
-        let block = self.scene.clip(from, to, ignored);
+        let (block, border_hit) = self.scene.clip_including_border(from, to, ignored);
         let end = block.map_or(to, |b| b.0);
         // findHitEntities: ProjectileUtil.computeMargin and the search box.
         let margin = f64::from(((self.p.age as i32 - 2) as f32 / 20.0).clamp(0.0, 0.3));
@@ -1061,6 +1083,10 @@ impl Ticker<'_, '_, '_, '_> {
             return Hit::None;
         };
         if self.st.removed {
+            return Hit::None;
+        }
+        if border_hit {
+            self.border_bounce();
             return Hit::None;
         }
         let state = self.scene.block(pos);
@@ -1130,6 +1156,21 @@ impl Ticker<'_, '_, '_, '_> {
         let v = self.p.velocity;
         self.p.velocity = Vec3::new(v.x * (-0.02 * 0.5), v.y * (-0.2 * 0.5), v.z * (-0.02 * 0.5));
         self.p.yaw += rotation;
+    }
+    /// The world border's branch of `Projectile.hitTargetOrDeflectSelf`
+    /// (`AbstractArrow.shouldBounceOnWorldBorder`): `deflect(REVERSE, 0.2)`
+    /// and no `onHit`, so the arrow neither sticks nor sounds. `deflect` turns
+    /// nothing on a client, which only stops the arrow on the border.
+    fn border_bounce(&mut self) {
+        if self.client {
+            return;
+        }
+        // `this.owner` hands the deflection the same owner back, a vehicle too.
+        let owner = (self.p.owner, self.p.owner_uuid, self.p.guest);
+        let vehicle = self.p.owner_vehicle;
+        self.p
+            .deflect(crate::projectiles::Turn::Reverse, [0.2; 3], owner, false);
+        self.p.owner_vehicle = vehicle;
     }
     /// `onHitEntity` when the entity took no damage: `deflect(REVERSE, 0.2)`,
     /// a half turn give or take ten degrees at a tenth of the speed; one
