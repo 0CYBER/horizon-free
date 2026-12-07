@@ -1,0 +1,1 @@
+horizon-client game::dispenser::tests::a_dispensed_helmet_is_a_guaranteed_drop lib daily resources

@@ -254,6 +254,10 @@ impl Game<'_> {
         let at = m.center();
         if item == "minecraft:saddle" && !m.extra.saddled() {
             m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
+            horizon_client::mobs::finalize::guarantee_equipped_drop(
+                m,
+                horizon_items::equipment::SADDLE,
+            );
             let sound = if m.species() == Species::Strider {
                 "minecraft:entity.strider.saddle"
             } else {
@@ -436,6 +440,10 @@ impl Game<'_> {
         let tamed = m.extra.tame;
         let sound = if item == "minecraft:saddle" && tamed && !m.extra.saddled() && !baby {
             m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
+            horizon_client::mobs::finalize::guarantee_equipped_drop(
+                m,
+                horizon_items::equipment::SADDLE,
+            );
             // Camel.getSaddleSound (the equip sound of a camel's saddle).
             Some(match species {
                 Species::Camel => "minecraft:entity.camel.saddle",
@@ -450,6 +458,10 @@ impl Game<'_> {
         {
             m.extra
                 .set_body_stack(held.map(|s| ItemStack { count: 1, ..s }));
+            horizon_client::mobs::finalize::guarantee_equipped_drop(
+                m,
+                horizon_items::equipment::BODY,
+            );
             Some("minecraft:entity.horse.armor")
         } else if item == "minecraft:chest"
             && matches!(species, Species::Donkey | Species::Mule)

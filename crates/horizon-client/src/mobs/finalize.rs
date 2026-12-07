@@ -1366,13 +1366,32 @@ pub fn equip_stack(
         set_drop_chance(m, slot, chance);
     }
 }
-/// `Mob.setDropChance`.
+/// `Mob.setDropChance`. The first chance a mob stores keeps what `drops::drop_chance` answered
+/// for the items it already wears (a saddle or body armour put on by `Equippable`, a captain's
+/// banner), so storing one slot's chance never turns another slot's guaranteed drop into the
+/// default.
 pub fn set_drop_chance(m: &mut Mob, slot: usize, chance: f32) {
-    let c = m
-        .extra
-        .drop_chances
-        .get_or_insert_with(|| Box::new([super::drops::DEFAULT_DROP_CHANCE; 8]));
-    c[slot] = chance;
+    if m.extra.drop_chances.is_none() {
+        let mut seeded = [super::drops::DEFAULT_DROP_CHANCE; 8];
+        for (i, name) in super::drops::SLOTS.iter().enumerate() {
+            if m.extra.slot_stack(i).is_some() {
+                seeded[i] = super::drops::drop_chance(m, name);
+            }
+        }
+        m.extra.drop_chances = Some(Box::new(seeded));
+    }
+    if let Some(c) = m.extra.drop_chances.as_mut() {
+        c[slot] = chance;
+    }
+}
+/// `Mob.setGuaranteedDrop` after a player's `Equippable.equipOnTarget` (a saddle, harness or
+/// body armour) or `AbstractHorse.equipBodyArmor` (`setItemSlotAndDropWhenKilled`). While the
+/// mob stores no chances, `drops::drop_chance` already answers 2.0 for those slots; once it
+/// stores them (a dispenser's guaranteed drop seeds them), the slot's 2.0 is stored too.
+pub fn guarantee_equipped_drop(m: &mut Mob, slot: usize) {
+    if m.extra.drop_chances.is_some() {
+        set_drop_chance(m, slot, 2.0);
+    }
 }
 /// The drop chance stored for a slot (`DropChances.byEquipment`).
 pub fn stored_drop_chance(m: &Mob, slot: usize) -> f32 {

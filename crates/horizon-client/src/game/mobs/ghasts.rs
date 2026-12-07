@@ -120,6 +120,10 @@ impl Game<'_> {
                 stack
             });
             self.mobs[index].extra.set_body_stack(held);
+            horizon_client::mobs::finalize::guarantee_equipped_drop(
+                &mut self.mobs[index],
+                horizon_items::equipment::BODY,
+            );
             self.audio
                 .play("minecraft:entity.happy_ghast.equip", Some(at), 1.0, 1.0);
             self.consume_held();
