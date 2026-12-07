@@ -5,6 +5,7 @@ use super::{Arg, Context, Dim, Game, R, Target, data::DataRef, err, wrap_degrees
 use horizon_client::{command::CommandError, nbt_path::NbtPath, text::Text};
 use horizon_core::geometry::trig;
 use horizon_core::nbt::Tag;
+use horizon_world::{heightmap::HeightmapType, worldgen::terrain::TerrainBlockStates};
 
 /// `CommandSourceStack` fields Horizon models: the executing entity (None for
 /// the server), position, rotation, anchor, whether feedback is suppressed
@@ -990,32 +991,32 @@ impl Game<'_> {
             self.level_entity(i32::try_from(id).ok()?)
         })
     }
-    /// The highest block of a heightmap type at a column (`Level.getHeight`).
+    /// `Level.getHeight` for `execute positioned over <heightmap>`: one above
+    /// the highest block of the column that `Heightmap.Types`' predicate
+    /// counts. WORLD_SURFACE is `!state.isAir()`; OCEAN_FLOOR is
+    /// `#blocks_motion_in_heightmap`, MOTION_BLOCKING that or a fluid, and
+    /// MOTION_BLOCKING_NO_LEAVES `#blocks_motion_in_heightmap_no_leaves` or a
+    /// fluid. The tags, not `BlockState.isSolid()`: a cobweb or a bamboo
+    /// sapling is solid but in neither tag, so the scan passes through it.
     fn heightmap_at(&self, kind: &str, x: i32, z: i32) -> i32 {
-        let top = self.world.top_y();
+        let kind = match kind {
+            "ocean_floor" => HeightmapType::OceanFloor,
+            "motion_blocking" => HeightmapType::MotionBlocking,
+            "motion_blocking_no_leaves" => HeightmapType::MotionBlockingNoLeaves,
+            _ => HeightmapType::WorldSurface,
+        };
         let facts = self.res.facts();
-        for y in (self.world.bottom_y()..top).rev() {
+        let properties = &self.pack.assets.properties;
+        for y in (self.world.bottom_y()..self.world.top_y()).rev() {
             let state = self.world.block(x, y, z);
             // `Heightmap.NOT_AIR` is `!state.isAir()`, so cave air and void
             // air are skipped as well as air.
             if facts.is_air(state) {
                 continue;
             }
-            let facts = facts.get(state);
-            let blocks = facts.legacy_solid || facts.fluid != horizon_client::blocks::Fluid::None;
-            let leaves = self
-                .pack
-                .assets
-                .registry
-                .state(state)
-                .is_some_and(|s| s.name.ends_with("_leaves"));
-            let found = match kind {
-                "ocean_floor" => facts.legacy_solid,
-                "motion_blocking" => blocks,
-                "motion_blocking_no_leaves" => blocks && !leaves,
-                _ => true,
-            };
-            if found {
+            if kind == HeightmapType::WorldSurface
+                || kind.is_opaque(properties.heightmap_state(state))
+            {
                 return y + 1;
             }
         }
