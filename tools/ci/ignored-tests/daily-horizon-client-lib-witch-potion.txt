@@ -1,0 +1,3 @@
+# A witch picks its splash potion by the player target's real health (#20659).
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities.
+horizon-client-lib mobs::witch::tests::a_witch_throws_harming_at_a_player_below_8_health lib daily resources

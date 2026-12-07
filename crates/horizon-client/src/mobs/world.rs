@@ -1122,6 +1122,7 @@ pub(crate) fn test_player(position: Vec3) -> super::PlayerView {
         ),
         eye: [position.x, position.y + 1.62, position.z],
         alive: true,
+        health: 20.0,
         invulnerable: false,
         creative: false,
         sneaking: false,

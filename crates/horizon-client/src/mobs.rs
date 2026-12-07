@@ -3239,6 +3239,8 @@ pub struct PlayerView {
     pub bounds: Aabb,
     pub eye: [f64; 3],
     pub alive: bool,
+    /// `LivingEntity.getHealth`, which `Witch.performRangedAttack` picks Poison or Harming by.
+    pub health: f32,
     /// The `invulnerable` ability, the `Invulnerable` flag or its window,
     /// which `asValidTarget` refuses a target by (arismoko/horizon#1175, arismoko/horizon#916): a
     /// valid-target rule a goal tick's view asks.

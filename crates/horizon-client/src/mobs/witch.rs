@@ -182,14 +182,11 @@ fn witch_attack(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     let yd = t.eye_y - f64::from(1.1_f32) - m.position.y;
     let zd = t.position.z + motion.z - m.position.z;
     let dist = (xd * xd + zd * zd).sqrt();
-    let health = if t.is_player {
-        20.0
-    } else {
-        cx.w.seen(match who {
-            Who::Mob(id) => id,
-            Who::Player => 0,
-        })
-        .map_or(20.0, |s| s.health)
+    // `target.getHealth()`: the player's real health too, so one below 8
+    // gets Harming (or Weakness up close) instead of Poison.
+    let health = match who {
+        Who::Player => cx.w.selected_player().map_or(20.0, |p| p.health),
+        Who::Mob(id) => cx.w.seen(id).map_or(20.0, |s| s.health),
     };
     // A raider target is healed instead: Healing when nearly dead, else
     // Regeneration, and the witch drops the target afterwards.
@@ -603,6 +600,50 @@ mod tests {
                 "minecraft:potion".to_owned(),
                 Some("minecraft:water_breathing".to_owned())
             )]
+        );
+    }
+
+    /// `Witch.performRangedAttack` reads the player's real health: 8 or more
+    /// gets Poison, below 8 Harming (5 blocks away: no Slowness, no Weakness).
+    #[test]
+    #[ignore = "daily"]
+    fn a_witch_throws_harming_at_a_player_below_8_health() {
+        let mut thrown = Vec::new();
+        let ran = crate::mobs::world::with_test_world(&[], |w, _| {
+            for health in [20.0, 8.0, 7.0] {
+                let mut w = w.clone();
+                let mut player = crate::mobs::world::test_player(Vec3::new(5.5, 64.0, 0.5));
+                player.health = health;
+                w.player = Some(player);
+                let mut m = witch();
+                m.position = Vec3::new(0.5, 64.0, 0.5);
+                let mut lr = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w: &w,
+                    level: &mut lr.level(),
+                    events: &mut events,
+                };
+                witch_attack(&mut m, Who::Player, 1.0, &mut cx);
+                thrown.push(events.iter().find_map(|e| match e {
+                    MobEvent::Projectile(p) => match &p.kind {
+                        ProjectileKind::Potion(stack, _) => stack.potion().map(str::to_owned),
+                        _ => None,
+                    },
+                    _ => None,
+                }));
+            }
+        });
+        if !ran {
+            return;
+        }
+        assert_eq!(
+            thrown,
+            [
+                Some("minecraft:poison".to_owned()),
+                Some("minecraft:poison".to_owned()),
+                Some("minecraft:harming".to_owned()),
+            ]
         );
     }
 
