@@ -283,15 +283,40 @@ fn wait_for_window(limit: Duration) {
     let _ = rx.recv_timeout(limit);
 }
 
+/// The handoff is an operation of its own, on its own snapshot: a staged update goes in only while
+/// the releases list still offers it, proven again with today's roles ([`backend::offered_stage`]).
 fn install(staged: &Staged) -> Result<(), String> {
+    let work = backend::update_work_dir();
     let target = backend::update_target();
+    let installed = backend::installed_launcher_version(&target);
+    let Some(staged) = still_wanted(installed.as_deref(), staged, || {
+        let snapshot = crate::dist::snapshot()?;
+        backend::offered_stage(&snapshot, &work, staged, &backend::own_tag())
+            .map_err(|why| format!("{} was not installed: {why}", staged.tag))
+    })?
+    else {
+        return Ok(());
+    };
     install_locked(
         &backend::update_lock_file(&target),
         || backend::installed_launcher_version(&target),
-        staged,
-        &backend::update_work_dir(),
+        &staged,
+        &work,
         backend::place_staged,
     )
+}
+
+/// `staged` as `offered` proves it, or None, unasked, when the launcher in place is already that
+/// version or a newer one: nothing to install, and nothing to say.
+fn still_wanted(
+    installed: Option<&str>,
+    staged: &Staged,
+    offered: impl FnOnce() -> Result<Staged, String>,
+) -> Result<Option<Staged>, String> {
+    if backend::already_in_place(installed, &staged.tag) {
+        return Ok(None);
+    }
+    offered().map(Some)
 }
 
 /// [`install_over`] under the update lock ([`backend::lock_update`]), with the version in place
@@ -360,6 +385,91 @@ fn failure_to_show(text: &str, version: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A handoff runs on its own snapshot: a staged update the list no longer offers with those
+    /// bytes is not installed.
+    #[test]
+    fn an_update_already_in_place_is_left_alone_before_any_check() {
+        let staged = Staged {
+            tag: "launcher@0.3.0".into(),
+            payload: PathBuf::from("download.tar.gz"),
+            sha256: String::new(),
+        };
+        let never = || -> Result<Staged, String> { panic!("checked an update already in place") };
+        for installed in ["0.3.0", "0.4.0"] {
+            assert_eq!(still_wanted(Some(installed), &staged, never), Ok(None));
+        }
+        let offered = still_wanted(Some("0.2.0"), &staged, || Ok(staged.clone()));
+        assert_eq!(offered, Ok(Some(staged.clone())));
+    }
+
+    #[test]
+    fn a_staged_update_the_list_no_longer_offers_is_not_installed() {
+        use horizon_release_sign::{sha256_hex, sums_file, SIGNATURE, SUMS};
+        let Some(asset) = backend::launcher_asset() else {
+            return;
+        };
+        const TAG: &str = "launcher@9.0.0";
+        let (keys, rotated) = (
+            crate::dist::tests::Keys::new(),
+            crate::dist::tests::Keys::new(),
+        );
+        let sums = sums_file(&[(asset.into(), sha256_hex(b"launcher"))]);
+        let tags = |sha256: String| {
+            serde_json::json!([{
+                "tag": TAG, "title": "", "sums": sha256_hex(sums.as_bytes()),
+                "files": [{"name": asset, "sha256": sha256, "size": 8}]
+            }])
+        };
+        let work = tempfile::tempdir().unwrap();
+        let stage = backend::new_stage_folder(work.path()).unwrap();
+        fs::write(stage.join(SUMS), &sums).unwrap();
+        fs::write(
+            stage.join(SIGNATURE),
+            keys.launcher.sign(TAG, sums.as_bytes()),
+        )
+        .unwrap();
+        let staged = Staged {
+            tag: TAG.into(),
+            payload: stage.join("download.tar.gz"),
+            // What started the handoff says nothing: the pin does.
+            sha256: "a".repeat(64),
+        };
+        let check = |snapshot, staged: &Staged, own: &str| {
+            backend::offered_stage(&snapshot, work.path(), staged, own)
+        };
+        let pinned = keys.snapshot(tags(sha256_hex(b"launcher")));
+        let ok = check(pinned, &staged, "launcher@0.1.0").unwrap();
+        assert_eq!(ok.sha256, sha256_hex(b"launcher"));
+        // The launcher key was rotated after staging: the same pins, another launcher key.
+        let refused = check(
+            rotated.snapshot(tags(sha256_hex(b"launcher"))),
+            &staged,
+            "launcher@0.1.0",
+        );
+        assert!(refused.is_err());
+        // The list now pins other bytes, or no longer names it; or it isn't newer than this one.
+        assert!(check(
+            keys.snapshot(tags("b".repeat(64))),
+            &staged,
+            "launcher@0.1.0"
+        )
+        .is_err());
+        assert!(check(
+            keys.snapshot(serde_json::json!([])),
+            &staged,
+            "launcher@0.1.0"
+        )
+        .is_err());
+        let pinned = || keys.snapshot(tags(sha256_hex(b"launcher")));
+        assert!(check(pinned(), &staged, TAG).is_err());
+        // A payload outside a stage this launcher made.
+        let elsewhere = Staged {
+            payload: work.path().join("download.tar.gz"),
+            ..staged.clone()
+        };
+        assert!(check(pinned(), &elsewhere, "launcher@0.1.0").is_err());
+    }
 
     /// A failure is shown to the launcher it failed to replace, and not to one already at that
     /// release or past it; a file without the tag line, from an older installer, still shows.

@@ -154,7 +154,9 @@ lists yet. Downloads are still checked as
 - That folder must be writable only by the account that runs the client: the player's launcher data folder, the
   server's own data folder, the user's SDK cache. Within it, the stored roles and the web addresses an outdated
   list names are trusted as they are, not checked again from the built-in roles on every read. Each client creates
-  its own data folder before it stores anything there.
+  its own data folder before it stores anything there. The folders above it must be writable only by that account
+  too: the launcher checks the folder itself (on Unix, owned by the account and not group- or world-writable), not
+  its parents or Windows access lists.
 - On Windows, a power cut can undo the last file written. For a list, that only brings back the previous validly
   signed list. For the stored roles, it also undoes the revocation and the rollback floor they raised, until the
   next refresh stores them again. Linux syncs the folder and its parent on every refresh.

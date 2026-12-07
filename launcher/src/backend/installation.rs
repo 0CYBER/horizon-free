@@ -132,26 +132,21 @@ pub(crate) fn step(name: &str) -> Result<(), String> {
 }
 
 pub(crate) fn install_as(
-    release: &Release,
     tag: &str,
-    sha256: &str,
+    pinned: &Pinned,
     requested_architecture: Option<GameArchitecture>,
     progress: impl Fn(f32),
 ) -> Result<(), String> {
     let _publication =
         crate::run_leases::installation().map_err(crate::native_mods::cache_error)?;
-    let (url, size) = release
-        .asset
-        .clone()
-        .ok_or_else(|| crate::refusals::no_build(Some(tag)))?;
     let root = versions_dir();
     let staging = staging(&root, tag)?;
     let partial = staging.path();
     let archive = partial.join("download");
-    download(&url, size, sha256, &archive, &progress)?;
+    pinned.download(&archive, &progress)?;
     step("downloaded")?;
     let unpacked = partial.join("unpacked");
-    unpack(&archive, &url, &unpacked)?;
+    unpack(&archive, &pinned.name, &unpacked)?;
     progress(0.97);
     // The archives hold one top folder (horizon-linux-x86_64/...); the version folder is its contents.
     let entries: Vec<_> = fs::read_dir(&unpacked)
@@ -170,7 +165,8 @@ pub(crate) fn install_as(
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(top.join(CLIENT), fs::Permissions::from_mode(0o755));
     }
-    if let (Some(requested), Some(binary)) = (requested_architecture, architecture_for_asset(&url))
+    if let (Some(requested), Some(binary)) =
+        (requested_architecture, architecture_for_asset(&pinned.name))
     {
         fs::write(
             top.join(GAME_BUILD_ARCHITECTURE),
