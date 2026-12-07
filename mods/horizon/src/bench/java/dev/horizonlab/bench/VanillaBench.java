@@ -229,7 +229,14 @@ public final class VanillaBench implements ClientModInitializer {
                 }
             }
             case REDSTONE -> {
-                place(mc, scenes.get(scene), 0);
+                if (diff != null && diff.stuck() != null) {
+                    JsonObject e = new JsonObject();
+                    e.addProperty("phase", "REDSTONE, " + diff.stuck());
+                    event("timeout", e);
+                    finish(mc);
+                    return;
+                }
+                if (diff == null || !diff.clicking()) place(mc, scenes.get(scene), 0);
                 var machines = script.getAsJsonArray("redstone");
                 if (diff == null) {
                     diff = new RedstoneDiff(machines.get(machine).getAsJsonObject());
