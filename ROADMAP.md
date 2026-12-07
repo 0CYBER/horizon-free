@@ -148,7 +148,7 @@ New public numbers comparing Horizon with vanilla on many kinds of computers, me
 
 <details><summary>Technical</summary>
 
-Redo the comparison after the current performance work ([#1073](https://gitlab.com/horizon-rust/horizon/-/issues/1073)); reliability, coverage and presentation ([#1346](https://gitlab.com/horizon-rust/horizon/-/issues/1346)); a scene must count as loaded only once its first chunk arrives ([#1749](https://gitlab.com/horizon-rust/horizon/-/issues/1749)). Next: a performance history across releases (an automatic comparison of each release with the last, on a timeline), more report fields (server TPS and MSPT, power, battery drain, temperature, throttling) and more hardware (a MacBook on battery, low-end laptops, community reports). Server scale is published in [#12930](https://gitlab.com/horizon-rust/horizon/-/issues/12930) and [docs/performance/server-vs-vanilla.md](docs/performance/server-vs-vanilla.md). Players' reports come in through `--benchmark` and `horizon-launcher data benchmark` ([docs/benchmark.md](docs/benchmark.md)).
+Redo the comparison after the current performance work ([#1073](https://gitlab.com/horizon-rust/horizon/-/issues/1073)); reliability, coverage and presentation ([#1346](https://gitlab.com/horizon-rust/horizon/-/issues/1346)); a scene must count as loaded only once its first chunk arrives ([#1749](https://gitlab.com/horizon-rust/horizon/-/issues/1749)). Next: a performance history across releases (an automatic comparison of each release with the last, on a timeline), more report fields (server TPS and MSPT, power, battery drain, temperature, throttling) and more hardware (a MacBook on battery, low-end laptops, community reports). Server scale is published in [#12930](https://gitlab.com/horizon-rust/horizon/-/issues/12930) and [docs/performance/server-benchmarks.md](docs/performance/server-benchmarks.md). Players' reports come in through `--benchmark` and `horizon-launcher data benchmark` ([docs/benchmark.md](docs/benchmark.md)).
 
 </details>
 
@@ -864,7 +864,7 @@ Every download Horizon makes is checked against the project's signature, includi
 
 <details><summary>Technical</summary>
 
-Releases carry signed checksums, and the launcher and `horizon-server update` refuse anything unsigned ([!1011](https://gitlab.com/horizon-rust/horizon/-/merge_requests/1011), [!1014](https://gitlab.com/horizon-rust/horizon/-/merge_requests/1014)). The first install through `install.sh` and `install.ps1` installs only what Horizon's signed releases list pins, and refuses to install without OpenSSL 3 ([docs/security.md](docs/security.md)).
+Releases carry signed checksums, and the launcher and `horizon-server update` refuse anything unsigned ([!1011](https://gitlab.com/horizon-rust/horizon/-/merge_requests/1011), [!1014](https://gitlab.com/horizon-rust/horizon/-/merge_requests/1014)). Left: the first install through `install.sh` and `install.ps1` still trusts only the checksum GitLab publishes, because verifying Ed25519 signatures needs OpenSSL 3, which macOS doesn't ship ([docs/security.md](docs/security.md)).
 
 More: [#10354](https://gitlab.com/horizon-rust/horizon/-/issues/10354)
 
