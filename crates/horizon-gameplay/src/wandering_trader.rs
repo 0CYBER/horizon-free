@@ -24,7 +24,7 @@ pub trait TraderLevel: CustomSpawnerLevel {
     fn find_trader_spawn_near(&mut self, reference: [i32; 3], radius: i32) -> Option<[i32; 3]>;
     /// `hasEnoughSpace` ([`has_space`]).
     fn trader_has_space(&self, pos: [i32; 3]) -> bool;
-    /// The closest bell within `range` blocks ([`nearest_bell`]).
+    /// `PoiManager.find` of a bell within `range` blocks ([`nearest_bell`]).
     fn nearest_bell(&self, from: [i32; 3], range: i32) -> Option<[i32; 3]>;
 }
 
@@ -237,31 +237,79 @@ pub fn has_space(world: &World, facts: &BlockFacts, pos: [i32; 3]) -> bool {
     })
 }
 
-/// The closest bell (`PoiTypes.MEETING`) within `range` blocks.
+/// `PoiManager.find(MEETING, any, from, range, ANY)`, as `WanderingTraderSpawner.spawn` asks it:
+/// the first bell [`find_first_poi`] meets within the sphere of `range` blocks, not the closest.
 pub fn nearest_bell(
     world: &World,
     facts: &BlockFacts,
     from: [i32; 3],
     range: i32,
 ) -> Option<[i32; 3]> {
-    let mut best: Option<([i32; 3], i32)> = None;
-    for x in from[0] - range..=from[0] + range {
-        for z in from[2] - range..=from[2] + range {
-            if !world.loaded(x, z) {
-                continue;
-            }
-            for y in (from[1] - range).max(world.bottom_y())..=from[1] + range {
-                if &*facts.get(world.block(x, y, z)).name != "minecraft:bell" {
-                    continue;
-                }
-                let d = (x - from[0]).pow(2) + (y - from[1]).pow(2) + (z - from[2]).pow(2);
-                if best.is_none_or(|b| d < b.1) {
-                    best = Some(([x, y, z], d));
+    find_first_poi(from, range, |qx, qz| {
+        world.chunks.get(&(qx, qz)).map_or_else(Vec::new, |chunk| {
+            chunk
+                .blocks_where(|state| &*facts.get(state).name == "minecraft:bell")
+                .into_iter()
+                .map(|p| [p.x, p.y, p.z])
+                .collect()
+        })
+    })
+}
+
+/// `PoiManager.find` over `getInRange`: the chunks of `getInSquare`
+/// (`ChunkPos.rangeClosed`, from the north-west, x fastest), each chunk's sections from the bottom
+/// up (`getInChunk`), each section's records in its `HashSet`'s order ([`hash_set_order`]); the
+/// first with `distSqr(center) <= radius²`. `chunk_pois` lists a chunk's POIs section by section
+/// from the bottom.
+pub fn find_first_poi(
+    center: [i32; 3],
+    radius: i32,
+    mut chunk_pois: impl FnMut(i32, i32) -> Vec<[i32; 3]>,
+) -> Option<[i32; 3]> {
+    let r2 = i64::from(radius) * i64::from(radius);
+    let dist_sqr = |p: [i32; 3]| {
+        (0..3)
+            .map(|i| (i64::from(p[i]) - i64::from(center[i])).pow(2))
+            .sum::<i64>()
+    };
+    let chunks = radius.div_euclid(16) + 1;
+    let (cx, cz) = (center[0] >> 4, center[2] >> 4);
+    for qz in cz - chunks..=cz + chunks {
+        for qx in cx - chunks..=cx + chunks {
+            let pois = chunk_pois(qx, qz);
+            for section in pois.chunk_by(|a, b| a[1] >> 4 == b[1] >> 4) {
+                if let Some(p) = hash_set_order(section)
+                    .into_iter()
+                    .find(|&p| dist_sqr(p) <= r2)
+                {
+                    return Some(p);
                 }
             }
         }
     }
-    best.map(|b| b.0)
+    None
+}
+
+/// The order a `java.util.HashSet` of one section's `PoiRecord`s iterates them in (`PoiSection`'s
+/// `byType` sets, hashed by `BlockPos.hashCode`): by bucket, at the table size the set grew to for
+/// that many records, then in the order given (vanilla's insertion order, which this can't know).
+fn hash_set_order(records: &[[i32; 3]]) -> Vec<[i32; 3]> {
+    let mut capacity = 16usize;
+    while records.len() * 4 > capacity * 3 {
+        capacity *= 2;
+    }
+    let bucket = |p: &[i32; 3]| {
+        // Vec3i.hashCode, then HashMap.hash's spread.
+        let h = p[1]
+            .wrapping_add(p[2].wrapping_mul(31))
+            .wrapping_mul(31)
+            .wrapping_add(p[0]);
+        let h = h ^ ((h as u32) >> 16) as i32;
+        h as u32 as usize & (capacity - 1)
+    };
+    let mut out = records.to_vec();
+    out.sort_by_key(bucket);
+    out
 }
 
 #[cfg(test)]
@@ -301,5 +349,74 @@ mod tests {
         assert_eq!(data.get("spawn_chance"), Some(&Tag::Int(25)));
         s.saved();
         assert!(s.to_save().is_none());
+    }
+
+    /// The POIs of the chunk at `(qx, qz)` among `bells`, sections from the bottom.
+    fn bells_in(bells: &[[i32; 3]], qx: i32, qz: i32) -> Vec<[i32; 3]> {
+        let mut found: Vec<_> = bells
+            .iter()
+            .copied()
+            .filter(|p| (p[0] >> 4, p[2] >> 4) == (qx, qz))
+            .collect();
+        found.sort_by_key(|p| p[1] >> 4);
+        found
+    }
+
+    #[test]
+    fn the_first_bell_in_chunk_order_wins_over_a_nearer_one() {
+        let player = [8, 64, 8];
+        // 10 blocks south, and about 40 north-west in a chunk further north.
+        let bells = [[8, 64, 18], [-20, 64, -20]];
+        assert_eq!(
+            find_first_poi(player, 48, |x, z| bells_in(&bells, x, z)),
+            Some([-20, 64, -20])
+        );
+    }
+
+    #[test]
+    fn a_bell_in_the_cube_but_outside_the_sphere_is_skipped() {
+        let player = [8, 64, 8];
+        // 40 east and 40 up: √3200 ≈ 56.6 blocks, though within 48 on each axis.
+        let far = [[48, 104, 8]];
+        assert_eq!(
+            find_first_poi(player, 48, |x, z| bells_in(&far, x, z)),
+            None
+        );
+        // It doesn't hide a bell inside the sphere in a later chunk.
+        let both = [[48, 104, 8], [8, 64, 40]];
+        assert_eq!(
+            find_first_poi(player, 48, |x, z| bells_in(&both, x, z)),
+            Some([8, 64, 40])
+        );
+    }
+
+    #[test]
+    fn bells_of_one_section_come_in_java_hash_set_order() {
+        // Expected orders from java.util.HashSet over records hashed like BlockPos (jshell, JDK 25).
+        let pair = [[5, 64, 0], [0, 64, 1]];
+        assert_eq!(
+            find_first_poi([5, 64, 5], 48, |x, z| bells_in(&pair, x, z)),
+            Some([0, 64, 1])
+        );
+        let section: Vec<[i32; 3]> = (0..14).map(|i| [i * 3 % 16, 64 + i / 5, i % 4]).collect();
+        assert_eq!(
+            hash_set_order(&section),
+            vec![
+                [0, 64, 0],
+                [1, 66, 3],
+                [4, 66, 0],
+                [2, 65, 2],
+                [3, 64, 1],
+                [7, 66, 1],
+                [5, 65, 3],
+                [8, 65, 0],
+                [6, 64, 2],
+                [11, 65, 1],
+                [9, 64, 3],
+                [12, 64, 0],
+                [14, 66, 2],
+                [15, 65, 1],
+            ]
+        );
     }
 }
