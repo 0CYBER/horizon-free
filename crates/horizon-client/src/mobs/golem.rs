@@ -454,12 +454,9 @@ pub fn iron_hurt_target(m: &mut Mob, who: Who, cx: &mut Cx) {
             amount,
             source: super::Damage::mob(m.id, from),
         }));
-    cx.events.push(MobEvent::Sound(
-        "entity.iron_golem.attack",
-        m.center(),
-        1.0,
-        1.0,
-    ));
+    // IronGolem.doHurtTarget: `playSound(IRON_GOLEM_ATTACK, 1, 1)`.
+    cx.events
+        .extend(m.play_sound("entity.iron_golem.attack", 1.0, 1.0));
 }
 /// `Level.broadcastEntityEvent` for an iron golem (guests run `client_event`).
 fn entity_event(m: &Mob, event: i8, cx: &mut Cx) {
@@ -580,12 +577,8 @@ fn snowball_attack(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     p.shoot_own([xd, yd + yo - start.y, zd], 1.6, 12.0);
     cx.events.push(MobEvent::Projectile(p));
     let pitch = 0.4 / (m.random.next_float() * 0.4 + 0.8);
-    cx.events.push(MobEvent::Sound(
-        "entity.snow_golem.shoot",
-        m.center(),
-        1.0,
-        pitch,
-    ));
+    cx.events
+        .extend(m.play_sound("entity.snow_golem.shoot", 1.0, pitch));
 }
 /// `SnowGolem.aiStep`: melting in hot biomes, the snow trail.
 pub fn snow_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {

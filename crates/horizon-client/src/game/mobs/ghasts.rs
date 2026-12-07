@@ -4,7 +4,7 @@
 use super::Game;
 use super::level_sounds::LevelSound;
 use horizon_client::actions::Action;
-use horizon_client::mobs::{Mob, MobEvent, Species, happy_ghast};
+use horizon_client::mobs::{Mob, Species, happy_ghast};
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_world::registry::BlockStateId;
 use mod_api::SoundSource;
@@ -167,7 +167,7 @@ impl Game<'_> {
             self.mount.reset_jump();
             if was_empty {
                 let down = happy_ghast::goggles(true, &self.mobs[index]);
-                let _ = self.handle_mob_events(vec![down]);
+                let _ = self.handle_mob_events(down.into_iter().collect());
             }
             self.start_riding(id);
             return true;
@@ -186,12 +186,12 @@ impl Game<'_> {
             return;
         };
         let top = super::mounts::on_top(m);
-        let up: MobEvent = happy_ghast::goggles(false, m);
+        let up = happy_ghast::goggles(false, m);
         if let Some(p) = self.player.as_mut() {
             p.position = top;
             p.velocity = Vec3::ZERO;
         }
-        let _ = self.handle_mob_events(vec![up]);
+        let _ = self.handle_mob_events(up.into_iter().collect());
     }
     /// `DriedGhastBlock.spawnGhastling`: a ghastling facing the way the block did.
     pub(super) fn spawn_ghastling(&mut self, pos: [i32; 3], state: BlockStateId) {

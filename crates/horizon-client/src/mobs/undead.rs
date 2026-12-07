@@ -317,12 +317,8 @@ fn drowned_throw(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     );
     cx.events.push(MobEvent::Projectile(p));
     let pitch = 1.0 / (m.random.next_float() * 0.4 + 0.8);
-    cx.events.push(MobEvent::Sound(
-        "entity.drowned.shoot",
-        m.center(),
-        1.0,
-        pitch,
-    ));
+    cx.events
+        .extend(m.play_sound("entity.drowned.shoot", 1.0, pitch));
 }
 /// Drowned.DrownedTridentAttackGoal: the ranged goal while holding a trident.
 #[derive(Clone, Debug)]
@@ -504,12 +500,8 @@ fn zombified_piglin_step(m: &mut Mob, cx: &mut Cx) {
             if m.extra.counter == 0 {
                 let base = if m.is_baby() { 1.5 } else { 1.0 };
                 let pitch = ((m.random.next_float() - m.random.next_float()) * 0.2 + base) * 1.8;
-                cx.events.push(MobEvent::Sound(
-                    "entity.zombified_piglin.angry",
-                    m.center(),
-                    2.0,
-                    pitch,
-                ));
+                cx.events
+                    .extend(m.play_sound("entity.zombified_piglin.angry", 2.0, pitch));
             }
         }
         if m.extra.anger == 0 && m.ai.target.is_none() {
@@ -991,12 +983,8 @@ pub fn perform_ranged_attack(m: &mut Mob, who: Who, cx: &mut Cx, power: f32) {
         arrow: p,
     });
     let pitch = 1.0 / (m.random.next_float() * 0.4 + 0.8);
-    cx.events.push(MobEvent::Sound(
-        "entity.skeleton.shoot",
-        m.center(),
-        1.0,
-        pitch,
-    ));
+    cx.events
+        .extend(m.play_sound("entity.skeleton.shoot", 1.0, pitch));
 }
 /// `WitherSkeleton.getArrow`: the arrow the parent made is then
 /// `igniteForSeconds(100)` — 2000 fire ticks — so it burns on its way and sets

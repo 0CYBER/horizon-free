@@ -1680,7 +1680,7 @@ impl B {
                         }
                         let pitch = (m.random.next_float() - m.random.next_float()) * 0.2 + 0.5;
                         cx.events
-                            .push(MobEvent::Sound("block.sniffer_egg.plop", at, 1.0, pitch));
+                            .extend(m.play_sound("block.sniffer_egg.plop", 1.0, pitch));
                     }
                     mem(m).breed_target.clear();
                 }

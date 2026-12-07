@@ -1137,8 +1137,8 @@ fn within_attack_range(m: &Mob, w: &MobWorld, target: Who) -> bool {
 
 /// `Mob.playSound(sound, volume, 1)`: at the mob, no pitch drawn.
 fn breeze_sound(m: &Mob, cx: &mut Bx, sound: &'static str, volume: f32) {
-    let at = [m.position.x, m.position.y, m.position.z];
-    cx.events.push(MobEvent::Sound(sound, at, volume, 1.0));
+    // `Breeze.playSound`: nothing for a silent breeze.
+    cx.events.extend(m.play_sound(sound, volume, 1.0));
 }
 /// `Entity.lookAt(EntityAnchorArgument.Anchor.EYES, pos)`.
 pub fn look_at_eyes(m: &mut Mob, at: [f64; 3]) {

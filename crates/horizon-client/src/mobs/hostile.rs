@@ -370,12 +370,7 @@ pub fn creeper_tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
     }
     let dir = m.extra.counter;
     if dir > 0 && m.swell == 0 {
-        events.push(MobEvent::Sound(
-            "entity.creeper.primed",
-            m.center(),
-            1.0,
-            0.5,
-        ));
+        events.extend(m.play_sound("entity.creeper.primed", 1.0, 0.5));
         // Creeper.tick: `gameEvent(GameEvent.PRIME_FUSE)` with the sound.
         events.push(MobEvent::GameEvent {
             event: "minecraft:prime_fuse",
@@ -471,6 +466,49 @@ pub(super) fn endermite_lifetime(m: &mut Mob) {
     }
     if m.extra.counter >= 2400 {
         m.removed = true;
+    }
+}
+
+#[cfg(test)]
+mod silent_sound_tests {
+    use super::*;
+    use horizon_core::geometry::Vec3;
+    use std::sync::Arc;
+
+    /// `Creeper.tick` plays the fuse through `Entity.playSound`, which does
+    /// nothing for a silent entity (#20950); the `PRIME_FUSE` game event still
+    /// goes out.
+    #[test]
+    fn a_silent_creeper_lights_its_fuse_without_the_primed_sound() {
+        let mut kind = crate::mobs::sensor_scan_tests::kind();
+        let ty = Arc::make_mut(&mut kind);
+        ty.id = "minecraft:creeper".into();
+        ty.species = Species::Creeper;
+        for silent in [false, true] {
+            let mut m = Mob::new(1, kind.clone(), Vec3::new(0.5, 64.0, 0.5), 0.0);
+            m.silent = silent;
+            m.extra.counter = 1;
+            let mut events = Vec::new();
+            creeper_tick(&mut m, &mut events);
+            let fuse = events
+                .iter()
+                .filter(|e| {
+                    matches!(e, MobEvent::Sound("entity.creeper.primed", at, 1.0, 0.5)
+                        if *at == [0.5, 64.0, 0.5])
+                })
+                .count();
+            assert_eq!(fuse, usize::from(!silent), "silent: {silent}");
+            assert!(
+                events.iter().any(|e| matches!(
+                    e,
+                    MobEvent::GameEvent {
+                        event: "minecraft:prime_fuse",
+                        ..
+                    }
+                )),
+                "silent: {silent}"
+            );
+        }
     }
 }
 

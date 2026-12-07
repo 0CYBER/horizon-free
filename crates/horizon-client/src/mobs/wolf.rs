@@ -87,8 +87,8 @@ fn wear(m: &mut Mob, amount: i32, cracks: bool) {
     } else {
         m.extra.set_body_damage(after);
         if cracks && crack(before) != crack(after) {
-            m.outbox
-                .push(MobEvent::Sound("item.wolf_armor.crack", at, 1.0, 1.0));
+            let sound = m.play_sound("item.wolf_armor.crack", 1.0, 1.0);
+            m.outbox.extend(sound);
             // Twenty scutes fly off, a block above the wolf's feet.
             m.outbox.push(MobEvent::ItemParticles {
                 item: "minecraft:armadillo_scute",

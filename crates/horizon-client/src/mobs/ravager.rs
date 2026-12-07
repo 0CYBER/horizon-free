@@ -61,12 +61,7 @@ pub fn on_attack(m: &mut Mob, events: &mut Vec<MobEvent>) {
         event: 4,
         at: [m.position.x, m.position.y, m.position.z],
     });
-    events.push(MobEvent::Sound(
-        "entity.ravager.attack",
-        [m.position.x, m.position.y, m.position.z],
-        1.0,
-        1.0,
-    ));
+    events.extend(m.play_sound("entity.ravager.attack", 1.0, 1.0));
 }
 /// `Ravager.blockedByItem`: a raised shield stuns it half the time (else
 /// flings the defender); returns whether it was stunned.
@@ -82,12 +77,7 @@ pub fn blocked(m: &mut Mob, events: &mut Vec<MobEvent>) -> bool {
             event: 39,
             at: [m.position.x, m.position.y, m.position.z],
         });
-        events.push(MobEvent::Sound(
-            "entity.ravager.stunned",
-            [m.position.x, m.position.y, m.position.z],
-            1.0,
-            1.0,
-        ));
+        events.extend(m.play_sound("entity.ravager.stunned", 1.0, 1.0));
         true
     } else {
         false
@@ -204,12 +194,7 @@ pub fn ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
             });
         }
         if m.extra.counter2 == 0 {
-            events.push(MobEvent::Sound(
-                "entity.ravager.roar",
-                [m.position.x, m.position.y, m.position.z],
-                1.0,
-                1.0,
-            ));
+            events.extend(m.play_sound("entity.ravager.roar", 1.0, 1.0));
             m.extra.anim_ticks = 20;
         }
     }
