@@ -325,8 +325,9 @@ impl Game<'_> {
             // LivingEntity.baseTick: a new block position runs the worn
             // enchantments' location_changed effects (frost walker).
             game.location_changed_effects([start.x, start.y, start.z], from_ground);
-            // LivingEntity.baseTick: outside the world border, then tickEffects.
-            game.border_damage();
+            // LivingEntity.baseTick: outside the world border (the `else` of
+            // the in-wall hurt above), then tickEffects.
+            game.border_damage(in_wall);
             game.tick_mob_effects();
             // Soul Speed's effects (LivingEntity.baseTick's location_changed
             // and tick effects); its particle goes to the players around.
