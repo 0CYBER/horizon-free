@@ -2160,6 +2160,18 @@ pub enum MobEvent {
         source: Damage,
         apply_blocking: Option<f32>,
     },
+    /// `Mob.doHurtTarget`'s `causeExtraKnockback`, inside `if (wasHurt)`: only
+    /// if the attack event before it hurt (`combat.hit_landed`), the target is
+    /// pushed as [`MobEvent::Knockback`] and the `attacker` mob's horizontal
+    /// movement is slowed to 0.6.
+    KnockbackIfHit {
+        attacker: u32,
+        target: Who,
+        power: f64,
+        x: f64,
+        z: f64,
+        source: Damage,
+    },
     /// `LivingEntity.knockback(power, x, z, source, damage)` of the armor stand
     /// `stand` (`RamTarget.tick`): a mob's hurt never breaks it, the push moves it.
     KnockbackArmorStand {
@@ -2455,8 +2467,11 @@ pub enum MobEvent {
     },
     /// Set an entity on fire for so many seconds.
     Ignite(Who, i32),
-    /// `Zombie.doHurtTarget`'s burn: lit only if the attack event before it hurt.
-    ZombieIgnite(Who, i32),
+    /// A burn that rides a blow: lit only if the attack event before it hurt
+    /// (`combat.hit_landed`). `Zombie.doHurtTarget`'s burn, and Fire Aspect's
+    /// `post_attack` ignite from `EnchantmentHelper.doPostAttackEffects`,
+    /// which `Mob.doHurtTarget` runs only once `hurtServer` accepted the hit.
+    IgniteIfHit(Who, i32),
     /// Two animals bred: the game spawns the baby and resets the partner.
     Breed {
         parent: u32,
@@ -2686,10 +2701,11 @@ impl MobEvent {
             Self::SonicBoom { target, .. }
             | Self::Push { target, .. }
             | Self::Knockback { target, .. }
+            | Self::KnockbackIfHit { target, .. }
             | Self::Sting { target, .. }
             | Self::StabDismount { target }
             | Self::Ignite(target, _)
-            | Self::ZombieIgnite(target, _)
+            | Self::IgniteIfHit(target, _)
             | Self::IronGolemHit { target, .. }
             | Self::SetTarget { target, .. } => *target == Who::Player,
             Self::Projectile(projectile) => matches!(
