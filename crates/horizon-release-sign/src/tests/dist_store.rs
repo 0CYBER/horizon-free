@@ -148,6 +148,84 @@ fn a_refresh_follows_the_roles_and_stores_the_newest_list() {
     assert_eq!((later.roles.epoch, title(&later).as_str()), (2, "five"));
 }
 
+/// A list that arrived and was refused says so, and why; only when no host answered does the
+/// error say they haven't.
+#[test]
+fn a_refused_list_says_it_was_refused_and_why() {
+    let chain = Chain::new();
+    let anchor = chain.anchor(&[chain.roles(1, 5)]);
+    let refused = |hosts: &Hosts, name: &str| {
+        let done = refresh(
+            &folder(name),
+            &anchor,
+            &built_in(&[PRIMARY, SECOND]),
+            hosts.fetch(),
+        );
+        done.unwrap().snapshot.releases().unwrap_err()
+    };
+    let silent = refused(&Hosts::default(), "silent");
+    assert!(silent.contains("haven't answered"), "{silent}");
+    // One host has none (404), the other serves a list that is refused.
+    let mut hosts = Hosts::default();
+    hosts.put(
+        PRIMARY,
+        "releases.json",
+        Chain::new().releases(1, 6, "x", &[]),
+    );
+    let why = refused(&hosts, "wrong-key");
+    assert!(
+        why.contains("was refused") && why.contains("signed with another key"),
+        "{why}"
+    );
+    let body = br#"{"tags": [], "bases": []}"#;
+    let payload = dist::make_payload(Kind::Releases, 1, 6, "t", body).unwrap();
+    hosts.put(
+        PRIMARY,
+        "releases.json",
+        envelope(Kind::Releases, &payload, &[]),
+    );
+    let why = refused(&hosts, "unsigned");
+    assert!(
+        why.contains("was refused") && why.contains("signed with another key"),
+        "{why}"
+    );
+    hosts.put(PRIMARY, "releases.json", chain.releases(1, 4, "x", &[]));
+    let why = refused(&hosts, "below-floor");
+    assert!(
+        why.contains("was refused") && why.contains("older than"),
+        "{why}"
+    );
+    // Newer roles arrived; the list served is from the epoch they superseded.
+    let mut hosts = Hosts::default();
+    hosts.put(PRIMARY, "roles-2.json", chain.roles(2, 0));
+    hosts.put(PRIMARY, "releases.json", chain.releases(1, 6, "x", &[]));
+    let why = refused(&hosts, "superseded");
+    assert!(
+        why.contains("was refused") && why.contains("superseded"),
+        "{why}"
+    );
+    // A kept list from the epoch before: its error names the refused newer one too.
+    let dir = folder("superseded-record");
+    let mut hosts = Hosts::default();
+    hosts.put(PRIMARY, "releases.json", chain.releases(1, 6, "kept", &[]));
+    refresh(&dir, &anchor, &built_in(&[PRIMARY]), hosts.fetch()).unwrap();
+    hosts.put(PRIMARY, "roles-2.json", chain.roles(2, 0));
+    hosts.put(
+        PRIMARY,
+        "releases.json",
+        Chain::new().releases(2, 1, "x", &[]),
+    );
+    let done = refresh(&dir, &anchor, &built_in(&[PRIMARY]), hosts.fetch()).unwrap();
+    let why = done.snapshot.releases().unwrap_err();
+    assert!(
+        why.contains("epoch 1") && why.contains("was refused"),
+        "{why}"
+    );
+    // Read again without a refresh: the store knows nothing of what was refused.
+    let why = snapshot(&dir, &anchor).unwrap().releases().unwrap_err();
+    assert!(why.contains("no newer one has arrived"), "{why}");
+}
+
 #[test]
 fn the_same_seq_with_other_bytes_is_refused_and_the_record_kept() {
     let chain = Chain::new();
@@ -167,7 +245,12 @@ fn the_same_seq_with_other_bytes_is_refused_and_the_record_kept() {
     );
     let done = refresh(&dir, &anchor, &built_in(&[PRIMARY]), hosts.fetch()).unwrap();
     assert_eq!(title(&done.snapshot), "first");
-    assert_eq!(done.refused.len(), 1, "{:?}", done.refused);
+    assert_eq!(
+        done.snapshot.refused.len(),
+        1,
+        "{:?}",
+        done.snapshot.refused
+    );
     // An older seq is refused too; a newer one rises.
     hosts.put(
         PRIMARY,

@@ -3,8 +3,8 @@
 # The first private key is the RELEASE_SIGNING_KEY secret of GitHub's `release` environment, which only releases
 # from main can use. The second is held by the owner alone until GitLab CI has the same protected signing job; it
 # then becomes that variable of GitLab's `release` environment (docs/release-flow.md, "Two keys since December
-# 2026"). packaging/server/install.sh and install.ps1 carry copies of this list (tests/test_release_key_copies.py
-# keeps them in step).
+# 2026"). The server installers trust the releases list's keys instead (packaging/server/releases-list-keys.txt,
+# each one of these).
 # Changing this file needs Ludovic's review (.github/CODEOWNERS).
 # 2026-10-19: the RELEASE_SIGNING_KEY secret of GitHub's `release` environment.
 MU4oiIQcCxkZvbwSjjXs7SySCuM6ywRQ3nGaJYZG0gw=

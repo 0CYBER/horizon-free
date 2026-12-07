@@ -151,22 +151,50 @@ pub fn starting_roles() -> Result<dist::Roles, String> {
 /// stays.
 pub fn refresh() -> Result<(), String> {
     let built_in = built_in_bases()?;
-    dist_store::refresh(&store()?, &Anchor::built_in(), &built_in, |url, cap| {
-        let response = open(url)?.ok_or_else(|| format!("{url} answered 404"))?;
-        let mut body = Vec::new();
-        AtMost::new(response.into_reader(), cap as u64, url)
-            .read_to_end(&mut body)
-            .map_err(|e| format!("Download interrupted: {e}"))?;
-        Ok(body)
-    })
-    .map(drop)
+    let refreshed = dist_store::refresh(&store()?, &Anchor::built_in(), &built_in, fetch_capped);
+    remember(refreshed.as_ref().ok().map(|r| &r.snapshot));
+    refreshed.map(drop)
+}
+
+/// `url`'s body for a refresh, cut one byte past `cap`: the list's parser refuses a body that long
+/// as too large, so it is reported as refused, not as a host that didn't answer.
+fn fetch_capped(url: &str, cap: usize) -> Result<Vec<u8>, String> {
+    let response = open(url)?.ok_or_else(|| format!("{url} answered 404"))?;
+    let mut body = Vec::new();
+    (response.into_reader().take(cap as u64 + 1))
+        .read_to_end(&mut body)
+        .map_err(|e| format!("Download interrupted: {e}"))?;
+    Ok(body)
+}
+
+/// What the last refresh refused, by state folder: the records are read again after it
+/// ([`snapshot`]), and a list that arrived and was refused must not read as no host answering.
+static REFUSED: std::sync::Mutex<Option<(PathBuf, Refused)>> = std::sync::Mutex::new(None);
+
+/// A refresh's refused list copies: of which kind, and why ([`Snapshot::refused`]).
+type Refused = Vec<(dist::Kind, String)>;
+
+/// Keeps what `refreshed` refused for the snapshots read after it; a failed refresh forgets it.
+fn remember(refreshed: Option<&Snapshot>) {
+    *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) =
+        refreshed.map(|s| (s.dir.clone(), s.refused.clone()));
+}
+
+/// `snapshot` with what the last refresh of its folder refused.
+fn recall(mut snapshot: Snapshot) -> Snapshot {
+    if let Some((dir, refused)) = &*REFUSED.lock().unwrap_or_else(|e| e.into_inner()) {
+        if *dir == snapshot.dir {
+            snapshot.refused = refused.clone();
+        }
+    }
+    snapshot
 }
 
 /// The records as they are now, for one operation. With an invalid [`DIST_VAR`] there are none:
 /// nothing is downloaded from a saved list's bases instead.
 pub fn snapshot() -> Result<Snapshot, String> {
     built_in_bases()?;
-    snapshot_in(&record_dir())
+    snapshot_in(&record_dir()).map(recall)
 }
 
 /// [`snapshot`], with `then` run on it under the records' shared lock
@@ -178,9 +206,18 @@ pub fn with_snapshot<T>(then: impl FnOnce(Result<Snapshot, String>) -> T) -> T {
         false => Ok(()),
     });
     match ready {
-        Ok(()) => dist_store::with_snapshot(&dir, &Anchor::built_in(), then),
+        Ok(()) => with_snapshot_in(&dir, &Anchor::built_in(), then),
         Err(e) => then(Err(e)),
     }
+}
+
+/// [`dist_store::with_snapshot`] on `dir`, with what the last refresh of it refused ([`recall`]).
+fn with_snapshot_in<T>(
+    dir: &Path,
+    anchor: &Anchor,
+    then: impl FnOnce(Result<Snapshot, String>) -> T,
+) -> T {
+    dist_store::with_snapshot(dir, anchor, |snapshot| then(snapshot.map(recall)))
 }
 
 /// The records in `dir`, read only: a missing `dir` is the empty state ([`refresh`] makes it).

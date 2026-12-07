@@ -83,10 +83,12 @@ function New-Archive([string]$HostName, [string]$Tag) {
 
 # The releases list offering Tags (each with this computer's archive, pinned from the primary host), signed with the
 # keys named for Kind, onto the primary host.
-function Publish([string[]]$Tags, [string[]]$Signers = @("good"), [string]$Kind = "releases", [int]$Format = 2, [string]$Role = "releases") {
+# With -NoSha the archive's entry carries no sha256; -Pad adds to the size it pins.
+function Publish([string[]]$Tags, [string[]]$Signers = @("good"), [string]$Kind = "releases", [int]$Format = 2, [string]$Role = "releases", [switch]$NoSha, [int]$Pad = 0) {
     $Entries = foreach ($Tag in $Tags) {
         $Path = Join-Path (Get-Host "one.test") "$Tag\$Asset"
-        $File = [ordered]@{ name = $Asset; sha256 = (Get-Sha $Path); size = (Get-Item -LiteralPath $Path).Length }
+        $File = [ordered]@{ name = $Asset; sha256 = (Get-Sha $Path); size = (Get-Item -LiteralPath $Path).Length + $Pad }
+        if ($NoSha) { $File.Remove("sha256") }
         [ordered]@{ tag = $Tag; title = $Tag; sums = ("0" * 64); files = @($File) }
     }
     # The newest-dated Nightly has no archive for this computer, so it is never the newest one installed.
@@ -168,6 +170,7 @@ try {
     $r = Invoke-Case "unlisted" $P @{ Version = "nightly-2026-11-01-1111111" }; Test-Case "an unlisted tag is refused" $false "isn't in Horizon's releases list" $r
     $r = Invoke-Case "url" $P @{ Version = "v1/../x" }; Test-Case "a version that isn't a tag is refused" $false "isn't a release tag" $r
     $r = Invoke-Case "dots" $P @{ Version = ".." }; Test-Case "a version starting with a dot is refused" $false "isn't a release tag" $r
+    $r = Invoke-Case "empty" $P @{ Version = "" }; Test-Case "an empty version is refused" $false "isn't a release tag" $r
 
     # 3. Tampering: a payload changed after signing, a key install.ps1 doesn't trust, another kind's prefix.
     $ListFile = Join-Path (Get-Host "one.test") "dist\releases.json"
@@ -212,6 +215,15 @@ try {
     Add-Content -LiteralPath (Join-Path $Second $Asset) -Value "x"
     $r = Invoke-Case "badarchive" $P; Test-Case "an archive that matches no pin is refused" $false "doesn't match its SHA-256" $r
     Test-That "a tampered archive was installed" (-not (Get-Installed $r))
+
+    # 4b. A file the list gives no SHA-256, at a size no copy has: nothing is unpacked, though every copy is a
+    # whole archive.
+    Publish @($Old) -NoSha -Pad 10
+    $r = Invoke-Case "nosha" $P @{ Version = $Old }; Test-Case "a file the list gives no SHA-256 is refused" $false "no SHA-256" $r
+    Test-That "a file with no SHA-256 was installed" (-not (Get-Installed $r))
+    Publish @($Old) -Pad 10
+    $r = Invoke-Case "shortcopy" $P @{ Version = $Old }; Test-Case "a copy shorter than the pinned size is refused" $false "doesn't match its SHA-256" $r
+    Test-That "a copy of the wrong size was installed" (-not (Get-Installed $r))
 
     # 5. Without OpenSSL 3 nothing is installed: none at all, OpenSSL 1.1, LibreSSL.
     Publish @($Old)
