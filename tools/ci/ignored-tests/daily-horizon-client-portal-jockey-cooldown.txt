@@ -1,0 +1,2 @@
+# horizon-rust/horizon#20797: this test reads the prepared 26.3 data.
+horizon-client game::nether_portal::portal_spawn_tests::a_portal_chicken_jockey_puts_its_chicken_on_portal_cooldown lib daily resources

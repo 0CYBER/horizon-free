@@ -126,3 +126,41 @@ fn a_portal_over_obsidian_spawns_a_grunting_piglin() {
         sounds[0].pitch
     );
 }
+
+/// `NetherPortalBlock.randomTick` also calls `setPortalCooldown` on the new
+/// piglin's vehicle: a baby that `Zombie.finalizeSpawn` seats on a chicken
+/// (about 0.25 % of spawns) keeps the chicken in the portal for 300 ticks
+/// too, so it does not carry the baby through at once. The level random is
+/// reseeded until a spawn comes out a chicken jockey.
+#[test]
+#[ignore = "daily"]
+fn a_portal_chicken_jockey_puts_its_chicken_on_portal_cooldown() {
+    use horizon_core::random::{LegacyRandom, LevelRandom};
+    let mut game = game();
+    portal_on(&mut game, "obsidian");
+    let (piglin, chicken) = (0..20_000_i64)
+        .find_map(|seed| {
+            game.mobs.clear();
+            game.portals.entities.clear();
+            game.world.random = LevelRandom::for_level(LegacyRandom::new(seed));
+            game.portal_spawn([0, 64, 0]);
+            game.mobs
+                .iter()
+                .find(|m| m.kind.id == "minecraft:zombified_piglin")
+                .and_then(|m| Some((m.id, m.extra.mount?)))
+        })
+        .expect("some seed spawns a chicken jockey");
+    assert!(
+        game.mobs
+            .iter()
+            .any(|m| m.id == chicken && m.kind.id == "minecraft:chicken"),
+        "the piglin rides a chicken"
+    );
+    let cooldown = |id| game.portals.entities.get(&id).map(|p| p.cooldown);
+    assert_eq!(cooldown(piglin), Some(300), "the baby's portal cooldown");
+    assert_eq!(
+        cooldown(chicken),
+        Some(300),
+        "its chicken's portal cooldown"
+    );
+}

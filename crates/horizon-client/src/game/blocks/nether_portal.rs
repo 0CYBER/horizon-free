@@ -1074,7 +1074,8 @@ impl Game<'_> {
     /// The rest of `NetherPortalBlock.randomTick` after a won roll: with a
     /// player close enough for spawning, a zombified piglin spawns on the block
     /// under the portal column when it is a valid spawn, plays its ambient
-    /// sound (`EntityType.spawn`) and waits out a portal cooldown.
+    /// sound (`EntityType.spawn`) and waits out a portal cooldown, with the
+    /// vehicle it spawned riding, if any.
     pub(super) fn portal_spawn(&mut self, pos: [i32; 3]) {
         // ChunkMap.anyPlayerCloseEnoughForSpawning: a non-spectator within 128
         // blocks of the chunk centre.
@@ -1119,6 +1120,16 @@ impl Game<'_> {
             let _ = self.mob_ambient(id);
             // setPortalCooldown: the new piglin does not travel at once.
             self.set_portal_cooldown(id);
+            // ...nor does the vehicle `Zombie.finalizeSpawn` seated a baby on
+            // (a chicken jockey): `entity.getVehicle().setPortalCooldown()`.
+            if let Some(vehicle) = self
+                .mobs
+                .iter()
+                .find(|m| m.id == id)
+                .and_then(|m| m.extra.mount)
+            {
+                self.set_portal_cooldown(vehicle);
+            }
         }
     }
     /// `canUsePortal(false)` of a mob: what the mob itself decides
