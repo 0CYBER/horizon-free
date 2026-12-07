@@ -1,0 +1,4 @@
+# A shulker bullet's impact (puffs to the players, entity_damage): prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::creatures::shulker_bullet_impact_tests::a_bullet_hitting_a_block_sends_two_explosion_puffs_and_posts_entity_damage lib daily resources
+horizon-client game::creatures::shulker_bullet_impact_tests::a_bullet_knocked_down_by_a_blow_posts_entity_damage lib daily resources

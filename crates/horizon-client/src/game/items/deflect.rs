@@ -139,9 +139,19 @@ impl Game<'_> {
                 .send_particles(&options, at, [0.2, 0.2, 0.2], 0.0, 15);
             self.lan_level_particles(&options, at, [0.2, 0.2, 0.2], 0.0, 15, None);
         }
+        self.shulker_bullet_destroyed(&p);
         self.vehicle_attack_sounds(p.aabb(), sweep, magic.then_some(p.id as i32));
         self.reset_attack_strength();
         self.swing_arm();
+    }
+
+    /// `ShulkerBullet.destroy`, after the bullet is discarded:
+    /// `gameEvent(ENTITY_DAMAGE, position(), Context.of(this))`, for every
+    /// bullet that hits an entity or a block (`onHit`) and every bullet a
+    /// blow knocks down (`hurtServer`).
+    pub(in crate::game) fn shulker_bullet_destroyed(&mut self, p: &Projectile) {
+        let at = [p.position.x, p.position.y, p.position.z];
+        self.projectile_source_event("minecraft:entity_damage", p.id, p.owner, at);
     }
 
     /// `Player.canInteractWithEntity(box, 3.0)` as the server checks an
