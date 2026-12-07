@@ -1137,6 +1137,16 @@ impl Game<'_> {
                 if p.event == 16 {
                     self.zombie_villager_cure_sound(p.id as u32);
                 }
+                // Armadillo.handleEntityEvent 64: the peek's playLocalSound
+                // (the server sends only the event).
+                if let Some(horizon_client::mobs::MobEvent::Sound(name, at, volume, pitch)) = self
+                    .mob_index
+                    .get(&self.mobs, p.id as u32)
+                    .and_then(|m| horizon_client::mobs::armadillo::peek_sound(m, p.event as u8))
+                {
+                    self.audio
+                        .play_unshared(&format!("minecraft:{name}"), Some(at), volume, pitch);
+                }
                 // Witch.handleEntityEvent 15: the magic puffs over its hat.
                 if p.event == 15 {
                     self.witch_magic_particles(p.id as u32);
