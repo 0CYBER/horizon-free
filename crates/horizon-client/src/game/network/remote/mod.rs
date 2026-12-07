@@ -2533,6 +2533,8 @@ mod respawn_cooldown_tests;
 #[cfg(test)]
 mod effect_blend_tests;
 #[cfg(test)]
+mod event_sound_source_tests;
+#[cfg(test)]
 mod level_sound_tests;
 
 #[cfg(test)]
