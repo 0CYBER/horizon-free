@@ -41,10 +41,12 @@ impl Game<'_> {
         };
         // PlayerList.respawn builds a new `ServerPlayer`, whose `lastEquipmentItems` starts
         // empty: the mods hear each worn item again from empty (`native_players_equipment`).
+        // Its item cooldowns (an ender pearl's, a disabled shield's) start empty too.
         if let Some(play) = host.play.get_mut(&conn) {
             play.equipment_heard = None;
             play.inventory_heard = None;
             play.level_up_sound = Default::default();
+            play.forget_item_cooldowns();
         }
         // PlayerList.respawn: a server's player comes back in its respawn
         // point's level: the Overworld, where the world spawn and beds are,

@@ -2512,6 +2512,9 @@ mod dimension_transition_tests;
 mod previous_game_mode_tests;
 
 #[cfg(test)]
+mod respawn_cooldown_tests;
+
+#[cfg(test)]
 mod effect_blend_tests;
 #[cfg(test)]
 mod level_sound_tests;

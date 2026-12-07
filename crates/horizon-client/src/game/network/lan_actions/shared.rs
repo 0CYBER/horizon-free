@@ -241,6 +241,13 @@ pub(super) struct GuestSwap {
 }
 
 impl GuestPlay {
+    /// `PlayerList.respawn`: the new `ServerPlayer` starts with an empty `ItemCooldowns`
+    /// (`Player.<init>`, `createItemCooldowns`), which `ServerPlayer.restoreFrom` never copies.
+    pub(in crate::game) fn forget_item_cooldowns(&mut self) {
+        self.cooldowns = Default::default();
+        self.shield_cooldown = 0;
+    }
+
     /// The guest's `Player.attackStrengthTicker` outside its turn.
     pub(in crate::game) fn attack_ticks(&self) -> u32 {
         self.attack_ticks
@@ -3459,6 +3466,10 @@ mod menu_still_valid_tests;
 #[cfg(test)]
 #[path = "tests/projectile_lifecycle_tests.rs"]
 mod projectile_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "tests/respawn_cooldown_tests.rs"]
+mod respawn_cooldown_tests;
 
 #[cfg(test)]
 #[path = "tests/spin_target_tests.rs"]
