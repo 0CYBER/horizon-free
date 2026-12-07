@@ -54,6 +54,7 @@ pub fn register() {
     // icon), and the menus' look, here too for the native-mod executable, which starts the game
     // without `horizon_game::main`.
     horizon_game::set_icon_png(horizon_theme::ICON_PNG);
+    horizon_game::set_launcher_download(horizon_addresses::LAUNCHER_DOWNLOAD);
     horizon_game::give_menu_look();
     let late = PARTS.into_iter().map(hooks::register);
     let late = late.chain(STORES.into_iter().map(settings::register));

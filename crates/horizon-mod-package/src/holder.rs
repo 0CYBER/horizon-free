@@ -12,6 +12,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 pub const ENV: &str = "HORIZON_RUNTIME_HOLDER";
@@ -20,6 +21,13 @@ pub const ENTRY: &str = "HORIZON_RUNTIME_ENTRY";
 // comparisons to several immediate constants (notably on Apple Silicon).
 #[used]
 pub static CAPABILITY: [u8; 26] = *b"horizon-private-holder-v2;";
+static LAUNCHER_DOWNLOAD: OnceLock<&'static str> = OnceLock::new();
+/// The page where a player gets the newest launcher, named when the game refuses a folder the
+/// launcher never registered. The product gives it (docs/layers.md#built-in-addresses); without
+/// it the refusal names no site. A second call keeps the first page.
+pub fn set_launcher_download(page: &'static str) {
+    let _ = LAUNCHER_DOWNLOAD.set(page);
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Tree {
@@ -110,7 +118,11 @@ fn acquire_snapshots(
                     {
                         refusal(
                             io::ErrorKind::NotFound,
-                            unregistered(&snapshot.tree.path, data),
+                            unregistered(
+                                &snapshot.tree.path,
+                                data,
+                                LAUNCHER_DOWNLOAD.get().copied(),
+                            ),
                         )
                     }
                     crate::runtime_leases::Error::Busy => {
@@ -309,10 +321,14 @@ fn shown(path: &Path) -> String {
     text.strip_prefix(r"\\?\")
         .map_or_else(|| text.clone(), str::to_owned)
 }
-fn unregistered(path: &Path, data: &Path) -> String {
+fn unregistered(path: &Path, data: &Path, download: Option<&str>) -> String {
+    let update = download.map_or_else(
+        || "update it".to_owned(),
+        |page| format!("install it from {page}"),
+    );
     format!(
-        "{} isn't registered in {}. If your launcher isn't the newest, install it from \
-         https://playhorizon.dev/download, then start Horizon with its Play button.",
+        "{} isn't registered in {}. If your launcher isn't the newest, {update}, then start \
+         Horizon with its Play button.",
         shown(path),
         shown(&data.join("run-leases"))
     )

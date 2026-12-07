@@ -275,6 +275,7 @@ fn a_first_move_commits_the_pointer_an_odd_override_reads() {
         let temp = Temp::new();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
+                "--include-ignored",
                 "--exact",
                 "data_location::tests::a_first_move_commits_the_pointer_an_odd_override_reads",
             ])

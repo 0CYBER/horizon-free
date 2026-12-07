@@ -262,6 +262,7 @@ mod tests {
                 command.arg("--help");
             }
             let selection = LaunchArguments::for_command(&command).unwrap();
+            set_launcher_download("https://playhorizon.dev/download");
             acquire(&selection);
             return;
         }
@@ -708,9 +709,21 @@ mod tests {
     fn refusals_name_the_folder_as_the_player_knows_it() {
         let folder = Path::new(r"\\?\C:\Horizon\versions\nightly");
         assert_eq!(
-            unregistered(folder, Path::new(r"\\?\C:\Horizon")),
+            unregistered(
+                folder,
+                Path::new(r"\\?\C:\Horizon"),
+                Some("https://playhorizon.dev/download")
+            ),
             format!(
                 r"C:\Horizon\versions\nightly isn't registered in C:\Horizon{}run-leases. If your launcher isn't the newest, install it from https://playhorizon.dev/download, then start Horizon with its Play button.",
+                std::path::MAIN_SEPARATOR
+            )
+        );
+        // A build that gives no page names no site.
+        assert_eq!(
+            unregistered(folder, Path::new(r"\\?\C:\Horizon"), None),
+            format!(
+                r"C:\Horizon\versions\nightly isn't registered in C:\Horizon{}run-leases. If your launcher isn't the newest, update it, then start Horizon with its Play button.",
                 std::path::MAIN_SEPARATOR
             )
         );
