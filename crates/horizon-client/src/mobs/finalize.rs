@@ -1143,10 +1143,11 @@ pub fn goat_spawn(m: &mut Mob, r: &mut impl RandomSource) {
         m.extra.lost_horns[usize::from(!left)] = true;
     }
 }
-/// `SpawnEggItem.spawnsEntity`: the spawn egg is for the mob's own kind, so
-/// it is used on it (`Mob.checkAndHandleImportantInteractions`).
-pub fn spawn_egg_is_for(egg: &str, kind: &str) -> bool {
-    egg.strip_suffix("_spawn_egg") == Some(kind)
+/// `SpawnEggItem.spawnsEntity`: the egg's type (`getType`, its
+/// `entity_data` id) is the mob's own kind, so it is used on it
+/// (`Mob.checkAndHandleImportantInteractions`).
+pub fn spawn_egg_is_for(egg: &crate::items::ItemStack, kind: &str) -> bool {
+    crate::block_entity_item::spawn_egg_type(egg).as_deref() == Some(kind)
 }
 
 /// `SpawnEggItem.spawnOffspringFromSpawnEgg`: the offspring of a spawn egg
@@ -2848,12 +2849,16 @@ mod tests {
         // It keeps the parent's variant.
         assert_eq!(child.extra.variant, 3);
         // The egg is for the mob's own kind.
-        assert!(spawn_egg_is_for("minecraft:cow_spawn_egg", "minecraft:cow"));
-        assert!(!spawn_egg_is_for(
-            "minecraft:pig_spawn_egg",
+        let stack = |item: &str| crate::items::ItemStack::new(item, 1);
+        assert!(spawn_egg_is_for(
+            &stack("minecraft:cow_spawn_egg"),
             "minecraft:cow"
         ));
-        assert!(!spawn_egg_is_for("minecraft:stick", "minecraft:cow"));
+        assert!(!spawn_egg_is_for(
+            &stack("minecraft:pig_spawn_egg"),
+            "minecraft:cow"
+        ));
+        assert!(!spawn_egg_is_for(&stack("minecraft:stick"), "minecraft:cow"));
     }
     /// #7877: `/attribute <mob> <attr> modifier add` hands `add_modifier` an
     /// id typed at run time; it lands in the value, reads back, and goes.

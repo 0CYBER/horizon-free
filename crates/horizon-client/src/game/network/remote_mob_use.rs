@@ -34,10 +34,11 @@ impl Game<'_> {
         let item = stack.map_or("", |s| &*s.item);
         let baby = m.is_baby();
         // Mob.checkAndHandleImportantInteractions: a lead, a named name tag,
-        // a spawn egg of the mob's own kind.
+        // any spawn egg (a client level answers SUCCESS_SERVER before
+        // `spawnOffspringFromSpawnEgg` reads the egg's type on the server).
         if item == "minecraft:lead"
             || item == "minecraft:name_tag" && stack.is_some_and(|s| s.custom_name().is_some())
-            || item.strip_suffix("_spawn_egg") == Some(m.kind.id.as_str())
+            || item.ends_with("_spawn_egg")
         {
             return true;
         }
