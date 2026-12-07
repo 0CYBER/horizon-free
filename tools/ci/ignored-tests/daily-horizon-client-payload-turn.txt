@@ -1,0 +1,4 @@
+# A client's mod message runs in the sending player's turn (handleCustomPayload): a real integrated server, and a guest in another level.
+horizon-client game::lan::raw_inbox::tests::a_message_from_another_level_runs_in_the_senders_turn_there lib daily resources
+horizon-client game::lan::raw_inbox::tests::the_outer_body_stays_in_its_own_level_during_the_turn lib daily resources
+horizon-client game::payload_transport::turn_tests::a_client_message_runs_in_the_senders_turn lib daily network
