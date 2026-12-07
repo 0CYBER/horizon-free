@@ -316,10 +316,7 @@ impl Game<'_> {
         } else {
             self.keys.press(key, source);
         }
-        // KeyboardHandler.keyPress: a repeat (InputConstants.REPEAT) reaches
-        // Screen.keyPressed and KeyMapping.click like a press, so holding
-        // key.drop keeps throwing, in game and over a menu slot.
-        if repeat && key != KeyCode::KeyQ {
+        if repeat && !repeat_clicks(key) {
             return Ok(());
         }
         self.key_pressed(key, raw)
@@ -773,6 +770,18 @@ impl InputHost for Game<'_> {
     fn scoping(&self) -> bool {
         Game::scoping(self)
     }
+}
+
+/// `KeyboardHandler.keyPress`: a repeat (`InputConstants.REPEAT`) reaches `Screen.keyPressed`
+/// and `KeyMapping.set` + `KeyMapping.click` like a press, so holding a key acts again at the
+/// system's repeat rate: key.drop keeps throwing, F5 keeps cycling the camera, F swaps the
+/// hands, F1 hides and shows the HUD, E opens and closes the inventory, L the advancements,
+/// and a hotbar key over a container slot swaps it again (`checkHotbarKeyPressed`).
+/// `key` is the vanilla default of the mapping. Not repeated: `handleGlobalKeyPress`'s
+/// fullscreen key, taken on the first press only (`action == 1`), and Horizon's emote key,
+/// whose wheel a hold keeps open until the key is let go.
+fn repeat_clicks(key: KeyCode) -> bool {
+    !matches!(key, KeyCode::F11 | KeyCode::KeyB)
 }
 
 #[cfg(test)]
