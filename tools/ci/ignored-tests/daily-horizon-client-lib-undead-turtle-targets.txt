@@ -1,0 +1,2 @@
+# Undead target selection reads the prepared mob data.
+horizon-client-lib mobs::undead::baby_turtle_target_tests::undead_hunt_baby_turtles_on_land_only lib daily resources
