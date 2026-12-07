@@ -646,6 +646,9 @@ public final class VanillaMobAiOracle {
                         case "strength" -> method(net.minecraft.world.entity.animal.equine.Llama.class, "setStrength", int.class)
                             .invoke(mob, Integer.parseInt(v));
                         case "dead" -> mob.setHealth(0.0F);
+                        // An armadillo's state (Armadillo.switchToState): idle, rolling, scared or unrolling.
+                        case "state" -> ((net.minecraft.world.entity.animal.armadillo.Armadillo) mob).switchToState(
+                            net.minecraft.world.entity.animal.armadillo.Armadillo.ArmadilloState.valueOf(v.toUpperCase(java.util.Locale.ROOT)));
                         // effect=<name>:<amplifier>, never running out.
                         case "effect" -> {
                             String[] ea = v.split(":");

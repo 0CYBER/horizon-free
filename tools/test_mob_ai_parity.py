@@ -57,6 +57,13 @@ def scenarios():
         add(f'{species}_alone', 200, [
             f'mob minecraft:{species} 0.5 -60 0.5 90 {seed * 7 + 1} persistent',
         ])
+    # Spider.registerGoals avoids an armadillo only while it isn't scared (Armadillo.isScared: any state
+    # but idle). The armadillo, without AI, keeps its state.
+    for i, state in enumerate(['idle', 'rolling', 'scared', 'unrolling']):
+        add(f'spider_armadillo_{state}', 100, [
+            'mob minecraft:spider 0.5 -60 0.5 0 371 persistent',
+            f'mob minecraft:armadillo 3.5 -60 0.5 270 {372 + i} persistent noai state={state}',
+        ])
     # A zombie holding a spear (Mob.isWithinMeleeAttackRange): the spear's attack_range times its
     # mob_factor, 0.5 to 2.25, instead of the default reach; a player too close is out of range.
     add('zombie_spear_player', 200, ['player 6.5 -60 0.5',

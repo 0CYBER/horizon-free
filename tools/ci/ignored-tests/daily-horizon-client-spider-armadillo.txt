@@ -1,0 +1,2 @@
+# Spiders avoid only an armadillo that isn't scared, using prepared vanilla resources.
+horizon-client-lib mobs::hostile::spider_armadillo_tests::a_spider_avoids_only_an_armadillo_that_is_not_scared lib daily resources

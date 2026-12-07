@@ -2948,6 +2948,7 @@ impl Mob {
             ridden: m.rider.is_some() || m.extra.rider.is_some() || m.extra.mount.is_some(),
             is_vehicle: equine::is_vehicle(m),
             still: m.species() == Species::HappyGhast && happy_ghast::on_still_timeout(m),
+            armadillo_scared: m.species() == Species::Armadillo && armadillo::scared(m),
             carrying: m.rider.is_some() || m.extra.rider.is_some(),
             collisions: 0,
             knockback_resistance: m.attrs.knockback_resistance,

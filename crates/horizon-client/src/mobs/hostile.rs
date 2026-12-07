@@ -13,6 +13,10 @@ use horizon_core::random::RandomSource;
 #[path = "monster_no_action_tests.rs"]
 mod monster_no_action_tests;
 
+#[cfg(test)]
+#[path = "spider_armadillo_tests.rs"]
+mod spider_armadillo_tests;
+
 pub fn register(m: &mut Mob) {
     use Species as S;
     match m.species() {
@@ -40,9 +44,12 @@ pub fn register(m: &mut Mob) {
         S::Spider | S::CaveSpider => {
             let g = &mut m.ai.goals;
             g.add(1, Float);
+            // `Spider.registerGoals`: an `AvoidEntityGoal` on armadillos whose
+            // predicate is `!isScared()`, so a rolled-up one is no deterrent.
             g.add(
                 2,
-                AvoidEntity::new(Avoid::Species(vec![S::Armadillo]), 6.0, 1.0, 1.2),
+                AvoidEntity::new(Avoid::Species(vec![S::Armadillo]), 6.0, 1.0, 1.2)
+                    .seen_when(|s| !s.armadillo_scared),
             );
             g.add(3, LeapAtTarget::new(0.4));
             g.add(4, SpiderAttack(MeleeAttack::new(1.0, true)));
