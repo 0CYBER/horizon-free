@@ -1,0 +1,2 @@
+# Level events a vanilla server sends play their LevelEventHandler sounds and particles (#20892), using prepared vanilla resources.
+horizon-client game::level_particles::server_level_event_tests::level_events_from_a_server_play_their_sounds_and_particles lib daily resources
