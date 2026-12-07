@@ -44,6 +44,20 @@ impl LevelsBackendMut for World {
         self.chunks.extend_from_slice(chunks);
         Ok(9)
     }
+    fn level_regenerate_chunks(
+        &mut self,
+        _: LevelRef,
+        chunks: &[[i32; 2]],
+    ) -> Result<u32, mod_api::RegenRefusal> {
+        if chunks.len() > 2 {
+            return Err(mod_api::RegenRefusal::TooManyChunks {
+                asked: chunks.len() as u32,
+                max: 2,
+            });
+        }
+        self.chunks.extend_from_slice(chunks);
+        Ok(chunks.len() as u32)
+    }
     fn chunk_resend(&mut self, chunk: ChunkRef) -> Result<(), ChunkRefusal> {
         if chunk.pos() == [2, -3] {
             Ok(())
@@ -138,6 +152,11 @@ fn world_mutation_arguments_results_and_refusal_payloads_cross_the_wire() {
         level.relight_chunks(host, &[[2, -3], [3, -3]]),
         Err(ChunkRefusal::TooManyChunks { asked: 2, max: 1 })
     );
+    assert_eq!(level.regenerate_chunks(host, &[[2, -3]]), Ok(1));
+    assert_eq!(
+        level.regenerate_chunks(host, &[[0, 0], [1, 0], [2, 0]]),
+        Err(mod_api::RegenRefusal::TooManyChunks { asked: 3, max: 2 })
+    );
     assert_eq!(ChunkRef::new(level, [2, -3]).resend(host), Ok(()));
     assert_eq!(
         ChunkRef::new(level, [9, 9]).resend(host),
@@ -174,7 +193,7 @@ fn world_mutation_arguments_results_and_refusal_payloads_cross_the_wire() {
         })
     );
     guest::set_transport(None);
-    assert_eq!(world.chunks, [[2, -3]]);
+    assert_eq!(world.chunks, [[2, -3], [2, -3]]); // relight, then regenerate
     assert_eq!(world.acknowledgements, [(7, 17)]);
     assert_eq!(world.shown, [(7, [-4, 64, 3], state)]);
     assert_eq!(world.placed, [(7, level, [-4, 64, 3], state, false)]);

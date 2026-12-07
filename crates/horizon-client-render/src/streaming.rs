@@ -1481,6 +1481,7 @@ mod forced_cover;
 mod forced_ring;
 pub mod immediate_mesh;
 mod mesh_job;
+mod regenerate;
 mod relight_now;
 mod viewed_meshing;
 use bounded::nearest_first;
