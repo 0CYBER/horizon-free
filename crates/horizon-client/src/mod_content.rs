@@ -123,6 +123,14 @@ pub fn menu_types(mods: &[ContentMod]) -> Vec<&MenuType> {
     menus
 }
 
+/// every block a content mod gives a container menu, as `(block, menu)`.
+pub fn block_menus(mods: &[ContentMod]) -> Vec<(String, String)> {
+    mods.iter()
+        .flat_map(|m| &m.content.blocks)
+        .filter_map(|b| b.menu.clone().map(|menu| (b.id.clone(), menu)))
+        .collect()
+}
+
 static FLUID_LOOKS: std::sync::RwLock<BTreeMap<String, FluidLook>> =
     std::sync::RwLock::new(BTreeMap::new());
 

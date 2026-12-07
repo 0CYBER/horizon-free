@@ -856,7 +856,18 @@ from (`results`, as a furnace's result slot):
 { "slots": 9, "data_slots": 2, "results": [7, 8] }
 ```
 
-It is the menu type `<id>:<name>`, with its network id after vanilla's. A mod block's container opens it when its
+It is the menu type `<id>:<name>`, with its network id after vanilla's. A content mod's block names the menu it
+opens in its block file, instead of a native mod's `block_container` call:
+
+```json
+{ "template": "minecraft:barrel", "menu": "ruby:press" }
+```
+
+The name must be one of the mod's own `menu/` declarations, or the mod is refused as it loads. Right-clicking the
+block opens that menu on a container of the menu's slots, held by the block's block entity, which a block that has
+never been opened does not have. A block whose template holds items in vanilla (`minecraft:chest`, `barrel`,
+`hopper`, a furnace) needs no `menu` at all: it opens its template's container, as a chest of the mod's own does.
+A mod block's container opens it when its
 `menu` names it with as many slots ([native mods](native-mods.md), `r.block_container(&block, container)`). The menu holds
 its slots, then the player's 36. A shift-click from the inventory goes to the first slots with room, never a result
 slot, and one on the container goes to the inventory, as a chest's does. `results` fence players only: hoppers follow the

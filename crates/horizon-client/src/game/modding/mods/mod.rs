@@ -1181,6 +1181,12 @@ fn register_block_entity_types(
     for block in mods.iter().flat_map(|m| &m.content.blocks) {
         if let Some(kind) = horizon_client::lan::chunks::block_entity_type(&block.template) {
             types.template(block.id.clone(), block.template.clone(), kind.to_owned());
+            // A template whose vanilla block holds items holds them here too, so a
+            // content mod's chest opens as a chest.
+            if horizon_client::containers::BlockEntity::has_builtin_item_container(&block.template)
+            {
+                types.add_valid(&block.id, kind)?;
+            }
         }
     }
     mod_api::__private::resolve_block_entity_types(types.names(), |id| types.key(id))
@@ -1403,6 +1409,7 @@ fn register_menu_types(
     {
         log::warn!("Horizon: the mods' menu types changed; restart the game to use them");
     }
+    containers::register_mod_block_menus(horizon_client::mod_content::block_menus(mods));
     Ok(())
 }
 
