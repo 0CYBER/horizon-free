@@ -1,0 +1,2 @@
+# The server plays the paddle sound of a boat its player drives, using prepared vanilla resources.
+horizon-client game::boats::paddle_sound_tests::the_server_plays_the_paddle_sound_of_a_boat_its_player_drives lib daily resources

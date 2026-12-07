@@ -720,7 +720,7 @@ impl Game<'_> {
             self.boats.update(i, super::boats::Boat::tick_bubble_wobble);
             if !driven {
                 self.boats
-                    .update(i, |b| Self::tick_boat_paddles(b, &mut self.audio));
+                    .update(i, |b| Self::tick_boat_paddles(b, &mut self.audio, false));
             }
         }
     }
