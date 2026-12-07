@@ -67,6 +67,26 @@ pub trait ModChunkGenerator: Send + Sync {
     fn vanilla_stages(&self) -> VanillaStages {
         VanillaStages::default()
     }
+    /// Whether the generator may leave chunks to vanilla ([`owns_chunk`](Self::owns_chunk)),
+    /// asked once at registration. When true the level's pipeline is vanilla's whole pipeline
+    /// and the mod's terrain and [`vanilla_stages`](Self::vanilla_stages) apply to the chunks it
+    /// owns only.
+    fn declines_chunks(&self) -> bool {
+        false
+    }
+    /// The vanilla stages the chunk it owns at `pos` runs (per zone "keep structures, caves,
+    /// decoration"); defaults to [`vanilla_stages`](Self::vanilla_stages). Only asked when
+    /// [`declines_chunks`](Self::declines_chunks) is true.
+    fn stages_at(&self, _level: &str, _seed: i64, _pos: ChunkPos) -> VanillaStages {
+        self.vanilla_stages()
+    }
+    /// Whether the generator builds the terrain of the chunk at `pos`; false leaves that chunk
+    /// to vanilla's noise terrain, surface, carvers, structures and features. Pure and cheap:
+    /// asked more than once per chunk, on worker threads. Only asked when
+    /// [`declines_chunks`](Self::declines_chunks) is true.
+    fn owns_chunk(&self, _level: &str, _seed: i64, _pos: ChunkPos) -> bool {
+        true
+    }
 }
 
 /// The installed generators, `modid:void` → generator. Set once, before any

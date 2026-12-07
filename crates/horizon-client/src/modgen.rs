@@ -53,7 +53,7 @@ impl ModTerrain {
         seed: i64,
     ) -> Option<Result<Self, String>> {
         let generator = generators.get(stem["generator"]["type"].as_str()?)?.clone();
-        if generator.vanilla_stages().any() {
+        if generator.vanilla_stages().any() || generator.declines_chunks() {
             return None;
         }
         let source = &stem["generator"]["biome_source"];

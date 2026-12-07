@@ -10,6 +10,8 @@ use std::sync::Arc;
 /// A mod's generator with the vanilla stages it asked for at registration.
 struct Adapter {
     stages: VanillaStages,
+    /// `ChunkGenerator::declines_chunks`, asked once.
+    declines: bool,
     generator: Arc<dyn ChunkGenerator>,
 }
 impl ModChunkGenerator for Adapter {
@@ -25,6 +27,26 @@ impl ModChunkGenerator for Adapter {
     }
     fn vanilla_stages(&self) -> VanillaStages {
         self.stages
+    }
+    fn declines_chunks(&self) -> bool {
+        self.declines
+    }
+    fn stages_at(&self, level: &str, seed: i64, pos: ChunkPos) -> VanillaStages {
+        let mod_api::VanillaStages {
+            surface,
+            carvers,
+            structures,
+            features,
+        } = self.generator.stages_at(level, seed, pos);
+        VanillaStages {
+            surface,
+            carvers,
+            structures,
+            features,
+        }
+    }
+    fn owns_chunk(&self, level: &str, seed: i64, pos: ChunkPos) -> bool {
+        self.generator.owns_chunk(level, seed, pos)
     }
 }
 
@@ -84,7 +106,11 @@ pub(in crate::game) fn installed_chunk_generators() -> ModChunkGenerators {
             };
             (
                 id,
-                Arc::new(Adapter { stages, generator }) as Arc<dyn ModChunkGenerator>,
+                Arc::new(Adapter {
+                    stages,
+                    declines: generator.declines_chunks(),
+                    generator,
+                }) as Arc<dyn ModChunkGenerator>,
             )
         })
         .collect()

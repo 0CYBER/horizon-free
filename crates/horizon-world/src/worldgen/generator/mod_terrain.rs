@@ -14,10 +14,48 @@ pub(super) struct ModTerrain {
     id: String,
     level: Box<str>,
     generator: Arc<dyn ModChunkGenerator>,
+    seed: i64,
+    /// The stages the level is built with. For a generator that declines chunks these are all of
+    /// vanilla's, so the chunks it declines get the whole vanilla pipeline.
     pub(super) stages: VanillaStages,
+    /// The stages the chunks the mod owns run: what it asked for.
+    owned_stages: VanillaStages,
+    declines: bool,
 }
 
 impl ModTerrain {
+    /// Whether the mod builds the terrain of the chunk at `pos`.
+    pub(super) fn owns(&self, pos: ChunkPos) -> bool {
+        !self.declines || self.generator.owns_chunk(&self.level, self.seed, pos)
+    }
+    /// The vanilla stages the chunk at `pos` runs: the mod's own for a chunk it owns, all of
+    /// them for one it declines.
+    pub(super) fn stages_at(&self, pos: ChunkPos) -> VanillaStages {
+        if self.owns(pos) {
+            self.owned_stages_at(pos)
+        } else {
+            self.stages
+        }
+    }
+    /// The stages the mod asked for the chunk it owns at `pos`.
+    fn owned_stages_at(&self, pos: ChunkPos) -> VanillaStages {
+        if !self.declines {
+            return self.owned_stages;
+        }
+        let mut stages = self.generator.stages_at(&self.level, self.seed, pos);
+        stages.structures &= self.stages.structures;
+        stages
+    }
+    /// Whether the chunk at `pos` is one a declining generator owns and that runs no features.
+    pub(super) fn owned_without_features(&self, pos: ChunkPos) -> bool {
+        self.declines && self.owns(pos) && !self.owned_stages_at(pos).features
+    }
+    /// A level whose owned chunks run no features but run structures needs the structure
+    /// pieces alone beside the full decoration.
+    pub(super) fn needs_pieces_only(&self) -> bool {
+        self.declines
+    }
+
     /// The fill of `buildTerrain`: the mod's blocks in `chunk`, which is air, within the noise's
     /// `min_y` and `height` as the noise fill writes, and the worldgen heightmaps the noise fill
     /// keeps (`ChunkStatus.NOISE`'s), which the material rule and the carvers read.
@@ -101,6 +139,14 @@ where
             return Ok(self);
         };
         let (id, stages) = (terrain.id.as_str(), terrain.stages);
+        if terrain.needs_pieces_only() {
+            self.decoration_pieces = super::super::generator_decoration::Decoration::new_with(
+                &self.data,
+                &self.source,
+                Some(super::super::generator_decoration::FlatDecoration::NONE),
+            )?
+            .map(Arc::new);
+        }
         if stages.structures && self.structures.is_none() {
             return Err(resource(format!(
                 "chunk generator {id} asks for structures, but the world has no structure sets"
@@ -174,13 +220,27 @@ impl OverworldGenerator {
                 )));
             }
         }
-        let mut stages = generator.vanilla_stages();
-        stages.structures &= structures;
+        let mut owned_stages = generator.vanilla_stages();
+        owned_stages.structures &= structures;
+        let declines = generator.declines_chunks();
+        let stages = if declines {
+            VanillaStages {
+                surface: true,
+                carvers: true,
+                structures,
+                features: true,
+            }
+        } else {
+            owned_stages
+        };
         let terrain = ModTerrain {
             id: id.to_owned(),
             level: level.into(),
             generator,
+            seed,
             stages,
+            owned_stages,
+            declines,
         };
         Self::from_stem(data, seed, stem, stages.structures, None, Some(terrain))
     }
@@ -370,6 +430,92 @@ mod tests {
             "invalid generator resources: chunk generator test:slab runs vanilla stages over the \
              unknown noise settings test:gone"
         );
+    }
+
+    /// The slab on the chunks left of chunk x 1, vanilla's noise terrain and stages on the rest.
+    struct Partial;
+    impl ModChunkGenerator for Partial {
+        fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
+            Slab(VanillaStages::default()).build_terrain(chunk);
+        }
+        fn declines_chunks(&self) -> bool {
+            true
+        }
+        fn owns_chunk(&self, _: &str, _: i64, pos: ChunkPos) -> bool {
+            pos.x < 1
+        }
+        fn stages_at(&self, _: &str, _: i64, pos: ChunkPos) -> VanillaStages {
+            VanillaStages {
+                surface: pos.z > 0,
+                ..Default::default()
+            }
+        }
+    }
+
+    /// A chunk the generator declines runs the whole vanilla pipeline, with vanilla's noise fill
+    /// and its structure start, while the chunk it owns keeps the mod's raw slab and no
+    /// structures (it asked for no stage).
+    #[test]
+    #[ignore = "daily"]
+    fn a_declined_chunk_is_vanillas_and_an_owned_one_the_mods() {
+        let level = OverworldGenerator::for_mod(
+            data(),
+            12345,
+            "minecraft:overworld",
+            &stem(Value::from("minecraft:overworld")),
+            Arc::new(Partial),
+            true,
+        )
+        .unwrap();
+        let mut worker = level.worker();
+        let owned = worker.generate_proto(ChunkPos::new(0, 0)).unwrap();
+        assert_eq!(owned.block_name(0, -64, 0), "minecraft:stone");
+        assert_eq!(owned.block_name(0, 70, 0), "minecraft:stone");
+        assert_eq!(owned.block_name(0, 71, 0), "minecraft:air");
+        let declined = worker.generate_proto(ChunkPos::new(1, 0)).unwrap();
+        assert_eq!(declined.block_name(0, -64, 0), "minecraft:bedrock");
+        let starts = worker.structure_starts(ChunkPos::new(1, 0));
+        assert_eq!(starts[0].name, "minecraft:ruined_portal");
+    }
+
+    /// Ownership is asked of the generator only when it declines chunks; the stages of an owned
+    /// chunk are its own and a declined one's are all of vanilla's.
+    #[test]
+    fn stages_follow_who_owns_the_chunk() {
+        let terrain = |declines, owned_stages| ModTerrain {
+            id: "test:partial".into(),
+            level: "test:level".into(),
+            generator: Arc::new(Partial),
+            seed: 0,
+            stages: if declines {
+                VanillaStages {
+                    surface: true,
+                    carvers: true,
+                    structures: true,
+                    features: true,
+                }
+            } else {
+                owned_stages
+            },
+            owned_stages,
+            declines,
+        };
+        let surface = VanillaStages {
+            surface: true,
+            ..Default::default()
+        };
+        let partial = terrain(true, surface);
+        assert!(partial.owns(ChunkPos::new(0, 5)));
+        assert!(!partial.owns(ChunkPos::new(1, 5)));
+        assert_eq!(partial.stages_at(ChunkPos::new(0, 5)), surface);
+        assert!(partial.stages_at(ChunkPos::new(1, 5)).features);
+        assert!(partial.owned_without_features(ChunkPos::new(0, 5)));
+        assert!(!partial.owned_without_features(ChunkPos::new(1, 5)));
+        // Without declining, the generator owns everything and is never asked.
+        let whole = terrain(false, surface);
+        assert!(whole.owns(ChunkPos::new(1, 5)));
+        assert_eq!(whole.stages_at(ChunkPos::new(1, 5)), surface);
+        assert!(!whole.owned_without_features(ChunkPos::new(0, 5)));
     }
 
     /// The mod writes within the noise range, as the noise fill does: an Overworld-shaped level

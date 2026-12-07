@@ -372,6 +372,9 @@ struct Pipeline<R: RandomSource> {
     biome_work: ChunkWork,
     carver_cache: CarverCache,
     pub(super) decoration: Option<Arc<super::generator_decoration::Decoration>>,
+    /// The structure pieces alone, for the chunks a mod owns that run structures but no features
+    /// while the level's decoration is vanilla's whole.
+    pub(super) decoration_pieces: Option<Arc<super::generator_decoration::Decoration>>,
     pub(super) structures: Option<super::generator_structures::StructureState>,
     /// Definitions for explicit placement when automatic structure starts are off.
     manual_structures: std::sync::OnceLock<Option<super::generator_structures::StructureState>>,
@@ -741,6 +744,7 @@ where
             biome_work: ChunkWork::new(),
             carver_cache: CarverCache::new(),
             decoration: None,
+            decoration_pieces: None,
             structures: None,
             manual_structures: std::sync::OnceLock::new(),
             spawn_target,
@@ -1110,7 +1114,12 @@ where
         .map_err(stage("noise"))?;
         chunk.set_generation_stage(PreLightChunkStage::Biomes);
         let (references, own_starts) = match &self.structures {
-            Some(structures) => {
+            Some(structures)
+                if self
+                    .mod_terrain
+                    .as_ref()
+                    .is_none_or(|terrain| terrain.stages_at(pos).structures) =>
+            {
                 let mut queries = StructureQueries {
                     pipeline: self,
                     worker,
@@ -1121,7 +1130,7 @@ where
                     structures.starts_at(&mut queries, pos),
                 )
             }
-            None => (Vec::new(), Starts::default()),
+            _ => (Vec::new(), Starts::default()),
         };
         // `FlatLevelSource.buildTerrain`: the layers, and nothing else (no noise, surface or carvers).
         if let Some(flat) = &self.flat {
@@ -1262,7 +1271,10 @@ where
             .take()
             .and_then(|cache| cache.downcast::<CompiledSurfaceRule<R>>().ok())
             .map(|cache| *cache);
-        let stages = self.mod_terrain.as_ref().map(|terrain| terrain.stages);
+        let stages = self
+            .mod_terrain
+            .as_ref()
+            .map(|terrain| terrain.stages_at(pos));
         if stages.is_none_or(|stages| stages.surface) && !self.identity_end_surface(pos) {
             worker
                 .uniform_biomes
@@ -2211,7 +2223,19 @@ where
         worker: &mut WorkerState,
         region: &mut [ProtoChunk; 9],
     ) -> Result<DecorateStats, GeneratorError> {
-        match &self.decoration {
+        // A chunk a declining generator owns that asks for no features places no biome features:
+        // its structure pieces alone, or nothing.
+        let owned_without_features = self.mod_terrain.as_ref().and_then(|terrain| {
+            terrain
+                .owned_without_features(region[4].position())
+                .then_some(terrain.stages_at(region[4].position()).structures)
+        });
+        let decoration = match owned_without_features {
+            Some(true) => &self.decoration_pieces,
+            Some(false) => &None,
+            None => &self.decoration,
+        };
+        match decoration {
             Some(decoration) => {
                 let mut random = self.region_random_at(region[4].position());
                 decoration.decorate(

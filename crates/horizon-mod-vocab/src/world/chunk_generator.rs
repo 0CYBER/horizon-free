@@ -82,6 +82,32 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     fn vanilla_stages(&self) -> VanillaStages {
         VanillaStages::default()
     }
+    /// Whether this generator leaves some chunks to vanilla, asked once, at registration. True
+    /// makes the level run vanilla's whole pipeline (noise terrain, surface, carvers, structures
+    /// and features) over every chunk [`owns_chunk`](Self::owns_chunk) declines, while the chunks
+    /// it owns get [`build_terrain`](Self::build_terrain) and the
+    /// [`vanilla_stages`](Self::vanilla_stages) it asked for. False by default: the generator owns
+    /// every chunk of its level.
+    fn declines_chunks(&self) -> bool {
+        false
+    }
+    /// The vanilla stages of the chunk it owns at `pos`, so a zone can keep vanilla caves,
+    /// structures or decoration under its own terrain; defaults to
+    /// [`vanilla_stages`](Self::vanilla_stages). Only asked when
+    /// [`declines_chunks`](Self::declines_chunks) is true, with the same purity rules as
+    /// [`owns_chunk`](Self::owns_chunk).
+    fn stages_at(&self, level: &str, seed: i64, pos: ChunkPos) -> VanillaStages {
+        let _ = (level, seed, pos);
+        self.vanilla_stages()
+    }
+    /// Whether the generator builds the chunk at `pos` of the level `level` itself. Only asked
+    /// when [`declines_chunks`](Self::declines_chunks) is true. It runs on the worldgen workers,
+    /// more than once per chunk: keep it pure, cheap and deterministic for the same level, seed
+    /// and chunk. Chunks already generated keep what they were built with.
+    fn owns_chunk(&self, level: &str, seed: i64, pos: ChunkPos) -> bool {
+        let _ = (level, seed, pos);
+        true
+    }
 }
 
 /// A registered API generator, before the game builds its worker adapter.
