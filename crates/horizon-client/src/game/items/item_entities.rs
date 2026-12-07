@@ -1271,6 +1271,9 @@ mod escape_tests {
 }
 
 #[cfg(test)]
+#[path = "tests/death_drop_position_tests.rs"]
+mod death_drop_position_tests;
+#[cfg(test)]
 #[path = "tests/give_fake_item_tests.rs"]
 mod give_fake_item_tests;
 #[cfg(test)]
