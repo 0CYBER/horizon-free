@@ -96,8 +96,12 @@ impl Game<'_> {
 
     /// `ServerPlayerGameMode.tick` while a player digs: level event 2020 every
     /// fourth tick since the START (the hit sound), else 2019 (the crack only),
-    /// for everyone around, the digger included (`levelEvent(null, ...)`).
+    /// for everyone around, the digger included (`levelEvent(null, ...)`). A guest's delayed
+    /// destroy takes the dig's place in that tick (`lan_dig_events_held`): no event.
     pub(super) fn destroy_progress_event(&mut self, pos: [i32; 3], face: [i32; 3], ticks: u32) {
+        if self.lan_dig_events_held {
+            return;
+        }
         let id = if ticks.is_multiple_of(4) { 2020 } else { 2019 };
         let direction = horizon_core::geometry::Direction::ALL
             .iter()

@@ -10,7 +10,7 @@ impl Game<'_> {
         let Some(host) = self.lan.as_ref() else {
             return;
         };
-        let ticks = host.hub.ticks;
+        let ticks = host.play.get(&conn).map_or(0, |p| p.game_ticks);
         let air = self
             .res
             .facts()
@@ -48,8 +48,13 @@ impl Game<'_> {
         }
     }
 
-    /// ServerPlayerGameMode.tick's delayed destroy: the block breaks once its progress since
-    /// the digging started is complete, unless something else removed it first.
+    /// `ServerPlayerGameMode.tick`'s delayed destroy (`hasDelayedDestroy`): air ends it;
+    /// otherwise `incrementDestroyProgress(state, delayedDestroyPos, delayedTickStart)`. 26.3
+    /// passes the dig's start tick itself where the dig's own branch passes the ticks spent, so
+    /// the progress is `getDestroyProgress × (start + 1)`, which doesn't grow while the delay
+    /// stands: a player on for a while gets the block broken the next tick, and one whose
+    /// product stays under 1 keeps the delay until the block is gone. The stage it works out
+    /// goes to the players around as the dig's do; `destroyBlock` sends no -1 after it.
     pub(super) fn guest_delayed_destroy(&mut self, conn: u32) {
         let Some(host) = self.lan.as_ref() else {
             return;
@@ -57,14 +62,16 @@ impl Game<'_> {
         let Some((pos, start)) = host.play.get(&conn).and_then(|p| p.delayed) else {
             return;
         };
-        let ticks = host.hub.ticks;
         let state = self.world.block(pos[0], pos[1], pos[2]);
         let progress = if self.res.facts().is_air(state) {
             None
         } else {
             self.as_guest(conn, |g| g.destroy_progress(pos))
-                .map(|p| p * (ticks - start + 1) as f32)
+                .map(|p| delayed_destroy_progress(p, start))
         };
+        if let Some(p) = progress {
+            self.guest_destroy_stage(conn, pos, (p * 10.0) as i32);
+        }
         match progress {
             Some(p) if p < 1.0 => {}
             done => {
@@ -72,7 +79,9 @@ impl Game<'_> {
                     play.delayed = None;
                 }
                 if done.is_some() {
-                    self.guest_destroy(conn, pos);
+                    let _ = self.as_guest(conn, |g| {
+                        let _ = g.break_block(pos);
+                    });
                 }
             }
         }
@@ -168,7 +177,19 @@ impl Game<'_> {
             return;
         };
         let progress =
-            (mining.per_tick * (host.hub.ticks - play.dig_start + 1) as f32 * 10.0) as i32;
+            (mining.per_tick * (play.game_ticks - play.dig_start + 1) as f32 * 10.0) as i32;
+        self.guest_destroy_stage(conn, pos, progress);
+    }
+
+    /// The tail of `ServerPlayerGameMode.incrementDestroyProgress`: a crack stage other than the
+    /// last one sent (`lastSentState`) goes to the players around.
+    fn guest_destroy_stage(&mut self, conn: u32, pos: [i32; 3], progress: i32) {
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        let Some(play) = host.play.get_mut(&conn) else {
+            return;
+        };
         if progress != play.last_progress && progress >= 0 {
             play.last_progress = progress;
             if mod_api::__private::listened(mod_api::HookId::BlockBreakProgressUpdate) {
@@ -192,14 +213,19 @@ impl Game<'_> {
             return;
         };
         let cracked = play.digging.take().filter(|_| play.last_progress >= 0);
+        // A delayed destroy's crack outlives its dig (STOP ended it), and its tick can send it
+        // again after another dig was aborted.
+        let delayed = play.delayed.take();
         play.mining = None;
-        play.delayed = None;
-        // Respawning gives it a new ServerPlayerGameMode: the clock goes with the body.
+        // Respawning gives it a new ServerPlayerGameMode: the clock goes with the body, and its
+        // `gameTicks` count again from 0 (a dead guest's tick doesn't advance them meanwhile).
+        play.game_ticks = 0;
         play.destroy_pos = None;
         play.destroy_delay = 0;
         play.using = None;
         play.last_progress = -1;
-        if let Some((pos, _)) = cracked {
+        // `destroyBlockProgress(id, pos, -1)` drops the breaker's one crack wherever it is.
+        if let Some(pos) = cracked.map(|(pos, _)| pos).or(delayed.map(|(pos, _)| pos)) {
             self.guest_crack_gone(conn, pos);
         }
     }
@@ -231,4 +257,11 @@ impl Game<'_> {
             Some(conn),
         );
     }
+}
+
+/// `incrementDestroyProgress`'s product for a delayed destroy: `getDestroyProgress` times
+/// `delayedTickStart + 1`, the dig's start tick itself where the dig's own branch passes the
+/// ticks spent (`gameTicks - destroyProgressStart`).
+fn delayed_destroy_progress(per_tick: f32, start: u64) -> f32 {
+    per_tick * (start + 1) as f32
 }

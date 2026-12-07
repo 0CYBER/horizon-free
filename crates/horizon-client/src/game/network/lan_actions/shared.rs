@@ -43,15 +43,20 @@ pub(in crate::game) struct GuestPlay {
     swing: horizon_client::first_person::SwingState,
     /// The block being dug and the face the client aimed at.
     digging: Option<([i32; 3], [i32; 3])>,
-    /// The server tick the digging started (ServerPlayerGameMode.destroyProgressStart).
+    /// `ServerPlayerGameMode.gameTicks`: the ticks this player's game mode has run, counted from
+    /// its join or its last respawn (a new `ServerPlayerGameMode`), not the server's clock.
+    pub(super) game_ticks: u64,
+    /// The `game_ticks` the digging started on (ServerPlayerGameMode.destroyProgressStart).
     dig_start: u64,
     /// The block that clock is for (ServerPlayerGameMode.destroyPos). A START is the only writer
     /// that names one (death, a new ServerPlayerGameMode, clears it), so an abort, or a STOP that
     /// arrives out of reach, leaves it: the STOP of a dig resumed on the same block is still
     /// measured from the first START's ticks (arismoko/horizon#4124).
     destroy_pos: Option<[i32; 3]>,
-    /// A block the client stopped digging before the server's time was up: it breaks once
-    /// its progress since `dig_start` is complete (ServerPlayerGameMode.hasDelayedDestroy).
+    /// A block the client stopped digging before the server's time was up, and the dig's
+    /// `dig_start` (ServerPlayerGameMode.hasDelayedDestroy, delayedDestroyPos, delayedTickStart).
+    /// 26.3 measures its progress from that start tick itself, not from the ticks since
+    /// (`guest_delayed_destroy`).
     delayed: Option<([i32; 3], u64)>,
     last_progress: i32,
     /// Swings the guest's actions started this tick, for the players around

@@ -1,0 +1,2 @@
+# Delayed block breaks from the dig's start tick (horizon-rust/horizon#20790), using prepared vanilla resources.
+horizon-client game::lan_actions::crack_feedback_tests::a_delayed_destroy_counts_from_its_start_tick_and_holds_the_digs_events lib daily resources

@@ -264,7 +264,7 @@ impl Game<'_> {
                         };
                         let play = host.play.entry(conn).or_default();
                         play.digging = Some((pos, face));
-                        play.dig_start = host.hub.ticks;
+                        play.dig_start = play.game_ticks;
                         play.last_progress = -1;
                         // The pause between blocks is the client's destroyDelay.
                         play.destroy_delay = 0;

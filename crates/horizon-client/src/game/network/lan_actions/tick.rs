@@ -114,7 +114,19 @@ impl Game<'_> {
                 );
                 continue;
             }
-            // ServerPlayerGameMode.tick stops an active destroy when its block is air.
+            // ServerPlayerGameMode.tick: `gameTicks` counts on, then a delayed destroy, while one
+            // stands, runs in place of the dig's branch for the whole tick (its `else if`): the
+            // dig sends no level event 2019 or 2020 and no crack stage.
+            let Some(host) = self.lan.as_mut() else {
+                return;
+            };
+            let play = host.play.entry(conn).or_default();
+            play.game_ticks += 1;
+            let delaying = play.delayed.is_some();
+            if delaying {
+                self.guest_delayed_destroy(conn);
+            }
+            // It stops an active destroy when its block is air.
             let Some(host) = self.lan.as_mut() else {
                 return;
             };
@@ -155,7 +167,9 @@ impl Game<'_> {
                             inside: false,
                         });
                     }
+                    g.lan_dig_events_held = delaying;
                     let _ = g.tick_mining();
+                    g.lan_dig_events_held = false;
                     g.forced_hit = None;
                     g.right = g.using.is_some();
                     g.tick_using();
@@ -207,7 +221,6 @@ impl Game<'_> {
                 play.attack_ticks = 0;
                 play.attack_item = held.cloned();
             }
-            self.guest_delayed_destroy(conn);
             // ServerPlayer.doTick's updateScoreForCriteria record, taken before the guest's turns:
             // the tail of the tick below may run in the first of them.
             let Some(host) = self.lan.as_mut() else {
@@ -235,7 +248,9 @@ impl Game<'_> {
             if let Some(host) = self.lan.as_mut() {
                 host.hub.flush_progress(conn);
             }
-            self.guest_dig_feedback(conn);
+            if !delaying {
+                self.guest_dig_feedback(conn);
+            }
             // A hand-over freezes this player's inventory until its record is released.
             if self
                 .lan
