@@ -1041,7 +1041,7 @@ fn mod_terrain(
     if let Some(generator) = stem["generator"]["type"]
         .as_str()
         .and_then(|id| generators.get(id))
-        && generator.vanilla_stages().any()
+        && (generator.vanilla_stages().any() || generator.declines_chunks())
     {
         let staged = VanillaTerrain::for_mod(
             terrain_resources,
