@@ -5,6 +5,14 @@
 //!
 //!     horizon-release-sign verify --tag v2026.10.19 [--key <base64>] [--signature <file>] [--only <file>]... [--publishing] <folder>
 //!     horizon-release-sign keygen --public-out key.pub | gh secret set RELEASE_SIGNING_KEY --env release
+//!     horizon-release-sign make-list --role releases --epoch 1 --seq 7 --issued-at 2026-12-07T12:00:00Z body.json > releases.json
+//!     horizon-release-sign sign-list --role releases --key-file <file> releases.json
+//!     horizon-release-sign verify-list --root root-keys.txt <dist folder>
+//!
+//! `make-list` wraps a JSON body in an unsigned envelope (`horizon_release_sign::dist`);
+//! `sign-list` adds one signature (root custodians sign a roles file in turn); `verify-list`
+//! walks a folder's `roles-<n>.json` from the root, then checks its `releases.json` and
+//! `registry.json` as a client would.
 //!
 //! `verify` checks SHA256SUMS.sig (or `--signature`, e.g. a Nightly's SHA256SUMS.v2.sig with
 //! `--tag nightly-<date>-<commit>`) and every file SHA256SUMS lists with the keys built in from
@@ -13,6 +21,8 @@
 //! may go out unsigned, or signed with a key nobody can check yet, only while release-keys.txt
 //! lists no key; once it lists one, anything launchers would refuse fails the release.
 
+use horizon_release_sign::dist::{self, Envelope, Kind, Roles, Root, WalkEnd};
+use horizon_release_sign::dist_store;
 use horizon_release_sign::{SIGNATURE, SUMS, Sha256, SigningKey, parse_keys, verify};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -23,9 +33,14 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("verify") => check_folder(&args[1..]),
         Some("keygen") => keygen(&args[1..]),
+        Some("make-list") => make_list(&args[1..]),
+        Some("sign-list") => sign_list(&args[1..]),
+        Some("verify-list") => verify_list(&args[1..]),
         _ => Err(
             "usage: horizon-release-sign verify --tag <tag> [--key <base64>]... [--repository <owner/name>] [--signature <file>] \
-             [--only <file>]... [--publishing] <folder> | keygen --public-out <file>"
+             [--only <file>]... [--publishing] <folder> | keygen --public-out <file> \
+             | make-list --role <kind> --epoch <n> --seq <n> --issued-at <time> <body.json> \
+             | sign-list --role <kind> --key-file <file> <envelope> | verify-list --root <file> <folder>"
                 .into(),
         ),
     };
@@ -164,4 +179,122 @@ fn keygen(args: &[String]) -> Result<(), String> {
     out.write_all(secret.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|e| e.to_string())
+}
+
+/// The one value of `--name`, and the other arguments.
+fn one(args: &[String], name: &str) -> Result<(String, Vec<String>), String> {
+    let (values, rest) = options(args, name);
+    match values.as_slice() {
+        [value] => Ok((value.clone(), rest)),
+        _ => Err(format!("{name} <value> is needed once")),
+    }
+}
+
+fn kind_of(args: &[String]) -> Result<(Kind, Vec<String>), String> {
+    let (role, rest) = one(args, "--role")?;
+    let kind = Kind::parse(&role).ok_or(format!("--role {role:?}: roles, releases or registry"))?;
+    Ok((kind, rest))
+}
+
+fn number(args: &[String], name: &str) -> Result<(u64, Vec<String>), String> {
+    let (value, rest) = one(args, name)?;
+    let n = value
+        .parse()
+        .map_err(|_| format!("{name} {value:?} is not a number"))?;
+    Ok((n, rest))
+}
+
+fn path_arg(rest: &[String], what: &str) -> Result<PathBuf, String> {
+    match rest {
+        [path] => Ok(PathBuf::from(path)),
+        _ => Err(format!("one {what} is needed, not {rest:?}")),
+    }
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A local envelope, read no further than an envelope may be long; None when there is no file.
+fn envelope_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match dist_store::read_envelope(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Writes an unsigned envelope of the body file to stdout.
+fn make_list(args: &[String]) -> Result<(), String> {
+    let (kind, rest) = kind_of(args)?;
+    let (epoch, rest) = number(&rest, "--epoch")?;
+    let (seq, rest) = number(&rest, "--seq")?;
+    let (issued_at, rest) = one(&rest, "--issued-at")?;
+    let body = read(&path_arg(&rest, "body file")?)?;
+    let payload = dist::make_payload(kind, epoch, seq, &issued_at, &body)?;
+    std::io::stdout()
+        .write_all(&Envelope::new(&payload).to_bytes())
+        .map_err(|e| e.to_string())
+}
+
+/// Adds a signature to an envelope file, in place. The key comes from a file (the PKCS#8 base64
+/// `keygen` makes), never the command line.
+fn sign_list(args: &[String]) -> Result<(), String> {
+    let (kind, rest) = kind_of(args)?;
+    let (key_file, rest) = one(&rest, "--key-file")?;
+    let path = path_arg(&rest, "envelope file")?;
+    let key = std::fs::read_to_string(&key_file).map_err(|e| format!("{key_file}: {e}"))?;
+    let key = SigningKey::from_base64(&key)?;
+    let bytes = envelope_file(&path)?.ok_or(format!("{}: no such file", path.display()))?;
+    let mut envelope = Envelope::parse(&bytes)?;
+    envelope.sign(kind, &key)?;
+    std::fs::write(&path, envelope.to_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Walks a folder's roles chain from the root keys file, then checks its lists.
+fn verify_list(args: &[String]) -> Result<(), String> {
+    let (root, rest) = one(args, "--root")?;
+    let folder = path_arg(&rest, "dist folder")?;
+    let root = std::fs::read_to_string(&root).map_err(|e| format!("{root}: {e}"))?;
+    let mut roles = Roles::from_root(Root::parse(&root)?);
+    loop {
+        let mut failed = None;
+        let walk = dist::walk(roles, |epoch| {
+            match envelope_file(&folder.join(format!("roles-{epoch}.json"))) {
+                Ok(bytes) => bytes.into_iter().collect(),
+                Err(e) => {
+                    failed = Some(e);
+                    Vec::new()
+                }
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        roles = walk.roles;
+        match walk.end {
+            WalkEnd::Current => break,
+            WalkEnd::Capped => {}
+            WalkEnd::Refused(why) => return Err(why),
+        }
+    }
+    if roles.epoch == 0 {
+        return Err(format!("{} has no roles-1.json", folder.display()));
+    }
+    println!("roles: epoch {}", roles.epoch);
+    let mut lists = 0;
+    for kind in [Kind::Releases, Kind::Registry] {
+        let path = folder.join(format!("{}.json", kind.name()));
+        let Some(bytes) = envelope_file(&path)? else {
+            continue;
+        };
+        let list = dist::check_list(kind, &bytes, &roles)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("{}: epoch {} seq {}", kind.name(), list.epoch, list.seq);
+        lists += 1;
+    }
+    if lists == 0 {
+        return Err(format!("{} has no list", folder.display()));
+    }
+    Ok(())
 }

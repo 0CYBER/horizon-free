@@ -10,6 +10,8 @@ description = "Signed release checksums: release.yml signs SHA256SUMS, the launc
 # Ed25519 and SHA-256, already in every build through rustls (ureq's TLS): no new crypto code.
 ring = "0.17"
 base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [lints]
 workspace = true
