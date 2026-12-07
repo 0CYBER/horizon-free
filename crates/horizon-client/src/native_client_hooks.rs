@@ -21,6 +21,12 @@ pub struct NativeClientHooks {
     /// `player_login_profile`: a login's UUID, name and profile properties, before the login
     /// success sends them. The login thread calls it, so the callback has no host.
     pub player_login_profile: fn(u128, &str, &mut Vec<mod_api::ProfileProperty>),
+    /// `connection_accepted`: an accepted socket's IP, before anything is read from it. The
+    /// listener thread calls it.
+    pub connection_accepted: fn(&str, &mut bool),
+    /// `player_login_start`: a Login Start's address, name, protocol and host, with the refusal
+    /// and its reason. The connection thread calls it.
+    pub player_login_start: fn(&str, &str, i32, &str, &mut bool, &mut Option<crate::text::Text>),
     pub farmland_trample: fn(&LoopContext, u32, [i32; 3], u32, f64, &mut bool),
     pub has_mods: fn() -> bool,
     pub player_name_format: fn(&LoopContext, &crate::text::Text, &mut crate::text::Text),
@@ -152,6 +158,25 @@ pub(crate) fn player_login_profile(
 ) {
     if let Some(hooks) = HOOKS.get() {
         (hooks.player_login_profile)(player, name, properties);
+    }
+}
+
+pub(crate) fn connection_accepted(address: &str, cancel: &mut bool) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.connection_accepted)(address, cancel);
+    }
+}
+
+pub(crate) fn player_login_start(
+    address: &str,
+    name: &str,
+    protocol: i32,
+    host: &str,
+    cancel: &mut bool,
+    reason: &mut Option<crate::text::Text>,
+) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.player_login_start)(address, name, protocol, host, cancel, reason);
     }
 }
 

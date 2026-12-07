@@ -6,7 +6,8 @@ pub trait Hooks {
     /// protocol state), and the answer is about to be sent. `protocol` is the
     /// protocol version the client's handshake stated and `virtual_host` the
     /// host name it connected to (the part before its first NUL, empty when
-    /// it stated none). The writable fields start as what vanilla's
+    /// it stated none). `address` is the IP the request comes from (behind a
+    /// proxy, the proxy's), empty for an integrated server's own player. The writable fields start as what vanilla's
     /// `MinecraftServer.buildServerStatus` sends: `motd` the description,
     /// `favicon` the server icon as PNG bytes (`None`: no icon; bytes that
     /// are not a PNG send no icon either), `online` and `max_players` the
@@ -26,11 +27,13 @@ pub trait Hooks {
         out = "cancel",
         paper = "PaperServerListPingEvent",
         neoforge = "none (NeoForge has no such event; Bukkit's ServerListPingEvent)",
-        cancellable = true
+        cancellable = true,
+        version = 2
     )]
     fn server_list_ping(
         protocol: i32,
         virtual_host: &str,
+        address: &str,
         motd: &mut Text,
         favicon: &mut Option<Vec<u8>>,
         online: &mut i32,

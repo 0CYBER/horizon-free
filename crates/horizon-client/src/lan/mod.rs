@@ -526,6 +526,8 @@ pub struct StatusAsk {
     pub protocol: i32,
     /// The host the client typed, cut at its first NUL; empty when it stated none.
     pub virtual_host: String,
+    /// The peer's IP; None for the integrated server's own player.
+    pub address: Option<IpAddr>,
     pub parts: StatusParts,
     pub reply: std::sync::mpsc::SyncSender<Option<StatusParts>>,
 }
@@ -791,7 +793,13 @@ impl Shared {
     /// first (`server_list_ping`). `None`: no answer, the mods canceled it. The plain answer goes
     /// out when the mods take longer than [`STATUS_HOOK_WAIT`], too many requests wait, or what
     /// they made is longer than a client reads.
-    pub fn status_for(&self, protocol: i32, shown: i32, virtual_host: &str) -> Option<String> {
+    pub fn status_for(
+        &self,
+        protocol: i32,
+        shown: i32,
+        address: Option<IpAddr>,
+        virtual_host: &str,
+    ) -> Option<String> {
         let parts = self.status_parts();
         if !self.status_hook.load(Ordering::Relaxed) {
             return Some(self.render_status(&parts, shown));
@@ -805,6 +813,7 @@ impl Shared {
             asks.push_back(StatusAsk {
                 protocol,
                 virtual_host: virtual_host.to_owned(),
+                address,
                 parts: parts.clone(),
                 reply,
             });
@@ -953,9 +962,7 @@ impl Lan {
         let port = listener.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
         let (accept_shared, accept_stop) = (self.shared.clone(), stop.clone());
-        let thread = std::thread::Builder::new()
-            .name("horizon-lan-accept".into())
-            .spawn(move || accept_loop(listener, accept_shared, &accept_stop))?;
+        let thread = spawn_accept(move || accept_loop(listener, accept_shared, &accept_stop))?;
         self._pinger = if announce && !test_loopback() {
             discovery::Pinger::start(self.shared.motd(), port).ok()
         } else {
@@ -1219,11 +1226,23 @@ fn canonical(addr: SocketAddr) -> SocketAddr {
     SocketAddr::new(addr.ip().to_canonical(), addr.port())
 }
 
+/// The listener's thread. `connection_accepted` runs on it, so it has the stack a wasm mod's
+/// call needs.
+fn spawn_accept(run: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle<()>> {
+    horizon_guest_stack::spawn("horizon-lan-accept".into(), run)
+}
+
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, stop: &AtomicBool) {
     while !shared.stop.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, addr)) => {
                 let addr = canonical(addr);
+                // `connection_accepted`: the mods may turn a socket away before anything is
+                // read from it, or a thread or a place is spent on it.
+                if conn::refused_on_accept(addr.ip()) {
+                    drop(stream);
+                    continue;
+                }
                 // A thread a connection, where vanilla's Netty has a few for all: past the players
                 // the server takes and [`SPARE_CONNECTIONS`] more (logins, server-list pings), a
                 // new one is closed at once, so that a flood of sockets can't use up the threads a
@@ -1359,6 +1378,75 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// A mod hears every accepted socket's IP before a byte is read: a refused one is closed with
+    /// no reply and holds no place, the next one is served.
+    #[test]
+    fn a_refused_connection_is_closed_without_a_reply() {
+        use mod_api::{Flow, Hooks, ModEntry};
+
+        crate::native_client_hooks::test_hooks::install();
+
+        type Seen = Arc<std::sync::Mutex<Vec<(String, bool)>>>;
+        struct First(Seen);
+        #[mod_api::__subscriptions]
+        impl Hooks for First {
+            fn connection_accepted(
+                &self,
+                event: &mut mod_api::ConnectionAcceptedEvent<'_>,
+            ) -> Flow {
+                let mut seen = self.0.lock().unwrap();
+                // A wasm listener's call is refused on a thread without the guest stack.
+                let guest_stack = horizon_guest_stack::check_current().is_ok();
+                seen.push((event.address.to_owned(), guest_stack));
+                if seen.len() == 1 {
+                    Flow::Cancel
+                } else {
+                    Flow::Continue
+                }
+            }
+        }
+
+        let lan = Lan::start_with(
+            Arc::new(data::SyncData::empty()),
+            NetConfig {
+                announce: false,
+                listen: false,
+                ..NetConfig::loopback(0, "Accept".into(), 8)
+            },
+        )
+        .unwrap();
+        let listener = Lan::bind(Some(std::net::Ipv4Addr::LOCALHOST.into()), 0).unwrap();
+        let address = listener.local_addr().unwrap();
+        let seen = Seen::default();
+        let mods: mod_platform::Mods =
+            vec![ModEntry::new("first", Box::new(First(seen.clone())))].into();
+        mod_platform::testing::with_mods(mods, || {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (shared, stopped) = (lan.shared.clone(), stop.clone());
+            let accept = mod_platform::testing::inherit_mods(move |listener: &TcpListener| {
+                accept_loop(listener.try_clone().unwrap(), shared.clone(), &stopped);
+            });
+            let worker = spawn_accept(move || accept(&listener)).unwrap();
+            // The legacy ping's one byte, which an accepted connection answers.
+            let ping = || {
+                let mut socket = TcpStream::connect(address).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let _ = std::io::Write::write_all(&mut socket, &[0xFE]);
+                let mut reply = Vec::new();
+                let _ = socket.read_to_end(&mut reply);
+                reply
+            };
+            assert_eq!(ping(), Vec::<u8>::new(), "refused: closed without a reply");
+            assert_eq!(ping().first(), Some(&0xFF), "the next one is answered");
+            stop.store(true, Ordering::Relaxed);
+            worker.join().unwrap();
+        });
+        let heard = ("127.0.0.1".to_owned(), true);
+        assert_eq!(*seen.lock().unwrap(), vec![heard.clone(), heard]);
     }
 
     /// Once a stop waits for a proxy, no login takes a place, an op's neither.
@@ -1510,7 +1598,9 @@ mod tests {
     fn a_status_request_without_a_listener_is_not_put_to_the_game() {
         let lan = status_lan();
         assert_eq!(
-            lan.shared.status_for(775, 775, "play.example.org").unwrap(),
+            lan.shared
+                .status_for(775, 775, None, "play.example.org")
+                .unwrap(),
             r#"{"description":"Status","players":{"max":8,"online":0},"version":{"name":"26.3","protocol":775}}"#
         );
         assert!(lan.shared.take_status_asks().is_empty());
@@ -1524,7 +1614,7 @@ mod tests {
         let lan = status_lan();
         lan.shared.set_status_hook(true);
         let shared = lan.shared.clone();
-        let asker = std::thread::spawn(move || shared.status_for(5, 775, "mc.example.org"));
+        let asker = std::thread::spawn(move || shared.status_for(5, 775, None, "mc.example.org"));
         let ask = loop {
             if let Some(ask) = lan.shared.take_status_asks().pop() {
                 break ask;
@@ -1560,7 +1650,7 @@ mod tests {
         );
         lan.shared.set_status_hook(true);
         let shared = lan.shared.clone();
-        let asker = std::thread::spawn(move || shared.status_for(775, 775, ""));
+        let asker = std::thread::spawn(move || shared.status_for(775, 775, None, ""));
         loop {
             if let Some(ask) = lan.shared.take_status_asks().pop() {
                 ask.reply.send(None).unwrap();
@@ -1580,7 +1670,7 @@ mod tests {
         let plain = lan.shared.render_status(&lan.shared.status_parts(), 775);
         lan.shared.set_status_hook(true);
         let shared = lan.shared.clone();
-        let asker = std::thread::spawn(move || shared.status_for(775, 775, ""));
+        let asker = std::thread::spawn(move || shared.status_for(775, 775, None, ""));
         let ask = loop {
             if let Some(ask) = lan.shared.take_status_asks().pop() {
                 break ask;
@@ -1592,19 +1682,20 @@ mod tests {
         ask.reply.send(Some(parts)).unwrap();
         assert_eq!(asker.join().unwrap().unwrap(), plain);
         // Nobody answers: the request gives up after its wait.
-        assert_eq!(lan.shared.status_for(775, 775, "").unwrap(), plain);
+        assert_eq!(lan.shared.status_for(775, 775, None, "").unwrap(), plain);
         // Past the queue's bound no request waits.
         for _ in 0..MAX_STATUS_ASKS {
             let (reply, _) = std::sync::mpsc::sync_channel(1);
             lan.shared.status_asks.lock().unwrap().push_back(StatusAsk {
                 protocol: 775,
                 virtual_host: String::new(),
+                address: None,
                 parts: lan.shared.status_parts(),
                 reply,
             });
         }
         let started = std::time::Instant::now();
-        assert_eq!(lan.shared.status_for(775, 775, "").unwrap(), plain);
+        assert_eq!(lan.shared.status_for(775, 775, None, "").unwrap(), plain);
         assert!(started.elapsed() < STATUS_HOOK_WAIT);
     }
 

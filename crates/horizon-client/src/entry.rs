@@ -315,6 +315,22 @@ pub(crate) fn install_client_hooks() {
             }
             mod_api::dispatch_player_login_profile(player, name, properties);
         },
+        connection_accepted: |address, cancel| {
+            if !mod_api::__private::listened(mod_api::HookId::ConnectionAccepted) {
+                return;
+            }
+            mod_api::dispatch_connection_accepted(address, cancel);
+        },
+        player_login_start: |address, name, protocol, host, cancel, reason| {
+            use game::api_values::TryIntoEngine;
+            if !mod_api::__private::listened(mod_api::HookId::PlayerLoginStart) {
+                return;
+            }
+            let mut api = None;
+            mod_api::dispatch_player_login_start(address, name, protocol, host, &mut api, cancel);
+            // A reason that cannot be an engine component leaves the plain disconnect.
+            *reason = api.and_then(|text: mod_api::Text| text.try_into_engine(&()).ok());
+        },
         farmland_trample: |context, entity, pos, state, distance, cancel| {
             if !mod_api::__private::listened(mod_api::HookId::FarmlandTrample) {
                 return;
