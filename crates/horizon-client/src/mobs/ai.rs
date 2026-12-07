@@ -1629,7 +1629,12 @@ fn apply_entity_write(m: &mut Mob, level: &mut DamageLevel<'_>, write: mod_api::
             duration,
             amplifier,
         } => {
-            if let Some(id) = mod_api::__private::effect_key_id(effect) {
+            // LivingEntity.addEffect: an effect the mob refuses is never added
+            // (the effect ticks don't check the mob again).
+            if let Some(id) = mod_api::__private::effect_key_id(effect)
+                && m.species() != Species::Wither
+                && m.can_be_affected(id)
+            {
                 m.extra.effects.push(crate::mobs::StoredEffect {
                     id,
                     duration,
@@ -4014,9 +4019,10 @@ pub(crate) fn tick_effects(
         // A refused mod effect is left at 0 ticks for the retain below.
         let mut expired = false;
         match effect {
-            "minecraft:poison"
-                if count % interval(25) == 0 && !m.kind.flags.undead && m.health > 1.0 =>
-            {
+            // PoisonMobEffect.applyEffectTick: hurts any mob above 1 HP. Only
+            // `canBeAffected` (asked by addEffect) keeps poison off an undead
+            // mob; one loaded with it from its saved data is hurt (#20836).
+            "minecraft:poison" if count % interval(25) == 0 && m.health > 1.0 => {
                 m.damage(level, 1.0, Damage::of(DamageKind::Magic));
                 after_hurt(m);
             }
@@ -4039,9 +4045,9 @@ pub(crate) fn tick_effects(
                 );
                 after_hurt(m);
             }
-            "minecraft:regeneration"
-                if count % interval(50) == 0 && !m.kind.flags.undead && m.alive() =>
-            {
+            // RegenerationMobEffect.applyEffectTick: heals any mob, undead
+            // included when its saved data carries the effect (#20836).
+            "minecraft:regeneration" if count % interval(50) == 0 && m.alive() => {
                 m.heal(context, 1.0);
             }
             // AbsorptionMobEffect.applyEffectTick (asked on every tick): false
@@ -4347,10 +4353,11 @@ mod poison_effect_tests {
             "living mob should take 1.0 damage from poison"
         );
 
-        // Zombie is undead: immune to poison damage.
+        // LivingEntity.canBeAffected: addEffect refuses poison on an undead mob.
         let zombie_kind = Arc::new(data.types.get("minecraft:zombie").unwrap().clone());
         let mut zombie = Mob::new(2, zombie_kind, Vec3::new(0.0, 4.0, 0.0), 0.0);
         zombie.add_effect("poison", 100, 0);
+        assert!(zombie.extra.effects.is_empty(), "addEffect refuses poison");
         let initial_zombie_health = zombie.health;
         tick_effects(
             &mut zombie,
@@ -4361,8 +4368,38 @@ mod poison_effect_tests {
         );
         assert_eq!(
             zombie.health, initial_zombie_health,
-            "undead mobs are immune to poison"
+            "a refused poison never hurts the zombie"
         );
+    }
+
+    /// `LivingEntity.readAdditionalSaveData` keeps every saved effect, without
+    /// `canBeAffected`, and `PoisonMobEffect` / `RegenerationMobEffect` tick on
+    /// any mob: a zombie loaded with Poison is hurt and one loaded with
+    /// Regeneration is healed, though `addEffect` refuses both (#20836).
+    #[test]
+    #[ignore = "daily"]
+    fn saved_poison_and_regeneration_tick_on_undead_mobs() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let data = MobTypes::load(&root).unwrap();
+        let zombie_kind = Arc::new(data.types.get("minecraft:zombie").unwrap().clone());
+        let ctx = crate::test_resources::server_loop_context();
+        let mut test_level = crate::health::TestLevel::new(0);
+
+        let mut poisoned = Mob::new(1, zombie_kind.clone(), Vec3::new(0.0, 4.0, 0.0), 0.0);
+        poisoned.load_effect(crate::mobs::StoredEffect::new("minecraft:poison", 100, 0));
+        let health = poisoned.health;
+        tick_effects(&mut poisoned, ctx, &mut test_level.level(), None, |_| {});
+        assert_eq!(poisoned.health, health - 1.0, "saved poison hurts a zombie");
+
+        let mut healing = Mob::new(2, zombie_kind, Vec3::new(0.0, 4.0, 0.0), 0.0);
+        healing.health = 5.0;
+        healing.load_effect(crate::mobs::StoredEffect::new(
+            "minecraft:regeneration",
+            100,
+            0,
+        ));
+        tick_effects(&mut healing, ctx, &mut test_level.level(), None, |_| {});
+        assert_eq!(healing.health, 6.0, "saved regeneration heals a zombie");
     }
 
     /// `LivingEntity.addEffect` runs `AbsorptionMobEffect.onEffectStarted` for
