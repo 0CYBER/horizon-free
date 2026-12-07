@@ -1,0 +1,2 @@
+# FlyNodeEvaluator's start candidates: a small flyer's random blocks, a large one's corners.
+horizon-client-lib mobs::path::tests::a_small_flyer_in_water_starts_from_a_random_block_of_its_grown_box lib daily resources

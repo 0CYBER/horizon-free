@@ -61,7 +61,7 @@ BlockPos.multiply	skip:other		only the MutableBlockPos override calls it; nothin
 BlockPos.rotate	skip:other		only the MutableBlockPos override calls it in 26.3; structure rotation is StructureTemplate.transform
 BlockPos.cross	skip:other		no callers in the 26.3 sources
 BlockPos.randomInCube	inline	crates/horizon-world/src/level/tick.rs::Sim::lightning_clear_copper	the 3x3x3 random picks of the lightning copper walk; WeavingMobEffect's cobwebs draw the same way in game/items/potions.rs
-BlockPos.randomBetweenClosed	inline	crates/horizon-world/src/worldgen/projected.rs::SteppedColumnClusterFeature::place	gap: minor: FlyNodeEvaluator.getStarts' random start points are not ported; path.rs Finder::start uses one start
+BlockPos.randomBetweenClosed	inline	crates/horizon-world/src/worldgen/projected.rs::SteppedColumnClusterFeature::place	also inlined in path.rs Finder::fly_start_candidate (FlyNodeEvaluator's small-mob start candidates)
 BlockPos.withinClippedManhattan	skip:other		no callers in the 26.3 sources
 BlockPos.manhattanOrdered	skip:other		only withinClippedManhattan calls it, and nothing calls that
 BlockPos.betweenClosedStream	port	crates/horizon-core/src/position/iter.rs::BlockPos::between_closed	an iterator instead of a stream
