@@ -483,7 +483,7 @@ pub struct Shared {
     connections: AtomicUsize,
     /// Those connections by address.
     by_address: Mutex<HashMap<IpAddr, usize>>,
-    /// Those not playing yet (handshake, status, login, configuration), oldest first.
+    /// Those not admitted yet (handshake, status, login up to `try_admit`), oldest first.
     waiting: Mutex<Vec<Waiting>>,
     next_connection: AtomicU64,
     /// Those whose play ended, waiting for their writer to finish.
@@ -1100,7 +1100,7 @@ impl Shared {
         Some(Counted(self.clone(), ip, id))
     }
 
-    /// Notes `stream`, counted as `counted`, as waiting until it plays.
+    /// Notes `stream`, counted as `counted`, as waiting until its login is admitted.
     fn wait(&self, counted: &Counted, stream: &TcpStream) {
         if let Ok(stream) = stream.try_clone() {
             let w = Waiting {
@@ -1115,8 +1115,9 @@ impl Shared {
         }
     }
 
-    /// The connection this thread serves plays now: a full server no longer closes it.
-    pub(crate) fn entered_play(&self) {
+    /// The connection this thread serves was admitted ([`Self::try_admit`]) and holds a
+    /// player's place now, through configuration and play: a full server no longer closes it.
+    pub(crate) fn admitted(&self) {
         if let Some(id) = WAITING.take() {
             self.waiting
                 .lock()
@@ -1128,7 +1129,7 @@ impl Shared {
     /// The server is full: closes the connection that has waited longest, if for more than
     /// [`MAKE_ROOM_AFTER`] (a login or a server-list ping takes a fraction of that), so that a
     /// crowd of sockets that never finish can't keep players out. Its thread ends at once. A
-    /// player in the game is never closed.
+    /// connection admitted as a player (configuring or in the game) is never closed.
     fn make_room(&self) -> bool {
         let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
         let Some(oldest) = waiting
@@ -1188,7 +1189,7 @@ impl Shared {
             "WARN",
             &format!(
                 "Turned away {count} connection(s), or closed one that waited to make room: {} of \
-                 {most} places taken ({before_play} before play, {closing} closing), by \
+                 {most} places taken ({before_play} not yet admitted, {closing} closing), by \
                  {addresses} address(es), most by {top} (at most {PER_ADDRESS} an address)",
                 self.connections.load(Ordering::Acquire)
             ),
@@ -1681,11 +1682,11 @@ mod tests {
         let logged = lines.lock().unwrap().clone();
         assert_eq!(logged.len(), 1, "one report a minute: {logged:?}");
         assert!(logged[0].contains("127.0.0.1"), "{logged:?}");
-        // Its thread ends and uncounts it; a connection that plays is never closed.
+        // Its thread ends and uncounts it; an admitted connection is never closed.
         held.remove(1);
         shared.wait(&newcomer, &server_side);
         WAITING.set(Some(newcomer.2));
-        shared.entered_play();
+        shared.admitted();
         assert!(shared.waiting.lock().unwrap().is_empty());
         drop((held, newcomer));
         assert_eq!(shared.connections.load(Ordering::Acquire), 0);

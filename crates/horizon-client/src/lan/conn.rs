@@ -790,6 +790,9 @@ pub(super) fn serve(
 ) -> Result<(), String> {
     let e = |e: horizon_protocol::Error| e.to_string();
     // LegacyQueryHandler, ahead of the frame decoder while status is on.
+    // A socket that sends nothing would otherwise hold the peek, and its thread and place, for
+    // good: the login's own timeout is set before it.
+    let _ = stream.set_read_timeout(Some(LOGIN_TIMEOUT));
     let mut first = [0u8; 1];
     if shared.enable_status() && stream.peek(&mut first).is_ok_and(|n| n == 1) && first[0] == 0xFE {
         return serve_legacy(stream, &shared);
@@ -1351,6 +1354,8 @@ fn serve_login(
         lost(shared, &user, &text);
         return Ok(());
     }
+    // A player's place now: a full server no longer closes this connection to make room.
+    shared.admitted();
     // Holds the admitted uuid until the login reaches play. A panic in a mod listener or in a
     // later login step drops it, which releases the uuid.
     let mut admitted = Admission::new(shared.as_ref(), uuid);
@@ -2262,7 +2267,6 @@ fn play(
         shared.release(parts.uuid);
         return;
     };
-    shared.entered_play();
     let pending = Arc::new(AtomicUsize::new(0));
     let outbox = match io_pool::Outbox::new(pending.clone(), !c.is_memory()) {
         Ok(outbox) => outbox,
