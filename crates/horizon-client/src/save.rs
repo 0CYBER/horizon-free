@@ -5846,6 +5846,9 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
     fn prepare_loaded(&self, worker: &mut G::Worker, chunk: &Chunk) {
         self.inner.prepare_loaded(worker, chunk);
     }
+    fn forget_kept_starts(&self) {
+        self.inner.forget_kept_starts();
+    }
     fn all_idle(&self) {
         self.inner.all_idle();
     }

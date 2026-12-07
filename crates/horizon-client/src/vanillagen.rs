@@ -973,6 +973,9 @@ impl ChunkGenerator for VanillaTerrain {
     fn all_idle(&self) {
         self.generator.release_caches();
     }
+    fn forget_kept_starts(&self) {
+        self.generator.forget_structure_starts();
+    }
     fn lod_surface(
         &self,
         worker: &mut GeneratorWorker,

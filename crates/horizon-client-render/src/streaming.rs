@@ -100,6 +100,10 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     /// caches the workers share, which only spare work for chunks generated
     /// next to each other in a run. Results do not change.
     fn all_idle(&self) {}
+    /// Nobody is near the chunks generated so far (an empty server): drop the structure starts
+    /// kept for them, which later chunks next to them would otherwise read again. Their own
+    /// chunks saved them, and a start is read back from there when it is needed.
+    fn forget_kept_starts(&self) {}
     fn proto(&self, worker: &mut Self::Worker, x: i32, z: i32) -> Proto;
     fn decorates(&self) -> bool {
         false
@@ -859,6 +863,8 @@ pub struct Streaming {
     proto_bytes: Arc<dyn Fn(&Proto) -> ([usize; 6], [usize; 16]) + Send + Sync>,
     /// `ChunkGenerator::cache_census`.
     caches: Arc<dyn Fn() -> Vec<(&'static str, usize, Option<usize>)> + Send + Sync>,
+    /// `ChunkGenerator::forget_kept_starts`.
+    forget_starts: Arc<dyn Fn() + Send + Sync>,
     /// This streamer's place in the shared pool (`horizon_threads::jobs`);
     /// dropping it waits for its running jobs.
     jobs: Registration,
@@ -1524,11 +1530,16 @@ impl Streaming {
             let generator = generator.clone();
             Arc::new(move || generator.cache_census())
         };
+        let forget_starts = {
+            let generator = generator.clone();
+            Arc::new(move || generator.forget_kept_starts())
+        };
         Self {
             shared,
             non_air_sections,
             proto_bytes,
             caches,
+            forget_starts,
             jobs,
             workers,
             scheduled_at: None,
@@ -2086,6 +2097,10 @@ impl Streaming {
         census.light_view_bytes = self.light_views.values().map(|v| v.heap_bytes()).sum();
         census.caches = (self.caches)();
         census
+    }
+    /// [`ChunkGenerator::forget_kept_starts`].
+    pub fn forget_kept_starts(&self) {
+        (self.forget_starts)();
     }
     /// How much work each stage holds: queued jobs, then what is in flight or
     /// waiting at each step from generation to meshing.

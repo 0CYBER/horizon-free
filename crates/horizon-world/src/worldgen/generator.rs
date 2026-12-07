@@ -3021,6 +3021,11 @@ impl OverworldGenerator {
     pub fn release_caches(&self) {
         self.pipeline.release_caches();
     }
+    /// Drop the cached structure starts while no chunk near them is loaded (an empty server):
+    /// a start is read again from the chunk that saved it, or built again from the seed.
+    pub fn forget_structure_starts(&self) {
+        self.pipeline.forget_structure_starts();
+    }
     /// The chunks an older version generated, which new chunks blend with
     /// (`Blender.of`); set once, before chunks are generated.
     pub fn set_old_world(&self, world: Arc<dyn super::blending::OldWorld>) {

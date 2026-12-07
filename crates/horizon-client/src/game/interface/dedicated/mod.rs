@@ -1115,6 +1115,9 @@ struct ServerState {
     /// ([`Game::give_memory_back_when_empty`]).
     empty_since: Option<Instant>,
     given_back: usize,
+    /// When the threads last gave back their free memory while players were on
+    /// ([`RELEASE_WHILE_BUSY`]).
+    released_at: Instant,
     /// The mutable `DedicatedServer.pauseWhenEmptySeconds` setting.
     pause_when_empty_seconds: i32,
     /// When the last passes of the loop ended, for the tick rate horizon-server shows.
@@ -1172,6 +1175,12 @@ fn auto_save(state: &ServerState) -> bool {
 /// back: once the chunks around the players are unloaded, then again once the slower ones (saved
 /// last, or kept a while by a ticket) are gone. Horizon's own: vanilla's JVM keeps its heap.
 const GIVE_BACK_AFTER: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
+
+/// How often a server with players on has every thread give back the memory its heap holds
+/// free. mimalloc returns a page freed from another thread only when its owner collects: the
+/// chunks the server unloads were made on the workers and dropped on the server thread, and
+/// without this a server that was never empty kept their pages until a restart. Horizon's own.
+const RELEASE_WHILE_BUSY: Duration = Duration::from_secs(300);
 
 /// The passes of [`GIVE_BACK_AFTER`] due at `now` and not yet run: nobody on since `empty_since`
 /// (None while someone is), `given_back` passes run since.
@@ -1672,6 +1681,7 @@ impl Game<'_> {
             empty_ticks: 0,
             empty_since: None,
             given_back: 0,
+            released_at: Instant::now(),
             pause_when_empty_seconds: props.pause_when_empty_seconds,
             ticks: Default::default(),
             paused: false,
@@ -1942,10 +1952,18 @@ impl Game<'_> {
     /// Once nobody is on for a while ([`GIVE_BACK_AFTER`]), drop what was kept only to send chunks
     /// again and have every thread give back to the OS the memory its heap holds free, so an empty
     /// server sits near what it took at the start rather than at its busiest.
+    /// The last pass also drops the structure starts the generators keep: nobody is near them,
+    /// and the starts of every chunk players had visited since the start stayed otherwise.
+    /// While players are on, the threads give back what their heaps hold free every
+    /// [`RELEASE_WHILE_BUSY`].
     fn give_memory_back_when_empty(&self, state: &mut ServerState, players: usize, now: Instant) {
         if players > 0 {
             state.empty_since = None;
             state.given_back = 0;
+            if now.duration_since(state.released_at) >= RELEASE_WHILE_BUSY {
+                state.released_at = now;
+                horizon_threads::release_everywhere();
+            }
             return;
         }
         let since = *state.empty_since.get_or_insert(now);
@@ -1953,8 +1971,15 @@ impl Game<'_> {
             return;
         }
         state.given_back += 1;
+        state.released_at = now;
         if let Some(host) = &self.lan {
             host.hub.encoder.forget_cache();
+        }
+        if state.given_back == GIVE_BACK_AFTER.len() {
+            self.streaming.forget_kept_starts();
+            for streaming in self.levels.parked_streamings() {
+                streaming.forget_kept_starts();
+            }
         }
         horizon_client::lan::conn::forget_shared_frames();
         horizon_threads::release_everywhere();
