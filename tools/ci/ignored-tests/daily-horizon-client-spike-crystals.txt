@@ -1,0 +1,2 @@
+# Spike crystals of an End saved by vanilla stay as saved (#20889); boots Game with prepared resources.
+horizon-client game::dragon::spike_crystal_tests::a_vanilla_end_gets_no_spike_crystals_back lib daily resources
