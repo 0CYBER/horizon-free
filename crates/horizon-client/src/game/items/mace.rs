@@ -335,6 +335,7 @@ impl Game<'_> {
         self.mobs[index].creative_attacker = self.creative;
         self.mobs[index].attacker_aim = aim;
         self.mobs[index].dealt_absorbed = 0;
+        self.mobs[index].dealt_resisted = 0;
         let hurt = self.mobs[index].damage_with(
             crate::game::entity::damage_level_of!(self, &attack),
             amount,
@@ -357,28 +358,56 @@ impl Game<'_> {
         });
         self.mobs[index].outbox = rest;
         let _ = self.handle_mob_events(hits);
-        // LivingEntity.actuallyHurt: Stats.DAMAGE_DEALT_ABSORBED for the attacking player,
+        // LivingEntity.getDamageAfterMagicAbsorb and actuallyHurt:
+        // Stats.DAMAGE_DEALT_RESISTED and DAMAGE_DEALT_ABSORBED for the attacking player,
         // awarded here, during that player's own attack (a server's guest has its own
         // statistics only inside `as_guest`).
+        let resisted = std::mem::take(&mut self.mobs[index].dealt_resisted);
         let absorbed = std::mem::take(&mut self.mobs[index].dealt_absorbed);
-        if absorbed > 0 {
-            self.award_custom_stat("damage_dealt_absorbed", absorbed);
-        }
+        self.award_dealt_stats(resisted, absorbed);
         if hurt && self.mobs[index].health != old_health {
             self.mob_damage_event(self.mobs[index].id);
         }
         hurt
     }
-    /// Takes the absorbed tenths a projectile's hit left on the mobs; the shooter gets them
-    /// as `damage_dealt_absorbed` when it is the player (`LivingEntity.actuallyHurt`).
-    pub(super) fn settle_dealt_absorbed(&mut self, by_player: bool) {
-        let absorbed: i32 = self
-            .mobs
-            .iter_mut()
-            .map(|m| std::mem::take(&mut m.dealt_absorbed))
-            .fold(0, i32::saturating_add);
-        if by_player && absorbed > 0 {
+    /// Awards the player in place the tenths a hit's victims resisted and absorbed (the mobs'
+    /// `dealt_resisted` and `dealt_absorbed`), as `damage_dealt_resisted` and
+    /// `damage_dealt_absorbed`.
+    pub(super) fn award_dealt_stats(&mut self, resisted: i32, absorbed: i32) {
+        if resisted > 0 {
+            self.award_custom_stat("damage_dealt_resisted", resisted);
+        }
+        if absorbed > 0 {
             self.award_custom_stat("damage_dealt_absorbed", absorbed);
+        }
+    }
+    /// Takes the resisted and absorbed tenths a projectile's hit left on the mobs; the
+    /// player in place gets them when `by_player` (see [`Game::award_dealt_stats`]).
+    pub(super) fn settle_dealt_stats(&mut self, by_player: bool) {
+        let (resisted, absorbed) = self.mobs.iter_mut().fold((0, 0), |(r, a), m| {
+            (
+                i32::saturating_add(r, std::mem::take(&mut m.dealt_resisted)),
+                i32::saturating_add(a, std::mem::take(&mut m.dealt_absorbed)),
+            )
+        });
+        if by_player {
+            self.award_dealt_stats(resisted, absorbed);
+        }
+    }
+    /// [`Game::settle_dealt_stats`] for the player who shot or threw a projectile, `guest`
+    /// (none: this game's own player): a LAN guest's own statistics are only reachable
+    /// inside `as_guest`, so neither the host nor the guest acting now is credited, and
+    /// nobody is once the shooter has left.
+    pub(super) fn settle_dealt_stats_of(&mut self, guest: Option<u32>) {
+        let Some(conn) = guest.filter(|c| self.lan_acting != Some(*c)) else {
+            self.settle_dealt_stats(true);
+            return;
+        };
+        if self
+            .as_guest(conn, |g| g.settle_dealt_stats(true))
+            .is_none()
+        {
+            self.settle_dealt_stats(false);
         }
     }
     /// `Player.itemAttackInteraction` after the player's hit landed on the mob

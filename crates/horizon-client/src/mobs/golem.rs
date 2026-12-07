@@ -1277,6 +1277,23 @@ mod crack_sound_tests {
         other.damage(level, 1.5, Damage::of(crate::mobs::DamageKind::Generic));
         assert_eq!(other.dealt_absorbed, 0);
     }
+    /// `LivingEntity.getDamageAfterMagicAbsorb`: what Resistance takes off a player's hit is
+    /// credited in tenths; another attacker's hit credits nothing.
+    #[test]
+    fn player_hit_credits_dealt_resisted() {
+        let mut test_level = crate::health::TestLevel::new(0);
+        let level = &mut test_level.level();
+        let mut m = golem();
+        // Resistance II takes 40%: 4 of a 10 hit.
+        m.add_effect("minecraft:resistance", 600, 1);
+        assert!(m.damage(level, 10.0, Damage::player([0.0, 0.0, 1.0])));
+        assert_eq!(m.dealt_resisted, 40);
+        assert_eq!(m.health, 94.0);
+        let mut other = golem();
+        other.add_effect("minecraft:resistance", 600, 1);
+        other.damage(level, 10.0, Damage::of(crate::mobs::DamageKind::Generic));
+        assert_eq!(other.dealt_resisted, 0);
+    }
     /// One hit of `amount` past the golem's hurt frames: how often it played
     /// `entity.iron_golem.damage`.
     fn cracks(level: &mut crate::health::DamageLevel<'_>, m: &mut Mob, amount: f32) -> usize {

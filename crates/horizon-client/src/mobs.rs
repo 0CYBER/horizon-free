@@ -1640,6 +1640,9 @@ pub struct Mob {
     /// Tenths of absorbed damage a player's hit dealt, which the attack awards as
     /// `Stats.DAMAGE_DEALT_ABSORBED` to the player whose turn it is (see [`Mob::soak_hit`]).
     pub dealt_absorbed: i32,
+    /// Tenths of damage this mob's Resistance took off a player's hit, which the attack
+    /// awards as `Stats.DAMAGE_DEALT_RESISTED` the same way (`getDamageAfterMagicAbsorb`).
+    pub dealt_resisted: i32,
     pub last_damage: Option<(Damage, i64)>,
     pub accepted_hit: Option<std::sync::Arc<crate::health::AcceptedHit>>,
     pub death_canceled: bool,
@@ -3780,6 +3783,7 @@ impl Mob {
             last_hurt: 0.0,
             absorption: 0.0,
             dealt_absorbed: 0,
+            dealt_resisted: 0,
             last_damage: None,
             accepted_hit: None,
             death_canceled: false,
@@ -4179,8 +4183,18 @@ impl Mob {
                 .find(|e| e.id == "minecraft:resistance")
         {
             let remainder = 25i32.wrapping_sub(amp.wrapping_add(1).wrapping_mul(5));
+            let before = amount;
             amount = (amount * remainder as f32 / 25.0).max(0.0);
             resisted = true;
+            // ... and a `ServerPlayer` causing entity is credited with what it took, in
+            // tenths (`Stats.DAMAGE_DEALT_RESISTED`).
+            let taken = before - amount;
+            if taken > 0.0 && taken < 3.402_823_5e37 && matches!(source.attacker, Some(Who::Player))
+            {
+                self.dealt_resisted = self
+                    .dealt_resisted
+                    .saturating_add((taken * 10.0).round() as i32);
+            }
             // actuallyHurt is void: zero health damage still lets hurtServer set hurt state.
         }
         amount = container.reduce(
