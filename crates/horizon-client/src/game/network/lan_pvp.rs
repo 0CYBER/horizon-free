@@ -74,6 +74,23 @@ pub(super) struct Strike {
     ignite: f32,
 }
 
+#[cfg(test)]
+#[path = "tests/pvp_damage_dealt_tests.rs"]
+mod damage_dealt_tests;
+
+/// What a player's blow did to the player it hurt, for the attacker's
+/// `Player.setLastHurtMob` and `damageStatsAndHearts`.
+#[derive(Debug)]
+pub(super) struct Dealt {
+    /// The victim's entity id.
+    pub(super) id: i32,
+    /// The health the victim lost (`oldLivingEntityHealth - getHealth()`).
+    pub(super) actual: f32,
+    /// The victim's feet and height after the hit.
+    pub(super) feet: [f64; 3],
+    pub(super) height: f64,
+}
+
 /// A player's blow on another player as the native hooks name it: the hit's
 /// own push and its damage name no attacker yet, so the extra and the sweep's
 /// pushes don't either.
@@ -377,16 +394,17 @@ impl Game<'_> {
     }
 
     /// The hit landing on the victim with its extra knockback, then the
-    /// attacker's attack sound. Whether the victim was hurt.
-    pub(super) fn pvp_land(&mut self, victim: Victim, s: &Strike) -> bool {
-        let Some(host) = self.lan.as_ref() else {
-            return false;
-        };
-        let team = match victim {
-            Victim::Guest(conn) => host
-                .hub
-                .guest(conn)
-                .and_then(|g| self.score.board.players_team(&g.name)),
+    /// attacker's attack sound. What it did to the victim, when it hurt them.
+    pub(super) fn pvp_land(&mut self, victim: Victim, s: &Strike) -> Option<Dealt> {
+        let host = self.lan.as_ref()?;
+        let (victim_id, team) = match victim {
+            Victim::Guest(conn) => {
+                let g = host.hub.guest(conn);
+                (
+                    g.map_or(-1, |g| g.entity_id),
+                    g.and_then(|g| self.score.board.players_team(&g.name)),
+                )
+            }
         };
         let harm = self.player_may_harm(team, s.team.as_ref());
         if s.knockback_attack {
@@ -412,6 +430,9 @@ impl Game<'_> {
         let attack = self.attack_of(attacker_note.as_ref().map_or(attacker_id, |(id, _)| *id));
         let land = |g: &mut Self| {
             g.with_attack(attack.clone(), |g| {
+                // Player.attack's oldLivingEntityHealth, for damageStatsAndHearts.
+                let health = |g: &Self| g.player.as_ref().map_or(0.0, |p| p.health.health());
+                let old_health = health(g);
                 g.combat.player_attacker = Some((s.from, s.disable_blocking));
                 if let Some((id, name)) = attacker_note.clone() {
                     g.note_player_attacker(
@@ -450,16 +471,31 @@ impl Game<'_> {
                 }
                 // The victim's thorns, dealt to the attacker below.
                 let thorns = if hurt { g.thorns_damage() } else { Vec::new() };
-                (hurt, thorns)
+                let dealt = hurt.then(|| {
+                    let (feet, height) = g.player.as_ref().map_or(([0.0; 3], 1.8), |p| {
+                        (
+                            [p.position.x, p.position.y, p.position.z],
+                            f64::from(p.dimensions.height),
+                        )
+                    });
+                    Dealt {
+                        id: victim_id,
+                        actual: old_health - health(g),
+                        feet,
+                        height,
+                    }
+                });
+                (dealt, thorns)
             })
         };
-        let (hurt, thorns) = if harm {
+        let (dealt, thorns) = if harm {
             match victim {
                 Victim::Guest(conn) => self.guest_struck_by(conn, land).unwrap_or_default(),
             }
         } else {
             Default::default()
         };
+        let hurt = dealt.is_some();
         if hurt && (s.crit || s.magic) {
             let target = match victim {
                 Victim::Guest(conn) => self
@@ -518,7 +554,7 @@ impl Game<'_> {
         if swept.is_none() || s.crit {
             self.audio.play(sound, Some(s.from), 1.0, 1.0);
         }
-        hurt
+        dealt
     }
 
     /// What follows a player's blow on a player as the victim's hurt ends:

@@ -1307,7 +1307,7 @@ fn guest_damage_unwind_restores_and_next_same_connection_hit_lands() {
             assert!(game.lan_guest_swaps.is_empty());
             assert_eq!(game.lan_acting, outer);
             assert_eq!(game.player.as_ref().map(|p| p.position), position);
-            assert!(hit(game));
+            assert!(hit(game).is_some());
             assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
             assert!(
                 game.lan
