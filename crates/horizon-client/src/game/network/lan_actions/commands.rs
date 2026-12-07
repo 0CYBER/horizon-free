@@ -58,19 +58,13 @@ impl Game<'_> {
         // The chat filter's mute commands (game/interface/chat_filter.rs), on servers that filter.
         if crate::game::chat_filter::MUTE_COMMANDS.contains(&words[0]) && host.hub.chat_filter_on()
         {
-            if let Some(mut host) = self.lan.take() {
-                self.guest_mute_command(&mut host, conn, &words);
-                self.lan = Some(host);
-            }
+            self.with_lan_lifted(|game, host| game.guest_mute_command(host, conn, &words));
             return;
         }
         // Horizon's `/tempban` (game/administration/tempban.rs), on dedicated servers.
         if crate::game::tempban::TEMPBAN_COMMANDS.contains(&words[0]) && self.server_lists.is_some()
         {
-            if let Some(mut host) = self.lan.take() {
-                self.guest_tempban_command(&mut host, conn, &words);
-                self.lan = Some(host);
-            }
+            self.with_lan_lifted(|game, host| game.guest_tempban_command(host, conn, &words));
             return;
         }
         // A native mod's command, for every player its level allows,
@@ -162,18 +156,19 @@ impl Game<'_> {
         c: GuestCommand,
     ) -> Option<(bool, Vec<horizon_client::text::Text>)> {
         let swap = self.enter_guest(c.conn)?;
-        self.chat_capture = Some(Vec::new());
-        let level = std::mem::replace(&mut self.ui.registries.permission, c.permission);
-        let mut ok = if self.perform_native_command(c.conn, c.permission, &c.command) {
-            true
-        } else if c.quiet {
-            self.run_command_quietly(&c.command)
-        } else {
-            self.run_command(&c.command)
-        };
-        self.ui.registries.permission = level;
-        let mut lines = self.chat_capture.take().unwrap_or_default();
-        self.leave_guest(swap);
+        let (mut ok, mut lines) = self.in_entered_turn(swap, |game| {
+            game.chat_capture = Some(Vec::new());
+            let level = std::mem::replace(&mut game.ui.registries.permission, c.permission);
+            let ok = if game.perform_native_command(c.conn, c.permission, &c.command) {
+                true
+            } else if c.quiet {
+                game.run_command_quietly(&c.command)
+            } else {
+                game.run_command(&c.command)
+            };
+            game.ui.registries.permission = level;
+            (ok, game.chat_capture.take().unwrap_or_default())
+        });
         if !self.save_after_guest_turn.is_empty() {
             let deferred = std::mem::take(&mut self.save_after_guest_turn);
             ok = self.finish_deferred_save_all(deferred, &mut lines) && ok;

@@ -34,28 +34,34 @@ impl Game<'_> {
         f: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, TurnRefused> {
         let swap = self.enter_guest_at(gi, conn, outer_dimension)?;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Ok(self.in_entered_turn(swap, |game| {
             crate::game::dedicated::crash_fixture("guest", || {
-                self.lan
+                game.lan
                     .as_ref()
                     .is_some_and(|host| host.hub.guest(conn).is_some_and(|g| g.placed))
             });
-            let dimension = (self.serving.is_some() || self.options.dedicated.is_some())
-                .then_some(self.dim.id());
-            let result = horizon_client::block_contact::in_level(dimension, || f(self));
-            self.drain_entity_inside();
+            let dimension = (game.serving.is_some() || game.options.dedicated.is_some())
+                .then_some(game.dim.id());
+            let result = horizon_client::block_contact::in_level(dimension, || f(game));
+            game.drain_entity_inside();
             result
-        }));
-        // Commit the guest's progress and restore the outer player before propagating a panic.
+        }))
+    }
+
+    /// The rest of a turn `enter_guest` began: `f` runs as the guest, then the guest's progress
+    /// is committed and the outer player restored (`leave_guest`), also when `f` panics, which
+    /// then goes on. On a panic the record holds what the turn did before it, as the world
+    /// does: crash teardown saves both.
+    pub(in crate::game) fn in_entered_turn<R>(
+        &mut self,
+        swap: GuestSwap,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
         self.leave_guest(swap);
         match result {
-            Ok(result) => Ok(result),
-            Err(payload) => {
-                // The record now holds what the turn did before the panic; the restore above
-                // also hid the turn from `lan_acting`, so crash teardown is told here.
-                self.lan_interrupted_turns.push(conn);
-                std::panic::resume_unwind(payload)
-            }
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 
@@ -107,11 +113,7 @@ impl Game<'_> {
         }
         match result {
             Ok(result) => self.lan.is_some().then_some(result),
-            Err(payload) => {
-                // `as_guest` saw this turn end normally: the panic was caught inside it.
-                self.lan_interrupted_turns.push(conn);
-                std::panic::resume_unwind(payload)
-            }
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 
@@ -163,8 +165,9 @@ impl Game<'_> {
         if host.hub.guests.get(i).is_none_or(|g| g.conn != conn) {
             return Err(TurnRefused::Gone);
         }
-        // An active guest's record holds an outer player's state, not theirs.
-        if self.lan_guest_swaps.contains(&conn) {
+        // An active guest's record holds an outer player's state, not theirs; an interrupted
+        // one's (`leave_guest`) another player's.
+        if self.lan_guest_swaps.contains(&conn) || self.lan_interrupted_turns.contains(&conn) {
             return Err(TurnRefused::Nested);
         }
         let other_boxes =
@@ -538,11 +541,21 @@ impl Game<'_> {
             .as_mut()
             .map(|p| std::mem::take(&mut p.events))
             .unwrap_or_default();
+        // A turn opened inside this one is still open (see below): the state in place is that
+        // turn's player's, so the callbacks would tell it as this player's.
+        let displaced = self
+            .lan_guest_swaps
+            .iter()
+            .rposition(|&c| c == swap.conn)
+            .is_some_and(|at| at + 1 < self.lan_guest_swaps.len());
         // The callbacks a turn ends with (combat, armor, the totem, the food hook) can reach a
         // mod and panic. The swap is still restored below and the guest's progress written
         // back; the panic resumes at the end (arismoko/horizon#2240). `as_guest_at` calls this after catching a
         // panic of the turn itself, so a panic here then goes on in place of that one.
         let callbacks = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if displaced {
+                return None;
+            }
             if !turn_events.is_empty() {
                 self.record_combat(&turn_events);
                 self.wear_armor(&turn_events);
@@ -582,14 +595,23 @@ impl Game<'_> {
             Ok(totem) => (totem, None),
             Err(payload) => (None, Some(payload)),
         };
-        // Crash teardown treats the turn as interrupted until it has been put back without a
-        // panic: the callbacks below run after the restore and can panic too.
-        self.lan_interrupted_turns.push(swap.conn);
-        // A turn opened inside this one by a raw `enter_guest` that a panic left open: its
-        // player's record is displaced too, and the pop below would forget them.
+        crate::game::dedicated::crash_fixture("leave", || true);
+        // A turn opened inside this one that a panic inside its swap left open: its player's
+        // record is displaced. It moves to `lan_interrupted_turns`, so the pop below takes this
+        // turn's own entry, not theirs. What is in place is that turn's player, not this one's,
+        // so this player's record, written below from it, is displaced too. Both leave play
+        // here (`unplace_displaced`), before anything below can reach them, not at the server's
+        // stop; `enter_guest_at` refuses their turns. A panic in the restore below leaves this
+        // turn in `lan_guest_swaps`.
+        let mut interrupted = Vec::new();
         if let Some(at) = self.lan_guest_swaps.iter().rposition(|&c| c == swap.conn) {
-            let above = self.lan_guest_swaps[at + 1..].to_vec();
-            self.lan_interrupted_turns.extend(above);
+            interrupted = self.lan_guest_swaps.split_off(at + 1);
+            if !interrupted.is_empty() {
+                let mut left_play = interrupted.clone();
+                left_play.push(swap.conn);
+                self.unplace_displaced(&left_play);
+                self.lan_interrupted_turns.extend(left_play);
+            }
         }
         let GuestSwap {
             attachments,
@@ -671,15 +693,28 @@ impl Game<'_> {
         let guest_combat = std::mem::replace(&mut self.combat, combat);
         self.guest_combat.insert(conn, guest_combat);
         play.modifiers = std::mem::replace(&mut self.applied_modifiers, modifiers);
-        // What the guest shot is theirs (Projectile.setOwner).
+        // What the guest shot is theirs (Projectile.setOwner). While displaced, what is still
+        // unclaimed was shot in the interrupted turns, whose restores never claimed it: it is the
+        // one interrupted turn's player's, or, with several, no one's rather than the host's (a
+        // player-owned projectile without a guest). Their launches are not told: those players
+        // have left play, and this one shot nothing of it.
+        let thrower = match interrupted.as_slice() {
+            [] => Some(conn),
+            [inner] => Some(*inner),
+            _ => None,
+        };
         for i in projectiles..self.creatures.projectiles.len() {
             self.creatures.projectiles.update(i, |p| {
                 if p.owner == Some(horizon_client::mobs::Who::Player) && p.guest.is_none() {
-                    p.guest = Some(conn);
+                    p.guest = thrower;
+                    if thrower.is_none() {
+                        p.owner = None;
+                    }
                 }
             });
         }
-        let listening = mod_api::__private::listened(mod_api::HookId::PlayerLaunchProjectile);
+        let listening =
+            !displaced && mod_api::__private::listened(mod_api::HookId::PlayerLaunchProjectile);
         for projectile in projectiles..self.creatures.projectiles.len() {
             if !listening {
                 break;
@@ -1100,9 +1135,6 @@ impl Game<'_> {
         if let Some(payload) = panic {
             std::panic::resume_unwind(payload);
         }
-        if let Some(i) = self.lan_interrupted_turns.iter().rposition(|&c| c == conn) {
-            self.lan_interrupted_turns.remove(i);
-        }
     }
 
     /// `ServerLevel.broadcastDamageEvent` for a guest that took an unblocked hit.
@@ -1172,3 +1204,7 @@ impl Game<'_> {
         self.creative = self.mode == GameMode::Creative;
     }
 }
+
+#[cfg(test)]
+#[path = "tests/crash_teardown_tests.rs"]
+mod crash_teardown_tests;

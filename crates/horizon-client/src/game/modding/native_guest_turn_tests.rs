@@ -1859,11 +1859,11 @@ fn multiple_players_cannot_ride_same_mount() {
 }
 
 /// A panic that leaves a guest's turn writes the half-done turn back into their record and
-/// restores the outer player, so `lan_acting` no longer names them. Crash teardown still keeps
-/// that player's last saved file (#18117), and only theirs.
+/// restores the outer player. Crash teardown saves that player as the panic left them, with the
+/// world: what they moved between the two is in exactly one save.
 #[test]
 #[ignore = "daily"]
-fn crash_teardown_keeps_the_last_file_of_a_guest_whose_turn_panicked() {
+fn crash_teardown_saves_a_guest_whose_turn_panicked_with_the_world() {
     with_guests(|game| {
         let outer = game.lan_acting;
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1872,11 +1872,11 @@ fn crash_teardown_keeps_the_last_file_of_a_guest_whose_turn_panicked() {
         .unwrap_err();
         assert_eq!(panic.downcast_ref::<u32>(), Some(&18117));
         assert_eq!(game.lan_acting, outer);
-        assert!(game.keep_interrupted_players().is_some());
+        assert!(game.keep_interrupted_players().is_none());
         let placed = |game: &super::Game<'_>, conn| {
             game.lan.as_ref().unwrap().hub.guest(conn).unwrap().placed
         };
-        assert!(!placed(game, 13), "the interrupted guest would be saved");
+        assert!(placed(game, 13), "the interrupted guest is saved");
         assert!(
             placed(game, 12),
             "a guest the panic did not interrupt is saved"
@@ -1884,9 +1884,10 @@ fn crash_teardown_keeps_the_last_file_of_a_guest_whose_turn_panicked() {
     });
 }
 
-/// A panic inside nested turns that never reach `leave_guest` (a guest's command giving another
-/// guest an effect opens both swaps directly) leaves only the inner one in `lan_acting`. Crash
-/// teardown keeps both players' last saved files: the outer one's record holds another state.
+/// The limit of crash teardown (`keep_interrupted_players`): a panic inside a swap itself can
+/// leave nested turns that never reach `leave_guest`, with only the inner one in `lan_acting`.
+/// Crash teardown keeps both players' last saved files: the outer one's record holds another
+/// state.
 #[test]
 #[ignore = "daily"]
 fn crash_teardown_keeps_every_player_a_swap_still_displaces() {
@@ -1901,5 +1902,144 @@ fn crash_teardown_keeps_every_player_a_swap_still_displaces() {
         assert!(!placed(game, 13), "the outer turn's player would be saved");
         game.leave_guest(inner);
         game.leave_guest(outer);
+    });
+}
+
+/// The food changes a turn's end tells, the inventory each teleport is told with, and the
+/// players projectile launches are told for.
+struct TurnEndProbe {
+    food: Arc<AtomicUsize>,
+    teleported: Arc<std::sync::Mutex<Vec<String>>>,
+    launched: Arc<std::sync::Mutex<Vec<u128>>>,
+}
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for TurnEndProbe {
+    fn food_level_changed(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        _: &mut mod_api::FoodLevelChangedEvent<'_>,
+    ) -> mod_api::Flow {
+        self.food.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        mod_api::Flow::Continue
+    }
+
+    fn player_teleported(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::PlayerTeleportedEvent<'_>,
+    ) {
+        let slots = host.player(event.player).map(|p| p.inventory_slots(host));
+        let seen = format!("guest {} holding {slots:?}", event.player);
+        self.teleported.lock().unwrap().push(seen);
+    }
+
+    fn player_launch_projectile(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::PlayerLaunchProjectileEvent<'_>,
+    ) {
+        self.launched.lock().unwrap().push(event.player);
+    }
+}
+
+/// A panic inside a nested turn's swap that the outer turn contains (as an isolated listener
+/// does) leaves the server running with guest 12's record holding guest 13's state and 13's
+/// holding 12's. From the outer turn's end on, neither reaches a mod or a turn under the other's
+/// name: that end tells no food change (what is in place is 13's), the teleport guest 13's turn
+/// made is not told in a turn on 12's state, the snowball 13 threw stays 13's and is not told as
+/// 12's launch, neither player is found, and neither gets a turn.
+#[test]
+#[ignore = "daily"]
+fn an_interrupted_swap_takes_both_records_out_of_play_at_the_outer_turns_end() {
+    let heard = Arc::new(AtomicUsize::new(0));
+    let teleported = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let launched = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let probe = TurnEndProbe {
+        food: heard.clone(),
+        teleported: teleported.clone(),
+        launched: launched.clone(),
+    };
+    let mods: mod_api::Mods =
+        vec![mod_api::ModEntry::new("turn_end_probe", Box::new(probe))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_guests(|game| {
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            for (conn, item, food) in [(12, "minecraft:diamond", 20), (13, "minecraft:emerald", 5)]
+            {
+                hub.update_guest(conn, |guest| {
+                    guest.loaded = true;
+                    guest.load_timeout = 0;
+                    guest.food = food;
+                    guest.inventory[0] = Some(horizon_client::items::ItemStack::new(item, 1));
+                })
+                .unwrap();
+            }
+            game.as_guest(12, |game| {
+                super::dedicated::TEST_CRASH_FIXTURE
+                    .with(|fixture| fixture.set(Some(("leave", 1))));
+                let inner = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    game.as_guest(13, |game| {
+                        let dimension = game.dim.id().to_owned();
+                        game.teleport_notes
+                            .push(super::server_travel::TeleportNote {
+                                conn: 13,
+                                uuid: 13,
+                                name: "guest13".into(),
+                                from: [3.0, 64.0, 5.0],
+                                to: [4.0, 64.0, 5.0],
+                                dimension,
+                            });
+                        let snowball = horizon_client::projectiles::Projectile::new(
+                            horizon_client::projectiles::ProjectileKind::Snowball,
+                            Vec3::new(3.0, 65.0, 5.0),
+                            Some(horizon_client::mobs::Who::Player),
+                        );
+                        game.creatures.projectiles.push(snowball);
+                    })
+                }));
+                assert!(
+                    inner.is_err(),
+                    "guest 13's turn ends in a panic inside its swap"
+                );
+            })
+            .unwrap();
+            assert_eq!(
+                heard.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "guest 12's turn end told guest 13's food as theirs"
+            );
+            for seen in teleported.lock().unwrap().iter() {
+                assert!(seen.contains("minecraft:emerald"), "told {seen}");
+            }
+            assert_eq!(
+                *launched.lock().unwrap(),
+                [] as [u128; 0],
+                "a launch told as 12's"
+            );
+            let thrown = &game.creatures.projectiles[game.creatures.projectiles.len() - 1];
+            assert_eq!(
+                (thrown.owner, thrown.guest),
+                (Some(horizon_client::mobs::Who::Player), Some(13)),
+                "guest 13's snowball"
+            );
+            for (conn, own) in [(12, "minecraft:diamond"), (13, "minecraft:emerald")] {
+                if let Some(player) = game.player(u128::from(conn)) {
+                    let slots = player.inventory_slots(game);
+                    assert!(
+                        format!("{slots:?}").contains(own),
+                        "guest {conn} is found holding {slots:?}"
+                    );
+                }
+                let own_state = game.as_guest(conn, |g| {
+                    g.inventory.iter().flatten().any(|s| &*s.item == own)
+                });
+                assert_ne!(
+                    own_state,
+                    Some(false),
+                    "guest {conn}'s turn ran on another's state"
+                );
+            }
+        });
     });
 }

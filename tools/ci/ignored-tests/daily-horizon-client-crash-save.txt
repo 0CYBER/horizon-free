@@ -1,3 +1,19 @@
-# Crash teardown keeps the last saved files of players whose turn a panic interrupted (#18117).
+# Every stop saves the players before the world and none after it; crash teardown saves a
+# player whose turn a panic ended with the world, and keeps the last saved files of players
+# whose records a panic inside a swap left displaced (#18117).
+horizon-client game::integrated::tests::an_unwound_crash_stop_is_finished_as_a_crash lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_crash_in_a_players_turn_neither_duplicates_nor_loses_what_they_deposited lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_crash_in_a_players_turn_neither_duplicates_nor_loses_what_they_withdrew lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_crash_in_the_turn_that_threw_a_stack_keeps_one_copy lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_crash_keeps_what_a_full_inventory_throws_off_the_cursor lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_crash_that_loses_the_hub_keeps_the_players_last_files lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_crash_while_the_hub_reads_the_connections_still_saves_the_players lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_panic_for_one_leaving_player_still_saves_the_others_before_the_world lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_panic_in_a_players_command_puts_their_record_back lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_second_panic_in_the_stop_still_saves_the_players_before_the_world lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_stops_player_phase_writes_each_file_once_and_never_a_displaced_one lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_stop_saves_no_player_after_the_world lib daily resources
+horizon-client game::native_guest_turn_tests::an_interrupted_swap_takes_both_records_out_of_play_at_the_outer_turns_end lib daily resources
 horizon-client game::native_guest_turn_tests::crash_teardown_keeps_every_player_a_swap_still_displaces lib daily resources
-horizon-client game::native_guest_turn_tests::crash_teardown_keeps_the_last_file_of_a_guest_whose_turn_panicked lib daily resources
+horizon-client game::native_guest_turn_tests::crash_teardown_saves_a_guest_whose_turn_panicked_with_the_world lib daily resources
+horizon-client game::payload_transport::raw_fault_tests::a_crash_resuming_the_inbox_after_a_raw_message_still_saves_the_players lib daily resources

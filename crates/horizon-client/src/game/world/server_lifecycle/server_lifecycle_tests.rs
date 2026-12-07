@@ -85,12 +85,8 @@ fn every_started_server_stops_and_saves_even_when_startup_or_ticks_fail() {
                     probe.save.raw_chunk(0, 0).is_some(),
                     "dirty chunk saved before Stopped"
                 );
-                let last = if self.1.logout.load(Ordering::Relaxed) {
-                    "logout"
-                } else {
-                    "saved"
-                };
-                assert_eq!(self.0.lock().unwrap().last(), Some(&last));
+                // The players leave before the world's save, also when the stop unwound first.
+                assert_eq!(self.0.lock().unwrap().last(), Some(&"saved"));
                 // Storage is released before the notification, even if the
                 // final-save listener itself panicked after writing metadata.
                 let _lock = horizon_client::save::SessionLock::acquire(&probe.root).unwrap();
@@ -270,8 +266,8 @@ fn every_started_server_stops_and_saves_even_when_startup_or_ticks_fail() {
                                 "starting",
                                 "stopping",
                                 "config-unloading",
-                                "saved",
                                 "logout",
+                                "saved",
                                 "stopped",
                             ],
                             _ => &["starting", "stopping", "saved", "stopped"],

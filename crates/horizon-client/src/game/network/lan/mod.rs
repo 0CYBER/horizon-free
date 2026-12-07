@@ -162,6 +162,21 @@ pub(super) struct Owner {
     pub saved: Option<Box<horizon_client::save::Level>>,
 }
 
+/// Where a player is in a server's stop (`Game::stop_players`, `save_leaving_guests`). Only a
+/// saved player is skipped later: the stop's fallback saves the others again. A player a panic
+/// left displaced has no state of their own here: `keep_interrupted_players` unplaces them, and
+/// no save writes an unplaced player, so they keep their last file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StopSave {
+    /// Not written yet: a player the stop has no entry for.
+    Unsaved,
+    /// Their file is written: the write reported success.
+    Saved,
+    /// Their file could not be written: tried once more in the stop (`retried` once it was), and
+    /// the stop fails if it still cannot be.
+    Failed { retried: bool },
+}
+
 /// A stable UUID for an entity that has none.
 pub(super) fn entity_uuid(id: u32) -> u128 {
     0x4856_5a4e_0000_0000_0000_0000_0000_0000u128 | u128::from(id)
@@ -1417,8 +1432,15 @@ impl Game<'_> {
     }
 
     /// `PlayerList.removeAll`: every guest leaves in turn, the vehicle it
-    /// alone rides with it (`PlayerList.remove`), and is saved.
+    /// alone rides with it (`PlayerList.remove`), and is saved. A panic for one guest does not
+    /// stop the others: it goes on once every guest is through, and the guest it hit is back
+    /// in the hub. Every place here that catches a panic settles the players it displaced
+    /// (`settle_interrupted_players`) before the next player is touched, so none is saved from
+    /// another's state. In a server's stop, a player whose file the stop wrote is not saved
+    /// again, and a file that could not be written is tried once more.
     pub(super) fn save_leaving_guests(&mut self) {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut panic = None;
         let Some(host) = self.lan.as_ref() else {
             return;
         };
@@ -1434,40 +1456,113 @@ impl Game<'_> {
             .map(|g| (g.conn, super::Dim::from_id(&g.dimension)))
             .collect();
         for (conn, dim) in open {
-            if self.enter_level(dim).is_ok() {
-                self.guest_close_all(conn);
+            let placed = |game: &Self| {
+                let host = game.lan.as_ref();
+                host.and_then(|host| host.hub.guest(conn))
+                    .is_some_and(|g| g.placed)
+            };
+            if !placed(self) {
+                continue;
+            }
+            let closed = catch_unwind(AssertUnwindSafe(|| {
+                if self.enter_level(dim).is_ok() {
+                    self.guest_close_all(conn);
+                }
+            }));
+            if let Err(payload) = closed {
+                self.settle_interrupted_players();
+                panic = panic.or(Some(payload));
             }
         }
         if let Err(e) = self.enter_level(back) {
             log::error!("could not reopen {}: {e}", back.id());
         }
-        let Some(host) = self.lan.as_ref() else {
-            return;
-        };
-        let count = host.hub.guests.len();
-        for i in 0..count {
-            let Some(host) = self.lan.as_mut() else {
-                return;
-            };
-            if !host.hub.guests[i].participates_in_player_simulation() {
-                continue;
+        self.save_leaving_pass(false, &mut panic);
+        self.save_leaving_pass(true, &mut panic);
+        if let Some(host) = self.lan.as_ref() {
+            for guest in host.hub.guests.iter() {
+                if matches!(self.stop_save(guest.uuid), StopSave::Failed { .. }) {
+                    log::error!("Could not save the player file of {}", guest.name);
+                }
             }
-            let _logout = host.hub.hold_player_logout(host.hub.guests[i].uuid);
-            let mut g = host.hub.guests.take_for_save(i);
-            // PlayerList.remove: their ender pearls go into their file and leave the world.
-            self.take_ender_pearls(&mut g);
-            self.take_parent_vehicle(&mut g);
-            self.save_guest(&mut g);
-            let Some(host) = self.lan.as_mut() else {
-                return;
-            };
-            host.hub.guests.insert(i, g);
+        }
+        if let Some(payload) = panic {
+            std::panic::resume_unwind(payload);
         }
     }
+
+    /// One pass of `save_leaving_guests` over the guests: every one the stop has not tried to
+    /// save, or with `retry`, those whose file could not be written and was not tried again yet:
+    /// a stop tries each player's write at most twice, its fallback included.
+    fn save_leaving_pass(
+        &mut self,
+        retry: bool,
+        panic: &mut Option<Box<dyn std::any::Any + Send>>,
+    ) {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let count = self.lan.as_ref().map_or(0, |host| host.hub.guests.len());
+        for i in 0..count {
+            let Some(guest) = (self.lan.as_ref()).and_then(|host| host.hub.guests.get(i)) else {
+                break;
+            };
+            let (uuid, simulated) = (guest.uuid, guest.participates_in_player_simulation());
+            let wanted = match self.stop_save(uuid) {
+                StopSave::Saved => false,
+                StopSave::Unsaved => !retry,
+                StopSave::Failed { retried } => retry && !retried,
+            };
+            if !simulated || !wanted {
+                continue;
+            }
+            let Some(host) = self.lan.as_mut() else {
+                break;
+            };
+            let _logout = host.hub.hold_player_logout(uuid);
+            let mut g = host.hub.guests.take_for_save(i);
+            let saved = catch_unwind(AssertUnwindSafe(|| {
+                // PlayerList.remove: their ender pearls go into their file and leave the world,
+                // once a stop: a retry or the fallback writes the ones taken, which are no longer
+                // in the world for another take to find.
+                if !self.stop_pearls_taken.contains(&uuid) {
+                    self.take_ender_pearls(&mut g);
+                    if self.stop_players.is_some() {
+                        self.stop_pearls_taken.insert(uuid);
+                    }
+                }
+                crate::game::dedicated::crash_fixture("pearls_taken", || true);
+                self.take_parent_vehicle(&mut g);
+                self.save_guest(&mut g);
+            }));
+            let lost = match self.lan.as_mut() {
+                Some(host) => {
+                    host.hub.guests.insert(i, g);
+                    false
+                }
+                None => true,
+            };
+            if let Err(payload) = saved {
+                // Before the next guest: a save callback may have entered another player's turn.
+                self.settle_interrupted_players();
+                panic.get_or_insert(payload);
+            }
+            if lost {
+                break;
+            }
+        }
+    }
+
+    /// Where player `uuid` is in the server's stop: unsaved outside one.
+    pub(super) fn stop_save(&self, uuid: u128) -> StopSave {
+        (self.stop_players.as_ref())
+            .and_then(|players| players.get(&uuid).copied())
+            .unwrap_or(StopSave::Unsaved)
+    }
+
     /// Save a guest when they leave or the world closes (after
     /// `take_parent_vehicle`, `PlayerList.save`): an integrated server's owner
-    /// into the level (`/data`) and both its files (`playerdata::save_owner`),
-    /// anyone else into their own file.
+    /// into the level (`/data`) and their file (`playerdata::save_owner`),
+    /// anyone else into their own file. `PlayerEvent.SaveToFile` is heard only for a file that
+    /// was written.
     pub(super) fn save_guest(&mut self, guest: &mut horizon_client::lan::guest::Guest) {
         if !guest.participates_in_player_simulation() {
             return;
@@ -1488,8 +1583,19 @@ impl Game<'_> {
             if let Some(host) = self.lan.as_mut() {
                 host.hub.record_player_logout_save(guest.uuid, saved);
             }
-            let directory = playerdata::directory(&self.world_root);
-            self.native_player_save_to_file(guest.uuid, &guest.name, &directory);
+            if let Some(players) = self.stop_players.as_mut() {
+                let retried = matches!(players.get(&guest.uuid), Some(StopSave::Failed { .. }));
+                let state = if saved {
+                    StopSave::Saved
+                } else {
+                    StopSave::Failed { retried }
+                };
+                players.insert(guest.uuid, state);
+            }
+            if saved {
+                let directory = playerdata::directory(&self.world_root);
+                self.native_player_save_to_file(guest.uuid, &guest.name, &directory);
+            }
         }
         if let Some(host) = self.lan.as_ref() {
             self.save_guest_records(host, guest);
@@ -1737,32 +1843,29 @@ impl Game<'_> {
         let vehicle = self
             .parent_vehicle_in(&dim, riding, &others, false)
             .map(|(tag, _)| tag);
-        let mut host = self.lan.take()?;
-        let mut stored = None;
-        if let Some(i) = host
-            .hub
-            .guests
-            .iter()
-            .position(|g| g.uuid == uuid && g.placed)
-        {
-            let live = Some(self.player_state.attachments.clone());
+        let stored = self.with_lan_lifted(|game, host| {
+            let i = (host.hub.guests.iter()).position(|g| g.uuid == uuid && g.placed);
+            let Some(i) = i else {
+                if let Some(saved) = host.owner.as_ref().and_then(|o| o.saved.as_ref()) {
+                    game.level.position = saved.position;
+                }
+                return None;
+            };
+            let live = Some(game.player_state.attachments.clone());
             // The warden spawn tracker is saved with the player (#16696).
-            let warden = self.warden_tracker_tag();
+            let warden = game.warden_tracker_tag();
             host.hub.guests.update(i, |g| {
                 let g = playerdata::with_warden(g, warden);
                 let held = live.map(|a| std::mem::replace(&mut g.attachments, a));
-                playerdata::store(g, &mut self.level, vehicle);
+                playerdata::store(g, &mut game.level, vehicle);
                 if let Some(held) = held {
                     g.attachments = held;
                 }
             });
             let g = &host.hub.guests[i];
-            self.save_guest_records(&host, g);
-            stored = Some(g.name.clone());
-        } else if let Some(saved) = host.owner.as_ref().and_then(|o| o.saved.as_ref()) {
-            self.level.position = saved.position;
-        }
-        self.lan = Some(host);
+            game.save_guest_records(host, g);
+            Some(g.name.clone())
+        })?;
         stored.map(|name| (uuid, name))
     }
 
@@ -2339,9 +2442,7 @@ impl Game<'_> {
                 }
                 HostEvent::Left(mut guest) => {
                     if !guest.participates_online() {
-                        let mut host = self.lan.take()?;
-                        self.cleanup_fake_player(&mut host, &guest);
-                        self.lan = Some(host);
+                        self.with_lan_lifted(|game, host| game.cleanup_fake_player(host, &guest))?;
                         self.native_guest_left(&guest);
                         continue;
                     }
@@ -2522,7 +2623,6 @@ impl Game<'_> {
         let Some(mut host) = self.lan.take() else {
             return;
         };
-        crate::game::dedicated::crash_fixture("hub", || host.hub.guests.iter().any(|g| g.placed));
         let holding = lan::Holding::start();
         // Last tick's tracked entities: enough for place collision and joins
         // before this tick moves anyone.
@@ -2530,7 +2630,11 @@ impl Game<'_> {
         // What the guests' moves collide with, as last tick left it.
         self.guest_entity_collisions(&mut host.hub.entity_colliders);
         let spawn = self.world_spawn_position();
-        let events = {
+        // The hub is out of the game while it reads the connections: a panic puts it back.
+        let events = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::game::dedicated::crash_fixture("hub", || {
+                host.hub.guests.iter().any(|g| g.placed)
+            });
             let clock_rate = self.network_clock_rate();
             let mut ctx = TickCtx {
                 sea_level: self.end.locator().map_or(63, |terrain| terrain.sea_level()),
@@ -2576,6 +2680,14 @@ impl Game<'_> {
                 host.hub.drain_packets(&mut ctx)
             }));
             events
+        }));
+        let events = match events {
+            Ok(events) => events,
+            Err(payload) => {
+                host.states = entities;
+                self.lan = Some(host);
+                std::panic::resume_unwind(payload);
+            }
         };
         let Some(back) = self.drain_raw_turns(host, events, entities.as_slice(), spawn) else {
             return;
@@ -2665,30 +2777,26 @@ impl Game<'_> {
     /// described (their ids are above the counter the states were taken at),
     /// and nothing when the counter has not moved or no guest is in the level.
     pub(super) fn lan_note_joined(&mut self) {
-        let Some(host) = self.lan.take() else {
+        if self.lan.is_none() {
             return;
-        };
-        let mut host = self.lan_flush_tracking(host);
-        host.states_next_entity = None;
-        self.lan = Some(host);
+        }
+        self.lan_flush_tracking();
+        if let Some(host) = self.lan.as_mut() {
+            host.states_next_entity = None;
+        }
         self.flush_attachment_sync();
     }
     /// Deliver start/stop callbacks before sounds and attachment snapshots.
     /// A callback can spawn another entity, whose pairing is part of the same
     /// operation, as a nested ChunkMap.addEntity would be in vanilla.
-    fn lan_flush_tracking(&mut self, mut host: LanHost) -> LanHost {
-        loop {
-            self.lan_pair_joined(&mut host);
+    fn lan_flush_tracking(&mut self) {
+        let collect = |game: &mut Self, host: &mut LanHost| {
+            game.lan_pair_joined(host);
             host.hub.collect_tracking();
-            if host.hub.native_tracking.is_empty() {
-                return host;
-            }
-            self.lan = Some(host);
+            !host.hub.native_tracking.is_empty()
+        };
+        while self.with_lan_lifted(collect) == Some(true) {
             self.run_native_tracking();
-            host = self
-                .lan
-                .take()
-                .expect("the hub is back after the tracking events");
         }
     }
     /// Pair late arrivals before a sound flush as well as at the end of the
