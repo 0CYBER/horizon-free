@@ -932,6 +932,21 @@ impl Game<'_> {
             self.post_game_event_with(event, at, |g| g.who_context(Some(who), None));
         }
     }
+    /// `Entity.gameEvent` of the ender dragon, a living entity kept outside
+    /// `mobs`: `GameEvent.Context.of(dragon)` with no block state.
+    pub(in crate::game) fn post_dragon_event(
+        &mut self,
+        event: &'static str,
+        id: u32,
+        at: [f64; 3],
+    ) {
+        let ctx = Context {
+            source: Some(EventSource::Entity(id)),
+            living: true,
+            ..Context::default()
+        };
+        self.post_game_event(event, at, ctx);
+    }
     /// `LevelEvent::GameEvent` from the block behaviour library.
     pub(super) fn sculk_level_event(
         &mut self,

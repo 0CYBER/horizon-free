@@ -799,6 +799,13 @@ impl Dragon {
     pub fn alive(&self) -> bool {
         self.health > 0.0
     }
+    /// `EnderDragon.isFlapping`: a wing beat between `oFlapTime` and `flapTime`
+    /// (`Mth.cos(t * 6.2831855F)` crossing -0.3 upwards).
+    fn flapping(&self) -> bool {
+        let was = trig::cos(f64::from(self.old_flap * std::f32::consts::TAU));
+        let now = trig::cos(f64::from(self.flap * std::f32::consts::TAU));
+        was <= -0.3 && now >= -0.3
+    }
     /// `isDeadOrDying` for the killing blow: the dying flight, or no health.
     fn down(&self) -> bool {
         matches!(self.phase, Phase::Dying { .. }) || !self.alive()
@@ -2886,6 +2893,17 @@ impl Game<'_> {
         let Some(d) = self.dragon.as_mut() else {
             return;
         };
+        // Entity.processFlappingMovement, first in aiStep (a dying dragon's
+        // too): last tick's wing beat posts FLAP from where the dragon is now,
+        // before this tick's flap step. The dragon's movement emission is ALL.
+        if d.flapping() {
+            let (id, p) = (d.id, d.position);
+            self.post_dragon_event("minecraft:flap", id, [p.x, p.y, p.z]);
+        }
+        // A mod's game-event hook may have removed it.
+        let Some(d) = self.dragon.as_mut() else {
+            return;
+        };
         d.previous = d.position;
         d.previous_yaw = d.yaw;
         d.old_flap = d.flap;
@@ -2918,8 +2936,7 @@ impl Game<'_> {
         }
         let d = self.dragon.as_mut().expect("dragon");
         // Flapping, growls and the flap sound.
-        // Mth.cos(flapTime * 6.2831855F); flapSpeed's `(float) Math.pow(2.0, movement.y)`.
-        let flap_was = trig::cos(f64::from(d.old_flap * std::f32::consts::TAU));
+        // flapSpeed's `(float) Math.pow(2.0, movement.y)`.
         let v = d.velocity;
         let mut flap_speed = 0.2 / (((v.x * v.x + v.z * v.z).sqrt() as f32) * 10.0 + 1.0);
         flap_speed *= 2f64.powf(v.y) as f32;
@@ -2930,9 +2947,8 @@ impl Game<'_> {
         } else {
             flap_speed
         };
-        let flap_now = trig::cos(f64::from(d.flap * std::f32::consts::TAU));
         let at = [d.position.x, d.position.y, d.position.z];
-        if flap_was <= -0.3 && flap_now >= -0.3 {
+        if d.flapping() {
             let pitch = 0.8 + self.world.random.next_float() * 0.3;
             self.audio
                 .play("minecraft:entity.ender_dragon.flap", Some(at), 5.0, pitch);
@@ -5355,6 +5371,9 @@ mod walls_tests;
 mod dragon_fireball_spawn_tests {
     include!("dragon/fireball_spawn_tests.rs");
 }
+#[cfg(test)]
+#[path = "dragon/flap_event_tests.rs"]
+mod flap_event_tests;
 #[cfg(test)]
 #[path = "dragon/wing_push_tests.rs"]
 mod wing_push_tests;
