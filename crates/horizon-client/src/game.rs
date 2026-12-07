@@ -941,6 +941,8 @@ struct Game<'a> {
     loading_overlay_preview_input: LoadingOverlayPreviewInput,
     /// A server's resource packs (game/world/server_packs.rs).
     server_packs: server_packs::ServerPackState,
+    /// `seenInsecureChatWarning` and its toast (game/network/insecure_chat.rs).
+    insecure_chat: insecure_chat::InsecureChatWarning,
     /// The link a chat click asks to open (`ConfirmLinkScreen`).
     link_prompt: Option<String>,
     /// A command the player didn't type, waiting for their answer
@@ -11122,6 +11124,7 @@ impl<'a> Game<'a> {
             loading_overlay_preview: Cell::new(None),
             loading_overlay_preview_input: LoadingOverlayPreviewInput::default(),
             server_packs: Default::default(),
+            insecure_chat: Default::default(),
             link_prompt: None,
             command_prompt: None,
             code_of_conduct: None,
