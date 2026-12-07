@@ -2,7 +2,7 @@
   "format": 1,
   "minecraft": "26.3",
   "java_major": 25,
-  "fabric_loader": "0.19.5",
+  "fabric_loader": "0.20.1",
   "projects": {
     "sodium": {
       "slug": "sodium",
@@ -31,8 +31,8 @@
     "lithium": {
       "slug": "lithium",
       "project_id": "gvQqBUqZ",
-      "version_id": "xS0Q8LSi",
-      "version": "mc26.3-0.26.2-fabric",
+      "version_id": "rdd6X1L9",
+      "version": "mc26.3-0.26.5-fabric",
       "game_versions": [
         "26.3"
       ],
@@ -42,12 +42,12 @@
       ],
       "license": "LGPL-3.0-only",
       "source": "https://github.com/caffeinemc/lithium-fabric",
-      "url": "https://cdn.modrinth.com/data/gvQqBUqZ/versions/xS0Q8LSi/lithium-fabric-0.26.2%2Bmc26.3.jar",
-      "filename": "lithium-fabric-0.26.2+mc26.3.jar",
-      "size": 914543,
+      "url": "https://cdn.modrinth.com/data/gvQqBUqZ/versions/rdd6X1L9/lithium-fabric-0.26.5%2Bmc26.3.jar",
+      "filename": "lithium-fabric-0.26.5+mc26.3.jar",
+      "size": 924082,
       "hashes": {
-        "sha512": "4d7fee66132eedc71feab9390b92c95d7058edbdad0fecfac1d836a2950b97a7ca463afbede61c7ef361ce65e1f927ab9e89dde5bf2e0e0ce486afb5c5dbee40",
-        "sha1": "dd5a4ec2c68d7601d8bce9076f789c55a5f8bef3"
+        "sha512": "291b058673d634dca6cc64c1342923e75dfe9764e51ce82b778563f80627cf750510c2834cfa0480cfbb7d5b5b409627c27cc3113963955138caedb2e305d80f",
+        "sha1": "ea61a6f4b777b6ed9fad82fae361fd72ead710ec"
       },
       "dependencies": [],
       "client_side": "optional",
