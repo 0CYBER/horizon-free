@@ -1,0 +1,2 @@
+# Boarding a boat turns the view to its heading (#20857), using prepared vanilla resources.
+horizon-client game::remote_vehicles::boat_boarding_tests::boarding_a_boat_turns_the_view_to_its_heading lib daily resources
