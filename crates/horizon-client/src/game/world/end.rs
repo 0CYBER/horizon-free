@@ -219,12 +219,14 @@ impl EndState {
     pub(super) fn eye_ids(&mut self) -> impl Iterator<Item = &mut u32> {
         self.eyes.iter_mut().map(|e| &mut e.id)
     }
-    /// The numbered eyes as a server's clients track them: (id, position, motion).
-    pub(super) fn eyes_tracked(&self) -> impl Iterator<Item = (u32, [f64; 3], [f64; 3])> {
+    /// The numbered eyes as a server's clients track them: (id, position, motion, item).
+    pub(super) fn eyes_tracked(
+        &self,
+    ) -> impl Iterator<Item = (u32, [f64; 3], [f64; 3], &ItemStack)> {
         self.eyes
             .iter()
             .filter(|e| e.id != 0)
-            .map(|e| (e.id, e.position.to_array(), e.velocity.to_array()))
+            .map(|e| (e.id, e.position.to_array(), e.velocity.to_array(), &e.item))
     }
     /// `handleAddEntity` for an eye of ender on a server's client: it flies
     /// where the server says.
@@ -239,7 +241,24 @@ impl EndState {
             target: at,
             life: 0,
             survive: false,
+            item: EyeOfEnder::default_item(),
         });
+    }
+    /// `EyeOfEnder.DATA_ITEM_STACK` on a server's client: the stack the eye is
+    /// drawn as. False when `id` isn't one.
+    pub(super) fn remote_eye_item(&mut self, id: u32, stack: ItemStack) -> bool {
+        let Some(e) = self.eyes.iter_mut().find(|e| e.id == id) else {
+            return false;
+        };
+        e.item = EyeOfEnder::stack_of(&stack);
+        true
+    }
+    /// An explicit empty `DATA_ITEM_STACK` from the server: the client assigns it as it is
+    /// (`SynchedEntityData.assignValue`, not `setItem`), so the eye draws nothing.
+    pub(super) fn remote_eye_cleared(&mut self, id: u32) {
+        if let Some(e) = self.eyes.iter_mut().find(|e| e.id == id) {
+            e.item = ItemStack::new("minecraft:air", 0);
+        }
     }
     /// Where each eye in flight was last tick and is now (the hitbox view).
     pub(super) fn eye_motions(&self) -> impl Iterator<Item = (glam::DVec3, glam::DVec3)> + '_ {
@@ -367,8 +386,26 @@ struct EyeOfEnder {
     target: glam::DVec3,
     life: u32,
     survive: bool,
+    /// `DATA_ITEM_STACK`: one of the stack it was thrown from, which it is
+    /// drawn as and drops back.
+    item: ItemStack,
 }
 impl EyeOfEnder {
+    /// `EyeOfEnder.getDefaultItem`.
+    fn default_item() -> ItemStack {
+        ItemStack::new("minecraft:ender_eye", 1)
+    }
+    /// `EyeOfEnder.setItem`: one of `source` (with its components), or the
+    /// plain eye for an empty stack.
+    fn stack_of(source: &ItemStack) -> ItemStack {
+        if source.count == 0 || &*source.item == "minecraft:air" {
+            return Self::default_item();
+        }
+        ItemStack {
+            count: 1,
+            ..source.clone()
+        }
+    }
     /// EyeOfEnder.updateDeltaMovement.
     fn update_delta(old: glam::DVec3, position: glam::DVec3, target: glam::DVec3) -> glam::DVec3 {
         let horizontal = glam::DVec3::new(target.x - position.x, 0.0, target.z - position.z);
@@ -524,7 +561,7 @@ impl Game<'_> {
             // lasts until the button lets go), then the eye is thrown towards
             // the nearest stronghold if there is one (CONSUME without).
             self.start_using_item();
-            self.throw_ender_eye();
+            self.throw_ender_eye(stack);
             return Ok(true);
         };
         if !use_on_block {
@@ -1399,9 +1436,9 @@ impl Game<'_> {
     }
 
     /// EnderEyeItem.use: findNearestMapStructure over the stronghold rings,
-    /// then an EyeOfEnder signalled towards it. Without a stronghold (other
-    /// dimensions) nothing is thrown.
-    fn throw_ender_eye(&mut self) {
+    /// then an EyeOfEnder signalled towards it, carrying one of `stack`
+    /// (`setItem`). Without a stronghold (other dimensions) nothing is thrown.
+    fn throw_ender_eye(&mut self, stack: &ItemStack) {
         let rings = self
             .end
             .locator
@@ -1465,6 +1502,7 @@ impl Game<'_> {
             target,
             life: 0,
             survive,
+            item: EyeOfEnder::stack_of(stack),
         });
         let r = self.world.random.next_float();
         let pitch = 0.33 + r * (0.5 - 0.33);
@@ -1501,16 +1539,11 @@ impl Game<'_> {
             self.audio
                 .play("minecraft:entity.ender_eye.death", Some(at), 1.0, 1.0);
             if eye.survive {
-                // new ItemEntity(level, x, y, z, item): random spread, 0.2 up.
+                // new ItemEntity(level, x, y, z, getItem()): the thrown
+                // stack, with a random spread and 0.2 up.
                 let vx = self.world.random.next_double() * 0.2 - 0.1;
                 let vz = self.world.random.next_double() * 0.2 - 0.1;
-                let stack = ItemStack {
-                    item: "minecraft:ender_eye".into(),
-                    count: 1,
-                    damage: 0,
-                    extra: None,
-                };
-                self.spawn_item(stack, at, [vx, 0.2, vz], 0);
+                self.spawn_item(eye.item.clone(), at, [vx, 0.2, vz], 0);
             } else {
                 shattered.push(at.map(|v| v.floor() as i32));
             }
@@ -1580,22 +1613,30 @@ impl Game<'_> {
             }
         }
     }
-    /// ThrownItemRenderer: the ender eye item facing the camera.
+    /// `ThrownItemRenderer` (scale 1, full-bright) for the eyes in flight: the
+    /// stack each carries (`ItemSupplier.getItem`, `DATA_ITEM_STACK`) as its
+    /// GROUND item model, turned to face the camera.
     fn eye_geometry(&self, camera: glam::DVec3, out: &mut Vec<Vertex>) {
-        let Some(r) = self.gui.atlas.sprites.get("item/ender_eye").copied() else {
+        if self.end.eyes.is_empty() {
             return;
-        };
+        }
         let alpha = self.clock.fraction();
-        let (yaw, pitch) = (self.yaw.to_radians(), self.pitch.to_radians());
-        let right = glam::Vec3::new(-yaw.cos(), 0.0, -yaw.sin()) * 0.25;
-        let up = glam::Vec3::new(
-            -yaw.sin() * pitch.sin(),
-            pitch.cos(),
-            yaw.cos() * pitch.sin(),
-        ) * 0.25;
+        let orientation = glam::Mat4::from_quat(self.camera_orientation());
+        let light = horizon_client::block_entity_render::vertex_light(0xFF);
         for eye in &self.end.eyes {
-            let p = eye.previous + (eye.position - eye.previous) * alpha - camera;
-            out.extend(eye_quad(p.as_vec3(), right, up, r));
+            let p = eye.previous + (eye.position - eye.previous) * alpha;
+            let owner = super::item_draw::owner_at(p.to_array(), 0.0, "minecraft:eye_of_ender");
+            let state = self.resolve_item(
+                &eye.item,
+                horizon_assets::item_model::DisplayContext::Ground,
+                Some(&owner),
+                0,
+            );
+            if state.is_empty() {
+                continue;
+            }
+            let pose = glam::Mat4::from_translation((p - camera).as_vec3()) * orientation;
+            self.submit_item_world(&state, pose, light, out);
         }
     }
 
@@ -1983,40 +2024,6 @@ impl Game<'_> {
     }
 }
 
-/// item/generated's ground display `translation [0, 2, 0]` is 2/16 of a block, and
-/// ThrownItemRenderer draws the eye at scale 1.0.
-const GROUND_LIFT: f32 = 0.125;
-
-/// `ThrownItemRenderer.submit`: the four camera-facing vertices of an eye of ender at `at` (the
-/// entity's position; the quad itself is lifted above it). `right` and `up` are the camera's axes
-/// times the quad's 0.25 half extent.
-fn eye_quad(
-    at: glam::Vec3,
-    right: glam::Vec3,
-    up: glam::Vec3,
-    r: horizon_client::hud::Rect,
-) -> [Vertex; 4] {
-    // The lift is along the billboard's own up axis (the camera's up, so world +Y only at pitch 0):
-    // item/ender_eye parents item/generated with no display override, so its ground transform's
-    // `translation [0, 2, 0]` = 0.125 blocks applies here.
-    let c = at + up.normalize() * GROUND_LIFT;
-    [
-        (c - right - up, [r.u0, r.v1]),
-        (c + right - up, [r.u1, r.v1]),
-        (c + right + up, [r.u1, r.v0]),
-        (c - right + up, [r.u0, r.v0]),
-    ]
-    .map(|(pos, uv)| Vertex {
-        normal: [0; 4],
-        pos: pos.to_array(),
-        uv,
-        layer: 0,
-        color: 0xFFFF_FFFF,
-        light: (15 * 16) | ((15 * 16) << 8),
-        glint_uv: [0.0, 0.0],
-    })
-}
-
 #[cfg(test)]
 #[path = "end/end_gateway_ticking_tests.rs"]
 mod ticking_tests;
@@ -2181,49 +2188,56 @@ mod tests {
         }
     }
 
-    /// The eye sprite's atlas region; only its UVs are used here.
-    fn eye_rect() -> horizon_client::hud::Rect {
-        horizon_client::hud::Rect {
-            u0: 0.0,
-            v0: 0.0,
-            u1: 1.0,
-            v1: 1.0,
-            w: 16,
-            h: 16,
-        }
-    }
-
+    /// `EnderEyeItem.use` gives the eye one of the thrown stack
+    /// (`EyeOfEnder.setItem`), and `EyeOfEnder.tick` drops that stack back
+    /// when the eye survives: a renamed eye comes back with its name.
     #[test]
-    fn a_thrown_eye_is_lifted_by_the_item_ground_transform() {
-        let right = glam::Vec3::X * 0.25;
-        let up = glam::Vec3::Y * 0.25;
-        let quad = eye_quad(glam::Vec3::new(0.0, 100.0, 0.0), right, up, eye_rect());
-        let corners = quad.map(|v| glam::Vec3::from_array(v.pos));
-        let centre = corners.iter().copied().sum::<glam::Vec3>() / 4.0;
-        let low = corners.iter().copied().reduce(glam::Vec3::min).unwrap();
-        let high = corners.iter().copied().reduce(glam::Vec3::max).unwrap();
-        // The eye at y = 100 + item/generated's 0.125 lift.
-        assert!(
-            centre.abs_diff_eq(glam::Vec3::new(0.0, 100.125, 0.0), 1e-5),
-            "{centre}"
-        );
-        assert_eq!((low.x, high.x), (-0.25, 0.25));
-        assert_eq!((high.x - low.x) * 0.5, 0.25);
-        assert_eq!((high.y - low.y) * 0.5, 0.25);
-        // ThrownItemRenderer draws the eye full-bright.
-        assert!(quad.iter().all(|v| v.light == 0xF0F0));
-    }
-
-    #[test]
-    fn a_thrown_eye_is_lifted_along_the_cameras_up_axis() {
-        // A camera tilted down 45 degrees: its up axis is (0, 1, 1)/sqrt(2), so the lift must
-        // move the quad along that axis, not straight up world Y.
-        let up_dir = glam::Vec3::new(0.0, 1.0, 1.0).normalize();
-        let at = glam::Vec3::new(0.0, 100.0, 0.0);
-        let quad = eye_quad(at, glam::Vec3::X * 0.25, up_dir * 0.25, eye_rect());
-        let corners = quad.map(|v| glam::Vec3::from_array(v.pos));
-        let centre = corners.iter().copied().sum::<glam::Vec3>() / 4.0;
-        assert!((centre - at).abs_diff_eq(up_dir * 0.125, 1e-5), "{centre}");
+    #[ignore = "daily"]
+    fn a_thrown_eye_drops_back_the_stack_it_was_thrown_from() {
+        use horizon_core::nbt::Tag;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let root =
+                std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+            let terrain = VanillaTerrain::new(
+                horizon_client::vanillagen::TerrainResources {
+                    dir: &root.join("worldgen"),
+                    data: Some(&game.pack.data_changes),
+                    registry: game.pack.assets.registry,
+                    biomes: &game.res.core.biomes,
+                    item_data: &game.res.core.item_data,
+                },
+                1234,
+            )
+            .unwrap();
+            game.end.set_locator(Some(Arc::new(terrain)));
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    Vec3::new(10.5, 64.0, -3.25),
+                )
+                .unwrap(),
+            );
+            let components =
+                Tag::compound([("minecraft:custom_name", Tag::String("Seeker".into()))]);
+            let (damage, extra) = horizon_client::item_data::decode_components(Some(&components));
+            let thrown = ItemStack {
+                item: "minecraft:ender_eye".into(),
+                count: 3,
+                damage,
+                extra,
+            };
+            *game.held_mut() = Some(thrown.clone());
+            assert!(game.use_ender_eye(&thrown, false).unwrap());
+            assert_eq!(game.end.eyes.len(), 1, "the eye is thrown");
+            game.end.eyes[0].survive = true;
+            let before = game.dropped.len();
+            for _ in 0..81 {
+                game.tick_eyes();
+            }
+            assert!(game.end.eyes.is_empty(), "the eye dies on tick 81");
+            let dropped: Vec<_> = game.dropped.iter().skip(before).map(|d| &d.stack).collect();
+            assert_eq!(dropped, [&ItemStack { count: 1, ..thrown }]);
+        });
     }
 
     /// `endFlashPosition`'s direction: the flash sprite's centre, 100 blocks away.

@@ -1005,10 +1005,24 @@ impl Game<'_> {
                 ));
             }
         }
-        // EyeOfEnder: its item is the plain eye (DATA_ITEM_STACK's default).
-        for (id, position, velocity) in self.end.eyes_tracked().filter(|(id, ..)| *id > after) {
+        // EyeOfEnder.DATA_ITEM_STACK: the stack it was thrown from, sent when
+        // it isn't the plain eye (the default).
+        for (id, position, velocity, stack) in
+            self.end.eyes_tracked().filter(|(id, ..)| *id > after)
+        {
             let e = add_state(out, id, "minecraft:eye_of_ender", position, 0.0, false);
             e.velocity = velocity;
+            if &*stack.item != "minecraft:ender_eye"
+                || stack.count != 1
+                || stack.damage != 0
+                || stack.extra.is_some()
+            {
+                e.meta.push((
+                    8,
+                    serializer::ITEM_STACK,
+                    Value::Item(hub.stack(&Some(stack.clone()))),
+                ));
+            }
         }
         for t in self.tridents.iter().filter(|t| t.id > after) {
             let data = match t.guest.and_then(|conn| hub.guest(conn)) {
