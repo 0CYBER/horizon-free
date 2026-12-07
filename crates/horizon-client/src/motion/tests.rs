@@ -3673,3 +3673,20 @@ fn dry_air_fluid_base_tick_fast_path_matches_full() {
     };
     assert!(!w_eye.is_dry_air_fast());
 }
+
+#[test]
+fn native_living_jump_forwards_jump_velocity() {
+    crate::native_client_hooks::test_hooks::install();
+    let context = crate::test_resources::server_loop_context();
+    let expected = [0.2, 0.42, -0.15];
+    fire_living_jump(
+        context,
+        7,
+        "minecraft:player",
+        Vec3::new(expected[0], expected[1], expected[2]),
+    );
+    assert_eq!(
+        crate::native_client_hooks::test_hooks::last_jump_velocity(),
+        Some(expected)
+    );
+}
