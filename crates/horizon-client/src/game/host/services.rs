@@ -73,6 +73,21 @@ impl Commands for Game<'_> {
         self.native_feedback(line.try_into_engine(&())?);
         Ok(())
     }
+    fn detach_reply(&mut self) -> Option<mod_api::CommandReplyHandle> {
+        mod_api::__private::check_access("detach_reply", mod_api::__private::LoadAccess::WorldOnly);
+        self.native_detach_reply()
+    }
+    fn reply_later(
+        &mut self,
+        handle: mod_api::CommandReplyHandle,
+        line: Text,
+    ) -> Result<(), mod_api::CommandReplyRefusal> {
+        mod_api::__private::check_access("reply_later", mod_api::__private::LoadAccess::WorldOnly);
+        let line = line
+            .try_into_engine(&())
+            .map_err(|_| mod_api::CommandReplyRefusal::BadText)?;
+        self.native_reply_later(handle, line)
+    }
     fn run_command(&mut self, line: &str) -> bool {
         mod_api::__private::check_access("run_command", mod_api::__private::LoadAccess::WorldOnly);
         self.native_run_command(line)

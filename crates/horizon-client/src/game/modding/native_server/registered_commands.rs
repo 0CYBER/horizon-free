@@ -31,6 +31,8 @@ pub(in crate::game) struct NativeCommandState {
     pub(in crate::game) registered: Option<NativeCommands>,
     /// Bumped each time the mods are asked; a hub holds the one it was given.
     generation: u64,
+    /// The command sources mods kept to answer later (`Commands::detach_reply`).
+    pub(super) replies: super::command_reply::ReplyBook,
 }
 
 impl NativeCommandState {
