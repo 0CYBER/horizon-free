@@ -5692,30 +5692,7 @@ impl Game<'_> {
         if let Some(sprite) = shadow_sprite {
             let ambient = self.dimension_type().ambient_light;
             let darken = self.sky_darken();
-            let a = alpha;
-            let lerp = |p: Vec3, q: Vec3| {
-                glam::DVec3::new(
-                    p.x + (q.x - p.x) * a,
-                    p.y + (q.y - p.y) * a,
-                    p.z + (q.z - p.z) * a,
-                )
-            };
-            let mut casters: Vec<(glam::DVec3, f32, f32)> =
-                horizon_client::shadows::mob_casters(self.drawn_mobs(), a).collect();
-            let item = horizon_client::shadows::shadow_params("minecraft:item");
-            casters.extend(
-                self.dropped
-                    .iter()
-                    .map(|i| (lerp(i.previous, i.position), item.0, item.1)),
-            );
-            let orb = horizon_client::shadows::shadow_params("minecraft:experience_orb");
-            casters.extend(
-                self.orbs
-                    .iter()
-                    .map(|o| (lerp(o.previous, o.position), orb.0, orb.1)),
-            );
-            // Text, block and item displays (DisplayRenderer's shadow radius).
-            casters.extend(self.text_displays.values().filter_map(|d| d.shadow(a)));
+            let casters = self.entity_shadow_casters(alpha);
             // Packs may move vertices or draw from another view.
             let shadow_view = self
                 .view_frustum

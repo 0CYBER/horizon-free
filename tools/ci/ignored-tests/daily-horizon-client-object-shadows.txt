@@ -1,0 +1,2 @@
+# Entity shadows of boats, minecarts, primed TNT, falling blocks, end crystals and the dragon (#20863), using prepared vanilla resources.
+horizon-client game::entity_shadows::tests::boats_carts_tnt_falling_blocks_crystals_and_the_dragon_cast_shadows lib daily resources
