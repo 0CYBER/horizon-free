@@ -164,12 +164,7 @@ impl Game<'_> {
 
     /// `handlePickItemFromEntity`'s `include_data`: a game master who picks
     /// an avatar prints its profile (`FetchProfileCommand.printForAvatar`).
-    pub(super) fn guest_pick_avatar_profile(
-        &mut self,
-        conn: u32,
-        id: i32,
-        include_data: bool,
-    ) {
+    pub(super) fn guest_pick_avatar_profile(&mut self, conn: u32, id: i32, include_data: bool) {
         if !include_data {
             return;
         }
@@ -179,12 +174,12 @@ impl Game<'_> {
         let Some(gi) = host.hub.guests.iter().position(|g| g.conn == conn) else {
             return;
         };
-        let Some((uuid, name, properties, bounds)) = host
+        let Some((picked, bounds)) = host
             .hub
             .guests
             .iter()
             .find(|g| g.entity_id == id && host.hub.here(g))
-            .map(|g| (g.uuid, g.name.clone(), g.properties.clone(), g.bounds()))
+            .map(|g| (g.conn, g.bounds()))
         else {
             return;
         };
@@ -194,7 +189,7 @@ impl Game<'_> {
         }
         self.as_guest_messaged(conn, |g| {
             if g.can_use_game_master_blocks() {
-                g.report_avatar_profile(uuid, &name, &properties);
+                g.report_guest_avatar_profile(picked);
             }
         });
     }
@@ -323,6 +318,12 @@ mod frame_pick_tests {
         assert_eq!(picked.custom_name().as_deref(), Some("Gallery"));
         // The framed item still wins over the frame itself.
         f.item = Some(ItemStack::new("minecraft:diamond", 1));
-        assert_eq!(&*f.item.clone().unwrap_or_else(|| f.item_stack_with_data()).item, "minecraft:diamond");
+        assert_eq!(
+            &*f.item
+                .clone()
+                .unwrap_or_else(|| f.item_stack_with_data())
+                .item,
+            "minecraft:diamond"
+        );
     }
 }

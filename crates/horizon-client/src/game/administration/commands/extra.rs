@@ -32,9 +32,8 @@ pub(in crate::game) struct ProfileFetch {
 
 /// `ResolvableProfile.CODEC` of a resolved profile as NBT (`id` as an int
 /// array, `name`, and `properties` only when there are some, each with its
-/// `signature` only when signed), and the same as the JSON a head object
-/// draws from.
-fn encode_profile(profile: &ResolvedProfile) -> (Tag, serde_json::Value) {
+/// `signature` only when signed).
+fn encode_profile(profile: &ResolvedProfile) -> Tag {
     let ints = [
         (profile.id >> 96) as i32,
         (profile.id >> 64) as i32,
@@ -45,27 +44,32 @@ fn encode_profile(profile: &ResolvedProfile) -> (Tag, serde_json::Value) {
         ("id", Tag::IntArray(ints.to_vec())),
         ("name", Tag::String(profile.name.as_str().into())),
     ];
-    let mut json = serde_json::json!({ "id": ints, "name": profile.name });
     if !profile.properties.is_empty() {
-        let mut list = Vec::new();
-        let mut json_list = Vec::new();
-        for (name, value, signature) in &profile.properties {
-            let mut entry = vec![
-                ("name", Tag::String(name.as_str().into())),
-                ("value", Tag::String(value.as_str().into())),
-            ];
-            let mut j = serde_json::json!({ "name": name, "value": value });
-            if let Some(signature) = signature {
-                entry.push(("signature", Tag::String(signature.as_str().into())));
-                j["signature"] = signature.clone().into();
-            }
-            list.push(Tag::compound(entry));
-            json_list.push(j);
-        }
+        let list = profile
+            .properties
+            .iter()
+            .map(|(name, value, signature)| {
+                let mut entry = vec![
+                    ("name", Tag::String(name.as_str().into())),
+                    ("value", Tag::String(value.as_str().into())),
+                ];
+                if let Some(signature) = signature {
+                    entry.push(("signature", Tag::String(signature.as_str().into())));
+                }
+                Tag::compound(entry)
+            })
+            .collect();
         fields.push(("properties", Tag::List(list)));
-        json["properties"] = json_list.into();
     }
-    (Tag::compound(fields), json)
+    Tag::compound(fields)
+}
+/// `PlayerSprite.defaultFallback`: `[<name> head]`, or `[unknown player head]`
+/// for a profile with no name.
+fn head_fallback(profile: &Tag) -> String {
+    match profile.get("name") {
+        Some(Tag::String(name)) => format!("[{} head]", name.to_string_lossy()),
+        _ => "[unknown player head]".to_owned(),
+    }
 }
 #[cfg(test)]
 mod fetchprofile_tests {
@@ -77,9 +81,8 @@ mod fetchprofile_tests {
             name: "Steve".into(),
             properties: Vec::new(),
         };
-        let (tag, json) = encode_profile(&profile);
+        let tag = encode_profile(&profile);
         assert_eq!(snbt::to_snbt(&tag), "{id:[I;1,2,3,4],name:\"Steve\"}");
-        assert!(json.get("properties").is_none());
     }
     #[test]
     fn properties_keep_the_signature_only_when_signed() {
@@ -91,7 +94,7 @@ mod fetchprofile_tests {
                 ("other".into(), "w".into(), None),
             ],
         };
-        let (tag, _) = encode_profile(&profile);
+        let tag = encode_profile(&profile);
         assert_eq!(
             snbt::to_snbt(&tag),
             "{id:[I;0,0,0,1],name:\"Alex\",properties:[{name:\"textures\",signature:\"s\",value:\"v\"},{name:\"other\",value:\"w\"}]}"
@@ -775,7 +778,7 @@ impl Game<'_> {
     /// `FetchProfileCommand.resolveName` and `resolveId`: the lookup runs on
     /// background threads (`Util.nonCriticalIoPool`, here the cached profile
     /// resolver's), and the answer is reported by a later tick;
-    /// `printForEntity` reports the player's own profile at once.
+    /// `printForEntity` reports an avatar's own profile at once.
     pub(super) fn cmd_fetchprofile(&mut self, ctx: &Context) -> R<i32> {
         if ctx.literals.iter().any(|l| l == "name") {
             let name = match ctx.get("name") {
@@ -806,25 +809,79 @@ impl Game<'_> {
             return Ok(1);
         }
         let t = self.one_entity(ctx, "entity", false)?;
-        if t != Target::Player {
+        self.print_for_entity(t)
+    }
+    /// `FetchProfileCommand.printForEntity`: an avatar (a player or a
+    /// mannequin) reports its own profile; any other entity has none.
+    fn print_for_entity(&mut self, t: Target) -> R<i32> {
+        if !self.print_for_avatar(t) {
             return Err(tr_error(
                 "commands.fetchprofile.no_profile",
                 &[self.target_name(t)],
             ));
         }
-        // The player in place: a guest's own profile while their command runs.
-        let id = horizon_client::lan::playerdata::ints_uuid(self.acting_uuid());
-        let name = self.acting_player_name().to_owned();
-        self.report_resolved_profile(
-            "commands.fetchprofile.entity.success",
-            Text::literal(&name),
-            &ResolvedProfile {
-                id,
-                name,
-                properties: Vec::new(),
-            },
-        );
         Ok(1)
+    }
+    /// `Avatar.getProfile` as `ResolvableProfile.CODEC` encodes it, or None for
+    /// an entity that is no avatar. A player's is its resolved login profile
+    /// (`ResolvableProfile.createResolved(getGameProfile())`: id, name and the
+    /// skin's signed properties); a mannequin's is the `DATA_PROFILE` it was
+    /// given, as it saves it (`{}` for `DEFAULT_PROFILE`).
+    pub(super) fn avatar_profile(&self, t: Target) -> Option<Tag> {
+        // A guest's `getGameProfile`: the properties its player list entry publishes, which
+        // for the integrated server's owner (who logs in with none) are the signed-in
+        // account's, with a mod's overrides by name.
+        let guest_profile = |conn: u32| {
+            let host = self.lan.as_ref()?;
+            let i = host.hub.guests.iter().position(|g| g.conn == conn)?;
+            let g = &host.hub.guests[i];
+            Some(ResolvedProfile {
+                id: g.uuid,
+                name: g.name.clone(),
+                properties: host
+                    .hub
+                    .listed_profile_properties(i)
+                    .into_iter()
+                    .map(|p| (p.name, p.value, p.signature))
+                    .collect(),
+            })
+        };
+        let profile = match t {
+            // The player in place: a guest's own login profile while their
+            // command runs.
+            Target::Player => match self.lan_acting.and_then(&guest_profile) {
+                Some(profile) => profile,
+                None => ResolvedProfile {
+                    id: horizon_client::lan::playerdata::ints_uuid(self.acting_uuid()),
+                    name: self.acting_player_name().to_owned(),
+                    properties: Vec::new(),
+                },
+            },
+            Target::Guest(conn) => guest_profile(conn)?,
+            Target::Mob(id) => {
+                let m = self.mobs.iter().find(|m| m.id == id)?;
+                if m.species() != horizon_client::mobs::Species::Mannequin {
+                    return None;
+                }
+                return Some(m.profile.as_ref().map_or_else(
+                    || Tag::Compound(Default::default()),
+                    horizon_client::entity_nbt::profile_nbt,
+                ));
+            }
+            _ => return None,
+        };
+        Some(encode_profile(&profile))
+    }
+    /// `FetchProfileCommand.printForAvatar`: an avatar's own profile under its
+    /// display name (`Avatar.getDisplayName`), reported as
+    /// `reportResolvedProfile` does. False for an entity that is no avatar.
+    pub(super) fn print_for_avatar(&mut self, t: Target) -> bool {
+        let Some(profile) = self.avatar_profile(t) else {
+            return false;
+        };
+        let name = self.target_name(t);
+        self.report_resolved_profile("commands.fetchprofile.entity.success", name, profile);
+        true
     }
     /// The answers of the profile lookups that have come in
     /// (`server.execute(() -> result.ifPresentOrElse(...))`).
@@ -849,7 +906,7 @@ impl Game<'_> {
                         Some(profile) => self.report_resolved_profile(
                             &format!("commands.fetchprofile.{}.success", fetch.kind),
                             fetch.argument,
-                            &profile,
+                            encode_profile(&profile),
                         ),
                         None => self.command_failure(Text::translate(
                             &format!("commands.fetchprofile.{}.failure", fetch.kind),
@@ -861,39 +918,18 @@ impl Game<'_> {
             }
         }
     }
-    /// `FetchProfileCommand.printForAvatar`: an avatar's own profile
-    /// (a player's `GameProfile`), reported as `reportResolvedProfile` does.
-    pub(in crate::game) fn report_avatar_profile(
-        &mut self,
-        id: u128,
-        name: &str,
-        properties: &[horizon_protocol::packets::login::Property],
-    ) {
-        let profile = ResolvedProfile {
-            id,
-            name: name.to_owned(),
-            properties: properties
-                .iter()
-                .map(|p| (p.name.clone(), p.value.clone(), p.signature.clone()))
-                .collect(),
-        };
-        self.report_resolved_profile(
-            "commands.fetchprofile.entity.success",
-            Text::literal(name),
-            &profile,
-        );
+    /// The profile of the guest `conn`, a player an operator picked with
+    /// `include_data` (`handlePickItemFromEntity` calls `printForAvatar`).
+    pub(in crate::game) fn report_guest_avatar_profile(&mut self, conn: u32) {
+        self.print_for_avatar(Target::Guest(conn));
     }
     /// `FetchProfileCommand.reportResolvedProfile`: the profile as
     /// `ResolvableProfile.CODEC` encodes it (`id`, `name`, and `properties`
     /// only when there are some), four clickable actions and the head object,
     /// sent with `sendSuccess(..., false)`.
-    fn report_resolved_profile(
-        &mut self,
-        message_id: &str,
-        argument: Text,
-        profile: &ResolvedProfile,
-    ) {
-        let (profile_tag, json) = encode_profile(profile);
+    fn report_resolved_profile(&mut self, message_id: &str, argument: Text, profile_tag: Tag) {
+        let json = horizon_client::scoreboard::tag_to_json(&profile_tag);
+        let fallback = head_fallback(&profile_tag);
         let encoded_profile = snbt::to_snbt(&profile_tag);
         // `Component.object(new PlayerSprite(profile, true))`, encoded: `hat`
         // is left out at its default.
@@ -904,7 +940,7 @@ impl Game<'_> {
                 inline_object: Some(InlineObject::Player {
                     profile: json.into(),
                     hat: true,
-                    fallback: format!("[{} head]", profile.name),
+                    fallback,
                 }),
                 ..Style::default()
             },
