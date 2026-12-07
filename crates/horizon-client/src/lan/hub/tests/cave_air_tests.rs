@@ -33,6 +33,9 @@ fn a_guest_hovering_in_cave_air_is_kicked_for_flying() {
     );
     hub.guests.update(0, |g| {
         g.position = [0.5, 64.0, 0.5];
+        // Past its loading screen, in a chunk it was sent: a client that can fall.
+        g.loading = false;
+        g.sent_chunks.insert((0, 0));
     });
     // The body's box (0.6 wide, 1.8 tall at 64) covers (0, 63..=65, 0): a cave's air.
     let mut world = World::new(air, 0);

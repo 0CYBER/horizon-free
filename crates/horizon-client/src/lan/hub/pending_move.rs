@@ -69,6 +69,10 @@ pub struct Accepted {
     pub stands: bool,
     /// `clientIsFloating`, from this report.
     pub floating: bool,
+    /// It hovers, excused until a deadline (`Hub::hover_excused`).
+    pub hover_excused: bool,
+    /// A gliding player's ground claim the server's collision supports (`Hub::supported`).
+    pub glide_support: bool,
     /// The packet's own on-ground flag, as the client sent it: `flags` may have lost the bit to
     /// the anticheat's ground check, this keeps the claim.
     pub on_ground: bool,
@@ -223,10 +227,14 @@ impl Hub {
             flags,
             stands,
             floating,
+            hover_excused,
+            glide_support,
             ..
         } = m;
         self.guests.update(i, |g| {
             g.client_is_floating = floating;
+            g.hover_excused = hover_excused;
+            g.glide_support = glide_support;
             // Entity.move's verticalCollisionBelow, which the check above reads of the last move.
             g.rests_on_ground = stands;
             g.accept_move(to);
