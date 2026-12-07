@@ -1,0 +1,3 @@
+# Silent ender dragon sounds (#20724), using prepared vanilla resources.
+horizon-client game::dragon::tests::a_silent_dragons_client_copy_neither_flaps_nor_growls lib daily resources
+horizon-client game::dragon::tests::the_server_sends_a_dragons_silence_and_never_its_flaps_or_growls lib daily resources

@@ -50,7 +50,7 @@ EndCrystal.hurtClient	port	crates/horizon-client/src/game/network/remote/attack_
 EndCrystal.shouldRenderAtSqrDistance	skip:ui		render culling so beams draw from farther away; drawing only
 EnderDragon.<init>	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::new	gap: minor: parts are placed later by Game::place_dragon_parts
 EnderDragon.isFlapping	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_dragon
-EnderDragon.onFlap	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_dragon	flap sound at volume 5 and pitch 0.8 plus random 0.3
+EnderDragon.onFlap	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_remote_dragon	the client copy's flap sound at volume 5 and pitch 0.8 plus random 0.3, skipped when DATA_SILENT is set
 EnderDragon.defineSynchedData	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::lan_dragon_state	DATA_PHASE defined as hovering on the wire
 EnderDragon.tickPart	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::place_dragon_parts
 EnderDragon.getHeadYOffset	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::place_dragon_parts	sitting gives -1, else flight sample 5 minus sample 0
