@@ -34,7 +34,8 @@ fn route_player_events(
             target: Who::Player,
             player,
             ..
-        } = &mut events[k]
+        }
+        | MobEvent::PiglinUniversalAnger { player, .. } = &mut events[k]
         {
             *player = conn;
         }

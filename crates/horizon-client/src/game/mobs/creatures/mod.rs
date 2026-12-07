@@ -2245,7 +2245,8 @@ impl Game<'_> {
                         target: Who::Player,
                         player,
                         ..
-                    } = &mut event
+                    }
+                    | MobEvent::PiglinUniversalAnger { player, .. } = &mut event
                     {
                         *player = conn;
                         self.handle_mob_events(vec![event])?;
@@ -2906,6 +2907,11 @@ impl Game<'_> {
                     self.set_event_ai_target(mob, Some(target), player);
                 }
                 MobEvent::PiglinAlertTarget(alert) => self.piglin_alert_target(alert),
+                MobEvent::PiglinUniversalAnger {
+                    mob,
+                    piglins,
+                    player,
+                } => self.piglin_universal_anger(mob, &piglins, player),
                 MobEvent::HoglinAttackTarget {
                     mob,
                     target,
