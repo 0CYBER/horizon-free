@@ -750,6 +750,13 @@ fn a_perched_dragon_shrugs_arrows_off() {
         Hurt::Landed { full: true }
     );
     assert_eq!(d.health, MAX_HEALTH - 9.0);
+    // DragonHoverPhase sits but keeps the base onHurt: an arrow lands (#20703).
+    let mut d = dragon(Phase::Hover { target: None });
+    assert_eq!(
+        d.hurt(level, 0, 9.0, HIT, true),
+        Hurt::Landed { full: true }
+    );
+    assert_eq!(d.health, MAX_HEALTH - 9.0);
 }
 
 /// `EnderDragon.knockback` calls `LivingEntity.knockback` only when the
