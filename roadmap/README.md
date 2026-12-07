@@ -61,7 +61,7 @@ Whoever moves the work (the orchestrator on each heartbeat, or anyone in their m
    shows it among the releases, and `/data/journal.json` carries it to Kira's #updates and to X.
    In the same pass, `python3 tools/parity_gaps.py readme --write` refreshes the parity headline: the
    player-visible gaps still open in the port ledger's ten lists (#3512 to #3521), on the status page (docs/status.md) and the website.
-6. Suggestions come only from #horizon-ideas posts on Discord: Kira sends each one to the maintainers' private
+6. Suggestions come only from #suggestions posts on Discord: Kira sends each one to the maintainers' private
    channel. A good one becomes an item in a normal merge request; none is published automatically.
 
 CI runs `tests/test_roadmap.py` (in the Python tests), which fails when ROADMAP.md is not what `build` writes
