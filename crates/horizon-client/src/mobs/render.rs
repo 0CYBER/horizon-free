@@ -1124,14 +1124,23 @@ pub type EquipmentLayers = [(String, Option<u32>)];
 /// A mob's worn equipment, resolved by the game from each stack's `equippable`
 /// asset and the equipment table — the table's own lists, lent for the frame.
 /// A stack without an asset wears no layer at all.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct WornArmor<'a> {
     /// Per slot (`equipment::ARMOR`'s order: head, chest, legs, feet) the
-    /// asset's layers in vanilla's layer type for that mob.
-    pub armor: [Option<&'a EquipmentLayers>; 4],
+    /// asset's layers in vanilla's layer type for that mob, and its trim.
+    pub armor: [Option<WornPiece<'a>>; 4],
     /// The body slot's asset layers in the mob's body layer type
     /// (`wolf_body`, `horse_body`), when the mob draws one.
     pub body: Option<&'a EquipmentLayers>,
+}
+/// One armour slot of [`WornArmor`].
+#[derive(Clone, Debug, Default)]
+pub struct WornPiece<'a> {
+    /// The asset's layers for the slot's layer type, in order.
+    pub layers: &'a EquipmentLayers,
+    /// The atlas sprite of the stack's trim (`TrimTexture::sprite`): none without
+    /// a trim, and on a baby's `humanoid_baby` layers.
+    pub trim: Option<String>,
 }
 /// `EquipmentLayerRenderer.renderLayers` for the body slot: each layer of the
 /// body stack's asset on `model`, coloured by [`armor_tint`]; a layer whose
@@ -1160,7 +1169,7 @@ fn body_equipment(m: &Mob, worn: &WornArmor, model: &'static str, v: &mut Vec<La
 /// equipment layers `worn` resolved (`EquipmentLayerRenderer.renderLayers`):
 /// a dyeable layer takes the stack's dye colour, the colour it has when undyed
 /// otherwise, and a layer keeps its place in the asset's own order (leather's
-/// overlay is its second layer).
+/// overlay is its second layer). The trim layer comes after them, untinted.
 fn humanoid_armor(m: &Mob, worn: &WornArmor, v: &mut Vec<Layer>) {
     // A player's or mannequin's armour is drawn by the game's armour layers.
     if super::equine::is_equine(m.species()) || avatar(m) {
@@ -1185,12 +1194,12 @@ fn humanoid_armor(m: &Mob, worn: &WornArmor, v: &mut Vec<Layer>) {
         .zip(slots)
         .enumerate()
     {
-        let Some(layers) = worn.armor[i] else {
+        let Some(piece) = &worn.armor[i] else {
             continue;
         };
         let stack = m.extra.slot_stack(slot);
         let model = interned(format_args!("{base}#{layer}"));
-        for (texture, undyed) in layers {
+        for (texture, undyed) in piece.layers {
             let color = armor_tint(*undyed, stack);
             if color == 0 {
                 continue;
@@ -1199,6 +1208,18 @@ fn humanoid_armor(m: &Mob, worn: &WornArmor, v: &mut Vec<Layer>) {
                 model: model.clone(),
                 texture: interned(format_args!("{texture}")),
                 color,
+                full_bright: false,
+                scroll: 0.0,
+                worn: Some(part),
+            });
+        }
+        // `EquipmentLayerRenderer.renderLayers`: the trim over the armour layers,
+        // drawn white (`RenderTypes.armorTrim`), with the armour's glint.
+        if let Some(trim) = &piece.trim {
+            v.push(Layer {
+                model: model.clone(),
+                texture: interned(format_args!("{trim}")),
+                color: 0xFFFF_FFFF,
                 full_bright: false,
                 scroll: 0.0,
                 worn: Some(part),
@@ -2701,6 +2722,11 @@ fn render_visible(
         let (color, overlay) = match layer.worn {
             Some(slot) => {
                 let base_part = mod_api::EquipmentRenderPart::Base;
+                // The armour's trim layer ([`humanoid_armor`]) also hides on its own.
+                let trim = layer.texture.starts_with("horizon/trim/");
+                if trim && shown.hides(slot, mod_api::EquipmentRenderPart::Trim) {
+                    continue;
+                }
                 match shown_draw(&shown, slot, base_part, layer.color, overlay) {
                     Some(color_and_overlay) => color_and_overlay,
                     None => continue,
@@ -3416,7 +3442,10 @@ mod tests {
                 armor: std::array::from_fn(|i| {
                     mob.extra
                         .slot_stack(horizon_items::equipment::ARMOR[i])
-                        .map(|_| &iron[..])
+                        .map(|_| WornPiece {
+                            layers: &iron[..],
+                            trim: None,
+                        })
                 }),
                 body: None,
             };

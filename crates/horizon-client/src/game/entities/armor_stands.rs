@@ -292,7 +292,8 @@ impl ArmorStandAssets {
 /// asset, in vanilla's layer type for that slot (a baby's `humanoid_baby` for
 /// every slot, leggings' `humanoid_leggings`, else `humanoid`). A stack with no
 /// asset, or worn in another slot, has none: `carved_pumpkin` and a stick in
-/// the chest slot draw no layer (`shouldRender`). The body slot's stack
+/// the chest slot draw no layer (`shouldRender`). `EquipmentLayerRenderer.renderLayers`
+/// adds the stack's trim on every layer type but `humanoid_baby`. The body slot's stack
 /// draws its asset's `wolf_body` layers on a wolf (`WolfArmorLayer`) and
 /// `horse_body` on a horse (`SimpleEquipmentLayer`), whatever slot the asset
 /// names.
@@ -325,7 +326,12 @@ pub(super) fn worn_equipment_layers<'a>(
         } else {
             "humanoid"
         };
-        assets.equipment.get(&asset)?.get(kind).map(Vec::as_slice)
+        let layers = assets.equipment.get(&asset)?.get(kind)?;
+        let trim = (kind != "humanoid_baby")
+            .then(|| assets.trim_texture(&asset, kind, stack))
+            .flatten()
+            .map(|t| t.sprite());
+        Some(horizon_client::mobs::render::WornPiece { layers, trim })
     });
     horizon_client::mobs::render::WornArmor { armor, body }
 }
@@ -516,7 +522,8 @@ impl Game<'_> {
             self.armor
                 .iter()
                 .chain(guests.flat_map(|g| g.armor.iter()))
-                .chain(self.mobs.iter().flat_map(|m| {
+                // A baby's `humanoid_baby` layers carry no trim.
+                .chain(self.mobs.iter().filter(|m| !m.is_baby()).flat_map(|m| {
                     horizon_items::equipment::ARMOR.map(|slot| &m.extra.equipment[slot])
                 }))
                 .zip(
@@ -3100,6 +3107,16 @@ mod worn_equipment_tests {
                         ),
                     ),
                     (
+                        "data/minecraft/trim_pattern/coast.json".into(),
+                        Resource::bytes(br#"{"asset_id":"minecraft:coast"}"#.to_vec()),
+                    ),
+                    (
+                        "data/minecraft/trim_material/gold.json".into(),
+                        Resource::bytes(
+                            br#"{"palette_id":"minecraft:trims/color_palettes/gold"}"#.to_vec(),
+                        ),
+                    ),
+                    (
                         "assets/minecraft/equipment/leather.json".into(),
                         json(
                             r#"{"humanoid_baby":[
@@ -3237,6 +3254,44 @@ mod worn_equipment_tests {
             .equipment
             .set(CHEST, Some(worn("minecraft:carved_pumpkin", "chest", None)));
         assert!(textures(&m, &assets).is_empty());
+    }
+    /// `EquipmentLayerRenderer.renderLayers`: a mob's trimmed armour draws the
+    /// trim over its layers, white, on the slot's model; a baby's
+    /// `humanoid_baby` layers draw none (#20884).
+    #[test]
+    fn a_mobs_trimmed_armour_draws_the_trim_over_it_except_on_a_baby() {
+        use horizon_items::equipment::{CHEST, LEGS};
+        let assets = assets();
+        let mut m = husk();
+        let mut chest = worn("minecraft:iron_chestplate", "chest", Some("minecraft:iron"));
+        chest.data_mut().trim = Some(("minecraft:gold".into(), "minecraft:coast".into()));
+        let mut legs = worn("minecraft:iron_leggings", "legs", Some("minecraft:iron"));
+        legs.data_mut().trim = Some(("minecraft:gold".into(), "minecraft:coast".into()));
+        m.extra.equipment.set(CHEST, Some(chest));
+        m.extra.equipment.set(LEGS, Some(legs));
+        let gold = "minecraft:trims/color_palettes/gold";
+        assert_eq!(
+            textures(&m, &assets),
+            [
+                "entity/equipment/humanoid/iron".to_owned(),
+                format!("horizon/trim/minecraft:trims/entity/humanoid/coast/{gold}"),
+                "entity/equipment/humanoid_leggings/iron".to_owned(),
+                format!("horizon/trim/minecraft:trims/entity/humanoid_leggings/coast/{gold}"),
+            ]
+        );
+        let items = Items::for_tests(Default::default());
+        let worn = worn_equipment_layers(&m, &items, &assets);
+        let layers = horizon_client::mobs::render::layers(&m, 0.0, &worn);
+        assert_eq!(layers[1].color, 0xFFFF_FFFF);
+        assert_eq!(&*layers[1].model, "husk#chestplate");
+        m.extra.age = -24000;
+        assert_eq!(
+            textures(&m, &assets),
+            [
+                "entity/equipment/humanoid_baby/iron",
+                "entity/equipment/humanoid_baby/iron",
+            ]
+        );
     }
     /// `HumanoidArmorLayer.renderArmorPiece`: a baby wears the `humanoid_baby`
     /// layers for every slot (leggings included), an adult the leggings' layers
