@@ -1,3 +1,5 @@
+mod kept_sdk;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -54,13 +56,7 @@ impl Drop for Fixture {
 fn large(path: &Path, limit: u64) {
     fs::File::create(path).unwrap().set_len(limit + 1).unwrap();
 }
-const COMMANDS: &[&[&str]] = &[
-    &["inject", "add", "lower::run", "--kind", "head"],
-    &["inject", "update"],
-    &["inject", "sync", "--repo", "game"],
-    &["internals", "add", "lower::run"],
-    &["internals", "sync"],
-];
+const COMMANDS: &[&[&str]] = &[&["internals", "add", "lower::run"], &["internals", "sync"]];
 #[test]
 #[ignore = "daily"]
 fn bounded_manifest_commands() {
@@ -98,55 +94,48 @@ fn bounded_special_manifests() {
 #[test]
 #[ignore = "daily"]
 fn bounded_catalog_commands() {
-    for (name, relative, commands) in [
-        (
-            "points",
-            format!("{}/build-data/points.json", "a".repeat(40)),
-            &COMMANDS[..2],
-        ),
-        (
-            "old",
-            "old/build-data/internals.json".into(),
-            &COMMANDS[1..2],
-        ),
-        (
-            "internals",
-            format!("{}/build-data/internals.json", "a".repeat(40)),
-            &COMMANDS[..2],
-        ),
-    ] {
-        let f = Fixture::new(name);
-        f.manifest();
-        let cache = f.0.join(".horizon/cache");
-        let current = cache.join("a".repeat(40)).join("build-data");
-        fs::create_dir_all(&current).unwrap();
-        fs::write(cache.join("a".repeat(40)).join("build"), "a".repeat(40)).unwrap();
-        let header = r#""schema":1,"build":{"commit":"c"}"#;
-        fs::write(
-            current.join("internals.json"),
-            format!(r#"{{{header},"internals":[]}}"#),
-        )
-        .unwrap();
-        fs::write(
-            current.join("points.json"),
-            format!(r#"{{{header},"sites":[]}}"#),
-        )
-        .unwrap();
-        let path = cache.join(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        large(&path, 256 << 20);
-        let before = fs::read(f.0.join("horizon-mod.toml")).unwrap();
-        for args in commands {
-            let error = f.run(args);
-            assert!(
-                error.contains(path.file_name().unwrap().to_str().unwrap())
-                    && error.contains("268435456"),
-                "{error}"
-            );
-            assert_eq!(fs::metadata(&path).unwrap().len(), (256 << 20) + 1);
-            assert_eq!(fs::read(f.0.join("horizon-mod.toml")).unwrap(), before);
-        }
-    }
+    // Since `inject` went (#19625) only `internals add` reads a catalog before anything else runs:
+    // the pinned build's internals.json (`internals sync` asks the launcher first).
+    let f = Fixture::new("internals");
+    f.manifest();
+    let entry = f.0.join(".horizon/cache").join("a".repeat(40));
+    fs::create_dir_all(&entry).unwrap();
+    let path = kept_sdk::keep_index(&entry, &"a".repeat(40)).join("internals.json");
+    large(&path, 256 << 20);
+    let before = fs::read(f.0.join("horizon-mod.toml")).unwrap();
+    let error = f.run(COMMANDS[0]);
+    assert!(
+        error.contains("internals.json") && error.contains("268435456"),
+        "{error}"
+    );
+    assert_eq!(fs::metadata(&path).unwrap().len(), (256 << 20) + 1);
+    assert_eq!(fs::read(f.0.join("horizon-mod.toml")).unwrap(), before);
+}
+
+/// `update` reads the old pin's catalog before it repins: an oversized one is refused, and the
+/// manifest stays as it was.
+#[test]
+#[ignore = "daily"]
+fn bounded_update_old_catalog() {
+    let f = Fixture::new("update");
+    f.manifest();
+    let manifest = f.0.join("horizon-mod.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let listed = "internals = [{path='lower::run',hash='stale'}]\n[native]";
+    fs::write(&manifest, text.replace("[native]", listed)).unwrap();
+    let entry = f.0.join(".horizon/cache").join("a".repeat(40));
+    fs::create_dir_all(&entry).unwrap();
+    let path = kept_sdk::keep_index(&entry, &"a".repeat(40)).join("internals.json");
+    large(&path, 256 << 20);
+    let before = fs::read(&manifest).unwrap();
+    let newer = "c".repeat(40);
+    let error = f.run(&["update", "--horizon", &newer]);
+    assert!(
+        error.contains("internals.json") && error.contains("268435456"),
+        "{error}"
+    );
+    assert_eq!(fs::metadata(&path).unwrap().len(), (256 << 20) + 1);
+    assert_eq!(fs::read(&manifest).unwrap(), before);
 }
 
 #[cfg(unix)]
@@ -163,7 +152,7 @@ fn bounded_discovery_reread() {
     )
     .unwrap();
     fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
-    let error = f.run_launcher(COMMANDS[4], launcher.to_str().unwrap());
+    let error = f.run_launcher(COMMANDS[1], launcher.to_str().unwrap());
     assert!(
         error.contains("horizon-mod.toml") && error.contains("33554432"),
         "{error}"
