@@ -1618,8 +1618,14 @@ impl Game<'_> {
         let advanced = !nested && advanced;
         let display = horizon_client::item_tooltip::tooltip_display(stack);
         let mut lines = Vec::new();
-        // `getTooltipLines`' own branch: a tooltip the stack doesn't hide.
-        let shown = !nested && display.name_visible(creative);
+        // `getTooltipLines`: outside a creative tab, a hidden tooltip returns before
+        // `addDetailsToTooltip`, with only `OP_NBT_WARNING` when it applies. A crossbow's
+        // projectile goes to `addDetailsToTooltip` directly, hidden or not.
+        if !nested && !display.name_visible(creative) {
+            self.push_op_warning(stack, &mut lines);
+            return lines;
+        }
+        let shown = !nested;
         if shown {
             let name =
                 horizon_client::item_tooltip::styled_name(stack, || self.stack_hover_name(stack));
@@ -2053,37 +2059,9 @@ impl Game<'_> {
                 );
             }
         }
-        // ItemStack.OP_NBT_WARNING: `BlockItem` and `SpawnEggItem`
-        // `.shouldPrintOpWarning` for a player with game master permission;
-        // a nested projectile has no player. The first line is bold.
-        if !nested
-            && self.ui.registries.permission >= 2
-            && (item_info.is_some_and(|i| i.block.is_some())
-                && block_entity_item::op_warning(stack)
-                || block_entity_item::spawn_egg_op_warning(stack))
-        {
-            for (i, (key, fallback)) in [
-                ("item.op_warning.line1", "Warning:"),
-                (
-                    "item.op_warning.line2",
-                    "Use of this item might lead to command execution.",
-                ),
-                (
-                    "item.op_warning.line3",
-                    "Do not use unless you know the exact contents!",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let text = horizon_client::text::Text::legacy(
-                    &self.translate_with_fallback(key, fallback),
-                );
-                lines.push((
-                    if i == 0 { text.bold() } else { text },
-                    rgba(255, 85, 85, 255),
-                ));
-            }
+        // A nested projectile has no player, so no op warning.
+        if !nested {
+            self.push_op_warning(stack, &mut lines);
         }
         // RegisterTooltipAppendersEvent: each registered appender's lines, where its placement puts them.
         if !appenders.is_empty() {
@@ -2151,6 +2129,46 @@ impl Game<'_> {
         };
         s.relist_stonecutter(&self.menu_env());
         self.station = Some(s);
+    }
+    /// `ItemStack.OP_NBT_WARNING`, when `BlockItem` or `SpawnEggItem`
+    /// `.shouldPrintOpWarning` holds for a player with game master permission.
+    /// The first line is bold.
+    fn push_op_warning(
+        &self,
+        stack: &ItemStack,
+        lines: &mut Vec<(horizon_client::text::Text, u32)>,
+    ) {
+        if self.ui.registries.permission >= 2
+            && (self
+                .items()
+                .get(&stack.item)
+                .is_some_and(|i| i.block.is_some())
+                && block_entity_item::op_warning(stack)
+                || block_entity_item::spawn_egg_op_warning(stack))
+        {
+            for (i, (key, fallback)) in [
+                ("item.op_warning.line1", "Warning:"),
+                (
+                    "item.op_warning.line2",
+                    "Use of this item might lead to command execution.",
+                ),
+                (
+                    "item.op_warning.line3",
+                    "Do not use unless you know the exact contents!",
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let text = horizon_client::text::Text::legacy(
+                    &self.translate_with_fallback(key, fallback),
+                );
+                lines.push((
+                    if i == 0 { text.bold() } else { text },
+                    rgba(255, 85, 85, 255),
+                ));
+            }
+        }
     }
     /// Menu state for the control socket.
     pub(super) fn station_info(&self) -> serde_json::Value {
@@ -2791,7 +2809,8 @@ mod tests {
 
     /// A stick's part adds its line where `Item.appendHoverText` does, after the name and before
     /// the advanced id line; `item_tooltip` (`ItemTooltipEvent`) then gets the whole tooltip, with
-    /// its flags, and its changes are what shows. A stick whose tooltip is hidden asks neither.
+    /// its flags, and its changes are what shows. A stick whose tooltip is hidden asks neither,
+    /// and outside a creative tab its tooltip is empty.
     #[test]
     #[ignore = "daily"]
     fn tooltip_part_lines_come_after_the_name_and_never_for_a_hidden_tooltip() {
@@ -2850,26 +2869,37 @@ mod tests {
                     .map(|(text, _)| text.plain())
                     .collect();
                 assert_eq!(lines, ["Stick", "part", "minecraft:stick", "event"]);
-                // `hide_tooltip`: no name, and the part isn't asked; the advanced lines stay.
-                let mut hidden = stick.clone();
-                hidden.data_mut().set_other(
-                    "minecraft:tooltip_display",
-                    Some(horizon_core::nbt::Tag::compound([(
-                        "hide_tooltip",
-                        horizon_core::nbt::Tag::Byte(1),
-                    )])),
-                );
+                // `hide_tooltip` (`ItemStack.getTooltipLines`): no tooltip at all, not even
+                // the advanced id and component count, and the part isn't asked.
+                let hide = |stack: &super::ItemStack| {
+                    let mut hidden = stack.clone();
+                    hidden.data_mut().set_other(
+                        "minecraft:tooltip_display",
+                        Some(horizon_core::nbt::Tag::compound([(
+                            "hide_tooltip",
+                            horizon_core::nbt::Tag::Byte(1),
+                        )])),
+                    );
+                    hidden
+                };
+                let hidden = hide(&stick);
                 let lines: Vec<String> = game
                     .stack_tooltip_lines(&hidden, false, false)
                     .iter()
                     .map(|(text, _)| text.plain())
                     .collect();
-                assert!(
-                    !lines
-                        .iter()
-                        .any(|l| l == "Stick" || l == "part" || l == "event"),
-                    "{lines:?}"
-                );
+                assert!(lines.is_empty(), "{lines:?}");
+                // Nor a smithing template's `Item.appendHoverText` description.
+                let template = hide(&super::ItemStack::new(
+                    "minecraft:netherite_upgrade_smithing_template",
+                    1,
+                ));
+                let lines: Vec<String> = game
+                    .stack_tooltip_lines(&template, false, false)
+                    .iter()
+                    .map(|(text, _)| text.plain())
+                    .collect();
+                assert!(lines.is_empty(), "{lines:?}");
                 // The creative screen's inventory and hotbar slots aren't creative
                 // tab slots: still hidden there.
                 game.set_screen(super::Screen::Creative);
