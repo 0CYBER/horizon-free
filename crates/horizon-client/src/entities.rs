@@ -1810,6 +1810,7 @@ pub struct ItemFrame {
     pub drop_chance: f32,
     pub fixed: bool,
     pub invisible: bool,
+    /// Ticks lived (`Entity.tickCount`); survival is rechecked every 100 ticks.
     pub check_interval: u32,
     /// `Entity.getCustomName` (`CustomName`), copied onto the dropped frame.
     pub custom_name: Option<horizon_core::nbt::Tag>,

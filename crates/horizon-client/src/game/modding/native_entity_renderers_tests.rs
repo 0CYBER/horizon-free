@@ -136,6 +136,42 @@ fn a_registration_for_a_vanilla_type_is_kept_silently() {
     assert_eq!(unknown, Vec::<String>::new());
 }
 
+#[test]
+fn item_frame_and_glow_item_frame_resolve_to_their_own_slots() {
+    let (empty, unknown) = resolve(&[]);
+    assert!(unknown.is_empty());
+    assert!(empty.item_frame(false).is_none());
+    assert!(empty.item_frame(true).is_none());
+
+    let (plain_only, unknown) = resolve(&["minecraft:item_frame"]);
+    assert!(unknown.is_empty());
+    assert!(plain_only.item_frame(false).is_some());
+    assert!(plain_only.item_frame(true).is_none());
+
+    let (glow_only, unknown) = resolve(&["minecraft:glow_item_frame"]);
+    assert!(unknown.is_empty());
+    assert!(glow_only.item_frame(false).is_none());
+    assert!(glow_only.item_frame(true).is_some());
+
+    let plain_renderer = Raised::new(10.0) as Arc<dyn EntityRenderer>;
+    let glow_renderer = Raised::new(20.0) as Arc<dyn EntityRenderer>;
+    let registered = BTreeMap::from([
+        ("minecraft:item_frame".to_owned(), plain_renderer.clone()),
+        ("minecraft:glow_item_frame".to_owned(), glow_renderer.clone()),
+    ]);
+    let (both, unknown) =
+        EntityRendererTable::resolve(&registered, &TYPES, &Default::default(), |_| false);
+    assert!(unknown.is_empty());
+    assert!(Arc::ptr_eq(
+        &both.item_frame(false).unwrap().inner,
+        &plain_renderer
+    ));
+    assert!(Arc::ptr_eq(
+        &both.item_frame(true).unwrap().inner,
+        &glow_renderer
+    ));
+}
+
 /// The renderers the scene's mod registers: `ruby:bolt` twice (`first` 100 blocks up, then
 /// `second` 200 up), `minecraft:oak_boat` (`boat`, 300 up) and `ruby:spike` (`spike`, failing its
 /// first call). `ruby:dart` has none.
