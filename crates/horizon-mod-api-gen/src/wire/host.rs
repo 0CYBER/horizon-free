@@ -558,6 +558,15 @@ impl Cx {
         .enumerate()
     {
         let is_held = id >= imports.len();
+        // Keep the named imports and their typed replies for existing guests, but never
+        // resolve a native host for these calls. Input dispatch is not clipboard permission.
+        if let Some((.., denied)) = super::WASM_DENIED
+            .iter()
+            .find(|(owner, name, _)| *owner == m.owner && *name == m.name)
+        {
+            writeln!(code, "{id} => out.put_owned({denied}),").unwrap();
+            continue;
+        }
         if (super::fallible_frame_accessor(m).is_none()
             && ((resource(&m.ret) && !supported_resource(&m.ret))
                 || (has_frame(&m.ret) && !resource(&m.ret))))
