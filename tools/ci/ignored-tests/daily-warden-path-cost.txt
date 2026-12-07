@@ -1,0 +1,2 @@
+# The warden's path finder costs steps by horizontal distance only (#20679).
+horizon-client-lib mobs::path::tests::horizontal_step_cost_leaves_a_climbs_height_out_of_the_walked_distance lib daily resources

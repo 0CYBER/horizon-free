@@ -362,6 +362,11 @@ impl Node {
         );
         (dx * dx + dy * dy + dz * dz).sqrt()
     }
+    /// `Node.distanceToXZ`: the distance with the height left out.
+    fn distance_xz(&self, x: i32, z: i32) -> f32 {
+        let (dx, dz) = ((x - self.x) as f32, (z - self.z) as f32);
+        (dx * dx + dz * dz).sqrt()
+    }
     fn manhattan(&self, x: i32, y: i32, z: i32) -> f32 {
         ((x - self.x).abs() + (y - self.y).abs() + (z - self.z).abs()) as f32
     }
@@ -508,6 +513,9 @@ pub struct Finder<'a, 'w> {
     fire_tag: FireTag<'w>,
     last_chunk: Cell<Option<CachedChunk<'w>>>,
     mob_on_rail: Cell<Option<bool>>,
+    /// `PathFinder.distance` costs a step by its horizontal distance only:
+    /// the warden's path finder (`Warden.createNavigation`).
+    horizontal_step_cost: bool,
 }
 
 impl<'a, 'w> Drop for Finder<'a, 'w> {
@@ -641,7 +649,15 @@ impl<'a, 'w> Finder<'a, 'w> {
             fire_tag: FireTag::of(w.block_tags),
             last_chunk: Cell::new(None),
             mob_on_rail: Cell::new(None),
+            horizontal_step_cost: false,
         }
+    }
+    /// `Warden.createNavigation`'s `PathFinder`, whose `distance` is
+    /// `Node.distanceToXZ`: a step's walked distance and `g` cost leave its
+    /// height out. The heuristic and the start cut-off stay 3D.
+    pub fn horizontal_step_cost(mut self, on: bool) -> Self {
+        self.horizontal_step_cost = on;
+        self
     }
     /// Mob.getPathfindingMalus; AmphibiousNodeEvaluator.prepare overrides three
     /// maluses for the duration of the query.
@@ -1705,7 +1721,12 @@ impl<'a, 'w> Finder<'a, 'w> {
                     let c = &self.nodes[current as usize];
                     (c.x, c.y, c.z, c.g, c.walked)
                 };
-                let distance = self.nodes[neighbor as usize].distance(cx, cy, cz);
+                // `PathFinder.distance(current, neighbor)`.
+                let distance = if self.horizontal_step_cost {
+                    self.nodes[neighbor as usize].distance_xz(cx, cz)
+                } else {
+                    self.nodes[neighbor as usize].distance(cx, cy, cz)
+                };
                 let walked = cw + distance;
                 self.nodes[neighbor as usize].walked = walked;
                 let tentative = cg + distance + self.nodes[neighbor as usize].cost_malus;
@@ -2164,6 +2185,52 @@ mod tests {
             can_walk_over_fences: false,
             stands_on_lava: false,
         }
+    }
+
+    /// `Warden.createNavigation`: its path finder walks a staircase of eight
+    /// one-block steps on eight blocks of `walkedDistance`, so a 10-block
+    /// path limit reaches the top; the shared finder walks it on 8·√2 ≈ 11.3.
+    #[test]
+    #[ignore = "daily"]
+    fn horizontal_step_cost_leaves_a_climbs_height_out_of_the_walked_distance() {
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                world
+                    .chunks
+                    .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                for x in 0..=12 {
+                    for z in 0..=4 {
+                        world.set(x, 64, z, stone).unwrap();
+                    }
+                }
+                // Columns rising one block a step along x = 3..=10.
+                for step in 1..=8 {
+                    for y in 65..65 + step {
+                        world.set(2 + step, y, 2, stone).unwrap();
+                    }
+                }
+            },
+            |w, _| {
+                let mob = test_path_mob(Vec3::new(2.5, 65.0, 2.5), 0.6, 1.8);
+                let top = [[10, 73, 2]];
+                let find = |horizontal: bool| {
+                    Finder::new(w, &mob, Evaluator::Walk)
+                        .horizontal_step_cost(horizontal)
+                        .find(&top, 10.0, 0, 512)
+                };
+                let shared = find(false).expect("a partial path");
+                assert!(!shared.reached, "3D steps walk past the 10-block limit");
+                let warden = find(true).expect("a path");
+                assert!(warden.reached, "horizontal steps stay inside the limit");
+                assert_eq!(warden.nodes.last().map(|n| [n.x, n.y, n.z]), Some(top[0]));
+            },
+        );
+        assert!(
+            ran,
+            "prepared vanilla test resources required for daily test"
+        );
     }
 
     #[test]
