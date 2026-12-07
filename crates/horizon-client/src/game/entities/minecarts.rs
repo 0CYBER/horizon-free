@@ -5,6 +5,9 @@
 //! furnace and TNT variants, saving, and `AbstractMinecartRenderer`'s old
 //! rail-following render with the display block.
 #[cfg(test)]
+#[path = "minecarts/dismount_tests.rs"]
+mod dismount_tests;
+#[cfg(test)]
 #[path = "minecarts/lifetime_tests.rs"]
 mod lifetime_tests;
 #[path = "minecarts/save_lending.rs"]
@@ -17,12 +20,12 @@ use horizon_client::actions::Action;
 use horizon_client::entity_rules::EntityRules;
 use horizon_client::mobs::seen_grid::SeenGrid;
 use horizon_client::{
-    blocks::Fluid,
     containers::BlockEntity,
     items::ItemStack,
     mesher::Vertex,
     mobs::{Species, Who, anim::Poses, riders},
     particles::{ParticleOptions, ParticleType},
+    pose::{Dimensions, Pose},
     random_source,
     scoreboard::pushable_by,
     sound_engine::{BLOCKS, CartSound, PlayResult, SoundInstance, Sounds},
@@ -1626,7 +1629,7 @@ impl Game<'_> {
         true
     }
     /// `getDismountLocationForPassenger`: beside the cart's motion direction,
-    /// else on top.
+    /// else on top, in the pose that fits there (`LivingEntity.setPose`).
     pub(super) fn dismount_cart(&mut self, i: usize) {
         let id = self.carts[i].id;
         if self.riding == Some(id) && !self.native_may_leave(id) {
@@ -1636,46 +1639,101 @@ impl Game<'_> {
         if self.dismount_in_portal(self.carts[i].position) {
             return;
         }
-        let target = self.cart_player_dismount_target(i);
+        let poses = self
+            .player
+            .as_ref()
+            .map_or_else(Vec::new, super::mounts::rider_poses);
+        let (target, pose) = self.cart_player_dismount(i, &poses);
         let from = self.player.as_ref().map(|player| player.position);
         if let Some(p) = self.player.as_mut() {
             p.position = target;
             p.velocity = Vec3::ZERO;
+            if let Some(pose) = pose
+                && let Err(e) = p.set_pose(pose)
+            {
+                log::warn!("cart dismount pose: {e}");
+            }
         }
         section_steps::tell_player(self, from.map(|from| (from, target)));
     }
-    /// Where the cart at `i` lets a player off.
-    pub(super) fn cart_player_dismount_target(&self, i: usize) -> Vec3 {
+    /// `AbstractMinecart.getDismountLocationForPassenger` for a player whose box
+    /// in each of `Player.getDismountPoses` is `poses`: the first pose, then
+    /// height (`POSE_DISMOUNT_HEIGHTS`), then cell beside the cart
+    /// (`DismountHelper.offsetsForDirection`) with a floor under
+    /// `nonClimbableShape` and room for the box (`canDismountTo`: no block
+    /// collision, inside the border; fluids don't count). Else the top of the
+    /// cart (`Entity.getDismountLocationForPassenger`) in the first pose that
+    /// fits under the ceiling there (`findCeilingFrom`). The pose is the one
+    /// to set, `None` when none fits.
+    pub(super) fn cart_player_dismount(
+        &self,
+        i: usize,
+        poses: &[(Pose, Dimensions)],
+    ) -> (Vec3, Option<Pose>) {
+        use horizon_core::geometry::{Axis, VoxelShape, block_floor_height};
         let c = &self.carts[i];
         let (bx, by, bz) = (
             c.position.x.floor() as i32,
             c.position.y.floor() as i32,
             c.position.z.floor() as i32,
         );
-        let mut target = None;
         let face = cart_motion_face(c.yaw, c.flipped, self.minecart_improvements());
-        'search: for dy in [0, 1, -1] {
-            for (dx, dz) in dismount_offsets(face) {
-                let (x, y, z) = (bx + dx, by + dy, bz + dz);
-                let below = self.res.facts().get(self.world.block(x, y - 1, z));
-                let here = self.res.facts().get(self.world.block(x, y, z));
-                let head = self.res.facts().get(self.world.block(x, y + 1, z));
-                if (below.full_collision || below.legacy_solid)
-                    && !here.full_collision
-                    && !head.full_collision
-                    && here.fluid == Fluid::None
-                {
-                    target = Some(Vec3::new(
-                        f64::from(x) + 0.5,
-                        f64::from(y),
-                        f64::from(z) + 0.5,
-                    ));
-                    break 'search;
+        let offsets = dismount_offsets(face);
+        let level = self.stand_up_level();
+        for &(pose, dimensions) in poses {
+            let reach = f64::from(dimensions.width.min(1.0) / 2.0);
+            let heights: &[i32] = if pose == Pose::Swimming {
+                &[0, 1]
+            } else {
+                &[0, 1, -1]
+            };
+            for &dy in heights {
+                for (dx, dz) in offsets {
+                    let p = [bx + dx, by + dy, bz + dz];
+                    let shape = level.non_climbable_shape(p);
+                    let below = std::cell::OnceCell::<VoxelShape>::new();
+                    let floor = block_floor_height(&shape, || {
+                        below.get_or_init(|| level.non_climbable_shape([p[0], p[1] - 1, p[2]]))
+                    });
+                    // DismountHelper.isBlockFloorValid.
+                    if floor.is_infinite() || floor >= 1.0 {
+                        continue;
+                    }
+                    // Vec3.upFromBottomCenterOf.
+                    let at = Vec3::new(
+                        f64::from(p[0]) + 0.5,
+                        f64::from(p[1]) + floor,
+                        f64::from(p[2]) + 0.5,
+                    );
+                    let bounds = Aabb::new(
+                        Vec3::new(at.x - reach, at.y, at.z - reach),
+                        Vec3::new(
+                            at.x + reach,
+                            at.y + f64::from(dimensions.height),
+                            at.z + reach,
+                        ),
+                    );
+                    if self.can_dismount_to(bounds) {
+                        return (at, Some(pose));
+                    }
                 }
             }
         }
         let top = c.bounds().max_position().y;
-        target.unwrap_or(Vec3::new(c.position.x, top, c.position.z))
+        let ty = top.floor() as i32;
+        let fit = poses.iter().find_map(|&(pose, dimensions)| {
+            let height = f64::from(dimensions.height);
+            let blocks = (top - f64::from(ty) + height).ceil() as i32;
+            // DismountHelper.findCeilingFrom with the plain collision shapes.
+            let ceiling = (0..blocks)
+                .find_map(|y| {
+                    let shape = self.block_collision_shape([bx, ty + y, bz]);
+                    (!shape.is_empty()).then(|| f64::from(ty + y) + shape.min(Axis::Y))
+                })
+                .unwrap_or(f64::INFINITY);
+            (top + height <= ceiling).then_some(pose)
+        });
+        (Vec3::new(c.position.x, top, c.position.z), fit)
     }
     /// `MinecartItem.useOn`: a cart on the clicked rail.
     pub(super) fn place_minecart(&mut self, hit: &Hit, stack: &ItemStack) -> bool {

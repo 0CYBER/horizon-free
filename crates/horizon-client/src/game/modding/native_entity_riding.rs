@@ -274,7 +274,7 @@ impl Game<'_> {
     /// top, and any other mob beside or on top of it. A mob leaves a boat as a player does, a
     /// cart by vanilla's search, a horse, camel or llama at its side or feet, and any other mob
     /// on top: vanilla's searches for `Animal` and the strider don't reach mobs yet, and those
-    /// for horses, `Animal` and the cart don't reach players. Nothing rides anything else, so
+    /// for horses and `Animal` don't reach players. Nothing rides anything else, so
     /// there it is the top of the box. Reads only: no `mob_ride` or dismount veto is asked and
     /// the passenger's pose stays. `None` for a stale handle, a passenger other than a player
     /// or a mob, a player with no motion state, or a vehicle whose box Horizon does not keep.
