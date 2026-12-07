@@ -85,6 +85,18 @@ pub(super) fn sensor_signal(
         _ => None,
     }
 }
+/// What `tick_vehicle_sculk_events` reads of a minecart or a boat.
+#[derive(Clone, Copy, Debug)]
+struct VehicleMotion {
+    id: u32,
+    at: Vec3,
+    bounds: Aabb,
+    on_ground: bool,
+    /// `Entity.isOnRails`: only a minecart's `onRails`.
+    on_rails: bool,
+    /// `Entity.isInWater`.
+    in_water: bool,
+}
 /// `Entity.moveDist` / `nextStep` and the last state, per entity.
 #[derive(Clone, Copy, Debug)]
 struct Steps {
@@ -113,6 +125,8 @@ pub(super) struct SculkState {
     pub known_revision: Option<u64>,
     // Keyed by mob ids the server gives out: the fast hasher is safe.
     steps: FxHashMap<Who, Steps>,
+    /// The same for each minecart and boat, by entity id.
+    vehicle_steps: FxHashMap<u32, Steps>,
     /// Items that have fallen since last touching the ground or water.
     falling_items: HashSet<u32>,
     /// The vehicle each rider had last tick and where it stood.
@@ -205,11 +219,13 @@ impl SculkState {
         std::mem::swap(&mut self.last_health, &mut other.last_health);
     }
 
-    /// Exchange the level-held parts (its sculk block entities and the
-    /// chunks scanned for them) with another level's (game/world/levels.rs).
+    /// Exchange the level-held parts (its sculk block entities, the chunks
+    /// scanned for them, and its minecarts' and boats' steps) with another
+    /// level's (game/world/levels.rs).
     pub(super) fn swap_level(&mut self, other: &mut Self) {
         std::mem::swap(&mut self.index, &mut other.index);
         std::mem::swap(&mut self.known, &mut other.known);
+        std::mem::swap(&mut self.vehicle_steps, &mut other.vehicle_steps);
     }
 }
 /// An insertion-ordered set of block positions (`Level.blockEntityTickers`
@@ -2268,6 +2284,7 @@ impl Game<'_> {
     fn tick_entity_events(&mut self) {
         self.tick_player_sculk_events();
         self.tick_mob_sculk_events();
+        self.tick_vehicle_sculk_events();
         if !self.sculk.falling_items.is_empty() {
             let present: HashSet<u32> = self.dropped.iter().map(|item| item.id).collect();
             self.sculk.falling_items.retain(|id| present.contains(id));
@@ -2804,6 +2821,106 @@ impl Game<'_> {
             }
         }
     }
+    /// `Entity.move`'s emission for minecarts and boats: their
+    /// `getMovementEmission` is `EVENTS` (`AbstractMinecart`, `AbstractBoat`),
+    /// so a moving one posts `step` and `swim` like a walking mob, without
+    /// the sounds. Only those in entity-ticking chunks move (`ServerLevel.tick`);
+    /// one standing elsewhere just keeps its spot, so a move made meanwhile
+    /// (a command) walks nowhere.
+    fn tick_vehicle_sculk_events(&mut self) {
+        if self.carts.is_empty() && self.boats.is_empty() {
+            self.sculk.vehicle_steps.clear();
+            return;
+        }
+        let carts = self.carts.iter().map(|c| VehicleMotion {
+            id: c.id,
+            at: c.position,
+            bounds: c.bounds(),
+            on_ground: c.on_ground,
+            on_rails: c.on_rails,
+            in_water: c.in_water,
+        });
+        let boats = self.boats.iter().map(|b| VehicleMotion {
+            id: b.id,
+            at: b.position,
+            bounds: b.bounds(),
+            on_ground: b.on_ground,
+            on_rails: false,
+            in_water: b.in_liquid(),
+        });
+        let vehicles: Vec<VehicleMotion> = carts.chain(boats).collect();
+        let present: FxHashSet<u32> = vehicles.iter().map(|v| v.id).collect();
+        self.sculk
+            .vehicle_steps
+            .retain(|id, _| present.contains(id));
+        let ticking = self.entity_ticking_area();
+        for v in vehicles {
+            let ticked = ticking(v.at.x.floor() as i32, v.at.z.floor() as i32);
+            self.vehicle_motion_events(v, ticked);
+        }
+    }
+    /// `Entity.applyMovementEmissionAndPlaySound` with `EVENTS` for a vehicle
+    /// that is no passenger, from where it stood when last seen.
+    /// `vibrationAndSoundEffectsFromBlock` steps on the block at `getOnPos`
+    /// while it is on the ground, on a climbable block or `isOnRails`, so a
+    /// minecart rolling on rails steps with the rail as the affected state.
+    fn vehicle_motion_events(&mut self, v: VehicleMotion, ticked: bool) {
+        let at = [v.at.x, v.at.y, v.at.z];
+        let entry = self.sculk.vehicle_steps.entry(v.id).or_insert(Steps {
+            move_dist: 0.0,
+            next_step: 1.0,
+            last: at,
+            on_ground: v.on_ground,
+            in_water: v.in_water,
+        });
+        let last = entry.last;
+        entry.last = at;
+        entry.on_ground = v.on_ground;
+        entry.in_water = v.in_water;
+        // Standing still adds nothing, and nothing is due after the last step.
+        if !ticked || last == at {
+            return;
+        }
+        let (dx, dy, dz) = (at[0] - last[0], at[1] - last[1], at[2] - last[2]);
+        self.sculk_prepare();
+        // Entity.getOnPos: mainSupportingBlockPos on the ground, else the
+        // block 1.0E-5 below the feet.
+        let on_pos = v
+            .on_ground
+            .then(|| self.supporting_block(v.at, v.bounds))
+            .flatten()
+            .map(|p| [p.x, p.y, p.z])
+            .unwrap_or([
+                at[0].floor() as i32,
+                (at[1] - 1.0e-5).floor() as i32,
+                at[2].floor() as i32,
+            ]);
+        let state = self.world.block(on_pos[0], on_pos[1], on_pos[2]);
+        let climbable = self.state_is(&self.sculk.tables.climbable, state);
+        let travelled = if climbable {
+            ((dx * dx + dy * dy + dz * dz).sqrt() * f64::from(0.6f32)) as f32
+        } else {
+            ((dx * dx + dz * dz).sqrt() * f64::from(0.6f32)) as f32
+        };
+        let Some(entry) = self.sculk.vehicle_steps.get_mut(&v.id) else {
+            return;
+        };
+        entry.move_dist += travelled;
+        let move_dist = entry.move_dist;
+        if move_dist <= entry.next_step || self.res.facts().is_air(state) {
+            return;
+        }
+        // A vehicle never swims (`isSwimming`).
+        if v.on_ground || climbable || v.on_rails {
+            entry.next_step = (move_dist as i32).wrapping_add(1) as f32;
+            self.post_game_event_with("minecraft:step", at, |g| {
+                g.entity_event_context(v.id, Some(state))
+            });
+        } else if v.in_water {
+            entry.next_step = (move_dist as i32).wrapping_add(1) as f32;
+            self.post_game_event_with("minecraft:swim", at, |g| g.entity_event_context(v.id, None));
+        }
+    }
     /// `LivingEntity.die` with the catalyst's reach: a death event at the
     /// mob's position.
     pub(super) fn sculk_mob_died(&mut self, m: &Mob) {
@@ -3064,6 +3181,114 @@ mod tests {
             assert!(
                 game.shrieker_shrieking(state),
                 "the shrieker answers the player"
+            );
+        });
+    }
+
+    /// Places a sculk sensor at (6, 64, 4), moves the vehicle the test put in
+    /// the level 0.4 blocks along x each tick from x 0.5 at height `y`, and
+    /// returns what the sensor heard: the event and its source.
+    fn vehicle_heard(
+        game: &mut Game<'_>,
+        y: f64,
+        moved: impl Fn(&mut Game<'_>, Vec3),
+    ) -> Option<(&'static str, Option<EventSource>)> {
+        let sensor = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:sculk_sensor")
+            .unwrap();
+        game.world.set(6, 64, 4, sensor).unwrap();
+        game.sculk_sync_index();
+        for tick in 0..10 {
+            moved(game, Vec3::new(0.5 + 0.4 * f64::from(tick), y, 1.5));
+            game.tick_entity_events();
+        }
+        game.sculk_entity((6, 64, 4))
+            .unwrap()
+            .vibration
+            .selector
+            .current
+            .map(|(info, _)| (info.event, info.source))
+    }
+
+    /// `AbstractMinecart.getMovementEmission` is `EVENTS` and `isOnRails`
+    /// counts as stepping: a cart rolling on rails is heard as `step`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_minecart_rolling_on_rails_steps_for_a_sensor() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use horizon_client::chunk::Chunk;
+        use horizon_gameplay::minecarts::{CartKind, Minecart};
+        use std::sync::Arc;
+
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.sculk_prepare();
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let (stone, rail) = {
+                let registry = &game.pack.assets.registry;
+                (
+                    registry.default_state("minecraft:stone").unwrap(),
+                    registry.default_state("minecraft:rail").unwrap(),
+                )
+            };
+            for x in 0..8 {
+                game.world.set(x, 63, 1, stone).unwrap();
+                game.world.set(x, 64, 1, rail).unwrap();
+            }
+            let mut cart = Minecart::new(71, CartKind::Rideable, Vec3::new(0.5, 64.0625, 1.5));
+            cart.on_rails = true;
+            game.carts.push(cart);
+            let heard = vehicle_heard(game, 64.0625, |game, at| {
+                game.carts.update(0, |c| c.position = at);
+            });
+            assert_eq!(
+                heard,
+                Some(("minecraft:step", Some(EventSource::Entity(71))))
+            );
+        });
+    }
+
+    /// `AbstractBoat.getMovementEmission` is `EVENTS` too: a boat moving on
+    /// water, neither on the ground nor on rails, is heard as `swim`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_boat_moving_on_water_swims_for_a_sensor() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use horizon_client::chunk::Chunk;
+        use horizon_gameplay::boats::{Boat, Status};
+        use std::sync::Arc;
+
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.sculk_prepare();
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let water = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:water")
+                .unwrap();
+            for x in 0..8 {
+                for z in 0..3 {
+                    game.world.set(x, 64, z, water).unwrap();
+                }
+            }
+            let mut boat = Boat::new(72, "oak".into(), Vec3::new(0.5, 64.5, 1.5), 0.0);
+            boat.status = Status::InWater;
+            game.boats.push(boat);
+            let heard = vehicle_heard(game, 64.5, |game, at| {
+                game.boats.update(0, |b| b.position = at);
+            });
+            assert_eq!(
+                heard,
+                Some(("minecraft:swim", Some(EventSource::Entity(72))))
             );
         });
     }
