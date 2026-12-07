@@ -1129,6 +1129,10 @@ impl Game<'_> {
                 if p.event == 21 {
                     self.start_guardian_sound(p.id as u32);
                 }
+                // ArmorStand.handleEntityEvent 32: a first hit's sound and wobble.
+                if p.event == super::super::armor_stands::ARMOR_STAND_HIT_EVENT {
+                    self.armor_stand_hit_event(p.id as u32);
+                }
                 // ZombieVillager.handleEntityEvent 16: the cure starts.
                 if p.event == 16 {
                     self.zombie_villager_cure_sound(p.id as u32);
