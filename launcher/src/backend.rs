@@ -454,7 +454,7 @@ pub const LAUNCHER_APPIMAGE_ASSET: Option<&str> = Some("horizon-launcher-linux-x
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 pub const LAUNCHER_APPIMAGE_ASSET: Option<&str> = None;
 
-const LAUNCHER_BINARY: &str = if cfg!(windows) {
+pub(crate) const LAUNCHER_BINARY: &str = if cfg!(windows) {
     "horizon-launcher.exe"
 } else {
     "horizon-launcher"
