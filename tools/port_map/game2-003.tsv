@@ -75,8 +75,8 @@ Creaking.canUsePortal	port	crates/horizon-client/src/mobs/creaking.rs::can_use_p
 Creaking.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	home_pos is read back as the transient home
 Creaking.checkEyeBlink	inline	crates/horizon-client/src/mobs/creaking.rs::animate	eye flicker timing on the dying creaking
 Creaking.knockback	port	crates/horizon-client/src/mobs.rs::Mob::knockback
-Creaking.CreakingPathNavigation.createPathFinder	missing		no home-distance node evaluator: `m.extra.home` is read for damage, tearing down and the save, never by the pathfinder
-Creaking.HomeNodeEvaluator.getPathType	missing		no node is marked blocked for being more than 32 blocks from the heart
+Creaking.CreakingPathNavigation.createPathFinder	port	crates/horizon-client/src/mobs/nav.rs::Mob::path_mob	a heart-bound creaking's home goes to the path finder as `PathMob.home`
+Creaking.HomeNodeEvaluator.getPathType	port	crates/horizon-client/src/mobs/path.rs::Finder::beyond_home	checked first in `compute_path_type`, under every evaluator's own path type
 Creaking.getHurtSound	port	crates/horizon-client/src/mobs/ai.rs::voice_sounds	the sway while it is bound to a heart, `Monster.getHurtSound` (the hostile hurt) otherwise
 CreakingAi.initCoreActivity	port	crates/horizon-client/src/mobs/monster_brain.rs::creaking_packages	core swim, look-at-target and move sink
 CreakingAi.initIdleActivity	port	crates/horizon-client/src/mobs/monster_brain.rs::creaking_packages	idle: attack active creakings, look sometimes, stroll, look-walk or do nothing
