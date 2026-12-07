@@ -2268,6 +2268,19 @@ impl Remote {
             .filter(|id| **id != self.profile)
             .count()
     }
+    /// `ClientPacketListener.enforcesSecureChat()`: `canValidateProfileKeys() &&
+    /// serverEnforcesSecureChat`. None while the server enforces it and the services' keys are
+    /// still on their way.
+    pub(super) fn client_enforces_secure_chat(&self) -> Option<bool> {
+        if !self.enforces_secure_chat {
+            return Some(false);
+        }
+        match &*self.services_keys.lock().unwrap_or_else(|e| e.into_inner()) {
+            ServicesKeys::Ready(_) => Some(true),
+            ServicesKeys::Missing => Some(false),
+            ServicesKeys::Pending => None,
+        }
+    }
     /// `PlayerInfo.getMessageValidator().updateAndValidate(message)` for `message.sender`.
     fn validate_chat(
         &mut self,

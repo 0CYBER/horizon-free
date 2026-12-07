@@ -111,6 +111,10 @@ impl Game<'_> {
                     r.reduced_debug_info = p.reduced_debug_info;
                     r.do_limited_crafting = p.limited_crafting;
                 }
+                // handleLogin: a server that doesn't enforce secure chat warns once a connection.
+                self.insecure_chat
+                    .logged_in(self.connection_has_server_data());
+                self.add_insecure_chat_toast();
                 self.bind_local_player_residency();
                 self.refresh_debug_renderers();
                 // LocalPlayer.setReducedDebugInfo always rebuilds, also on a second login.
