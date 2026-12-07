@@ -36,7 +36,8 @@ Only after this fetch does the launcher resolve the actual staged workspace **of
 The game's locked packages, checksums and dependency graph stay immutable. A different mod-owned
 version may coexist where Cargo permits it. If a requested version would replace a game version,
 the build refuses it rather than updating the game. A native library with conflicting providers
-cannot be silently substituted. The mod compiles its own copy of every registry package it uses,
+cannot be silently substituted: only on Linux, and only the SDK's own provider at its exact
+crates.io version, may provide it again. The mod compiles its own copy of every registry package it uses,
 so its features may differ from the game's: the edges they add must be in the mod's lock, and they
 must not introduce unpinned packages or move a locked version.
 
@@ -68,7 +69,19 @@ Runtime native libraries emitted by registry builds are collected only from mana
 Cargo directories. Host-only build tools and proc macros are not packaged into the game. Conflicting
 native providers or output filenames, escaping outputs, relative native search paths, and bundled
 framework outputs are refused explicitly. System libraries remain system dependencies. These
-restrictions do not trigger a source fallback.
+restrictions do not trigger a source fallback. The mod's copy of the SDK's own provider (for
+example `alsa-sys`, which binds the system's `libasound`) is kept only if both sides share one
+shared library: each mod library the provider is linked into needs a `lib<name>.so*` soname for
+each library the provider links, the prebuilt game needs the same soname, and that mod library
+searches no folder the provider named. Otherwise it is refused after compiling: a provider that compiles or bundles a
+native library (such as `ring`), a static link, or a game whose own copy is static. A provider
+whose `links` names no library (such as `rayon-core`) is kept, with its own state beside the
+game's.
+
+On Linux, no file a build installs beside the game may stand in for a system library the game
+loads: a file named as, or with the soname of, a library the game needs and doesn't ship (such
+as another dependency's bundled `libasound.so.2`) is refused, because the game's folder comes
+before the system's when libraries are looked up.
 
 ## Local crates
 

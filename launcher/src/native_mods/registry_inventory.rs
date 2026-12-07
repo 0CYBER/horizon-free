@@ -13,6 +13,14 @@ pub struct NativeLink {
     pub library: String,
 }
 
+/// The SDK's own crates.io provider of a native library, compiled again for the mod, and the
+/// refusal its build gets unless the mod and the game share its library.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Provider {
+    pub id: String,
+    pub refusal: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Inventory {
     pub added_crates: usize,
@@ -66,7 +74,7 @@ struct Kind {
 
 #[derive(Deserialize)]
 pub(super) struct Package {
-    id: String,
+    pub id: String,
     pub name: String,
     pub version: String,
     pub source: Option<String>,
@@ -118,6 +126,17 @@ fn tree_package(label: &str) -> Option<(&str, &str, Option<&Path>)> {
 
 impl Metadata {
     fn reachable(&self, runtime: bool) -> Result<BTreeSet<&str>, String> {
+        let members = self.workspace_members.iter().map(String::as_str).collect();
+        self.reachable_from(members, runtime, &BTreeSet::new())
+    }
+
+    /// The packages `seeds` reach, not going past the packages in `stop`.
+    fn reachable_from<'a>(
+        &'a self,
+        seeds: Vec<&'a str>,
+        runtime: bool,
+        stop: &BTreeSet<&str>,
+    ) -> Result<BTreeSet<&'a str>, String> {
         let nodes: std::collections::BTreeMap<_, _> = self
             .resolve
             .nodes
@@ -129,9 +148,12 @@ impl Metadata {
             .iter()
             .map(|package| (package.id.as_str(), package))
             .collect();
-        let mut pending: Vec<_> = self.workspace_members.iter().map(String::as_str).collect();
+        let mut pending = seeds;
         let mut reachable = BTreeSet::new();
         while let Some(id) = pending.pop() {
+            if stop.contains(id) {
+                continue;
+            }
             let package = packages.get(id).ok_or("Cargo metadata: missing package")?;
             if runtime
                 && package
@@ -163,6 +185,32 @@ impl Metadata {
             );
         }
         Ok(reachable)
+    }
+
+    /// The staged mods (by manifest) whose own libraries link `package`: reached through their
+    /// runtime dependencies, but not through another staged mod, whose library links it itself.
+    pub fn linking(&self, package: &str, roots: &[PathBuf]) -> Result<Vec<usize>, String> {
+        let ids = roots
+            .iter()
+            .map(|root| {
+                self.packages
+                    .iter()
+                    .find(|candidate| candidate.manifest_path == *root)
+                    .map(|candidate| candidate.id.as_str())
+                    .ok_or("Cargo metadata: missing staged mod")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut linking = Vec::new();
+        for (index, &root) in ids.iter().enumerate() {
+            let others = ids.iter().copied().filter(|&id| id != root).collect();
+            if self
+                .reachable_from(vec![root], true, &others)?
+                .contains(package)
+            {
+                linking.push(index);
+            }
+        }
+        Ok(linking)
     }
 
     pub fn runtime_packages(&self) -> Result<BTreeSet<String>, String> {
@@ -321,12 +369,14 @@ impl Metadata {
         &self,
         game: &super::registry_lock::RegistryLock,
         links: &[NativeLink],
-    ) -> Result<Inventory, String> {
+        sdk: &super::registry_lock::RegistryLock,
+    ) -> Result<(Inventory, Vec<Provider>), String> {
         let reachable = self.reachable(false)?;
         let runtime = self.reachable(true)?;
         let mut scripts = BTreeSet::new();
         let mut macros = BTreeSet::new();
         let mut added = BTreeSet::new();
+        let mut providers = Vec::new();
         for package in &self.packages {
             if package.source.is_none() || !reachable.contains(package.id.as_str()) {
                 continue;
@@ -338,7 +388,28 @@ impl Metadata {
                 .filter(|_| runtime.contains(package.id.as_str()))
             {
                 if let Some(existing) = links.iter().find(|claim| &claim.library == library) {
-                    return Err(format!("Native library {library}: mod package {} {} would compile a second provider of SDK package {} {}; the prebuilt game cannot be relinked with a different provider", package.name, package.version, existing.name, existing.version));
+                    // On Linux, the SDK's own crates.io provider, compiled again: a second Rust
+                    // copy of a binding to a shared system library links beside the game's. The
+                    // built ELF libraries must then prove that the mod and the game need the same
+                    // shared library (`registry_runtime::Outputs::system_providers`).
+                    let crates_io = horizon_addresses::CARGO_CRATES_IO_SOURCE;
+                    let refusal = format!("Native library {library}: mod package {} {} would compile a second provider of SDK package {} {}; the prebuilt game cannot be relinked with a different provider", package.name, package.version, existing.name, existing.version);
+                    if !cfg!(target_os = "linux")
+                        || existing.name != package.name
+                        || existing.version != package.version
+                        || package.source.as_deref() != Some(crates_io)
+                        || !sdk.packages.keys().any(|id| {
+                            id.name == package.name
+                                && id.version.to_string() == package.version
+                                && id.source == crates_io
+                        })
+                    {
+                        return Err(refusal);
+                    }
+                    providers.push(Provider {
+                        id: package.id.clone(),
+                        refusal,
+                    });
                 }
             }
             if game
@@ -364,11 +435,14 @@ impl Metadata {
                 macros.insert(label);
             }
         }
-        Ok(Inventory {
-            added_crates: added.len(),
-            build_scripts: scripts.into_iter().collect(),
-            proc_macros: macros.into_iter().collect(),
-        })
+        Ok((
+            Inventory {
+                added_crates: added.len(),
+                build_scripts: scripts.into_iter().collect(),
+                proc_macros: macros.into_iter().collect(),
+            },
+            providers,
+        ))
     }
 }
 
@@ -535,10 +609,38 @@ mod tests {
         );
     }
 
+    use super::super::registry_lock::RegistryLock;
+    /// The SDK's lock, holding the fixture's `native-sys 2.0.0` from `source`.
+    fn sdk_lock(source: &str) -> RegistryLock {
+        RegistryLock::parse(&format!(
+            "version=4
+[[package]]
+name='native-sys'
+version='2.0.0'
+{source}"
+        ))
+        .unwrap()
+    }
+    fn crates_io() -> String {
+        format!(
+            "source='{}'
+checksum='{}'
+",
+            horizon_addresses::CARGO_CRATES_IO_SOURCE,
+            "a".repeat(64)
+        )
+    }
+    fn link(name: &str, version: &str) -> NativeLink {
+        NativeLink {
+            name: name.into(),
+            version: version.into(),
+            library: "example".into(),
+        }
+    }
     #[test]
     fn consent_counts_only_reachable_build_packages_and_names_executable_code() {
-        let inventory = metadata()
-            .inventory(&super::super::registry_lock::RegistryLock::default(), &[])
+        let (inventory, _) = metadata()
+            .inventory(&RegistryLock::default(), &[], &RegistryLock::default())
             .unwrap();
         assert_eq!(inventory.added_crates, 2);
         assert_eq!(inventory.build_scripts, ["native-sys 2.0.0"]);
@@ -548,14 +650,11 @@ mod tests {
     fn host_build_dependencies_do_not_claim_a_game_runtime_native_library() {
         let mut metadata = metadata();
         metadata.resolve.nodes[0].deps[0].dep_kinds[0].kind = Some("build".into());
-        let inventory = metadata
+        let (inventory, _) = metadata
             .inventory(
-                &super::super::registry_lock::RegistryLock::default(),
-                &[NativeLink {
-                    name: "sdk-sys".into(),
-                    version: "1.0.0".into(),
-                    library: "example".into(),
-                }],
+                &RegistryLock::default(),
+                &[link("sdk-sys", "1.0.0")],
+                &RegistryLock::default(),
             )
             .unwrap();
         assert_eq!(inventory.build_scripts, ["native-sys 2.0.0"]);
@@ -566,16 +665,69 @@ mod tests {
     fn a_second_native_provider_is_refused_with_both_packages_versions_and_library() {
         let error = metadata()
             .inventory(
-                &super::super::registry_lock::RegistryLock::default(),
-                &[NativeLink {
-                    name: "sdk-sys".into(),
-                    version: "1.0.0".into(),
-                    library: "example".into(),
-                }],
+                &RegistryLock::default(),
+                &[link("sdk-sys", "1.0.0")],
+                &RegistryLock::default(),
             )
             .unwrap_err();
         for detail in ["native-sys", "2.0.0", "sdk-sys", "1.0.0", "example"] {
             assert!(error.contains(detail), "{error}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_sdks_exact_crates_io_provider_is_compiled_again_for_a_system_only_check() {
+        let (inventory, providers) = metadata()
+            .inventory(
+                &RegistryLock::default(),
+                &[link("native-sys", "2.0.0")],
+                &sdk_lock(&crates_io()),
+            )
+            .unwrap();
+        assert_eq!(
+            providers,
+            [Provider {
+                id: "script".into(),
+                refusal: "Native library example: mod package native-sys 2.0.0 would compile a second provider of SDK package native-sys 2.0.0; the prebuilt game cannot be relinked with a different provider".into(),
+            }]
+        );
+        // The consent prompt still counts the mod's own copy.
+        assert_eq!(inventory.added_crates, 2);
+        assert_eq!(inventory.build_scripts, ["native-sys 2.0.0"]);
+    }
+
+    #[test]
+    fn the_sdk_providers_name_and_version_from_another_source_or_version_is_refused() {
+        // The SDK's provider is a local (patched or workspace) crate of the same name and version.
+        let local = metadata().inventory(
+            &RegistryLock::default(),
+            &[link("native-sys", "2.0.0")],
+            &sdk_lock(""),
+        );
+        // Outside Linux the exception is off: there is no ELF proof of a shared library.
+        #[cfg(not(target_os = "linux"))]
+        metadata()
+            .inventory(
+                &RegistryLock::default(),
+                &[link("native-sys", "2.0.0")],
+                &sdk_lock(&crates_io()),
+            )
+            .unwrap_err();
+        // The SDK's provider is another crates.io version.
+        let mut metadata = metadata();
+        metadata.packages[1].version = "2.0.1".into();
+        let version = metadata.inventory(
+            &RegistryLock::default(),
+            &[link("native-sys", "2.0.0")],
+            &sdk_lock(&crates_io()),
+        );
+        for result in [local, version] {
+            let error = result.unwrap_err();
+            assert!(
+                error.contains("second provider of SDK package native-sys 2.0.0"),
+                "{error}"
+            );
         }
     }
 }
