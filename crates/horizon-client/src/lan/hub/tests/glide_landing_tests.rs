@@ -5,6 +5,7 @@ use super::pending_move_tests::{InboxItem, standing, tick_end};
 use super::*;
 
 #[test]
+#[ignore = "daily"]
 fn a_glide_that_lands_on_a_flat_floor_opens_the_landing_window() {
     let root = std::env::var_os("HORIZON_TEST_RESOURCES")
         .map(std::path::PathBuf::from)

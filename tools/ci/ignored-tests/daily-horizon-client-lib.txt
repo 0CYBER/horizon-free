@@ -76,6 +76,7 @@ horizon-client-lib item_render::special_parts_tests::a_parts_tint_reaches_the_ve
 horizon-client-lib lan::conn::tests::profession_mod_missing_refused_before_pairing lib daily child-process
 horizon-client-lib lan::entity::tests::send_on_threads_matches_send_in_order lib daily slow
 horizon-client-lib lan::hub::tests::collision_exclusion_tests::the_server_checks_a_guests_moves_through_the_same_exclusions_as_its_client lib daily resources
+horizon-client-lib lan::hub::tests::glide_landing_tests::a_glide_that_lands_on_a_flat_floor_opens_the_landing_window lib daily resources
 horizon-client-lib lan::hub::tests::requeue_matches_the_scan lib daily slow
 horizon-client-lib lan::io_pool::memory_progress_tests::tcp_server_resumes_only_from_writable_readiness lib daily network
 horizon-client-lib lan::io_pool::tests::a_close_ends_a_disconnect_the_client_does_not_take lib daily network
