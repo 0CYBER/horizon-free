@@ -1081,6 +1081,11 @@ pub fn main() -> horizon_client::Result<()> {
                     // Set once the brain exists (below).
                     x if x.starts_with("cooldown=") => {}
                     "dead" => m.health = 0.0,
+                    // An armadillo's state (Armadillo.switchToState).
+                    x if x.starts_with("state=") => horizon_client::mobs::armadillo::set_state(
+                        &mut m,
+                        horizon_client::mobs::armadillo::state_by_name(Some(&x[6..])),
+                    ),
                     // effect=<name>:<amplifier>, never running out.
                     x if x.starts_with("effect=") => {
                         let (name, amp) = x[7..].split_once(':').unwrap();

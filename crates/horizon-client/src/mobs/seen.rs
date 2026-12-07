@@ -117,6 +117,9 @@ pub struct Seen {
     pub huntable: bool,
     /// A happy ghast's `isOnStillTimeout` (a player on its back holds it).
     pub still: bool,
+    /// `Armadillo.isScared`: rolling, rolled up or unrolling (spiders avoid
+    /// only an armadillo that isn't).
+    pub armadillo_scared: bool,
     /// `Entity.isVehicle`: something rides it.
     pub carrying: bool,
     /// Pushes given or taken so far this tick, while the collision cap is on.
