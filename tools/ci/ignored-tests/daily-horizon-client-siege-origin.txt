@@ -1,0 +1,2 @@
+# Village siege zombie finalized at the world origin (#20758), using prepared vanilla resources.
+horizon-client game::raids::siege_origin_tests::siege_zombie_rolls_at_the_origins_difficulty lib daily resources

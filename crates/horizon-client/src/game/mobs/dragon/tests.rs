@@ -1673,6 +1673,7 @@ fn the_server_sends_a_dragons_silence_and_never_its_flaps_or_growls() {
             let ambient = dragon_sounds(game, "minecraft:entity.ender_dragon.ambient");
             assert_eq!(ambient == 0, silent, "{ambient} ambient sounds");
         }
+    });
 }
 
 /// `EnderDragonFight.abortRespawnSequence` resets only the spike crystals: a
