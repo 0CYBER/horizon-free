@@ -472,6 +472,9 @@ pub(super) struct FightPlayer {
     pub(super) alive: bool,
     creative: bool,
     spectator: bool,
+    /// `LivingEntity.getVisibilityPercent(level, dragon)`: how far into a
+    /// targeting range the dragon notices the player.
+    visibility: f64,
 }
 impl FightPlayer {
     /// `Player.canBeSeenAsEnemy`: alive, neither creative nor spectator.
@@ -479,23 +482,45 @@ impl FightPlayer {
         self.alive && !self.creative && !self.spectator
     }
 }
-/// `TargetingConditions.forCombat` (visibility aside) in
-/// `Level.getNearestPlayer`: the enemy nearest `at` among `players`, within
-/// `range` of the dragon at `from` and passing `selector`; none on Peaceful.
+/// `LivingEntity.getVisibilityPercent(level, dragon)`: 0.8 while sneaking
+/// (`isDiscrete`), and 0.7 times the armour cover (at least 0.1) while
+/// invisible, before `Game::dragon_visibility`'s hook and clamp. No worn mob
+/// head lowers it for the dragon.
+fn visibility_percent(sneaking: bool, invisible: bool, armor_cover: f32) -> f64 {
+    let mut visibility = 1.0;
+    if sneaking {
+        visibility *= 0.8;
+    }
+    if invisible {
+        visibility *= 0.7 * f64::from(armor_cover.max(0.1));
+    }
+    visibility
+}
+/// The share of a player's armour slots filled (`getArmorCoverPercentage`).
+fn armor_cover<T>(armor: &[Option<T>; 4]) -> f32 {
+    armor.iter().filter(|a| a.is_some()).count() as f32 / 4.0
+}
+/// `Level.getNearestPlayer(conditions, dragon, x, y, z)` with the dragon's
+/// `TargetingConditions.forCombat`: the enemy nearest `at` among `players`,
+/// passing `selector` and, with a `range`, within it of the dragon at `from`.
+/// With the dragon as targeter `TargetingConditions.test` takes
+/// `EnderDragon.canAttack` (`canBeSeenAsEnemy`, no Peaceful test) and scales
+/// the range by the player's visibility, to no less than 2 blocks.
 fn nearest_enemy(
     players: &[FightPlayer],
-    peaceful: bool,
     at: Vec3,
     range: Option<(Vec3, f64)>,
     selector: impl Fn(&FightPlayer) -> bool,
 ) -> Option<FightPlayer> {
-    if peaceful {
-        return None;
-    }
     players
         .iter()
         .filter(|p| p.enemy() && selector(p))
-        .filter(|p| range.is_none_or(|(from, r)| p.position.distance_squared(from) <= r * r))
+        .filter(|p| {
+            range.is_none_or(|(from, r)| {
+                let reach = (r * p.visibility).max(2.0);
+                p.position.distance_squared(from) <= reach * reach
+            })
+        })
         .min_by(|a, b| {
             a.position
                 .distance_squared(at)
@@ -1335,6 +1360,14 @@ impl Game<'_> {
                 alive: !p.health.dead_or_dying(),
                 creative: self.creative,
                 spectator: self.spectator(),
+                visibility: self.dragon_visibility(
+                    horizon_client::lan::playerdata::ints_uuid(self.acting_uuid()),
+                    visibility_percent(
+                        self.keys.held(horizon_client::actions::Action::Sneak),
+                        self.potions.effects.get("invisibility").is_some(),
+                        armor_cover(&self.armor),
+                    ),
+                ),
             });
         }
         if let Some(h) = self.lan.as_ref() {
@@ -1347,10 +1380,30 @@ impl Game<'_> {
                     alive: !g.dead,
                     creative: g.creative(),
                     spectator: g.spectator(),
+                    visibility: self.dragon_visibility(
+                        g.uuid,
+                        visibility_percent(
+                            g.sneaking,
+                            g.effects.get("invisibility").is_some(),
+                            armor_cover(&g.armor),
+                        ),
+                    ),
                 });
             }
         }
         out
+    }
+    /// The end of `LivingEntity.getVisibilityPercent(level, dragon)` for the
+    /// player `uuid`: a mod's `living_visibility` scales it, then it clamps to
+    /// 0..=10 as vanilla's does.
+    fn dragon_visibility(&self, uuid: u128, visibility: f64) -> f64 {
+        let scaled = match (self.dragon.as_ref(), self.player(uuid)) {
+            (Some(d), Some(player)) => {
+                self.scaled_visibility(|_| player.entity(), d.id, visibility)
+            }
+            _ => visibility,
+        };
+        scaled.clamp(0.0, 10.0)
     }
     /// Run `f` as the fight's player `who` (a guest's turn, its knockback
     /// sent to its client).
@@ -1585,13 +1638,16 @@ impl Game<'_> {
         // EnderDragonFight.onCrystalDestroyed.
         self.count_crystals();
         // EnderDragon.onCrystalDestroyed: the player behind the damage, else
-        // the one nearest the crystal's block (`CRYSTAL_DESTROY_TARGETING`,
-        // whose range `TargetingConditions.test` skips without a targeter).
+        // the one nearest the crystal's block (`CRYSTAL_DESTROY_TARGETING`).
+        // Its search has no targeter, so `TargetingConditions.test` skips the
+        // range and refuses everyone on Peaceful.
         let player = by.or_else(|| {
+            if self.ui.difficulty == 0 {
+                return None;
+            }
             let p = c.position;
             let at = Vec3::new(p.x.floor(), p.y.floor(), p.z.floor());
-            let peaceful = self.ui.difficulty == 0;
-            nearest_enemy(&self.fight_players(), peaceful, at, None, |_| true).map(|p| p.who)
+            nearest_enemy(&self.fight_players(), at, None, |_| true).map(|p| p.who)
         });
         let Some(d) = self.dragon.as_mut() else {
             return;
@@ -2289,7 +2345,6 @@ impl Game<'_> {
     /// One phase server tick (`doServerTick`).
     fn tick_phase(&mut self) {
         let players = self.fight_players();
-        let peaceful = self.ui.difficulty == 0;
         // A crystal destroyed since: strafe the player it named.
         if let Some(d) = self.dragon.as_mut()
             && let Some(who) = d.strafe_request.take()
@@ -2345,9 +2400,7 @@ impl Game<'_> {
                                 target: None,
                             });
                             chosen = true;
-                        } else if let Some(nearest) =
-                            nearest_enemy(&players, peaceful, egg, None, |_| true)
-                        {
+                        } else if let Some(nearest) = nearest_enemy(&players, egg, None, |_| true) {
                             let dist = nearest.position.distance_squared(egg_centre) / 512.0;
                             let r = &mut self.dragon.as_mut().expect("dragon").random;
                             if r.next_int_bound((dist + 2.0) as i32).unwrap_or(1) == 0
@@ -2454,7 +2507,7 @@ impl Game<'_> {
                     if path.as_ref().is_none_or(|p| p.0.done()) {
                         let current = self.closest_node(pos.x, pos.y, pos.z);
                         // NEAR_EGG_TARGETING: the enemy nearest the egg.
-                        let near_egg = nearest_enemy(&players, peaceful, egg, None, |_| true);
+                        let near_egg = nearest_enemy(&players, egg, None, |_| true);
                         let target_node = match near_egg.map(|p| p.position) {
                             Some(pp) => {
                                 let aim = glam::DVec2::new(pp.x, pp.z).normalize_or_zero();
@@ -2528,7 +2581,7 @@ impl Game<'_> {
             Phase::Scanning { time } => {
                 *time += 1;
                 // scanTargeting: within 20 blocks, at most 10 above or below.
-                let near = nearest_enemy(&players, peaceful, pos, Some((pos, 20.0)), |p| {
+                let near = nearest_enemy(&players, pos, Some((pos, 20.0)), |p| {
                     (p.position.y - pos.y).abs() <= 10.0
                 })
                 .map(|p| p.position);
@@ -2570,8 +2623,7 @@ impl Game<'_> {
                     }
                 } else if *time >= 100 {
                     // CHARGE_TARGETING: within 150 blocks.
-                    let charge =
-                        nearest_enemy(&players, peaceful, pos, Some((pos, 150.0)), |_| true);
+                    let charge = nearest_enemy(&players, pos, Some((pos, 150.0)), |_| true);
                     next = Some(match charge {
                         Some(p) => Phase::Charging {
                             target: Some(p.position),

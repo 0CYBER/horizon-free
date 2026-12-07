@@ -1,0 +1,3 @@
+# The dragon's phase searches on Peaceful: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::dragon::tests::on_peaceful_a_perched_dragon_still_charges_a_player lib daily resources
