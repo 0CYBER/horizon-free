@@ -155,11 +155,11 @@ checks! {
     /// Ground: a move that says it ends on the ground with nothing there to stand on: no-fall (claiming
     /// the ground to skip fall damage) and walking on water. The claim is dropped, so vanilla's
     /// fall damage follows (the player is never sent back: `setback = 0` makes the check log only), and
-    /// a player that keeps claiming is kicked, then banned at the second kick (`ban_after = 2`). A claim standing still isn't
+    /// a player that keeps claiming is kicked; it bans only with a `ban_after` set (0, never, by default). A claim standing still isn't
     /// judged while the server has the player at rest (no fall to skip). On the official server's first two hours (67 players), every player who
     /// wasn't flying or walking on water peaked at level 7 (4 claims standing still in one second); the
     /// ones who were, at 113 to 3749.
-    ground: Ground => GroundConfig [10.0, 15.0, 30.0, 2.0, 2] {}
+    ground: Ground => GroundConfig [10.0, 15.0, 30.0, 2.0, 0] {}
 
     /// Prediction: each move played again from the client's own inputs with vanilla's movement code,
     /// and compared (speed, step, fly, jesus...). Each player's client ticks are recorded
@@ -179,9 +179,9 @@ checks! {
     /// Combat: attacks vanilla's client can't send (`combat`): one with no swing after it (a kill aura
     /// that hides its swing), or a second entity attacked in the same client tick (vanilla attacks the
     /// one entity under the crosshair, picked once a tick). Each flags once; from `setback` on the
-    /// player's attacks are dropped. A vanilla client never trips it, so it acts by default: the first
-    /// kick warns, the second bans (`ban_after = 2`).
-    combat: Combat => CombatConfig [2.0, 5.0, 20.0, 0.5, 2] {}
+    /// player's attacks are dropped. A vanilla client never trips it, so it kicks by default; it bans
+    /// only with a `ban_after` set (0, never, by default).
+    combat: Combat => CombatConfig [2.0, 5.0, 20.0, 0.5, 0] {}
 }
 
 /// How many checks there are.
@@ -532,9 +532,11 @@ mod tests {
 
     #[test]
     fn the_kick_that_reaches_ban_after_bans() {
+        // No check bans by default (`ban_after = 0`): a ban is the operator's choice.
         let c = Config::default();
-        assert_eq!(c.actions(Check::Combat).ban_after, 2);
-        assert_eq!(c.actions(Check::Prediction).ban_after, 0);
+        for &check in Check::ALL {
+            assert_eq!(c.actions(check).ban_after, 0, "{}", check.name());
+        }
         let mut s = Strikes::default();
         assert_eq!(s.kick("a", Check::Combat, 2), (1, false));
         // Another player, another check: their own counts.
