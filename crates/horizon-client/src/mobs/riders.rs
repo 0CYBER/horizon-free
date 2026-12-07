@@ -27,6 +27,11 @@ pub(super) fn scale(m: &Mob) -> f64 {
 fn avatar(m: &Mob) -> bool {
     matches!(&*m.kind.id, "minecraft:player" | "minecraft:mannequin")
 }
+/// `instanceof Mob` for an entity in the mob list: all but players and mannequins (an
+/// `Avatar` is a `LivingEntity`, not a `Mob`).
+pub fn is_mob(m: &Mob) -> bool {
+    !avatar(m)
+}
 /// `EntityType` passenger attachment of a vehicle (before rotation): where a
 /// rider's attachment point sits relative to the vehicle's feet, in its
 /// scale (`getDimensions` scales the attachments with the box).
