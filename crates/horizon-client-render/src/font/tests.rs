@@ -2198,3 +2198,51 @@ fn unreadable_unihex_member_keeps_readable_glyphs_without_caching_partial() {
     assert!(!Arc::ptr_eq(partial_table, full_table));
     assert!(Arc::ptr_eq(full_table, alt_table));
 }
+
+/// A sheet cell no glyph region could hold, taller than the region or wider than the atlas,
+/// is refused before it is copied and draws as the missing glyph, as vanilla's stitcher
+/// gives one no font texture holds: nothing lands outside the atlas, and the region is not
+/// emptied every frame for it. One exactly as wide as the atlas and as tall as the region
+/// fills an empty region, as vanilla's `DynamicAtlasTree` takes an exact fit.
+#[test]
+fn a_cell_no_region_holds_is_the_missing_glyph() {
+    let (tall, wide) = (png(4, 33, |_, _| true), png(11, 8, |_, _| true));
+    let exact = png(10, 32, |_, _| true);
+    let default = br#"{"providers":[{"type":"bitmap","file":"pack:font/tall.png","ascent":7,"chars":["a"]},{"type":"bitmap","file":"pack:font/wide.png","ascent":7,"chars":["b"]},{"type":"bitmap","file":"pack:font/exact.png","ascent":7,"chars":["c"]}]}"#;
+    let root = root(
+        "unheld",
+        &[
+            ("assets/minecraft/font/default.json", default),
+            ("assets/pack/textures/font/tall.png", &tall),
+            ("assets/pack/textures/font/wide.png", &wide),
+            ("assets/pack/textures/font/exact.png", &exact),
+        ],
+    );
+    // A 10 wide atlas whose region has 32 rows: 'a' is 4x33 and 'b' 11x8, a pixel too
+    // tall or too wide, and 'c' 10x32 fits exactly.
+    let font = Font::load(
+        &ResourceSource::directory(root.clone()),
+        &HashMap::new(),
+        &[],
+        (10, 64),
+        (0, 32),
+        white(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let epoch = font.epoch();
+    for c in ['a', 'b', 'a'] {
+        let glyph = font.glyph(c);
+        assert_eq!((glyph.rect.is_none(), glyph.advance), (true, 6.0), "{c}");
+    }
+    assert!(font.take_patches().is_empty());
+    // The pixel between glyphs is not needed past the atlas edge.
+    assert!(font.glyph('c').rect.is_some());
+    let patches = font.take_patches();
+    let placed: Vec<_> = patches
+        .iter()
+        .map(|p| (p.x, p.y, p.width, p.height))
+        .collect();
+    assert_eq!(placed, [(0, 0, 10, 32)]);
+    font.begin_frame();
+    assert_eq!(font.epoch(), epoch);
+}

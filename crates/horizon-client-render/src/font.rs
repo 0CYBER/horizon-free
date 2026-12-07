@@ -1320,8 +1320,36 @@ fn font_ids(source: &ResourceSource) -> Vec<String> {
 }
 
 impl Region {
-    /// Place `w x h` pixels in the region (rows left to right); their atlas
-    /// position, or none when it is full.
+    /// Where `w x h` pixels go next (rows left to right, 1 apart), checked
+    /// before they are made: none when no region could hold them, as no font
+    /// texture holds a glyph larger than itself (`FontTexture.add`), or when
+    /// this one has no room left for them now, which notes it full.
+    fn spot(
+        &mut self,
+        w: u32,
+        h: u32,
+        atlas: (u32, u32),
+        region: (u32, u32),
+    ) -> Option<(u32, u32)> {
+        // Not full: emptying the region would not make room either.
+        if w > atlas.0 || h > region.1 {
+            return None;
+        }
+        let (mut x, mut y) = self.cursor;
+        // The pixel between glyphs, none past the atlas edge: an exact fit is
+        // taken (`DynamicAtlasTree.insert`, from `FontTexture.add`).
+        if x + w > atlas.0 {
+            x = 0;
+            y += self.row + 1;
+        }
+        if y + h > region.1 {
+            self.full = true;
+            return None;
+        }
+        Some((x, y))
+    }
+    /// Place `w x h` pixels in the region at their [`Region::spot`]; their
+    /// atlas position, or none when they don't fit.
     fn place(
         &mut self,
         w: u32,
@@ -1330,15 +1358,9 @@ impl Region {
         atlas: (u32, u32),
         region: (u32, u32),
     ) -> Option<(u32, u32)> {
-        let (mut x, mut y) = self.cursor;
-        if x + w + 1 > atlas.0 {
-            x = 0;
-            y += self.row + 1;
+        let (x, y) = self.spot(w, h, atlas, region)?;
+        if y != self.cursor.1 {
             self.row = 0;
-        }
-        if y + h > region.1 {
-            self.full = true;
-            return None;
         }
         let (ax, ay) = (x, region.0 + y);
         self.pending.push(Patch {
@@ -1782,6 +1804,9 @@ impl Font {
                         Some(BitmapGlyph::Sheet(cell))
                             if !(non_fishy && fishy_advance(cell.glyph.advance)) =>
                         {
+                            // Checked against the region before the cell is copied: a glyph is
+                            // uploaded once its slot is found (`FontTexture.add`).
+                            region.spot(cell.w, cell.h, self.atlas, self.region)?;
                             let Some(rgba) = cell.pixels(strips) else {
                                 continue;
                             };
