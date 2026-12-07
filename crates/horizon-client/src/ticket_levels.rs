@@ -37,6 +37,8 @@
 use crate::fast_hash::FxHashMap;
 use std::sync::Arc;
 
+mod field;
+
 /// `ChunkLevel`'s levels.
 pub const ENTITY_TICKING: u8 = 31;
 pub const BLOCK_TICKING: u8 = 32;
@@ -119,8 +121,9 @@ pub struct Levels(Option<Arc<Map>>, Option<(i32, i32, i32, i32)>);
 
 /// The levels by chunk: a grid over the tickets' bounding box while it is
 /// small (players near each other, the usual case), sparse 16×16 tiles otherwise.
-/// Every block entity, mob and ticking chunk asks each tick. Tiling also avoids
-/// hashing every chunk when a player crossing a chunk boundary rebuilds the map.
+/// Every block entity, mob and ticking chunk asks each tick. An update writes the
+/// chunks whose levels changed into it in place.
+#[derive(Clone)]
 enum Map {
     Grid {
         x0: i32,
@@ -157,6 +160,41 @@ impl Map {
             #[cfg(test)]
             Self::Sparse(map) => map.get(&(x, z)).copied().unwrap_or(NONE),
             Self::Tiled(map) => map.get(x, z),
+        }
+    }
+    /// Sets one chunk's levels. A grid holds every chunk a ticket reaches: any other is `NONE`.
+    fn set(&mut self, (x, z): (i32, i32), levels: (u8, u8)) {
+        match self {
+            Self::Grid {
+                x0,
+                z0,
+                width,
+                depth,
+                cells,
+            } => {
+                let (dx, dz) = (x.wrapping_sub(*x0) as u32, z.wrapping_sub(*z0) as u32);
+                if dx < *width && dz < *depth {
+                    cells[(dz * *width + dx) as usize] = levels;
+                } else {
+                    debug_assert_eq!(levels, NONE, "({x}, {z}) is outside the grid");
+                }
+            }
+            #[cfg(test)]
+            Self::Sparse(map) => {
+                map.insert((x, z), levels);
+            }
+            Self::Tiled(Tiled(tiles)) => {
+                let i = ((z & 15) * 16 + (x & 15)) as usize;
+                match tiles.get_mut(&(x >> 4, z >> 4)) {
+                    Some(tile) => tile[i] = levels,
+                    None if levels != NONE => {
+                        let mut tile = Box::new([NONE; 256]);
+                        tile[i] = levels;
+                        tiles.insert((x >> 4, z >> 4), tile);
+                    }
+                    None => {}
+                }
+            }
         }
     }
     /// Appends to `out` every chunk where random ticks run (`Levels::random_ticking`), ascending
@@ -318,11 +356,13 @@ fn level_changes(old: Option<&Map>, new: Option<&Map>) -> Vec<LevelChange> {
 
 type Tile = Box<[(u8, u8); 256]>;
 
-/// Sparse tiles keep each nearby run of levels contiguous. Construction hashes
-/// once per intersecting tile rather than once per chunk of every ticket.
+/// Sparse tiles keep each nearby run of levels contiguous. A lookup hashes
+/// once per tile rather than once per chunk.
+#[derive(Clone)]
 struct Tiled(FxHashMap<(i32, i32), Tile>);
 impl Tiled {
     /// The same levels as the grid, for tickets too far apart for one.
+    #[cfg(test)]
     fn new(s: &Sources, recording: bool) -> Self {
         let mut map = Self(FxHashMap::default());
         let (view, sim, reach) = reach(s, recording);
@@ -344,7 +384,7 @@ impl Tiled {
         if let Some(arena) = s.dragon {
             map.add(
                 arena,
-                ARENA_RADIUS - i32::from(!recording),
+                ticket_radius(ARENA_LEVEL, recording),
                 ARENA_LEVEL,
                 0,
                 ARENA_LEVEL,
@@ -362,11 +402,13 @@ impl Tiled {
     }
     /// Lower each cell to the minimum of its level and the source plus distance;
     /// loading stays flat within the view distance.
+    #[cfg(test)]
     fn add(&mut self, p: (i32, i32), r: i32, loading: i32, flat: i32, sim: i32) {
         self.add_with(p, r, |d| (loading + (d - flat).max(0), sim + d));
     }
     /// Lower each cell within `r` of `(px, pz)` to the minimum of its levels and `level` at its
     /// distance.
+    #[cfg(test)]
     fn add_with(&mut self, (px, pz): (i32, i32), r: i32, level: impl Fn(i32) -> (i32, i32)) {
         let (x0, z0, x1, z1) = (px - r, pz - r, px + r, pz + r);
         for tz in z0 >> 4..=z1 >> 4 {
@@ -461,12 +503,16 @@ pub struct PortalTicket {
     pub ticks_left: i64,
 }
 
-/// The levels, rebuilt only when their sources change (a player crossing
-/// into another chunk, a distance or a forced chunk changing).
+/// The levels, updated when their sources change (a player crossing into
+/// another chunk, a forced chunk or a portal ticket coming or going): only the
+/// chunks whose levels change are touched. A distance changing, the tickets
+/// starting or stopping (`None`), or a listener coming or going rebuilds them.
 #[derive(Default)]
 pub struct ChunkTickets {
     sources: Option<Sources>,
     levels: Levels,
+    /// What the levels are kept from, for the held sources.
+    fields: field::Propagated,
     portal: Vec<PortalTicket>,
     /// Whether [`Self::update`] keeps the level changes it makes.
     recording: bool,
@@ -507,16 +553,58 @@ impl ChunkTickets {
         if sources == self.sources {
             return;
         }
-        let levels = match sources.as_ref() {
-            Some(s) => {
-                let map = Some(Arc::new(compute(s, self.recording)));
-                // Tickets with no random tick of their own still get a box, an
-                // empty one: `None` is for a game with no tickets at all.
-                Levels(map, Some(random_bounds(s).unwrap_or((1, 1, 0, 0))))
+        match (self.sources.take(), sources) {
+            (Some(old), Some(new))
+                if field::Params::new(&old, self.recording)
+                    == field::Params::new(&new, self.recording) =>
+            {
+                self.advance(&old, new);
             }
-            None => Levels(None, None),
+            (old, new) => {
+                self.sources = old;
+                self.rebuild(new, self.recording);
+            }
+        }
+    }
+
+    /// Moves the levels from the `old` tickets to the `new` ones, which share their distances.
+    fn advance(&mut self, old: &Sources, new: Sources) {
+        self.fields.apply(old, &new);
+        self.fields.propagate();
+        if let Some(map) = self
+            .fields
+            .fit(self.levels.0.as_deref(), source_box(&new, self.recording))
+        {
+            self.levels.0 = Some(Arc::new(map));
+        }
+        // No copy of the levels outlives the tick that took it, so this writes in place.
+        let map = Arc::make_mut(self.levels.0.as_mut().expect("levels for held tickets"));
+        self.fields
+            .finish(Some(map), self.recording.then_some(&mut self.changes));
+        self.levels.1 = Some(new_bounds(&new));
+        self.sources = Some(new);
+    }
+
+    /// The levels of `sources` from nothing, and with `emit` the changes from the levels before.
+    fn rebuild(&mut self, sources: Option<Sources>, emit: bool) {
+        let levels = match &sources {
+            Some(s) => {
+                self.fields = field::Propagated::new(field::Params::new(s, self.recording));
+                self.fields.apply(&Sources::default(), s);
+                self.fields.propagate();
+                self.fields.finish(None, None);
+                let map = self
+                    .fields
+                    .fit(None, source_box(s, self.recording))
+                    .expect("a map for new tickets");
+                Levels(Some(Arc::new(map)), Some(new_bounds(s)))
+            }
+            None => {
+                self.fields = field::Propagated::default();
+                Levels(None, None)
+            }
         };
-        if self.recording {
+        if emit {
             self.changes
                 .extend(level_changes(self.levels.0.as_deref(), levels.0.as_deref()));
         }
@@ -538,10 +626,11 @@ impl ChunkTickets {
     /// baseline without emitting changes; unchanged modes do no work.
     pub fn record_changes(&mut self, on: bool) {
         if self.recording != on {
-            if let Some(s) = &self.sources {
-                self.levels.0 = Some(Arc::new(compute(s, on)));
-            }
             self.recording = on;
+            if self.sources.is_some() {
+                let sources = self.sources.take();
+                self.rebuild(sources, false);
+            }
         }
         if !on {
             self.changes.clear();
@@ -707,6 +796,13 @@ fn random_bounds(s: &Sources) -> Option<(i32, i32, i32, i32)> {
     })
 }
 
+/// The random-tick box of a level with tickets: tickets with no random tick of
+/// their own still get one, an empty one, as `None` is for a game with no
+/// tickets at all.
+fn new_bounds(s: &Sources) -> (i32, i32, i32, i32) {
+    random_bounds(s).unwrap_or((1, 1, 0, 0))
+}
+
 /// How far a player's tickets reach, and the simulation ticket's level.
 fn reach(s: &Sources, recording: bool) -> (i32, i32, i32) {
     let view = s.view_distance.clamp(0, 32);
@@ -719,8 +815,10 @@ fn reach(s: &Sources, recording: bool) -> (i32, i32, i32) {
     (view, player_sim, reach)
 }
 
-fn compute(s: &Sources, recording: bool) -> Map {
-    let (view, player_sim, reach) = reach(s, recording);
+/// The box that holds every chunk a ticket gives a level of `FULL` or lower,
+/// `None` with no tickets.
+fn source_box(s: &Sources, recording: bool) -> Option<(i64, i64, i64, i64)> {
+    let (_, _, reach) = reach(s, recording);
     let boxes = s
         .players
         .iter()
@@ -731,9 +829,12 @@ fn compute(s: &Sources, recording: bool) -> Map {
                 .iter()
                 .map(|&(p, level)| (p, ticket_radius(level, recording))),
         )
-        .chain(s.dragon.map(|arena| (arena, ARENA_RADIUS)))
+        .chain(
+            s.dragon
+                .map(|arena| (arena, ticket_radius(ARENA_LEVEL, recording))),
+        )
         .chain(s.viewed.iter().map(|t| (t.center, t.reach(recording))));
-    let Some((x0, z0, x1, z1)) = boxes.fold(None, |b, ((x, z), r)| {
+    boxes.fold(None, |b, ((x, z), r)| {
         let (lo_x, lo_z, hi_x, hi_z) = (
             i64::from(x) - i64::from(r),
             i64::from(z) - i64::from(r),
@@ -744,7 +845,14 @@ fn compute(s: &Sources, recording: bool) -> Map {
             None => (lo_x, lo_z, hi_x, hi_z),
             Some((a, b, c, d)) => (lo_x.min(a), lo_z.min(b), hi_x.max(c), hi_z.max(d)),
         })
-    }) else {
+    })
+}
+
+/// Every level from scratch: the reference the kept levels are tested against.
+#[cfg(test)]
+fn compute(s: &Sources, recording: bool) -> Map {
+    let (view, player_sim, reach) = reach(s, recording);
+    let Some((x0, z0, x1, z1)) = source_box(s, recording) else {
         return Map::Tiled(Tiled(FxHashMap::default()));
     };
     let (width, depth) = ((x1 - x0 + 1) as u64, (z1 - z0 + 1) as u64);
@@ -790,8 +898,9 @@ fn compute(s: &Sources, recording: bool) -> Map {
         }
     }
     if let Some((ax, az)) = s.dragon {
-        for dz in -ARENA_RADIUS..=ARENA_RADIUS {
-            for dx in -ARENA_RADIUS..=ARENA_RADIUS {
+        let r = ticket_radius(ARENA_LEVEL, recording);
+        for dz in -r..=r {
+            for dx in -r..=r {
                 let level = ARENA_LEVEL + dx.abs().max(dz.abs());
                 lower(ax + dx, az + dz, level, level);
             }
@@ -1579,6 +1688,145 @@ mod tests {
         }
     }
 
+    /// Tickets come, go and move at random: after every update the kept levels are the ones
+    /// `compute` builds from scratch, all around every ticket, and with a listener the changes
+    /// taken lead, chunk by chunk, from the levels before to the levels after.
+    #[test]
+    fn kept_levels_match_a_rebuild_through_random_steps() {
+        for recording in [false, true] {
+            let mut seed = 0x2545_f491_4f6c_dd1du64 ^ u64::from(recording);
+            let mut next = move |n: i32| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % n as u64) as i32
+            };
+            let mut t = ChunkTickets::default();
+            t.record_changes(recording);
+            let mut s = Sources {
+                view_distance: 4,
+                simulation_distance: 6,
+                ..Sources::default()
+            };
+            // The loading levels below `UNLOADED` that the taken changes lead to.
+            let mut told: FxHashMap<(i32, i32), u8> = FxHashMap::default();
+            let (mut grids, mut tiles) = (0, 0);
+            for step in 0..600 {
+                let near = |next: &mut dyn FnMut(i32) -> i32| (next(81) - 40, next(81) - 40);
+                match next(16) {
+                    0..=4 if !s.players.is_empty() => {
+                        let i = next(s.players.len() as i32) as usize;
+                        let (dx, dz) = (next(7) - 3, next(7) - 3);
+                        s.players[i].0 += dx;
+                        s.players[i].1 += dz;
+                    }
+                    5 if !s.players.is_empty() => {
+                        let i = next(s.players.len() as i32) as usize;
+                        s.players[i] = if next(4) == 0 {
+                            (next(6001) - 3000, next(6001) - 3000)
+                        } else {
+                            near(&mut next)
+                        };
+                    }
+                    0..=6 => s.players.push(near(&mut next)),
+                    7 if !s.players.is_empty() => {
+                        s.players.swap_remove(next(s.players.len() as i32) as usize);
+                    }
+                    8 => s.forced.push(near(&mut next)),
+                    9 if !s.forced.is_empty() => {
+                        s.forced.swap_remove(next(s.forced.len() as i32) as usize);
+                    }
+                    10 => t.add(PortalTicket {
+                        chunk: near(&mut next),
+                        level: [PORTAL_LEVEL, 12, 31, 32, 33, 40][next(6) as usize],
+                        ticks_left: 5,
+                    }),
+                    11 if !t.portal.is_empty() => {
+                        t.portal.swap_remove(next(t.portal.len() as i32) as usize);
+                    }
+                    12 => s.dragon = s.dragon.is_none().then(|| near(&mut next)),
+                    13 => s.viewed.push(ViewedTicket {
+                        center: near(&mut next),
+                        radius: next(5),
+                        ticking: next(2) == 0,
+                    }),
+                    14 if !s.viewed.is_empty() => {
+                        s.viewed.swap_remove(next(s.viewed.len() as i32) as usize);
+                    }
+                    _ if next(3) == 0 => {
+                        s.view_distance = next(13);
+                        s.simulation_distance = next(13);
+                    }
+                    _ => {}
+                }
+                let none = next(50) == 0;
+                t.update((!none).then(|| s.clone()));
+                let held = t.sources.clone();
+                let changes = t.take_changes();
+                assert!(
+                    changes.windows(2).all(|w| w[0].chunk < w[1].chunk),
+                    "step {step}: one change a chunk, by chunk"
+                );
+                let Some(held) = held else {
+                    assert!(t.levels.0.is_none() && t.levels.1.is_none());
+                    assert!(changes.iter().all(|c| c.new == UNLOADED));
+                    told.clear();
+                    continue;
+                };
+                let (got, want) = (t.levels(), compute(&held, recording));
+                let map = got.0.as_deref().unwrap();
+                match map {
+                    Map::Grid { .. } => grids += 1,
+                    _ => tiles += 1,
+                }
+                assert_eq!(got.1, Some(new_bounds(&held)), "step {step}");
+                let (_, _, reach) = reach(&held, true);
+                let around = held
+                    .players
+                    .iter()
+                    .map(|&p| (p, reach))
+                    .chain(held.forced.iter().map(|&f| (f, 2)))
+                    .chain(
+                        held.portal
+                            .iter()
+                            .map(|&(p, l)| (p, ticket_radius(l, true))),
+                    )
+                    .chain(held.dragon.map(|a| (a, ARENA_RADIUS)))
+                    .chain(held.viewed.iter().map(|v| (v.center, v.reach(true))));
+                for ((cx, cz), r) in around {
+                    for z in cz - r - 2..=cz + r + 2 {
+                        for x in cx - r - 2..=cx + r + 2 {
+                            assert_eq!(map.get(x, z), want.get(x, z), "step {step} ({x}, {z})");
+                        }
+                    }
+                }
+                if recording {
+                    for c in &changes {
+                        assert_ne!(c.old, c.new, "step {step}");
+                        let was = told.get(&c.chunk).copied().unwrap_or(UNLOADED);
+                        assert_eq!(c.old, was, "step {step}: {c:?} chains on");
+                        if c.new == UNLOADED {
+                            told.remove(&c.chunk);
+                        } else {
+                            told.insert(c.chunk, c.new);
+                        }
+                    }
+                    let mut loaded = FxHashMap::default();
+                    want.for_each_loaded(|x, z, level| {
+                        loaded.insert((x, z), level);
+                    });
+                    assert!(
+                        told == loaded,
+                        "step {step}: the changes lead to the levels"
+                    );
+                } else {
+                    assert!(changes.is_empty());
+                }
+            }
+            assert!(grids > 50 && tiles > 50, "grids {grids}, tiles {tiles}");
+        }
+    }
+
     /// cargo test --release -p horizon-client-lib --lib ticket_levels::tests::levels_cost -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -1622,17 +1870,25 @@ mod tests {
                 std::hint::black_box(compute(std::hint::black_box(&s), true));
             }
             let selected_build = t.elapsed().as_secs_f64() * 1e3 / rounds as f64;
-            let mut tickets = ChunkTickets::default();
-            tickets.update(Some(s.clone()));
-            let mut moved = s.clone();
-            let t = std::time::Instant::now();
-            for _ in 0..rounds {
-                moved.players[0].0 += 1;
-                tickets.update(Some(moved.clone()));
-                std::hint::black_box(tickets.levels());
+            // One player walking round a square, a chunk a step, with and without a listener.
+            for recording in [false, true] {
+                let mut tickets = ChunkTickets::default();
+                tickets.record_changes(recording);
+                tickets.update(Some(s.clone()));
+                let mut moved = s.clone();
+                let steps = 1000;
+                let t = std::time::Instant::now();
+                for step in 0..steps {
+                    let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][step / 2 % 4];
+                    moved.players[0].0 += dx;
+                    moved.players[0].1 += dz;
+                    tickets.update(Some(moved.clone()));
+                    std::hint::black_box(tickets.levels());
+                    std::hint::black_box(tickets.take_changes());
+                }
+                let moving = t.elapsed().as_secs_f64() * 1e3 / steps as f64;
+                println!("one player moving (recording {recording}): {moving:.4} ms/update");
             }
-            let moving = t.elapsed().as_secs_f64() * 1e3 / rounds as f64;
-            println!("one player moving: {moving:.3} ms/update");
             // A tick's questions: every chunk within 12 of every player.
             let (map, selected) = (Map::Sparse(compute_sparse(&s)), compute(&s, true));
             let tiled = Map::Tiled(Tiled::new(&s, true));
