@@ -262,7 +262,7 @@ mod tests {
                 for _ in 0..4 {
                     game.native_mob_sizes();
                     let mob = &game.mobs[i];
-                    let path_mob = mob.path_mob();
+                    let path_mob = mob.path_mob(2);
                     assert_eq!((path_mob.width, path_mob.height), (0.0, 0.0));
                     let world = game.mob_world_base(&[]);
                     assert!(world.no_collision(mob.bounds()));
@@ -323,7 +323,7 @@ mod tests {
                         *size.lock().unwrap() = answer;
                         game.mobs[i].size_answer = None;
                         game.native_mob_sizes();
-                        let mut mob = game.mobs[i].path_mob();
+                        let mut mob = game.mobs[i].path_mob(2);
                         mob.on_ground = true;
                         let world = game.mob_world_base(&[]);
                         let finder = Finder::new(&world, &mob, Evaluator::Walk);
@@ -342,7 +342,7 @@ mod tests {
                     game.mobs[i].extra.model_scale = 0.0625;
                     *size.lock().unwrap() = game.mobs[i].vanilla_dims();
                     game.native_mob_sizes();
-                    let mut mob = game.mobs[i].path_mob();
+                    let mut mob = game.mobs[i].path_mob(2);
                     mob.on_ground = true;
                     assert!((mob.width - 0.025).abs() < 1e-8);
                     assert!((mob.height - 0.01875).abs() < 1e-8);
