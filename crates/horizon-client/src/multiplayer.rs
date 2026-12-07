@@ -150,9 +150,8 @@ pub enum Screen {
         retry: Option<crate::reconnect::Retry>,
         /// Wrapped reason lines, set by the last draw; the buttons sit below them.
         lines: std::cell::Cell<usize>,
-        /// Back leads to the title screen, not the server list: the world was single player
-        /// (`ClientCommonPacketListenerImpl.createDisconnectScreen` without `ServerData`).
-        to_title: bool,
+        /// Where Back leads and what it reads (`DisconnectedScreen.parent` and `buttonText`).
+        back: DisconnectBack,
         /// `DisconnectionDetails.report`: the disconnect report an exception left, which
         /// Open Report Directory shows.
         report: Option<PathBuf>,
@@ -167,6 +166,53 @@ pub enum Screen {
         parent: Box<Screen>,
         buttons: std::cell::Cell<[(f32, f32); 3]>,
     },
+}
+
+/// `DisconnectedScreen`'s button: the screen it returns to and its label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisconnectBack {
+    /// A server: "Back to Server List" (`gui.toMenu`), to the server list
+    /// (`createDisconnectScreen`'s `new JoinMultiplayerScreen(new TitleScreen())`).
+    ServerList,
+    /// A Realm: "Back" (`CommonComponents.GUI_BACK`), to the Realms screen the player joined
+    /// from (`RealmsConnect.onlineScreen`, the connection's `postDisconnectScreen`).
+    Realms,
+    /// Single player (`createDisconnectScreen` without `ServerData`): the default label
+    /// "Back to Server List", to the title screen.
+    SinglePlayer,
+    /// `DisconnectedScreen.init` when `!minecraft.allowsMultiplayer()`: "Back to Title Screen"
+    /// (`gui.toTitle`), to the title screen whatever the parent was.
+    NoMultiplayer,
+}
+
+impl DisconnectBack {
+    /// `ClientCommonPacketListenerImpl.createDisconnectScreen`'s parent and label: a Realm's
+    /// connection says Back to Realms, a server's to its list, single player's to the title.
+    pub fn after(single_player: bool, realm: bool) -> Self {
+        match (single_player, realm) {
+            (true, _) => Self::SinglePlayer,
+            (false, true) => Self::Realms,
+            (false, false) => Self::ServerList,
+        }
+    }
+    /// The button's label in the player's language.
+    pub fn label(self) -> String {
+        match self {
+            Self::ServerList | Self::SinglePlayer => {
+                crate::lang::get_or("gui.toMenu", "Back to Server List")
+            }
+            Self::Realms => crate::lang::get_or("gui.back", "Back"),
+            Self::NoMultiplayer => crate::lang::get_or("gui.toTitle", "Back to Title Screen"),
+        }
+    }
+    /// What pressing it asks the title screen to do.
+    fn outcome(self, saves: &Path) -> Outcome {
+        match self {
+            Self::ServerList => Outcome::Open(Box::new(Screen::list(saves))),
+            Self::Realms => Outcome::Realms,
+            Self::SinglePlayer | Self::NoMultiplayer => Outcome::Back,
+        }
+    }
 }
 mod page;
 
@@ -244,6 +290,8 @@ pub enum Outcome {
     CopyText(String, Box<Screen>),
     /// `Blaze3D.openPath`: Open Report Directory's folder.
     OpenFolder(PathBuf),
+    /// The Realms screen (`RealmsMainScreen`), which a Realm's disconnect screen returns to.
+    Realms,
 }
 
 /// The job of [`Screen::buttons`]'s button `id`, for the controller.
@@ -927,6 +975,7 @@ impl Screen {
             ],
             Self::Disconnected {
                 retry,
+                back,
                 lines,
                 report,
                 bug_report,
@@ -953,7 +1002,7 @@ impl Screen {
                     half(w) - 100.0,
                     btn,
                     200.0,
-                    &crate::lang::get_or("gui.toMenu", "Back to Server List"),
+                    &back.label(),
                     true,
                     54,
                 ));
@@ -1899,13 +1948,10 @@ impl Screen {
                 },
                 Some(57),
             ) => return Outcome::Back,
-            (Self::Disconnected { to_title: true, .. }, Some(54)) => return Outcome::Back,
+            (Self::Disconnected { back, .. }, Some(54)) => return back.outcome(saves),
             (
-                Self::Edit { .. }
-                | Self::Direct { .. }
-                | Self::Friend { .. }
-                | Self::Disconnected { .. },
-                Some(51 | 53 | 54 | 57),
+                Self::Edit { .. } | Self::Direct { .. } | Self::Friend { .. },
+                Some(51 | 53 | 57),
             ) => return Outcome::Open(Box::new(Self::list(saves))),
             (Self::Disconnected { retry, .. }, Some(55)) => *retry = None,
             // ConfirmLinkScreen.confirmLink(this, bugReportLink, false).
@@ -2262,8 +2308,9 @@ impl Screen {
             | Self::Page(_)
             | Self::Friend {
                 from_title: true, ..
-            }
-            | Self::Disconnected { to_title: true, .. } => Outcome::Back,
+            } => Outcome::Back,
+            // Where its button leads.
+            Self::Disconnected { back, .. } => back.outcome(saves),
             // ConfirmScreen.keyPressed: Escape answers no.
             Self::ConfirmDelete { list, .. } => Outcome::Open(list.clone()),
             Self::ConfirmLink { parent, .. } => Outcome::Open(parent.clone()),
@@ -2663,7 +2710,7 @@ mod tests {
             reason: Text::empty(),
             retry: None,
             lines: std::cell::Cell::new(1),
-            to_title: false,
+            back: DisconnectBack::ServerList,
             report: None,
             bug_report: None,
         };
@@ -3207,23 +3254,26 @@ mod tests {
     fn back_from_a_single_player_disconnect_goes_to_the_title() {
         let saves =
             std::env::temp_dir().join(format!("horizon-mp-disconnect-back-{}", std::process::id()));
-        let lost = |to_title| Screen::Disconnected {
+        let lost = |back| Screen::Disconnected {
             title: DisconnectTitle::Lost,
             reason: Text::literal("Disconnected"),
             retry: None,
             lines: std::cell::Cell::new(1),
-            to_title,
+            back,
             report: None,
             bug_report: None,
         };
         let size = (427.0, 240.0);
         assert!(matches!(
-            lost(true).click(Some(54), 0.0, 0.0, size, &saves),
+            lost(DisconnectBack::SinglePlayer).click(Some(54), 0.0, 0.0, size, &saves),
             Outcome::Back
         ));
-        assert!(matches!(lost(true).escape(&saves), Outcome::Back));
         assert!(matches!(
-            lost(false).click(Some(54), 0.0, 0.0, size, &saves),
+            lost(DisconnectBack::SinglePlayer).escape(&saves),
+            Outcome::Back
+        ));
+        assert!(matches!(
+            lost(DisconnectBack::ServerList).click(Some(54), 0.0, 0.0, size, &saves),
             Outcome::Open(list) if matches!(*list, Screen::List { .. })
         ));
     }
@@ -3247,7 +3297,7 @@ mod tests {
             reason: Text::literal("Network Protocol Error"),
             retry: None,
             lines: std::cell::Cell::new(1),
-            to_title: false,
+            back: DisconnectBack::ServerList,
             report: Some(report.clone()),
             bug_report: Some(url.to_owned()),
         };
@@ -3301,11 +3351,68 @@ mod tests {
             reason,
             retry: None,
             lines: std::cell::Cell::new(1),
-            to_title: false,
+            back: DisconnectBack::ServerList,
             report: None,
             bug_report: None,
         };
         assert_eq!(plain.buttons(427.0, 253.0).len(), 1);
+    }
+
+    /// #20951: `createDisconnectScreen` gives a Realm's connection `CommonComponents.GUI_BACK`
+    /// and the Realms screen it joined from; `DisconnectedScreen.init` replaces any button with
+    /// `gui.toTitle` to the title screen while the account may not play multiplayer.
+    #[test]
+    fn a_realm_disconnect_says_back_to_realms_and_no_multiplayer_goes_to_the_title() {
+        let saves = std::env::temp_dir().join(format!(
+            "horizon-mp-disconnect-realms-{}",
+            std::process::id()
+        ));
+        // 26.3's en_us.json.
+        let language = crate::lang::Language::of(
+            "en_us",
+            [
+                ("gui.toMenu".into(), "Back to Server List".into()),
+                ("gui.back".into(), "Back".into()),
+                ("gui.toTitle".into(), "Back to Title Screen".into()),
+            ],
+        );
+        let lost = |back| Screen::Disconnected {
+            title: DisconnectTitle::Lost,
+            reason: Text::literal("Disconnected"),
+            retry: None,
+            lines: std::cell::Cell::new(1),
+            back,
+            report: None,
+            bug_report: None,
+        };
+        let label = |screen: &Screen| {
+            let buttons = screen.buttons(427.0, 240.0);
+            buttons.iter().find(|b| b.5 == 54).unwrap().3.clone()
+        };
+        let size = (427.0, 240.0);
+        let ((), _missed) = crate::lang::scoped(language, || {
+            let realm = lost(DisconnectBack::after(false, true));
+            assert_eq!(label(&realm), "Back");
+            assert!(matches!(
+                lost(DisconnectBack::Realms).click(Some(54), 0.0, 0.0, size, &saves),
+                Outcome::Realms
+            ));
+            assert!(matches!(realm.escape(&saves), Outcome::Realms));
+            assert_eq!(
+                label(&lost(DisconnectBack::after(false, false))),
+                "Back to Server List"
+            );
+            assert_eq!(
+                label(&lost(DisconnectBack::after(true, true))),
+                "Back to Server List"
+            );
+            let banned = lost(DisconnectBack::NoMultiplayer);
+            assert_eq!(label(&banned), "Back to Title Screen");
+            assert!(matches!(
+                lost(DisconnectBack::NoMultiplayer).click(Some(54), 0.0, 0.0, size, &saves),
+                Outcome::Back
+            ));
+        });
     }
 
     #[test]
@@ -3323,7 +3430,7 @@ mod tests {
                 reason: Text::translate("mymod.kicked", &[]),
                 retry: None,
                 lines: std::cell::Cell::new(1),
-                to_title: false,
+                back: DisconnectBack::ServerList,
                 report: None,
                 bug_report: None,
             };
@@ -3336,7 +3443,7 @@ mod tests {
                 reason: Text::literal("You were kicked"),
                 retry: None,
                 lines: std::cell::Cell::new(1),
-                to_title: false,
+                back: DisconnectBack::ServerList,
                 report: None,
                 bug_report: None,
             };
@@ -3377,7 +3484,7 @@ mod tests {
                     reason: Text::literal("Server is full"),
                     retry: None,
                     lines: std::cell::Cell::new(1),
-                    to_title: false,
+                    back: DisconnectBack::ServerList,
                     report: None,
                     bug_report: None,
                 }
@@ -3440,7 +3547,7 @@ mod tests {
                 reason,
                 retry: None,
                 lines: std::cell::Cell::new(1),
-                to_title: false,
+                back: DisconnectBack::ServerList,
                 report: None,
                 bug_report: None,
             }

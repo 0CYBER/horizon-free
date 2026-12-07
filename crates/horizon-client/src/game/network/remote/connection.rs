@@ -753,8 +753,9 @@ impl Game<'_> {
         Ok(())
     }
 
-    /// Disconnect and return to the multiplayer screen (DisconnectedScreen), whose Back
-    /// leads to the title after a single player world.
+    /// Disconnect: with a reason to DisconnectedScreen, whose Back leads to the server list,
+    /// the Realms screen or the title; without one to the server list, or Realms after a Realm
+    /// (`Minecraft.disconnectFromWorld`).
     pub(super) fn leave_server_body(&mut self, reason: Option<Text>) -> Result<()> {
         self.leave_server_with(reason, false)
     }
@@ -915,18 +916,31 @@ impl Game<'_> {
             self.capture(false);
             return Ok(());
         }
-        title.mode = horizon_client::title::Mode::Multiplayer(match reason {
-            Some(reason) => horizon_client::multiplayer::Screen::Disconnected {
-                title: ended,
-                reason,
-                retry: None,
-                lines: std::cell::Cell::new(1),
-                to_title: single_player,
-                report: details.report,
-                bug_report: details.bug_report,
-            },
-            None => horizon_client::multiplayer::Screen::list(&saves),
-        });
+        // `getCurrentServer().isRealm()`: the connection came from Realms.
+        let realm = !single_player && self.realm_session;
+        title.mode = match reason {
+            // `ClientCommonPacketListenerImpl.createDisconnectScreen`.
+            Some(reason) => horizon_client::title::Mode::Multiplayer(
+                horizon_client::multiplayer::Screen::Disconnected {
+                    title: ended,
+                    reason,
+                    retry: None,
+                    lines: std::cell::Cell::new(1),
+                    back: horizon_client::multiplayer::DisconnectBack::after(single_player, realm),
+                    report: details.report,
+                    bug_report: details.bug_report,
+                },
+            ),
+            // `Minecraft.disconnectFromWorld`: a Realm's player goes back to
+            // `new RealmsMainScreen(new TitleScreen())`, a server's to its list.
+            None if realm => horizon_client::title::Mode::Realms(
+                horizon_client::realms::Screen::with_saves(Some(saves.clone())),
+            ),
+            None => horizon_client::title::Mode::Multiplayer(
+                horizon_client::multiplayer::Screen::list(&saves),
+            ),
+        };
+        title.disconnected_without_multiplayer();
         self.show_title(title);
         self.capture(false);
         Ok(())
