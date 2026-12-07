@@ -403,7 +403,8 @@ impl Game<'_> {
         Some((p, at))
     }
     /// `Painting.dropItem`: the break sound, then the item unless drops are off
-    /// or the player who broke it has infinite materials.
+    /// or the player who broke it has infinite materials. The item carries the
+    /// painting's `getCustomName` as `DataComponents.CUSTOM_NAME`.
     fn drop_painting(&mut self, p: Painting, at: [f64; 3], by_player: bool) {
         if !self
             .ui
@@ -417,12 +418,17 @@ impl Game<'_> {
         if by_player && self.creative {
             return;
         }
-        let stack = ItemStack {
-            item: Arc::from("minecraft:painting"),
-            count: 1,
-            damage: 0,
-            extra: None,
-        };
+        let mut stack = ItemStack::new("minecraft:painting", 1);
+        // `getCustomName`: the painting's saved `CustomName` (the placing
+        // stack's name, or one `/data` gave it), still kept by its id.
+        if let Some(name) = self
+            .persist
+            .raw
+            .get(&p.id)
+            .and_then(|raw| raw.get("CustomName"))
+        {
+            stack.data_mut().custom_name = Some(name.clone());
+        }
         self.spawn_item(
             stack,
             super::frames::hanging_drop_position(at, p.step()),
@@ -675,6 +681,10 @@ mod tests {
         assert!(!painting_use_on_swings([0, 0, 1], false));
     }
 }
+
+#[cfg(test)]
+#[path = "tests/painting_drop_tests.rs"]
+mod painting_drop_tests;
 
 #[cfg(test)]
 mod face_tests {

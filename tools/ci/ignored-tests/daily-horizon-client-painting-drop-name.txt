@@ -1,0 +1,2 @@
+# A broken renamed painting drops its named item, using prepared vanilla resources.
+horizon-client game::paintings::painting_drop_tests::a_renamed_painting_drops_its_item_under_its_name lib daily resources
