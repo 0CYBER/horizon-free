@@ -90,6 +90,11 @@ pub const LAUNCHER_ABOUT: &str = "https://playhorizon.dev";
 /// Cargo's canonical source identity for the crates.io registry.
 pub const CARGO_CRATES_IO_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
+/// Where Horizon's signed lists and the files they pin are fetched from, tried in order: URL
+/// templates with `{tag}` and `{file}` (`horizon_release_sign::dist::fill`). The lists name their
+/// own bases; these are where a client finds the lists.
+pub const DIST_BASES: &[&str] = &["https://dl.playhorizon.dev/{tag}/{file}"];
+
 /// The horizon-mixins repository, which `cargo install --git` builds the mixins tool from.
 pub const HORIZON_MIXINS_GIT: &str = "https://gitlab.com/horizon-rust/horizon-mixins";
 

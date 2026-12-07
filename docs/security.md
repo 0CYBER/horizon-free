@@ -70,7 +70,7 @@ and some are waiting for Ludovic:
   2026-12-06 while GitHub hid the organisation, is held by the owner until GitLab CI has the same protected signing
   job; it then becomes a secret of GitLab's `release` environment, and the owner keeps one backup copy. The job
   that signs runs nothing from the repository but a short script calling OpenSSL, so no merge request can read the
-  key by changing the code that gets built. Nobody, Ludovic included, ever needs to see it.
+  key by changing the code that gets built. Nobody, maintainers included, ever needs to see it.
 - **Native build queue.** Before dispatching a new build, the public registry requires GitLab to confirm that
   the exact requested game commit is `horizon-rust/horizon`'s `main` tip or one of its ancestors. Older releases
   on `main` can still build. This admission check is separate from the signature check on downloaded artifacts.
@@ -110,6 +110,66 @@ and some are waiting for Ludovic:
   secrets or members, and its tokens last an hour. Once agents use it, their merge requests are the app's, and
   Ludovic approves the rare pipeline change with one tap.
 
+## Signed lists (being built)
+
+Releases are moving to a host-independent scheme: a few signed lists say what exists and which keys may sign it,
+and any host only serves the bytes. This section says what is enforced today and what is not.
+
+**How it works.**
+- **Root.** The root signs only *roles* files, with a threshold of its keys. Today it is one key (1 of 1); shared
+  custody later is a root rotation, which needs no new launcher.
+- **Roles.** `roles-<epoch>.json` names the root itself, the keys of each role, and a lowest accepted sequence
+  number for each list. A client accepts only the next epoch. That file needs the previous root's threshold and,
+  when the root changes, the new root's threshold too, each counted over distinct keys. Roles files are kept for
+  good, so a client that missed several rotations catches up through the chain, at most 64 epochs per refresh.
+- **Lists.** `releases.json` pins every offered tag's `SHA256SUMS`, its files, the source archives and the bases
+  (URL templates) to fetch from. `registry.json` pins the mod registry's index. Each list is signed by its role's
+  key and carries the roles epoch and a sequence number that only rises.
+- **Envelopes.** Every file is one envelope: the payload and its Ed25519 signatures, each over
+  `horizon dist v2 <kind>` and the payload, so no signature passes for another kind of file.
+- **Records.** A client keeps the last accepted list per kind as a record of `(epoch, seq, digest)` and its bytes.
+  A list is accepted only if it is above the record, or equal to it with identical bytes. Dates never decide
+  acceptance.
+
+**Enforced today: nothing.** `horizon-release-sign` has the verifier (`horizon_release_sign::dist`), a client's
+record store (`dist_store`), the root's public key (`root-keys.txt`, 1 of 1) and the tools to make, sign and check
+lists (`make-list`, `sign-list`, `verify-list`), with tests. No launcher, server, game or install script reads the
+lists yet. Downloads are still checked as
+"Signed updates" describes above. Later merge requests switch each client over.
+
+**What the scheme does not do, even when live:**
+- A host can withhold new lists (a freeze). Clients show how old their list is but keep using it.
+- A host that withholds a roles bump keeps the previous epoch's role keys usable on clients that have not seen the
+  bump: fresh installs and clients that haven't refreshed since. If one of those keys leaked, whoever holds it can
+  sign new lists for that epoch, and since they set the list's date, no staleness notice shows. Launchers built
+  after a bump carry the roles chain up to it.
+- A client that has never seen a list trusts the first valid one, down to the floor its built-in roles name.
+- A revocation that arrives while an install or update is running applies to the next one.
+- A new roles epoch makes the previous epoch's lists unusable, so the publisher signs both lists again in the
+  same publish. Until it does, clients refuse new downloads.
+- A stored roles checkpoint is checked against its own root when it is read back. That proves the file is
+  intact, not that it was trusted: whoever can write a player's data folder can already replace the launcher.
+  Checkpoints and lists are kept in a folder named for the client's built-in root, so a launcher built with a new
+  root starts over from its own roles.
+- That folder must be writable only by the account that runs the client: the player's launcher data folder, the
+  server's own data folder, the user's SDK cache. Within it, the stored roles and the web addresses an outdated
+  list names are trusted as they are, not checked again from the built-in roles on every read. Each client creates
+  its own data folder before it stores anything there.
+- On Windows, a power cut can undo the last file written. For a list, that only brings back the previous validly
+  signed list. For the stored roles, it also undoes the revocation and the rollback floor they raised, until the
+  next refresh stores them again. Linux syncs the folder and its parent on every refresh.
+
+**Who holds which key** (by role):
+
+| Key | Signs | Held by |
+| --- | --- | --- |
+| Root key | roles files only | the owner, with one backup copy kept apart. Its public half is in `root-keys.txt` |
+| Release key | game, SDK and tool `SHA256SUMS`, and the releases list | the owner, until GitLab CI's protected `release` environment takes it; the owner then keeps a backup |
+| Launcher key | launcher updates' `SHA256SUMS` | the owner, until a protected CI environment used only by the launcher pipeline takes it |
+| Registry key | the registry list | the owner, until a horizon-mods CI sign job separate from every job that builds submitted mods takes it |
+| Mirror key | the mirror.1–4 launchers and their catalog | the owner; nothing in the signed lists accepts it |
+| October release key | releases published from GitHub | GitHub's `release` environment; treated as lost, and listed for no role |
+
 ## What still needs Ludovic
 
 - **Approving pipeline changes** (rare): a merge request touching a file in `.github/CODEOWNERS`.
@@ -118,8 +178,9 @@ and some are waiting for Ludovic:
 - **Creating the GitLab bot account**: a project access token (Settings → Access tokens). His login, his clicks.
 - **Fork merge requests**: their checks run only after a maintainer approves them, and they run on the Mac mini only
   after a maintainer has read them and added `run-parity`.
-- **A leaked key**: rotate it (docs/release-flow.md, "Signed checksums"). Launchers older than the new key then
-  refuse new versions until players download the launcher again.
+- **A leaked key**: its holder rotates it (docs/release-flow.md, "Signed checksums"). Launchers older than the new
+  key then refuse new versions until players download the launcher again. Once clients read the signed lists
+  (above), a rotation is a new roles file instead.
 
 ## What this doesn't solve
 

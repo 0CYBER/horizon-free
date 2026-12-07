@@ -1,0 +1,3 @@
+# Horizon dist v2 root key (public half), made 2026-12-07.
+threshold 1
+M552DlGPycMhcT7WEZ9xWhkUE+tAUO1KSNOx1sdQ9lU=

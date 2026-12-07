@@ -16,6 +16,8 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 
+pub mod dist;
+pub mod dist_store;
 pub mod native_build;
 
 /// The checksum list's asset name.
@@ -156,18 +158,7 @@ pub fn verify(
                 .into(),
         );
     }
-    let message = message(tag, sums);
-    let signed = signature
-        .lines()
-        .filter_map(|line| STANDARD.decode(line.trim()).ok())
-        .any(|signature| {
-            keys.iter().any(|key| {
-                UnparsedPublicKey::new(&ED25519, key)
-                    .verify(&message, &signature)
-                    .is_ok()
-            })
-        });
-    if !signed {
+    if !signs(&message(tag, sums), signature, keys) {
         return Err(format!(
             "{tag}'s signature doesn't match Horizon's release key, so it was not installed. \
              The download may have been tampered with: please report it on Discord or GitHub."
@@ -175,6 +166,22 @@ pub fn verify(
     }
     let text = std::str::from_utf8(sums).map_err(|_| format!("{SUMS} is not text"))?;
     parse_sums(text)
+}
+
+/// Whether one line of `signature` (base64 Ed25519 signatures, one a line) is one of `keys`'
+/// signature of exactly `message`. The caller builds the message with its own domain prefix
+/// ([`message`] for releases), so a signature for one kind of file never passes for another.
+pub fn signs(message: &[u8], signature: &str, keys: &[PublicKey]) -> bool {
+    signature
+        .lines()
+        .filter_map(|line| STANDARD.decode(line.trim()).ok())
+        .any(|signature| keys.iter().any(|key| signed_by(key, message, &signature)))
+}
+
+fn signed_by(key: &PublicKey, message: &[u8], signature: &[u8]) -> bool {
+    UnparsedPublicKey::new(&ED25519, key)
+        .verify(message, signature)
+        .is_ok()
 }
 
 /// The channel nightly builds are signed for (nightly-build.yml): their message is
