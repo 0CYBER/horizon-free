@@ -2553,6 +2553,32 @@ impl Game<'_> {
                         }
                     }
                 },
+                // `LivingEntity.causeExtraKnockback`, from `Mob.doHurtTarget`'s
+                // `if (wasHurt)`: a blow a shield took whole, or one the hurt
+                // cooldown refused, neither pushes nor slows the attacker.
+                MobEvent::KnockbackIfHit {
+                    attacker,
+                    target,
+                    power,
+                    x,
+                    z,
+                    source,
+                } => {
+                    if self.combat.hit_landed {
+                        self.handle_mob_events(vec![MobEvent::Knockback {
+                            target,
+                            power,
+                            x,
+                            z,
+                            source,
+                            apply_blocking: None,
+                        }])?;
+                        if let Some(m) = self.mobs.iter_mut().find(|m| m.id == attacker) {
+                            m.velocity =
+                                Vec3::new(m.velocity.x * 0.6, m.velocity.y, m.velocity.z * 0.6);
+                        }
+                    }
+                }
                 MobEvent::KnockbackArmorStand {
                     stand,
                     power,
@@ -3464,10 +3490,10 @@ impl Game<'_> {
                     }
                 }
                 MobEvent::Ignite(target, seconds) => self.ignite_entity(target, seconds)?,
-                MobEvent::ZombieIgnite(target, seconds) if self.combat.hit_landed => {
+                MobEvent::IgniteIfHit(target, seconds) if self.combat.hit_landed => {
                     self.ignite_entity(target, seconds)?
                 }
-                MobEvent::ZombieIgnite(..) => {}
+                MobEvent::IgniteIfHit(..) => {}
                 MobEvent::Breed {
                     parent,
                     partner,

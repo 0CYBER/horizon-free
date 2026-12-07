@@ -144,11 +144,15 @@ pub(super) fn acts_on_player(e: &MobEvent) -> bool {
                 target: Who::Player,
                 ..
             }
+            | MobEvent::KnockbackIfHit {
+                target: Who::Player,
+                ..
+            }
             | MobEvent::StabDismount {
                 target: Who::Player,
             }
             | MobEvent::Ignite(Who::Player, _)
-            | MobEvent::ZombieIgnite(Who::Player, _)
+            | MobEvent::IgniteIfHit(Who::Player, _)
             | MobEvent::IronGolemHit {
                 target: Who::Player,
                 ..
