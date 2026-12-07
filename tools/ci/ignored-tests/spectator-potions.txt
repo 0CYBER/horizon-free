@@ -1,0 +1,3 @@
+# Splash and lingering potions skip spectators (#20818) (rows: PACKAGE TEST TARGET daily REASON).
+horizon-client game::potions::spectator_potion_tests::a_lingering_cloud_skips_spectators lib daily resources
+horizon-client game::potions::spectator_potion_tests::a_splash_potion_skips_spectators_and_dying_players lib daily resources
