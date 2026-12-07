@@ -9,7 +9,9 @@
 //! far terrain source: a level opened again (another source: its generator
 //! and saves read anew) drops its tiles. The oldest used go first past
 //! [`MAX_BYTES`].
-use super::{Request, reply};
+use super::Request;
+#[cfg(test)]
+use super::reply;
 use crate::streaming::LodSource;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -111,12 +113,24 @@ impl TileCache {
     }
 
     /// The reply to `request` from a kept tile.
+    #[cfg(test)]
     pub fn get(
         &mut self,
         level: &str,
         source: &Arc<dyn LodSource>,
         request: &Request,
     ) -> Option<Vec<u8>> {
+        self.get_tile(level, source, request)
+            .map(|tile| reply(request.id, &tile))
+    }
+
+    /// The kept tile `request` asks for, without an id ([`super::encode_tile`]).
+    pub fn get_tile(
+        &mut self,
+        level: &str,
+        source: &Arc<dyn LodSource>,
+        request: &Request,
+    ) -> Option<Arc<[u8]>> {
         let key = self.key(level, source, request);
         let Some(kept) = self.tiles.get_mut(&key) else {
             self.misses += 1;
@@ -127,7 +141,7 @@ impl TileCache {
         self.order.remove(&kept.used);
         kept.used = self.clock;
         self.order.insert(self.clock, key);
-        Some(reply(request.id, &kept.body))
+        Some(kept.body.clone())
     }
 
     /// Keep `tile` ([`super::encode_tile`]), sampled for `request`.

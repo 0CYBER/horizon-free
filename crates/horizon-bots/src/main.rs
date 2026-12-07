@@ -109,6 +109,7 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.3 server (offline m
                          bot's tiles, bytes and seconds (src/far.rs), and each second's line how many bots
                          finished their pass (far_done)
   --far-after S          start asking S seconds after joining (after a /tp to spread the bots); default 3
+  --far-exit             stop (and write the report) once every bot has finished its far pass, instead of at --seconds
   --far-dump DIR         keep every tile each bot got in DIR/<name>.tiles, to compare servers byte for byte
   --height H             blocks above spawn the bots fly at (walk, explore, idle); default 24
   --ground               claim the ground in every move (with --height 0 on a flat world: walking
@@ -212,6 +213,7 @@ struct Options {
     /// --far: far terrain out to this many chunks (0: none), from this long after joining.
     far: u32,
     far_after: f64,
+    far_exit: bool,
     far_dump: Option<String>,
 }
 
@@ -249,6 +251,7 @@ fn options() -> Result<Options, String> {
         timer: 1.0,
         far: 0,
         far_after: 3.0,
+        far_exit: false,
         far_dump: None,
     };
     let mut args = std::env::args().skip(1);
@@ -275,6 +278,10 @@ fn options() -> Result<Options, String> {
         }
         if arg == "--ground" {
             o.ground = true;
+            continue;
+        }
+        if arg == "--far-exit" {
+            o.far_exit = true;
             continue;
         }
         let value = args.next().ok_or(format!("{arg} needs a value"))?;
@@ -1652,6 +1659,7 @@ fn main() {
             first = Some(Instant::now());
             *lock(&until) = Some(Instant::now() + Duration::from_secs(o.seconds));
         }
+        let far_done = bots.iter().filter(|b| b.far.is_finished()).count();
         println!(
             "{}",
             json!({
@@ -1667,11 +1675,12 @@ fn main() {
                 "waited_ticks": total(|b| &b.waited),
                 "attacks": total(|b| &b.attacks),
                 // Bots whose far plan is done: every tile asked for and answered.
-                "far_done": bots.iter().filter(|b| b.far.is_finished()).count(),
+                "far_done": far_done,
             })
         );
         previous_chunks = chunks;
-        let over = lock(&until).is_some_and(|u| Instant::now() >= u);
+        let far_over = o.far_exit && o.far > 0 && far_done == o.bots;
+        let over = far_over || lock(&until).is_some_and(|u| Instant::now() >= u);
         let all_failed = failed == o.bots;
         if over || all_failed || (first.is_none() && start.elapsed() > Duration::from_secs(120)) {
             *lock(&until) = Some(Instant::now());
