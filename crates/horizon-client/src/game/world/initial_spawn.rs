@@ -193,8 +193,9 @@ impl Game<'_> {
     /// MinecraftServer.setInitialSpawn's bonus chest: BonusChestFeature.place
     /// in the spawn chunk, a chest with the spawn bonus loot and a torch on
     /// each side that can hold one, on the first free column of a shuffled
-    /// walk over the chunk. Skipped while the chunk is not loaded.
-    pub(super) fn place_bonus_chest(&mut self, origin: [i32; 3]) -> Result<()> {
+    /// walk over the chunk. Skipped while the chunk is not loaded (on a
+    /// dedicated server: not resident, its light may still be coming).
+    pub(in crate::game) fn place_bonus_chest(&mut self, origin: [i32; 3]) -> Result<()> {
         use horizon_client::containers::BlockEntity;
         let (cx, cz) = (origin[0] >> 4, origin[2] >> 4);
         let registry = &self.pack.assets.registry;
@@ -204,7 +205,12 @@ impl Game<'_> {
         ) else {
             return Ok(());
         };
-        if !self.streaming.is_lit(cx, cz) {
+        let loaded = if self.is_dedicated_server() {
+            self.world.chunks.contains_key(&(cx, cz))
+        } else {
+            self.streaming.is_lit(cx, cz)
+        };
+        if !loaded {
             return Ok(());
         }
         // `level.getRandom()`. Util.toShuffledList of the chunk's x and z.
