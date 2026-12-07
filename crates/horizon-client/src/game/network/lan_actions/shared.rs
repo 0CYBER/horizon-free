@@ -1002,6 +1002,69 @@ mod tests {
         });
     }
 
+    /// `InventoryMenu.removed` and `CraftingMenu.removed` run `super.removed` (the
+    /// cursor stack back) before `clearContainer` (the grid back), so in an empty
+    /// inventory the cursor stack takes the first slot and the grid the second.
+    #[test]
+    #[ignore = "daily"]
+    fn closing_a_crafting_grid_puts_the_cursor_stack_back_first() {
+        use horizon_client::{chunk::Chunk, items::ItemStack};
+        use horizon_protocol::packets::play::{ContainerClose, Serverbound};
+        use std::sync::Arc;
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let table = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:crafting_table")
+                .unwrap();
+            game.world.set(1, 64, 1, table).unwrap();
+            let log = ItemStack::new("minecraft:oak_log", 1);
+            let cobblestone = ItemStack::new("minecraft:cobblestone", 1);
+            let mut placed = Vec::new();
+            for table_window in [false, true] {
+                game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                    guest.inventory.iter_mut().for_each(|slot| *slot = None);
+                    guest.selected = 0;
+                });
+                let window = if table_window {
+                    game.lan_open_crafting(12, [1, 64, 1]);
+                    let crafting = &mut game
+                        .lan
+                        .as_mut()
+                        .unwrap()
+                        .menus
+                        .get_mut(&12)
+                        .unwrap()
+                        .crafting;
+                    let (window, _, menu, _) = crafting.table.as_mut().unwrap();
+                    menu.load_slot(1, Some(log.clone()));
+                    *window
+                } else {
+                    game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                        guest.craft_grid[0] = Some(log.clone());
+                    });
+                    0
+                };
+                game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                    guest.carried = Some(cobblestone.clone());
+                });
+                game.lan_guest_packet(
+                    12,
+                    Serverbound::ContainerClose(ContainerClose { container: window }),
+                );
+                let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+                assert_eq!(guest.carried, None);
+                placed.push((guest.inventory[0].clone(), guest.inventory[1].clone()));
+            }
+            let expected = (Some(cobblestone.clone()), Some(log.clone()));
+            assert_eq!(placed, vec![expected.clone(), expected]);
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn block_menu_handle_and_use_each_count_the_guest_once() {
