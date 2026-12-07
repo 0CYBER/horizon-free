@@ -1,0 +1,2 @@
+# A guest's entered_nether_pos and last_explosion_impact_pos are read from and saved to their file (#20760).
+horizon-client game::lan_actions::guest_body::tests::travel_marks_saved::a_guests_nether_entry_and_blast_impact_come_back_from_their_file_and_are_saved lib daily resources
