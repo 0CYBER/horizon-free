@@ -230,6 +230,18 @@ impl Game<'_> {
             .camera_mob()
             .filter(|_| first_person)
             .and_then(|m| entity_post_effect(&m.kind.id));
+        // setSpectatedEntityPostEffect turns the effect on, clearSpectatedEntityPostEffect off.
+        self.spectated_effect_active = self.spectated_post_effect.is_some();
+    }
+    /// `GameRenderer.toggleSpectatorPostEffect`, for `key.toggleSpectatorShaderEffects`.
+    pub(in crate::game) fn toggle_spectator_post_effect(&mut self) {
+        self.spectated_effect_active = !self.spectated_effect_active;
+    }
+    /// The spectated entity's chain while it is on (`GameRenderer.update`'s
+    /// `requestedPostEffects`).
+    pub(in crate::game) fn active_spectated_post_effect(&self) -> Option<&'static str> {
+        self.spectated_post_effect
+            .filter(|_| self.spectated_effect_active)
     }
     /// The entity a server attached the view to, when it is not the player.
     pub(in crate::game) fn remote_camera_id(&self) -> Option<u32> {

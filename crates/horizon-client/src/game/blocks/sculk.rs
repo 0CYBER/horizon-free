@@ -3977,10 +3977,10 @@ mod shriek_capture_tests {
                 .unwrap();
             game.world.set(1, 64, 1, shrieker).unwrap();
             game.sculk_sync_index();
-            let at = [1.5, 65.0, 1.5];
+            let at = Vec3::new(1.5, 65.0, 1.5);
             let ridden = |game: &mut Game<'_>, id: u32, kind: &str, saddled: bool| {
                 let kind = game.res.mob_types().get(kind).unwrap().clone();
-                let mut mob = Mob::new(id, kind, Vec3::new(at[0], at[1], at[2]), 0.0);
+                let mut mob = Mob::new(id, kind, at, 0.0);
                 mob.extra.set_saddled(saddled);
                 mob.rider = Some(Rider::default());
                 game.mobs.push(mob);
@@ -3988,18 +3988,18 @@ mod shriek_capture_tests {
             let shrieking = |game: &Game<'_>| game.shrieker_shrieking(game.world.block(1, 64, 1));
 
             ridden(game, 1, "minecraft:horse", false);
-            game.sculk_stand_on(&[(Who::Mob(1), at)]);
+            game.sculk_stand_on(&[Standing::of(EventSource::Mob(1), at)]);
             assert!(!shrieking(game), "nobody steers an unsaddled horse");
 
             ridden(game, 2, "minecraft:pig", true);
-            game.sculk_stand_on(&[(Who::Mob(2), at)]);
+            game.sculk_stand_on(&[Standing::of(EventSource::Mob(2), at)]);
             assert!(
                 !shrieking(game),
                 "a pig's rider steers only with a carrot on a stick"
             );
 
             game.mobs[1].rider.as_mut().unwrap().steer = true;
-            game.sculk_stand_on(&[(Who::Mob(2), at)]);
+            game.sculk_stand_on(&[Standing::of(EventSource::Mob(2), at)]);
             assert!(shrieking(game), "the pig's rider steers it");
         });
     }

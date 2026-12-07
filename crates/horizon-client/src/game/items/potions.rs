@@ -1111,7 +1111,7 @@ impl Game<'_> {
                     .get("minecraft:inverted_healing_and_harm")
                     .is_some_and(|t| t.contains(&self.mobs[i].kind.id));
                 for instance in effects {
-                    let (effect, amp) = (instance.id, instance.amplifier);
+                    let (effect, amp, duration) = (instance.id, instance.amplifier, instance.duration);
                     // A mod's `onEffectAdded` may have changed the mobs.
                     let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) else {
                         return;
@@ -2619,11 +2619,11 @@ impl Game<'_> {
                             let mob = self.mobs[i].id;
                             let new = !self.mobs[i].has_effect(name);
                             self.mobs[i].add_effect_from(name, splash_instance(e, d));
-                            self.mod_effect_added(name, Some(mob as i32), *amp, new);
+                            self.mod_effect_added(name, Some(mob as i32), amp, new);
                             self.effect_added_detail(
                                 name,
                                 Some(mob as i32),
-                                *amp,
+                                amp,
                                 d,
                                 new,
                                 "unknown",
