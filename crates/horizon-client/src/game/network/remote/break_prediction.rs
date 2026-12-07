@@ -1,8 +1,19 @@
 use super::*;
+use crate::game::is_game_master_block;
 
 impl Game<'_> {
-    /// MultiPlayerGameMode.destroyBlock: the predicted break.
+    /// `MultiPlayerGameMode.destroyBlock`: the predicted break.
     pub(super) fn predict_break(&mut self, pos: [i32; 3], state: BlockStateId, sequence: i32) {
+        // `oldBlock instanceof GameMasterBlock && !player.canUseGameMasterBlocks()`: a command,
+        // structure, jigsaw or test block stays, with no sound or particles, before
+        // playerWillDestroy and setBlock. The caller's action still goes to the server, which
+        // refuses it the same way.
+        if is_game_master_block(&self.res.facts().get(state).name)
+            && !self.can_use_game_master_blocks()
+        {
+            self.mining = None;
+            return;
+        }
         self.player_broke_block(state);
         // BlockStatePredictionHandler.retainKnownServerState.
         let here = self.player_position();
