@@ -3369,7 +3369,9 @@ impl Game<'_> {
             Some(Arg::Coords(c)) => c.rotation(self.source_rotation()),
             _ => [0.0, 0.0],
         };
-        let yaw = ((rot[0] + 180.0).rem_euclid(360.0)) - 180.0;
+        // SetSpawnCommand.setSpawn: `Mth.wrapDegrees` keeps a yaw already in
+        // [-180, 180) bit for bit, and `Mth.clamp` the pitch.
+        let yaw = wrap_degrees(rot[0]);
         let pitch = rot[1].clamp(-90.0, 90.0);
         // SetSpawnCommand: a forced point in the source's level, for each target.
         let level = self.dim;
@@ -4963,6 +4965,48 @@ mod forced_respawn_tests {
             let lines = game.chat_capture.take().unwrap();
             assert_eq!(lines.len(), 1);
             assert_eq!(lines[0].plain(), expected.plain());
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn spawnpoint_keeps_and_prints_the_yaw_vanilla_wraps() {
+        // SetSpawnCommand.setSpawn: `Mth.wrapDegrees(rotation.y)`, so 37.3 stays
+        // 37.3f (not 37.300003f) and 200.2 becomes 200.2f % 360 - 360.
+        use crate::game::native_entity_refs::tests::with_game;
+        use horizon_client::{chunk::Chunk, motion::PlayerMotion, text::Text};
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+
+        with_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(5.5, 64.0, 5.5)).unwrap());
+            game.build_registries();
+            game.set_allow_commands(true);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            for (yaw, expected, printed) in [
+                ("37.3", 37.3_f32, "37.3"),
+                ("-45.7", -45.7_f32, "-45.7"),
+                ("0.1", 0.1_f32, "0.1"),
+                ("200.2", 200.2_f32 - 360.0, "-159.8"),
+            ] {
+                game.chat_capture = Some(Vec::new());
+                assert!(game.run_command(&format!("spawnpoint @s 5 64 5 {yaw} 0")));
+                let config = game.respawn_config.expect("a forced spawn point");
+                assert_eq!(config.yaw.to_bits(), expected.to_bits(), "{yaw}");
+                assert_eq!(config.pitch, 0.0);
+                let name = game.target_name(super::Target::Player);
+                let mut args = ["5", "64", "5", printed, "0.0", "minecraft:overworld"]
+                    .map(Text::literal)
+                    .to_vec();
+                args.push(name);
+                let expected =
+                    Text::translate("commands.spawnpoint.success.single", &args);
+                let lines = game.chat_capture.take().unwrap();
+                assert_eq!(lines.len(), 1, "{yaw}");
+                assert_eq!(lines[0].plain(), expected.plain(), "{yaw}");
+            }
         });
     }
 

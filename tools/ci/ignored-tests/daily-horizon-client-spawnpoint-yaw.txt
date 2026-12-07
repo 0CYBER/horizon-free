@@ -1,0 +1,2 @@
+# horizon-rust/horizon#20738: /spawnpoint wraps its yaw as Mth.wrapDegrees; the test reads the prepared 26.3 data.
+horizon-client game::commands::forced_respawn_tests::spawnpoint_keeps_and_prints_the_yaw_vanilla_wraps lib daily resources
