@@ -568,6 +568,68 @@ mod tests {
             assert_eq!(mod_api::__private::dimension_declarations(), retained);
         }
     }
+
+    /// A mod's generator can own a vanilla level, which `register_dimension` refuses to make: the
+    /// engine is told the level and the generator's full id.
+    #[test]
+    fn a_mod_generator_owns_a_vanilla_level() {
+        struct Owner;
+        #[mod_api::__subscriptions]
+        impl Hooks for Owner {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                r.register_chunk_generator("world", Void);
+                r.replace_level_generator("minecraft:overworld", "world");
+            }
+        }
+        install_parts(&[ModEntry::new("test", Box::new(Owner))]).unwrap();
+        assert_eq!(
+            mod_api::__private::level_generator_replacements(),
+            vec![("minecraft:overworld".to_owned(), "test:world".to_owned())]
+        );
+    }
+
+    /// An unknown generator, a level that is no vanilla one and a level two mods replace each refuse
+    /// the mods, naming the mod; the one that loads first does not win.
+    #[test]
+    fn a_level_generator_replacement_is_refused_unless_it_is_unambiguous() {
+        struct Bad;
+        #[mod_api::__subscriptions]
+        impl Hooks for Bad {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                r.replace_level_generator("minecraft:overworld", "missing");
+                r.register_chunk_generator("world", Void);
+                r.replace_level_generator("test:pocket", "world");
+            }
+        }
+        let errors = install_parts(&[ModEntry::new("test", Box::new(Bad))]).unwrap_err();
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("test replaced the generator of \"test:pocket\"")));
+        assert!(errors.iter().any(|e| e.contains("unknown generator \"test:missing\"")));
+
+        struct First;
+        #[mod_api::__subscriptions]
+        impl Hooks for First {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                r.register_chunk_generator("world", Void);
+                r.replace_level_generator("minecraft:overworld", "world");
+            }
+        }
+        struct Second;
+        #[mod_api::__subscriptions]
+        impl Hooks for Second {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                r.register_chunk_generator("world", Void);
+                r.replace_level_generator("minecraft:overworld", "world");
+            }
+        }
+        let errors = install_parts(&[
+            ModEntry::new("first", Box::new(First)),
+            ModEntry::new("second", Box::new(Second)),
+        ])
+        .unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("second replaced the generator of minecraft:overworld, which first already replaced"));
+    }
 }
 
 #[cfg(test)]

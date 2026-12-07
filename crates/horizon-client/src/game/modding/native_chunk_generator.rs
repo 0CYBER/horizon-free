@@ -90,10 +90,23 @@ pub(in crate::game) fn installed_chunk_generators() -> ModChunkGenerators {
         .collect()
 }
 
-/// Hand the chunk generators the mods registered to the engine, before any world opens.
+/// Hand the chunk generators the mods registered to the engine, before any world opens, and the
+/// vanilla levels they own.
 pub(in crate::game) fn install() {
     if install_mod_chunk_generators(installed_chunk_generators()).is_err() {
         log::warn!("Mod chunk generators already installed; keeping the first table");
+    }
+    let replacements: horizon_world::worldgen::mod_generators::LevelGeneratorReplacements =
+        mod_api::__private::level_generator_replacements()
+            .into_iter()
+            .collect();
+    for (level, generator) in &replacements {
+        log::info!("Horizon: the generator {generator} owns the level {level}");
+    }
+    if horizon_world::worldgen::mod_generators::install_level_generator_replacements(replacements)
+        .is_err()
+    {
+        log::warn!("Level generator replacements already installed; keeping the first table");
     }
 }
 
