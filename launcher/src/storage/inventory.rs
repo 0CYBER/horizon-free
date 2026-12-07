@@ -478,6 +478,8 @@ impl Storage {
                     if child.file_type()?.is_dir()
                         && !child.path().join(".installed").is_file()
                         && !child.file_name().to_string_lossy().starts_with(".trash-")
+                        // The installs' locks, not a build (`backend::version_lock`).
+                        && child.file_name() != ".locks"
                     {
                         entries.push(Entry::fixed(
                             &data,
@@ -1168,6 +1170,50 @@ mod eviction_tests {
             .unwrap();
         assert!(row.bytes > 0);
         assert!(atlas.exists());
+    }
+
+    /// The installs' lock files are no game build to clear; a version left without its
+    /// completion mark is.
+    #[test]
+    fn the_version_locks_are_not_a_spare_build() {
+        // The version folders are the process's: run in a launcher home of its own.
+        if std::env::var_os("HORIZON_TEST_VERSION_LOCKS").is_none() {
+            let root = tempfile::tempdir().unwrap();
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--include-ignored",
+                    "--exact",
+                    "storage::inventory::eviction_tests::the_version_locks_are_not_a_spare_build",
+                ])
+                .env("HORIZON_TEST_VERSION_LOCKS", "1")
+                .env("HORIZON_LAUNCHER_HOME", root.path().join("launcher"))
+                .env("HORIZON_HOME", root.path().join("game"))
+                .env(
+                    "HORIZON_LAUNCHER_LOCATION_FILE",
+                    root.path().join("location.json")
+                )
+                .status()
+                .unwrap()
+                .success());
+            return;
+        }
+        let tag = "v2026.12.01";
+        let _lock = backend::version_lock(tag, false).unwrap();
+        fs::create_dir_all(backend::version_dir(tag)).unwrap();
+        let versions = backend::version_dir(tag)
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        let listed: Vec<_> = Storage::open()
+            .unwrap()
+            .entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        assert!(listed.contains(&versions.join(tag)), "{listed:?}");
+        assert!(!listed.contains(&versions.join(".locks")), "{listed:?}");
     }
 
     /// #18166: a leftover beside a game's cache may hold the links the game made in that cache. It
