@@ -851,7 +851,10 @@ impl Game<'_> {
 /// or a harnessed adult Happy Ghast it is the first passenger of
 /// (`HappyGhast.getControllingPassenger`: wearing body armor, player on
 /// top, not on a still timeout — the rider steers it with `travelRidden`
-/// on their own client, and the mount goes to the server as `MoveVehicle`).
+/// on their own client, and the mount goes to the server as `MoveVehicle`),
+/// or a saddled nautilus it is the first passenger of
+/// (`AbstractNautilus.getControllingPassenger`: a vanilla server zeroes its
+/// own copy's motion and waits for those moves).
 fn client_moves(m: &Mob, first_passenger: bool, steer: bool) -> bool {
     if !first_passenger || !m.alive() {
         return false;
@@ -861,6 +864,9 @@ fn client_moves(m: &Mob, first_passenger: bool, steer: bool) -> bool {
             m.species(),
             horizon_client::mobs::Species::Pig | horizon_client::mobs::Species::Strider
         ) || steer;
+    }
+    if horizon_client::mobs::nautilus::is_nautilus(m.species()) {
+        return m.extra.saddled();
     }
     m.species() == horizon_client::mobs::Species::HappyGhast
         && happy_ghast::harnessed_adult(m)
@@ -1063,9 +1069,13 @@ mod tests {
 
     /// A mob of the prepared resources' type `kind` (None without them).
     fn mob(kind: &str) -> Option<Mob> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
+        let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/horizon-client")
+                    .join(horizon_core::VANILLA_VERSION)
+            });
         let types = MobTypes::load(&root).ok()?;
         let t = std::sync::Arc::new(types.types.get(kind)?.clone());
         Some(Mob::new(7, t, Vec3::new(1.5, 64.0, -2.5), 0.0))
@@ -1109,6 +1119,26 @@ mod tests {
         assert!(!client_moves(&m, false, false), "behind another rider");
         m.extra.age = -1;
         assert!(!client_moves(&m, true, false), "baby ghast");
+    }
+
+    /// #20756: on a vanilla server the rider's client moves a saddled
+    /// nautilus or zombie nautilus (`AbstractNautilus.getControllingPassenger`);
+    /// the server zeroes its own copy and waits for `MoveVehicle`. An
+    /// unsaddled one or a second passenger's ride is the server's.
+    #[test]
+    fn the_rider_moves_a_saddled_nautilus_on_its_client() {
+        for kind in ["minecraft:nautilus", "minecraft:zombie_nautilus"] {
+            let Some(mut m) = mob(kind) else {
+                return;
+            };
+            assert!(!client_moves(&m, true, false), "{kind} without a saddle");
+            m.extra.set_saddled(true);
+            assert!(client_moves(&m, true, false), "saddled {kind}");
+            assert!(
+                !client_moves(&m, false, false),
+                "{kind} behind another rider"
+            );
+        }
     }
 
     /// The mount ticks before its rider (`ClientLevel.tickNonPassenger`): it

@@ -1,0 +1,3 @@
+# #20756: a guest's client moves its harnessed happy ghast and saddled nautilus, with the prepared 26.3 data.
+horizon-client game::lan_vehicles::controller_tests::a_guest_moves_its_happy_ghast_and_its_nautilus lib daily resources
+horizon-client-lib mobs::nautilus::tests::the_riders_client_ticks_only_the_dash_clock lib daily resources

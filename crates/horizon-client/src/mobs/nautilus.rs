@@ -295,6 +295,9 @@ pub fn ai_step(
     level_random: &mut horizon_core::random::LevelRandom,
     events: &mut Vec<MobEvent>,
 ) {
+    if m.extra.client_side {
+        return rider_client_tick(m, events);
+    }
     // customServerAiStep: the home is kept before the rest of the step.
     check_restriction(m);
     if m.extra.scratch[1] != 0 {
@@ -402,9 +405,27 @@ fn bubbles(m: &mut Mob, events: &mut Vec<MobEvent>) {
         velocity,
     });
 }
-/// `AbstractNautilus.tick` on a client of a server: the bubbles of a nautilus
-/// in the water, from the motion the server sent.
+/// `AbstractNautilus.tick` on the client of the rider that moves it
+/// (`isLocalInstanceAuthoritative`): the client tick below.
+/// `applyEffects` and the brain are the server's, and `makeSound` plays
+/// nothing on a client (`ClientLevel.playSeededSound` plays only a sound
+/// meant for its own player), so the dash and dash-ready sounds come from
+/// the server.
+fn rider_client_tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
+    m.extra.scratch[1] = 0;
+    client_tick(m, events);
+}
+/// `AbstractNautilus.tick` on a client of a server: the dash clock, which runs
+/// on every client copy (so a nautilus left during its cooldown is ready when
+/// the server's is), then the bubbles of a nautilus in the water, from the
+/// motion the server sent.
 pub fn client_tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
+    if m.extra.flag2 && m.extra.anim_ticks < 35 {
+        m.extra.flag2 = false;
+    }
+    if m.extra.anim_ticks > 0 {
+        m.extra.anim_ticks -= 1;
+    }
     if m.fluids.in_water {
         bubbles(m, events);
     }
@@ -874,6 +895,57 @@ mod tests {
         m.extra.set_saddled(false);
         assert!(!on_player_jump(&mut m, 50));
         assert_eq!(m.rider.expect("the rider stays on").jump, 0.0);
+    }
+
+    /// #20756: `AbstractNautilus.tick` on the client of the rider that moves
+    /// it runs the dash clock, and nothing of the server's: no breath for the
+    /// rider (`applyEffects` is the server's) and no dash or dash-ready sound
+    /// (`makeSound` plays nothing on a client; the server's reach the rider).
+    #[test]
+    #[ignore = "daily"]
+    fn the_riders_client_ticks_only_the_dash_clock() {
+        let mut m = ridden();
+        m.extra.client_side = true;
+        // A dash the client ran last tick, one tick before it is ready again.
+        (m.extra.scratch[1], m.extra.anim_ticks, m.extra.flag2) = (1, 1, true);
+        let mut events = Vec::new();
+        let ran = with_test_world(&[], |w, _| {
+            ai_step(
+                &mut m,
+                w,
+                &mut crate::mobs::world::level_random(0),
+                &mut events,
+            );
+        });
+        if !ran {
+            return;
+        }
+        assert_eq!(m.extra.anim_ticks, 0, "the dash clock runs");
+        assert!(!m.extra.flag2, "DASH ends under 35 ticks");
+        assert_eq!(m.extra.scratch[1], 0, "the dash sound is dropped");
+        assert!(
+            !events.iter().any(|e| matches!(
+                e,
+                MobEvent::Sound(..) | MobEvent::EffectPlayer { .. } | MobEvent::ForPlayer { .. }
+            )),
+            "{events:?}"
+        );
+    }
+
+    /// `AbstractNautilus.tick` runs the dash clock on every client copy, not
+    /// only on the one its rider moves: a nautilus left during its cooldown is
+    /// ready to dash again once the cooldown has run out, as the server's is.
+    #[test]
+    fn a_nautilus_left_in_its_dash_cooldown_is_ready_after_it() {
+        let mut m = ridden();
+        (m.extra.anim_ticks, m.extra.flag2) = (DASH_COOLDOWN, true);
+        let mut events = Vec::new();
+        for _ in 0..DASH_COOLDOWN {
+            client_tick(&mut m, &mut events);
+        }
+        assert_eq!(m.extra.anim_ticks, 0, "the dash clock ran out");
+        assert!(!m.extra.flag2, "DASH ended");
+        assert!(on_player_jump(&mut m, 100), "the next rider dashes at once");
     }
 }
 
