@@ -290,3 +290,81 @@ fn fishing_catch_invalid_drops_keep_the_earlier_listeners_outputs() {
         "{warnings:?}"
     );
 }
+
+/// `FishingHook.retrieve` fires `FISHING_ROD_HOOKED` for any hooked entity,
+/// and `FishingRodHookedTrigger.TriggerInstance.matches` tests `item` against
+/// a hooked `ItemEntity`'s stack: reeling in a dropped cod grants Fishy
+/// Business's `cod` criterion, not its `salmon` one.
+#[test]
+#[ignore = "daily"]
+fn reeling_in_a_hooked_dropped_item_tests_its_stack() {
+    mod_platform::testing::with_mods(Default::default(), || {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let scratch = tempfile::tempdir().unwrap();
+            game.world_root = scratch.path().into();
+            game.save = Arc::new(horizon_client::save::SaveDir::new(
+                scratch.path().join("save"),
+                horizon_client::save::LevelShape::OVERWORLD,
+            ));
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            game.next_entity = 1000;
+            let advancement = scratch.path().join("test/advancement/fishy.json");
+            std::fs::create_dir_all(advancement.parent().unwrap()).unwrap();
+            std::fs::write(
+                &advancement,
+                r#"{"criteria":{
+                    "cod":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":"minecraft:cod"}}},
+                    "salmon":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":"minecraft:salmon"}}},
+                    "tagged":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":"minecraft:cod","predicates":{"minecraft:custom_data":"{tagged:1b}"}}}},
+                    "an_item":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"entity_type":"minecraft:item"}}]}}
+                }}"#,
+            )
+            .unwrap();
+            game.adv.tree = Arc::new(horizon_client::advancements::Tree::load(scratch.path()));
+            game.adv.loaded = true;
+            game.dropped.push(horizon_client::entities::ItemEntity::new(
+                50,
+                ItemStack::new("minecraft:cod", 1),
+                Vec3::new(2.0, 64.0, 2.0),
+                Vec3::ZERO,
+                0.0,
+            ));
+            let mut hook = Hook {
+                uuid: [0; 4],
+                attachment_lifetime: Default::default(),
+                join: horizon_client::join_seq::JoinSeq::UNJOINED,
+                caster: None,
+                caster_generation: horizon_client::join_seq::JoinSeq::UNJOINED,
+                id: 999,
+                position: Vec3::new(2.0, 64.0, 2.0),
+                previous: Vec3::ZERO,
+                velocity: Vec3::ZERO,
+                state: State::Hooked(50),
+                last_deflected_by: None,
+                needs_sync: false,
+                tick_count: 0,
+                life: 0,
+                on_ground: false,
+                nibble: 0,
+                time_until_lured: 0,
+                time_until_hooked: 0,
+                fish_angle: 0.0,
+                out_of_water: 0,
+                open_water: true,
+                luck: 0,
+                lure: 0,
+                medium: None,
+                lerp: HookLerp::default(),
+                random: EntityRandom::own(LegacyRandom::new(42)),
+            };
+            let damage = game
+                .retrieve_hook_extracted(&ItemStack::new("minecraft:fishing_rod", 1), &mut hook);
+            assert_eq!(damage, 3, "`hookedIn instanceof ItemEntity ? 3 : 5`");
+            let has = |c: &str| game.adv.progress.has("test:fishy", c);
+            assert!(has("cod"), "the hooked item's stack meets `item`");
+            assert!(!has("salmon"), "a different item does not");
+            assert!(!has("tagged"), "a stack without the custom data does not");
+            assert!(has("an_item"), "the hooked item is the trigger's entity");
+        });
+    });
+}
