@@ -2648,6 +2648,19 @@ pub(super) fn network_stack(
             horizon_protocol::item::Component::Ident(model),
         ));
     }
+    // The style a pack or mod picks for this stack's tooltip sprites.
+    if s.data()
+        .is_some_and(|d| d.other("!minecraft:tooltip_style").is_some())
+    {
+        stack
+            .removed
+            .push(horizon_protocol::item::component::TOOLTIP_STYLE);
+    } else if let Some(style) = s.tooltip_style() {
+        stack.added.push((
+            horizon_protocol::item::component::TOOLTIP_STYLE,
+            horizon_protocol::item::Component::Ident(style),
+        ));
+    }
     // Arbitrary NBT other mods and item models read back client-side
     // (`item_model.rs`'s `custom_data_at`), as vanilla's DataComponentPatch does.
     if let Some(tag @ horizon_core::nbt::Tag::Compound(_)) =
