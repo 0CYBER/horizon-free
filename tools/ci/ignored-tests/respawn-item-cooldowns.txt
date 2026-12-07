@@ -1,0 +1,3 @@
+# A respawned player has no item cooldown left, on the server and in the client (#20808); both need prepared client resources.
+horizon-client game::lan_actions::respawn_cooldown_tests::a_guest_respawned_after_death_has_no_item_cooldown_left lib daily resources
+horizon-client game::remote::respawn_cooldown_tests::a_respawn_packet_leaves_no_item_cooldown_on_the_new_player lib daily resources

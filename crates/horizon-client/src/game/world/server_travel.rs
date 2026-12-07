@@ -686,9 +686,11 @@ impl Game<'_> {
                 let Some(host) = self.lan.as_mut() else {
                     return;
                 };
+                // The new `ServerPlayer` keeps no item cooldown (`restoreFrom` copies none).
                 if let Some(play) = host.play.get_mut(&conn) {
                     play.respawn_requested = false;
                     play.won_game = false;
+                    play.forget_item_cooldowns();
                 }
                 // PlayerList.respawn(keepAllPlayerData = true), CHANGED_DIMENSION:
                 // PlayerEvent.Clone with `wasDeath` false.
@@ -2346,12 +2348,17 @@ mod credits_respawn_tests {
         let play = host.play.entry(2).or_default();
         play.won_game = true;
         play.respawn_requested = true;
+        play.cooldowns.add("minecraft:ender_pearl".into(), 20);
         assert!(host.hub.guests[0].client_loaded());
 
         game.lan = Some(host);
         game.handle_server_portal(2);
         let host = game.lan.take().unwrap();
         assert!(!host.play[&2].won_game, "the credits are over");
+        assert!(
+            host.play[&2].cooldowns.is_empty(),
+            "PlayerList.respawn's new player keeps no item cooldown"
+        );
         let guest = &host.hub.guests[0];
         assert_eq!(guest.load_timeout, 60);
         assert!(guest.loading);

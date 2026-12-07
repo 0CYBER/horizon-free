@@ -160,6 +160,10 @@ impl Game<'_> {
                 }
                 self.using = None;
                 self.end_mod_use();
+                // handleRespawn's new LocalPlayer has an empty `ItemCooldowns`: the hotbar
+                // draws no cooldown left from before, on a death or a change of level.
+                self.cooldowns = Default::default();
+                self.shield_cooldown = 0;
                 // After a death (no KEEP_ENTITY_DATA) the new LocalPlayer
                 // rides nothing: the server pairs a vehicle again with its
                 // passengers. A dimension change keeps the vehicle it travels in.
