@@ -948,8 +948,10 @@ impl Game<'_> {
         }
     }
     /// `AnvilMenu.onTake`'s level part: out of creative a 12% chance
-    /// (`AnvilBlock.damage`) to wear the anvil a stage, or break a damaged one
-    /// (level event 1029); otherwise level event 1030. True when it broke.
+    /// (`AnvilBlock.damage`) to wear the anvil a stage (`setBlock` with
+    /// `UPDATE_CLIENTS`), or break a damaged one through `Level.removeBlock`
+    /// (`UPDATE_ALL`, so a falling block on top drops) and level event 1029;
+    /// otherwise level event 1030. True when it broke.
     pub(super) fn anvil_used(&mut self, pos: [i32; 3], creative: bool) -> bool {
         let state = self.world.block(pos[0], pos[1], pos[2]);
         let name = self.res.facts().get(state).name.clone();
@@ -959,17 +961,24 @@ impl Game<'_> {
         );
         if !creative && anvil && random_source::entity().next_float() < 0.12 {
             match &*name {
-                "minecraft:anvil" => {
-                    let _ = self.set_state_named(pos, "minecraft:chipped_anvil", &["facing"]);
-                    self.native_anvil_damaged(self.dim.id(), pos, &name, "minecraft:chipped_anvil");
-                }
-                "minecraft:chipped_anvil" => {
-                    let _ = self.set_state_named(pos, "minecraft:damaged_anvil", &["facing"]);
-                    self.native_anvil_damaged(self.dim.id(), pos, &name, "minecraft:damaged_anvil");
+                "minecraft:anvil" | "minecraft:chipped_anvil" => {
+                    let next = if &*name == "minecraft:anvil" {
+                        "minecraft:chipped_anvil"
+                    } else {
+                        "minecraft:damaged_anvil"
+                    };
+                    let _ = self.set_state_named_with_flags(
+                        pos,
+                        next,
+                        &["facing"],
+                        horizon_world::level::flags::UPDATE_CLIENTS,
+                    );
+                    self.native_anvil_damaged(self.dim.id(), pos, &name, next);
                 }
                 _ => {
-                    let _ = self.world.set(pos[0], pos[1], pos[2], self.world.air);
-                    self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+                    let at = horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
+                    self.with_level(|b, level, ticks| b.remove_block(level, ticks, at, false));
+                    let _ = self.process_level_events();
                     self.native_anvil_damaged(self.dim.id(), pos, &name, "minecraft:air");
                     self.level_event_at(1029, pos, 0);
                     return true;

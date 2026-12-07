@@ -7086,6 +7086,16 @@ impl Game<'_> {
         self.transform_particle(particle, neighbour);
     }
     fn set_state_named(&mut self, pos: [i32; 3], name: &str, keep: &[&str]) -> Result<bool> {
+        self.set_state_named_with_flags(pos, name, keep, level_flags::UPDATE_ALL)
+    }
+    /// `set_state_named` with the caller's `Level.setBlock` flags.
+    fn set_state_named_with_flags(
+        &mut self,
+        pos: [i32; 3],
+        name: &str,
+        keep: &[&str],
+        flags: i32,
+    ) -> Result<bool> {
         let registry = &self.pack.assets.registry;
         let old = self.world.block(pos[0], pos[1], pos[2]);
         let Some(default) = registry.default_state(name) else {
@@ -7100,7 +7110,7 @@ impl Game<'_> {
             }
         }
         let id = registry.resolve(&state).unwrap_or(default);
-        self.level_set(pos, id)?;
+        self.level_set_with_flags(pos, id, flags)?;
         Ok(true)
     }
     /// Block tool use: distinguish success, failure and fall-through for hand feedback.

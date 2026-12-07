@@ -1,0 +1,2 @@
+# A broken anvil removes itself with block updates (AnvilMenu.onTake → Level.removeBlock) using prepared vanilla resources.
+horizon-client game::anvil_break_tests::a_broken_anvil_lets_the_sand_on_it_fall lib daily resources
