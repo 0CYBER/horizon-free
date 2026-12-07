@@ -353,6 +353,19 @@ impl PotionOwner {
     }
 }
 /// A mob's effect ids carry the `minecraft:` namespace; a mod's has its own.
+/// `ThrownSplashPotion.onHitAsPotion`'s `new MobEffectInstance(effect, duration,
+/// amplifier, ambient, visible)` for a timed effect: the instance's ambient and
+/// particle flags at the splash's duration, the icon shown exactly when the
+/// particles are.
+fn splash_instance(e: &EffectInstance, duration: i32) -> EffectInstance {
+    EffectInstance {
+        duration,
+        hidden: None,
+        client_blend: (false, false),
+        ..e.clone()
+    }
+    .with_flags(e.ambient, e.visible)
+}
 pub(super) fn mob_effect_id(id: &str) -> Option<&'static str> {
     brewing::effect(id).map(|e| brewing::namespaced(e.id))
 }
@@ -995,9 +1008,9 @@ impl Game<'_> {
             return true;
         }
         // PotionContents.onConsume: the potion's and the custom effects, at the
-        // stack's POTION_DURATION_SCALE.
+        // stack's POTION_DURATION_SCALE, each with its own flags.
         let (lasting, now) = PlayerEffects::contents_effects(
-            &brewing::contents_effects(stack),
+            brewing::contents_instances(stack),
             stack.potion_duration_scale(),
         );
         for e in lasting {
@@ -1030,20 +1043,20 @@ impl Game<'_> {
     /// other way round for the undead.
     pub(super) fn arrow_post_hurt_effects(&mut self, p: &Projectile, who: Who) {
         let from_item = p.arrow.as_ref().map(|a| &a.pickup_item);
-        let mut effects: Vec<(&'static str, i32, i32)> = match from_item {
+        let mut effects: Vec<EffectInstance> = match from_item {
             // SpectralArrow.doPostHurtEffects: Glowing for the arrow's own
             // (saved) Duration.
             Some(s) if &*s.item == "minecraft:spectral_arrow" => {
                 let ticks = p.arrow.as_ref().map_or(200, |a| a.spectral_duration);
-                vec![("glowing", ticks, 0)]
+                vec![EffectInstance::new("glowing", ticks, 0)]
             }
+            // `PotionContents.forEachEffect`: each instance's scaled copy, its
+            // ambient, particle and icon flags kept.
             Some(s) => {
                 let scale = s.potion_duration_scale();
-                brewing::contents_effects(s)
+                brewing::contents_instances(s)
                     .into_iter()
-                    .map(|(id, d, amp)| {
-                        (id, horizon_client::effects::scaled_duration(d, scale), amp)
-                    })
+                    .map(|e| e.with_scaled_duration(scale))
                     .collect()
             }
             None => Vec::new(),
@@ -1055,20 +1068,21 @@ impl Game<'_> {
             } = p.kind
             && let Some(e) = brewing::effect(id)
         {
-            effects.push((e.id, ticks, 0));
+            effects.push(EffectInstance::from_def(e, ticks, 0));
         }
         if effects.is_empty() {
             return;
         }
         match who {
             Who::Player => {
-                for (id, duration, amp) in effects {
-                    if brewing::effect(id).is_some_and(|e| e.instant) {
-                        if let Some(a) = horizon_client::effects::instant(id, amp, 1.0) {
+                for e in effects {
+                    if brewing::effect(e.id).is_some_and(|d| d.instant) {
+                        if let Some(a) = horizon_client::effects::instant(e.id, e.amplifier, 1.0)
+                        {
                             self.apply_effect_action(a);
                         }
                     } else {
-                        self.add_player_effect(EffectInstance::new(id, duration, amp));
+                        self.add_player_effect(e);
                     }
                 }
             }
@@ -1083,7 +1097,8 @@ impl Game<'_> {
                     .entity_tags
                     .get("minecraft:inverted_healing_and_harm")
                     .is_some_and(|t| t.contains(&self.mobs[i].kind.id));
-                for (effect, duration, amp) in effects {
+                for instance in effects {
+                    let (effect, amp) = (instance.id, instance.amplifier);
                     // A mod's `onEffectAdded` may have changed the mobs.
                     let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) else {
                         return;
@@ -1114,7 +1129,7 @@ impl Game<'_> {
                                     return;
                                 };
                                 let new = !m.has_effect(name);
-                                m.add_effect(name, duration, amp);
+                                m.add_effect_from(name, instance);
                                 self.mod_effect_added(name, Some(id as i32), amp, new);
                                 self.effect_added_detail(
                                     name,
@@ -2389,7 +2404,7 @@ impl Game<'_> {
     /// `isAffectedByPotions` (not dead or dying).
     fn splash_on_player(
         &mut self,
-        effects: &[(&'static str, i32, i32)],
+        effects: &[EffectInstance],
         at: Vec3,
         age: u32,
         owner: &PotionOwner,
@@ -2412,18 +2427,18 @@ impl Game<'_> {
             );
             if let Some(d2) = splash_distance_sqr(at, age, bounds) {
                 let intensity = 1.0 - d2.sqrt() / 4.0;
-                for (id, duration, amp) in effects {
-                    let instant = brewing::effect(id).is_some_and(|e| e.instant);
+                for e in effects {
+                    let instant = brewing::effect(e.id).is_some_and(|d| d.instant);
                     if instant {
-                        if let Some(a) = horizon_client::effects::instant(id, *amp, intensity) {
+                        if let Some(a) =
+                            horizon_client::effects::instant(e.id, e.amplifier, intensity)
+                        {
                             self.apply_indirect_effect_action(a, owner);
                         }
                     } else {
-                        let d = (intensity * f64::from(*duration) * duration_scale + 0.5) as i32;
-                        if d > 20
-                            && let Some(e) = brewing::effect(id)
-                        {
-                            self.add_player_effect(EffectInstance::new(e.id, d, *amp));
+                        let d = (intensity * f64::from(e.duration) * duration_scale + 0.5) as i32;
+                        if d > 20 {
+                            self.add_player_effect(splash_instance(e, d));
                         }
                     }
                 }
@@ -2516,7 +2531,7 @@ impl Game<'_> {
         }
         // `PotionContents.hasEffects`: the potion's effects and the stack's
         // custom ones; without either `onHitAsPotion` is not called at all.
-        let effects = brewing::contents_effects(stack);
+        let effects = brewing::contents_instances(stack);
         if effects.is_empty() {
             return;
         }
@@ -2542,7 +2557,7 @@ impl Game<'_> {
                         duration_scale: stack.potion_duration_scale(),
                         ..CloudSettings::lingering()
                     },
-                    effects,
+                    effects: brewing::contents_effects(stack),
                     hidden: Vec::new(),
                     ambient: Vec::new(),
                     radius_per_tick: -3.0 / 600.0,
@@ -2576,20 +2591,21 @@ impl Game<'_> {
             }
         }
         for (i, intensity, inverted) in hits {
-            for (id, duration, amp) in &effects {
-                let harm = match *id {
+            for e in &effects {
+                let amp = e.amplifier;
+                let harm = match e.id {
                     "instant_damage" => !inverted,
                     "instant_health" => inverted,
                     _ => {
                         // `Potion.applySplash`: timed effects last in
                         // proportion to how close the mob was.
-                        let d = (intensity * f64::from(*duration) * duration_scale + 0.5) as i32;
+                        let d = (intensity * f64::from(e.duration) * duration_scale + 0.5) as i32;
                         if d > 20
-                            && let Some(name) = mob_effect_id(id)
+                            && let Some(name) = mob_effect_id(e.id)
                         {
                             let mob = self.mobs[i].id;
                             let new = !self.mobs[i].has_effect(name);
-                            self.mobs[i].add_effect(name, d, *amp);
+                            self.mobs[i].add_effect_from(name, splash_instance(e, d));
                             self.mod_effect_added(name, Some(mob as i32), *amp, new);
                             self.effect_added_detail(
                                 name,

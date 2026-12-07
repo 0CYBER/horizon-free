@@ -11,7 +11,7 @@ alchemy/Potion.hasInstantEffects	inline	crates/horizon-client/src/game/items/pot
 PotionContents.createItemStack	port	crates/horizon-items/src/item_data.rs::ItemStack::with_potion	item stack plus the potion in its data
 PotionContents.is	inline	crates/horizon-client/src/cauldron.rs::interact	gap: minor: only the water check is here; other callers compare the potion id themselves (dispenser.rs, Enderman)
 PotionContents.isPotionWithoutCustomEffects	inline	crates/horizon-client-render/src/effects.rs::PlayerEffects::potion_effects	Horizon has no custom effects on a potion stack, so this is always the potion alone
-PotionContents.getAllEffects	port	crates/horizon-client-render/src/effects.rs::PlayerEffects::contents_effects	the potion's effects and the stack's `custom_effects` (`brewing::contents_effects`), applied by `finish_drinking` at the stack's duration scale
+PotionContents.getAllEffects	port	crates/horizon-client-render/src/brewing.rs::contents_instances	the potion's effects and the stack's `custom_effects` with their ambient, show_particles and show_icon flags; drinking, splash and tipped arrows apply these instances (#20816)
 PotionContents.withPotion	port	crates/horizon-items/src/item_data.rs::ItemStack::with_potion	sets the potion and keeps the other data
 PotionContents.withEffectAdded	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_breath	gap: minor: the dragon fireball cloud's instant damage (12) is hard-coded in the tick, not an added effect; the breath cloud's 6 is the same path
 PotionContents.getColorOptional	port	crates/horizon-client-core/src/potions.rs::potion_color	amplifier-weighted mix; base colour when there are no effects

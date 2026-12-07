@@ -5054,6 +5054,20 @@ impl Mob {
         }
         !(self.kind.flags.undead && matches!(effect, "minecraft:poison" | "minecraft:regeneration"))
     }
+    /// `LivingEntity.addEffect` of a whole `MobEffectInstance`, as a potion's contents give it
+    /// (drunk, splashed or on a tipped arrow): refused where [`Mob::add_effect`] refuses, else
+    /// added with the instance's own ambient, particle and icon flags.
+    pub fn add_effect_from(
+        &mut self,
+        effect: &'static str,
+        instance: crate::effects::EffectInstance,
+    ) -> bool {
+        let effect = horizon_client_core::potions::namespaced(effect);
+        if self.species() == Species::Wither || !self.can_be_affected(effect) {
+            return false;
+        }
+        self.add_effect_instance(effect, instance)
+    }
     pub fn add_effect(&mut self, effect: &'static str, ticks: i32, amplifier: i32) {
         let effect = horizon_client_core::potions::namespaced(effect);
         // LivingEntity.addEffect: an effect the mob refuses is never added, so it
@@ -6127,6 +6141,25 @@ mod magic_absorb_tests {
             m.extra.effects,
             vec![crate::mobs::StoredEffect::new(speed, 900, 0)]
         );
+    }
+
+    /// `LivingEntity.addEffect` of a potion's whole instance (a splash's or a tipped arrow's):
+    /// the mob keeps its ambient, particle and icon flags, and refuses it as `add_effect` does.
+    #[test]
+    fn a_mob_takes_a_potions_instance_with_its_flags() {
+        let mut m = witch();
+        let mut speed = crate::effects::EffectInstance::new("speed", 200, 0).with_flags(true, false);
+        speed.show_icon = false;
+        assert!(m.add_effect_from("speed", speed));
+        let name = "minecraft:speed";
+        assert!(m.extra.ambient_effects.contains(&name));
+        assert!(m.extra.hidden_effects.contains(&name));
+        assert!(!m.extra.effects[0].show_icon);
+        let mut undead = witch();
+        Arc::make_mut(&mut undead.kind).flags.undead = true;
+        let poison = crate::effects::EffectInstance::new("poison", 200, 0);
+        assert!(!undead.add_effect_from("poison", poison));
+        assert!(undead.extra.effects.is_empty());
     }
 
     /// `MobEffectInstance.showIcon` on a mob: a new instance keeps its own, `update` always takes
