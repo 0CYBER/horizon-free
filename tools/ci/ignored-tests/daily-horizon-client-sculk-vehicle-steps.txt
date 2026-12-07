@@ -1,0 +1,3 @@
+# Minecart and boat movement game events: the tests boot Game with prepared resources.
+horizon-client game::sculk::tests::a_minecart_rolling_on_rails_steps_for_a_sensor lib daily resources
+horizon-client game::sculk::tests::a_boat_moving_on_water_swims_for_a_sensor lib daily resources
