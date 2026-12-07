@@ -70,9 +70,11 @@ impl Game<'_> {
         }
         // Animal.mobInteract: its food is CONSUME on a client. A nautilus
         // overrides mobInteract, and an untamed one only takes its taming
-        // items, so it answers in its own arm below.
+        // items, so it answers in its own arm below. A tame parrot never eats
+        // (`Parrot.isFood` is false), so its seeds reach the sit test.
         if m.kind.flags.animal
             && !matches!(m.species(), Species::Nautilus | Species::ZombieNautilus)
+            && !tame_parrot(m)
             && m.kind.food.iter().any(|f| f.as_str() == item)
         {
             return true;
@@ -101,8 +103,24 @@ impl Game<'_> {
             }
             // HappyGhast.mobInteract: a harnessed adult is ridden.
             Species::HappyGhast => !baby && m.extra.body_id().is_some(),
-            // TamableAnimal (wolf, cat, parrot) on a client: CONSUME once tame.
-            Species::Wolf | Species::Cat | Species::Parrot => m.extra.tame,
+            // Wolf, Cat and Parrot.mobInteract: a tame pet answers its owner
+            // only, and a parrot only on the ground.
+            Species::Wolf | Species::Cat | Species::Parrot => {
+                // The server's tags when it sent them (`Game::items`), as the
+                // server's own `mobInteract` reads them.
+                let tag = |t: &str| {
+                    self.items()
+                        .item_tags
+                        .get(t)
+                        .is_some_and(|t| t.contains(item))
+                };
+                let tag = match m.species() {
+                    Species::Wolf => tag("minecraft:wolf_collar_dyes"),
+                    Species::Parrot => tag("minecraft:parrot_poisonous_food"),
+                    _ => false,
+                };
+                tamable_takes(m, item, self.remote_owns(m), tag)
+            }
             // Allay.mobInteract: gives an item or takes it back.
             Species::Allay if !act => self.allay_would_take(i, hand, stack.cloned()),
             Species::Allay => self.predict_allay_interaction(i, hand, stack.cloned()),
@@ -190,6 +208,13 @@ impl Game<'_> {
             }
             _ => false,
         }
+    }
+    /// `TamableAnimal.isOwnedBy` for this client's player: the synched
+    /// `DATA_OWNERUUID_ID` against the profile it logged in with.
+    fn remote_owns(&self, m: &Mob) -> bool {
+        self.remote.as_ref().is_some_and(|r| {
+            m.extra.owner == Some(horizon_client::lan::playerdata::uuid_ints(r.profile()))
+        })
     }
     /// Whether that answer is `InteractionResult.SUCCESS`, the only result that
     /// swings the hand: `CONSUME` ends the click without one. An adult animal's
@@ -301,6 +326,46 @@ pub(super) fn ages_on_food(m: &Mob, item: &str) -> bool {
     }
 }
 
+/// A tame parrot: `Parrot.isFood` is false, so `Animal.mobInteract` never
+/// takes its #parrot_food (only an untamed one's is taken, by its taming).
+fn tame_parrot(m: &Mob) -> bool {
+    m.species() == Species::Parrot && m.extra.tame
+}
+
+/// What a wolf's, cat's or parrot's `mobInteract` answers on a client for an
+/// item no earlier check took (leads, name tags, spawn eggs, age locks and an
+/// `Animal`'s food answer first). `owner` is `isOwnedBy(player)`; `tag` is
+/// whether the item is in `#wolf_collar_dyes` (a wolf) or
+/// `#parrot_poisonous_food` (a parrot). A PASS lets the client go on to the
+/// held item (`Minecraft.startUseItem`).
+fn tamable_takes(m: &Mob, item: &str, owner: bool, tag: bool) -> bool {
+    match m.species() {
+        // Wolf.mobInteract: an untamed wolf's bone is tamed on the server only
+        // (`!isClientSide`). A tame one: the owner's collar dye of another
+        // colour, armor, repair and sitting are all SUCCESS; one of the
+        // collar's own colour falls to `super.mobInteract`'s PASS without
+        // sitting. Anybody else's click reaches `super.mobInteract`: PASS.
+        Species::Wolf => m.extra.tame && owner && !(tag && dye_color(item) == Some(m.extra.color)),
+        // Cat.mobInteract: the whole tame branch is `if (isOwnedBy(player))`,
+        // ending in sitting down (SUCCESS).
+        Species::Cat => m.extra.tame && owner,
+        // Parrot.mobInteract: #parrot_poisonous_food is SUCCESS on any parrot;
+        // otherwise only its owner's click on a tame one that isn't flying
+        // (`isFlying` is `!onGround`) sits it.
+        Species::Parrot => tag || m.extra.tame && owner && m.on_ground,
+        _ => false,
+    }
+}
+
+/// `DyeItem`'s `DataComponents.DYE`: the colour id of a `*_dye` item.
+fn dye_color(item: &str) -> Option<u8> {
+    let name = item.strip_prefix("minecraft:")?.strip_suffix("_dye")?;
+    horizon_client::mobs::render::DYE_NAMES
+        .iter()
+        .position(|d| *d == name)
+        .map(|c| c as u8)
+}
+
 /// [`Game::remote_mob_swings`] for mob `m` and the held `item`, the player's
 /// feet `dist_sq` (squared) from the mob's.
 fn mob_swings(m: &Mob, item: &str, dist_sq: f64) -> bool {
@@ -351,12 +416,14 @@ fn mob_swings(m: &Mob, item: &str, dist_sq: f64) -> bool {
     // adult's is CONSUME, as only the server knows whether it can breed.
     if m.kind.flags.animal
         && !matches!(m.species(), Species::Nautilus | Species::ZombieNautilus)
+        && !tame_parrot(m)
         && food
     {
         return m.is_baby() && !m.extra.age_locked;
     }
-    // A tame wolf, cat or parrot sits or stands up: SUCCESS
-    // (TamableAnimal's subclasses), so it swings.
+    // A tame wolf, cat or parrot sits or stands up for its owner, and a
+    // parrot's poisonous food is fed: SUCCESS, so it swings (a pet that isn't
+    // the player's passes in `tamable_takes` and never gets here).
     let consumes = match m.species() {
         // ZombieVillager.mobInteract: a golden apple cures it on the server.
         Species::ZombieVillager => item == "minecraft:golden_apple",
@@ -457,6 +524,55 @@ mod tests {
         assert!(
             !mob_swings(&bee, "minecraft:dandelion", 0.0),
             "no effect: Animal's CONSUME"
+        );
+    }
+
+    /// `Wolf`, `Cat` and `Parrot.mobInteract` (#20732): a tame pet passes a
+    /// click that isn't its owner's, so the held snowball is thrown, and a
+    /// flying parrot passes its owner's too.
+    #[test]
+    fn a_pet_takes_only_its_owners_click() {
+        let Some(mut wolf) = mob("minecraft:wolf") else {
+            return;
+        };
+        let snowball = "minecraft:snowball";
+        assert!(!tamable_takes(&wolf, snowball, true, false), "untamed");
+        wolf.extra.tame = true;
+        assert!(
+            tamable_takes(&wolf, snowball, true, false),
+            "the owner sits it"
+        );
+        assert!(
+            !tamable_takes(&wolf, snowball, false, false),
+            "someone else"
+        );
+        wolf.extra.color = 14;
+        assert!(
+            !tamable_takes(&wolf, "minecraft:red_dye", true, true),
+            "the collar's own colour passes"
+        );
+        assert!(
+            tamable_takes(&wolf, "minecraft:blue_dye", true, true),
+            "a new colour"
+        );
+        let mut cat = mob("minecraft:cat").unwrap();
+        cat.extra.tame = true;
+        assert!(tamable_takes(&cat, snowball, true, false));
+        assert!(!tamable_takes(&cat, snowball, false, false));
+        let mut parrot = mob("minecraft:parrot").unwrap();
+        parrot.extra.tame = true;
+        parrot.on_ground = true;
+        assert!(tamable_takes(&parrot, snowball, true, false));
+        assert!(!tamable_takes(&parrot, snowball, false, false));
+        parrot.on_ground = false;
+        assert!(!tamable_takes(&parrot, snowball, true, false), "flying");
+        assert!(
+            tamable_takes(&parrot, "minecraft:cookie", false, true),
+            "poisonous food, anybody's"
+        );
+        assert!(
+            mob_swings(&parrot, "minecraft:wheat_seeds", 0.0),
+            "a tame parrot's seeds sit it: SUCCESS, not Animal's CONSUME"
         );
     }
 
