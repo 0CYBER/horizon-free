@@ -1,0 +1,1 @@
+horizon-client game::creatures::spectator_view_tests::a_spectator_holding_highlight_players_outlines_players lib daily resources

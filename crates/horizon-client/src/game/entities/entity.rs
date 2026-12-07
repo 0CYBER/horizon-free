@@ -414,8 +414,10 @@ impl RenderEntityBounds for Mob {
         )
     }
 
-    fn render_glowing(&self, _game: &Game<'_>) -> bool {
-        self.is_currently_glowing()
+    /// `Minecraft.shouldEntityAppearGlowing`: a glowing mob, or a player a spectator
+    /// highlights, draws behind walls.
+    fn render_glowing(&self, game: &Game<'_>) -> bool {
+        self.is_currently_glowing() || game.spectator_highlights(&self.kind.id)
     }
 }
 

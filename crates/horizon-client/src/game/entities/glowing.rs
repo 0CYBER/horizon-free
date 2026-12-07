@@ -50,10 +50,20 @@ impl Game<'_> {
         self.entity_outline(id, kind, vanilla)
     }
 
+    /// `Minecraft.shouldEntityAppearGlowing`'s second case: a spectator holding Highlight
+    /// Players (`keySpectatorOutlines`, unbound by default) sees every player glow.
+    pub(super) fn spectator_highlights(&self, kind: &str) -> bool {
+        kind == "minecraft:player"
+            && self.player.is_some()
+            && self.spectator()
+            && self.mapped_key_down("key.spectatorOutlines")
+    }
+
     /// `Minecraft.shouldEntityAppearGlowing` of a mob or another player, with its outline
     /// colour (`getTeamColor`; another player's team goes by name).
     pub(super) fn mob_outline(&self, m: &Mob) -> Option<u32> {
-        let vanilla = m.is_currently_glowing().then(|| {
+        let glows = m.is_currently_glowing() || self.spectator_highlights(&m.kind.id);
+        let vanilla = glows.then(|| {
             let team = if &*m.kind.id == "minecraft:player" {
                 let names = self.remote_player_names();
                 let name = names.into_iter().find(|(id, _)| *id == m.id);
