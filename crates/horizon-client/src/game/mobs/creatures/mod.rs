@@ -2553,6 +2553,39 @@ impl Game<'_> {
                         }
                     }
                 },
+                MobEvent::KnockbackArmorStand {
+                    stand,
+                    power,
+                    x,
+                    z,
+                    source,
+                } => {
+                    let attack = self.attack_of_who(source.attacker);
+                    let causing = match source.attacker {
+                        Some(Who::Mob(id)) => id as i32,
+                        _ => 0,
+                    };
+                    // `RamTarget.tick` pushes with `mobAttack`, not its hurt's source.
+                    let hurt = horizon_client::health::HurtSource {
+                        damage_type: "minecraft:mob_attack",
+                        causing,
+                        direct: causing,
+                        position: None,
+                    };
+                    let mut knock = horizon_client::health::Knock {
+                        strength: power,
+                        x,
+                        z,
+                    };
+                    let pushed = horizon_client::health::Hurting::ArmorStand(stand as i32, hurt);
+                    let level = crate::game::entity::damage_level_of!(self, &attack);
+                    // The short entry, as a mob's push (`knockback(power, x, z, source, damage)`).
+                    let canceled = level
+                        .through_short_knockback(|level| level.knockback_canceled(pushed, &mut knock));
+                    if !canceled {
+                        self.knock_armor_stand(stand, knock);
+                    }
+                }
                 MobEvent::LidPush {
                     shulker,
                     area,
