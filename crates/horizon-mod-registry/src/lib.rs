@@ -63,6 +63,13 @@ const POLLS_PER_ADDRESS: usize = 120;
 const POLLS_PER_HOUR: usize = 1200;
 /// How long a dispatched native build is deduplicated.
 const DISPATCH_DEDUP_WINDOW: Duration = Duration::from_secs(15 * 60);
+/// How long a dispatched build counts as running when its archive hasn't shown up: about the
+/// build workflow's own timeout.
+const BUILD_RUNS_FOR: Duration = Duration::from_secs(60 * 60);
+/// Native builds running at once, from everyone and from one address: each is a GitHub Actions
+/// run. A request over either waits for one to finish.
+const BUILDS_RUNNING: usize = 24;
+const BUILDS_RUNNING_PER_ADDRESS: usize = 4;
 /// How long the ratings' totals are served from memory (and cached by
 /// browsers and the launcher).
 const TOTALS_FOR: Duration = Duration::from_secs(60);
@@ -149,8 +156,9 @@ struct Inner {
     rated: Windows,
     /// Native build requests in the last hour, by client address ("" for everyone's).
     build_windows: Windows,
-    /// Deduplication window for recently dispatched native builds (key -> dispatched instant).
-    dispatched: Mutex<HashMap<String, Instant>>,
+    /// Native builds dispatched and not yet seen finished, for [`BUILD_RUNS_FOR`] at most:
+    /// key -> (when, the requesting address). Deduplicates them and caps how many run.
+    dispatched: Mutex<HashMap<String, (Instant, String)>>,
     /// Status polls in the last hour, by client address ("" for everyone's).
     poll_windows: Windows,
     ratings: Mutex<Ratings>,
@@ -1303,12 +1311,10 @@ async fn request_native_build(
         &headers,
         peer.map(|Extension(ConnectInfo(a))| a),
     );
-    if !allow(
-        &inner.build_windows,
-        &ip,
-        BUILDS_PER_ADDRESS,
-        BUILDS_PER_HOUR,
-    ) {
+    // Until it dispatches, a request costs what a status poll does: a built or already queued
+    // build is answered without using up the build windows (one address can't fill them for
+    // the launchers asking for builds that exist).
+    if !allow(&inner.poll_windows, &ip, POLLS_PER_ADDRESS, POLLS_PER_HOUR) {
         return Err(Refusal::new(
             StatusCode::TOO_MANY_REQUESTS,
             "too many native build requests this hour: try again later",
@@ -1358,7 +1364,17 @@ async fn request_native_build(
     let archive_url = format!("{base_url}/{archive_name}");
     let sig_url = format!("{base_url}/{sig_name}");
 
+    let queued = Json(json!({
+        "status": "queued",
+        "key": key,
+        "tag": tag,
+        "archive": archive_name,
+        "signature": sig_name,
+        "url": archive_url,
+        "sig_url": sig_url,
+    }));
     if exists {
+        inner.dispatched.lock().unwrap().remove(&key);
         return Ok(Json(json!({
             "status": "ready",
             "key": key,
@@ -1370,6 +1386,46 @@ async fn request_native_build(
         })));
     }
 
+    // The same build dispatched recently is still on its way; otherwise this request takes one of
+    // the running builds' places, given back if it doesn't dispatch.
+    {
+        let mut dispatched = inner.dispatched.lock().unwrap();
+        dispatched.retain(|_, (at, _)| at.elapsed() < BUILD_RUNS_FOR);
+        if dispatched
+            .get(&key)
+            .is_some_and(|(at, _)| at.elapsed() < DISPATCH_DEDUP_WINDOW)
+        {
+            return Ok(queued);
+        }
+        let theirs = dispatched.values().filter(|(_, from)| *from == ip).count();
+        if dispatched.len() >= BUILDS_RUNNING || theirs >= BUILDS_RUNNING_PER_ADDRESS {
+            return Err(Refusal::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many native builds are running: try again when one has finished",
+            ));
+        }
+        if !allow(
+            &inner.build_windows,
+            &ip,
+            BUILDS_PER_ADDRESS,
+            BUILDS_PER_HOUR,
+        ) {
+            return Err(Refusal::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many native build requests this hour: try again later",
+            ));
+        }
+        dispatched.insert(key.clone(), (Instant::now(), ip.clone()));
+    }
+    let dispatch = check_and_dispatch(&inner, request).await;
+    if dispatch.is_err() {
+        inner.dispatched.lock().unwrap().remove(&key);
+    }
+    dispatch.map(|()| queued)
+}
+
+/// A native build request's mods checked against the registry, then its build dispatched.
+async fn check_and_dispatch(inner: &Inner, request: BuildRequest) -> Result<(), Refusal> {
     // Verify all requested mods exist in the registry, match version and sha256, and are not revoked
     let mods_to_check = request.mods.clone();
     let gh = inner.config.github.clone();
@@ -1412,51 +1468,25 @@ async fn request_native_build(
     .await
     .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
 
-    // Check dedup window
-    let recent = {
-        let dispatched = inner.dispatched.lock().unwrap();
-        dispatched
-            .get(&key)
-            .is_some_and(|at| at.elapsed() < DISPATCH_DEDUP_WINDOW)
-    };
-
-    if !recent {
-        let gh = inner.config.github.clone();
-        tokio::task::spawn_blocking(move || -> Result<(), Refusal> {
-            if !gh.native_base_on_main(&request.base).map_err(github_down)? {
-                return Err(bad("the base commit must be on Horizon's main branch"));
+    let gh = inner.config.github.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), Refusal> {
+        if !gh.native_base_on_main(&request.base).map_err(github_down)? {
+            return Err(bad("the base commit must be on Horizon's main branch"));
+        }
+        let mut mods_str = String::new();
+        for m in &request.mods {
+            if !mods_str.is_empty() {
+                mods_str.push(' ');
             }
-            let mut mods_str = String::new();
-            for m in &request.mods {
-                if !mods_str.is_empty() {
-                    mods_str.push(' ');
-                }
-                mods_str.push_str(&m.id);
-                mods_str.push('@');
-                mods_str.push_str(&m.version);
-            }
-            gh.dispatch_native_build("main", &request.target, &request.base, &mods_str)
-                .map_err(github_down)
-        })
-        .await
-        .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
-
-        inner
-            .dispatched
-            .lock()
-            .unwrap()
-            .insert(key.clone(), Instant::now());
-    }
-
-    Ok(Json(json!({
-        "status": "queued",
-        "key": key,
-        "tag": tag,
-        "archive": archive_name,
-        "signature": sig_name,
-        "url": archive_url,
-        "sig_url": sig_url,
-    })))
+            mods_str.push_str(&m.id);
+            mods_str.push('@');
+            mods_str.push_str(&m.version);
+        }
+        gh.dispatch_native_build("main", &request.target, &request.base, &mods_str)
+            .map_err(github_down)
+    })
+    .await
+    .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
 async fn get_native_build(
@@ -1520,6 +1550,10 @@ async fn get_native_build(
     let archive_url = format!("{base_url}/{archive_name}");
     let sig_url = format!("{base_url}/{sig_name}");
 
+    if exists {
+        // A finished build no longer takes a running build's place.
+        app.0.dispatched.lock().unwrap().remove(&query.key);
+    }
     let status = if exists { "ready" } else { "queued" };
     Ok(Json(json!({
         "status": status,
