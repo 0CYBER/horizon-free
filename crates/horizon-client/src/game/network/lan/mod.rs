@@ -366,12 +366,14 @@ pub(super) fn mob_meta_sync(
     // Entity.DATA_SHARED_FLAGS_ID: on fire 0x01, sprinting 0x08 (a dashing
     // cat or ocelot), swimming 0x10 (a drowned under water,
     // `Drowned.setSwimming`), invisible 0x20 (the effect's flag) and glowing
-    // 0x40 (LivingEntity.updateGlowingStatus).
+    // 0x40 (LivingEntity.updateGlowingStatus), and a mannequin's glide 0x80
+    // (Entity.isFallFlying, which its client draws as a player's).
     let shared = i8::from(m.is_on_fire())
         | i8::from(m.extra.sprinting) << 3
         | i8::from(m.species() == Species::Drowned && m.extra.flag) << 4
         | i8::from(m.is_invisible()) << 5
-        | i8::from(m.is_currently_glowing()) << 6;
+        | i8::from(m.is_currently_glowing()) << 6
+        | i8::from(m.species() == Species::Mannequin && m.extra.fall_flying) << 7;
     if shared != 0 {
         meta.push((0, serializer::BYTE, Value::Byte(shared)));
     }

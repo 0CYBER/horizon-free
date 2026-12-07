@@ -26,8 +26,9 @@ pub(super) fn apply(
     let species = m.species();
     let mut stare_sound = None;
     let baby = super::lan::baby_index(species);
-    if &*m.kind.id == "minecraft:player" {
-        player_poses(m, values);
+    let mannequin = &*m.kind.id == "minecraft:mannequin";
+    if mannequin || &*m.kind.id == "minecraft:player" {
+        avatar_poses(m, values);
     }
     for (index, _, value) in values {
         match (*index, value) {
@@ -39,6 +40,12 @@ pub(super) fn apply(
                 if matches!(&*m.kind.id, "minecraft:player" | "minecraft:mannequin") =>
             {
                 m.extra.avatar_pose = horizon_client::pose::Pose::from_id(*pose);
+                // Entity.isCrouching is the crouching pose: a mannequin has
+                // no shift key to send.
+                if mannequin {
+                    m.extra.crouching =
+                        m.extra.avatar_pose == horizon_client::pose::Pose::Crouching;
+                }
             }
             // Entity.DATA_SHARED_FLAGS_ID's FLAG_ONFIRE: Entity.isOnFire on a
             // client, which draws the flames. A client doesn't count the
@@ -439,21 +446,23 @@ fn apply_registry_data(
     }
 }
 
-/// What another player's pose draws from: gliding (Entity.isFallFlying, flag
-/// 0x80 of the shared flags), the pose (swimming), Riptide's spin
-/// (LivingEntity.isAutoSpinAttack, flag 4) and a loaded crossbow in the
-/// hand (the held stack comes with SetEquipment).
-fn player_poses(m: &mut Mob, values: &[(u8, i32, Value)]) {
+/// What another player's or a mannequin's pose draws from: gliding
+/// (Entity.isFallFlying, flag 0x80 of the shared flags), the pose (swimming),
+/// Riptide's spin (LivingEntity.isAutoSpinAttack, flag 4) and a loaded
+/// crossbow in the hand (the held stack comes with SetEquipment).
+fn avatar_poses(m: &mut Mob, values: &[(u8, i32, Value)]) {
+    let player = &*m.kind.id == "minecraft:player";
     for (index, _, value) in values {
         match (*index, value) {
             (0, Value::Byte(flags)) => m.extra.fall_flying = flags & -128 != 0,
             (6, Value::Id(pose)) => m.extra.synced_pose = (*pose).clamp(0, 17) as u8,
             (8, Value::Byte(flags)) => m.extra.auto_spin_attack = flags & 4 != 0,
-            // Player.DATA_SHOULDER_PARROT_LEFT and _RIGHT.
-            (19, Value::Id(v)) => {
+            // Player.DATA_SHOULDER_PARROT_LEFT and _RIGHT (a mannequin's 19
+            // is its description).
+            (19, Value::Id(v)) if player => {
                 m.extra.shoulder_parrots[0] = (*v > 0).then(|| (*v - 1).clamp(0, 4))
             }
-            (20, Value::Id(v)) => {
+            (20, Value::Id(v)) if player => {
                 m.extra.shoulder_parrots[1] = (*v > 0).then(|| (*v - 1).clamp(0, 4))
             }
             _ => {}
@@ -540,7 +549,7 @@ mod tests {
     use super::*;
     use horizon_protocol::entity_data::serializer as s;
 
-    fn fixture_mob(kind: &str) -> Mob {
+    pub(super) fn fixture_mob(kind: &str) -> Mob {
         use horizon_client::mobs::{Anim, Brain, Flags, MobType, Part};
         use std::sync::Arc;
         let species = match kind {
@@ -559,6 +568,7 @@ mod tests {
             "minecraft:wolf" => Species::Wolf,
             "minecraft:cat" => Species::Cat,
             "minecraft:parrot" => Species::Parrot,
+            "minecraft:mannequin" => Species::Mannequin,
             _ => panic!("unknown fixture species"),
         };
         // Metadata needs no AI or model. Avoid the resource loader, which also
@@ -1670,3 +1680,7 @@ mod tests {
 #[cfg(test)]
 #[path = "remote_mob_data/pet_pose_meta_tests.rs"]
 mod pet_pose_meta_tests;
+
+#[cfg(test)]
+#[path = "remote_mob_data/mannequin_pose_tests.rs"]
+mod mannequin_pose_tests;

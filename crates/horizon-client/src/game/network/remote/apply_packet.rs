@@ -835,8 +835,9 @@ impl Game<'_> {
                     }
                 }
                 // Entity.DATA_SHARED_FLAGS_ID's crouching and sprinting bits:
-                // another player's or a mannequin's crouch (their model and
-                // Entity.isDiscrete's name tag), and the dust a runner raises.
+                // another player's crouch (the model and Entity.isDiscrete's
+                // name tag), and the dust a runner raises. A mannequin crouches
+                // by its pose (remote_mob_data's DATA_POSE).
                 if (mannequin
                     || self
                         .remote
@@ -846,7 +847,9 @@ impl Game<'_> {
                 {
                     for (index, _, value) in &p.values {
                         if let (0, Value::Byte(flags)) = (index, value) {
-                            m.extra.crouching = flags & 2 != 0;
+                            if !mannequin {
+                                m.extra.crouching = flags & 2 != 0;
+                            }
                             m.extra.sprinting = flags & 8 != 0;
                         }
                     }

@@ -5187,3 +5187,53 @@ fn an_unfocused_window_waits_for_the_loading_screen_to_pause() {
         );
     });
 }
+
+/// horizon-rust/horizon#21331: a server's mannequin crouches by its pose (a
+/// later shared-flags packet keeps it crouched) and the client's entity tick
+/// swims it forward in the swimming pose.
+#[test]
+#[ignore = "daily"]
+fn a_servers_mannequin_is_drawn_in_its_pose() {
+    use super::super::{Game, execution_role::ExecutionRole, native_entity_refs::tests::with_game};
+    use horizon_client::pose::Pose;
+    use horizon_protocol::{
+        entity_data::{Value, serializer},
+        packets::play::{self, Clientbound as C},
+    };
+    let data = |game: &mut Game<'_>, values: Vec<(u8, i32, Value)>| {
+        game.handle_packet(C::SetEntityData(play::SetEntityData { id: 66, values }))
+            .unwrap();
+    };
+    let mannequin = |game: &Game<'_>| game.mobs.iter().find(|m| m.id == 66).unwrap().clone();
+    with_game(|game| {
+        game.options.execution_role = ExecutionRole::Client;
+        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+        game.connect_local(client, "mannequin-client").unwrap();
+        game.remote.as_mut().unwrap().entity_id = 42;
+        game.spawn_entity(66, "minecraft:mannequin", [0.5, 64.0, 0.5], [0.0; 3]);
+
+        data(
+            game,
+            vec![(6, serializer::POSE, Value::Id(Pose::Crouching.id()))],
+        );
+        assert!(
+            mannequin(game).extra.crouching,
+            "the pose crouches the model"
+        );
+        data(game, vec![(0, serializer::BYTE, Value::Byte(1))]);
+        assert!(
+            mannequin(game).extra.crouching,
+            "a flags-only packet keeps the crouch"
+        );
+
+        data(
+            game,
+            vec![(6, serializer::POSE, Value::Id(Pose::Swimming.id()))],
+        );
+        assert!(!mannequin(game).extra.crouching);
+        for _ in 0..12 {
+            game.tick_remote_entities(true);
+        }
+        assert_eq!(mannequin(game).extra.swim.amount(1.0), 1.0, "swum forward");
+    });
+}
