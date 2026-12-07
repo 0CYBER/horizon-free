@@ -48,38 +48,33 @@ pub fn register(m: &mut Mob) {
     g.add(6, LookAtPlayer::new(8.0));
     g.add(7, RandomLookAround::default());
     m.ai.targets.add(1, HurtByTarget::new());
+    // `LIVING_ENTITY_SELECTOR`, on the mobs and on the player alike.
     m.ai.targets.add(
         2,
-        NearestTarget::new(Prey::Filter(|s| !undead(s.species)), false).interval(0),
+        NearestTarget::new(Prey::InLevel(|s, w| !friend(w.items, &s.kind.id)), false).interval(0),
     );
-    m.ai.targets
-        .add(2, NearestTarget::player(false).interval(0));
+    m.ai.targets.add(
+        2,
+        NearestTarget::player(false)
+            .interval(0)
+            .when(|_, w| !friend(w.items, PLAYER)),
+    );
 }
-/// `WitherBoss.hurtServer`: a wither takes nothing from a `#wither_friends`
-/// mob (the undead, other withers included) that is not a player.
-pub fn shielded_from(victim: Species, attacker: Species) -> bool {
-    victim == Species::Wither && undead(attacker)
+/// `EntityTypeTags.WITHER_FRIENDS` (vanilla's holds `#minecraft:undead`).
+const FRIENDS: &str = "minecraft:wither_friends";
+const PLAYER: &str = "minecraft:player";
+/// `Entity.is(EntityTypeTags.WITHER_FRIENDS)`: whether the entity type `id` is in the tag the
+/// level loaded, a world's data packs' over the game's own. No table, no friends.
+pub fn friend(items: Option<&crate::items::Items>, id: &str) -> bool {
+    items.is_some_and(|items| items.entity_type_in_tag(FRIENDS, id))
 }
-/// `#wither_friends`: the undead.
-fn undead(s: Species) -> bool {
-    matches!(
-        s,
-        Species::Zombie
-            | Species::Husk
-            | Species::Drowned
-            | Species::ZombieVillager
-            | Species::Skeleton
-            | Species::Stray
-            | Species::Bogged
-            | Species::Parched
-            | Species::WitherSkeleton
-            | Species::ZombieHorse
-            | Species::SkeletonHorse
-            | Species::Phantom
-            | Species::ZombifiedPiglin
-            | Species::Zoglin
-            | Species::Wither
-    )
+/// `WitherBoss.hurtServer`: a wither takes nothing from another wither
+/// (`getEntity() instanceof WitherBoss`) nor from anything whose type is in
+/// `#wither_friends`, a player included when a data pack puts it there.
+/// `attacker` is the causing entity's type.
+pub fn shielded_from(items: Option<&crate::items::Items>, victim: Species, attacker: &str) -> bool {
+    victim == Species::Wither
+        && (attacker == super::species::vanilla_id(Species::Wither) || friend(items, attacker))
 }
 /// `WitherDoNothingGoal`: still while charging.
 #[derive(Clone, Debug)]
@@ -409,7 +404,8 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
                 _ => m.extra.ints[k] = 0,
             }
         } else {
-            // A random living thing within 20 (8 up or down), no undead.
+            // A random living thing within 20 (8 up or down), none of its friends
+            // (`TARGETING_CONDITIONS`' `LIVING_ENTITY_SELECTOR`).
             let p = m.position;
             // WitherBoss.TARGETING_CONDITIONS.forCombat().range(20):
             // the bounding box is only a broad phase; the target must also
@@ -429,13 +425,14 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
                 .filter(|s| {
                     s.alive
                         && s.id != m.id
-                        && !undead(s.species)
+                        && !friend(w.items, &s.kind.id)
                         && near(s.position, w.reach_sqr(s.id, m, 20.0))
                         && m.sees(w, Who::Mob(s.id))
                 })
                 .map(|s| s.id as i32)
                 .collect();
             if let Some(pl) = w.selected_player()
+                && !friend(w.items, PLAYER)
                 && pl.alive
                 && !pl.creative
                 && !pl.spectator
@@ -809,12 +806,49 @@ mod upstream_sync_tests {
         }
         assert_eq!((yaw, pitch), (-100.0, -80.0));
     }
+    /// The loaded tables with `#minecraft:wither_friends` holding `members`, as a data pack's
+    /// `tags/entity_type/wither_friends.json` with `replace` leaves it.
+    fn friends_are(items: &crate::items::Items, members: &[&str]) -> crate::items::Items {
+        let mut items = items.clone();
+        let tags = std::sync::Arc::make_mut(&mut items.entity_type_tags);
+        tags.insert(
+            FRIENDS.into(),
+            members.iter().map(|id| (*id).to_owned()).collect(),
+        );
+        items
+    }
+    /// `WitherBoss.hurtServer` reads `#wither_friends`, so a data pack decides whose hits
+    /// a wither ignores; another wither's always (`instanceof WitherBoss`), and a player's
+    /// only when the tag names `minecraft:player`.
     #[test]
-    fn wither_ignores_wither_friends_only() {
-        assert!(shielded_from(Species::Wither, Species::Wither));
-        assert!(shielded_from(Species::Wither, Species::Skeleton));
-        assert!(!shielded_from(Species::Wither, Species::Creeper));
-        assert!(!shielded_from(Species::Zombie, Species::Wither));
+    fn wither_ignores_the_loaded_wither_friends() {
+        let undead = friends_are(
+            &crate::items::Items::empty(),
+            &["minecraft:skeleton", "minecraft:zombie", "minecraft:wither"],
+        );
+        let undead = Some(&undead);
+        assert!(shielded_from(undead, Species::Wither, "minecraft:wither"));
+        assert!(shielded_from(undead, Species::Wither, "minecraft:skeleton"));
+        assert!(!shielded_from(undead, Species::Wither, "minecraft:creeper"));
+        assert!(!shielded_from(undead, Species::Wither, "minecraft:player"));
+        assert!(!shielded_from(undead, Species::Zombie, "minecraft:wither"));
+        let golems = friends_are(
+            &crate::items::Items::empty(),
+            &["minecraft:iron_golem", "minecraft:player"],
+        );
+        let golems = Some(&golems);
+        assert!(shielded_from(
+            golems,
+            Species::Wither,
+            "minecraft:iron_golem"
+        ));
+        assert!(shielded_from(golems, Species::Wither, "minecraft:player"));
+        assert!(!shielded_from(
+            golems,
+            Species::Wither,
+            "minecraft:skeleton"
+        ));
+        assert!(shielded_from(golems, Species::Wither, "minecraft:wither"));
     }
     /// `WitherBoss.hurtServer` tests `instanceof WindCharge`: a powered wither
     /// took a point of damage from every charge (#8779), and a breeze's charge,
@@ -1085,5 +1119,79 @@ mod upstream_sync_tests {
         };
         assert!(open, "the sighted cow is picked");
         assert!(!walled, "the cow behind the wall is not picked");
+    }
+    /// `LIVING_ENTITY_SELECTOR` skips what `#wither_friends` holds in the loaded tags: the
+    /// undead with the game's own, an iron golem once a data pack names only it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_withers_side_head_spares_the_loaded_wither_friends() {
+        use crate::mobs::world::with_built_test_world;
+        use crate::mobs::{Mob, Species, sensor_scan_tests::kind};
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+        let mob = |id: u32, type_id: &str, species: Species| {
+            let mut k = (*kind()).clone();
+            k.id = type_id.into();
+            k.species = species;
+            Mob::new(id, Arc::new(k), Vec3::new(5.5, 65.0, 0.5), 0.0)
+        };
+        // The side head's pick, each candidate alone in front of it.
+        let picks = |pack: Option<&[&str]>, type_id: &'static str, species: Species| {
+            let mut picked = None;
+            let ran = with_built_test_world(
+                &[],
+                |world, registry| {
+                    for cx in -1..=1 {
+                        for cz in -1..=1 {
+                            world
+                                .chunks
+                                .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
+                        }
+                    }
+                    let stone = registry.default_state("minecraft:stone").unwrap();
+                    for x in -8..17 {
+                        for z in -8..9 {
+                            world.set(x, 64, z, stone).unwrap();
+                        }
+                    }
+                },
+                |w, _| {
+                    let loaded = w.items.expect("the test world's item tables");
+                    let items = pack.map(|members| friends_are(loaded, members));
+                    let candidate = mob(2, type_id, species);
+                    let seen = [candidate.seen(None, &crate::items::Items::empty())];
+                    let world = crate::mobs::MobWorld {
+                        others: &seen,
+                        items: Some(items.as_ref().unwrap_or(loaded)),
+                        ..w.clone()
+                    };
+                    let mut wither = mob(1, "minecraft:wither", Species::Wither);
+                    wither.position = Vec3::new(0.5, 65.0, 0.5);
+                    custom_server_ai_step(&mut wither, &world, &mut Vec::new());
+                    picked = Some(wither.extra.ints[0] != 0);
+                },
+            );
+            ran.then_some(picked).flatten()
+        };
+        let vanilla = (
+            picks(None, "minecraft:zombie", Species::Zombie),
+            picks(None, "minecraft:iron_golem", Species::IronGolem),
+        );
+        let golems: &[&str] = &["minecraft:iron_golem"];
+        let pack = (
+            picks(Some(golems), "minecraft:zombie", Species::Zombie),
+            picks(Some(golems), "minecraft:iron_golem", Species::IronGolem),
+        );
+        let ((Some(zombie), Some(golem)), (Some(pack_zombie), Some(pack_golem))) = (vanilla, pack)
+        else {
+            return;
+        };
+        assert!(!zombie, "the game's own tag spares a zombie");
+        assert!(golem, "and targets an iron golem");
+        assert!(
+            pack_zombie,
+            "a pack's tag without the undead targets a zombie"
+        );
+        assert!(!pack_golem, "and spares the iron golem it names");
     }
 }

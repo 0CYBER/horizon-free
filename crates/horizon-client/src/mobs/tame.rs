@@ -172,6 +172,10 @@ impl NonTameTarget {
                 Who::Player => true,
                 Who::Mob(id) => w.seen(id).is_some_and(|s| list.contains(&s.species)),
             },
+            Prey::InLevel(f) => match who {
+                Who::Player => false,
+                Who::Mob(id) => w.seen(id).is_some_and(|s| f(s, w)),
+            },
         }
     }
 }
