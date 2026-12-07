@@ -2740,10 +2740,15 @@ pub(super) fn push_entities(
     }
     super::world::give_push_targets(targets);
 }
-/// `Mob.aiStep` -> `Mob.burnUndead`: undead burn in daylight. It runs with
-/// or without AI (`NoAI` only skips `serverAiStep`).
+/// `Mob.aiStep` -> `Mob.burnUndead`: a mob whose type is in
+/// `#minecraft:burn_in_daylight`, as the world's packs bind it (a data pack
+/// adds or removes types), burns in daylight. It runs with or without AI
+/// (`NoAI` only skips `serverAiStep`).
 fn burn_undead(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
-    if m.kind.flags.burns_in_day && m.alive() && sun_burn_tick(m, w) {
+    if m.alive()
+        && w.entity_type_is("minecraft:burn_in_daylight", &m.kind.id)
+        && sun_burn_tick(m, w)
+    {
         if m.item_by_slot(m.sun_protection_slot()).is_some() {
             events.push(MobEvent::SunProtectionWear { mob: m.id });
         } else {
@@ -4949,6 +4954,37 @@ mod same_vehicle_push_tests {
                     .iter()
                     .any(|event| matches!(event, MobEvent::SunProtectionWear { .. }))
             );
+        }));
+    }
+
+    /// `Mob.aiStep` reads `#minecraft:burn_in_daylight` as the world's packs
+    /// bind it: a pack that holds only the pig makes the pig burn at noon and
+    /// the zombie not.
+    #[test]
+    #[ignore = "daily"]
+    fn a_data_pack_burn_in_daylight_tag_chooses_who_burns() {
+        assert!(with_test_world(&[], |world, types| {
+            let burns = |kind: &str, w: &MobWorld| {
+                let kind = std::sync::Arc::new(types.types[kind].clone());
+                let mut m = Mob::new(1, kind, Vec3::ZERO, 0.0);
+                let mut events = Vec::new();
+                for _ in 0..1000 {
+                    burn_undead(&mut m, w, &mut events);
+                }
+                m.fire_ticks > 0
+            };
+            let mut day = world.clone();
+            day.monsters_burn = true;
+            assert!(burns("minecraft:zombie", &day), "the game's own tag");
+            assert!(!burns("minecraft:pig", &day), "the game's own tag");
+            let pack: std::collections::HashMap<_, std::collections::HashSet<_>> =
+                std::collections::HashMap::from([(
+                    "minecraft:burn_in_daylight".to_owned(),
+                    ["minecraft:pig".to_owned()].into(),
+                )]);
+            day.entity_tags = Some(&pack);
+            assert!(burns("minecraft:pig", &day), "the pack's tag");
+            assert!(!burns("minecraft:zombie", &day), "the pack's tag");
         }));
     }
 

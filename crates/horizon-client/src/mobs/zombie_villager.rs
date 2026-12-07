@@ -422,6 +422,7 @@ mod tests {
             others_solid: None,
             daylight: true,
             monsters_burn: false,
+            entity_tags: None,
             game_time: 1000,
             day_time: 18000,
             raining: false,

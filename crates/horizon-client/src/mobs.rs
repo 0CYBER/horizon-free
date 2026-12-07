@@ -3362,6 +3362,10 @@ pub struct MobWorld<'a> {
     pub thundering: bool,
     pub level: horizon_core::LevelKey,
     pub block_tags: &'a HashMap<String, std::collections::HashSet<String>>,
+    /// The entity type tags with the world's packs' over the game's own
+    /// (`TagLoader.loadTagsForExistingRegistries`); None: the game's own
+    /// ([`MobData::entity_tags`]). See [`MobWorld::entity_type_is`].
+    pub entity_tags: Option<&'a HashMap<String, std::collections::HashSet<String>>>,
     /// Each block's `fallOn` rule (the player's landing registry).
     pub landing: &'a horizon_world::block_landing::BlockLandingRegistry,
     pub biomes: &'a crate::biome::Biomes,
@@ -3443,6 +3447,14 @@ pub enum TargetChange {
     Keep,
 }
 impl MobWorld<'_> {
+    /// `EntityType.is(TagKey)`: whether the entity type `id` is in the entity
+    /// type tag `tag`, as the world's packs bind it.
+    pub fn entity_type_is(&self, tag: &str, id: &str) -> bool {
+        match self.entity_tags {
+            Some(tags) => tags.get(tag).is_some_and(|members| members.contains(id)),
+            None => self.data.entity_has(tag, id),
+        }
+    }
     /// The currently selected player view. The ordinary tick uses `player`;
     /// target-change callbacks can switch a scoped selection during a tick.
     pub fn selected_player(&self) -> Option<&PlayerView> {

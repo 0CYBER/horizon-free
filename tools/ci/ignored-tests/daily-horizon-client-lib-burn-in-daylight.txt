@@ -1,0 +1,2 @@
+# #20873: who burns in daylight reads the world's packs' #burn_in_daylight tag.
+horizon-client-lib mobs::ai::same_vehicle_push_tests::a_data_pack_burn_in_daylight_tag_chooses_who_burns lib daily resources
