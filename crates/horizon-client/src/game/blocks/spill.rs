@@ -955,7 +955,7 @@ impl GameLevel<'_> {
                             f64::from(pos.y) + 0.5,
                             f64::from(pos.z) + 0.5,
                         ];
-                        for (count, experience) in f.recipe_experience(self.recipes) {
+                        for (_, count, experience) in f.recipe_experience(self.recipes) {
                             let xp = horizon_client::containers::create_experience(
                                 count,
                                 experience,

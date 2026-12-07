@@ -14,9 +14,10 @@ pub trait FurnaceCooking {
     /// the same item with the same components restarts cooking, with the
     /// total time of the new input's recipe (200 ticks without one).
     fn set_input(&mut self, context: &LoopContext, recipes: &Recipes, stack: Option<ItemStack>);
-    /// `recipesUsed`, each recipe with its `experience` (0 for one this data pack does
-    /// not have), in the order `getRecipesToAwardAndPopExperience` pays them.
-    fn recipe_experience(&self, recipes: &Recipes) -> Vec<(u32, f32)>;
+    /// `getRecipesToAwardAndPopExperience`'s walk of `recipesUsed`: each recipe this data
+    /// pack has (`RecipeAccess.byKey`; one a save names but the pack lacks pays nothing and
+    /// is not awarded), with its id, its count and its `experience`.
+    fn recipe_experience(&self, recipes: &Recipes) -> Vec<(String, u32, f32)>;
     /// A menu click wrote its slots into `items`, and `before` was the input
     /// slot until then: the menu called `setItem` on it only if it changed
     /// (`Slot.setByPlayer`; partial takes and merges keep the stack).
@@ -55,10 +56,13 @@ impl FurnaceCooking for Furnace {
             self.cooking_timer = 0;
         }
     }
-    fn recipe_experience(&self, recipes: &Recipes) -> Vec<(u32, f32)> {
+    fn recipe_experience(&self, recipes: &Recipes) -> Vec<(String, u32, f32)> {
         self.recipes_used
             .iter()
-            .map(|(id, count)| (*count, recipes.cooking_experience(id)))
+            .filter_map(|(id, count)| {
+                let recipe = recipes.cooking_recipe(id)?;
+                Some((recipe_used_key(id), *count, recipe.experience))
+            })
             .collect()
     }
     fn input_clicked(

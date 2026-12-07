@@ -2209,11 +2209,13 @@ impl Recipes {
     /// pack does not have (a save from another pack can name it).
     /// `id` with or without the `minecraft:` namespace (a furnace keeps the full id).
     pub fn cooking_experience(&self, id: &str) -> f32 {
+        self.cooking_recipe(id).map_or(0.0, |c| c.experience)
+    }
+    /// The cooking recipe with this file name, when this data pack has it
+    /// (`RecipeAccess.byKey`). `id` with or without the `minecraft:` namespace.
+    pub fn cooking_recipe(&self, id: &str) -> Option<&Cooking> {
         let id = id.strip_prefix("minecraft:").unwrap_or(id);
-        self.cooking
-            .iter()
-            .find(|c| c.id == id)
-            .map_or(0.0, |c| c.experience)
+        self.cooking.iter().find(|c| c.id == id)
     }
     /// The mod-created sets of this load, with fully qualified keys.
     pub fn custom_property_sets(&self) -> impl Iterator<Item = (&str, &HashSet<String>)> {

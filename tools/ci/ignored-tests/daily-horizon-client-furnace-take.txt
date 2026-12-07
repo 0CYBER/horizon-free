@@ -1,0 +1,1 @@
+horizon-client game::lan_crafting::furnace_take_tests::a_guest_furnace_take_counts_the_item_crafted_and_learns_the_recipe lib daily resources
