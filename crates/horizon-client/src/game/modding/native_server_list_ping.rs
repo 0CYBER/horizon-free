@@ -56,6 +56,7 @@ impl Game<'_> {
         self.native_server_list_ping(mod_api::__private::ServerListPingCall {
             protocol: ask.protocol,
             virtual_host: &ask.virtual_host,
+            address: &ask.address.map(|ip| ip.to_string()).unwrap_or_default(),
             motd: &mut motd,
             favicon: &mut favicon,
             online: &mut online,
@@ -100,7 +101,10 @@ mod tests {
             match event.virtual_host {
                 "silent.example" => return Flow::Cancel,
                 "rewrite.example" => {
-                    *event.motd = mod_api::Text::literal(format!("Hello {}", event.protocol));
+                    *event.motd = mod_api::Text::literal(format!(
+                        "Hello {} from {}",
+                        event.protocol, event.address
+                    ));
                     *event.favicon = Some(vec![1, 2, 3]);
                     event.online = 42;
                     event.max_players = 100;
@@ -117,7 +121,8 @@ mod tests {
     fn ping(game: &mut super::Game<'_>, protocol: i32, host: &'static str) -> Option<String> {
         let shared = game.lan.as_ref().unwrap().hub.lan.shared.clone();
         game.answer_status_pings();
-        let asker = std::thread::spawn(move || shared.status_for(protocol, 775, host));
+        let peer = Some("203.0.113.9".parse().unwrap());
+        let asker = std::thread::spawn(move || shared.status_for(protocol, 775, peer, host));
         while !asker.is_finished() {
             game.answer_status_pings();
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -135,7 +140,7 @@ mod tests {
             with_guests(|game| {
                 assert_eq!(
                     ping(game, 774, "rewrite.example").unwrap(),
-                    r#"{"description":"Hello 774","players":{"max":100,"online":42,"sample":[{"id":"00000000-0000-0000-0000-000000000005","name":"Zed"}]},"version":{"name":"26.3","protocol":775}}"#
+                    r#"{"description":"Hello 774 from 203.0.113.9","players":{"max":100,"online":42,"sample":[{"id":"00000000-0000-0000-0000-000000000005","name":"Zed"}]},"version":{"name":"26.3","protocol":775}}"#
                 );
                 assert_eq!(ping(game, 774, "silent.example"), None);
                 let plain = ping(game, 774, "other.example").unwrap();

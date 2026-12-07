@@ -120,6 +120,21 @@ pub(crate) fn install() {
                     mod_api::dispatch_player_login_profile(player, name, properties);
                 }
             },
+            connection_accepted: |address, cancel| {
+                if mod_api::__private::listened(mod_api::HookId::ConnectionAccepted) {
+                    mod_api::dispatch_connection_accepted(address, cancel);
+                }
+            },
+            player_login_start: |address, name, protocol, host, cancel, reason| {
+                if !mod_api::__private::listened(mod_api::HookId::PlayerLoginStart) {
+                    return;
+                }
+                let mut api = None;
+                mod_api::dispatch_player_login_start(
+                    address, name, protocol, host, &mut api, cancel,
+                );
+                *reason = api.and_then(|text| crate::api_text::to_engine(&text).ok());
+            },
             farmland_trample: |context, _, _, _, _, cancel| {
                 *cancel = context.setting("rules_mod", "stack").is_some();
             },

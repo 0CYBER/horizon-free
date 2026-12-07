@@ -229,13 +229,30 @@ unjoinable world for `hidden`, and no server list for `nickname`.
 
 Changing what the server list shows (a MOTD with colours or a random line, an icon, fake counts, a hidden player list):
 the `server_list_ping` hook is heard once for each status request, on the game thread, before the answer goes out.
-`protocol` and `virtual_host` (the host the client typed, without its port) are read-only; `motd` (`Text`),
+`protocol`, `virtual_host` (the host the client typed, without its port) and `address` (the client's IP, empty for an
+integrated server's own player) are read-only; `motd` (`Text`),
 `favicon` (`Option<Vec<u8>>`, PNG bytes), `online`, `max_players`, `sample` (`Vec<(String, u128)>`, a name and the UUID
 the list shows) and `hide_players` start as vanilla's answer. `hide_players` leaves out the whole players part;
 `cancel` closes the connection without an answer. At most 64 sample entries are kept, and an icon that is not a PNG
 is dropped. An answer longer than a client reads (32767 characters) is replaced by the plain one, and so is any answer
 the mods do not finish within half a second. With no listener the request is not put to the game thread at all.
 The legacy ping of pre-1.7 clients is not asked.
+
+## Turning bots away
+
+Two hooks hear a connection before the server has spent anything on it. Both run off the game thread and have no
+`Host`, so keep what they need in your mod behind a `Mutex` or atomics, answer quickly, and log or act on the world
+later from `server_tick`.
+
+`connection_accepted` hears every socket the listener accepts, with its IP `address`, before a byte is read: status
+pings, the legacy ping, logins and sockets past the connection limit. `Flow::Cancel` closes it with no reply. It runs on
+the listener's thread, so while it runs no other connection is accepted.
+
+`player_login_start` hears a login's `address`, `name`, `protocol` and `host` before encryption and the Mojang lookup.
+`Flow::Cancel` disconnects the client with `reason`, or a plain "Disconnected". The name is only what the client claims;
+`player_login` hears the authenticated one later.
+
+Behind a proxy, `address` in all three hooks (these and `server_list_ping`) is the proxy's.
 
 ## Resource packs
 
