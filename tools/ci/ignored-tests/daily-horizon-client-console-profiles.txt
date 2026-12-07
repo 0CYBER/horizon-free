@@ -1,0 +1,1 @@
+horizon-client game::dedicated::console_profile_tests::console_profile_commands_take_selectors_and_refuse_extra_arguments lib daily resources

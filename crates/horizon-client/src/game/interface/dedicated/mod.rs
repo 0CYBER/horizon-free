@@ -18,8 +18,7 @@ use horizon_client::{
         properties::{GAME_MODES, ServerProperties, SystemEntropy},
         user_cache::UserCache,
         user_lists::{
-            BanEntry, BanList, Change, IpBanList, NameAndId, OpEntry, OpList, WhiteEntry,
-            WhiteList, format_date,
+            BanEntry, BanList, Change, IpBanList, NameAndId, OpList, WhiteList, format_date,
         },
     },
     text::Text,
@@ -809,13 +808,18 @@ fn parse_whitelist_bypass(text: &str) -> std::result::Result<Vec<String>, String
     Ok(out)
 }
 impl Lists {
-    /// The console's `/ban` of one player (`BanPlayerCommands.banPlayers`): whether they are banned now.
-    /// One banned already (`isBanned`) is left as they are, their first reason kept.
-    fn ban(&mut self, user: &NameAndId, reason: Option<String>) -> bool {
+    /// `BanPlayerCommands.banPlayers` for one player, banned by `source` (`getTextName`): whether they
+    /// are banned now. One banned already (`isBanned`) is left as they are, their first reason kept.
+    pub(in crate::game) fn ban(
+        &mut self,
+        user: &NameAndId,
+        source: &str,
+        reason: Option<String>,
+    ) -> bool {
         !self.bans.contains(user)
             && self.bans.add(BanEntry::new(
                 user.clone(),
-                Some("Server".into()),
+                Some(source.to_owned()),
                 None,
                 reason,
             ))
@@ -1143,20 +1147,6 @@ struct ServerState {
     force_game_mode: bool,
 }
 
-/// `SaveAllCommand.saveAll`'s reply to its source: `commands.save.success` when
-/// the save went through, `commands.save.failed` (the `ERROR_FAILED` it throws)
-/// when it did not.
-fn save_all_reply(saved: bool) -> Text {
-    Text::translate(
-        if saved {
-            "commands.save.success"
-        } else {
-            "commands.save.failed"
-        },
-        &[],
-    )
-}
-
 /// `BanIpCommands.banIp`'s `commands.banip.info`: the count of affected players and
 /// `EntitySelector.joinNames` of them (their `Player.getDisplayName`, a gray ", " between
 /// them). None when no one is affected, as vanilla sends no line then.
@@ -1223,26 +1213,14 @@ pub(super) fn set_auto_save(lists: &Mutex<Lists>, enabled: bool) -> bool {
     changed
 }
 
-/// The dedicated-only commands' replies vanilla sends with `broadcast`
-/// (`sendSuccess(..., true)`): the operators hear of them.
+/// The replies of the console's own handlers (`console_command`) that vanilla sends with `broadcast`
+/// (`sendSuccess(..., true)`): the operators hear of them. The dispatcher's commands tell them
+/// themselves (`Game::feedback`).
 const BROADCAST: &[&str] = &[
-    "commands.ban.success",
     "commands.banip.info",
     "commands.banip.success",
-    "commands.deop.success",
     "commands.kick.success",
-    "commands.op.success",
-    "commands.pardon.success",
     "commands.pardonip.success",
-    "commands.save.disabled",
-    "commands.save.enabled",
-    "commands.save.success",
-    "commands.stop.stopping",
-    "commands.whitelist.add.success",
-    "commands.whitelist.disabled",
-    "commands.whitelist.enabled",
-    "commands.whitelist.reloaded",
-    "commands.whitelist.remove.success",
 ];
 
 impl Game<'_> {
@@ -2119,18 +2097,6 @@ impl Game<'_> {
         })
     }
 
-    /// GameProfileArgument for a name: the user cache, else the profile
-    /// service, else (offline) the offline player. None, told to the console:
-    /// no such player.
-    fn resolve(&self, name: &str) -> Option<NameAndId> {
-        let found = self.resolve_name(name);
-        if found.is_none() {
-            let unknown = Text::translate("argument.player.unknown", &[]);
-            log("INFO", &format!("System chat: {}", unknown.plain()));
-        }
-        found
-    }
-
     /// `Services.nameToIdCache().get(name)`: the user cache, else the profile
     /// service, else (offline) the offline player.
     pub(super) fn resolve_name(&self, name: &str) -> Option<NameAndId> {
@@ -2215,9 +2181,12 @@ impl Game<'_> {
         !canceled
     }
 
-    /// DedicatedServer.handleConsoleInputs: one console line, run as the
-    /// server (permission level 4). The dedicated-only commands are here;
-    /// everything else goes to the game's dispatcher.
+    /// `DedicatedServer.handleConsoleInputs` and `DedicatedServer.runCommand`: one console or RCON line,
+    /// run as the server (permission level 4) through `Commands.performPrefixedCommand`. Horizon's own
+    /// console commands and the few vanilla ones not moved to the dispatcher yet are here; everything
+    /// else, `op`, `deop`, `ban`, `pardon`, `whitelist`, `banlist`, `list`, `stop` and `save-*`
+    /// included, goes to the game's dispatcher, where `GameProfileArgument` reads selectors and
+    /// Brigadier refuses what is left over (`command.unknown.argument`).
     fn console_command(&mut self, state: &mut ServerState, line: &str) {
         let line = line.strip_prefix('/').unwrap_or(line);
         if !self.console_line_allowed(line) {
@@ -2238,10 +2207,6 @@ impl Game<'_> {
             return;
         }
         match command {
-            "stop" => {
-                self.console_reply(Text::translate("commands.stop.stopping", &[]));
-                state.lists.lock().unwrap().stop = true;
-            }
             // Horizon's own, unlike its tree entry also here without the supervisor, to say why it does nothing.
             "restart" => {
                 let mut lists = state.lists.lock().unwrap();
@@ -2309,107 +2274,6 @@ impl Game<'_> {
                     }
                 }
             }
-            "save-all" => {
-                self.console_reply(Text::translate("commands.save.saving", &[]));
-                let saved = self.save_game();
-                if let Err(e) = &saved {
-                    // The reason the save did not go through is Horizon's own
-                    // detail, so it stays in the log; the source hears what
-                    // SaveAllCommand tells it (ERROR_FAILED).
-                    log("ERROR", &format!("{e}"));
-                }
-                self.console_reply(save_all_reply(saved.is_ok()));
-            }
-            "save-off" => {
-                if set_auto_save(&state.lists, false) {
-                    self.console_reply(Text::translate("commands.save.disabled", &[]));
-                } else {
-                    self.console_reply(Text::translate("commands.save.alreadyOff", &[]));
-                }
-            }
-            "save-on" => {
-                if set_auto_save(&state.lists, true) {
-                    self.console_reply(Text::translate("commands.save.enabled", &[]));
-                } else {
-                    self.console_reply(Text::translate("commands.save.alreadyOn", &[]));
-                }
-            }
-            "list" => {
-                let guests: Vec<(String, u128)> = self
-                    .lan
-                    .as_ref()
-                    .map(|h| {
-                        h.hub
-                            .online_players()
-                            .map(|g| (g.name.clone(), g.uuid))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let max = self
-                    .lan
-                    .as_ref()
-                    .map_or(0, |h| h.hub.lan.shared.max_players());
-                let names: Vec<String> = if rest.first() == Some(&"uuids") {
-                    guests
-                        .iter()
-                        .map(|(n, u)| {
-                            format!("{n} ({})", horizon_protocol::crypto::uuid_string(*u))
-                        })
-                        .collect()
-                } else {
-                    guests.iter().map(|(n, _)| n.clone()).collect()
-                };
-                self.console_reply(Text::translate(
-                    "commands.list.players",
-                    &[
-                        lit(&guests.len().to_string()),
-                        lit(&max.to_string()),
-                        lit(&names.join(", ")),
-                    ],
-                ));
-            }
-            "op" | "deop" if !rest.is_empty() => {
-                let Some(user) = self.resolve(rest[0]) else {
-                    return;
-                };
-                let level = state.op_level;
-                let known = state.lists.lock().unwrap().ops.contains(&user);
-                let canceled = if command == "op" {
-                    !known && self.permission_change(&state.lists, &user, level)
-                } else {
-                    known && self.permission_change(&state.lists, &user, 0)
-                };
-                let changed = !canceled && {
-                    let mut l = state.lists.lock().unwrap();
-                    if command == "op" {
-                        if l.ops.contains(&user) {
-                            false
-                        } else {
-                            l.ops.add(OpEntry {
-                                user: user.clone(),
-                                level,
-                                bypasses_player_limit: false,
-                            })
-                        }
-                    } else {
-                        l.ops.remove(&user)
-                    }
-                };
-                let key = match (command, changed) {
-                    ("op", true) => "commands.op.success",
-                    ("op", false) => "commands.op.failed",
-                    (_, true) => "commands.deop.success",
-                    _ => "commands.deop.failed",
-                };
-                self.console_reply(Text::translate(key, &[lit(&user.name)]));
-                let lists = state.lists.clone();
-                self.sync_ops(&lists);
-                // DeOpCommands.deopPlayers.
-                if command == "deop" && changed {
-                    self.kick_unlisted_players(&lists);
-                }
-            }
-            "whitelist" => self.console_whitelist(state, &rest),
             // The chat filter's (game/interface/chat_filter.rs), on servers that filter.
             command
                 if super::chat_filter::MUTE_COMMANDS.contains(&command)
@@ -2433,33 +2297,6 @@ impl Game<'_> {
                     for reply in replies {
                         self.console_reply(reply.text());
                     }
-                }
-            }
-            "ban" if !rest.is_empty() => {
-                let Some(user) = self.resolve(rest[0]) else {
-                    return;
-                };
-                let reason = (rest.len() > 1).then(|| rest[1..].join(" "));
-                let added = state.lists.lock().unwrap().ban(&user, reason.clone());
-                if added {
-                    self.console_reply(Text::translate(
-                        "commands.ban.success",
-                        &[
-                            lit(&user.name),
-                            reason.as_deref().map_or_else(
-                                || {
-                                    Text::translate(
-                                        "multiplayer.disconnect.banned.reason.default",
-                                        &[],
-                                    )
-                                },
-                                lit,
-                            ),
-                        ],
-                    ));
-                    self.kick_uuid(user.id, translatable("multiplayer.disconnect.banned", &[]));
-                } else {
-                    self.console_reply(Text::translate("commands.ban.failed", &[]));
                 }
             }
             "ban-ip" if !rest.is_empty() => {
@@ -2508,18 +2345,6 @@ impl Game<'_> {
                     self.kick_uuid(uuid, translatable("multiplayer.disconnect.ip_banned", &[]));
                 }
             }
-            "pardon" if !rest.is_empty() => {
-                let Some(user) = self.resolve(rest[0]) else {
-                    return;
-                };
-                let removed = state.lists.lock().unwrap().bans.remove(&user);
-                let key = if removed {
-                    "commands.pardon.success"
-                } else {
-                    "commands.pardon.failed"
-                };
-                self.console_reply(Text::translate(key, &[lit(&user.name)]));
-            }
             "pardon-ip" if !rest.is_empty() => {
                 let ip = rest[0].to_owned();
                 if ip.parse::<std::net::IpAddr>().is_err() {
@@ -2533,48 +2358,6 @@ impl Game<'_> {
                     "commands.pardonip.failed"
                 };
                 self.console_reply(Text::translate(key, &[lit(&ip)]));
-            }
-            "banlist" => {
-                let l = state.lists.lock().unwrap();
-                let mut lines = Vec::new();
-                let which = rest.first().copied().unwrap_or("");
-                if which != "ips" {
-                    for b in l.bans.entries() {
-                        lines.push((b.user.name.clone(), b.source.clone(), b.reason.clone()));
-                    }
-                }
-                if which != "players" {
-                    for b in l.ip_bans.entries() {
-                        lines.push((b.user.clone(), b.source.clone(), b.reason.clone()));
-                    }
-                }
-                drop(l);
-                if lines.is_empty() {
-                    self.console_reply(Text::translate("commands.banlist.none", &[]));
-                } else {
-                    self.console_reply(Text::translate(
-                        "commands.banlist.list",
-                        &[lit(&lines.len().to_string())],
-                    ));
-                    for (name, source, reason) in lines {
-                        self.console_reply(Text::translate(
-                            "commands.banlist.entry",
-                            &[
-                                lit(&name),
-                                lit(&source),
-                                reason.as_deref().map_or_else(
-                                    || {
-                                        Text::translate(
-                                            "multiplayer.disconnect.banned.reason.default",
-                                            &[],
-                                        )
-                                    },
-                                    lit,
-                                ),
-                            ],
-                        ));
-                    }
-                }
             }
             // A selector's players are the dispatcher's
             // (`EntityArgument.getPlayers`): this arm is a single online name.
@@ -2631,8 +2414,10 @@ impl Game<'_> {
                 if !self.perform_native_console_command(line.trim()) {
                     self.as_console_in_overworld(|g| g.run_command(line));
                 }
+                // The dispatcher's `sendSuccess(..., true)` told the operators already
+                // (`broadcast_to_admins`): the console only logs its lines.
                 for text in self.chat_capture.take().unwrap_or_default() {
-                    self.console_reply(text);
+                    log("INFO", &format!("System chat: {}", text.plain()));
                 }
                 // ServerPlayer.onEffectAdded and onEffectUpdated send an effect
                 // the command gave as it was given: vanilla's console runs after
@@ -2669,85 +2454,6 @@ impl Game<'_> {
                 }
             }
         })
-    }
-
-    fn console_whitelist(&mut self, state: &mut ServerState, rest: &[&str]) {
-        let lit = |s: &str| Text::literal(s.to_owned());
-        match rest {
-            ["on"] | ["off"] => {
-                let on = rest[0] == "on";
-                let l = state.lists.lock().unwrap();
-                let turned_on = on && !l.use_whitelist;
-                let key = match (on, l.use_whitelist) {
-                    (true, true) => "commands.whitelist.alreadyOn",
-                    (true, false) => "commands.whitelist.enabled",
-                    (false, false) => "commands.whitelist.alreadyOff",
-                    (false, true) => "commands.whitelist.disabled",
-                };
-                drop(l);
-                self.set_using_whitelist(&state.lists, on);
-                self.console_reply(Text::translate(key, &[]));
-                if turned_on {
-                    let lists = state.lists.clone();
-                    self.kick_unlisted_players(&lists);
-                }
-            }
-            ["list"] => {
-                let names: Vec<String> = state
-                    .lists
-                    .lock()
-                    .unwrap()
-                    .white
-                    .entries()
-                    .iter()
-                    .map(|e| e.user.name.clone())
-                    .collect();
-                if names.is_empty() {
-                    self.console_reply(Text::translate("commands.whitelist.none", &[]));
-                } else {
-                    self.console_reply(Text::translate(
-                        "commands.whitelist.list",
-                        &[lit(&names.len().to_string()), lit(&names.join(", "))],
-                    ));
-                }
-            }
-            ["reload"] => {
-                let _ = state.lists.lock().unwrap().white.load();
-                self.console_reply(Text::translate("commands.whitelist.reloaded", &[]));
-                let lists = state.lists.clone();
-                self.kick_unlisted_players(&lists);
-            }
-            ["add", name] | ["remove", name] => {
-                let Some(user) = self.resolve(name) else {
-                    return;
-                };
-                let mut l = state.lists.lock().unwrap();
-                let (ok, key) = if rest[0] == "add" {
-                    if l.white.contains(&user) {
-                        (false, "commands.whitelist.add.failed")
-                    } else {
-                        l.white.add(WhiteEntry { user: user.clone() });
-                        (true, "commands.whitelist.add.success")
-                    }
-                } else if l.white.remove(&user) {
-                    (true, "commands.whitelist.remove.success")
-                } else {
-                    (false, "commands.whitelist.remove.failed")
-                };
-                drop(l);
-                let args = if ok {
-                    vec![lit(&user.name)]
-                } else {
-                    Vec::new()
-                };
-                self.console_reply(Text::translate(key, &args));
-                if ok && rest[0] == "remove" {
-                    let lists = state.lists.clone();
-                    self.kick_unlisted_players(&lists);
-                }
-            }
-            _ => self.console_reply(Text::translate("command.unknown.argument", &[])),
-        }
     }
 
     /// `DedicatedServer.setUsingWhitelist`: the flag, and `white-list` in
@@ -3344,20 +3050,6 @@ mod tests {
         assert!(!idles_out(1_000_000, -3, false));
     }
 
-    /// `SaveAllCommand.saveAll`: a save that throws is the `ERROR_FAILED` the
-    /// source is told about, not a log line the caller never sees.
-    #[test]
-    fn a_failed_save_tells_the_source_that_it_failed() {
-        assert_eq!(
-            super::save_all_reply(true).translation_key(),
-            Some("commands.save.success")
-        );
-        assert_eq!(
-            super::save_all_reply(false).translation_key(),
-            Some("commands.save.failed")
-        );
-    }
-
     /// Vanilla's words, with how far behind the server is in milliseconds and in whole ticks.
     #[test]
     fn the_overload_warning_reads_as_vanilla_s() {
@@ -3565,9 +3257,9 @@ mod tests {
             id: 0x5ca1ab1e,
             name: "Alpha".into(),
         };
-        assert!(lists.ban(&alpha, Some("cheating".into())));
-        assert!(!lists.ban(&alpha, Some("again".into())));
-        assert!(!lists.ban(&alpha, None));
+        assert!(lists.ban(&alpha, "Server", Some("cheating".into())));
+        assert!(!lists.ban(&alpha, "Server", Some("again".into())));
+        assert!(!lists.ban(&alpha, "Server", None));
         let reason = lists.bans.get(&alpha).and_then(|b| b.reason.clone());
         assert_eq!(reason.as_deref(), Some("cheating"));
         assert!(lists.ban_ip("1.2.3.4", Some("spam".into())));
@@ -3663,6 +3355,10 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "console_profile_tests.rs"]
+mod console_profile_tests;
 
 #[cfg(test)]
 mod console_source_tests {

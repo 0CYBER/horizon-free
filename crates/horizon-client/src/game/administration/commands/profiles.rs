@@ -3,7 +3,7 @@
 //! BanPlayerCommands, PardonCommand, BanIpCommands, PardonIpCommand,
 //! BanListCommands, SetPlayerIdleTimeoutCommand, TransferCommand,
 //! WhitelistCommand): commands of a dedicated server, run on its lists by an
-//! operator in game (the console has its own handlers in game/interface/dedicated/mod.rs).
+//! operator in game, the console or RCON (`Game::console_command` sends them here).
 //! Also `/stop`, `/save-all`, `/save-off` and `/save-on` (StopCommand,
 //! SaveAllCommand, SaveOffCommand, SaveOnCommand), on the switches the lists
 //! share.
@@ -154,10 +154,11 @@ impl Game<'_> {
         }
     }
 
-    /// `CommandSourceStack.getTextName`.
+    /// `CommandSourceStack.getTextName`: the console's is "Server", an RCON client's "Rcon"
+    /// (`DedicatedServer.runCommand`'s `RconConsoleSource`).
     fn source_text_name(&self) -> String {
         if self.console_broadcast.is_some() {
-            "Server".to_owned()
+            self.server_name().plain()
         } else {
             self.acting_player_name().to_owned()
         }
@@ -234,16 +235,9 @@ impl Game<'_> {
                 };
                 let source = self.source_text_name();
                 for player in &players {
-                    let banned = lists.lock().unwrap().bans.contains(player);
-                    if banned {
+                    if !lists.lock().unwrap().ban(player, &source, reason.clone()) {
                         continue;
                     }
-                    lists.lock().unwrap().bans.add(BanEntry::new(
-                        player.clone(),
-                        Some(source.clone()),
-                        None,
-                        reason.clone(),
-                    ));
                     count += 1;
                     // BanListEntry.getReasonMessage.
                     let shown = reason.as_deref().map_or_else(
@@ -482,4 +476,4 @@ mod kick_ban_names_tests;
 
 #[cfg(test)]
 #[path = "save_all_command_tests.rs"]
-mod save_all_command_tests;
+pub(in crate::game) mod save_all_command_tests;
