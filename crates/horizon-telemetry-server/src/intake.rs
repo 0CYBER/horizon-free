@@ -192,6 +192,37 @@ impl App {
         )
     }
 
+    /// Counts one report of `kind` from `address` today; false when it has sent
+    /// `reports_per_address_per_day` already. The map holds today's senders only, at most
+    /// [`crate::MAX_BUCKETS`] of them: past that, new ones are turned away until tomorrow.
+    fn report_sent(&self, kind: &'static str, address: u64, today: u32) -> bool {
+        let mut sent = self.reports_sent.lock().unwrap_or_else(|e| e.into_inner());
+        if sent.len() >= crate::MAX_BUCKETS && !sent.contains_key(&(kind, address)) {
+            sent.retain(|_, (day, _)| *day == today);
+            if sent.len() >= crate::MAX_BUCKETS {
+                return false;
+            }
+        }
+        let (day, count) = sent.entry((kind, address)).or_insert((today, 0));
+        if *day != today {
+            (*day, *count) = (today, 0);
+        }
+        if *count >= self.config.reports_per_address_per_day {
+            return false;
+        }
+        *count += 1;
+        true
+    }
+
+    /// Forgets the report counts of earlier days (`maintain`).
+    pub(crate) fn forget_reports_sent(&self) {
+        let today = (self.today)();
+        self.reports_sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, (day, _)| *day == today);
+    }
+
     /// Opens the reports whose issue isn't open yet (the upkeep calls it off the async workers; it blocks).
     /// Stops at the first failure: GitHub is down or the token is wrong, the next round tries again.
     pub fn file_pending(&self) {
@@ -241,6 +272,15 @@ fn issue_for(kind: &str, fields: &Map<String, Value>) -> github::Issue {
     }
 }
 
+/// Reports queued today, by (kind, hashed address): (day, count).
+pub(crate) type ReportsSent = std::collections::HashMap<(&'static str, u64), (u32, u32)>;
+
+/// Whose daily cap a refused report is over.
+enum Full {
+    Everyone,
+    Address,
+}
+
 /// What `receive` keeps: the entry's id, its issue if already opened, its fields.
 type Received = (i64, Option<String>, Map<String, Value>);
 
@@ -269,6 +309,7 @@ async fn receive(app: &Arc<App>, req: Request, intake: &Intake) -> Result<Receiv
     if !app.allow_post(&req) {
         return Err(no(StatusCode::TOO_MANY_REQUESTS, "too many requests"));
     }
+    let address = app.hashed(&req);
     let body = json_body(req, max_body)
         .await
         .map_err(|e| no(StatusCode::BAD_REQUEST, e))?;
@@ -284,15 +325,26 @@ async fn receive(app: &Arc<App>, req: Request, intake: &Intake) -> Result<Receiv
     let stored = crate::blocking(app, move |app| {
         let mut store = app.store();
         if store.queued_on(&kind_owned, today).unwrap_or(u32::MAX) >= per_day {
-            return None;
+            return Err(Full::Everyone);
         }
-        Some(store.enqueue(&kind_owned, today, today.saturating_sub(1), &queued))
+        if !app.report_sent(kind, address, today) {
+            return Err(Full::Address);
+        }
+        Ok(store.enqueue(&kind_owned, today, today.saturating_sub(1), &queued))
     })
     .await
     .map_err(|_| no(StatusCode::SERVICE_UNAVAILABLE, "try again later"))?;
-    let Some(stored) = stored else {
-        let full = "too many today: please try again tomorrow";
-        return Err(no(StatusCode::SERVICE_UNAVAILABLE, full));
+    let stored = match stored {
+        Ok(stored) => stored,
+        Err(Full::Everyone) => {
+            let full = "too many today: please try again tomorrow";
+            return Err(no(StatusCode::SERVICE_UNAVAILABLE, full));
+        }
+        Err(Full::Address) => {
+            let full =
+                "you have sent the reports one address may send today: please try again tomorrow";
+            return Err(no(StatusCode::TOO_MANY_REQUESTS, full));
+        }
     };
     match stored {
         Ok((id, issue)) => Ok((id, issue, entry)),

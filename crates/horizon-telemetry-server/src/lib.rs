@@ -92,6 +92,9 @@ pub struct Config {
     /// Reports from the game taken a day, from everyone (`POST /v1/report`): each one opens a GitHub
     /// issue. Apart from the website's, so neither uses up the other's.
     pub game_reports_per_day: u32,
+    /// Reports of each kind (the website's, the game's) one address may send a day, so one sender
+    /// can't use up `hub_reports_per_day` or `game_reports_per_day` for everyone.
+    pub reports_per_address_per_day: u32,
     /// Days reports are kept (opened as issues long before).
     pub hub_keep_days: u32,
     /// The bearer token the protected export (`export`) wants; unset, it answers 404.
@@ -134,6 +137,7 @@ impl Default for Config {
             hub_posts_per_hour: 20.0,
             hub_reports_per_day: 30,
             game_reports_per_day: 20,
+            reports_per_address_per_day: 3,
             hub_keep_days: 90,
             export_token: None,
             github_token: None,
@@ -150,7 +154,8 @@ impl Config {
     /// `…_REQUESTS_PER_HOUR`, `…_ITEMS_PER_DAY`, `…_TRUST_PROXY` (1), `…_ALLOW_ORIGIN`,
     /// `…_LIVE_PER_HOUR`, `…_LIVE_WINDOW_SECONDS`, `…_LIVE_MAX_SESSIONS`, `…_LIVE_MINUTE_DAYS`,
     /// `…_LIVE_HOUR_DAYS`, `…_OFFICIAL_SERVER` (`off` for none), `…_HUB_PER_HOUR`,
-    /// `…_HUB_POSTS_PER_HOUR`, `…_HUB_REPORTS_PER_DAY`, `…_GAME_REPORTS_PER_DAY`, `…_HUB_KEEP_DAYS`, `…_GITHUB_TOKEN`,
+    /// `…_HUB_POSTS_PER_HOUR`, `…_HUB_REPORTS_PER_DAY`, `…_GAME_REPORTS_PER_DAY`,
+    /// `…_REPORTS_PER_ADDRESS_PER_DAY`, `…_HUB_KEEP_DAYS`, `…_GITHUB_TOKEN`,
     /// `…_GITHUB_REPO`, `…_READS_PER_HOUR`, `…_AGGREGATE_BUILDS_PER_HOUR` and `…_AGGREGATE_DAYS`, plus `TELEMETRY_EXPORT_TOKEN` (or `HORIZON_TELEMETRY_EXPORT_TOKEN`) for the
     /// protected export. An empty token counts as unset.
     pub fn from_env() -> Self {
@@ -209,6 +214,9 @@ impl Config {
             game_reports_per_day: var("GAME_REPORTS_PER_DAY")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(d.game_reports_per_day),
+            reports_per_address_per_day: var("REPORTS_PER_ADDRESS_PER_DAY")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d.reports_per_address_per_day),
             hub_keep_days: var("HUB_KEEP_DAYS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(d.hub_keep_days),
@@ -309,6 +317,8 @@ pub struct App {
     hub_buckets: Mutex<hub::HashedBuckets>,
     /// The hub's bug reports, per hashed address.
     hub_post_buckets: Mutex<hub::HashedBuckets>,
+    /// Reports queued today, per kind and hashed address: (day, count).
+    reports_sent: Mutex<intake::ReportsSent>,
     /// `GET /hub/votes`'s answer and when it was made.
     votes_cache: Mutex<Option<(Instant, String)>>,
     /// Opens bug reports as GitHub issues; None without a token.
@@ -365,6 +375,7 @@ impl App {
             hub_key: RandomState::new(),
             hub_buckets: Mutex::default(),
             hub_post_buckets: Mutex::default(),
+            reports_sent: Mutex::default(),
             votes_cache: Mutex::default(),
             filer,
         })
@@ -512,6 +523,7 @@ impl App {
         let removed = self.store().expire(oldest)?;
         self.expire_intake()?;
         self.forget_hub_buckets();
+        self.forget_reports_sent();
         for buckets in [&self.buckets, &self.live_buckets, &self.read_buckets] {
             buckets
                 .lock()

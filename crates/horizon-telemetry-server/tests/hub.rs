@@ -271,6 +271,32 @@ async fn reports_are_rate_limited_per_address_and_capped_per_day() {
     );
 }
 
+/// One address can't use up the day's reports for everyone: past its own 3 it is refused while
+/// the day still has room, and the next day it may send again.
+#[tokio::test]
+async fn one_address_cannot_use_up_the_days_reports() {
+    let hub = hub(Config {
+        hub_reports_per_day: 30,
+        reports_per_address_per_day: 3,
+        ..config()
+    });
+    let bug = |n: u32| report(&format!("Bug number {n}"));
+    for n in 0..3 {
+        assert_eq!(hub.post("/hub/report", bug(n)).await.0, StatusCode::CREATED);
+    }
+    assert_eq!(
+        hub.post("/hub/report", bug(3)).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(hub.github.opened.lock().unwrap().len(), 3);
+    hub.day.store(DAY + 1, Ordering::SeqCst);
+    assert_eq!(
+        hub.post("/hub/report", bug(3)).await.0,
+        StatusCode::CREATED,
+        "a new day"
+    );
+}
+
 #[tokio::test]
 async fn old_entries_go_and_reports_never_opened_are_given_up() {
     let hub = hub(config());
