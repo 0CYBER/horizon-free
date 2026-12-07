@@ -71,6 +71,9 @@ enum Storage {
     /// Resolved files, and the layer they were resolved over: what a file the
     /// index replaces shadows.
     Index(BTreeMap<String, Resource>, Option<ResourceSource>),
+    /// `OverlayedPackResources`: a pack's base with its active overlay
+    /// folders, searched from the last overlay down to the base.
+    Overlaid(Vec<ResourceSource>),
 }
 
 /// A winning resource keeps its source alive; merged resources keep only their
@@ -124,6 +127,7 @@ impl std::fmt::Debug for ResourceSource {
             Storage::Archive(_) => "Archive",
             Storage::Prefix { .. } => "Prefix",
             Storage::Index(..) => "Index",
+            Storage::Overlaid(_) => "Overlaid",
         };
         f.debug_tuple("ResourceSource").field(&kind).finish()
     }
@@ -361,6 +365,38 @@ impl ResourceSource {
     pub fn opened_archive(archive: Zip) -> Self {
         Self(Arc::new(Storage::Archive(archive)))
     }
+    /// `OverlayedPackResources`: `base` with the `overlays` folders of the pack
+    /// laid over it, a later overlay over an earlier one. Root files
+    /// (`pack.mcmeta`, `pack.png`) come from the base alone, as
+    /// `getRootResource` does; every other name from the topmost layer that has
+    /// it, and listings merge every layer.
+    pub fn overlaid(base: ResourceSource, overlays: &[String]) -> io::Result<Self> {
+        if overlays.is_empty() {
+            return Ok(base);
+        }
+        if let Some(outside) = overlays.iter().find(|o| !stays_inside(o.as_str())) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("overlay {outside} leaves the pack"),
+            ));
+        }
+        let mut stack = overlays
+            .iter()
+            .rev()
+            .map(|overlay| base.subdirectory(overlay))
+            .collect::<io::Result<Vec<_>>>()?;
+        stack.push(base);
+        Ok(Self(Arc::new(Storage::Overlaid(stack))))
+    }
+    /// The layer of an overlaid pack that supplies `name`: the base for a root
+    /// file, else the topmost layer holding it. Itself for any other source.
+    fn layer_of(&self, name: &str) -> Option<&Self> {
+        match self.0.as_ref() {
+            Storage::Overlaid(stack) if !name.contains('/') => stack.last(),
+            Storage::Overlaid(stack) => stack.iter().find(|layer| layer.contains(name)),
+            _ => Some(self),
+        }
+    }
     /// Select an overlay root. Folder paths are trusted repository inputs;
     /// archive prefixes must remain inside that archive.
     pub fn subdirectory(&self, directory: &str) -> io::Result<Self> {
@@ -400,6 +436,10 @@ impl ResourceSource {
                 .get(name)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
                 .read(),
+            Storage::Overlaid(_) => self
+                .layer_of(name)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
+                .read(name),
         }
     }
     /// The folder that supplies `name`, following an index to the layer its
@@ -417,6 +457,7 @@ impl ResourceSource {
                 ResourceStorage::File { source, name } => source.folder_of(name),
                 ResourceStorage::Bytes(_) => None,
             },
+            Storage::Overlaid(_) => self.layer_of(name)?.folder_of(name),
         }
     }
     /// Copy a resource under a shared output budget, streaming archive entries.
@@ -446,6 +487,10 @@ impl ResourceSource {
                 ResourceStorage::File { source, name } => source.copy_to(name, out, budget),
                 ResourceStorage::Bytes(bytes) => copy_resource_bytes(bytes, out, budget),
             },
+            Storage::Overlaid(_) => self
+                .layer_of(name)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
+                .copy_to(name, out, budget),
             Storage::Directory(root, _) => copy_resource_bytes(
                 &horizon_core::prepared_files::read(&root.join(name))?,
                 out,
@@ -482,6 +527,10 @@ impl ResourceSource {
                     [..bytes.len().min(usize::try_from(max).unwrap_or(usize::MAX))]
                     .to_vec()),
             },
+            Storage::Overlaid(_) => self
+                .layer_of(name)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
+                .read_head(name, max),
         }
     }
     /// Whether a resource exists, without inflating an archive entry.
@@ -502,6 +551,10 @@ impl ResourceSource {
             Storage::Archive(archive) => archive.contains(name),
             Storage::Prefix { source, prefix } => source.contains(&format!("{prefix}{name}")),
             Storage::Index(files, _) => files.contains_key(name),
+            Storage::Overlaid(stack) if !name.contains('/') => {
+                stack.last().is_some_and(|base| base.contains(name))
+            }
+            Storage::Overlaid(stack) => stack.iter().any(|layer| layer.contains(name)),
         }
     }
     /// Read only when the complete resource fits the limit. Bounds actual bytes
@@ -536,6 +589,12 @@ impl ResourceSource {
                     ));
                 }
             },
+            Storage::Overlaid(_) => {
+                return self
+                    .layer_of(name)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
+                    .read_limited(name, max);
+            }
         };
         if bytes.len() as u64 > max {
             return Err(io::Error::new(
@@ -582,6 +641,7 @@ impl ResourceSource {
                 .range(prefix.to_owned()..)
                 .map_while(|(name, _)| name.starts_with(prefix).then(|| name.clone()))
                 .collect(),
+            Storage::Overlaid(stack) => merged(stack, |layer| layer.list(prefix)),
         }
     }
     /// Namespace/kind listing. Folder layers visit only the requested kinds;
@@ -607,6 +667,7 @@ impl ResourceSource {
                 out.sort();
                 out
             }
+            Storage::Overlaid(stack) => merged(stack, |layer| layer.list_under(top, kinds)),
             _ => self
                 .list(&format!("{top}/"))
                 .into_iter()
@@ -674,8 +735,21 @@ impl ResourceSource {
                     Some(hash.finish())
                 }
             },
+            Storage::Overlaid(_) => self.layer_of(name)?.file_fingerprint(name, archives),
         }
     }
+}
+
+/// The names every layer of an overlaid pack lists, once each, in name order
+/// (`OverlayedPackResources.listResources`: the topmost layer's file wins, and
+/// reads find it the same way).
+fn merged(stack: &[ResourceSource], list: impl Fn(&ResourceSource) -> Vec<String>) -> Vec<String> {
+    stack
+        .iter()
+        .flat_map(list)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 #[cfg(test)]
