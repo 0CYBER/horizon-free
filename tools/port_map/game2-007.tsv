@@ -33,7 +33,7 @@ AbstractMinecart.setInitialPos	port	crates/horizon-gameplay/src/minecarts.rs::Mi
 AbstractMinecart.createMinecart	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::place_minecart	placing on a rail: the rail offset for slopes and the item's kind; gap: minor: no rail snap, which only the experimental behaviour does
 AbstractMinecart.defineSynchedData	skip:java		synched display block and offset; Horizon keeps the kind and its display offset on the Minecart struct
 AbstractMinecart.getPassengerAttachmentPoint	missing		minor: a villager or wandering trader in a cart sits at a lowered seat in vanilla; Horizon seats only the player in a cart
-AbstractMinecart.getDismountLocationForPassenger	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::dismount_cart	beside the cart, else on top; gap: minor: the side comes from the yaw, and there is no pose or ceiling check
+AbstractMinecart.getDismountLocationForPassenger	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_player_dismount	pose, height, then side; floor under nonClimbableShape and the pose's box; else on top in the pose that fits under the ceiling
 AbstractMinecart.getBlockSpeedFactor	missing		minor: a cart that has left the rails takes no block speed factor (soul sand, honey); on rails the factor is 1.0 in vanilla and Horizon has no such slowdown
 AbstractMinecart.animateHurt	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::hurt_cart	sets the hurt wobble and time; gap: minor: the damage is the server x10, with no separate client wobble value
 AbstractMinecart.getCurrentBlockPosOrRailBelow	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::rail_block	the rail one block below counts; the experimental y offset is not used
