@@ -111,7 +111,7 @@ pub fn entity_event(m: &mut Mob, event: u8) {
 pub fn set_pose(m: &mut Mob, w: &MobWorld, id: u8) {
     let (old_w, old_h, _) = m.dims();
     m.extra.pose = id;
-    m.fudge_position_after_size_change(w, old_w, old_h);
+    m.refresh_dimensions_after(w, old_w, old_h);
 }
 /// `Goat.aiStep`'s `lowerHeadTick`; a client runs it too.
 pub fn tick(m: &mut Mob) {

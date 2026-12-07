@@ -549,7 +549,7 @@ impl horizon_client::mobs::goals::Goal for Grows {
         cx: &mut horizon_client::mobs::goals::Cx<'_, '_, '_>,
     ) {
         self.0 = true;
-        m.fudge_position_after_size_change(cx.w, 0.1, 0.1);
+        m.refresh_dimensions_after(cx.w, 0.1, 0.1);
         m.velocity = horizon_core::geometry::Vec3::new(0.0, 0.6, 0.0);
     }
     fn box_clone(&self) -> Box<dyn horizon_client::mobs::goals::Goal> {

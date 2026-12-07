@@ -5920,11 +5920,28 @@ impl Game<'_> {
                         1
                     };
                     for _ in 0..n {
-                        if let Some(id) = self.spawn_mob_raw("minecraft:chicken", atp, true)
-                            && let Some(c) = self.mobs.iter_mut().find(|m| m.id == id)
-                        {
-                            (c.extra.age, c.extra.variant) = (-24000, p.egg_variant.unwrap_or(0));
+                        // EntityType.create(TRIGGERED): never persistent.
+                        let Some(mut c) = self.create_mob_reason(
+                            "minecraft:chicken",
+                            atp,
+                            false,
+                            SpawnSite::Raw,
+                            None,
+                        ) else {
+                            continue;
+                        };
+                        (c.extra.age, c.extra.variant) = (-24000, p.egg_variant.unwrap_or(0));
+                        // fudgePositionAfterSizeChange(ZERO_SIZED_DIMENSIONS): the
+                        // chick's centre moves to free space within a chick-sized
+                        // box around the hit; with none, this chick and the rest
+                        // are not added.
+                        let world = self.mob_world_base(&[]);
+                        let fits = c.fudge_position_after_size_change(&world, 0.0, 0.0);
+                        if !fits {
+                            self.discard_unjoined_mob::<()>(c.id);
+                            break;
                         }
+                        self.insert_spawned_mob(c);
                     }
                 }
                 self.thrown_break_event(p.id, atp);

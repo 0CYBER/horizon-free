@@ -2429,7 +2429,7 @@ fn ageable_step(
             super::finalize::set_age(m, next, Some(w));
             // setAge at the age boundary: refreshDimensions.
             if m.extra.age >= 0 {
-                m.fudge_position_after_size_change(w, bw, bh);
+                m.refresh_dimensions_after(w, bw, bh);
                 if m.species() == Species::Villager {
                     super::villager_brain::age_boundary_reached(m, w, level, events);
                 }
