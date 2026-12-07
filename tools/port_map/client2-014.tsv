@@ -45,7 +45,7 @@ DirectJoinServerScreen.resize	skip:ui		layout only; Screen::Direct keeps the typ
 DirectJoinServerScreen.onSelect	port	crates/horizon-client/src/multiplayer.rs::Screen::click	Join returns the typed address as Outcome::Connect
 DirectJoinServerScreen.removed	port	crates/horizon-client/src/title.rs::Title::remember_direct_address	saves the address to last_server; gap: minor: the options file write is not in this fn
 DirectJoinServerScreen.extractRenderState	port	crates/horizon-client/src/multiplayer.rs::Screen::draw	title, label and address field (Screen::Direct arm)
-DisconnectedScreen.init	port	crates/horizon-client/src/multiplayer.rs::Screen::buttons	reason text and the disconnected buttons; gap: minor: no Report to Server or open-report-folder button
+DisconnectedScreen.init	port	crates/horizon-client/src/multiplayer.rs::Screen::buttons	reason text, Report to Server and Open Report Directory above Back
 DisconnectedScreen.getNarrationMessage	port	crates/horizon-client/src/multiplayer.rs::Screen::narration	disconnect.lost and the reason, joined
 ErrorScreen.init	port	crates/horizon-client/src/title.rs::Title::buttons	Cancel button of the error mode (Mode::Error arm)
 ErrorScreen.extractRenderState	port	crates/horizon-client/src/title/draw.rs::Title::draw_with_items	the error title and message (Mode::Error arm)

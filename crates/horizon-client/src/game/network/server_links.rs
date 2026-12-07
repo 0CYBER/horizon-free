@@ -6,6 +6,7 @@
 //! DialogScreen.WarningScreen ("Note about custom screens").
 //! https://mcsrc.dev/2/26.3/net/minecraft/client/gui/screens/dialog/ServerLinksDialogScreen
 use super::{Game, Screen, packs::open_uri};
+use horizon_client::confirm_screen::{ConfirmLayout, confirm_layout, confirm_link_layout};
 use horizon_client::{Result, clipboard::Clipboard, hud::HudBatch, text::Text, ui};
 use horizon_protocol::packets::configuration::{ServerLink, ServerLinkKind};
 
@@ -68,21 +69,22 @@ pub(super) fn trusted(links: Vec<ServerLink>) -> Vec<ServerLink> {
         })
         .collect()
 }
+/// `ServerLinks.KnownLinkType` by id.
+const KNOWN: [&str; 10] = [
+    "report_bug",
+    "community_guidelines",
+    "support",
+    "status",
+    "feedback",
+    "community",
+    "website",
+    "forums",
+    "news",
+    "announcements",
+];
 /// `ServerLinks.Entry.displayName`: `known_server_link.<name>` for a known
 /// type (ByIdMap.ZERO reads unknown ids as `report_bug`), the component else.
 fn link_label(link: &ServerLink) -> Text {
-    const KNOWN: [&str; 10] = [
-        "report_bug",
-        "community_guidelines",
-        "support",
-        "status",
-        "feedback",
-        "community",
-        "website",
-        "forums",
-        "news",
-        "announcements",
-    ];
     match &link.kind {
         ServerLinkKind::Known(id) => Text::translate(
             &format!(
@@ -95,6 +97,28 @@ fn link_label(link: &ServerLink) -> Text {
             horizon_client::scoreboard::comp_text(&horizon_client::scoreboard::tag_to_json(tag))
         }
     }
+}
+
+/// `serverLinks.findKnownType(KnownLinkType.BUG_REPORT)`: the first known link whose type reads
+/// as `report_bug` (ByIdMap.ZERO reads unknown ids as it too).
+fn bug_report_link(links: &[ServerLink]) -> Option<&str> {
+    links
+        .iter()
+        .find(|link| match link.kind {
+            ServerLinkKind::Known(id) => {
+                KNOWN.get(id as usize).is_none_or(|name| *name == KNOWN[0])
+            }
+            ServerLinkKind::Custom(_) => false,
+        })
+        .map(|link| link.link.as_str())
+}
+
+/// `DisconnectionDetails`' report and bug report link, kept for the disconnect screen the next
+/// `leave_server` opens.
+#[derive(Default)]
+pub(super) struct DisconnectDetails {
+    pub report: Option<std::path::PathBuf>,
+    pub bug_report: Option<String>,
 }
 
 /// The scrolled column of link buttons: content height and, for a list that
@@ -134,6 +158,37 @@ fn back_button(w: f32, h: f32) -> (f32, f32) {
 }
 
 impl Game<'_> {
+    /// `ClientCommonPacketListenerImpl.storeDisconnectionReport`, for `createDisconnectionInfo`
+    /// (an exception ended the connection) and `onPacketError`: the report goes to the game
+    /// folder's `debug/` (`PacketUtils.fillCrashReport`'s `Connection` details with it), and
+    /// the disconnect screen gets its path and the server's `bug_report` link.
+    pub(super) fn store_disconnection_report(&mut self, error: &str) {
+        let bug_report = bug_report_link(self.server_links()).map(str::to_owned);
+        // PacketListener.fillCrashReport, then fillListenerSpecificCrashDetails.
+        let server_type = if self.integrated.is_some() {
+            "<none>"
+        } else if self.realm_session {
+            "REALM"
+        } else if self.server_is_lan() {
+            "LAN"
+        } else {
+            "OTHER"
+        };
+        let mut connection = vec![("Flow".to_owned(), "CLIENTBOUND".to_owned())];
+        if let Some(remote) = &self.remote {
+            connection.push(("Is Local".into(), (!remote.external_server).to_string()));
+            connection.push(("Server type".into(), server_type.into()));
+            connection.push(("Server brand".into(), remote.brand.clone()));
+        }
+        let game_dir = std::env::current_dir().unwrap_or_default();
+        let report = horizon_client::crash::save_disconnect_report(
+            &game_dir,
+            error,
+            &connection,
+            bug_report.as_deref(),
+        );
+        self.disconnect_details = Some(DisconnectDetails { report, bug_report });
+    }
     /// `connection.serverLinks()`: the links the open server sent (empty for
     /// a world without a connection or one that sent none).
     pub(super) fn server_links(&self) -> &[ServerLink] {
@@ -475,88 +530,6 @@ impl Game<'_> {
     }
 }
 
-/// A confirm screen's laid-out text (title, message, extra warning lines) and
-/// button corners; the whole column centred (ConfirmScreen.init).
-struct ConfirmLayout {
-    lines: Vec<(Text, f32, f32)>,
-    buttons: Vec<(f32, f32)>,
-}
-/// `ConfirmScreen.init`: title, message wrapped to `width - 50` (15 rows at
-/// most), the extra lines, then a button row `spacing` 4 with `paddingTop` 16.
-fn confirm_layout(
-    font: &horizon_client::font::Font,
-    (w, h): (f32, f32),
-    title: &Text,
-    message: &Text,
-    extra: &[Text],
-    button_widths: &[f32],
-) -> ConfirmLayout {
-    let message: Vec<Text> = font
-        .split_lines(message, w - 50.0)
-        .into_iter()
-        .take(15)
-        .map(|(line, _)| line)
-        .collect();
-    // LinearLayout vertical spacing 8; the button row's children pad 16 on top.
-    let extra_h = 17.0 * extra.len() as f32;
-    let mh = 9.0 * message.len() as f32;
-    let total = 9.0 + 8.0 + mh + extra_h + 8.0 + 16.0 + 20.0;
-    let mut y = ((h - total) / 2.0).trunc();
-    let mut lines = Vec::new();
-    let mut push = |line: &Text, at: f32| {
-        let lw = font.width_text(line);
-        lines.push((line.clone(), ((w - lw) / 2.0).trunc(), at));
-    };
-    push(title, y);
-    y += 17.0;
-    for line in &message {
-        push(line, y);
-        y += 9.0;
-    }
-    for line in extra {
-        y += 8.0;
-        push(line, y);
-        y += 9.0;
-    }
-    let row_w: f32 = button_widths.iter().sum::<f32>() + 4.0 * (button_widths.len() - 1) as f32;
-    let by = y + 8.0 + 16.0;
-    let mut bx = ((w - row_w) / 2.0).trunc();
-    let buttons = button_widths
-        .iter()
-        .map(|bw| {
-            let p = (bx, by);
-            bx += bw + 4.0;
-            p
-        })
-        .collect();
-    ConfirmLayout { lines, buttons }
-}
-fn confirm_link_layout(
-    atlas: &horizon_client::hud::HudAtlas,
-    size: (f32, f32),
-    url: &str,
-    trusted: bool,
-) -> ConfirmLayout {
-    // ConfirmLinkScreen: `chat.link.confirm` (`confirmTrusted` when trusted),
-    // the link as the message, and for an untrusted link `chat.link.warning`
-    // in its red (0xFFCCCC).
-    let warning = [Text::translate("chat.link.warning", &[]).with_color(0xFFCCCC)];
-    confirm_layout(
-        &atlas.font,
-        size,
-        &Text::translate(
-            if trusted {
-                "chat.link.confirmTrusted"
-            } else {
-                "chat.link.confirm"
-            },
-            &[],
-        ),
-        &Text::literal(url.to_owned()),
-        if trusted { &[] } else { &warning },
-        &[100.0; 3],
-    )
-}
 /// `ConfirmLinkScreen`'s yes, copy and no labels: Open in Browser and Cancel
 /// when trusted.
 fn confirm_link_labels(trusted: bool) -> [&'static str; 3] {
@@ -614,5 +587,32 @@ mod tests {
         ] {
             assert!(!valid_untrusted_uri(bad), "{bad}");
         }
+    }
+
+    /// `findKnownType(BUG_REPORT)`: the first link of type `report_bug`, an unknown id reading as
+    /// it (ByIdMap.ZERO); a custom label or another known type is not it.
+    #[test]
+    fn the_bug_report_link_is_the_first_report_bug_entry() {
+        let link = |kind, link: &str| ServerLink {
+            kind,
+            link: link.to_owned(),
+        };
+        let custom = ServerLinkKind::Custom(horizon_core::nbt::Tag::String("Bugs".into()));
+        let links = [
+            link(custom, "https://example.net/custom"),
+            link(ServerLinkKind::Known(6), "https://example.net/website"),
+            link(ServerLinkKind::Known(0), "https://example.net/bugs"),
+            link(ServerLinkKind::Known(0), "https://example.net/later"),
+        ];
+        assert_eq!(bug_report_link(&links), Some("https://example.net/bugs"));
+        assert_eq!(bug_report_link(&links[..2]), None);
+        let unknown = [link(
+            ServerLinkKind::Known(42),
+            "https://example.net/unknown",
+        )];
+        assert_eq!(
+            bug_report_link(&unknown),
+            Some("https://example.net/unknown")
+        );
     }
 }

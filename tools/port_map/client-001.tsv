@@ -25,9 +25,9 @@ ClientChunkCache.Storage.refreshEmptySections	skip:java		empty-section bookkeepi
 ClientChunkCache.Storage.markSectionEmpty	skip:java		empty-section set update; see Storage.onSectionEmptinessChanged
 ClientChunkCache.Storage.markSectionNotEmpty	skip:java		empty-section set update; see Storage.onSectionEmptinessChanged
 ClientChunkCache.Storage.dumpChunks	skip:debug		writes a chunk list file for debugging
-ClientCommonPacketListenerImpl.onPacketError	inline	crates/horizon-client/src/net.rs::receive_play	a packet that does not decode is logged and skipped (Event::DecodeError; poll_remote counts them and warns for the first 20) instead of disconnecting with a report
-ClientCommonPacketListenerImpl.createDisconnectionInfo	skip:debug		builds the disconnect crash report and its file
-ClientCommonPacketListenerImpl.storeDisconnectionReport	skip:debug		writes the disconnect report file under debug/
+ClientCommonPacketListenerImpl.onPacketError	port	crates/horizon-client/src/game/network/remote/raw_ingress.rs::Game::packet_error	a packet its handler fails on disconnects with disconnect.packetError, a report and the bug report link; gap: minor: a packet that does not decode is still logged and skipped (Event::DecodeError)
+ClientCommonPacketListenerImpl.createDisconnectionInfo	port	crates/horizon-client/src/game/network/server_links.rs::Game::store_disconnection_report	net.rs connection_lost keeps the exception (Reason::exception); the Disconnected event writes the report and keeps the bug report link
+ClientCommonPacketListenerImpl.storeDisconnectionReport	port	crates/horizon-client/src/game/network/server_links.rs::Game::store_disconnection_report	debug/disconnect-<time>-client.txt in the game folder (crash.rs save_disconnect_report), the bug link as an extra comment
 ClientCommonPacketListenerImpl.shouldHandleMessage	inline	crates/horizon-client/src/net.rs::receive_play	minor: receive_play returns at Transfer, so nothing else is read after a transfer starts
 ClientCommonPacketListenerImpl.handleKeepAlive	port	crates/horizon-client/src/net.rs::receive_play	gap: minor: the keep-alive reply is sent at once; vanilla defers it while the game is frozen at poll events
 ClientCommonPacketListenerImpl.handleCustomPayload	port	crates/horizon-client/src/net.rs::receive_brand	the brand, quiet, mod-network and LOD channels are read in receive_brand; mod-network, attachment-sync, menu-extra and recipe transfer/content payloads in Game::handle_packet
