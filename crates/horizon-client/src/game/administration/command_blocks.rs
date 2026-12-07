@@ -559,7 +559,16 @@ impl Game<'_> {
                 block: Some(pos),
                 cart: None,
             };
-            let successes = self.run_as_game_master(&command, source);
+            // The mods' `command_block_command`: they may run the line themselves and answer.
+            let (run, replies) = self.command_block_command_answer([pos.0, pos.1, pos.2], &command);
+            for reply in replies {
+                self.command_block_output(pos, reply);
+            }
+            let successes = if run {
+                self.run_as_game_master(&command, source)
+            } else {
+                0
+            };
             if let Some(c) = command_block_mut(&mut self.world, pos) {
                 c.success_count = successes;
             }

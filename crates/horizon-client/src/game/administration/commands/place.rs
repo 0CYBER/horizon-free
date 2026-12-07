@@ -84,6 +84,47 @@ impl Game<'_> {
         });
         read_template_data(&saved, &prepared, resource)
     }
+    /// `/place structure` for a mod (`level.generate_structure`): `Structure.generate` for the
+    /// chunk of `pos`, then `placeInChunk` for every chunk of the start's box. `None` when
+    /// `structure` is not in the structure registry; `Some(false)` when it found no start, a chunk
+    /// of its box is not loaded, or a piece failed to place. The entities its pieces carry are
+    /// spawned. No feedback goes anywhere: the caller is a mod, not a command source.
+    pub(in crate::game) fn place_structure_for_mod(
+        &mut self,
+        structure: &str,
+        pos: [i32; 3],
+    ) -> Option<bool> {
+        if !self
+            .ui
+            .registries
+            .ids("minecraft:worldgen/structure")
+            .iter()
+            .any(|id| id == structure)
+        {
+            return None;
+        }
+        let Some(terrain) = self.end.locator() else {
+            return Some(false);
+        };
+        let Some(start) = terrain.structure_start(structure, pos[0] >> 4, pos[2] >> 4) else {
+            return Some(false);
+        };
+        let (min, max) = (start.bounding_box.min, start.bounding_box.max);
+        for cx in (min[0] >> 4)..=(max[0] >> 4) {
+            for cz in (min[2] >> 4)..=(max[2] >> 4) {
+                if !self.world.chunks.contains_key(&(cx, cz)) {
+                    return Some(false);
+                }
+            }
+        }
+        let (placed, entities) =
+            self.with_level(|b, level, ticks| b.place_structure(level, ticks, &start));
+        for entity in entities {
+            self.spawn_entity_from_nbt(Tag::Compound(entity));
+        }
+        let _ = self.process_level_events();
+        Some(placed)
+    }
     /// `BlockPosArgument.getLoadedBlockPos(pos)`, or the source's block.
     fn place_pos(&self, ctx: &Context, name: &str) -> R<[i32; 3]> {
         if ctx.get(name).is_some() {

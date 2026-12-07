@@ -81,7 +81,21 @@ impl Game<'_> {
             std::ops::ControlFlow::Continue(command) => command,
         };
         if let Some((command, source)) = command {
-            let successes = self.run_as_game_master(&command, source);
+            // The mods' `command_block_command`: they may run the line themselves and answer.
+            let at = [
+                source.pos[0].floor() as i32,
+                source.pos[1].floor() as i32,
+                source.pos[2].floor() as i32,
+            ];
+            let (run, replies) = self.command_block_command_answer(at, &command);
+            for reply in replies {
+                self.cart_command_output(id, reply);
+            }
+            let successes = if run {
+                self.run_as_game_master(&command, source)
+            } else {
+                0
+            };
             self.edit_command_cart(id, |c| c.command.success_count = successes);
         }
         self.edit_command_cart(id, |c| {

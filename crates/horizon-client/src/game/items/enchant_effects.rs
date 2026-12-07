@@ -180,6 +180,11 @@ impl Game<'_> {
         if loss == 0 || self.remote.is_some() {
             return loss;
         }
+        // A mod's `item_durability_cancel` hears every item's wear, before the item's own parts.
+        let loss = self.item_durability_cancel_loss(stack, loss, wearer);
+        if loss == 0 {
+            return 0;
+        }
         // One table lookup tells whether any part of this item listens; with none,
         // the stack is not converted and no host is made.
         if !mod_api::__private::item_listens(mod_api::HookId::DamageItem, &stack.item) {
