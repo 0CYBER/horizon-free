@@ -220,7 +220,7 @@ fn witch_attack(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     } else {
         "minecraft:harming"
     };
-    let start = Vec3::new(m.position.x, m.eye_y() - 0.1, m.position.z);
+    let start = Vec3::new(m.position.x, m.eye_y() - f64::from(0.1_f32), m.position.z);
     let mut p = Projectile::new(
         ProjectileKind::potion(
             crate::items::ItemStack::new("minecraft:splash_potion", 1).with_potion(potion),
