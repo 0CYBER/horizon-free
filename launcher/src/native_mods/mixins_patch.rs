@@ -278,10 +278,10 @@ fn release_files<'a>(
                 .map_err(|e| e.to_string())?;
             let path = staging.path().join("archive");
             let pin = (name, file.sha256.as_str(), Some(file.size));
-            match crate::dist::download(bases, tag, pin, &path, &|_| {}, &|| Ok(())) {
+            match crate::dist::fetch(bases, tag, pin, &path, &|_| {}, &|| Ok(()))? {
+                crate::dist::Got::Saved => {}
                 // No host has it: the tool is built from its pinned source instead.
-                Err(e) if e == crate::dist::nowhere(tag, name) => return Ok(None),
-                other => other?,
+                crate::dist::Got::Nowhere => return Ok(None),
             }
             Some(fs::read(&path).map_err(|e| e.to_string())?)
         } else {
@@ -367,6 +367,10 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        // A host with a wrong copy beside one without: an error, never a source build.
+        let wrong = serve(&sums, b"tool!");
+        let listed = releases(&sums, &[&no_archive, &wrong]);
+        assert!(release_files(&listed, "t", dir.path())("horizon-mixins.tar.gz").is_err());
         // A sums line that isn't the list's pin, and a pin past the limit, are refused before
         // the archive is asked for; the second before any request at all.
         let other_line = serve(b"00  horizon-mixins.tar.gz\n", b"tool");

@@ -122,7 +122,9 @@ impl Fixture {
         Base {
             from: Source::Folder(self.scratch.path().join("base")),
             keys: self.keys().to_vec(),
+            kept_keys: self.keys().to_vec(),
             listed: Vec::new(),
+            checked: false,
         }
     }
 
@@ -152,12 +154,12 @@ impl Fixture {
     }
 }
 
-/// A base of list bases `template` (no keys, no pins): served on the loopback in tests.
-fn served(template: String) -> Base {
+/// A base of list bases `template` under a current list holding `fixture`'s keys (no pins):
+/// served on the loopback in tests.
+fn served(fixture: &Fixture, template: String) -> Base {
     Base {
         from: Source::Listed(vec![template]),
-        keys: Vec::new(),
-        listed: Vec::new(),
+        ..fixture.base()
     }
 }
 
@@ -276,10 +278,10 @@ fn a_stopped_download_ends_as_cancelled_and_keeps_nothing() {
     let fixture = Fixture::new();
     let sdk = fixture.sdk(&[]).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = served(format!(
-        "http://{}/{{tag}}/{{file}}",
-        listener.local_addr().unwrap()
-    ));
+    let base = served(
+        &fixture,
+        format!("http://{}/{{tag}}/{{file}}", listener.local_addr().unwrap()),
+    );
     std::thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
             let _ = stream.read(&mut [0; 4096]);
@@ -333,10 +335,10 @@ fn a_failed_request_while_stopping_ends_as_cancelled() {
     let fixture = Fixture::new();
     let sdk = fixture.sdk(&[]).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = served(format!(
-        "http://{}/{{tag}}/{{file}}",
-        listener.local_addr().unwrap()
-    ));
+    let base = served(
+        &fixture,
+        format!("http://{}/{{tag}}/{{file}}", listener.local_addr().unwrap()),
+    );
     std::thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
             let _ = stream.read(&mut [0; 4096]);
@@ -840,15 +842,85 @@ fn a_refusal_offers_the_way_on_its_text_promises() {
 
 /// An SDK's checksums must be signed by the current roles' release keys: not the launcher keys,
 /// not the root, and nothing at all before there are roles. (Tests run without the debug key.)
+/// Roles whose list is missing, superseded or damaged still hold them.
 #[test]
 fn sdk_checksums_need_the_current_release_keys() {
     let keys = crate::dist::tests::Keys::new();
     let mut snapshot = keys.snapshot(serde_json::json!([]));
     assert_eq!(keys_from(Some(&snapshot)), [keys.releases.public()]);
     assert!(keys_from(None).is_empty());
-    // Roles with no current list behind them (missing or damaged) give the reader nothing.
     snapshot.releases = None;
-    assert!(keys_from(Some(&snapshot)).is_empty());
+    assert_eq!(keys_from(Some(&snapshot)), [keys.releases.public()]);
+}
+
+/// A superseded or damaged list leaves today's roles readable: what is kept is checked against
+/// their release keys, with no list pins. Only before there are roles is it used as it is.
+#[test]
+fn kept_entries_follow_todays_roles_without_a_current_list() {
+    use horizon_release_sign::dist::Record;
+    let fixture = Fixture::new();
+    let roles = crate::dist::tests::Keys::new();
+    let base_dir = fixture.scratch.path().join("base");
+    let kept = fixture.scratch.path().join("versions");
+    let version = "nightly-2026-12-06-0123456";
+    let index = index_of(&[], rust_toolchain::VERSION).to_json();
+    publish(
+        &base_dir,
+        version,
+        version,
+        &roles.releases,
+        index.as_bytes(),
+        &[],
+    );
+    let signed_by = |keys: Vec<PublicKey>| Base {
+        keys,
+        ..fixture.base()
+    };
+    // The reader under `lists`, reading from the fixture's folder (a `HORIZON_SDK_BASE` one).
+    let read_in = |kept: &Path, lists: Result<crate::dist::Snapshot, String>| {
+        let _held = super::super::Operation::with(lists);
+        let base = reader();
+        build_of_in(
+            kept,
+            version,
+            &Base {
+                from: fixture.base().from,
+                ..base.clone()
+            },
+        )
+        .map(|commit| (base, commit))
+    };
+    let superseded = || {
+        let mut snapshot = roles.snapshot(serde_json::json!([]));
+        snapshot.releases = Some(Record::Superseded { epoch: 0 });
+        snapshot
+    };
+    // A superseded list authorises no new download, though today's keys signed it.
+    let fresh = fixture.scratch.path().join("fresh");
+    assert!(read_in(&fresh, Ok(superseded())).is_err());
+    let ok = build_of_in(&kept, version, &signed_by(vec![roles.releases.public()]));
+    assert_eq!(ok.unwrap(), COMMIT);
+    fs::remove_dir_all(&base_dir).unwrap();
+    let read_under = |snapshot| read_in(&kept, Ok(snapshot));
+    let (base, commit) = read_under(superseded()).unwrap();
+    assert!(base.checked && base.listed.is_empty() && base.keys.is_empty());
+    assert_eq!(commit, COMMIT);
+    // Records that can't be read: nothing to check by, so nothing kept is used.
+    assert!(read_in(&kept, Err("roles.json is damaged".into())).is_err());
+    let mut damaged = roles.snapshot(serde_json::json!([]));
+    damaged.releases = Some(Record::Damaged("test".into()));
+    assert_eq!(read_under(damaged).unwrap().1, COMMIT);
+    // Roles rotated since, the list superseded: not used from the cache.
+    let mut rotated = crate::dist::tests::Keys::new().snapshot(serde_json::json!([]));
+    rotated.releases = Some(Record::Superseded { epoch: 0 });
+    assert!(read_under(rotated).is_err());
+    // The bare built-in root: no roles to check by, so as it always was.
+    let mut bare = roles.snapshot(serde_json::json!([]));
+    bare.roles = horizon_release_sign::dist::Roles::from_root(roles.root());
+    bare.releases = None;
+    let (base, commit) = read_under(bare).unwrap();
+    assert!(!base.checked);
+    assert_eq!(commit, COMMIT);
 }
 
 /// A Nightly the lists offer is published under its full version only: its index is read there.
@@ -899,8 +971,11 @@ fn a_kept_index_needs_the_current_keys_before_it_names_a_download() {
             &|| Ok(()),
         )
     };
+    // Roles rotated since: their keys check what is kept as well as what is new.
+    let rotated = vec![SigningKey::generate().unwrap().0.public()];
     let rotated = Base {
-        keys: vec![SigningKey::generate().unwrap().0.public()],
+        keys: rotated.clone(),
+        kept_keys: rotated,
         ..fixture.base()
     };
     assert!(matches!(fetch(&rotated), Err(Refusal::Unsigned { .. })));
@@ -1087,4 +1162,204 @@ fn a_refused_override_sends_no_sdk_request() {
         refused.to_string().contains("HORIZON_DIST is invalid"),
         "{refused}"
     );
+}
+
+/// With a current list, a kept build id is used only while that list or today's keys still vouch
+/// for the index it was read from; with none, as it is, offline.
+#[test]
+fn a_kept_build_id_follows_the_current_list() {
+    let fixture = Fixture::new();
+    let base_dir = fixture.scratch.path().join("base");
+    let kept = fixture.scratch.path().join("versions");
+    let version = "nightly-2026-12-06-0123456";
+    let index = index_of(&[], rust_toolchain::VERSION).to_json();
+    publish(
+        &base_dir,
+        version,
+        version,
+        &fixture.key,
+        index.as_bytes(),
+        &[],
+    );
+    assert_eq!(
+        build_of_in(&kept, version, &fixture.base()).unwrap(),
+        COMMIT
+    );
+    // Offline from here.
+    fs::remove_dir_all(&base_dir).unwrap();
+    let current = |listed, keys: Vec<PublicKey>| Base {
+        listed,
+        kept_keys: keys.clone(),
+        keys,
+        checked: true,
+        ..fixture.base()
+    };
+    let read = |base: &Base| build_of_in(&kept, version, base);
+    let pinned = vec![listed_tag(version, index.as_bytes())];
+    assert_eq!(
+        read(&current(vec![], fixture.keys().to_vec())).unwrap(),
+        COMMIT
+    );
+    assert_eq!(read(&current(pinned, vec![])).unwrap(), COMMIT);
+    // A list that pins another index, or a release key rotated since: not used from the cache.
+    let other = vec![listed_tag(version, b"another index")];
+    assert!(read(&current(other, fixture.keys().to_vec())).is_err());
+    let rotated = vec![SigningKey::generate().unwrap().0.public()];
+    assert!(read(&current(vec![], rotated)).is_err());
+    // No current list: as it always was.
+    let none = Base {
+        keys: Vec::new(),
+        kept_keys: Vec::new(),
+        ..fixture.base()
+    };
+    assert_eq!(read(&none).unwrap(), COMMIT);
+}
+
+/// A kept surface whose bytes the index no longer lists is fetched again, even at the same size.
+#[test]
+fn a_kept_surface_must_be_the_one_the_index_lists() {
+    let fixture = Fixture::new();
+    let surface_of = |hash: &str| {
+        serde_json::json!({"schema": mod_surface::SCHEMA, "hash": hash, "functions": []})
+            .to_string()
+            .into_bytes()
+    };
+    let (listed, other) = (surface_of("a"), surface_of("b"));
+    assert_eq!(listed.len(), other.len());
+    let sdk = fixture.sdk(&[("surface.json", &listed)]).unwrap();
+    let folder = fixture.scratch.path().join("base").join(tag(COMMIT));
+    fs::write(folder.join("surface.json"), &listed).unwrap();
+    fs::write(sdk.dir.join("surface.json"), &other).unwrap();
+    let read = surface(&sdk, &fixture.base()).unwrap();
+    assert_eq!(read.hash, "a");
+    assert_eq!(fs::read(sdk.dir.join("surface.json")).unwrap(), listed);
+}
+
+/// Records that can't be read check what is kept as strictly as roles do: with no keys to check
+/// by, stamped slices are not used.
+#[test]
+fn unreadable_records_use_nothing_kept() {
+    let fixture = Fixture::new();
+    let sdk = fixture.sdk(&[]).unwrap();
+    let prebuilt = fixture.scratch.path().join("prebuilt");
+    let fetch = |base: &Base| {
+        let sdk = index_in(&fixture.kept(), base, COMMIT)?;
+        slices_in(
+            &prebuilt,
+            &sdk,
+            base,
+            Route::Api,
+            TRIPLE,
+            Side::Client,
+            &|_| {},
+            &|| Ok(()),
+        )
+    };
+    fetch(&fixture.base()).unwrap();
+    drop(sdk);
+    fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
+    let _held = super::super::Operation::with(Err("roles.json is damaged".into()));
+    let base = Base {
+        from: fixture.base().from,
+        ..reader()
+    };
+    assert!(base.checked && base.kept_keys.is_empty());
+    assert!(fetch(&base).is_err());
+}
+
+/// With a current list, stamped slices are used only while that list and today's keys still
+/// vouch for them; with none, the stamps alone serve, offline.
+#[test]
+fn stamped_slices_follow_the_current_list() {
+    let fixture = Fixture::new();
+    let sdk = fixture.sdk(&[]).unwrap();
+    let prebuilt = fixture.scratch.path().join("prebuilt");
+    let fetch = |base: &Base| {
+        let sdk = index_in(&fixture.kept(), base, COMMIT)?;
+        slices_in(
+            &prebuilt,
+            &sdk,
+            base,
+            Route::Api,
+            TRIPLE,
+            Side::Client,
+            &|_| {},
+            &|| Ok(()),
+        )
+    };
+    fetch(&fixture.base()).unwrap();
+    let current = |listed, keys: Vec<PublicKey>| Base {
+        listed,
+        kept_keys: keys.clone(),
+        keys,
+        checked: true,
+        ..fixture.base()
+    };
+    assert!(fetch(&current(vec![], fixture.keys().to_vec())).is_ok());
+    let slice = sdk.index.asset(&runtime()).unwrap();
+    let mut other = listed_tag(&tag(COMMIT), b"");
+    other.files[0] = horizon_release_sign::dist::File {
+        name: runtime(),
+        sha256: "0".repeat(64),
+        size: slice.size,
+    };
+    assert!(fetch(&current(vec![other], fixture.keys().to_vec())).is_err());
+    let rotated = vec![SigningKey::generate().unwrap().0.public()];
+    assert!(matches!(
+        fetch(&current(vec![], rotated)),
+        Err(Refusal::Unsigned { .. })
+    ));
+    fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
+    let none = Base {
+        keys: Vec::new(),
+        kept_keys: Vec::new(),
+        ..fixture.base()
+    };
+    assert!(fetch(&none).is_ok());
+}
+
+/// A cache miss downloads new bytes, so it needs a current list as any new download does: an index
+/// today's roles alone vouch for (the list superseded) names no new slice or surface. What is kept
+/// already is still used under it.
+#[test]
+fn a_cache_miss_needs_a_current_list() {
+    let fixture = Fixture::new();
+    let listed = serde_json::json!({"schema": mod_surface::SCHEMA, "hash": "a", "functions": []})
+        .to_string()
+        .into_bytes();
+    fixture.sdk(&[("surface.json", &listed)]).unwrap();
+    let folder = fixture.scratch.path().join("base").join(tag(COMMIT));
+    fs::write(folder.join("surface.json"), &listed).unwrap();
+    let prebuilt = fixture.scratch.path().join("prebuilt");
+    // As the reader gives it under a superseded list: today's roles' keys for what is kept only.
+    let superseded = Base {
+        keys: Vec::new(),
+        checked: true,
+        ..fixture.base()
+    };
+    let index = |base: &Base| index_in(&fixture.kept(), base, COMMIT);
+    let slices = |base: &Base| {
+        let sdk = index(base)?;
+        slices_in(
+            &prebuilt,
+            &sdk,
+            base,
+            Route::Api,
+            TRIPLE,
+            Side::Client,
+            &|_| {},
+            &|| Ok(()),
+        )
+    };
+    let surfaced = |base: &Base| surface(&index(base)?, base).map(|surface| surface.hash);
+    assert!(index(&superseded).unwrap().vouched);
+    assert!(slices(&superseded).is_err());
+    assert!(surfaced(&superseded).is_err());
+    assert!(!fixture.kept().join("surface.json").exists());
+    // Fetched under a current list, both are then used under the superseded one, offline.
+    slices(&fixture.base()).unwrap();
+    surfaced(&fixture.base()).unwrap();
+    fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
+    slices(&superseded).unwrap();
+    assert_eq!(surfaced(&superseded).unwrap(), "a");
 }

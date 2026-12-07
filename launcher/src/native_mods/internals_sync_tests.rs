@@ -160,6 +160,41 @@ fn module_free_discovery_reuses_unchanged_catalog_without_running_mixins() {
     }
 }
 
+/// A warm discovery tree is reused offline: its pin comes from the records the store keeps,
+/// read with no refresh and no network.
+#[test]
+fn a_warm_discovery_tree_is_reused_offline_under_the_kept_record() {
+    let fixture = Fixture::new("discovery-offline", false);
+    let cache = fixture.root.join("cache");
+    let sha = "1".repeat(64);
+    let keys = crate::dist::tests::Keys::new();
+    let snapshot = keys.snapshot_of(serde_json::json!({
+        "tags": [], "bases": ["https://dl.example/{tag}/{file}"],
+        "objects": {format!("horizon@{}", "a".repeat(40)):
+            {"sha256": sha, "size": 5, "date": "2026-12-01T00:00:00Z"}}
+    }));
+    let never = |_: &super::super::Bundle, _: &Path, _: &Path, _: &Path| -> Result<(), String> {
+        panic!("module-free discovery must not run mixins")
+    };
+    let pin = |_: &str| Ok(sha.clone());
+    let game = catalog_for_mod_with(
+        &fixture.folder,
+        &cache,
+        (pin, |_| Ok(fixture.source.clone())),
+        never,
+    )
+    .unwrap();
+    let _offline = super::super::Operation::with(Ok(snapshot));
+    let again = catalog_for_mod_with(
+        &fixture.folder,
+        &cache,
+        (super::super::source_pin, |_| panic!("no source offline")),
+        never,
+    )
+    .unwrap();
+    assert_eq!(again, game);
+}
+
 /// The list's digest the test source stands for.
 const PIN: &str = "the pinned source";
 
