@@ -1,0 +1,2 @@
+# Reeling in a hooked dropped item fires fishing_rod_hooked with its stack, using prepared vanilla resources.
+horizon-client game::fishing::fishing_catch_tests::reeling_in_a_hooked_dropped_item_tests_its_stack lib daily resources

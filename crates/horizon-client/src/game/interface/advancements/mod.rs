@@ -2247,17 +2247,31 @@ impl Game<'_> {
         });
     }
     /// `FishingRodHookedTrigger`: the rod, what the hook is in (or the hook)
-    /// and the items it caught.
+    /// and the items it caught. `hooked_stack` is the stack of a hooked
+    /// `ItemEntity`: `TriggerInstance.matches` tests `item` against it as
+    /// well as against the caught items.
     pub(super) fn trigger_fishing_rod_hooked(
         &mut self,
         rod: &ItemStack,
         hooked: &EntityView,
+        hooked_stack: Option<&ItemStack>,
         items: &[ItemStack],
     ) {
         let me = self.player_entity_for("minecraft:fishing_rod_hooked");
         let rod = item_view(rod);
         let hooked = hooked.clone();
-        let items: Vec<ItemView> = items.iter().map(item_view).collect();
+        // `custom_data` projected: an empty compound is the actual absence, so
+        // a `minecraft:custom_data` requirement fails on a stack without it.
+        let items: Vec<ItemView> = hooked_stack
+            .into_iter()
+            .chain(items)
+            .map(|stack| ItemView {
+                custom_data: Some(horizon_core::nbt::Tag::Compound(
+                    stack.custom_data().cloned().unwrap_or_default(),
+                )),
+                ..item_view(stack)
+            })
+            .collect();
         self.trigger("minecraft:fishing_rod_hooked", move |c, w| {
             let pctx = adv::Entities {
                 this: Some(&me),
