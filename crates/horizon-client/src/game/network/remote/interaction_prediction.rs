@@ -1,5 +1,5 @@
 use super::*;
-use crate::game::remote_vehicles::PickKind;
+use crate::game::remote_vehicles::{EntityPick, PickKind};
 
 impl Game<'_> {
     /// `Minecraft.startUseItem`'s entity turn for `hand`: Interact goes to
@@ -15,6 +15,15 @@ impl Game<'_> {
         let Some(pick) = self.crosshair_entity(false) else {
             return false;
         };
+        // Minecraft.startUseItem: an entity outside the world border ends the
+        // click before MultiPlayerGameMode.interact (no Interact, no swing, no
+        // other hand, no Item.use).
+        if self
+            .remote_pick_block_pos(&pick)
+            .is_some_and(|pos| !self.border.contains(f64::from(pos[0]), f64::from(pos[2])))
+        {
+            return true;
+        }
         // A boat, minecart, item frame, armor stand or painting: the server uses it
         // (AbstractBoat.interact boards it).
         if pick.kind == PickKind::Object {
@@ -149,6 +158,35 @@ impl Game<'_> {
         self.send_interact(&pick, hand_id(hand), sneaking);
         false
     }
+    /// `Entity.blockPosition` of the entity `pick` names, on this client's
+    /// level: None when this client has no position for it.
+    fn remote_pick_block_pos(&self, pick: &EntityPick) -> Option<[i32; 3]> {
+        let position = match pick.kind {
+            PickKind::Mob(i) => self
+                .mobs
+                .get(i)
+                .map(|m| [m.position.x, m.position.y, m.position.z]),
+            PickKind::Projectile(i) => self
+                .creatures
+                .projectiles
+                .get(i)
+                .map(|p| [p.position.x, p.position.y, p.position.z]),
+            _ => {
+                let id = pick.id;
+                self.level_dragon_part(id as u32)
+                    .or_else(|| self.level_entity(id))
+                    .and_then(|target| self.target_position(target))
+                    .or_else(|| self.object_target(id).map(|(_, _, at)| at))
+                    .or_else(|| {
+                        self.remote_knots
+                            .get(&(id as u32))
+                            .map(|&fence| horizon_client::mobs::leash::knot_state(fence).position)
+                            .map(|p| [p.x, p.y, p.z])
+                    })
+            }
+        }?;
+        Some(position.map(|v| v.floor() as i32))
+    }
     /// MultiPlayerGameMode.useItemOn for `hand`: whether the click ends there
     /// (the block reacts, or a block item is placed).
     pub(super) fn remote_use_item_on(&mut self, hand: Hand) -> bool {
@@ -164,6 +202,16 @@ impl Game<'_> {
             .as_ref()
             .is_some_and(|stack| &*stack.item == "minecraft:debug_stick");
         if let Some(hit) = self.pick() {
+            // MultiPlayerGameMode.useItemOn: a block outside the world border
+            // answers FAIL before startPrediction, so nothing is predicted or
+            // sent (no sequence either), and Minecraft.startUseItem ends the
+            // click there: no swing, no other hand, no Item.use.
+            if !self
+                .border
+                .contains(f64::from(hit.pos[0]), f64::from(hit.pos[2]))
+            {
+                return true;
+            }
             use mod_api::InteractionResult as Answer;
             use mod_api::TriState;
             let spectator = self.spectator();
