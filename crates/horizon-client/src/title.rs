@@ -600,18 +600,11 @@ impl Button {
     }
 }
 
-/// Java String.hashCode for text seeds (WorldOptions.parseSeed).
+/// `WorldOptions.parseSeed`, as `WorldCreationUiState.updateSeed` calls it: `String.trim`
+/// (chars `<= ' '` only), `Long.parseLong` (any Unicode decimal digit), else the text's
+/// `String.hashCode`. The same function reads `server.properties`' `level-seed`.
 pub fn parse_seed(text: &str) -> Option<i64> {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    Some(t.parse::<i64>().unwrap_or_else(|_| {
-        i64::from(
-            t.encode_utf16()
-                .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c))),
-        )
-    }))
+    horizon_server_files::properties::parse_seed(text)
 }
 pub fn list_worlds(saves: &Path) -> Vec<WorldEntry> {
     let mut worlds: Vec<WorldEntry> = std::fs::read_dir(saves)
