@@ -1309,6 +1309,10 @@ impl Game<'_> {
         // `max-world-size` limits every level's border (`MinecraftServer.createLevels`): set before
         // the world's levels read their borders.
         self.levels.set_absolute_max_size(props.max_world_size);
+        // The registries the server sends are read on a helper thread while the world prepares, as
+        // single player's server thread does (`integrated::serve`): they need only the item data.
+        // `adopt` keeps them only for a world without data packs of its own.
+        let sync = super::lan::sync::preload_sync_data(&self.res.core.item_data);
         let startup_control = self.control.take().map(StartupControl::start).transpose()?;
         let prepared = self.prepare_world_and_rules(WorldRequest::new(
             &folder,
@@ -1322,8 +1326,6 @@ impl Game<'_> {
         self.native_server_about_to_start(true);
         self.native_server_starting(true);
         self.native_lifecycle_open_started();
-        // The registries the server sends are read while the world prepares.
-        let sync = super::lan::sync::preload_sync_data(&self.res.core.item_data);
         // `finish_open_world` loads the data packs, which admits the reloadable registries (WorldLoader)
         // before the server listens or reports Ready.
         self.finish_open_world(prepared)?;
