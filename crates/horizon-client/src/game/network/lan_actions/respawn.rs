@@ -546,6 +546,17 @@ impl Game<'_> {
                 game.award_custom_stat("deaths", 1);
                 game.stats.reset_death_timers();
             });
+            // ServerPlayer.die, after the stats: `clearFire()`,
+            // `setTicksFrozen(0)` and `setSharedFlagOnFire(false)`. The corpse
+            // goes out and thaws, so the next sync sends shared flag 0 and
+            // `DATA_TICKS_FROZEN` cleared to the player and their trackers.
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.guests.update(gi, |g| {
+                    if let Some(m) = g.motion.as_mut() {
+                        put_out_and_thaw(m);
+                    }
+                });
+            }
             // `ServerPlayer.die`'s `broadcastEntityEvent`, after the message,
             // the loot and the experience: Fabric's AFTER_DEATH. The blow is
             // the one `living_death` heard, so a death it cancelled returns
@@ -833,3 +844,15 @@ impl Game<'_> {
         text
     }
 }
+
+/// `ServerPlayer.die`'s `clearFire()` and `setTicksFrozen(0)` on a dying
+/// player's body. `Entity.clearFire` keeps a negative count
+/// (`Math.min(0, remainingFireTicks)`); the on-fire flag follows `fire_ticks`.
+fn put_out_and_thaw(m: &mut horizon_client::motion::PlayerMotion) {
+    m.fire_ticks = m.fire_ticks.min(0);
+    m.ticks_frozen = 0;
+}
+
+#[cfg(test)]
+#[path = "tests/death_fire_frost_tests.rs"]
+mod death_fire_frost_tests;
