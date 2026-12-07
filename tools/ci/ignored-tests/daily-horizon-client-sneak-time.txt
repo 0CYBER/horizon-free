@@ -1,0 +1,2 @@
+# The sneak_time statistic follows the held sneak key, not the crouching pose, using prepared vanilla resources.
+horizon-client game::stats::player_stat_award_tests::sneak_time_follows_the_sneak_key_not_the_pose lib daily resources
