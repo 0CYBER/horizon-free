@@ -4934,10 +4934,11 @@ impl Game<'_> {
         self.fight.dirty = true;
         self.count_crystals();
     }
-    /// `abortRespawnSequence`.
+    /// `EnderDragonFight.abortRespawnSequence`. Only spike crystals are reset
+    /// (`resetSpikeCrystals`): the portal crystals still alive keep the beam
+    /// the last stage gave them, as vanilla clears it only on success.
     fn abort_respawn(&mut self) {
         self.fight.respawn = None;
-        self.respawn_beams(None);
         self.fight.respawn_crystals.clear();
         self.reset_spike_crystals();
         let _ = self.activate_exit_portal();

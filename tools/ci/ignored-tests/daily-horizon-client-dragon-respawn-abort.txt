@@ -1,0 +1,2 @@
+# Aborted dragon respawn regression (#20783) using prepared vanilla resources.
+horizon-client game::dragon::tests::an_aborted_respawn_leaves_the_surviving_portal_crystals_beams_on lib daily resources

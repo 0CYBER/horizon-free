@@ -1673,5 +1673,32 @@ fn the_server_sends_a_dragons_silence_and_never_its_flaps_or_growls() {
             let ambient = dragon_sounds(game, "minecraft:entity.ender_dragon.ambient");
             assert_eq!(ambient == 0, silent, "{ambient} ambient sounds");
         }
+}
+
+/// `EnderDragonFight.abortRespawnSequence` resets only the spike crystals: a
+/// portal crystal still alive keeps the beam the respawn gave it (#20783).
+#[test]
+#[ignore = "daily"]
+fn an_aborted_respawn_leaves_the_surviving_portal_crystals_beams_on() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.crystals.clear();
+        let portal = [
+            Vec3::new(3.5, 65.0, 0.5),
+            Vec3::new(-2.5, 65.0, 0.5),
+            Vec3::new(0.5, 65.0, 3.5),
+            Vec3::new(0.5, 65.0, -2.5),
+        ];
+        let beam = Some([42, 77, 0]);
+        for (i, p) in portal.into_iter().enumerate() {
+            let mut c = Crystal::new(9000 + i as u32, p, false, 0);
+            c.beam = beam;
+            game.crystals.push(c);
+        }
+        game.fight.respawn_crystals = portal.to_vec();
+        game.fight.respawn = Some((Respawn::Pillars, 40));
+        game.kill_crystal(9000);
+        assert!(game.fight.respawn.is_none(), "the respawn is aborted");
+        let left: Vec<_> = game.crystals.iter().map(|c| (c.id, c.beam)).collect();
+        assert_eq!(left, vec![(9001, beam), (9002, beam), (9003, beam)]);
     });
 }
