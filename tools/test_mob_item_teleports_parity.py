@@ -41,7 +41,7 @@ def main():
     sources += sorted((lab.ROOT / 'crates').rglob('*.rs'))
     hashes = base.source_hashes(sources)
     harness.run_logged(['cargo', 'test', '--locked', '-p', 'horizon-client',
-                        '--lib', '--no-default-features', '--no-run', '--message-format=json'],
+                        '--lib', '--no-run', '--message-format=json'],
                        build, 'compile-rust', timeout=3600)
     artifacts = [json.loads(line) for line in (build / 'compile-rust.log').read_text().splitlines()
                  if line.startswith('{')]
