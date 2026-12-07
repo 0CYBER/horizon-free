@@ -1,13 +1,13 @@
 //! Shulkers (`Shulker`): fixed to a block face, peeking out of their shell,
-//! firing homing bullets at players within 20 blocks, teleporting when
-//! their face is lost or when badly hurt, and shrugging off arrows (tridents
-//! too) while closed.
+//! firing homing bullets at players within 20 blocks (and, on a team, at
+//! monsters not on it), teleporting when their face is lost or when badly
+//! hurt, and shrugging off arrows (tridents too) while closed.
 use super::{
     Damage, Mob, MobEvent, MobWorld, Species, Who,
     anim::{Poses, State},
     control::LookKind,
     goals::{
-        Cx, Goal, HurtByTarget, LOOK, LookAtPlayer, MOVE, NearestTarget, RandomLookAround,
+        Cx, Goal, HurtByTarget, LOOK, LookAtPlayer, MOVE, NearestTarget, Prey, RandomLookAround,
         goal_clone, reduced,
     },
 };
@@ -64,6 +64,7 @@ pub fn finalize_spawn(m: &mut Mob) {
     }
 }
 
+/// `Shulker.registerGoals`, with the shell's spawn defaults.
 pub fn register(m: &mut Mob) {
     m.no_gravity = true;
     m.body_yaw = 0.0;
@@ -100,6 +101,28 @@ pub fn register(m: &mut Mob) {
             axis.abs() <= 4.0 + 0.5
         }),
     );
+    m.ai.targets.add(3, defense_goal());
+}
+/// `ShulkerDefenseAttackGoal`: a shulker on a team shoots any `Enemy` not on it, even in
+/// Peaceful.
+fn defense_goal() -> NearestTarget {
+    NearestTarget::new(Prey::Filter(|s| s.hostile), true)
+        .gate(on_team)
+        .search_area(defense_area)
+}
+/// `ShulkerDefenseAttackGoal.canUse`: only a shulker on a team defends (`getTeam() != null`).
+fn on_team(m: &Mob, w: &MobWorld) -> bool {
+    w.teams.of(Who::Mob(m.id)).is_some()
+}
+/// `ShulkerDefenseAttackGoal.getTargetSearchArea`: the shell's box grown by the follow
+/// distance, but only 4 along the attach face's axis.
+fn defense_area(m: &Mob, follow: f64) -> Aabb {
+    let grow = match m.extra.variant3 {
+        0 | 1 => Vec3::new(follow, 4.0, follow),
+        2 | 3 => Vec3::new(follow, follow, 4.0),
+        _ => Vec3::new(4.0, follow, follow),
+    };
+    m.bounds().inflate(grow)
 }
 fn face_step(face: u8) -> [i32; 3] {
     STEPS[face.min(5) as usize]
@@ -1378,6 +1401,73 @@ mod tests {
         assert_eq!(m.extra.counter, 0);
         assert_eq!(m.extra.scratch[0], 0);
         assert_eq!(render_offset(&m, 0.0), glam::DVec3::ZERO);
+    }
+
+    /// `ShulkerDefenseAttackGoal`: only a shulker on a team takes a monster as its target, never
+    /// one on its own team (`TargetingConditions.test`: `isAlliedTo`), and only within 4 blocks
+    /// along its attach axis (`getTargetSearchArea`).
+    #[test]
+    #[ignore = "daily"]
+    fn a_shulker_on_a_team_targets_monsters_off_its_team() {
+        let mut board = crate::scoreboard::Scoreboard::default();
+        board.add_team("guards");
+        board.add_team("raiders");
+        let picks = |zombie_at: Vec3, own: Option<&str>, zombies: Option<&str>| {
+            let mut zombie = Mob::new(2, kind(), zombie_at, 0.0);
+            let k = Arc::make_mut(&mut zombie.kind);
+            k.species = Species::Zombie;
+            k.category = "monster".into();
+            let seen = [zombie.seen(None, &crate::items::Items::empty())];
+            let mut found = None;
+            assert!(crate::mobs::world::with_test_world(&seen, |world, _| {
+                let mut w = world.clone();
+                let team = |name: Option<&str>| {
+                    name.and_then(|n| board.teams.iter().find(|t| t.name == n))
+                };
+                w.teams = Arc::new(crate::mobs::Teams {
+                    player: None,
+                    mobs: [(1, team(own)), (2, team(zombies))]
+                        .into_iter()
+                        .filter_map(|(id, t)| Some((id, t?)))
+                        .collect(),
+                });
+                let mut m = shulker();
+                m.position = Vec3::new(0.5, 64.0, 0.5);
+                m.attrs.follow_range = 16.0;
+                let mut goal = defense_goal();
+                let mut events = Vec::new();
+                let mut test_level = crate::health::TestLevel::new(0);
+                let mut cx = Cx {
+                    w: &w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                // The goal looks one tick in five (`reducedTickDelay(10)`).
+                if (0..200).any(|_| goal.can_use(&mut m, &mut cx)) {
+                    goal.start(&mut m, &mut cx);
+                    found = m.ai.target;
+                }
+            }));
+            found
+        };
+        let beside = Vec3::new(6.5, 64.0, 0.5);
+        assert_eq!(picks(beside, Some("guards"), None), Some(Who::Mob(2)));
+        assert_eq!(
+            picks(beside, Some("guards"), Some("raiders")),
+            Some(Who::Mob(2))
+        );
+        assert_eq!(picks(beside, None, None), None, "no team, no defense");
+        assert_eq!(
+            picks(beside, Some("guards"), Some("guards")),
+            None,
+            "an ally"
+        );
+        // Attached to a north face (`variant3` 2): 4 deep along z, 16 along x and y.
+        assert_eq!(picks(Vec3::new(0.5, 64.0, 7.5), Some("guards"), None), None);
+        assert_eq!(
+            picks(Vec3::new(0.5, 64.0, 4.5), Some("guards"), None),
+            Some(Who::Mob(2))
+        );
     }
 
     #[test]
