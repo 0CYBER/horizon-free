@@ -54,6 +54,7 @@ fn release_in(base: &Path, build: &str, nightly: Option<&str>) -> PublicKey {
 fn trusting(key: PublicKey) -> Trust {
     Trust {
         keys: vec![key],
+        kept_keys: vec![key],
         list: None,
     }
 }
@@ -136,12 +137,13 @@ fn build_data_comes_from_the_signed_sdk_once_and_only_from_it() {
     fs::write(folder.join(build_data::ARCHIVE), b"not the archive").unwrap();
     let error = build_data_from(&base, &trusting(key), project.path(), BUILD).unwrap_err();
     assert!(error.starts_with(&format!("sdk-{BUILD}: ")), "{error}");
-    let into = project.path().join(CACHE).join(BUILD).join(BUILD_DATA);
-    assert!(!into.exists());
+    let entry = project.path().join(CACHE).join(BUILD);
+    assert_eq!(data_folders(&entry).count(), 0);
     fs::write(folder.join(build_data::ARCHIVE), archive).unwrap();
+    let into = build_data_from(&base, &trusting(key), project.path(), BUILD).unwrap();
     assert_eq!(
-        build_data_from(&base, &trusting(key), project.path(), BUILD).unwrap(),
-        into
+        data_folders(&entry).collect::<Vec<_>>(),
+        std::slice::from_ref(&into)
     );
     assert!(into.join("deps/a.rmeta").is_file());
     assert!(!into.with_file_name(build_data::ARCHIVE).exists());
@@ -176,6 +178,7 @@ fn a_build_is_named_by_sha_short_sha_or_nightly() {
             &base,
             &Trust {
                 keys: Vec::new(),
+                kept_keys: Vec::new(),
                 list: None
             },
             BUILD
@@ -188,6 +191,7 @@ fn a_build_is_named_by_sha_short_sha_or_nightly() {
             &base,
             &Trust {
                 keys: Vec::new(),
+                kept_keys: Vec::new(),
                 list: None
             },
             "0123456"
@@ -200,6 +204,7 @@ fn a_build_is_named_by_sha_short_sha_or_nightly() {
             &base,
             &Trust {
                 keys: Vec::new(),
+                kept_keys: Vec::new(),
                 list: None
             },
             "nightly-2026-11-13"
@@ -211,6 +216,7 @@ fn a_build_is_named_by_sha_short_sha_or_nightly() {
         &base,
         &Trust {
             keys: Vec::new(),
+            kept_keys: Vec::new(),
             list: None,
         },
         "nightly",
@@ -222,6 +228,7 @@ fn a_build_is_named_by_sha_short_sha_or_nightly() {
             &base,
             &Trust {
                 keys: Vec::new(),
+                kept_keys: Vec::new(),
                 list: None
             },
             "89abcde"
@@ -234,6 +241,7 @@ fn a_build_is_named_by_sha_short_sha_or_nightly() {
             &base,
             &Trust {
                 keys: Vec::new(),
+                kept_keys: Vec::new(),
                 list: None
             },
             "main"
@@ -268,6 +276,7 @@ fn a_nightly_name_is_only_nightly_or_a_dated_one() {
             &base,
             &Trust {
                 keys: Vec::new(),
+                kept_keys: Vec::new(),
                 list: None,
             },
             text,

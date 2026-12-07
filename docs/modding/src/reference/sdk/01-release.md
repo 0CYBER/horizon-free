@@ -68,5 +68,8 @@ it came from, and refuse it by name at the first step that fails:
    a temporary folder, renamed into place only when every entry unpacked, and is refused past an unpacked size
    limit or for any entry that is not a plain file or folder inside it.
 
+A new download also needs a current releases list. Under a superseded one, today's release keys still check an SDK
+kept from before, but authorise no new one.
+
 An SDK newer than the launcher reads (its schema, package format or Rust) asks for a launcher update; one made with
 an older Rust than the launcher compiles with asks for a newer game build.
