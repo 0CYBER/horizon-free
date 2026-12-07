@@ -460,6 +460,11 @@ impl LiveFeatures {
     pub fn block_tag_entries(&self, tag: &str) -> &[String] {
         self.data.block_tags.get(tag).map_or(&[], Vec::as_slice)
     }
+    /// Whether the block named `block` is in the block tag `tag` (`minecraft:...`); a tag
+    /// the world has none of holds nothing.
+    pub fn block_tag_contains(&self, tag: &str, block: &str) -> bool {
+        self.block_tag_entries(tag).iter().any(|member| member == block)
+    }
     /// `BiomeGenerationSettings.getBoneMealFeatures` of a biome.
     pub fn bone_meal_features(&self, biome: BiomeId) -> &[String] {
         self.bone_meal
