@@ -3041,6 +3041,18 @@ mod tests {
             if got != (Some(70.0), Some(100.0), Some(DEFAULT)) {
                 failures.push(format!("after the save and another reopen: {got:?}"));
             }
+            // Back to the default (#20634): the Overworld's saved file is rewritten with it.
+            assert!(game.run_command("worldborder set 59999968"));
+            game.tick_world(true).unwrap();
+            game.save_game().unwrap();
+        }
+        {
+            let mut resources = None;
+            let mut game = open_game(&mut resources, &root, &home, &world);
+            let got = sizes(&mut game);
+            if got != (Some(DEFAULT), Some(100.0), Some(DEFAULT)) {
+                failures.push(format!("after a reset to the default and a reopen: {got:?}"));
+            }
         }
         assert!(failures.is_empty(), "reopened borders: {failures:#?}");
     }
