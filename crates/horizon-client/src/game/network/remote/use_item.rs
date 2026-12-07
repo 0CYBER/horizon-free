@@ -64,6 +64,8 @@ impl Game<'_> {
             }
             // `BucketItem.emptyContents` / evaporate: `playSound(player, …)` on
             // this client; the server leaves the actor out (arismoko/horizon#4684).
+            // A mob bucket's own empty sound is NEUTRAL (`MobBucketItem.playEmptySound`).
+            let contents = horizon_client::items::bucket_contents(&held.item);
             for (pos, sound, volume, pitch) in sounds {
                 let at = [
                     f64::from(pos.x) + 0.5,
@@ -75,9 +77,14 @@ impl Game<'_> {
                 } else {
                     format!("minecraft:{sound}")
                 };
+                let source = contents
+                    .and_then(|(content, empty, _)| {
+                        let mob = content == horizon_world::level::BucketContent::MobWater;
+                        Game::bucket_sound_source(&name, empty, mob)
+                    })
+                    .unwrap_or(mod_api::SoundSource::Blocks);
                 self.play_client_local_sound(
-                    LevelSound::new(&name, at, volume, pitch)
-                        .in_source(mod_api::SoundSource::Blocks),
+                    LevelSound::new(&name, at, volume, pitch).in_source(source),
                 );
             }
             // BucketItem.use's SUCCESS (SwingSource.CLIENT) on this client.

@@ -1,0 +1,3 @@
+# A guest's level sounds keep the category vanilla's caller names (#20948).
+horizon-client game::bucket_empty::guest_sound_source_tests::a_guests_axe_strip_is_heard_on_blocks lib daily resources
+horizon-client game::bucket_empty::guest_sound_source_tests::a_guests_bucket_empty_sounds_keep_their_vanilla_category lib daily resources
