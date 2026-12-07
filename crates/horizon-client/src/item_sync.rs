@@ -8,6 +8,7 @@ use horizon_core::nbt::Tag;
 use horizon_protocol::buf::{Codec, Reader};
 use horizon_protocol::item::{Component, Profile, Stack, Template, component};
 use horizon_protocol::registry::{Builtin, Dynamic};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub(crate) mod attribute_modifiers;
@@ -267,6 +268,49 @@ pub fn equippable(stack: &ItemStack, items: &crate::items::Items) -> Option<Equi
     out
 }
 
+/// `Equippable.canBeEquippedBy(entity)` of `stack.get(DataComponents.EQUIPPABLE)`, read in
+/// [`equippable`]'s order: the item's default or the stack's saved component, then the server's
+/// patch. A `#tag` is looked up in `tags` (the entity type tags); a patch's entity type ids are
+/// named by `builtin`'s `minecraft:entity_type`, and allow while there is none to name them. A
+/// stack without the component allows any entity: its missing slot is the caller's answer.
+pub fn equippable_allows(
+    stack: &ItemStack,
+    items: &crate::items::Items,
+    entity: &str,
+    tags: &HashMap<String, HashSet<String>>,
+    builtin: Option<&Builtin>,
+) -> bool {
+    let mut allows =
+        crate::mobs::equip::equippable(items, stack).is_none_or(|e| e.allows(entity, tags));
+    let Some((added, _)) = stack
+        .data()
+        .and_then(|data| data.wire.patch())
+        .and_then(|p| horizon_protocol::item::WirePatch::decode(p).ok())
+    else {
+        return allows;
+    };
+    for (kind, c) in &added {
+        if let (component::EQUIPPABLE, Component::Raw(bytes)) = (*kind, c) {
+            allows = match decode_equippable(bytes).and_then(|(_, allowed)| allowed) {
+                None => true,
+                Some(AllowedEntities::Tag(tag)) => tags
+                    .get(&tag)
+                    .is_some_and(|members| members.contains(entity)),
+                // An empty set allows nobody, with or without a registry to name ids.
+                Some(AllowedEntities::Ids(ids)) => {
+                    !ids.is_empty()
+                        && builtin
+                            .and_then(|b| b.get("minecraft:entity_type"))
+                            .is_none_or(|types| {
+                                ids.iter().any(|&id| types.name(id) == Some(entity))
+                            })
+                }
+            };
+        }
+    }
+    allows
+}
+
 /// `Equippable.equipSound` from the stack's component, else the item's.
 /// A present component without the field is the generic armour sound (None),
 /// not the prototype's.
@@ -489,7 +533,6 @@ fn decode_equippable(bytes: &[u8]) -> Option<(Equippable, Option<AllowedEntities
 /// `Equippable`'s `allowedEntities`: `HolderSet.STREAM_CODEC`, a tag's id
 /// behind a 0, or a count of one plus entity type ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 enum AllowedEntities {
     Tag(String),
     Ids(Vec<i32>),
@@ -3693,5 +3736,51 @@ mod tests {
         assert_eq!(decoded.slot, "head");
         assert!(!decoded.swappable);
         assert_eq!(allowed, Some(AllowedEntities::Ids(vec![47, 100])));
+    }
+
+    /// `Equippable.canBeEquippedBy` of a server's patch: its `#tag` holds the
+    /// entity when the entity type tags do, its ids when the entity type
+    /// registry names the entity by one of them (#20737).
+    #[test]
+    fn an_equippable_patch_allows_only_its_entities() {
+        let items = crate::items::Items::for_tests(Default::default());
+        let on_stick = |value: Vec<u8>| {
+            let mut patch = vec![1, 0, component::EQUIPPABLE as u8, value.len() as u8];
+            patch.extend_from_slice(&value);
+            let mut stick = ItemStack::new("minecraft:stick", 1);
+            stick.data_mut().wire = crate::item_data::Wire::new(stick.clone(), Arc::from(patch));
+            stick
+        };
+        let tagged = on_stick(equippable_value(|w| {
+            w.varint(0);
+            w.string("minecraft:wearers");
+        }));
+        let tags = HashMap::from([(
+            "minecraft:wearers".to_owned(),
+            HashSet::from(["minecraft:zombie".to_owned()]),
+        )]);
+        let allows = |stack: &ItemStack, entity: &str, builtin: Option<&Builtin>| {
+            equippable_allows(stack, &items, entity, &tags, builtin)
+        };
+        assert!(allows(&tagged, "minecraft:zombie", None));
+        assert!(!allows(&tagged, "minecraft:player", None));
+        // An empty id list (a count of one) allows nobody, even with no registry to name ids.
+        let nobody = on_stick(equippable_value(|w| {
+            w.varint(1);
+        }));
+        assert!(!allows(&nobody, "minecraft:player", None));
+
+        let mut builtin = Builtin::default();
+        builtin.registries.insert(
+            "minecraft:entity_type".into(),
+            Ids::from_names(vec!["minecraft:player".into(), "minecraft:zombie".into()]),
+        );
+        // One id: the count is one more than the ids it holds.
+        let zombies = on_stick(equippable_value(|w| {
+            w.varint(2);
+            w.varint(1);
+        }));
+        assert!(allows(&zombies, "minecraft:zombie", Some(&builtin)));
+        assert!(!allows(&zombies, "minecraft:player", Some(&builtin)));
     }
 }
