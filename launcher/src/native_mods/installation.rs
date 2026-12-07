@@ -12,10 +12,16 @@ pub(super) fn install(
 ) -> Result<(), String> {
     let _publication = crate::run_leases::installation().map_err(cache_error)?;
     let from = backend::version_dir(base);
-    let partial = target.directory(&format!(".{version}.partial"));
-    let _ = fs::remove_dir_all(&partial);
+    // Its own staging folder, as a release install's: two builds of the version never share one.
+    let dir = target.directory(version);
+    let staging =
+        backend::installation::staging(dir.parent().ok_or("no versions folder")?, version)?;
+    let partial = staging.path().join("build");
     fs::create_dir_all(&partial).map_err(|e| e.to_string())?;
+    // The base whole: an install of the same tag meanwhile waits for the copy.
+    let copying = backend::version_lock(base, false)?;
     copy_base(&from, &partial, target, target == Target::Client)?;
+    drop(copying);
     let installed = partial.join(target.binary());
     fs::copy(binary, &installed).map_err(|e| format!("The built game: {e}"))?;
     // The prebuilt game's libraries load from beside the executable.
@@ -35,11 +41,7 @@ pub(super) fn install(
                 .join(&bundle.manifest.id),
         )?;
     }
-    if let Err(cancelled) = check_cancelled() {
-        let _ = fs::remove_dir_all(&partial);
-        return Err(cancelled);
-    }
-    let dir = target.directory(version);
+    check_cancelled()?;
     let _ = fs::remove_dir_all(&dir);
     fs::rename(&partial, &dir).map_err(|e| e.to_string())?;
     crate::run_leases::publish(&dir).map_err(cache_error)?;
