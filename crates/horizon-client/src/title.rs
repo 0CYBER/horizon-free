@@ -141,7 +141,7 @@ fn dimension_color(level: &str) -> u32 {
 }
 
 /// English text of the status keys `UpgradeStatusTranslator` returns.
-fn status_fallback(key: &str) -> &'static str {
+pub fn status_fallback(key: &str) -> &'static str {
     match key {
         "optimizeWorld.stage.failed" => "Failed! :(",
         "optimizeWorld.stage.upgrading.chunks" => "Upgrading all chunks...",

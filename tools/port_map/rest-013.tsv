@@ -61,7 +61,7 @@ Eula.saveDefaults	port	crates/horizon-server-files/src/eula.rs::default_file	def
 net/minecraft/server/Main#createNewWorldData	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::write_world_gen	gap: minor: writes the world gen settings for a new world; --bonusChest is accepted and ignored (preflight); level settings come from the save code
 net/minecraft/server/Main#writePidFile	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::preflight	--pidFile writes the process id while the options are read
 net/minecraft/server/Main#loadOrCreateConfig	port	crates/horizon-client/src/game/administration/functions.rs::Game::reload_datapacks	gap: minor: reads the saved datapack settings; no feature-flag check and no new-world default config
-net/minecraft/server/Main#forceUpgrade	missing		minor: --forceUpgrade is accepted and ignored (dedicated.rs preflight); worlds are upgraded on open (save.rs upgrade_older_world)
+net/minecraft/server/Main#forceUpgrade	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::force_upgrade	runs WorldUpgrader to the end with its status and progress lines; force_upgrade_existing_world runs the file fixes first, as Main.main
 MinecraftServer.<init>	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	gap: minor: setup is spread over run_dedicated and the Game fields
 MinecraftServer.loadLevel	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	gap: minor: the world is opened in run_dedicated; no JFR load profiling
 MinecraftServer.setupDebugLevel	skip:debug		debug world preset is not offered
