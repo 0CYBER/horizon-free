@@ -95,15 +95,9 @@ pub const CARGO_CRATES_IO_SOURCE: &str = "registry+https://github.com/rust-lang/
 /// own bases; these are where a client finds the lists.
 pub const DIST_BASES: &[&str] = &["https://dl.playhorizon.dev/{tag}/{file}"];
 
-/// The horizon-mixins repository, which `cargo install --git` builds the mixins tool from.
-pub const HORIZON_MIXINS_GIT: &str = "https://gitlab.com/horizon-rust/horizon-mixins";
-
 /// The pinned horizon-mixins archive the launcher downloads for `[[native.mixin]]` builds.
 pub const HORIZON_MIXINS_SOURCE: &str =
     "https://codeload.github.com/horizon-rust/horizon-mixins/tar.gz";
-
-/// Where the fork releases the prebuilt horizon-mixins tool; a release's tag and file follow.
-pub const MIXINS_TOOL_RELEASES: &str = "https://github.com/horizon-rust/horizon/releases/download";
 
 /// Where the fork publishes each game build's mod SDK (`sdk-<build id>`) and the game releases
 /// whose `sdk.json` names their build; a release's tag and file follow. `HORIZON_SDK_BASE`

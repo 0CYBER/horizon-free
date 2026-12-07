@@ -121,6 +121,7 @@ impl Launcher {
             stable_failed: None,
             bar: (0., 0.),
             releases: Load::Loading,
+            stale_list: None,
             installed,
             installing: None,
             removing: Vec::new(),

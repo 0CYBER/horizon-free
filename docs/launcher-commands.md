@@ -300,6 +300,14 @@ Look for a newer Horizon release and launcher, and install them.
 
 MCP: `update`.
 
+## `horizon-launcher dist-reset`
+
+Drop Horizon's saved releases and registry lists (and a damaged roles file), then fetch them again. This lowers the rollback floor to what the hosts serve now.
+
+    horizon-launcher dist-reset
+
+MCP: `dist_reset`.
+
 ## `horizon-launcher desktop-entry`
 
 Linux: put Horizon in the applications menu (an entry and the icon, under $XDG_DATA_HOME), or take it out with --remove.

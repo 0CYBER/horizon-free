@@ -60,7 +60,7 @@ impl Fixture {
         catalog_for_mod_with(
             &self.folder,
             &self.root.join("cache"),
-            |_| Ok(self.source.clone()),
+            (|_| Ok(PIN.into()), |_| Ok(self.source.clone())),
             |bundle, prepared, input, output| {
                 calls.set(calls.get() + 1);
                 assert_eq!(bundle.manifest.id, "example");
@@ -123,13 +123,45 @@ fn module_free_discovery_reuses_unchanged_catalog_without_running_mixins() {
     let again = catalog_for_mod_with(
         &fixture.folder,
         &fixture.root.join("cache"),
-        |_| panic!("warm discovery must not obtain source"),
+        (
+            |_| Ok(PIN.into()),
+            |_| panic!("warm discovery must not obtain source"),
+        ),
         |_, _, _, _| panic!("module-free discovery must not run mixins"),
     )
     .unwrap();
     assert_eq!(again, game);
     assert_eq!(fs::read(again.join("internals.json")).unwrap(), bytes);
+    // Made from another pin, or before the lists (no pin): made again from the source.
+    for marked in [Some("another pin"), None] {
+        match marked {
+            Some(other) => fs::write(game.join(super::super::PIN), other).unwrap(),
+            None => fs::remove_file(game.join(super::super::PIN)).unwrap(),
+        }
+        let fetched = Cell::new(0);
+        let remade = catalog_for_mod_with(
+            &fixture.folder,
+            &fixture.root.join("cache"),
+            (
+                |_| Ok(PIN.into()),
+                |_| {
+                    fetched.set(fetched.get() + 1);
+                    Ok(fixture.source.clone())
+                },
+            ),
+            |_, _, _, _| panic!("module-free discovery must not run mixins"),
+        )
+        .unwrap();
+        assert_eq!((remade, fetched.get()), (game.clone(), 1));
+        assert_eq!(
+            fs::read_to_string(game.join(super::super::PIN)).unwrap(),
+            PIN
+        );
+    }
 }
+
+/// The list's digest the test source stands for.
+const PIN: &str = "the pinned source";
 
 #[test]
 fn module_edit_regenerates_hash_and_apply_failure_names_the_mod() {
@@ -153,7 +185,7 @@ fn module_edit_regenerates_hash_and_apply_failure_names_the_mod() {
     let error = catalog_for_mod_with(
         &fixture.folder,
         &fixture.root.join("cache"),
-        |_| Ok(fixture.source.clone()),
+        (|_| Ok(PIN.into()), |_| Ok(fixture.source.clone())),
         |_, _, _, _| Err("E_TARGET_NOT_FOUND: cannot apply ported".into()),
     )
     .unwrap_err();

@@ -429,6 +429,7 @@ impl Launcher {
             page = page.child(self.crash_notice(crash, cx));
         }
         page = page.children(self.api_notice(cx));
+        page = page.children(self.stale_list.clone().map(|text| notice(text, &t)));
         page = if t.glass {
             // What Play still needs (and an open export or launch panel), above the tabs.
             page.child(rows).child(self.glass_home_tabs(cx))

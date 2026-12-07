@@ -312,14 +312,14 @@ macOS keeps its native traffic-light controls.
 The launcher looks for a newer Nightly when it starts and every 30 minutes while it is open, and
 shows a small "available, Install" line on Play.
 
-Release lists and commits come from GitHub's API, which allows 60 anonymous calls an hour per
-address: players behind a shared one (a school, a dorm, a carrier's NAT) spend them together.
-So each answer is kept in `cache/github/` in the data folder and used again for 5 minutes without
-asking, then revalidated with its ETag. When GitHub answers with its rate limit, or not at all,
-Horizon's own releases are read through Kira's read-only mirror
-(`https://mcp.playhorizon.dev/github/public`; `HORIZON_GITHUB_MIRROR` replaces it, empty turns it
-off); when both fail the last saved answer is used, else the error names both. The release files
-themselves come from their download links, which that limit doesn't cover.
+Releases come from Horizon's signed releases list ([docs/security.md](../docs/security.md)). The launcher keeps
+the verified roles and lists in `dist/` in the data folder and asks for newer ones at most every 5 minutes, from
+`https://dl.playhorizon.dev` and the other hosts the list names (`HORIZON_DIST`, space-separated
+`https://…/{tag}/{file}` templates, replaces the built-in host; an invalid value stops downloads rather than
+falling back). Offline, the saved list is used. Every file, source and launcher update is checked against the
+SHA-256 and size the list pins; a launcher update also needs its `SHA256SUMS` signed by the launcher key. A list
+more than 14 days old shows "Horizon's update list is N days old". A saved list that no longer verifies stops
+new downloads (installed versions still start) until `horizon-launcher dist-reset`, which fetches it again.
 
 It also updates itself from GitLab releases tagged `launcher@X.Y.Z` (the game's are `nightly`, and
 `vX.Y.Z` before 2026-10-28; neither is ever taken for the other). Before 0.2 they were `launcher-vX.Y.Z` and `vYYYY.MM.DD`:

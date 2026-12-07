@@ -218,7 +218,7 @@ class RefusalTests(unittest.TestCase):
     def test_what_codeowners_guards_is_refused(self):
         for path in (".github/workflows/x.yml", "tools/ci/nightly.py", "crates/horizon-release-sign/src/lib.rs",
                      "crates/horizon-server/src/update.rs", "launcher/src/backend.rs", "launcher/links.json",
-                     "launcher/src/signed.rs", "tools/release_train.py"):
+                     "launcher/src/dist.rs", "tools/release_train.py"):
             self.assertTrue(ns.guarded(path, PATTERNS), path)
         for path in ("crates/horizon-client/src/game.rs", "launcher/src/main.rs", "tools/ci.py", "docs/x.md",
                      "crates/horizon-server/src/main.rs"):

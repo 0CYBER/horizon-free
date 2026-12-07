@@ -319,6 +319,8 @@ struct Launcher {
     /// The install bar's previous and current fraction, so it moves rather than jumps.
     bar: (f32, f32),
     releases: Load<Vec<Release>>,
+    /// "Horizon's update list is N days old", when the releases list is (`dist::stale_notice`).
+    stale_list: Option<String>,
     installed: Vec<String>,
     installing: Option<(String, f32)>,
     /// The versions being deleted on background threads. Each is already out of `installed`, so

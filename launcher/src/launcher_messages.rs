@@ -42,6 +42,7 @@ impl Launcher {
                     }
                     self.releases = r.map_or_else(Load::Failed, Load::Ready);
                     self.notes.clear();
+                    self.stale_list = stale_list();
                 }
                 Msg::ReleasesFromNetwork(list) => {
                     horizon_launcher::nightly::note_published(&list);
@@ -49,6 +50,7 @@ impl Launcher {
                     self.stable_failed = None;
                     self.releases = Load::Ready(list);
                     self.notes.clear();
+                    self.stale_list = stale_list();
                 }
                 Msg::StableRetry(next) => {
                     // The same download under its new tag still belongs to the instance's update.
@@ -656,6 +658,21 @@ fn not_prepared_after(tag: &str) -> String {
         "The preparation of {version} ended, but its files are still not ready, so the game can't start.",
         &[("version", tag)],
     )
+}
+
+/// The stale notice for the releases list the window just read, if it is old.
+fn stale_list() -> Option<String> {
+    let snapshot = horizon_launcher::dist::snapshot().ok()?;
+    let issued_at = snapshot
+        .list(horizon_release_sign::dist::Kind::Releases)
+        .ok()?
+        .issued_at
+        .clone();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    horizon_launcher::dist::stale_notice(issued_at.as_deref(), now)
 }
 
 #[cfg(test)]
