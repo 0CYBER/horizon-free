@@ -1,3 +1,4 @@
+// game-module-visibility: pub(crate)
 //! Splitscreen (in parts; arismoko/horizon#3541): more players on this computer in P1's world, each its own `Game`
 //! in this process that joins P1's server thread through memory. Every player renders offscreen
 //! on one device and the window's compositor copies their frames into their views (halves for
@@ -596,6 +597,25 @@ impl<'a> Split<'a> {
             renderer.wait_submissions();
         }
     }
+}
+
+/// Splitscreen's `Split` is the app of a game with players: registered with the engine's app
+/// hook (`loading_screen::app_hook`) at startup.
+impl<'a> super::loading_screen::app_hook::GameApp<'a> for Split<'a> {
+    fn game(&mut self) -> &mut Game<'a> {
+        &mut self.host
+    }
+    fn into_game(self: Box<Self>) -> Game<'a> {
+        self.host
+    }
+}
+
+fn app<'a>(game: Game<'a>) -> Box<dyn super::loading_screen::app_hook::GameApp<'a> + 'a> {
+    Box::new(Split::new(game))
+}
+
+pub(crate) fn register() {
+    super::loading_screen::app_hook::register(app);
 }
 
 impl ApplicationHandler for Split<'_> {
