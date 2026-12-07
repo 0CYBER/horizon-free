@@ -235,9 +235,9 @@ impl Game<'_> {
     }
 
     /// `ServerLevel.updateSleepingPlayerList` and `announceSleepStatus`: when
-    /// the level's players or sleepers change, a published or dedicated world
-    /// shows that level's players "n/m players sleeping", or "Sleeping through
-    /// this night" once enough are in bed, on the action bar.
+    /// the level's players or sleepers change, a dedicated world, or a single player world
+    /// once it is open to the LAN, shows that level's players "n/m players sleeping", or
+    /// "Sleeping through this night" once enough are in bed, on the action bar.
     pub(in crate::game) fn announce_sleep_status(&mut self) {
         // `!this.players.isEmpty()`: a level without players keeps its counts.
         let host_here = self.player.is_some() && !self.lan_acting_fake;
@@ -253,7 +253,11 @@ impl Game<'_> {
         self.sleep_seen = (active, sleeping);
         let changed = (old_sleeping > 0 || sleeping > 0)
             && (old_active != active || old_sleeping != sleeping);
-        let published = self.lan.is_some() || self.options.dedicated.is_some();
+        // `!server.isSingleplayer() || server.isPublished()`: single player's
+        // server thread always runs a hub for the window's memory connection,
+        // so it counts only once it is open to the LAN.
+        let published = self.options.dedicated.is_some()
+            || (self.lan.is_some() && (!self.serving() || self.published_port().is_some()));
         if !changed || !published {
             return;
         }
@@ -336,3 +340,38 @@ impl Game<'_> {
 #[cfg(test)]
 #[path = "tests/sleep_level_tests.rs"]
 mod sleep_level_tests;
+#[cfg(test)]
+mod sleep_status_tests {
+    use crate::game::Game;
+
+    fn in_bed(game: &mut Game<'_>, conn: u32) {
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(conn, |g| {
+                g.bed = Some([5, 64, 5]);
+                g.sleeping = true;
+            })
+            .unwrap();
+    }
+
+    /// `ServerLevel.announceSleepStatus` stays quiet on single player's server
+    /// thread until the world is opened to the LAN (#20804).
+    #[test]
+    #[ignore = "daily"]
+    fn single_player_announces_sleep_only_once_published() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let _closed = crate::game::integrated::tests::install_serving(game, false);
+            in_bed(game, 12);
+            game.titles.overlay = None;
+            game.announce_sleep_status();
+            assert_eq!(game.titles.overlay, None);
+
+            let _open = crate::game::integrated::tests::install_serving(game, true);
+            game.sleep_seen = (0, 0);
+            game.announce_sleep_status();
+            assert!(game.titles.overlay.is_some());
+        });
+    }
+}

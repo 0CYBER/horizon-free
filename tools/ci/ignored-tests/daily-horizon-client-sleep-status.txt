@@ -1,0 +1,3 @@
+# Single player's sleep status message waits for Open to LAN (#20804): prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_actions::sleep::sleep_status_tests::single_player_announces_sleep_only_once_published lib daily resources
