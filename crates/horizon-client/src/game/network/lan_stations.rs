@@ -13,6 +13,7 @@ use horizon_client::{
     containers::BlockEntity,
     items::ItemStack,
     menu::{AnvilCraft, Kind, Menu},
+    sound_engine::BLOCKS,
 };
 use horizon_core::random::RandomSource;
 use horizon_protocol::packets::play::{self, Clientbound as C};
@@ -743,7 +744,10 @@ impl Game<'_> {
     }
 
     /// The sounds the menu played, at the station (heard by everyone around,
-    /// as `level.playSound(null, pos, ...)`), once per tick.
+    /// as `level.playSound(null, pos, ...)`), once per tick. The result
+    /// slots' `onTake` (`LoomMenu`, `StonecutterMenu`,
+    /// `CartographyTableMenu`) play their `ui.*.take_result` on
+    /// `SoundSource.BLOCKS`, not on the UI source their names suggest.
     fn lan_station_sounds(&mut self, gs: &mut GuestStation) {
         let sounds = std::mem::take(&mut gs.menu.sounds);
         if sounds.is_empty() || gs.last_sound == self.ticks {
@@ -753,7 +757,7 @@ impl Game<'_> {
         let at = gs.pos.map(|v| f64::from(v) + 0.5);
         // The menu's `lastSoundTime` lets one sound through per tick, however
         // many results a shift-click took.
-        self.audio.play(sounds[0], Some(at), 1.0, 1.0);
+        self.audio.play_on(BLOCKS, sounds[0], Some(at), 1.0, 1.0);
     }
 
     /// A click on the guest's station window; false for other windows.
@@ -1250,3 +1254,6 @@ pub(super) fn station_inputs(gs: &GuestStation) -> Vec<ItemStack> {
 #[cfg(test)]
 #[path = "lan_stations/portable_anvil_tests.rs"]
 mod portable_anvil_tests;
+#[cfg(test)]
+#[path = "lan_stations/take_sound_tests.rs"]
+mod take_sound_tests;
