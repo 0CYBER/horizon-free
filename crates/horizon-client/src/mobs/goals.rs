@@ -1569,6 +1569,9 @@ pub enum Prey {
     /// of them all (`LivingEntity.class` with a selector naming `Player` and
     /// some mob classes, as `GuardianAttackSelector`).
     PlayerOrSpecies(Vec<Species>),
+    /// Any mob matching a predicate on its snapshot and the level, for a selector that reads
+    /// what the level's packs bind (an entity type tag).
+    InLevel(fn(&Seen, &MobWorld) -> bool),
 }
 /// NearestAttackableTargetGoal (+ TargetGoal's continue rules).
 #[derive(Clone, Debug)]
@@ -1776,6 +1779,7 @@ impl Goal for NearestTarget {
                 // `TargetingConditions.test` for combat: never an ally (`isAlliedTo`, the teams).
                 let teams = &cx.w.teams;
                 let own = teams.of(Who::Mob(id));
+                let w = cx.w;
                 let accepts = move |s: &Seen| {
                     s.id != id
                         && !s.playing_dead
@@ -1789,6 +1793,7 @@ impl Goal for NearestTarget {
                                 list.contains(&s.species)
                             }
                             Prey::Filter(f) => f(s),
+                            Prey::InLevel(f) => f(s, w),
                             Prey::Player => false,
                         }
                 };

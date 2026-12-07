@@ -1,0 +1,3 @@
+# The wither's side heads against the loaded #wither_friends tag: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client-lib mobs::wither::upstream_sync_tests::a_withers_side_head_spares_the_loaded_wither_friends lib daily resources

@@ -13,11 +13,18 @@ impl Mob {
             self.accepted_hit = level.accepted_hit(crate::health::Hurting::Mob(self, source));
         }
     }
-    /// WitherBoss refuses its friends after asking isInvulnerableTo, not at the caller.
-    pub(super) fn attacker_allows_damage(&self, source: &Damage) -> bool {
-        !source
-            .attacker_species
-            .is_some_and(|attacker| wither::shielded_from(self.species(), attacker))
+    /// WitherBoss refuses its friends after asking isInvulnerableTo, not at the caller: the
+    /// causing entity's type against the level's `#wither_friends`.
+    pub(super) fn attacker_allows_damage(&self, level: &DamageLevel<'_>, source: &Damage) -> bool {
+        if self.species() != Species::Wither {
+            return true;
+        }
+        let attacker = match (source.attacker_species, source.attacker) {
+            (Some(species), _) => species::vanilla_id(species),
+            (None, Some(Who::Player)) => "minecraft:player",
+            (None, _) => return true,
+        };
+        !wither::shielded_from(level.tags(), self.species(), attacker)
     }
 
     /// `LivingEntity.isInvulnerableTo` for one hit attempt, with the overrides of the Warden
