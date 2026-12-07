@@ -5968,7 +5968,7 @@ impl Game<'_> {
                     self.hurt_vehicle(p, id, 0.0);
                 }
                 self.thrown_break_event(p.id, atp);
-                self.item_burst(atp, "minecraft:snowball");
+                self.item_burst(atp, p);
             }
             // a mod's copy of Snowball: its damage to anything it hits.
             (ProjectileKind::Thrown(t), hit) => {
@@ -6013,7 +6013,7 @@ impl Game<'_> {
                     _ => {}
                 }
                 self.thrown_break_event(p.id, atp);
-                self.item_burst(atp, t.item);
+                self.item_burst(atp, p);
             }
             (ProjectileKind::Egg, hit) => {
                 if let Hit::Entity {
@@ -6079,7 +6079,7 @@ impl Game<'_> {
                     }
                 }
                 self.thrown_break_event(p.id, atp);
-                self.item_burst(atp, "minecraft:egg");
+                self.item_burst(atp, p);
             }
             (ProjectileKind::EnderPearl, hit) => {
                 // ThrownEnderpearl.onHit: 32 PORTAL particles at the impact,
@@ -6495,11 +6495,17 @@ impl Game<'_> {
         }
     }
     /// `Snowball`/`ThrownEgg.handleEntityEvent(3)`: eight crumbs of the
-    /// thrown item where it broke, at rest for a snowball, scattered by the
-    /// client entity's random (the particle engine's here) for an egg.
-    pub(super) fn item_burst(&mut self, at: [f64; 3], item: &str) {
-        let options = self.item_particle(&horizon_client::items::ItemStack::new(item, 1));
-        let egg = item == "minecraft:egg";
+    /// projectile's own item (`getItem`, so a blue egg breaks blue and a
+    /// stack with another `item_model` into that model) where it broke, at
+    /// rest for a snowball, scattered by the client entity's random (the
+    /// particle engine's here) for an egg. A kind with no thrown item draws
+    /// nothing.
+    pub(super) fn item_burst(&mut self, at: [f64; 3], p: &Projectile) {
+        let Some(stack) = p.thrown_stack() else {
+            return;
+        };
+        let options = self.item_particle(&stack);
+        let egg = p.kind == ProjectileKind::Egg;
         for _ in 0..8 {
             let v = if egg {
                 let r = self.particles.random();
@@ -7705,7 +7711,7 @@ impl Game<'_> {
         // ThrowableItemProjectile(type, owner, level, stack): getEyeY() - 0.1F.
         let start = Vec3::new(eye[0], eye[1] - f64::from(0.1_f32), eye[2]);
         let mut proj = Projectile::new(kind.clone(), start, Some(Who::Player));
-        proj.set_egg_item(stack);
+        proj.set_thrown_stack(stack);
         proj.shoot_from_rotation(self.pitch, self.yaw, 0.0, 1.5, 1.0, velocity, on_ground);
         self.spawn_projectile(proj, stack);
         // SnowballItem.use / EggItem.use / EnderpearlItem.use: awardStat(ITEM_USED).
@@ -8867,10 +8873,14 @@ impl Game<'_> {
             // `ThrownItemRenderer` for a fireball: the item `Fireball.getItem`
             // returns (a fire charge until `setItem` gave it another), its model
             // at the renderer's scale for the kind. `packed` is already 15, the
-            // renderer's full bright.
-            // (A thrown item's own stack is only saved so far; it is drawn
-            // as its kind's sprite below.)
-            if let Some(stack) = a.item.as_ref().filter(|_| a.kind.is_item_fireball()) {
+            // renderer's full bright. A snowball or an egg whose stack the
+            // server sent (`ThrowableItemProjectile.getItem`: a blue egg,
+            // another `item_model`) is drawn as that stack's model the same
+            // way; without one, as its kind's sprite below.
+            if let Some(stack) = a.item.as_ref().filter(|_| {
+                a.kind.is_item_fireball()
+                    || matches!(a.kind, ProjectileKind::Snowball | ProjectileKind::Egg)
+            }) {
                 let owner = super::item_draw::owner_at(at, 0.0, a.kind.id());
                 let state = self.resolve_item(stack, DisplayContext::Ground, Some(&owner), 0);
                 let pose = glam::Mat4::from_translation(c)

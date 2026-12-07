@@ -892,6 +892,11 @@ impl Game<'_> {
             if p.air_supply != 300 {
                 e.meta.push((1, serializer::INT, Value::Int(p.air_supply)));
             }
+            // A snowball's or egg's stack that is not its kind's plain item.
+            let thrown_as_other = match &p.item {
+                Some(i) => &*i.item != kind || i.count != 1 || i.extra.is_some(),
+                None => false,
+            };
             match &p.kind {
                 K::Arrow { critical, .. } => {
                     let a = p.arrow.as_deref();
@@ -937,6 +942,14 @@ impl Game<'_> {
                         serializer::ITEM_STACK,
                         Value::Item(hub.stack(&Some((**stack).clone()))),
                     ));
+                }
+                // ThrowableItemProjectile.DATA_ITEM_STACK of a snowball or an
+                // egg: the stack it was thrown as, which its break crumbs and
+                // its drawing read (a blue egg, another `item_model`). Its
+                // kind's plain item is the client's default and is not sent.
+                K::Snowball | K::Egg if thrown_as_other => {
+                    e.meta
+                        .push((8, serializer::ITEM_STACK, Value::Item(hub.stack(&p.item))));
                 }
                 // Fireball.DATA_ITEM_STACK: the item it is drawn as, which a
                 // guest has no other way of learning. A plain fire charge is

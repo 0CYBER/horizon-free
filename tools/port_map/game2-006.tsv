@@ -89,6 +89,7 @@ AbstractWindCharge.canHitEntity	missing		the wind charge's target list is `creat
 AbstractWindCharge.onHitBlock	port	crates/horizon-client/src/game/interface/wind.rs::Game::wind_charge_hit	a burst a quarter block out along the hit face
 WindCharge.deflect	port	crates/horizon-client/src/game/interface/wind.rs::reverse	gap: minor: turns the charge at half speed; the noDeflectTicks delay is not modelled
 WindCharge.shouldRenderAtSqrDistance	skip:ui		distance culling for the wind charge model; Horizon culls with its own range check
+ThrownEgg.handleEntityEvent	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::item_burst	event 3: eight crumbs of the egg's own stack (`getItem`: a blue or brown egg breaks into its own crumbs), scattered by the client random
 ThrownEgg.onHitEntity	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	egg hit on a mob: zero damage, then the egg break and chick roll run on any landing
 ThrownEnderpearl.deregisterFromCurrentOwner	skip:other		chunk-ticket bookkeeping for a player's pearls; Horizon has no chunk tickets for flying pearls
 ThrownEnderpearl.registerToCurrentOwner	skip:other		chunk-ticket bookkeeping for a player's pearls; Horizon has no chunk tickets for flying pearls

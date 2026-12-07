@@ -1252,26 +1252,16 @@ impl Game<'_> {
                 self.entity_event_particles(p.id as u32, p.event);
                 // Snowball and ThrownEgg.handleEntityEvent 3: the crumbs where
                 // the projectile is (the server removes it right after).
-                if p.event == 3 {
-                    let crumbs = self
+                if p.event == 3
+                    && let Some(pr) = self
                         .creatures
                         .projectiles
                         .iter()
                         .find(|pr| pr.id == p.id as u32)
-                        .and_then(|pr| {
-                            let item = match pr.kind {
-                                horizon_client::projectiles::ProjectileKind::Snowball => {
-                                    "minecraft:snowball"
-                                }
-                                horizon_client::projectiles::ProjectileKind::Egg => "minecraft:egg",
-                                horizon_client::projectiles::ProjectileKind::Thrown(t) => t.item,
-                                _ => return None,
-                            };
-                            Some(([pr.position.x, pr.position.y, pr.position.z], item))
-                        });
-                    if let Some((at, item)) = crumbs {
-                        self.item_burst(at, item);
-                    }
+                        .cloned()
+                {
+                    let at = [pr.position.x, pr.position.y, pr.position.z];
+                    self.item_burst(at, &pr);
                 }
                 if p.event == super::super::combat::DROWN_EVENT {
                     self.remote_drown(p.id);

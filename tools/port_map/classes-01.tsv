@@ -93,9 +93,11 @@ AbstractThrownPotion.affectEntitiesAround	port	crates/horizon-client/src/game/bl
 AbstractThrownPotion.calculateHorizontalHurtKnockbackDirection	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	the splash hurt is `Damage::indirect_magic` from the potion position and the hurt pushes away from the source position
 AbstractThrownPotion.douseFire	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::douse_fire	fire blocks break without drops, lit candles and campfires go out (campfire with level event 1009 and the block-change game event, sourced from the potion's owner through `CampfireBlock.douse`)
 AbstractThrownPotion.onHitBlock	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::potion_hit_block	a potion in #douses_fire puts out the cell in front of the face it hit, the block it hit and the four horizontal neighbours of the cell in front
-Snowball.getParticle	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::item_burst	snowball item burst on break
+Snowball.getParticle	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::item_burst	crumbs of the snowball's own stack (`getItem`, `Projectile::thrown_stack`) on break
 Snowball.handleEntityEvent	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::thrown_break_event	break event 3 for thrown items
 Snowball.onHit	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	Snowball arm: 3 damage to blazes, then the break burst
+ThrowableItemProjectile.setItem	port	crates/horizon-client/src/projectiles.rs::Projectile::set_thrown_item	one of the stack, kept on the projectile; `Projectile::set_thrown_stack` gives a thrown snowball or egg the stack it was thrown or dispensed as
+ThrowableItemProjectile.getItem	port	crates/horizon-client/src/projectiles.rs::Projectile::thrown_stack	the kept stack, or the kind's default item; a Horizon server syncs a snowball's or egg's that isn't the default (`DATA_ITEM_STACK`) and the client reads it
 ThrowableItemProjectile.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::throwable_from_nbt	the `Item` it flies as is read back with the rest (a potion keeps its effects); a tag without one keeps `getItem`'s default
 Activity.equals	skip:java		value equality of a named activity; no Horizon counterpart needed
 ModelAndTexture.codec	skip:data		codec for the variant model and texture asset; Horizon reads variant data from files

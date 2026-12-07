@@ -1132,12 +1132,35 @@ impl Projectile {
         self.pitch = (pitch % 360.0).clamp(-90.0, 90.0);
         self
     }
-    /// `ThrownEgg`'s item: what its hatchlings' variant comes from.
-    pub fn set_egg_item(&mut self, stack: &crate::items::ItemStack) {
-        if self.kind == ProjectileKind::Egg {
-            self.egg_variant = Some(egg_chicken_variant(stack));
-            self.set_thrown_item(stack);
+    /// `Snowball(level, owner, stack)` / `ThrownEgg(level, owner, stack)`:
+    /// the stack it is thrown or dispensed as (`ThrowableItemProjectile.setItem`),
+    /// which its break crumbs and its drawing read back, and for an egg the
+    /// variant its hatchlings get. The other kinds keep no stack here.
+    pub fn set_thrown_stack(&mut self, stack: &crate::items::ItemStack) {
+        match self.kind {
+            ProjectileKind::Egg => {
+                self.egg_variant = Some(egg_chicken_variant(stack));
+                self.set_thrown_item(stack);
+            }
+            ProjectileKind::Snowball => self.set_thrown_item(stack),
+            _ => {}
         }
+    }
+    /// `ThrowableItemProjectile.getItem` of a snowball, an egg or a mod's
+    /// thrown type: the stack it was thrown, loaded or synced as, and its
+    /// kind's own item (`getDefaultItem`) until it was given one. None for
+    /// the kinds that break into no crumbs of their item.
+    pub fn thrown_stack(&self) -> Option<crate::items::ItemStack> {
+        let default = match &self.kind {
+            ProjectileKind::Snowball | ProjectileKind::Egg => self.kind.id(),
+            ProjectileKind::Thrown(t) => t.item,
+            _ => return None,
+        };
+        Some(
+            self.item
+                .clone()
+                .unwrap_or_else(|| crate::items::ItemStack::new(default, 1)),
+        )
     }
     /// `ThrowableItemProjectile.setItem`: one of the stack, which the save
     /// writes back as `Item`.
@@ -3453,15 +3476,37 @@ mod render_light_tests {
         use crate::items::ItemStack;
         let variant = |item: &str| {
             let mut egg = Projectile::new(ProjectileKind::Egg, Vec3::ZERO, None);
-            egg.set_egg_item(&ItemStack::new(item, 1));
+            egg.set_thrown_stack(&ItemStack::new(item, 1));
             egg.egg_variant
         };
         assert_eq!(variant("minecraft:egg"), Some(0));
         assert_eq!(variant("minecraft:brown_egg"), Some(1));
         assert_eq!(variant("minecraft:blue_egg"), Some(2));
         let mut snowball = Projectile::new(ProjectileKind::Snowball, Vec3::ZERO, None);
-        snowball.set_egg_item(&ItemStack::new("minecraft:blue_egg", 1));
+        snowball.set_thrown_stack(&ItemStack::new("minecraft:blue_egg", 1));
         assert_eq!(snowball.egg_variant, None);
+    }
+    /// `Snowball`/`ThrownEgg.handleEntityEvent(3)` break into crumbs of
+    /// `getItem()`, the stack `ThrowableItemProjectile.setItem` kept when it
+    /// was thrown (one of it), not their kind's plain item.
+    #[test]
+    fn thrown_snowball_and_egg_keep_the_stack_they_were_thrown_as() {
+        use crate::items::ItemStack;
+        let thrown = |kind: ProjectileKind, item: &str| {
+            let mut p = Projectile::new(kind, Vec3::ZERO, None);
+            p.set_thrown_stack(&ItemStack::new(item, 16));
+            p.thrown_stack().map(|s| (s.item.to_string(), s.count))
+        };
+        assert_eq!(
+            thrown(ProjectileKind::Egg, "minecraft:brown_egg"),
+            Some(("minecraft:brown_egg".into(), 1))
+        );
+        assert_eq!(
+            thrown(ProjectileKind::Snowball, "minecraft:stick"),
+            Some(("minecraft:stick".into(), 1))
+        );
+        let pearl = Projectile::new(ProjectileKind::EnderPearl, Vec3::ZERO, None);
+        assert_eq!(pearl.thrown_stack(), None);
     }
 }
 
