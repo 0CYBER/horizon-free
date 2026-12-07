@@ -101,6 +101,25 @@ def mob_contacts(durations=False):
                 118, label=name + '-poison-duration')
         if cooldown:
             run(f'/data get entity {target} HurtTime', 8)
+    # PufferfishPuffGoal.canUse scans every LivingEntity within 2: a visible armor stand
+    # (ArmorStand.canBeSeenByAnyone) puffs the fish; an invisible one, a marker or a far one doesn't.
+    stands = [('stand', '11.5 201 10.5', '', 1), ('invisible_stand', '11.5 201 10.5', ',Invisible:1b', 0),
+              ('marker_stand', '11.5 201 10.5', ',Marker:1b', 0), ('far_stand', '10.5 205 10.5', '', 0)]
+    for i, (name, at, flags, puffed) in enumerate(stands, 1):
+        run('/tp @e[tag=h313_subject] 30.5 201 30.5')
+        fish_id, stand_id = 200 + i * 2, 201 + i * 2
+        fish = f'00000139-0000-0000-0000-{fish_id:012x}'
+        out.append({'op': 'sync_randoms', 'uniquifier': 31400 + i,
+                    'entity_id': 3_140_000 + 1000 * i, 'level_seed': 330 + i})
+        run(f'/summon pufferfish 10.5 201 10.5 {{UUID:[I;313,0,0,{fish_id}],'
+            f'Tags:["h313_subject","h313_{name}_fish"],PuffState:0,'
+            'NoGravity:1b,Silent:1b,PersistenceRequired:1b}', 1)
+        run(f'/summon armor_stand {at} {{UUID:[I;313,0,0,{stand_id}],'
+            f'Tags:["h313_subject","h313_{name}"],NoGravity:1b,Silent:1b{flags}}}', 1)
+        run(f'/data get entity {fish} PuffState', 0)
+        run('/tick step 4')
+        out.append({'op': 'tick', 'n': 4})
+        run(f'/data get entity {fish} PuffState', puffed, label=name + '-puff-state')
     return out
 
 
