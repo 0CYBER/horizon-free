@@ -750,13 +750,20 @@ impl Game<'_> {
         let existing_boats = self.boats_on(Holder::Knot(knot_pos));
         let held_item = self.held().map(|s| s.item.to_string());
         let sneaking = self.keys.held(Action::Sneak);
-        // Shears snip every lead on the knot.
-        if knot_hit && held_item.as_deref() == Some("minecraft:shears") {
+        // `Entity.shearOffAllLeashConnections`: shears snip every lead on the knot. A knot with
+        // none drops nothing, so `dropAllLeashConnections` is false: no event, snip or wear, and
+        // the click goes on to the knot's own tie and take-back.
+        if knot_hit
+            && held_item.as_deref() == Some("minecraft:shears")
+            && (!existing.is_empty() || !existing_boats.is_empty())
+        {
             for i in existing {
                 let id = self.mobs[i].id;
                 self.break_leash_used(id, true);
             }
             self.drop_boat_leashes(&existing_boats);
+            // `this.gameEvent(GameEvent.SHEAR, player)`: at the knot's position, from the player.
+            self.lead_game_event("minecraft:shear", [knot.x, knot.y - 0.25, knot.z]);
             self.audio
                 .play("minecraft:item.shears.snip", Some(at), 1.0, 1.0);
             self.damage_held_tool();

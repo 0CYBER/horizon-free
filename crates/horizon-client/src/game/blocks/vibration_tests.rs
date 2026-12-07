@@ -93,6 +93,44 @@ fn tying_to_fence_and_knot_posts_block_attach_from_player() {
 
 #[test]
 #[ignore = "daily"]
+fn shearing_a_knot_posts_shear_from_player_at_the_knot() {
+    use horizon_client::mobs::leash::Holder;
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        let kind = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+        let mut cow = Mob::new(42, kind, Vec3::new(2.5, 4.0, 3.5), 0.0);
+        cow.extra.leash = Some(Holder::Knot([2, 4, 3]));
+        game.mobs.push(cow);
+        *game.held_mut() = Some(ItemStack::new("minecraft:shears", 1));
+        super::sculk::TEST_POSTED_EVENTS.with(|events| *events.borrow_mut() = Some(Vec::new()));
+        assert!(game.use_knot([2, 4, 3], true));
+        assert_eq!(game.mobs[0].extra.leash, None);
+        // `Entity.gameEvent` posts at the knot entity's position, block + (0.5, 0.375, 0.5).
+        super::sculk::TEST_POSTED_EVENTS.with(|events| {
+            assert!(events.borrow().as_ref().unwrap().contains(&(
+                "minecraft:shear",
+                [2.5, 4.375, 3.5],
+                Some(Who::Player)
+            )));
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn shears_on_an_empty_knot_do_nothing() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        *game.held_mut() = Some(ItemStack::new("minecraft:shears", 1));
+        super::sculk::TEST_POSTED_EVENTS.with(|events| *events.borrow_mut() = Some(Vec::new()));
+        assert!(!game.use_knot([2, 4, 3], true));
+        assert_eq!(game.held().map(|s| s.damage), Some(0));
+        super::sculk::TEST_POSTED_EVENTS.with(|events| {
+            assert!(events.borrow().as_ref().unwrap().is_empty());
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn saddling_a_pig_posts_equip_from_the_pig() {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
     let settings = Settings::default();

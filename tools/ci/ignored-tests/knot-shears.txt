@@ -1,0 +1,3 @@
+# Shears on a fence knot: the shear vibration, and nothing at all on an empty knot (#20844).
+horizon-client game::vibration_tests::shearing_a_knot_posts_shear_from_player_at_the_knot lib daily resources
+horizon-client game::vibration_tests::shears_on_an_empty_knot_do_nothing lib daily resources
