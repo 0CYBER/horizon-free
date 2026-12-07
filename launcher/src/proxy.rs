@@ -59,15 +59,21 @@ pub fn refuse(spec: &str) -> Option<String> {
     if spec.is_empty() {
         return None;
     }
+    if horizon_port_pack::net::host_of(spec).is_some_and(|host| host.starts_with('[')) {
+        return Some(horizon_port_pack::net::IPV6_UNSUPPORTED.into());
+    }
     // `ureq` takes `http://` without a host, which would leave a download failing with nothing
     // said about the proxy.
     if horizon_port_pack::net::parse(spec).is_none()
         || horizon_port_pack::net::host_of(spec).is_none_or(str::is_empty)
     {
-        return Some(format!(
-            "{} isn't a proxy address. Write it as http://host:port or socks5://host:port.",
-            horizon_port_pack::net::redacted(spec)
-        ));
+        // Never the setting itself: Settings and the CLI show this, and it can hold a password
+        // or a query.
+        return Some(
+            "This isn't a proxy address. Write it as http://host:port or socks5://host:port, \
+             with no path or query."
+                .into(),
+        );
     }
     None
 }
@@ -147,8 +153,42 @@ mod tests {
     #[test]
     fn a_refused_address_keeps_its_credentials_to_itself() {
         let why = refuse("socks3://user:secret@127.0.0.1:7891").unwrap();
-        assert!(why.starts_with("socks3://***@127.0.0.1:7891 "), "{why}");
+        assert!(
+            !why.contains("secret") && !why.contains("127.0.0.1"),
+            "{why}"
+        );
         let why = refuse("http://user:secret@").unwrap();
         assert!(!why.contains("secret"), "{why}");
+    }
+
+    #[test]
+    fn a_proxy_address_with_a_query_is_refused_without_repeating_it() {
+        let why = refuse("http://user:SECRET@proxy.local:3128/?code=SECRET").unwrap();
+        assert!(
+            !why.contains("SECRET") && !why.contains("proxy.local"),
+            "{why}"
+        );
+        assert!(refuse("http://proxy.local?code=SECRET").is_some());
+        // An `@` in the query, which a split at the last `@` would read as credentials.
+        let why = refuse("http://proxy.local:3128?x=SECRET@evil.example:1").unwrap();
+        assert!(!why.contains("SECRET") && !why.contains("evil"), "{why}");
+        assert_eq!(refuse("http://user:p@ss@proxy.local:3128"), None);
+        // A percent-encoded query in the host.
+        let why = refuse("http://proxy.local%3Fcode%3DSECRET:3128").unwrap();
+        assert!(
+            !why.contains("SECRET") && !why.contains("proxy.local"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn an_ipv6_proxy_address_is_refused_with_its_own_reason() {
+        for spec in ["http://[::1]:3128", "socks5://u:p@[2001:db8::1]:1080/"] {
+            assert_eq!(
+                refuse(spec).as_deref(),
+                Some("IPv6 proxy addresses aren't supported; use a host name or an IPv4 address."),
+                "{spec}"
+            );
+        }
     }
 }
