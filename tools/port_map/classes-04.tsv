@@ -148,7 +148,7 @@ CopperGolemStatueBlockEntity.initCopperGolem	port	crates/horizon-client/src/game
 DecoratedPotPatterns	skip:data		bootstrap and asset registration
 EnchantingTableBlockEntity.bookAnimationTick	port	crates/horizon-client-render/src/block_entity_anim.rs::EnchantingBook::tick
 ListBackedContainer	skip:java		slot helpers over a plain list
-PotDecorations.addSideDetailsToTooltip	port	crates/horizon-client/src/item_tooltip.rs::TooltipDisplay::detail_lines	sherd lines of the decorated pot tooltip
+PotDecorations.addSideDetailsToTooltip	port	crates/horizon-client/src/item_tooltip.rs::pot_decoration_lines	the hover name of each set side, front, left, right, back
 PotDecorations.allBrick	skip:data		constant brick decoration set
 PotentSulfurBlockEntity.applyNauseaEffect	port	crates/horizon-client/src/game/blocks/potent_sulfur.rs::apply_nausea_effect_to_mob	ticked in arismoko/horizon#3516; `PotentSulfurBlockEntity.applyNauseaEffect` is cited at crates/horizon-client/src/game/blocks/potent_sulfur.rs:86
 PotentSulfurBlockEntity.canBeReachedByNoxiousGas	port	crates/horizon-client-render/src/potent_sulfur.rs::can_be_reached_by_noxious_gas	ticked in #3516; `PotentSulfurBlockEntity.canBeReachedByNoxiousGas` is cited at crates/horizon-client-render/src/potent_sulfur.rs:73

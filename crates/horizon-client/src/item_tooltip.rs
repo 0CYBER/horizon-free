@@ -816,6 +816,145 @@ pub fn unbreakable_line(
     .then(|| translate("item.unbreakable").unwrap_or_else(|| "item.unbreakable".into()))
 }
 
+/// `ItemStack.INTANGIBLE_TOOLTIP`: creative ammo and a multishot crossbow's extra arrows
+/// (`ProjectileWeaponItem.useAmmo`), gray.
+pub fn intangible_line(
+    stack: &ItemStack,
+    display: &TooltipDisplay,
+    translate: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    (stack.data()?.other(crate::arrows::INTANGIBLE).is_some()
+        && display.shows(crate::arrows::INTANGIBLE))
+    .then(|| translate("item.intangible").unwrap_or_else(|| "item.intangible".into()))
+}
+
+/// `PotDecorations.addToTooltip`: unless every side is unset (`PotDecorations.EMPTY`), an empty
+/// line, then the hover name of each side that is set, front, left, right and back, gray. A
+/// decorated pot whose patch leaves the component out has its type's
+/// `PotDecorations.allBrick`, which the stack data elides; one whose patch removes it has none.
+pub fn pot_decoration_lines(
+    stack: &ItemStack,
+    display: &TooltipDisplay,
+    translate: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    if !display.shows("minecraft:pot_decorations") {
+        return Vec::new();
+    }
+    let data = stack.data();
+    let brick = ItemStack::new("minecraft:brick", 1);
+    // Stored back, left, right, front.
+    let [back, left, right, front] = match data.and_then(|d| d.pot_decorations.as_deref()) {
+        Some(sides) => sides.each_ref().map(Option::as_ref),
+        None if &*stack.item == "minecraft:decorated_pot"
+            && !data.is_some_and(|d| d.other("!minecraft:pot_decorations").is_some()) =>
+        {
+            [Some(&brick); 4]
+        }
+        None => return Vec::new(),
+    };
+    let sides = [front, left, right, back];
+    if sides.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    let mut lines = vec![String::new()];
+    lines.extend(sides.into_iter().flatten().map(|s| name_line(s, translate)));
+    lines
+}
+
+/// `ResolvableProfile.Dynamic.addToTooltip`: `component.profile.dynamic`, gray. `CODEC` and
+/// `ResolvableProfile.create` make a `Dynamic` profile of a bare name, or of a partial profile
+/// with a name or an id but not both and no properties; a full one (`STORED_GAME_PROFILE`: id
+/// and name) or any other partial is `Static`, which prints nothing.
+pub fn dynamic_profile_line(
+    stack: &ItemStack,
+    display: &TooltipDisplay,
+    translate: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let dynamic = match stack.data()?.other("minecraft:profile")? {
+        Tag::String(_) => true,
+        profile @ Tag::Compound(_) => {
+            let no_properties = match profile.get("properties") {
+                None => true,
+                Some(Tag::List(list)) => list.is_empty(),
+                Some(Tag::Compound(map)) => map.is_empty(),
+                Some(_) => false,
+            };
+            no_properties && profile.get("name").is_some() != profile.get("id").is_some()
+        }
+        _ => false,
+    };
+    (dynamic && display.shows("minecraft:profile")).then(|| {
+        translate("component.profile.dynamic").unwrap_or_else(|| "component.profile.dynamic".into())
+    })
+}
+
+/// `SignText.createTooltip` for `component` (`minecraft:sign_text_front` under
+/// `sign.front_text`, `minecraft:sign_text_back` under `sign.back_text`): unless the side is
+/// `SignText.EMPTY` (four empty lines, black, not glowing), the gray title and then each of its
+/// four messages after two spaces, in the message's own style.
+pub fn sign_text_lines(
+    stack: &ItemStack,
+    component: &str,
+    title_key: &str,
+    display: &TooltipDisplay,
+    translate: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(Text, u32)> {
+    let Some(raw) = stack.data().and_then(|d| d.other(component)) else {
+        return Vec::new();
+    };
+    if !display.shows(component) {
+        return Vec::new();
+    }
+    let side = crate::block_entity_nbt::sign_side(Some(raw));
+    let lines = |key: &str| match side.get(key) {
+        Some(Tag::List(list)) => Some(list.as_slice()),
+        _ => None,
+    };
+    let blank = |list: Option<&[Tag]>| {
+        list.is_none_or(|l| {
+            l.iter()
+                .all(|m| matches!(m, Tag::String(s) if s.to_string_lossy().is_empty()))
+        })
+    };
+    let messages = lines("messages").unwrap_or_default();
+    let empty = blank(Some(messages))
+        && blank(lines("filtered_messages"))
+        && matches!(side.get("color"), Some(Tag::String(c)) if c.to_string_lossy() == "black")
+        && matches!(side.get("has_glowing_text"), Some(Tag::Byte(0)));
+    if empty {
+        return Vec::new();
+    }
+    let title = translate(title_key).unwrap_or_else(|| title_key.to_owned());
+    let mut out = vec![(Text::legacy(&title), rgba(170, 170, 170, 255))];
+    for message in messages {
+        let text = crate::entity_nbt::name_text(message).resolve_legacy();
+        out.push((Text::literal("  ").append(text), u32::MAX));
+    }
+    out
+}
+
+/// `SulfurCubeContent.addToTooltip`: `entity.minecraft.sulfur_cube.content` with the absorbed
+/// block's hover name, gray and italic, on a bucket of sulfur cube.
+pub fn sulfur_cube_line(
+    stack: &ItemStack,
+    display: &TooltipDisplay,
+    translate: &dyn Fn(&str) -> Option<String>,
+) -> Option<Text> {
+    let content = stack.data()?.other("minecraft:sulfur_cube_content")?;
+    if !display.shows("minecraft:sulfur_cube_content") {
+        return None;
+    }
+    let block = crate::item_data::template_from(content)?;
+    let template = translate("entity.minecraft.sulfur_cube.content")
+        .unwrap_or_else(|| "entity.minecraft.sulfur_cube.content".into());
+    let name = Text::literal(name_line(&block, translate));
+    Some(
+        crate::text::format_translation(&template, &[name])
+            .with_color(GRAY)
+            .italic(),
+    )
+}
+
 /// `ItemStack.addDetailsToTooltip`'s adventure lines, `can_break` then
 /// `can_place_on`: each shown one adds an empty line, its gray header
 /// (`AdventureModePredicate.CAN_BREAK_HEADER` / `CAN_PLACE_HEADER`) and
@@ -1227,17 +1366,7 @@ pub fn detail_lines(
     lines.extend(bees_line(stack, &display, translate));
     lines.extend(honey_line(stack, &display, translate));
     let data = stack.data();
-    // PotDecorations.addToTooltip.
-    if let Some(sherds) = data
-        .and_then(|d| d.pot_decorations.as_ref())
-        .filter(|s| s.iter().any(Option::is_some))
-    {
-        lines.push(String::new());
-        for sherd in sherds.iter() {
-            let item = sherd.as_ref().map_or("minecraft:brick", |s| &*s.item);
-            lines.push(name_line(&ItemStack::new(item, 1), translate));
-        }
-    }
+    lines.extend(pot_decoration_lines(stack, &display, translate));
     lines.extend(firework_lines(stack, translate));
     // PotionContents.addToTooltip: the effects, then their attribute modifiers.
     if is_potion_item(&stack.item) {
@@ -1982,6 +2111,139 @@ mod tests {
         assert_eq!(name("minecraft:diamond"), "Diamond");
         // No translation: the path, as the creative names fall back to.
         assert_eq!(name("example:raw_ruby"), "raw ruby");
+    }
+
+    /// The English lines of the components #20672 found missing.
+    fn component_lang(key: &str) -> Option<String> {
+        Some(
+            match key {
+                "item.minecraft.brick" => "Brick",
+                "item.minecraft.angler_pottery_sherd" => "Angler Pottery Sherd",
+                "item.minecraft.skull_pottery_sherd" => "Skull Pottery Sherd",
+                "item.intangible" => "Intangible",
+                "component.profile.dynamic" => "Dynamic",
+                "sign.front_text" => "Front Text:",
+                "sign.back_text" => "Back Text:",
+                "entity.minecraft.sulfur_cube.content" => "Contains: %s",
+                "block.minecraft.stone" => "Stone",
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    }
+
+    fn snbt(text: &str) -> Tag {
+        crate::command::snbt::parse_fully(text).unwrap()
+    }
+
+    #[test]
+    fn pot_decorations_list_the_set_sides_front_left_right_back() {
+        let lines = |stack: &ItemStack| {
+            pot_decoration_lines(stack, &tooltip_display(stack), &component_lang)
+        };
+        // The item's default: four bricks.
+        let plain = ItemStack::new("minecraft:decorated_pot", 1);
+        assert_eq!(lines(&plain), ["", "Brick", "Brick", "Brick", "Brick"]);
+        // Stored back, left, right, front; a side left out prints nothing.
+        let mut crafted = ItemStack::new("minecraft:decorated_pot", 1);
+        let sherd = |id: &str| Some(ItemStack::new(id, 1));
+        crafted.data_mut().pot_decorations = Some(Box::new([
+            sherd("minecraft:skull_pottery_sherd"),
+            None,
+            sherd("minecraft:brick"),
+            sherd("minecraft:angler_pottery_sherd"),
+        ]));
+        assert_eq!(
+            lines(&crafted),
+            ["", "Angler Pottery Sherd", "Brick", "Skull Pottery Sherd"]
+        );
+        // `PotDecorations.EMPTY`, and a patch that removes the component.
+        crafted.data_mut().pot_decorations = Some(Box::new([None, None, None, None]));
+        assert!(lines(&crafted).is_empty());
+        let mut removed = ItemStack::new("minecraft:decorated_pot", 1);
+        removed.data_mut().set_other(
+            "!minecraft:pot_decorations",
+            Some(Tag::Compound(Default::default())),
+        );
+        assert!(lines(&removed).is_empty());
+    }
+
+    #[test]
+    fn an_intangible_projectile_says_so() {
+        let arrow = ItemStack::new("minecraft:arrow", 1);
+        assert_eq!(
+            intangible_line(&arrow, &tooltip_display(&arrow), &component_lang),
+            None
+        );
+        let arrow = crate::arrows::drawn_ammo(&arrow, true);
+        assert_eq!(
+            intangible_line(&arrow, &tooltip_display(&arrow), &component_lang).as_deref(),
+            Some("Intangible")
+        );
+    }
+
+    #[test]
+    fn only_a_dynamic_profile_says_dynamic() {
+        let line = |profile: Tag| {
+            let mut head = ItemStack::new("minecraft:player_head", 1);
+            head.data_mut()
+                .set_other("minecraft:profile", Some(profile));
+            dynamic_profile_line(&head, &tooltip_display(&head), &component_lang)
+        };
+        let dynamic = Some("Dynamic".to_owned());
+        assert_eq!(line(Tag::String("Notch".into())), dynamic);
+        assert_eq!(line(snbt(r#"{name:"Notch"}"#)), dynamic);
+        assert_eq!(line(snbt("{id:[I;1,2,3,4]}")), dynamic);
+        // A full profile, a partial one with properties, and an empty one are static.
+        assert_eq!(line(snbt(r#"{name:"Notch",id:[I;1,2,3,4]}"#)), None);
+        assert_eq!(
+            line(snbt(
+                r#"{name:"Notch",properties:[{name:"textures",value:"e30="}]}"#
+            )),
+            None
+        );
+        assert_eq!(line(snbt("{}")), None);
+    }
+
+    #[test]
+    fn sign_text_lists_a_side_unless_it_is_empty() {
+        let lines = |front: &str| {
+            let mut sign = ItemStack::new("minecraft:oak_sign", 1);
+            sign.data_mut()
+                .set_other("minecraft:sign_text_front", Some(snbt(front)));
+            sign_text_lines(
+                &sign,
+                "minecraft:sign_text_front",
+                "sign.front_text",
+                &tooltip_display(&sign),
+                &component_lang,
+            )
+            .into_iter()
+            .map(|(text, _)| text.plain())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lines(r#"{messages:["Hello",{text:"there"},"",""]}"#),
+            ["Front Text:", "  Hello", "  there", "  ", "  "]
+        );
+        // A dyed side with no words isn't `SignText.EMPTY`.
+        assert_eq!(
+            lines(r#"{messages:["","","",""],color:"red"}"#),
+            ["Front Text:", "  ", "  ", "  ", "  "]
+        );
+        assert!(lines(r#"{messages:["","","",""]}"#).is_empty());
+        assert!(lines(r#"{messages:["",{text:""},"",""],color:"black"}"#).is_empty());
+    }
+
+    #[test]
+    fn a_sulfur_cube_bucket_names_its_block() {
+        let mut bucket = ItemStack::new("minecraft:sulfur_cube_bucket", 1);
+        bucket.data_mut().set_other(
+            "minecraft:sulfur_cube_content",
+            Some(snbt(r#"{id:"minecraft:stone"}"#)),
+        );
+        let line = sulfur_cube_line(&bucket, &tooltip_display(&bucket), &component_lang);
+        assert_eq!(line.map(|t| t.plain()).as_deref(), Some("Contains: Stone"));
     }
 
     #[test]

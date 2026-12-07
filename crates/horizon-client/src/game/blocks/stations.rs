@@ -1730,6 +1730,12 @@ impl Game<'_> {
                 );
             }
         }
+        details.start("minecraft:pot_decorations", lines.len());
+        // PotDecorations.addToTooltip.
+        for text in horizon_client::item_tooltip::pot_decoration_lines(stack, &display, &translate)
+        {
+            push(&mut lines, text, gray);
+        }
         details.start("minecraft:written_book_content", lines.len());
         // WrittenBookContent.addToTooltip.
         for text in horizon_client::item_tooltip::written_book_lines(stack, &display, &translate) {
@@ -1879,6 +1885,13 @@ impl Game<'_> {
             let text = horizon_client::text::Text::legacy(&text);
             lines.push((if italic { text.italic() } else { text }, gray));
         }
+        details.start("minecraft:profile", lines.len());
+        // ResolvableProfile.Dynamic.addToTooltip.
+        if let Some(text) =
+            horizon_client::item_tooltip::dynamic_profile_line(stack, &display, &translate)
+        {
+            push(&mut lines, text, gray);
+        }
         details.start("minecraft:lore", lines.len());
         // ItemLore.addToTooltip: after the enchantments, before the attributes
         // (ItemStack.addDetailsToTooltip).
@@ -1886,6 +1899,13 @@ impl Game<'_> {
             for text in horizon_client::item_tooltip::lore_texts(stack) {
                 lines.push((text, u32::MAX));
             }
+        }
+        details.start("minecraft:sulfur_cube_content", lines.len());
+        // SulfurCubeContent.addToTooltip.
+        if let Some(text) =
+            horizon_client::item_tooltip::sulfur_cube_line(stack, &display, &translate)
+        {
+            lines.push((text, u32::MAX));
         }
         details.start("minecraft:attribute_modifiers", lines.len());
         let shown = display.shows("minecraft:attribute_modifiers");
@@ -1895,12 +1915,29 @@ impl Game<'_> {
             push(&mut lines, text, c);
         }
         lines.extend(added);
+        details.start("minecraft:intangible_projectile", lines.len());
+        // ItemStack.INTANGIBLE_TOOLTIP.
+        if let Some(text) =
+            horizon_client::item_tooltip::intangible_line(stack, &display, &translate)
+        {
+            push(&mut lines, text, gray);
+        }
         details.start("minecraft:unbreakable", lines.len());
         // ItemStack.UNBREAKABLE_TOOLTIP.
         if let Some(text) =
             horizon_client::item_tooltip::unbreakable_line(stack, &display, &translate)
         {
             push(&mut lines, text, rgba(85, 85, 255, 255));
+        }
+        // SignText.FRONT_TEXT and BACK_TEXT.
+        for (component, title) in [
+            ("minecraft:sign_text_front", "sign.front_text"),
+            ("minecraft:sign_text_back", "sign.back_text"),
+        ] {
+            details.start(component, lines.len());
+            lines.extend(horizon_client::item_tooltip::sign_text_lines(
+                stack, component, title, &display, &translate,
+            ));
         }
         details.start("minecraft:ominous_bottle_amplifier", lines.len());
         // OminousBottleAmplifier.addToTooltip.
