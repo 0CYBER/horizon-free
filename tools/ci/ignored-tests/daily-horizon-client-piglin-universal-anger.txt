@@ -1,0 +1,4 @@
+# Piglins under the universal_anger rule (#20657), using prepared vanilla resources.
+horizon-client-lib mobs::piglin::hurt_broadcast_tests::a_players_hit_under_universal_anger_angers_every_adult_piglin_around lib daily resources
+horizon-client-lib mobs::piglin::hurt_broadcast_tests::universal_anger_makes_a_piglin_hostile_to_a_gold_wearer lib daily resources
+horizon-client game::piglins::tests::universal_anger_sends_each_piglin_to_its_own_nearest_player lib daily resources

@@ -2123,6 +2123,16 @@ pub enum MobEvent {
         player: Option<u32>,
     },
     PiglinAlertTarget(undead::PiglinAlert),
+    /// `PiglinAi.maybeRetaliate` under the `universal_anger` rule: piglin `mob`
+    /// was hit by a player; it and each of `piglins` (its `NEARBY_ADULT_PIGLINS`)
+    /// take their own nearest visible attackable player, `mob` the attacker
+    /// when it sees none. `player` is the attacker's connection (`None`: the
+    /// host), which the mob's tick fills in.
+    PiglinUniversalAnger {
+        mob: u32,
+        piglins: Vec<u32>,
+        player: Option<u32>,
+    },
     /// `HoglinAi.broadcastAttackTarget`: receiver and source player connection.
     HoglinAttackTarget {
         mob: u32,
@@ -2614,7 +2624,8 @@ impl MobEvent {
             | Self::DamagePlayer { .. }
             | Self::EffectPlayer { .. }
             | Self::AxolotlSupportPlayer { .. }
-            | Self::ParrotToShoulder { .. } => true,
+            | Self::ParrotToShoulder { .. }
+            | Self::PiglinUniversalAnger { .. } => true,
             Self::SonicBoom { target, .. }
             | Self::Push { target, .. }
             | Self::Knockback { target, .. }
