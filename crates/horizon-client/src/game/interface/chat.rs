@@ -3252,7 +3252,7 @@ mod enchantment_snapshot_tests {
                 .unwrap(),
         );
         let stations = &mut game.world_tables.as_mut().unwrap().stations;
-        Arc::make_mut(stations).enchantments = synced.clone();
+        std::sync::Arc::make_mut(stations).enchantments = synced.clone();
         std::sync::Arc::make_mut(&mut game.world_tables.as_mut().unwrap().items).enchantments =
             synced;
         assert!(
@@ -3298,7 +3298,7 @@ mod enchantment_snapshot_tests {
             assert_eq!(reg.effects, effects);
         }
         let stations = &mut game.world_tables.as_mut().unwrap().stations;
-        Arc::make_mut(stations).enchantments = base.clone();
+        std::sync::Arc::make_mut(stations).enchantments = base.clone();
         std::sync::Arc::make_mut(&mut game.world_tables.as_mut().unwrap().items).enchantments =
             base;
         assert!(

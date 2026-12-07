@@ -5285,6 +5285,47 @@ fn an_unfocused_window_waits_for_the_loading_screen_to_pause() {
     });
 }
 
+/// #20951: `Minecraft.disconnectFromWorld` sends a Realm's player back to
+/// `new RealmsMainScreen(new TitleScreen())` and a server's to the server list; a lost
+/// connection's `createDisconnectScreen` gives a Realm a "Back" to Realms.
+#[test]
+#[ignore = "daily"]
+fn leaving_a_realm_returns_to_realms_and_a_server_to_its_list() {
+    use horizon_client::multiplayer::{DisconnectBack, Screen as Multiplayer};
+    use horizon_client::title::Mode;
+    super::super::native_entity_refs::tests::with_client_game(|game| {
+        let lost = || Some(horizon_client::text::Text::literal("Connection closed"));
+        for (realm, reason) in [(true, None), (false, None), (true, lost()), (false, lost())] {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "realm-leave-test").unwrap();
+            game.realm_session = realm;
+            let kicked = reason.is_some();
+            game.leave_server(reason).unwrap();
+            let mode = &game.title.as_ref().expect("the title screen").mode;
+            match (realm, kicked) {
+                (true, false) => assert!(matches!(mode, Mode::Realms(_)), "Realms"),
+                (false, false) => assert!(
+                    matches!(mode, Mode::Multiplayer(Multiplayer::List { .. })),
+                    "the server list"
+                ),
+                _ => assert!(
+                    matches!(
+                        mode,
+                        Mode::Multiplayer(Multiplayer::Disconnected { back, .. })
+                            if *back == if realm {
+                                DisconnectBack::Realms
+                            } else {
+                                DisconnectBack::ServerList
+                            }
+                    ),
+                    "the disconnect screen, back to {}",
+                    if realm { "Realms" } else { "the server list" }
+                ),
+            }
+        }
+    });
+}
+
 /// horizon-rust/horizon#21331: a server's mannequin crouches by its pose (a
 /// later shared-flags packet keeps it crouched) and the client's entity tick
 /// swims it forward in the swimming pose.

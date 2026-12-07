@@ -2612,6 +2612,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     }
                     Action::None
                 }
+                crate::multiplayer::Outcome::Realms => {
+                    self.open_realms_after_disconnect();
+                    Action::None
+                }
                 crate::multiplayer::Outcome::None | crate::multiplayer::Outcome::Open(_) => {
                     Action::None
                 }
@@ -3737,6 +3741,24 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         };
         self.set_mode(mode);
     }
+    /// `DisconnectedScreen.init`: while the account may not play multiplayer, the disconnect
+    /// screen's button is "Back to Title Screen" and opens the title, whatever its parent.
+    pub fn disconnected_without_multiplayer(&mut self) {
+        if !self.allows_multiplayer
+            && let Mode::Multiplayer(crate::multiplayer::Screen::Disconnected { back, .. }) =
+                &mut self.mode
+        {
+            *back = crate::multiplayer::DisconnectBack::NoMultiplayer;
+        }
+    }
+    /// A Realm's disconnect screen's Back: `RealmsConnect.onlineScreen`, the Realms screen
+    /// the player joined from. Its `lastScreen` is not the screen showing, so
+    /// `redirectToPdpIfNoRealms` stays off. Through `set_mode`: a gated title asks for it.
+    fn open_realms_after_disconnect(&mut self) {
+        self.set_mode(Mode::Realms(crate::realms::Screen::with_saves(Some(
+            self.saves.clone(),
+        ))));
+    }
     /// The account fetches vanilla starts in `Minecraft`'s constructor
     /// (`userPropertiesFuture`, `profileFuture`), run once per launch on a thread, only
     /// for a real online session (offline and demo have none). Their result decides
@@ -3772,6 +3794,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if let Some(reason) = status.multiplayer_disabled_reason() {
             self.multiplayer_disabled = reason;
         }
+        self.disconnected_without_multiplayer();
         // `Minecraft`'s constructor: the account's `friendsPreferences` decide whether
         // the friends service starts (`Minecraft.friendsEnabled`).
         crate::social::init(
@@ -3806,11 +3829,18 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             return;
         }
         self.remember_direct_address();
-        if let Mode::Multiplayer(screen) = &self.mode
-            && let crate::multiplayer::Outcome::Open(next) = screen.escape(&self.saves)
-        {
-            self.set_mode(Mode::Multiplayer(*next));
-            return;
+        if let Mode::Multiplayer(screen) = &self.mode {
+            match screen.escape(&self.saves) {
+                crate::multiplayer::Outcome::Open(next) => {
+                    self.set_mode(Mode::Multiplayer(*next));
+                    return;
+                }
+                crate::multiplayer::Outcome::Realms => {
+                    self.open_realms_after_disconnect();
+                    return;
+                }
+                _ => {}
+            }
         }
         if let Mode::Realms(screen) = &mut self.mode
             && !screen.escape()
