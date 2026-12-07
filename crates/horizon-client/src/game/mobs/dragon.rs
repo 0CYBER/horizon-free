@@ -429,6 +429,15 @@ impl Phase {
             },
         }
     }
+    /// `AbstractDragonSittingPhase`: the three perched phases, whose `onHurt` shrugs
+    /// off a direct arrow or wind charge. `DragonHoverPhase` sits (`isSitting`) but
+    /// keeps the base `onHurt`, so a hovering dragon is hurt by arrows.
+    fn perched(&self) -> bool {
+        matches!(
+            self,
+            Self::Scanning { .. } | Self::Attacking { .. } | Self::Flaming { .. }
+        )
+    }
     fn sitting(&self) -> bool {
         matches!(
             self,
@@ -878,7 +887,7 @@ impl Dragon {
         };
         self.alive()
             && !matches!(self.phase, Phase::Dying { .. })
-            && !(arrow && self.phase.sitting())
+            && !(arrow && self.phase.perched())
             && damage >= 0.01
             && counts
     }
@@ -895,7 +904,7 @@ impl Dragon {
         if matches!(self.phase, Phase::Dying { .. }) || !self.alive() {
             return Hurt::Refused;
         }
-        if arrow && self.phase.sitting() {
+        if arrow && self.phase.perched() {
             return Hurt::Shrugged;
         }
         let mut damage = damage;
