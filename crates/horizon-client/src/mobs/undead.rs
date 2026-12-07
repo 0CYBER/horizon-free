@@ -1992,7 +1992,11 @@ mod baby_turtle_target_tests {
     #[test]
     #[ignore = "daily"]
     fn undead_hunt_baby_turtles_on_land_only() {
-        for species in ["minecraft:zombie", "minecraft:drowned", "minecraft:skeleton"] {
+        for species in [
+            "minecraft:zombie",
+            "minecraft:drowned",
+            "minecraft:skeleton",
+        ] {
             let (Some(land), Some(water)) = (hunts(species, false), hunts(species, true)) else {
                 eprintln!("skipped: no extracted mob data");
                 return;

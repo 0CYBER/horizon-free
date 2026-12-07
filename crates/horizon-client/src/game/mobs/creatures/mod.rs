@@ -2638,8 +2638,9 @@ impl Game<'_> {
                     let pushed = horizon_client::health::Hurting::ArmorStand(stand as i32, hurt);
                     let level = crate::game::entity::damage_level_of!(self, &attack);
                     // The short entry, as a mob's push (`knockback(power, x, z, source, damage)`).
-                    let canceled = level
-                        .through_short_knockback(|level| level.knockback_canceled(pushed, &mut knock));
+                    let canceled = level.through_short_knockback(|level| {
+                        level.knockback_canceled(pushed, &mut knock)
+                    });
                     if !canceled {
                         self.knock_armor_stand(stand, knock);
                     }
@@ -9904,9 +9905,9 @@ mod shulker_arrow_tests {
 #[cfg(test)]
 mod breeding_tests;
 #[cfg(test)]
-mod love_mode_tests;
-#[cfg(test)]
 mod entity_sound_source_tests;
+#[cfg(test)]
+mod love_mode_tests;
 
 #[cfg(test)]
 mod projectile_batch_tests;

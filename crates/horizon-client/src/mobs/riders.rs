@@ -725,7 +725,13 @@ pub fn tick_slots<M: super::MobSlot>(
     }
     let [rider, vehicle] = mobs.get_disjoint_mut([index, owner]).unwrap();
     Mob::tick(
-        NavigationLoan::new(rider.mob_mut(), vehicle.mob_mut(), w.attributes, w.difficulty.id).rider,
+        NavigationLoan::new(
+            rider.mob_mut(),
+            vehicle.mob_mut(),
+            w.attributes,
+            w.difficulty.id,
+        )
+        .rider,
         w,
         level,
         events,

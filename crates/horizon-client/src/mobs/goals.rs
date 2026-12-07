@@ -1830,9 +1830,7 @@ impl Goal for NearestTarget {
                 if matches!(prey, Prey::PlayerOrSpecies(_))
                     && let Some(p) = cx.w.selected_player().map(|p| p.position)
                     && nearest.is_none_or(|d| p.distance_squared(pos) < d)
-                    && !self
-                        .beyond_sqr
-                        .is_some_and(|d| m.distance_sqr(p) <= d)
+                    && !self.beyond_sqr.is_some_and(|d| m.distance_sqr(p) <= d)
                     && m.can_target_player(cx.w, range, true)
                 {
                     self.found = Some(Who::Player);

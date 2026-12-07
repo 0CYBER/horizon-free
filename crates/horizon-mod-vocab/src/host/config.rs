@@ -207,6 +207,15 @@ pub trait ConfigServerHost {
     /// The retained server reload listeners of the last successful reload.
     #[access(WorldOnly)]
     fn reload_resources(&self) -> &dyn ServerReloadResources;
+    /// Side: server.
+    /// The language template the server has for a translation key (`Language.getOrDefault`'s
+    /// lookup), with its `%s` and `%1$s` placeholders left in: `death.attack.lava` gives
+    /// `%1$s tried to swim in lava`. A dedicated server reads the game's `en_us` strings
+    /// (plus any resource pack's), so the text is the same for every player. `None` when no
+    /// language layer defines the key, or no language is loaded yet. [`Text::render`] fills
+    /// the placeholders.
+    #[access(WorldOnly)]
+    fn translate(&self, key: &str) -> Option<String>;
 }
 /// The client host's methods of the `config` area, implemented by the game and reached through [`crate::ClientHost`].
 #[horizon_mod_api_macros::host_area]

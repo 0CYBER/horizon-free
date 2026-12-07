@@ -172,8 +172,11 @@ impl Collision {
             .map(|(id, edges)| (*id as u32, edges.clone()))
             .collect();
         outline_edges.sort_unstable_by_key(|(id, _)| *id);
-        let mut scaffolding_collision: Vec<u32> =
-            table.scaffolding_collision.iter().map(|state| state.0).collect();
+        let mut scaffolding_collision: Vec<u32> = table
+            .scaffolding_collision
+            .iter()
+            .map(|state| state.0)
+            .collect();
         scaffolding_collision.sort_unstable();
         Self {
             shapes,

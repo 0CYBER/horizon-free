@@ -843,11 +843,11 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return pipeline_textur
 
     #[test]
     fn over_cap_shaders_are_refused() {
-        // Exceed MAX_EXPRESSIONS (20_000): each `x = x + 1.0;` emits multiple naga expressions.
+        // Exceed MAX_EXPRESSIONS: each `x = x + 1.0;` emits several naga expressions.
         let mut big = String::from(
             "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {\n    var x = input.color.r;\n",
         );
-        for _ in 0..7_000 {
+        for _ in 0..horizon_shader_api::check::MAX_EXPRESSIONS / 2 {
             big.push_str("    x = x + 1.0;\n");
         }
         big.push_str("    return vec4<f32>(x, input.color.gba);\n}\n");

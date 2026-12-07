@@ -644,7 +644,11 @@ mod tests {
         game.shoot_crossbow();
         starts.push(("crossbow", last(&game)));
 
-        for item in ["minecraft:snowball", "minecraft:egg", "minecraft:ender_pearl"] {
+        for item in [
+            "minecraft:snowball",
+            "minecraft:egg",
+            "minecraft:ender_pearl",
+        ] {
             let stack = ItemStack::new(item, 1);
             *game.held_mut() = Some(stack.clone());
             assert!(game.throw_item(&stack).unwrap(), "{item}");

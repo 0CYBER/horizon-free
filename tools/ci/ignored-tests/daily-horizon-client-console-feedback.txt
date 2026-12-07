@@ -1,0 +1,2 @@
+# A console request run through the control socket boots Game with prepared resources.
+horizon-client game::dedicated::status::tests::a_control_console_request_gets_success_feedback_with_the_rule_off lib daily resources

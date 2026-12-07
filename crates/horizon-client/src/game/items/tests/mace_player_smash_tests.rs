@@ -3,7 +3,9 @@
 //! (`knockbackPredicate`'s `animal.isOwnedBy(entity)`).
 use super::PlayerTarget;
 use crate::game::native_guest_turn_tests::with_guests;
-use horizon_client::{items::ItemStack, lan::playerdata::uuid_ints, mobs::Mob, motion::PlayerMotion};
+use horizon_client::{
+    items::ItemStack, lan::playerdata::uuid_ints, mobs::Mob, motion::PlayerMotion,
+};
 use horizon_core::geometry::Vec3;
 
 const ATTACKER: u32 = 12;
@@ -64,9 +66,16 @@ fn a_smash_on_a_player_pushes_the_mobs_around_them_but_not_them_or_their_pets() 
 
         // Two blocks out after a heavy fall: (3.5 - 2) * 0.7 * 2 along +x, and 0.7 up.
         let zombie = velocity(game, 900);
-        assert!((zombie.x - 1.5 * f64::from(0.7f32) * 2.0).abs() < 1e-9, "{zombie:?}");
+        assert!(
+            (zombie.x - 1.5 * f64::from(0.7f32) * 2.0).abs() < 1e-9,
+            "{zombie:?}"
+        );
         assert!((zombie.y - f64::from(0.7f32)).abs() < 1e-9, "{zombie:?}");
-        assert_eq!(velocity(game, 901), Vec3::ZERO, "the victim's own pet is spared");
+        assert_eq!(
+            velocity(game, 901),
+            Vec3::ZERO,
+            "the victim's own pet is spared"
+        );
         let victim_after = game
             .as_guest(VICTIM, |g| g.player.as_ref().unwrap().velocity)
             .unwrap();

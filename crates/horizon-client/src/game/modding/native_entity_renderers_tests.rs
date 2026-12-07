@@ -157,7 +157,10 @@ fn item_frame_and_glow_item_frame_resolve_to_their_own_slots() {
     let glow_renderer = Raised::new(20.0) as Arc<dyn EntityRenderer>;
     let registered = BTreeMap::from([
         ("minecraft:item_frame".to_owned(), plain_renderer.clone()),
-        ("minecraft:glow_item_frame".to_owned(), glow_renderer.clone()),
+        (
+            "minecraft:glow_item_frame".to_owned(),
+            glow_renderer.clone(),
+        ),
     ]);
     let (both, unknown) =
         EntityRendererTable::resolve(&registered, &TYPES, &Default::default(), |_| false);

@@ -147,7 +147,10 @@ fn a_spectator_lands_where_the_player_it_watches_lands_through_a_portal() {
             }
             game.tick_server_travel();
         }
-        assert!(!game.on_server_trip(SPECTATOR), "the spectator never landed");
+        assert!(
+            !game.on_server_trip(SPECTATOR),
+            "the spectator never landed"
+        );
         assert!(!game.on_server_trip(PLAYER), "the player never landed");
         let player = guest_of(game, PLAYER);
         let (landed, yaw) = (player.position, player.yaw);

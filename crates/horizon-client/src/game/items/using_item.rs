@@ -68,10 +68,7 @@ impl Game<'_> {
             horizon_client::mobs::Who::Player,
         );
         if instrument.durability_damage > 0 {
-            self.damage_held_in_slot(
-                instrument.durability_damage as u32,
-                self.acting_hand_slot(),
-            );
+            self.damage_held_in_slot(instrument.durability_damage as u32, self.acting_hand_slot());
         }
         if instrument.use_duration > 0.0 {
             let group = horizon_client::cooldowns::group(stack, None);

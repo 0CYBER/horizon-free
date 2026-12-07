@@ -27,8 +27,13 @@ use std::{
 
 /// The registrations, by slot ([`SpecialModelSlot`]): each type and its renderer, kept once at
 /// start.
-static REGISTERED: OnceLock<Vec<(String, SpecialModelContext, Resolved<dyn SpecialModelRenderer>)>> =
-    OnceLock::new();
+static REGISTERED: OnceLock<
+    Vec<(
+        String,
+        SpecialModelContext,
+        Resolved<dyn SpecialModelRenderer>,
+    )>,
+> = OnceLock::new();
 
 /// The prepared answers of the stacks drawn since the last frame began.
 static ANSWERS: LazyLock<Mutex<Answers>> = LazyLock::new(Mutex::default);
@@ -92,7 +97,9 @@ pub(in crate::game) fn parts(
     prepare: impl FnOnce(&[SpecialPart]) -> PreparedParts,
 ) -> Option<PreparedParts> {
     let (kind, context, resolved) = REGISTERED.get()?.get(slot.0 as usize)?;
-    parts_with(kind, *context, resolved, &ANSWERS, host, config, stack, prepare)
+    parts_with(
+        kind, *context, resolved, &ANSWERS, host, config, stack, prepare,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -599,7 +606,11 @@ mod tests {
                 |parts| PreparedParts(Arc::new(parts.to_vec())),
             )
             .unwrap();
-            prepared.0.downcast_ref::<Vec<SpecialPart>>().unwrap().clone()
+            prepared
+                .0
+                .downcast_ref::<Vec<SpecialPart>>()
+                .unwrap()
+                .clone()
         };
 
         let frame1 = draw();

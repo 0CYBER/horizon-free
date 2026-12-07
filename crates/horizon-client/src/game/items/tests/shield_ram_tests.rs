@@ -110,7 +110,9 @@ fn a_ram_pushes_an_armor_stand_less_by_its_knockback_resistance() {
         s.velocity.z
     };
     assert_eq!(ram(&mut game), 7.5, "a bare stand takes the whole push");
-    game.armor_stands.iter_mut().for_each(|s| s.velocity = Vec3::ZERO);
+    game.armor_stands
+        .iter_mut()
+        .for_each(|s| s.velocity = Vec3::ZERO);
     assert!(game.run_command(
         "attribute @e[type=minecraft:armor_stand,limit=1] minecraft:knockback_resistance base set 0.5"
     ));

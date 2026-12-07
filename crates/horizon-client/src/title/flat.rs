@@ -191,9 +191,7 @@ impl FlatSettings {
         let biome = parts
             .next()
             .and_then(horizon_client_core::identifier::parse_identifier)
-            .filter(|id| {
-                !id.ends_with(':') && (biomes.is_empty() || biomes.contains(id))
-            })
+            .filter(|id| !id.ends_with(':') && (biomes.is_empty() || biomes.contains(id)))
             .unwrap_or_else(|| "minecraft:plains".into());
         Some(Self {
             biome,
@@ -1173,7 +1171,11 @@ mod tests {
             None,
             "spaces after the commas"
         );
-        assert_eq!(parse("minecraft:bedrock,,minecraft:stone"), None, "empty entry");
+        assert_eq!(
+            parse("minecraft:bedrock,,minecraft:stone"),
+            None,
+            "empty entry"
+        );
         assert_eq!(parse(",minecraft:stone"), None, "leading empty entry");
         assert_eq!(parse(" 3*minecraft:stone"), None, "space before a height");
         assert_eq!(
@@ -1193,7 +1195,11 @@ mod tests {
         );
         assert_eq!(
             layers("0*minecraft:stone,-4*dirt,minecraft:grass_block"),
-            Some(vec![layer("stone", 0), layer("dirt", 0), layer("grass_block", 1)]),
+            Some(vec![
+                layer("stone", 0),
+                layer("dirt", 0),
+                layer("grass_block", 1)
+            ]),
             "zero-height layers stay"
         );
         assert_eq!(
@@ -1201,7 +1207,11 @@ mod tests {
             Some(vec![layer("stone", 4000), layer("dirt", 64)]),
             "layers past Y_SIZE are dropped"
         );
-        assert_eq!(parse("4064*stone,Stone"), None, "a dropped layer is still checked");
+        assert_eq!(
+            parse("4064*stone,Stone"),
+            None,
+            "a dropped layer is still checked"
+        );
     }
 
     /// `PresetsList`: the focus selects a row and leaves the share box to a press

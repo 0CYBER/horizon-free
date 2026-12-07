@@ -392,11 +392,20 @@ fn merge_suggestion_ranges(
     suggestions: &mut [horizon_client_core::suggestion::Suggestion],
 ) -> (usize, usize) {
     let clamp = |i: usize| i.min(command.len());
-    let start = suggestions.iter().map(|s| clamp(s.range.0)).min().unwrap_or(range.0);
-    let end = suggestions.iter().map(|s| clamp(s.range.1)).max().unwrap_or(range.1);
+    let start = suggestions
+        .iter()
+        .map(|s| clamp(s.range.0))
+        .min()
+        .unwrap_or(range.0);
+    let end = suggestions
+        .iter()
+        .map(|s| clamp(s.range.1))
+        .max()
+        .unwrap_or(range.1);
     for s in suggestions.iter_mut() {
         let (s0, s1) = (clamp(s.range.0), clamp(s.range.1));
-        if (s0, s1) != (start, end) && command.is_char_boundary(s0) && command.is_char_boundary(s1) {
+        if (s0, s1) != (start, end) && command.is_char_boundary(s0) && command.is_char_boundary(s1)
+        {
             s.text = format!("{}{}{}", &command[start..s0], s.text, &command[s1..end]);
             s.range = (start, end);
         }
@@ -410,7 +419,12 @@ mod merge_tests {
     use horizon_client_core::suggestion::Suggestion;
 
     fn sug(range: (usize, usize), text: &str) -> Suggestion {
-        Suggestion { range, text: text.into(), tooltip: None, int_value: None }
+        Suggestion {
+            range,
+            text: text.into(),
+            tooltip: None,
+            int_value: None,
+        }
     }
 
     #[test]

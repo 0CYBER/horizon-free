@@ -43,10 +43,9 @@ fn default_workers() -> usize {
     let asked = std::env::var(WORKERS_VARIABLE)
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok());
-    asked.unwrap_or_else(|| {
-        horizon_threads::available_parallelism().map_or(1, |n| n.get() / 6)
-    })
-    .clamp(1, MAX_WORKERS)
+    asked
+        .unwrap_or_else(|| horizon_threads::available_parallelism().map_or(1, |n| n.get() / 6))
+        .clamp(1, MAX_WORKERS)
 }
 
 /// One player's limits at the server.
@@ -188,9 +187,7 @@ impl Service {
     pub fn push(&mut self, job: Job) {
         let names = self.biome_names.clone();
         let workers = self.workers;
-        let pool = self
-            .pool
-            .get_or_insert_with(|| Pool::start(names, workers));
+        let pool = self.pool.get_or_insert_with(|| Pool::start(names, workers));
         pool.shared.push(job, Instant::now());
     }
     /// Hands the finished replies to `send`, on the game thread, so they
@@ -767,7 +764,13 @@ mod tests {
         }
     }
 
-    fn gated(until: usize) -> (Arc<Gate>, Arc<std::sync::atomic::AtomicUsize>, Arc<dyn LodSource>) {
+    fn gated(
+        until: usize,
+    ) -> (
+        Arc<Gate>,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<dyn LodSource>,
+    ) {
         let gate = Arc::new(Gate::default());
         let columns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let source = Arc::new(Gated {
@@ -835,7 +838,11 @@ mod tests {
         );
         let worked = service.worked();
         assert_eq!((worked.sample.count(), worked.hits), (1, 2));
-        assert!(lock(&service.pool.as_ref().unwrap().shared.queue).sampling.is_empty());
+        assert!(
+            lock(&service.pool.as_ref().unwrap().shared.queue)
+                .sampling
+                .is_empty()
+        );
     }
 
     #[test]

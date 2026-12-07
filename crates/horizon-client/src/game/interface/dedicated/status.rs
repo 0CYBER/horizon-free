@@ -219,7 +219,8 @@ mod tests {
     fn bare_state() -> super::super::ServerState {
         use super::super::{BanList, IpBanList, Lists, OpList, SLOW_TICK_MS, WhiteList};
         use std::sync::{Arc, Mutex, mpsc};
-        let dir = std::env::temp_dir().join(format!("horizon-control-console-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("horizon-control-console-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let lists = Lists {
             ops: OpList::new(dir.join("ops.json")),
@@ -269,13 +270,22 @@ mod tests {
         crate::game::native_guest_turn_tests::with_guests(|game| {
             use horizon_client::gamerules::vanilla::SEND_COMMAND_FEEDBACK;
             assert!(game.native_run_command("gamerule send_command_feedback false"));
-            assert!(!game.ui.rules.bool_at(SEND_COMMAND_FEEDBACK), "the rule is off");
+            assert!(
+                !game.ui.rules.bool_at(SEND_COMMAND_FEEDBACK),
+                "the rule is off"
+            );
             let mut state = bare_state();
             let reply = game.control_console(&mut state, "time query gametime");
             let text = reply["output"].to_string();
-            assert!(text.contains("The game time is"), "a success answers: {reply}");
+            assert!(
+                text.contains("The game time is"),
+                "a success answers: {reply}"
+            );
             let reply = game.control_console(&mut state, "gamerule nosuchrule");
-            assert!(!reply["output"].as_array().unwrap().is_empty(), "a failure answers: {reply}");
+            assert!(
+                !reply["output"].as_array().unwrap().is_empty(),
+                "a failure answers: {reply}"
+            );
         });
     }
 

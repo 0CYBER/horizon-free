@@ -1,0 +1,2 @@
+# The player-turn hook test boots a client Game with prepared resources.
+horizon-client game::native_hooks::player_turn::player_turn_tests::a_client_mod_cancels_and_redirects_the_player_turn lib daily resources

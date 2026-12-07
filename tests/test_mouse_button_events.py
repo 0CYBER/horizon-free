@@ -27,6 +27,7 @@ struct Game { physical_buttons: HashSet<i32>, modifiers: u32, synthetic: bool, c
               early: bool, calls: Vec<&'static str> }
 impl Game {
     fn pad_synthetic_input(&self) -> bool { self.synthetic }
+    fn pad_mod_screen_input(&self) -> bool { false }
     fn native_mouse_button_pre(&mut self, button: i32, pressed: bool, modifiers: u32, canceled: &mut bool) {
         assert_eq!((button, modifiers), (2, 5));
         assert_eq!(self.physical_buttons.contains(&button), pressed);

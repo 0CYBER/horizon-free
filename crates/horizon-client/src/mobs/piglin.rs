@@ -3162,7 +3162,9 @@ mod conversion_tests {
                 events
                     .into_iter()
                     .filter_map(|e| match e {
-                        MobEvent::Sound(sound, at, _, pitch) if sound.ends_with("converted_to_zombified") => {
+                        MobEvent::Sound(sound, at, _, pitch)
+                            if sound.ends_with("converted_to_zombified") =>
+                        {
                             Some((at, pitch))
                         }
                         _ => None,

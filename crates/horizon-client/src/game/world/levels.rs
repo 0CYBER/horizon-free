@@ -3143,7 +3143,9 @@ mod tests {
             let mut game = open_game(&mut resources, &root, &home, &world);
             let got = sizes(&mut game);
             if got != (Some(DEFAULT), Some(100.0), Some(DEFAULT)) {
-                failures.push(format!("after a reset to the default and a reopen: {got:?}"));
+                failures.push(format!(
+                    "after a reset to the default and a reopen: {got:?}"
+                ));
             }
         }
         assert!(failures.is_empty(), "reopened borders: {failures:#?}");

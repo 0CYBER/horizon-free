@@ -449,8 +449,7 @@ impl Game<'_> {
                 .iter()
                 .filter(move |m| {
                     m.alive()
-                        && r
-                            .level_players
+                        && r.level_players
                             .get(&(m.id as i32))
                             .is_some_and(|uuid| *uuid != r.profile && !r.player_is_spectator(*uuid))
                 })

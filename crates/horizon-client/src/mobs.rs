@@ -6202,7 +6202,8 @@ mod magic_absorb_tests {
     #[test]
     fn a_mob_takes_a_potions_instance_with_its_flags() {
         let mut m = witch();
-        let mut speed = crate::effects::EffectInstance::new("speed", 200, 0).with_flags(true, false);
+        let mut speed =
+            crate::effects::EffectInstance::new("speed", 200, 0).with_flags(true, false);
         speed.show_icon = false;
         assert!(m.add_effect_from("speed", speed));
         let name = "minecraft:speed";

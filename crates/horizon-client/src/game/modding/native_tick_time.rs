@@ -141,8 +141,7 @@ mod tests {
             let _rx = host_a_viewer(&mut game);
             // `observe_level` of the server tick: a hosted game, as a dedicated server is.
             game.options.dedicated = Some(Vec::new());
-            let _phase =
-                mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+            let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
             game.native_lifecycle
                 .begin_open(mod_api::Authority::IntegratedServer);
             for _ in 0..3 {

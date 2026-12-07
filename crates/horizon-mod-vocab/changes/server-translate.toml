@@ -1,0 +1,2 @@
+ids = ["method:host::config::ConfigServerHost::translate", "method:Text::render"]
+why = "Additive: ServerHost::translate(key) returns the language template a dedicated server has for a translation key, and Text::render(host) flattens a component to plain text through it, so server mods can render death and advancement messages without bundling a language file. Available to native and WebAssembly mods."

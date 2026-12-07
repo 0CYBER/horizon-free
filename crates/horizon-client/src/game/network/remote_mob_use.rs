@@ -496,7 +496,10 @@ mod tests {
         let cow = mob("minecraft:cow").unwrap();
         assert!(!mob_swings(&cow, "minecraft:wheat", 0.0), "adult: CONSUME");
         let sheep = mob("minecraft:sheep").unwrap();
-        assert!(!mob_swings(&sheep, "minecraft:shears", 0.0), "Sheep: CONSUME");
+        assert!(
+            !mob_swings(&sheep, "minecraft:shears", 0.0),
+            "Sheep: CONSUME"
+        );
     }
 
     /// `Ocelot.mobInteract` and `Bee.mobInteract` answer SUCCESS on a client

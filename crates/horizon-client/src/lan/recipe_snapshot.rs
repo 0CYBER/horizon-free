@@ -81,7 +81,8 @@ pub(super) fn network_recipes(
     damage: horizon_client_core::registries::RegistryIds,
 ) -> crate::Result<NetworkRecipes> {
     use crate::spans::startup;
-    let build = |damage| super::recipes::network_recipes(resources, overlay, defaults, sources, damage);
+    let build =
+        |damage| super::recipes::network_recipes(resources, overlay, defaults, sources, damage);
     let Some(dir) = dir() else {
         return build(damage);
     };
@@ -93,8 +94,7 @@ pub(super) fn network_recipes(
     let (built, key) = if dir.join(FILE_NAME).is_file() {
         let key = key_of(&damage);
         if let Some(key) = &key
-            && let Some(found) =
-                startup::time("sync.network_recipes.snapshot", || load(&dir, key))
+            && let Some(found) = startup::time("sync.network_recipes.snapshot", || load(&dir, key))
         {
             #[cfg(test)]
             TEST_HITS.set(TEST_HITS.get() + 1);
@@ -162,7 +162,12 @@ fn key(
         h.0.update([overlay.conditions.mod_loaded(package.id()) as u8]);
     }
     h.str("features");
-    for flag in overlay.conditions.feature_flags().into_iter().flat_map(|f| f.iter()) {
+    for flag in overlay
+        .conditions
+        .feature_flags()
+        .into_iter()
+        .flat_map(|f| f.iter())
+    {
         h.str(flag);
     }
     h.str("packs");
@@ -409,15 +414,16 @@ mod tests {
         let none = &PackOverlay::NONE;
         let defaults = horizon_world::item_defaults::read(&root).unwrap();
         let sources = crate::test_resources::server_sources(&root, none);
-        let cache = std::env::temp_dir().join(format!(
-            "horizon-network-recipes-{}",
-            std::process::id()
-        ));
+        let cache =
+            std::env::temp_dir().join(format!("horizon-network-recipes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&cache);
         TEST_DIR.with_borrow_mut(|dir| *dir = Some(cache.clone()));
         let load = || SyncData::load(&root, none, &defaults, &sources).unwrap();
         let fresh = load();
-        assert!(cache.join(FILE_NAME).exists(), "the fresh build stored a snapshot");
+        assert!(
+            cache.join(FILE_NAME).exists(),
+            "the fresh build stored a snapshot"
+        );
         assert_eq!(TEST_HITS.get(), 0);
         let from_snapshot = load();
         assert_eq!(TEST_HITS.get(), 1, "the second load read the snapshot");
@@ -434,7 +440,9 @@ mod tests {
         assert!(added.is_some());
         assert_eq!(
             added,
-            from_snapshot.advancements.recipes_added(&ids, &from_snapshot)
+            from_snapshot
+                .advancements
+                .recipes_added(&ids, &from_snapshot)
         );
     }
 }

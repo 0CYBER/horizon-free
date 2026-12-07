@@ -1635,11 +1635,11 @@ mod bed_loss_tests;
 mod bar_players_tests;
 
 #[cfg(test)]
-#[path = "tests/walk_to_village.rs"]
-mod walk_to_village_tests;
-#[cfg(test)]
 #[path = "tests/siege_origin.rs"]
 mod siege_origin_tests;
+#[cfg(test)]
+#[path = "tests/walk_to_village.rs"]
+mod walk_to_village_tests;
 
 #[cfg(test)]
 mod entity_ticking_tests {

@@ -223,7 +223,10 @@ impl Game<'_> {
                             terrain.map(|t| {
                                 move || {
                                     let density = t.density_debug_line(feet);
-                                    density.into_iter().chain(t.climate_debug_line(feet)).collect()
+                                    density
+                                        .into_iter()
+                                        .chain(t.climate_debug_line(feet))
+                                        .collect()
                                 }
                             }),
                         );

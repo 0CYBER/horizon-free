@@ -227,7 +227,10 @@ pub fn armor_tint(undyed: Option<u32>, stack: Option<&crate::items::ItemStack>) 
     let Some(undyed) = undyed else {
         return 0xFFFF_FFFF;
     };
-    match stack.and_then(|s| s.extra.as_ref()).and_then(|e| e.dyed_color) {
+    match stack
+        .and_then(|s| s.extra.as_ref())
+        .and_then(|e| e.dyed_color)
+    {
         Some(dyed) => abgr(dyed as u32),
         None if undyed == 0 => 0,
         None => abgr(undyed),

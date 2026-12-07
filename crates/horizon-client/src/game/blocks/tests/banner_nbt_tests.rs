@@ -37,7 +37,11 @@ fn a_banner_keeps_a_component_name() {
     );
     // `MapBanner.fromWorld`: the marker keeps `getCustomName`'s component.
     let marker = map_banner([1, 2, 3], Some(&entity), "minecraft:white_banner").expect("marker");
-    assert_eq!(marker.name.as_ref(), Some(&name), "the marker keeps the style");
+    assert_eq!(
+        marker.name.as_ref(),
+        Some(&name),
+        "the marker keeps the style"
+    );
     // The banner loot table's `copy_components`: `minecraft:custom_name`.
     let mut pending = Pending::default();
     pending.record([1, 2, 3], &entity, "minecraft:white_banner", None, None);

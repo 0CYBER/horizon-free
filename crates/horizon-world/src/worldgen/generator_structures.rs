@@ -2199,7 +2199,10 @@ mod tests {
             cache.insert_first(key, held(key.0));
         }
         let (chunks, lists) = cache.census();
-        assert_eq!((chunks, lists), (lists, 2 * START_HELD_LIMIT / START_SHARDS));
+        assert_eq!(
+            (chunks, lists),
+            (lists, 2 * START_HELD_LIMIT / START_SHARDS)
+        );
         assert!(cache.get(keys[0]).is_none());
         assert!(cache.get(*keys.last().unwrap()).is_some());
     }

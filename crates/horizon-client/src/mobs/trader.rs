@@ -248,11 +248,10 @@ fn push_game_event(m: &Mob, cx: &mut Cx, event: &'static str) {
 /// `ItemStack.causeUseVibration`: only for an item whose `use_effects` has
 /// `interact_vibrations` (`UseEffects.DEFAULT`, which every vanilla item has).
 fn use_vibration(m: &Mob, cx: &mut Cx, item: &str, event: &'static str) {
-    let vibrates = cx
-        .w
-        .items
-        .and_then(|items| items.items.get(item))
-        .is_none_or(|info| info.interact_vibrations);
+    let vibrates =
+        cx.w.items
+            .and_then(|items| items.items.get(item))
+            .is_none_or(|info| info.interact_vibrations);
     if vibrates {
         push_game_event(m, cx, event);
     }

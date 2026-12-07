@@ -618,7 +618,9 @@ mod tests {
             let water = registry.default_state("minecraft:water").unwrap();
             let air = registry.default_state("minecraft:air").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
-            let powder = registry.default_state("minecraft:red_concrete_powder").unwrap();
+            let powder = registry
+                .default_state("minecraft:red_concrete_powder")
+                .unwrap();
             let concrete = registry.default_state("minecraft:red_concrete").unwrap();
             for (id, pool, case) in [
                 (72, 60..=62, "a deep pool"),
@@ -658,11 +660,26 @@ mod tests {
                     saved: None,
                 });
                 game.tick_one_falling(0, &[]).unwrap();
-                assert!(game.falling.is_empty(), "{case}: it stops in its first tick");
-                assert_eq!(game.world.block(0, 62, 0), concrete, "{case}: it sets in the top water block");
+                assert!(
+                    game.falling.is_empty(),
+                    "{case}: it stops in its first tick"
+                );
+                assert_eq!(
+                    game.world.block(0, 62, 0),
+                    concrete,
+                    "{case}: it sets in the top water block"
+                );
                 let below = if pool.start() < &62 { water } else { air };
-                assert_eq!(game.world.block(0, 61, 0), below, "{case}: the cell below is untouched");
-                assert_eq!(game.world.block(0, 51, 0), air, "{case}: nothing lands on the floor");
+                assert_eq!(
+                    game.world.block(0, 61, 0),
+                    below,
+                    "{case}: the cell below is untouched"
+                );
+                assert_eq!(
+                    game.world.block(0, 51, 0),
+                    air,
+                    "{case}: nothing lands on the floor"
+                );
             }
         });
     }

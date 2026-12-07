@@ -89,7 +89,11 @@ impl Game<'_> {
         let Some(close) = after.find('>') else {
             return 0;
         };
-        self.social.discovered.get(&after[..close]).copied().unwrap_or(0)
+        self.social
+            .discovered
+            .get(&after[..close])
+            .copied()
+            .unwrap_or(0)
     }
     /// `ChatListener.handleSystemMessage`'s first check: with Hide Matched Names on (its
     /// default), a system line whose `<Name>` is a hidden or blocked player is dropped.
