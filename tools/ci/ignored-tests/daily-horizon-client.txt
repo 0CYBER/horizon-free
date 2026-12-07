@@ -244,6 +244,7 @@ horizon-client game::remote::interaction_event_tests::mapping_press_tests::input
 horizon-client game::remote::interaction_event_tests::mapping_press_tests::input_burst_tests::a_mods_burst_acts_64_entries_of_each_queue_a_tick lib daily resources
 horizon-client game::remote::interaction_event_tests::mapping_press_tests::input_burst_tests::a_players_burst_acts_on_the_next_tick_in_the_order_pressed lib daily resources
 horizon-client game::remote::interaction_event_tests::mapping_press_tests::input_burst_tests::swap_and_drop_run_before_attack lib daily resources
+horizon-client game::remote::interaction_event_tests::mapping_press_tests::input_burst_tests::creative_drop_does_not_emit_surplus_set_creative_mode_slot lib daily resources
 horizon-client game::remote::interaction_event_tests::mapping_press_tests::input_burst_tests::sprint_hit_on_boat_cart_crystal_or_shulker_bullet_slows_attacker lib daily resources
 horizon-client game::remote::interaction_event_tests::mapping_press_tests::opening_a_screen_lets_go_of_the_debug_modifier lib daily resources
 horizon-client game::remote::interaction_event_tests::mapping_press_tests::opening_a_screen_releases_mod_holds lib daily resources
