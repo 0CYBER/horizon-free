@@ -1,0 +1,2 @@
+# Boots a Game with the prepared resources to client-tick a spawner a remote player stands by.
+horizon-client game::remote::spawner_player_tests::another_player_near_a_far_spawner_spins_its_mob lib daily resources
