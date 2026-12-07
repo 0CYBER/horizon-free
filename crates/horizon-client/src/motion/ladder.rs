@@ -46,7 +46,11 @@ impl ClimbingWorld for MotionWorld<'_, '_, '_> {
         self.player.last_climbable = Some(position);
     }
     fn adjust_ladder(&mut self, position: BlockPos, state: BlockStateId, tagged: bool) -> bool {
-        let mut ladder = tagged;
+        let mut ladder = tagged
+            || self
+                .collision_binding
+                .cached_shapes()
+                .is_scaffolding_collision(state);
         native_is_ladder(
             self.loop_context,
             self.player.entity_id as u32,
@@ -138,13 +142,14 @@ impl LivingAirWorld for MotionWorld<'_, '_, '_> {
         Ok(())
     }
     fn in_scaffolding(&mut self) -> Result<bool> {
-        Ok(self
-            .assets
-            .registry
-            .state(self.block(BlockPos::containing(self.player.position)))
-            .unwrap()
-            .name
-            == "minecraft:scaffolding")
+        let state = self.block(BlockPos::containing(self.player.position));
+        Ok(
+            self.assets.registry.state(state).unwrap().name == "minecraft:scaffolding"
+                || self
+                    .collision_binding
+                    .cached_shapes()
+                    .is_scaffolding_collision(state),
+        )
     }
     fn suppressing_ladder_slide(&mut self) -> Result<bool> {
         Ok(self.player.shift_key_down && !(self.player.client_side && self.player.flying))
