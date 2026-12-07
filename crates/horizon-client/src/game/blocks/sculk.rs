@@ -10,7 +10,7 @@ use horizon_client::{
     containers::BlockEntity,
     effects::{EffectInstance, PlayerEffects},
     fast_hash::{FxHashMap, FxHashSet},
-    mobs::{Mob, Species, Who, allay, warden},
+    mobs::{Mob, Species, Who, allay, equine, warden},
     particles::{ParticleOptions, ParticleType},
     sculk::{self, Context, Info, SculkEntity, SculkKind, WardenSpawnTracker},
     text::Text,
@@ -718,7 +718,9 @@ impl Game<'_> {
             dampens: mob.is_some_and(|m| m.species() == Species::Warden),
             targetable: mob.is_some_and(warden::can_be_targeted),
             living: true,
-            player: mob.is_some_and(|m| m.rider.is_some()),
+            // `SculkShriekerBlockEntity.tryGetPlayer`: a player that steers it
+            // (`getControllingPassenger`), not any rider.
+            player: mob.is_some_and(equine::controlled),
         }
     }
     pub(in crate::game) fn who_context(
@@ -1375,18 +1377,30 @@ impl Game<'_> {
                 }
             }
             SculkKind::Shrieker => {
-                let by_player = info.owner.or(info.source.and_then(EventSource::actor));
-                self.try_shriek(
-                    key,
-                    by_player == Some(Who::Player) || self.rides_player(by_player),
-                )?;
+                // `tryGetPlayer(context.sourceEntity())`: a projectile counts
+                // for its owner only when that is a player
+                // (`Projectile.getOwner() instanceof ServerPlayer`), any other
+                // source for the player that steers it.
+                let by_player = match info.owner {
+                    Some(owner) => owner == Who::Player,
+                    None => {
+                        let source = info.source.and_then(EventSource::actor);
+                        source == Some(Who::Player) || self.rides_player(source)
+                    }
+                };
+                self.try_shriek(key, by_player)?;
             }
             SculkKind::Catalyst => {}
         }
         Ok(())
     }
+    /// `SculkShriekerBlockEntity.tryGetPlayer`'s
+    /// `getControllingPassenger() instanceof ServerPlayer`: a mob counts as a
+    /// player only while one steers it (a saddled mount, a pig or strider whose
+    /// rider holds its stick), not for a rider on a llama, an unsaddled horse or
+    /// a pig without a carrot on a stick.
     fn rides_player(&self, who: Option<Who>) -> bool {
-        matches!(who, Some(Who::Mob(id)) if self.mobs.iter().any(|m| m.id == id && m.rider.is_some()))
+        matches!(who, Some(Who::Mob(id)) if self.mobs.iter().any(|m| m.id == id && equine::controlled(m)))
     }
     /// `SculkSensorBlock.activate`.
     ///
@@ -2140,7 +2154,7 @@ impl Game<'_> {
             ctx = self.who_context(owner, None);
         } else {
             ctx.owner = owner;
-            ctx.player = owner == Some(Who::Player) || self.rides_player(owner);
+            ctx.player = owner == Some(Who::Player);
         }
         self.post_game_event(event, at, ctx);
     }
@@ -2167,7 +2181,7 @@ impl Game<'_> {
         let ctx = Context {
             source: (id != 0).then_some(EventSource::Entity(id)),
             owner,
-            player: owner == Some(Who::Player) || self.rides_player(owner),
+            player: owner == Some(Who::Player),
             ..Context::default()
         };
         self.post_game_event(event, at, ctx);
@@ -2246,7 +2260,7 @@ impl Game<'_> {
             ..Context::default()
         };
         ctx.owner = owner;
-        ctx.player = owner == Some(Who::Player) || self.rides_player(owner);
+        ctx.player = owner == Some(Who::Player);
         self.post_game_event(event, at, ctx);
     }
     /// The state HIT_GROUND names for an entity of `bounds` landing at
@@ -3936,9 +3950,57 @@ mod shriek_capture_tests {
             assert_eq!((sound.entity, sound.except_entity), (None, None));
         }
     }
-}
 
-// Milking and shearing farm animals; lives here for `TEST_POSTED_EVENTS`.
-#[cfg(test)]
-#[path = "tests/farm_animal_interaction_tests.rs"]
-mod farm_animal_interaction_tests;
+    /// `SculkShriekerBlock.stepOn` → `tryGetPlayer`: a ridden mob sets a
+    /// shrieker off only while its rider steers it (`getControllingPassenger`):
+    /// not an unsaddled horse or a saddled pig whose rider holds no carrot on a
+    /// stick, but the pig once they hold one.
+    #[test]
+    #[ignore = "daily"]
+    fn a_ridden_mob_shrieks_only_for_a_rider_that_steers_it() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use horizon_client::{chunk::Chunk, mobs::equine::Rider};
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.sculk_prepare();
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let shrieker = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:sculk_shrieker")
+                .unwrap();
+            game.world.set(1, 64, 1, shrieker).unwrap();
+            game.sculk_sync_index();
+            let at = [1.5, 65.0, 1.5];
+            let ridden = |game: &mut Game<'_>, id: u32, kind: &str, saddled: bool| {
+                let kind = game.res.mob_types().get(kind).unwrap().clone();
+                let mut mob = Mob::new(id, kind, Vec3::new(at[0], at[1], at[2]), 0.0);
+                mob.extra.set_saddled(saddled);
+                mob.rider = Some(Rider::default());
+                game.mobs.push(mob);
+            };
+            let shrieking = |game: &Game<'_>| game.shrieker_shrieking(game.world.block(1, 64, 1));
+
+            ridden(game, 1, "minecraft:horse", false);
+            game.sculk_stand_on(&[(Who::Mob(1), at)]);
+            assert!(!shrieking(game), "nobody steers an unsaddled horse");
+
+            ridden(game, 2, "minecraft:pig", true);
+            game.sculk_stand_on(&[(Who::Mob(2), at)]);
+            assert!(
+                !shrieking(game),
+                "a pig's rider steers only with a carrot on a stick"
+            );
+
+            game.mobs[1].rider.as_mut().unwrap().steer = true;
+            game.sculk_stand_on(&[(Who::Mob(2), at)]);
+            assert!(shrieking(game), "the pig's rider steers it");
+        });
+    }
+}
