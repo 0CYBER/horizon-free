@@ -102,8 +102,16 @@ pub fn main() -> horizon_client::Result<()> {
                 for (slot_name, item) in pass.as_object().into_iter().flatten() {
                     equipment.set(slot(slot_name), stack(item));
                 }
-                live.collect_equipment_changes(&catalog, entity, equipment, &items, seed)
-                    .unwrap();
+                // The cases' stacks carry no enchantments.
+                live.collect_equipment_changes(
+                    &catalog,
+                    entity,
+                    equipment,
+                    &items,
+                    &horizon_items::enchant::Enchantments::default(),
+                    seed,
+                )
+                .unwrap();
             }
         };
         let (reads, saved_tag) = if entity == "minecraft:armor_stand" {

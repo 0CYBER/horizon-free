@@ -474,7 +474,12 @@ impl UnspawnedMobEdits for Edits<'_, '_> {
             if !m.set_equipment_stack(slot as usize, stack) {
                 return Err(UnspawnedMobError::Unsupported);
             }
-            collect_equipment(&game.motion.attributes, world_items!(game), m);
+            collect_equipment(
+                &game.motion.attributes,
+                world_items!(game),
+                &world_stations!(game).enchantments,
+                m,
+            );
             Ok(())
         })
     }
@@ -580,6 +585,7 @@ impl Edits<'_, '_> {
             write_unspawned_attribute(
                 &game.motion.attributes,
                 world_items!(game),
+                &world_stations!(game).enchantments,
                 m,
                 &attribute.to_string(),
                 write,

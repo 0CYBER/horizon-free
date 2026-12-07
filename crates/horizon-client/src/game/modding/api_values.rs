@@ -869,6 +869,7 @@ mod attribute_boundary_tests {
                 "minecraft:armor_stand",
                 &equipment,
                 &items,
+                &horizon_items::enchant::Enchantments::default(),
                 Vec::new,
             )
             .unwrap();

@@ -1,5 +1,5 @@
-//! The item modifiers of the live attribute maps of mobs, armor stands and the
-//! dragon (`LivingEntity.collectEquipmentChanges`). The map and the NBT are in
+//! The item and enchantment modifiers of the live attribute maps of mobs, armor
+//! stands and the dragon (`LivingEntity.collectEquipmentChanges`). The map and the NBT are in
 //! `horizon_client::living_attributes`.
 use super::Game;
 use super::commands::Target;
@@ -7,7 +7,7 @@ use horizon_client::mobs::{
     Mob,
     finalize::{self, Attr, Op},
 };
-use horizon_items::items::Items;
+use horizon_items::{enchant::Enchantments, items::Items};
 use horizon_world::attributes::{
     AttributeError, Instance, Modifier, Observer, Operation,
     entity::{AttributeId, Catalog},
@@ -19,8 +19,15 @@ use std::sync::Arc;
 /// the map holds swaps the old stack's attribute modifiers for the new one's,
 /// full stacks with their components compared, as the tick's pass and a write
 /// both run it. The map is taken out so the seed can read the mob.
-pub(in crate::game) fn collect_equipment(catalog: &Arc<Catalog>, items: &Items, m: &mut Mob) {
+pub(in crate::game) fn collect_equipment(
+    catalog: &Arc<Catalog>,
+    items: &Items,
+    enchantments: &Enchantments,
+    m: &mut Mob,
+) {
     horizon_client::mobs::armor::prepare(m, catalog);
+    // A loot-equipped piece's enchantments are in the gear store only.
+    let worn = finalize::worn_equipment(m);
     let mut live = std::mem::take(&mut m.extra.live);
     let seed = || {
         horizon_client::entity_nbt::attribute_entries(m)
@@ -28,8 +35,14 @@ pub(in crate::game) fn collect_equipment(catalog: &Arc<Catalog>, items: &Items, 
             .map(|(_, entry)| entry)
             .collect()
     };
-    let changed =
-        live.collect_equipment_changes(catalog, &m.kind.id, &m.extra.equipment, items, seed);
+    let changed = live.collect_equipment_changes(
+        catalog,
+        &m.kind.id,
+        worn.as_ref().unwrap_or(&m.extra.equipment),
+        items,
+        enchantments,
+        seed,
+    );
     warn_failed(m.id, &m.kind.id, changed);
     m.extra.live = live;
 }
@@ -56,12 +69,13 @@ fn write_own_attribute(m: &mut Mob, a: Attr, write: AttributeWrite) -> bool {
 pub(in crate::game) fn write_unspawned_attribute(
     catalog: &Arc<Catalog>,
     items: &Items,
+    enchantments: &Enchantments,
     m: &mut Mob,
     name: &str,
     write: AttributeWrite,
 ) -> Option<bool> {
     let done = write_own_attribute(m, own_attribute(m, name)?, write);
-    collect_equipment(catalog, items, m);
+    collect_equipment(catalog, items, enchantments, m);
     Some(done)
 }
 
@@ -77,11 +91,12 @@ impl Game<'_> {
         }
         let catalog = self.motion.attributes.clone();
         let items = world_items!(self);
+        let enchantments = &*world_stations!(self).enchantments;
         for m in self.mobs.iter_mut().filter(|m| !m.removed) {
             if m.extra.equipment.is_empty() && !m.extra.live.has_worn() {
                 continue;
             }
-            collect_equipment(&catalog, items, m);
+            collect_equipment(&catalog, items, enchantments, m);
         }
         for i in 0..self.armor_stands.len() {
             // Looked at without a `&mut`, which the list counts as a touch: most stands wear
@@ -96,6 +111,7 @@ impl Game<'_> {
                 "minecraft:armor_stand",
                 &a.equipment,
                 items,
+                enchantments,
                 Vec::new,
             );
             warn_failed(a.id, "minecraft:armor_stand", changed);
@@ -108,6 +124,7 @@ impl Game<'_> {
                 "minecraft:ender_dragon",
                 &d.equipment,
                 items,
+                enchantments,
                 Vec::new,
             );
             warn_failed(d.id, "minecraft:ender_dragon", changed);
@@ -124,10 +141,11 @@ impl Game<'_> {
         }
         let catalog = self.motion.attributes.clone();
         let items = world_items!(self);
+        let enchantments = &*world_stations!(self).enchantments;
         let Some(m) = self.mobs.iter_mut().find(|m| m.id == id && !m.removed) else {
             return;
         };
-        collect_equipment(&catalog, items, m);
+        collect_equipment(&catalog, items, enchantments, m);
     }
 }
 

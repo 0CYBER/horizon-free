@@ -374,6 +374,9 @@ use glide::update_fall_flying;
 #[path = "cramming_tests.rs"]
 mod cramming_tests;
 #[cfg(test)]
+#[path = "gear_attribute_tests.rs"]
+mod gear_attribute_tests;
+#[cfg(test)]
 #[path = "wet_fire_tests.rs"]
 mod wet_fire_tests;
 
@@ -2045,6 +2048,20 @@ fn keeps_its_air(m: &Mob) -> bool {
     m.species() == Species::IronGolem
 }
 
+/// `LivingEntity.decreaseAirSupply`: the air one tick of drowning costs. With
+/// an `oxygen_bonus` (a Respiration helmet's), a draw of the mob's random keeps
+/// the air when it is at least `1 / (bonus + 1)`; with none, nothing is drawn.
+fn decrease_air_supply(m: &mut Mob, w: &MobWorld) -> i32 {
+    let default = m
+        .kind
+        .attributes
+        .get("minecraft:oxygen_bonus")
+        .copied()
+        .unwrap_or(0.0);
+    let bonus = m.live_attribute(w.attributes, "minecraft:oxygen_bonus", default);
+    i32::from(!(bonus > 0.0 && m.random.next_double() >= 1.0 / (bonus + 1.0)))
+}
+
 /// Entity.baseTick + LivingEntity.baseTick + Mob.baseTick.
 fn base_tick(
     m: &mut Mob,
@@ -2136,9 +2153,17 @@ fn base_tick(
             let drowns = submerged && !can_breathe_under_water(m) && !water_breathing && !nautilus;
             let held = submerged && nautilus && !water_breathing;
             let max = m.max_air_supply();
+            // `decreaseAirSupply` runs, and draws, only while the mob drowns.
+            let consume = if keeps_its_air(m) {
+                0
+            } else if drowns {
+                decrease_air_supply(m, w)
+            } else {
+                1
+            };
             let vanilla = Breath {
                 can_breathe: !drowns,
-                consume: if keeps_its_air(m) { 0 } else { 1 },
+                consume,
                 // `increaseAirSupply`: four a tick, except the dolphin's own, which
                 // hands back the whole 4800 maximum however little air it has.
                 refill: if drowns || held {
