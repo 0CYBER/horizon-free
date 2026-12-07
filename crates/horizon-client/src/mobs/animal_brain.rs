@@ -1991,10 +1991,20 @@ fn compute_path(
     }
     false
 }
-/// `AnimalPanic.getPanicPos`: on land 5 blocks out and 4 up or down, or
-/// for a flyer the air and water around it ahead (water first when burning
-/// is not reproduced: no fire reaches these scenarios).
+/// `AnimalPanic.getPanicPos`: the nearest water while burning, else on land
+/// 5 blocks out and 4 up or down, or for a flyer the air and water around
+/// it ahead.
 fn panic_pos(m: &mut Mob, w: &MobWorld, fly: bool) -> Option<[f64; 3]> {
+    if m.fire_ticks > 0
+        && let Some(p) = super::goals::animal_water_pos(m, w, 5)
+    {
+        // `Vec3.atBottomCenterOf`.
+        return Some([
+            f64::from(p[0]) + 0.5,
+            f64::from(p[1]),
+            f64::from(p[2]) + 0.5,
+        ]);
+    }
     if fly {
         let view = m.view_vector();
         m.air_and_water_random_pos(w, 5, 4, 0, view[0], view[2])
