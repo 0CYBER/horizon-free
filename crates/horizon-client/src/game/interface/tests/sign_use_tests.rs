@@ -34,6 +34,16 @@ fn held(name: &str, count: u32, block: &str) -> ItemStack {
 /// at [2, 4, 3] with `stack` in hand, as `Minecraft.startUseItem` does; the
 /// game events the click posted.
 fn click_sign(game: &mut crate::game::Game<'_>, sign: SignData, stack: ItemStack) -> Vec<Posted> {
+    click_sign_as(game, GameMode::Adventure, sign, stack)
+}
+
+/// [`click_sign`] by a player in `mode`.
+fn click_sign_as(
+    game: &mut crate::game::Game<'_>,
+    mode: GameMode,
+    sign: SignData,
+    stack: ItemStack,
+) -> Vec<Posted> {
     let registry = game.pack.assets.registry;
     let sign_state = registry.default_state("minecraft:oak_sign").unwrap();
     game.world.set(2, 4, 3, sign_state).unwrap();
@@ -41,7 +51,7 @@ fn click_sign(game: &mut crate::game::Game<'_>, sign: SignData, stack: ItemStack
     game.world
         .block_entities
         .insert((2, 4, 3), BlockEntity::Sign(sign));
-    game.set_mode(GameMode::Adventure);
+    game.set_mode(mode);
     *game.held_mut() = Some(stack);
     crate::game::sculk::TEST_POSTED_EVENTS.with(|events| *events.borrow_mut() = Some(Vec::new()));
     let hit = crate::game::Hit {
@@ -152,4 +162,69 @@ fn a_waxed_sign_or_a_click_command_keeps_the_adventure_click() {
         !events.iter().any(|e| e.0 == "minecraft:block_place"),
         "{events:?}"
     );
+}
+
+/// A player who may build still gets PASS from `SignBlock.useWithoutItem`
+/// when the editor would not open: the faced side has a line that is not
+/// plain text (`SignText.hasEditableText`), or another player is editing the
+/// sign (`otherPlayerIsEditingSign`). The held block then places against the
+/// sign; a plain sign nobody edits opens the editor and keeps the click.
+#[test]
+fn a_sign_a_builder_cannot_edit_passes_the_click_to_the_held_block() {
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
+        return;
+    };
+    let stone = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:stone")
+        .unwrap();
+
+    let mut translated = SignData::default();
+    translated.front.lines[0] = "Stick".into();
+    translated.front.saved[0] = Some(horizon_client::signs::SavedLine {
+        text: "Stick".into(),
+        component: Tag::compound([("translate", Tag::String("item.minecraft.stick".into()))]),
+    });
+    let events = click_sign_as(
+        &mut game,
+        GameMode::Survival,
+        translated,
+        ItemStack::new("minecraft:stone", 2),
+    );
+    assert_eq!(game.world.block(2, 4, 4), stone, "placed against the sign");
+    assert_eq!(game.held().map(|s| s.count), Some(1), "one stone is used");
+    assert!(
+        events.iter().any(|e| e.0 == "minecraft:block_place"),
+        "{events:?}"
+    );
+
+    let edited = SignData {
+        allowed_editor: Some(0x1234_5678_9abc_def0),
+        ..SignData::default()
+    };
+    click_sign_as(
+        &mut game,
+        GameMode::Survival,
+        edited,
+        ItemStack::new("minecraft:stone", 2),
+    );
+    assert_eq!(
+        game.world.block(2, 4, 4),
+        stone,
+        "placed beside another's editor"
+    );
+    assert_eq!(game.held().map(|s| s.count), Some(1), "one stone is used");
+
+    // A plain sign nobody edits: the editor opens and the click ends there.
+    click_sign_as(
+        &mut game,
+        GameMode::Survival,
+        SignData::default(),
+        ItemStack::new("minecraft:stone", 2),
+    );
+    assert_ne!(game.world.block(2, 4, 4), stone, "the editor keeps it");
+    assert_eq!(game.held().map(|s| s.count), Some(2), "nothing is used");
 }
