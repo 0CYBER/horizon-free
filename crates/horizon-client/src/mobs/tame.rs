@@ -168,6 +168,10 @@ impl NonTameTarget {
                 Who::Player => false,
                 Who::Mob(id) => w.seen(id).is_some_and(f),
             },
+            Prey::PlayerOrSpecies(list) => match who {
+                Who::Player => true,
+                Who::Mob(id) => w.seen(id).is_some_and(|s| list.contains(&s.species)),
+            },
         }
     }
 }

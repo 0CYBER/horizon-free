@@ -1,0 +1,2 @@
+# A guardian targets the nearest of the player, squid and axolotls (#20740), using prepared vanilla resources.
+horizon-client-lib mobs::guardian_tests::a_guardian_targets_the_nearest_of_the_player_and_an_axolotl lib daily resources
