@@ -66,6 +66,14 @@ impl Behaviours {
     pub(crate) fn in_set(&self, state: BlockStateId, set: &BlockSet) -> bool {
         set.contains(self.table.block(state))
     }
+    /// `BlockState.is(TagKey)` against the open world's block tags: the tags its data packs
+    /// merged over vanilla's once a world installed them (`set_live_features`), else vanilla's.
+    pub(crate) fn in_world_tag(&self, state: BlockStateId, tag: &str) -> bool {
+        match self.live_features() {
+            Some(features) => features.block_tag_contains(tag, self.table.name(state)),
+            None => self.tag(tag).is_some_and(|set| self.in_set(state, set)),
+        }
+    }
     pub(crate) fn is_block(&self, state: BlockStateId, block: BlockId) -> bool {
         self.table.is(state, block)
     }

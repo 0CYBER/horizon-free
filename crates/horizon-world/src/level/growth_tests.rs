@@ -942,6 +942,50 @@ fn sniffer_eggs_crack_twice_then_hatch_a_snifflet() {
         }
     )));
 }
+/// `SnifferEggBlock.hatchBoost`: the ground under a placed egg is tested
+/// against the world's `#sniffer_egg_hatch_boost`, so a data pack that replaces
+/// it with pale moss makes pale moss boost (level event 3009) and moss not.
+#[test]
+#[ignore = "daily"]
+fn a_data_pack_s_hatch_boost_tag_picks_the_ground_that_hatches_sooner() {
+    use crate::worldgen::overrides::WorldgenOverrides;
+    let Some(base) = fixture() else { return };
+    let root = std::env::var_os("HORIZON_RESOURCES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.local/horizon-client")
+                .join(horizon_core::VANILLA_VERSION)
+        });
+    let mut overrides = WorldgenOverrides::default();
+    overrides.add_tag(
+        "block_tags",
+        "minecraft:sniffer_egg_hatch_boost",
+        "file/pale",
+        r#"{"replace":true,"values":["minecraft:pale_moss_block"]}"#.into(),
+    );
+    let data = GeneratorData::load_with(&root.join("worldgen"), base.registry, &overrides)
+        .expect("worldgen data");
+    let behaviours = Behaviours::load(base.registry, &root).expect("behaviours");
+    let features = LiveFeatures::new(&data).expect("features").expect("bundle");
+    behaviours.set_live_features(Arc::new(features));
+    let f: &'static Fixture = Box::leak(Box::new(Fixture {
+        registry: base.registry,
+        behaviours,
+    }));
+    for (ground, boosted) in [("pale_moss_block", true), ("moss_block", false)] {
+        let mut w = World::new(f, 5);
+        w.floor(ground, 1);
+        let pos = BlockPos::new(0, 64, 0);
+        let egg = w.id("sniffer_egg", &[]);
+        f.behaviours
+            .set_block(&mut w.level, &mut w.ticks, pos, egg, flags::UPDATE_ALL);
+        let particles = w.level.events.iter().any(|e| {
+            matches!(e, LevelEvent::LevelEvent { id: 3009, pos: at, .. } if *at == pos)
+        });
+        assert_eq!(particles, boosted, "{ground}");
+    }
+}
 #[test]
 fn a_non_strict_template_updates_its_shapes_and_neighbours() {
     use crate::worldgen::structure::{BlockInfo, Mirror, Rotation, StructureTemplate, save_nbt};

@@ -345,7 +345,6 @@ named_blocks! {
     torchflower = "torchflower",
     pitcher_plant = "pitcher_plant",
     pitcher_crop = "pitcher_crop",
-    moss_block = "moss_block",
     short_grass = "short_grass",
     tall_grass = "tall_grass",
     fern = "fern",
