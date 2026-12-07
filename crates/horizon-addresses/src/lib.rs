@@ -27,6 +27,10 @@ pub const OFFICIAL_SERVER_STATUS: &str = "play.playhorizon.dev:24454";
 /// files sends the player there.
 pub const WEBSITE: &str = "https://playhorizon.dev";
 
+/// The launcher's download page, named when the game refuses a folder the launcher never
+/// registered (a launcher too old to register it).
+pub const LAUNCHER_DOWNLOAD: &str = "https://playhorizon.dev/download";
+
 /// Minecraft's product links, offered by the official build's Mods screen.
 pub const MINECRAFT_WEBSITE: &str = "https://minecraft.net";
 pub const MINECRAFT_ISSUES: &str = "https://bugs.mojang.com";

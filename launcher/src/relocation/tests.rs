@@ -194,6 +194,7 @@ fn a_non_ascii_command_line_does_not_stop_the_process_check() {
     let fixture = Fixture::new();
     let result = ensure_idle(&fixture.roots("source"));
     let _ = other.kill();
+    let _ = other.wait();
     // A game or build running on this machine is a fair answer; a list it couldn't read is not.
     if let Err(error) = result {
         assert!(error.starts_with("Close games"), "{error}");
