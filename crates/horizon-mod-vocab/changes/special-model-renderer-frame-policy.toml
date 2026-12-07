@@ -1,0 +1,3 @@
+ids = ["method:SpecialModelRenderer::extract", "type:SpecialModelPart"]
+why = "Adds optional per-layer item display transforms (ItemModelTransform / SpecialModelPart::item_transform) and per-frame extraction policy (SpecialModelContext::FRAME via SpecialModelRenderers::register_with_context) to special item model renderers."
+migrate = "Rebuild wasm mods against the new SDK; SpecialModelPart::new and SpecialModelRenderers::register keep their existing signatures and defaults (item_transform defaults to None and context defaults to SpecialModelContext::STACK)."

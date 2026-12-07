@@ -10,6 +10,56 @@ use crate::wire::{Reader, Wire, WireError, Writer};
 use crate::{ClientHost, ItemStack, Tag};
 use std::{collections::BTreeMap, sync::Arc};
 
+/// A per-layer item display transform (rotation in degrees, translation in blocks, scale),
+/// matching a model JSON `display` entry (`ItemTransform`).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+pub struct ItemModelTransform {
+    /// Euler rotation in degrees `[x, y, z]`.
+    pub rotation: [f32; 3],
+    /// Translation in blocks `[x, y, z]`.
+    pub translation: [f32; 3],
+    /// Scale factors `[x, y, z]`.
+    pub scale: [f32; 3],
+}
+
+impl ItemModelTransform {
+    /// Identity display transform (no rotation, no translation, unit scale).
+    pub const IDENTITY: Self = Self {
+        rotation: [0.0; 3],
+        translation: [0.0; 3],
+        scale: [1.0; 3],
+    };
+
+    /// A display transform with the given rotation (degrees), translation (blocks), and scale.
+    pub const fn new(rotation: [f32; 3], translation: [f32; 3], scale: [f32; 3]) -> Self {
+        Self {
+            rotation,
+            translation,
+            scale,
+        }
+    }
+}
+
+/// What a [`SpecialModelRenderer`]'s answer depends on, choosing its caching policy.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
+pub enum SpecialModelContext {
+    /// Answer depends only on stack and model configuration; cached across frames while the
+    /// stack is unchanged (the default).
+    #[default]
+    Stack,
+    /// Answer depends on per-frame state (such as animation time); re-extracted on each frame.
+    Frame,
+}
+
+impl SpecialModelContext {
+    /// Stack-only caching policy (alias for [`Self::Stack`]).
+    pub const STACK: Self = Self::Stack;
+    /// Per-frame extraction policy (alias for [`Self::Frame`]).
+    pub const FRAME: Self = Self::Frame;
+}
+
 /// One resource model a special model renderer draws.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
@@ -22,6 +72,9 @@ pub struct SpecialModelPart {
     /// ARGB per tint index, as an item model's `tints`: a quad with a tint index past them, or
     /// none, draws white.
     pub tints: Vec<u32>,
+    /// Optional per-layer item display transform; when `None`, inherits the special model's
+    /// `base` display transform for the active display context.
+    pub item_transform: Option<ItemModelTransform>,
 }
 
 impl SpecialModelPart {
@@ -34,6 +87,7 @@ impl SpecialModelPart {
             model: model.into(),
             transform: Self::IDENTITY,
             tints: Vec::new(),
+            item_transform: None,
         }
     }
 
@@ -55,6 +109,76 @@ impl SpecialModelPart {
     pub fn with_tints(mut self, tints: Vec<u32>) -> Self {
         self.tints = tints;
         self
+    }
+
+    /// Gives this part its own item display transform instead of inheriting the base model's.
+    pub fn with_item_transform(mut self, item_transform: ItemModelTransform) -> Self {
+        self.item_transform = Some(item_transform);
+        self
+    }
+}
+
+/// One rendered layer of a special item model, optionally owning its own item display transform.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+pub struct ItemModelLayer {
+    /// The model's id (`mymod:item/skillet_pan`), a model file of the packs.
+    pub model: String,
+    /// Row-major 3×4 affine transform in the special model's space.
+    pub transform: [f32; 12],
+    /// ARGB per tint index.
+    pub tints: Vec<u32>,
+    /// Optional per-layer item display transform; when `None`, inherits the special model's
+    /// `base` display transform for the active display context.
+    pub item_transform: Option<ItemModelTransform>,
+}
+
+impl ItemModelLayer {
+    /// `model` where the special model is, untinted and inheriting the base display transform.
+    pub fn new(model: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            transform: SpecialModelPart::IDENTITY,
+            tints: Vec::new(),
+            item_transform: None,
+        }
+    }
+
+    /// The layer drawn under `transform` (row-major 3×4 affine).
+    pub fn with_transform(mut self, transform: [f32; 12]) -> Self {
+        self.transform = transform;
+        self
+    }
+
+    /// The layer moved by `by`, in blocks, after its transform.
+    pub fn translated(mut self, by: [f32; 3]) -> Self {
+        self.transform[3] += by[0];
+        self.transform[7] += by[1];
+        self.transform[11] += by[2];
+        self
+    }
+
+    /// The layer tinted per tint index (ARGB).
+    pub fn with_tints(mut self, tints: Vec<u32>) -> Self {
+        self.tints = tints;
+        self
+    }
+
+    /// Gives this layer its own item display transform instead of inheriting the base model's.
+    pub fn with_item_transform(mut self, item_transform: ItemModelTransform) -> Self {
+        self.item_transform = Some(item_transform);
+        self
+    }
+}
+
+impl From<SpecialModelPart> for ItemModelLayer {
+    fn from(part: SpecialModelPart) -> Self {
+        Self {
+            model: part.model,
+            transform: part.transform,
+            tints: part.tints,
+            item_transform: part.item_transform,
+        }
     }
 }
 
@@ -98,6 +222,16 @@ pub trait SpecialModelRenderers {
     /// earlier one, whichever mod made it, as in NeoForge; the game logs both mods' ids. An id
     /// that is not `<namespace>:<path>` is logged and left out.
     fn register(&mut self, kind: String, renderer: Arc<dyn SpecialModelRenderer>);
+
+    /// Like [`Self::register`], choosing the renderer's caching policy (`context`):
+    /// [`SpecialModelContext::STACK`] caches answers across frames while the stack is unchanged;
+    /// [`SpecialModelContext::FRAME`] re-extracts on every frame.
+    fn register_with_context(
+        &mut self,
+        kind: String,
+        context: SpecialModelContext,
+        renderer: Arc<dyn SpecialModelRenderer>,
+    );
 }
 
 // no wire: a report the game logs at registration; it holds `&'static` mod ids and never crosses to a guest.
@@ -118,15 +252,34 @@ pub struct ReplacedSpecialModelRenderer {
 #[derive(Default)]
 // exhaustive: its fields are private; the game builds it
 pub struct SpecialModelRendererRegistry {
-    renderers: BTreeMap<String, (Option<&'static str>, Arc<dyn SpecialModelRenderer>)>,
+    renderers: BTreeMap<
+        String,
+        (
+            Option<&'static str>,
+            SpecialModelContext,
+            Arc<dyn SpecialModelRenderer>,
+        ),
+    >,
     replaced: Vec<ReplacedSpecialModelRenderer>,
     initial: Vec<(String, Option<&'static str>)>,
 }
 
 impl SpecialModelRenderers for SpecialModelRendererRegistry {
     fn register(&mut self, kind: String, renderer: Arc<dyn SpecialModelRenderer>) {
+        self.register_with_context(kind, SpecialModelContext::STACK, renderer);
+    }
+
+    fn register_with_context(
+        &mut self,
+        kind: String,
+        context: SpecialModelContext,
+        renderer: Arc<dyn SpecialModelRenderer>,
+    ) {
         let later = crate::content::crash::current_native_mod();
-        if let Some((earlier, _)) = self.renderers.insert(kind.clone(), (later, renderer)) {
+        if let Some((earlier, _, _)) = self
+            .renderers
+            .insert(kind.clone(), (later, context, renderer))
+        {
             self.replaced.push(ReplacedSpecialModelRenderer {
                 kind,
                 earlier,
@@ -158,7 +311,23 @@ impl SpecialModelRendererRegistry {
         let renderers = self
             .renderers
             .into_iter()
-            .map(|(kind, (_, renderer))| (kind, renderer))
+            .map(|(kind, (_, _, renderer))| (kind, renderer))
+            .collect();
+        (renderers, self.replaced)
+    }
+
+    /// Each type's `(context, renderer)` pair, the last registration of a type winning, and the
+    /// registrations that replaced an earlier one.
+    pub fn into_renderers_with_context(
+        self,
+    ) -> (
+        BTreeMap<String, (SpecialModelContext, Arc<dyn SpecialModelRenderer>)>,
+        Vec<ReplacedSpecialModelRenderer>,
+    ) {
+        let renderers = self
+            .renderers
+            .into_iter()
+            .map(|(kind, (_, context, renderer))| (kind, (context, renderer)))
             .collect();
         (renderers, self.replaced)
     }
@@ -212,5 +381,36 @@ mod tests {
             [2.0, 0.0, 0.0, 1.5, 0.0, 2.0, 0.0, 0.25, 0.0, 0.0, 2.0, 0.0]
         );
         assert_eq!(part.tints, [0xFF00_FF00]);
+    }
+
+    #[test]
+    fn layer_owns_item_transform_and_context_defaults_to_stack() {
+        assert_eq!(SpecialModelContext::default(), SpecialModelContext::STACK);
+        assert_ne!(SpecialModelContext::STACK, SpecialModelContext::FRAME);
+
+        let transform = ItemModelTransform::new([10.0, 20.0, 30.0], [0.1, 0.2, 0.3], [0.5; 3]);
+        let layer = ItemModelLayer::new("a:item/blade").with_item_transform(transform);
+        assert_eq!(layer.model, "a:item/blade");
+        assert_eq!(layer.item_transform, Some(transform));
+
+        let converted = ItemModelLayer::from(SpecialModelPart::new("a:item/hilt"));
+        assert_eq!(converted.model, "a:item/hilt");
+        assert_eq!(converted.item_transform, None);
+
+        let converted_with_t = ItemModelLayer::from(
+            SpecialModelPart::new("a:item/hilt").with_item_transform(transform),
+        );
+        assert_eq!(converted_with_t.item_transform, Some(transform));
+
+        let mut registry = SpecialModelRendererRegistry::default();
+        registry.register("a:static".into(), Arc::new(Nothing));
+        registry.register_with_context(
+            "a:animated".into(),
+            SpecialModelContext::FRAME,
+            Arc::new(Nothing),
+        );
+        let (renderers, _) = registry.into_renderers_with_context();
+        assert_eq!(renderers["a:static"].0, SpecialModelContext::STACK);
+        assert_eq!(renderers["a:animated"].0, SpecialModelContext::FRAME);
     }
 }

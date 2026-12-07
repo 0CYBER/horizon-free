@@ -554,7 +554,7 @@ fn register_special_model_renderers() {
             );
         }
     }
-    let (mut renderers, replaced) = registry.into_renderers();
+    let (mut renderers, replaced) = registry.into_renderers_with_context();
     for replaced in replaced {
         let name = |id: Option<&str>| id.unwrap_or("the game").to_owned();
         log::warn!(
@@ -568,9 +568,13 @@ fn register_special_model_renderers() {
     let kept = horizon_assets::item_model::register_special_model_types(
         renderers.keys().cloned().collect(),
     );
-    super::native_special_renderers::register(
+    super::native_special_renderers::register_with_context(
         kept.into_iter()
-            .filter_map(|kind| renderers.remove(&kind).map(|renderer| (kind, renderer)))
+            .filter_map(|kind| {
+                renderers
+                    .remove(&kind)
+                    .map(|(context, renderer)| (kind, context, renderer))
+            })
             .collect(),
     );
 }

@@ -26,6 +26,7 @@ impl ItemEnv for Pan<'_> {
             model: model.to_owned(),
             pose: horizon_assets::math::Mat4::translation([0.25, 0.0, 0.0]),
             tints: vec![0xFFCC_2211_u32 as i32],
+            item_transform: None,
         };
         let parts = match stack.count {
             1 => vec![part("spt:item/a")],

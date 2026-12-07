@@ -15,7 +15,10 @@ use horizon_assets::{
 };
 use horizon_client::fast_hash::{FxHashMap, FxHasher};
 use horizon_core::nbt::Tag;
-use mod_api::{ClientHost, MAX_SPECIAL_MODEL_PARTS, SpecialModelPart, SpecialModelRenderer};
+use mod_api::{
+    ClientHost, ItemModelLayer, MAX_SPECIAL_MODEL_PARTS, SpecialModelContext, SpecialModelPart,
+    SpecialModelRenderer,
+};
 use serde_json::Value;
 use std::{
     hash::{Hash, Hasher},
@@ -24,7 +27,8 @@ use std::{
 
 /// The registrations, by slot ([`SpecialModelSlot`]): each type and its renderer, kept once at
 /// start.
-static REGISTERED: OnceLock<Vec<(String, Resolved<dyn SpecialModelRenderer>)>> = OnceLock::new();
+static REGISTERED: OnceLock<Vec<(String, SpecialModelContext, Resolved<dyn SpecialModelRenderer>)>> =
+    OnceLock::new();
 
 /// The prepared answers of the stacks drawn since the last frame began.
 static ANSWERS: LazyLock<Mutex<Answers>> = LazyLock::new(Mutex::default);
@@ -34,12 +38,25 @@ fn answers() -> MutexGuard<'static, Answers> {
 }
 
 /// Keeps the mods' registrations in slot order, once per process (false when they already were).
+#[allow(dead_code)]
 pub(super) fn register(renderers: Vec<(String, Arc<dyn SpecialModelRenderer>)>) -> bool {
+    register_with_context(
+        renderers
+            .into_iter()
+            .map(|(kind, renderer)| (kind, SpecialModelContext::STACK, renderer))
+            .collect(),
+    )
+}
+
+/// Keeps the mods' registrations and caching contexts in slot order, once per process.
+pub(super) fn register_with_context(
+    renderers: Vec<(String, SpecialModelContext, Arc<dyn SpecialModelRenderer>)>,
+) -> bool {
     REGISTERED
         .set(
             renderers
                 .into_iter()
-                .map(|(kind, renderer)| (kind, Resolved::new(renderer)))
+                .map(|(kind, context, renderer)| (kind, context, Resolved::new(renderer)))
                 .collect(),
         )
         .is_ok()
@@ -48,7 +65,7 @@ pub(super) fn register(renderers: Vec<(String, Arc<dyn SpecialModelRenderer>)>) 
 /// On every resource reload: the renderers that failed are asked again, and no answer is kept
 /// (the model nodes and baked models they belonged to are gone).
 pub(in crate::game) fn reload() {
-    for (_, resolved) in REGISTERED.get().into_iter().flatten() {
+    for (_, _, resolved) in REGISTERED.get().into_iter().flatten() {
         resolved.failed.store(false, Ordering::Relaxed);
     }
     let mut answers = answers();
@@ -74,22 +91,43 @@ pub(in crate::game) fn parts(
     stack: &StackView,
     prepare: impl FnOnce(&[SpecialPart]) -> PreparedParts,
 ) -> Option<PreparedParts> {
-    let (kind, resolved) = REGISTERED.get()?.get(slot.0 as usize)?;
+    let (kind, context, resolved) = REGISTERED.get()?.get(slot.0 as usize)?;
+    parts_with(kind, *context, resolved, &ANSWERS, host, config, stack, prepare)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parts_with(
+    kind: &str,
+    context: SpecialModelContext,
+    resolved: &Resolved<dyn SpecialModelRenderer>,
+    store: &Mutex<Answers>,
+    host: &dyn ClientHost,
+    config: &Arc<Tag>,
+    stack: &StackView,
+    prepare: impl FnOnce(&[SpecialPart]) -> PreparedParts,
+) -> Option<PreparedParts> {
     if resolved.failed.load(Ordering::Relaxed) {
         return None;
     }
-    answer(&ANSWERS, Arc::as_ptr(config) as usize, stack, || {
-        // A stack the API can't take is refused alone: the renderer isn't at fault.
-        use super::api_values::TryIntoApi;
-        let api_stack = stack
-            .try_into_api()
-            .map_err(|e| warn_unreadable_once(kind, &stack.item, || format!("{e:?}")))
-            .ok()?;
-        let parts = guarded(kind, resolved, || {
-            resolved.inner.extract(host, &api_stack, config)
-        })?;
-        Some(prepare(&parts))
-    })
+    let cache_across_frames = context == SpecialModelContext::STACK;
+    answer(
+        store,
+        Arc::as_ptr(config) as usize,
+        stack,
+        cache_across_frames,
+        || {
+            // A stack the API can't take is refused alone: the renderer isn't at fault.
+            use super::api_values::TryIntoApi;
+            let api_stack = stack
+                .try_into_api()
+                .map_err(|e| warn_unreadable_once(kind, &stack.item, || format!("{e:?}")))
+                .ok()?;
+            let parts = guarded(kind, resolved, || {
+                resolved.inner.extract(host, &api_stack, config)
+            })?;
+            Some(prepare(&parts))
+        },
+    )
 }
 
 /// Says once per type and item that a stack of the item couldn't be given to the type's
@@ -117,11 +155,12 @@ fn answer(
     answers: &Mutex<Answers>,
     node: usize,
     stack: &StackView,
+    cache_across_frames: bool,
     ask: impl FnOnce() -> Option<PreparedParts>,
 ) -> Option<PreparedParts> {
     let lock = || answers.lock().unwrap_or_else(PoisonError::into_inner);
     let key = (node, stack_hash(stack));
-    if let Some(kept) = lock().drawn(key, stack) {
+    if let Some(kept) = lock().drawn(key, stack, cache_across_frames) {
         return Some(kept);
     }
     if lock()
@@ -160,22 +199,38 @@ struct Kept {
 }
 impl Answers {
     /// The answer kept for a stack equal to `stack`, now drawn in this frame.
-    fn drawn(&mut self, key: (usize, u64), stack: &StackView) -> Option<PreparedParts> {
+    /// When `cache_across_frames` is false (`SpecialModelContext::FRAME`), only an answer
+    /// already extracted in this same frame is reused.
+    fn drawn(
+        &mut self,
+        key: (usize, u64),
+        stack: &StackView,
+        cache_across_frames: bool,
+    ) -> Option<PreparedParts> {
         let frame = self.frame;
         let kept = self
             .kept
             .get_mut(&key)?
             .iter_mut()
             .find(|k| k.stack == *stack)?;
+        if !cache_across_frames && kept.drawn != frame {
+            return None;
+        }
         kept.drawn = frame;
         Some(kept.prepared.clone())
     }
     fn keep(&mut self, key: (usize, u64), stack: &StackView, prepared: PreparedParts) {
-        self.kept.entry(key).or_default().push(Kept {
-            stack: stack.clone(),
-            prepared,
-            drawn: self.frame,
-        });
+        let entries = self.kept.entry(key).or_default();
+        if let Some(existing) = entries.iter_mut().find(|k| k.stack == *stack) {
+            existing.prepared = prepared;
+            existing.drawn = self.frame;
+        } else {
+            entries.push(Kept {
+                stack: stack.clone(),
+                prepared,
+                drawn: self.frame,
+            });
+        }
     }
     /// Starts the next frame of `view`, keeping only the answers drawn since the oldest of the
     /// views' previous frames began: what some view's last frame may have drawn.
@@ -269,13 +324,20 @@ fn guarded(
 /// `parts` as the resolver takes them, or why they are refused: more than
 /// [`MAX_SPECIAL_MODEL_PARTS`], or a transform that isn't finite. Nothing is kept of a refusal.
 fn checked(parts: &[SpecialModelPart]) -> Result<Vec<SpecialPart>, String> {
-    if parts.len() > MAX_SPECIAL_MODEL_PARTS {
+    let layers: Vec<ItemModelLayer> = parts.iter().cloned().map(ItemModelLayer::from).collect();
+    checked_layers(&layers)
+}
+
+/// `layers` as the resolver takes them, or why they are refused: more than
+/// [`MAX_SPECIAL_MODEL_PARTS`], or a transform/item_transform that isn't finite.
+fn checked_layers(layers: &[ItemModelLayer]) -> Result<Vec<SpecialPart>, String> {
+    if layers.len() > MAX_SPECIAL_MODEL_PARTS {
         return Err(format!(
             "{} parts, more than {MAX_SPECIAL_MODEL_PARTS}",
-            parts.len()
+            layers.len()
         ));
     }
-    parts
+    layers
         .iter()
         .map(|part| {
             let [a, b, c, d, e, f, g, h, i, j, k, l] = part.transform;
@@ -284,10 +346,30 @@ fn checked(parts: &[SpecialModelPart]) -> Result<Vec<SpecialPart>, String> {
             if !pose.is_finite() {
                 return Err(format!("{}'s transform isn't finite", part.model));
             }
+            let item_transform = match part.item_transform {
+                Some(t) => {
+                    let all_finite = t
+                        .rotation
+                        .into_iter()
+                        .chain(t.translation)
+                        .chain(t.scale)
+                        .all(f32::is_finite);
+                    if !all_finite {
+                        return Err(format!("{}'s item transform isn't finite", part.model));
+                    }
+                    Some(horizon_assets::model::ItemTransform {
+                        rotation: t.rotation,
+                        translation: t.translation,
+                        scale: t.scale,
+                    })
+                }
+                None => None,
+            };
             Ok(SpecialPart {
                 model: part.model.clone(),
                 pose,
                 tints: part.tints.iter().map(|&argb| argb as i32).collect(),
+                item_transform,
             })
         })
         .collect()
@@ -339,7 +421,7 @@ mod tests {
         let stack = StackView::new("t:pan", 1);
         let asked = std::cell::Cell::new(0);
         let draw = || {
-            answer(&answers, 1, &stack, || {
+            answer(&answers, 1, &stack, true, || {
                 asked.set(asked.get() + 1);
                 None
             })
@@ -361,7 +443,7 @@ mod tests {
         let answers = Mutex::<Answers>::default();
         let asked = std::cell::Cell::new(0);
         let draw = |node: usize, stack: &StackView| {
-            answer(&answers, node, stack, || {
+            answer(&answers, node, stack, true, || {
                 asked.set(asked.get() + 1);
                 Some(PreparedParts(Arc::new(stack.count)))
             })
@@ -457,5 +539,99 @@ mod tests {
             guarded("t:pan", &renderer(), || Ok(full)).map(|parts| parts.len()),
             Some(MAX_SPECIAL_MODEL_PARTS)
         );
+    }
+
+    #[test]
+    fn frame_policy_reextracts_each_frame_and_preserves_layer_item_transform() {
+        use std::sync::atomic::AtomicU32;
+
+        struct Animated {
+            calls: AtomicU32,
+        }
+        impl SpecialModelRenderer for Animated {
+            fn extract(
+                &self,
+                _: &dyn ClientHost,
+                _: &mod_api::ItemStack,
+                _: &Tag,
+            ) -> Result<Vec<SpecialModelPart>, String> {
+                let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
+                let transform = mod_api::ItemModelTransform::new(
+                    [15.0 * n as f32, 30.0, 45.0],
+                    [0.1, 0.2, 0.3],
+                    [0.5; 3],
+                );
+                Ok(vec![
+                    SpecialModelPart::new("t:item/blade").with_item_transform(transform),
+                ])
+            }
+        }
+
+        crate::game::api_values::prepare_stack_boundary_tests();
+        const VIEW: usize = 1;
+        let mut registry = mod_api::SpecialModelRendererRegistry::default();
+        mod_api::SpecialModelRenderers::register_with_context(
+            &mut registry,
+            "t:animated".into(),
+            SpecialModelContext::FRAME,
+            Arc::new(Animated {
+                calls: AtomicU32::new(0),
+            }),
+        );
+        let (mut renderers, _) = registry.into_renderers_with_context();
+        let (context, renderer) = renderers.remove("t:animated").unwrap();
+        assert_eq!(context, SpecialModelContext::FRAME);
+        let resolved = Resolved::new(renderer);
+        let store = Mutex::<Answers>::default();
+        let config = Arc::new(Tag::Compound(Default::default()));
+        let stack = StackView::new("minecraft:stick", 1);
+        let host = mod_api::testing::FakeHost::default();
+
+        let draw = || {
+            let prepared = parts_with(
+                "t:animated",
+                context,
+                &resolved,
+                &store,
+                &host,
+                &config,
+                &stack,
+                |parts| PreparedParts(Arc::new(parts.to_vec())),
+            )
+            .unwrap();
+            prepared.0.downcast_ref::<Vec<SpecialPart>>().unwrap().clone()
+        };
+
+        let frame1 = draw();
+        assert_eq!(frame1.len(), 1);
+        let t1 = frame1[0]
+            .item_transform
+            .as_ref()
+            .expect("layer item transform");
+        assert_eq!(t1.rotation, [15.0, 30.0, 45.0]);
+        assert_eq!(t1.translation, [0.1, 0.2, 0.3]);
+        assert_eq!(t1.scale, [0.5; 3]);
+        assert_eq!(draw(), frame1, "reused within the same frame");
+
+        store.lock().unwrap().begin_frame(VIEW);
+        let frame2 = draw();
+        assert_eq!(
+            frame2[0].item_transform.as_ref().unwrap().rotation,
+            [30.0, 30.0, 45.0],
+            "re-extracted on the next frame"
+        );
+
+        store.lock().unwrap().begin_frame(VIEW);
+        let frame3 = draw();
+        assert_eq!(
+            frame3[0].item_transform.as_ref().unwrap().rotation,
+            [45.0, 30.0, 45.0],
+            "re-extracted on every subsequent frame"
+        );
+
+        let bad = SpecialModelPart::new("t:item/blade").with_item_transform(
+            mod_api::ItemModelTransform::new([f32::NAN, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+        );
+        assert!(checked(&[bad]).is_err());
     }
 }
