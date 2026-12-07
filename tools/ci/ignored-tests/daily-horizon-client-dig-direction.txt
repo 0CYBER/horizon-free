@@ -1,0 +1,2 @@
+# A guest's dig cracks off the face CHANGE_DESTROY_DIRECTION named (#20765), using prepared vanilla resources.
+horizon-client game::lan_actions::crack_feedback_tests::a_dig_cracks_off_the_face_the_client_turned_to lib daily resources
