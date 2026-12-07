@@ -471,6 +471,7 @@ fn ram_tick(m: &mut Mob, cx: &mut Cx) {
                     amount,
                     from,
                     kind: "minecraft:mob_attack_no_aggro",
+                    attack: true,
                 })),
             Target::Living(Who::Mob(id)) => cx.events.push(MobEvent::AttackMob {
                 target: id,

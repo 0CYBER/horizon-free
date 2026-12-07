@@ -150,6 +150,9 @@ impl Goal for GuardianAttack {
                         amount: magic,
                         from,
                         kind: "minecraft:indirect_magic",
+                        // The laser is `hurtServer` only; `doHurtTarget`'s
+                        // melee hit that follows runs the post-attack effects.
+                        attack: false,
                     })),
                 Who::Mob(id) => cx.events.push(MobEvent::DamageMob {
                     target: id,
@@ -338,6 +341,7 @@ pub fn hurt_server(m: &mut Mob, d: &Damage) {
                 amount: 2.0,
                 from,
                 kind: "minecraft:thorns",
+                attack: false,
             }),
             Some(Who::Mob(id)) => m.outbox.push(MobEvent::DamageMob {
                 target: id,

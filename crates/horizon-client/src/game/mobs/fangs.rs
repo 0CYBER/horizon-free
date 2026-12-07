@@ -240,6 +240,8 @@ impl Game<'_> {
                     Some(_) => "minecraft:indirect_magic",
                     None => "minecraft:magic",
                 };
+                // EvokerFangs.dealDamageTo runs doPostAttackEffects.
+                g.combat.post_attack = true;
                 g.mob_hits_player_caused(6.0, pos, kind, owner);
             }
         };

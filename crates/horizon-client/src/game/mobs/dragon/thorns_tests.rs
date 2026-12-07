@@ -398,3 +398,78 @@ fn a_still_guardian_spikes_the_player_who_hit_it() {
         }
     });
 }
+
+/// `EnchantmentHelper.doPostAttackEffects` runs from the attacks, never from
+/// `hurtServer`: the player's Thorns answer a mob's melee hit and a goat's ram,
+/// but not a Warden's sonic boom (`SonicBoom.tick`), `/damage … by <mob>`
+/// (`DamageCommand.damage`), a ravager's roar (`Ravager.roar`) or a sulfur
+/// cube's hot contact (`SulfurCube.applyContactDamage`), all with a causing mob.
+#[test]
+#[ignore = "daily"]
+fn player_thorns_answer_attacks_not_bare_hurts() {
+    with_game(|g| {
+        let kind = g.res.mob_types().get("minecraft:husk").unwrap().clone();
+        let at = [31.5, 64.0, 0.5];
+        for case in 0..6 {
+            g.player = Some(PlayerMotion::new(g.motion, Vec3::new(30.0, 64.0, 0.5)).unwrap());
+            g.player.as_mut().unwrap().entity_id = 77;
+            g.armor[1] = Some(thorny());
+            g.mobs.clear();
+            let mut m = Mob::new(41, kind.clone(), Vec3::new(at[0], at[1], at[2]), 0.0);
+            m.health = 100.0;
+            g.mobs.push(m);
+            let health = g.player.as_ref().unwrap().health.health();
+            let damage = |kind, attack| MobEvent::DamagePlayer {
+                amount: 1.0,
+                from: at,
+                kind,
+                attack,
+            };
+            let answers = match case {
+                0 => {
+                    g.handle_mob_events(vec![MobEvent::AttackPlayer(1.0, at)])
+                        .unwrap();
+                    true
+                }
+                1 => {
+                    g.handle_mob_events(vec![damage("minecraft:mob_attack_no_aggro", true)])
+                        .unwrap();
+                    true
+                }
+                2 => {
+                    g.handle_mob_events(vec![MobEvent::SonicBoom {
+                        target: Who::Player,
+                        attacker: 41,
+                        from: at,
+                        direction: [-1.0, 0.0, 0.0],
+                    }])
+                    .unwrap();
+                    false
+                }
+                3 => {
+                    // `/damage @s 1 minecraft:mob_attack by <husk>`, as
+                    // `hurt_target_from_source` deals it: the causing mob given.
+                    g.hurt_player_from(1.0, None, "minecraft:mob_attack", Some(Some(41)), false);
+                    false
+                }
+                4 => {
+                    // The roar, as `ravager::roar` raises it.
+                    g.handle_mob_events(vec![damage("minecraft:mob_attack", false)])
+                        .unwrap();
+                    false
+                }
+                _ => {
+                    g.handle_mob_events(vec![damage("minecraft:sulfur_cube_hot", false)])
+                        .unwrap();
+                    false
+                }
+            };
+            assert!(
+                g.player.as_ref().unwrap().health.health() < health,
+                "case {case}: the hit lands"
+            );
+            let mob = g.mobs[0].health;
+            assert_eq!(mob < 100.0, answers, "case {case}: attacker health {mob}");
+        }
+    });
+}

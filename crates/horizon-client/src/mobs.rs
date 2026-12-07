@@ -2009,11 +2009,17 @@ pub enum MobEvent {
         ticks: i32,
         amplifier: i32,
     },
-    /// Damage of a given type to the player (guardian lasers, thorns).
+    /// Damage of a given type to the player (guardian lasers, thorns, a
+    /// ravager's roar, a goat's ram).
     DamagePlayer {
         amount: f32,
         from: [f64; 3],
         kind: &'static str,
+        /// The hit is an attack's, which runs its post-attack effects (the
+        /// player's Thorns) when it lands: `RamTarget` and `stabAttack` call
+        /// `EnchantmentHelper.doPostAttackEffects`; a bare `hurtServer` (a
+        /// laser, a roar, a hot cube) does not.
+        attack: bool,
     },
     /// `ElderGuardian`'s curse on players within 50 blocks; a silent elder's
     /// shows the apparition without the curse sound.

@@ -262,8 +262,9 @@ impl Game<'_> {
         from: Option<[f64; 3]>,
     ) -> bool {
         match target {
-            // The causing mob is the one the hit is credited to and thorns
-            // answer; the source position gives the knockback its direction.
+            // The causing mob is the one the hit is credited to; the source
+            // position gives the knockback its direction. `DamageCommand` is
+            // `hurtServer` only, so the victim's Thorns don't answer it.
             Target::Player | Target::Guest(_) => {
                 // `DamageSource(type, by, cause)`: the death message names the
                 // causing entity, else the direct one. A mob is noted by

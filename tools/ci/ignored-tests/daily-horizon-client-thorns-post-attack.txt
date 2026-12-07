@@ -1,0 +1,2 @@
+# Thorns answer only attacks that run doPostAttackEffects, not a sonic boom, /damage, a roar or hot contact (#20815).
+horizon-client game::dragon::thorns_tests::player_thorns_answer_attacks_not_bare_hurts lib daily resources

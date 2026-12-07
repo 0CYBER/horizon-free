@@ -407,6 +407,8 @@ impl Game<'_> {
             e,
             MobEvent::AttackPlayer(..)
                 | MobEvent::AttackPlayerWithEffect { .. }
+                // A roar, a ram, a laser: the mob that raised it caused it.
+                | MobEvent::DamagePlayer { .. }
                 | MobEvent::Sting {
                     target: Who::Player,
                     ..
