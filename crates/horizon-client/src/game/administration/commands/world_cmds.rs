@@ -1750,9 +1750,8 @@ impl Game<'_> {
                 y,
             ));
         }
-        let (width, yaw) = (f64::from(mob.width()), mob.yaw);
         if let Some(b) = self.boat_object(v) {
-            return Some(self.boat_dismount_target(b, width, yaw));
+            return Some(self.boat_mob_dismount(b, mob));
         }
         self.horse_dismount_point(v, rider)
             .or_else(|| self.cart_dismount_point(v, rider))

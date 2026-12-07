@@ -828,7 +828,7 @@ impl Game<'_> {
                     y,
                 )
             } else if let Some(boat) = self.boats.iter().find(|b| b.id == id) {
-                self.boat_dismount_target(boat, f64::from(m.width()), m.yaw)
+                self.boat_mob_dismount(boat, m)
             } else {
                 self.removed_vehicle_dismount_point(
                     m.position,

@@ -4,6 +4,8 @@
 //! saving and `AbstractBoatRenderer` with animated paddles.
 mod below_world;
 #[cfg(test)]
+mod dismount_tests;
+#[cfg(test)]
 mod friction_tests;
 #[cfg(test)]
 mod lifetime_tests;
@@ -1183,8 +1185,8 @@ impl Game<'_> {
                 max_y: b.bounds().max_position().y,
             })
     }
-    /// `getDismountLocationForPassenger`: in front of the player if there is
-    /// floor there, else on top of the boat.
+    /// `getDismountLocationForPassenger` (`Game::boat_player_dismount`): ahead
+    /// of the player where they fit, else on top of the boat.
     pub(super) fn dismount(&mut self, i: usize) {
         let id = self.boats[i].id;
         if self.riding == Some(id) && !self.native_may_leave(id) {
@@ -1201,38 +1203,19 @@ impl Game<'_> {
         if self.dismount_in_portal(self.boats[i].position) {
             return;
         }
-        let target = self.boat_player_dismount_target(i, self.yaw);
+        let Some(p) = self.player.as_ref() else {
+            return;
+        };
+        let (target, pose) = self.boat_player_dismount(&self.boats[i], self.yaw, p);
         if let Some(p) = self.player.as_mut() {
             p.position = target;
             p.velocity = Vec3::ZERO;
-        }
-    }
-    /// Where the boat at `i` lets a player facing `yaw` off.
-    pub(super) fn boat_player_dismount_target(&self, i: usize, yaw: f32) -> Vec3 {
-        self.boat_dismount_target(&self.boats[i], 0.6, yaw)
-    }
-    /// `getDismountLocationForPassenger` for a passenger `width` wide
-    /// facing `yaw`.
-    pub(super) fn boat_dismount_target(&self, b: &Boat, width: f64, yaw: f32) -> Vec3 {
-        let r = yaw.to_radians();
-        let distance = (WIDTH * std::f64::consts::SQRT_2 + width + 1.0e-5) / 2.0;
-        let (s, c) = (-(r.sin()) as f64, r.cos() as f64);
-        let m = s.abs().max(c.abs());
-        let (x, z) = (
-            b.position.x + s * distance / m,
-            b.position.z + c * distance / m,
-        );
-        let top = b.bounds().max_position().y;
-        let (bx, by, bz) = (x.floor() as i32, top.floor() as i32, z.floor() as i32);
-        let below = self.res.facts().get(self.world.block(bx, by - 1, bz));
-        let here = self.res.facts().get(self.world.block(bx, by, bz));
-        if below.fluid != Fluid::Water
-            && !here.full_collision
-            && (below.full_collision || below.legacy_solid)
-        {
-            Vec3::new(x, f64::from(by), z)
-        } else {
-            Vec3::new(b.position.x, top, b.position.z)
+            // LivingEntity.setPose: the dismount pose that fit.
+            if let Some(pose) = pose
+                && let Err(e) = p.set_pose(pose)
+            {
+                log::warn!("boat dismount pose: {e}");
+            }
         }
     }
     /// `Entity.setYRot` on a boat just made (its old rotation moves with it).

@@ -1,0 +1,2 @@
+# Getting out of a boat onto a slab's top, using prepared vanilla resources (#20813).
+horizon-client game::boats::dismount_tests::getting_out_of_a_boat_facing_a_slab_stands_on_the_slab lib daily resources
