@@ -387,7 +387,14 @@ impl Game<'_> {
         } else {
             // shrink(1), then the honey bottle in the hand, the inventory or
             // on the ground.
-            self.audio.play("minecraft:item.bottle.fill", at, 1.0, 1.0);
+            // BeehiveBlock.useItemOn: SoundSource.BLOCKS.
+            self.audio.play_on(
+                mod_api::SoundSource::Blocks.index(),
+                "minecraft:item.bottle.fill",
+                at,
+                1.0,
+                1.0,
+            );
             self.edit_block_use_stack(|cell| {
                 if let Some(s) = cell.as_mut() {
                     s.count -= 1;
