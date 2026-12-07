@@ -1,0 +1,2 @@
+# Shulker box lid room against entities (#20794), using prepared vanilla resources.
+horizon-client game::block_entity_anims::tests::a_shulker_box_stays_shut_under_a_shulker_a_boat_or_a_still_happy_ghast lib daily resources
