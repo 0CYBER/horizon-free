@@ -2504,6 +2504,8 @@ mod attachment_query_tests;
 mod item_menu_screen_tests;
 #[cfg(test)]
 mod passage_cross_tests;
+#[cfg(test)]
+mod relative_teleport_tests;
 
 #[cfg(test)]
 pub(crate) mod tests;

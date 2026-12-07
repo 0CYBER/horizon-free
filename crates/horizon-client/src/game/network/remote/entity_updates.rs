@@ -244,8 +244,20 @@ impl Game<'_> {
             }
         }
         entity_section_steps::player_teleport(self, had_player, current, position);
+        // setValuesFromPositionPacket: setOldPosAndRot puts the old position
+        // through the same relative rules, so a relative axis keeps the
+        // movement this tick made and an absolute one snaps to the target.
         if !self.replay.playing() {
-            self.previous_position = position;
+            self.previous_position = if had_player {
+                let old = self.previous_position;
+                Vec3::new(
+                    pick(rel::X, old.x, p.position[0]),
+                    pick(rel::Y, old.y, p.position[1]),
+                    pick(rel::Z, old.z, p.position[2]),
+                )
+            } else {
+                position
+            };
         }
         self.yaw = yaw;
         self.pitch = pitch;

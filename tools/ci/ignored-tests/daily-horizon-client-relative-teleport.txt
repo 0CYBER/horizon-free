@@ -1,0 +1,2 @@
+# The relative teleport interpolation test logs a window in and needs prepared client resources.
+horizon-client game::remote::relative_teleport_tests::a_relative_teleport_shifts_the_old_position_by_its_offset lib daily resources
