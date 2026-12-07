@@ -3059,10 +3059,12 @@ impl Game<'_> {
                     mob,
                     weapon,
                     at,
+                    source,
                     pitch,
                 } => {
                     if self.mob_crossbow_ammo(mob, &weapon) {
-                        self.audio.play(
+                        self.audio.play_on(
+                            source.index(),
                             "minecraft:item.crossbow.loading_end",
                             Some(at),
                             1.0,
