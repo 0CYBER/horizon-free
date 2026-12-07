@@ -575,7 +575,7 @@ pub(crate) fn fetch(
 fn fresh(base: &Base, trust: &Trust, build: &str, dir: &Path, api: bool) -> Result<Index, String> {
     let staging = claim_staging(dir, build)?;
     let fetched = fetch_into(base, trust, build, &staging, api).and_then(|index| {
-        publish(&staging, dir, build)?;
+        publish(&staging, dir)?;
         Ok(index)
     });
     let _ = fs::remove_dir_all(&staging);
@@ -879,54 +879,55 @@ fn claim_staging(dir: &Path, build: &str) -> Result<PathBuf, String> {
 
 /// Swaps the verified, stamped entry `staging` in for the cache entry `dir` as one folder: the old
 /// entry is moved aside first and put back if the swap fails, so a stamp never covers a mix of old
-/// and new files. Of two calls swapping at once, each leaves a whole entry, and the last one stays.
-fn publish(staging: &Path, dir: &Path, build: &str) -> Result<(), String> {
+/// and new files. An entry another call swapped in meanwhile is never taken, whatever its stamp:
+/// its files were checked under that call's list, and this call's index doesn't vouch for them.
+fn publish(staging: &Path, dir: &Path) -> Result<(), String> {
     let mut aside = staging.as_os_str().to_owned();
     aside.push("-old");
     let aside = PathBuf::from(aside);
-    let moved = set_aside(dir, &aside)?;
+    let marker = set_aside(dir, &aside)?;
     if let Err(e) = fs::rename(staging, dir) {
-        if moved && fs::rename(&aside, dir).is_ok() {
+        if let Some(marker) = marker
+            && fs::rename(&aside, dir).is_ok()
+        {
+            let _ = fs::remove_file(dir.join(marker));
             return Err(format!("{}: {e}", dir.display()));
         }
-        // Another call swapped its whole entry in meanwhile: that one stays if it is this build's.
-        taken_by(dir, build).map_err(|why| format!("{}: {e}; {why}", dir.display()))?;
+        return Err(format!(
+            "{}: {e}; another command changed the SDK there meanwhile: run this again",
+            dir.display()
+        ));
     }
     let _ = fs::remove_dir_all(&aside);
     Ok(())
 }
 
-/// Whether the entry another call swapped in at `dir` is one this call may use: stamped for exactly
-/// `build`.
-fn taken_by(dir: &Path, build: &str) -> Result<(), String> {
-    match fs::read_to_string(dir.join(STAMP)) {
-        Ok(stamp) if stamp == build => Ok(()),
-        _ => Err("another command put a different SDK there meanwhile: run this again".into()),
-    }
-}
-
-/// Moves the entry `dir` to `aside`, if there is one. A new file made in it first dates the folder
-/// now, so another call's cleanup of day-old staging folders never takes it mid-swap. The file is
-/// made only where nothing is (`create_new`), so no existing file or link is ever opened.
-fn set_aside(dir: &Path, aside: &Path) -> Result<bool, String> {
+/// Moves the entry `dir` to `aside`, if there is one: the name of the marker it went with. A new
+/// file made in it first dates the folder now, so another call's cleanup of day-old staging folders
+/// never takes it mid-swap. The file is made only where nothing is (`create_new`), so no existing
+/// file or link is ever opened, and it is removed again if the move fails.
+fn set_aside(dir: &Path, aside: &Path) -> Result<Option<String>, String> {
     let mut n = 0u64;
-    loop {
-        let marker = dir.join(format!(".aside-{}-{n}", std::process::id()));
+    let name = loop {
+        let name = format!(".aside-{}-{n}", std::process::id());
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&marker)
+            .open(dir.join(&name))
         {
-            Ok(_) => break,
+            Ok(_) => break name,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(format!("{}: {e}", marker.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", dir.join(&name).display())),
         }
-    }
+    };
     match fs::rename(dir, aside) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("{}: {e}", dir.display())),
+        Ok(()) => Ok(Some(name)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => {
+            let _ = fs::remove_file(dir.join(&name));
+            Err(format!("{}: {e}", dir.display()))
+        }
     }
 }
 
