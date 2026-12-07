@@ -58,13 +58,15 @@ payload() {  # tag:file ...
     [ "$first" = yes ] || printf '    },\n'; first=no
     local pin name size
     name="          \"name\": \"$file\""
-    pin="          \"sha256\": \"$( [ -f "$path" ] && sha "$path" || printf '%064d' 0)\""
-    size="          \"size\": $( [ -f "$path" ] && wc -c < "$path" | tr -d ' ' || echo 1)"
+    pin="          \"sha256\": \"$( [ -f "$path" ] && sha "$path" || printf '%064d' 0)\","
+    # NOSHA=yes leaves the sha256 out; PAD adds to the size pinned.
+    [ "${NOSHA:-}" != yes ] || pin=
+    size="          \"size\": $(( $( [ -f "$path" ] && wc -c < "$path" | tr -d ' ' || echo 1) + ${PAD:-0} ))"
     if [ "${REVERSED:-}" = yes ]; then
-      printf '    {\n      "title": "%s",\n      "tag": "%s",\n      "sums": "%064d",\n      "files": [\n        {\n%s,\n%s,\n%s\n        }\n      ]\n' \
+      printf '    {\n      "title": "%s",\n      "tag": "%s",\n      "sums": "%064d",\n      "files": [\n        {\n%s,\n%s\n%s\n        }\n      ]\n' \
         "$tag" "$tag" 0 "$size" "$pin" "$name"
     else
-      printf '    {\n      "files": [\n        {\n%s,\n%s,\n%s\n        }\n      ],\n      "sums": "%064d",\n      "tag": "%s",\n      "title": "%s"\n' \
+      printf '    {\n      "files": [\n        {\n%s,\n%s\n%s\n        }\n      ],\n      "sums": "%064d",\n      "tag": "%s",\n      "title": "%s"\n' \
         "$name" "$pin" "$size" 0 "$tag" "$tag"
     fi
   done
@@ -201,6 +203,27 @@ run fallback "$P"; verdict fallback "a wrong copy is passed over for the next ho
 printf 'x' >> "$W/hosts/two.test/$NEW/$SERVER"
 run badarchive "$P"; verdict badarchive "an archive that matches no pin is refused" 1 "doesn't match its SHA-256"
 [ -z "$(installed badarchive)" ] || { echo "FAIL a tampered archive was installed"; fails=$((fails+1)); }
+
+# 6b. A file the list gives no SHA-256, at a size no copy has: nothing is unpacked, though every copy is whole.
+NOSHA=yes PAD=10 publish $OLD:$SERVER
+run nosha "$P" --version $OLD; verdict nosha "a file the list gives no SHA-256 is refused" 1 "no SHA-256"
+[ -z "$(installed nosha)" ] || { echo "FAIL a file with no SHA-256 was installed"; fails=$((fails+1)); }
+PAD=10 publish $OLD:$SERVER
+run shortcopy "$P" --version $OLD; verdict shortcopy "a copy shorter than the pinned size is refused" 1 "doesn't match its SHA-256"
+[ -z "$(installed shortcopy)" ] || { echo "FAIL a copy of the wrong size was installed"; fails=$((fails+1)); }
+
+# 6c. --archive installs an archive you have, unchecked, but its version must still be a tag.
+cp "$W/hosts/one.test/$OLD/$SERVER" "$W/mine.tar.gz"
+run archtag "$P" --archive "$W/mine.tar.gz" --version '../escape'; verdict archtag "--archive with a version that isn't a tag is refused" 1 "isn't a release tag"
+[ ! -e "$W/case/archtag/inst/escape" ] || { echo "FAIL --archive wrote outside releases/"; fails=$((fails+1)); }
+run archive "$P" --archive "$W/mine.tar.gz" --version mybuild; verdict archive "--archive installs an archive you have" 0 ""
+[ "$(installed archive)" = "$OLD" ] || { echo "FAIL --archive didn't install mine.tar.gz"; fails=$((fails+1)); }
+# 6d. An empty version is no tag either: refused in the same folder, and the release installed there stays.
+d=$W/case/archive
+HOSTS=$W/hosts PATH="$W/fake:$P" HOME="$W/home" sh "$W/install.sh" --dir "$d/inst" --bin "$d/bin" \
+  --archive "$W/mine.tar.gz" --version '' > "$d/out-empty" 2>&1
+check "--archive with an empty version is refused" 1 "isn't a release tag" $? "$d/out-empty"
+[ -d "$d/inst/releases/mybuild" ] || { echo "FAIL an empty version removed the installed releases"; fails=$((fails+1)); }
 
 # 7. Without OpenSSL 3 nothing is installed: none at all, OpenSSL 1.1, LibreSSL (macOS).
 publish $OLD:$SERVER

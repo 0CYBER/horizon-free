@@ -1,0 +1,6 @@
+# The keys the roles' `releases` role names, which sign Horizon's releases list (dist/releases.json): one base64
+# Ed25519 key per line. packaging/server/install.sh and install.ps1 carry copies of this list
+# (tests/test_release_key_copies.py keeps them in step). Each is one of crates/horizon-release-sign/release-keys.txt,
+# which may list more: GitHub's key still signs releases there, but the roles don't name it.
+# 2026-12-06: the GitLab release key, the only releases key roles-1 names.
+m++JJAsVOqwwVfOArWR4yvwctB7mxJbeapvFs2ZcUfw=

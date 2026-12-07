@@ -180,6 +180,9 @@ pub struct Snapshot {
     /// `None` when no list of that kind was ever stored.
     pub releases: Option<Record>,
     pub registry: Option<Record>,
+    /// The copies of each list the refresh that read this fetched and refused, and why: empty when
+    /// read without a refresh.
+    pub refused: Vec<(Kind, String)>,
 }
 
 impl Snapshot {
@@ -207,19 +210,37 @@ impl Snapshot {
             Kind::Roles => return Err("roles are not a list".into()),
         };
         let path = self.dir.join(record_file(kind));
-        match record {
-            Some(Record::Current(list)) => Ok(list),
-            None => Err(format!(
+        // A list that arrived and was refused is no host's silence.
+        let mut refused: Vec<&str> = (self.refused.iter())
+            .filter(|(of, _)| *of == kind)
+            .map(|(_, why)| why.as_str())
+            .collect();
+        refused.sort_unstable();
+        refused.dedup();
+        let refused = (!refused.is_empty()).then(|| refused.join("; "));
+        match (record, refused) {
+            (Some(Record::Current(list)), _) => Ok(list),
+            (None, None) => Err(format!(
                 "no verified {} list yet: Horizon's download hosts haven't answered",
                 kind.name()
             )),
-            Some(Record::Superseded { epoch }) => Err(format!(
+            (None, Some(why)) => Err(format!(
+                "Horizon's {} list arrived but was refused: {why}",
+                kind.name()
+            )),
+            (Some(Record::Superseded { epoch }), None) => Err(format!(
                 "the {} list is from epoch {epoch}, before the current roles (epoch {}): no \
                  newer one has arrived yet",
                 kind.name(),
                 self.roles.epoch
             )),
-            Some(Record::Damaged(why)) => Err(format!(
+            (Some(Record::Superseded { epoch }), Some(why)) => Err(format!(
+                "the {} list is from epoch {epoch}, before the current roles (epoch {}), and the \
+                 newer one that arrived was refused: {why}",
+                kind.name(),
+                self.roles.epoch
+            )),
+            (Some(Record::Damaged(why)), _) => Err(format!(
                 "{} is damaged ({why}): no new downloads until it is repaired",
                 path.display()
             )),
@@ -265,6 +286,7 @@ fn load(state: &Path, anchor: &Anchor) -> Result<Snapshot, String> {
         releases: read_record(state, Kind::Releases, &roles)?,
         registry: read_record(state, Kind::Registry, &roles)?,
         roles,
+        refused: Vec::new(),
     })
 }
 
@@ -296,6 +318,7 @@ pub fn with_snapshot<T>(
                 roles,
                 releases: None,
                 registry: None,
+                refused: Vec::new(),
             }));
         }
         Err(e) => return then(Err(format!("{}: {e}", path.display()))),
@@ -310,12 +333,12 @@ pub fn with_snapshot<T>(
     out
 }
 
-/// What a refresh did: the state after it, how the roles walk ended, and each copy refused.
+/// What a refresh did: the state after it, with each list copy refused ([`Snapshot::refused`]),
+/// and how the roles walk ended.
 #[derive(Debug)]
 pub struct Refreshed {
     pub snapshot: Snapshot,
     pub roles: WalkEnd,
-    pub refused: Vec<String>,
 }
 
 /// The bases a refresh tries, in order: the first two built-in ones, then the others the stored
@@ -361,8 +384,9 @@ fn store(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// Raises the anchor's records under `dir` from the bases: walks the roles chain from the starting
 /// roles, then takes each list's highest copy accepted under them. `fetch(url, cap)` returns the
-/// body, or an error for a base without it; it must refuse a body past `cap` bytes. A refused copy
-/// keeps the record and is named in [`Refreshed::refused`]; a damaged record is left for its owner
+/// body, or an error for a base without it; it must read no more than `cap` + 1 bytes, and a body
+/// that long is refused as too large, as any copy that doesn't verify. A refused copy
+/// keeps the record and is named in [`Snapshot::refused`]; a damaged record is left for its owner
 /// to repair. The folder is created if it is missing.
 ///
 /// The lock is held only to read the starting state and to commit: fetching happens unlocked, so a
@@ -443,7 +467,7 @@ pub fn refresh(
                     best = Some(list);
                 }
                 Ok(_) => {}
-                Err(e) => refused.push(format!("{}: {e}", record_file(kind))),
+                Err(e) => refused.push((kind, e)),
             }
         }
         best
@@ -490,19 +514,19 @@ pub fn refresh(
                 store(&state.join(record_file(kind)), &list.bytes)?;
             }
             Ok(_) => {}
-            Err(e) => refused.push(format!("{}: {e}", record_file(kind))),
+            Err(e) => refused.push((kind, e)),
         }
     }
     // Every commit syncs the folder and its parent, whoever created them.
     sync_folder(&state)?;
     sync_folder(state.parent().expect("a state folder has a parent"))?;
 
-    let snapshot = load(&state, anchor)?;
+    let mut snapshot = load(&state, anchor)?;
     drop(lock);
+    snapshot.refused = refused;
     Ok(Refreshed {
         snapshot,
         roles: end,
-        refused,
     })
 }
 

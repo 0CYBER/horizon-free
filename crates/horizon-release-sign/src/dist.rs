@@ -658,7 +658,7 @@ pub fn check_list(kind: Kind, bytes: &[u8], roles: &Roles) -> Result<List, Strin
     let payload = envelope.payload()?;
     if envelope.signers(kind, &payload, roles.keys(kind)) == 0 {
         return Err(format!(
-            "no {} key of epoch {} signed it",
+            "no {} key of epoch {} signed it: it was changed after signing, or signed with another key",
             kind.name(),
             roles.epoch
         ));
@@ -672,6 +672,12 @@ pub fn check_list(kind: Kind, bytes: &[u8], roles: &Roles) -> Result<List, Strin
             kind.name()
         ));
     }
+    if head.epoch < roles.epoch {
+        return Err(format!(
+            "it is from epoch {}, superseded by the current {}",
+            head.epoch, roles.epoch
+        ));
+    }
     if head.epoch != roles.epoch {
         return Err(format!(
             "it is from epoch {}, not the current {}",
@@ -680,7 +686,7 @@ pub fn check_list(kind: Kind, bytes: &[u8], roles: &Roles) -> Result<List, Strin
     }
     if head.seq < roles.floor(kind) {
         return Err(format!(
-            "its seq {} is below the floor {}",
+            "its seq {} is below the floor {}: older than the lists still accepted",
             head.seq,
             roles.floor(kind)
         ));

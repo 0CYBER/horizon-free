@@ -88,6 +88,7 @@ impl Keys {
             roles,
             releases: Some(Record::Current(list)),
             registry: None,
+            refused: Vec::new(),
         }
     }
 }
@@ -241,6 +242,74 @@ fn only_a_list_older_than_14_days_shows_a_notice() {
         assert_eq!(stale_notice(Some(odd), at + 100 * day), None, "{odd}");
     }
     assert_eq!(stale_notice(None, at + 100 * day), None);
+}
+
+/// The launcher reads the records again after its refresh: a list that arrived and was refused
+/// still says so then, for that folder only, and a failed refresh forgets it.
+#[test]
+fn a_refused_list_is_remembered_past_the_refresh() {
+    let dir = folder("refused");
+    let keys = Keys::new();
+    let roles_1 = keys.roles(1);
+    let anchor = Anchor {
+        root: keys.root(),
+        chain: &[&roles_1],
+    };
+    let wrong = Keys::new().releases_at(1, 5, json!([]));
+    let refreshed = dist_store::refresh(
+        &dir,
+        &anchor,
+        &["https://dl.example/{tag}/{file}".into()],
+        |url, _| match url.ends_with("/releases.json") {
+            true => Ok(wrong.clone()),
+            false => Err("404".into()),
+        },
+    )
+    .unwrap();
+    let read = || dist_store::snapshot(&dir, &anchor).unwrap();
+    assert!(read().releases().unwrap_err().contains("haven't answered"));
+    remember(Some(&refreshed.snapshot));
+    let why = recall(read()).releases().unwrap_err();
+    assert!(why.contains("was refused"), "{why}");
+    // So does the read under the records' lock, as the registry list is read.
+    let locked = with_snapshot_in(&dir, &anchor, |s| s.unwrap().releases().unwrap_err());
+    assert!(locked.contains("was refused"), "{locked}");
+    let mut elsewhere = read();
+    elsewhere.dir = std::env::temp_dir();
+    assert!(recall(elsewhere)
+        .releases()
+        .unwrap_err()
+        .contains("haven't answered"));
+    remember(None);
+    assert!(recall(read())
+        .releases()
+        .unwrap_err()
+        .contains("haven't answered"));
+}
+
+/// A list longer than the size cap arrived and was refused as too large: it never reads as hosts
+/// that didn't answer.
+#[test]
+fn a_list_past_the_size_cap_is_refused_as_too_large() {
+    let dir = folder("too-large");
+    let keys = Keys::new();
+    let roles_1 = keys.roles(1);
+    let anchor = Anchor {
+        root: keys.root(),
+        chain: &[&roles_1],
+    };
+    let big = vec![b' '; dist::MAX_ENVELOPE + 1];
+    let base = serve(vec![("dist/releases.json".to_owned(), big)]);
+    let why = dist_store::refresh(&dir, &anchor, &[base], fetch_capped)
+        .unwrap()
+        .snapshot
+        .releases()
+        .unwrap_err();
+    assert!(
+        why.contains("was refused") && why.contains("larger than"),
+        "{why}"
+    );
+    let _ = fs::remove_dir_all(dir);
 }
 
 /// A record that was there and no longer verifies blocks new downloads, naming the file;

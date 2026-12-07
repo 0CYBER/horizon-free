@@ -1352,6 +1352,7 @@ mod tests {
             roles,
             releases: Some(Record::Current(list)),
             registry: None,
+            refused: Vec::new(),
         }
     }
 
