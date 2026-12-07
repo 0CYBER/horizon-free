@@ -1,0 +1,3 @@
+# The world border's hurt every tick behind the hurt cooldown, not in a wall (#20837), using prepared vanilla resources.
+horizon-client game::commands::terrain_cmds::border_damage_tests::a_player_in_a_wall_takes_no_border_hurt lib daily resources
+horizon-client game::commands::terrain_cmds::border_damage_tests::the_border_hurts_on_the_first_tick_out_and_deeper_steps_hurt_by_the_difference lib daily resources

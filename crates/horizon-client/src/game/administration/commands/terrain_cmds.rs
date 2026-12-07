@@ -226,7 +226,9 @@ impl Game<'_> {
             self.native_world_border_bounds_change_finish();
         }
         self.player_border();
-        self.border_damage();
+        // The game's own player: the in-wall hurt is a guest's
+        // (`server_hazards_tick`), so none comes first here.
+        self.border_damage(false);
     }
     /// The player's movement collides with the border as it is now
     /// (`CollisionGetter.borderCollision`): from inside, its walls stop it.
@@ -237,8 +239,15 @@ impl Game<'_> {
     }
     /// `LivingEntity.baseTick`: a player outside the border, further than
     /// its safe zone, is hurt by the blocks beyond it. The game's player, or
-    /// a guest's in their turn (`as_guest`).
-    pub(in crate::game) fn border_damage(&mut self) {
+    /// a guest's in their turn (`as_guest`). It is the `else` of the in-wall
+    /// hurt: a player `in_wall` this tick takes none of it. Every tick, as
+    /// vanilla: only the hurt cooldown (`invulnerableTime`, `lastHurt`)
+    /// spaces the hits, so the first tick past the safe zone hurts at once
+    /// and a deeper step mid-cooldown hurts by the difference.
+    pub(in crate::game) fn border_damage(&mut self, in_wall: bool) {
+        if in_wall {
+            return;
+        }
         let Some((px, pz, half)) = self.player.as_ref().map(|p| {
             (
                 p.position.x,
@@ -254,7 +263,7 @@ impl Game<'_> {
             return;
         }
         let dist = self.border.distance(px, pz) + self.border.safe_zone;
-        if dist < 0.0 && self.border.damage_per_block > 0.0 && self.ticks.is_multiple_of(10) {
+        if dist < 0.0 && self.border.damage_per_block > 0.0 {
             let amount = (-dist * self.border.damage_per_block).floor().max(1.0) as f32;
             self.hurt_player_by("minecraft:outside_border", amount);
         }
@@ -755,6 +764,10 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "border_damage_tests.rs"]
+mod border_damage_tests;
 
 #[cfg(test)]
 mod loot_mine_component_tests {
