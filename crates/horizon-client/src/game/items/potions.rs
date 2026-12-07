@@ -2150,6 +2150,13 @@ impl Game<'_> {
                                         ),
                                     );
                                 }
+                                // What the mob's Resistance and absorption took goes to the
+                                // cloud's owner, as a projectile's does.
+                                if owner == Some(Who::Player) {
+                                    self.settle_dealt_stats_of(guest);
+                                } else {
+                                    self.settle_dealt_stats(false);
+                                }
                             } else {
                                 m.heal(&self.loop_context, amount(4));
                             }
@@ -2543,6 +2550,12 @@ impl Game<'_> {
                                 horizon_client::lan::playerdata::ints_uuid(uuid),
                             ),
                         );
+                    }
+                    // What the mob's Resistance and absorption took goes to the thrower.
+                    if owner.player {
+                        self.settle_dealt_stats_of(owner.guest);
+                    } else {
+                        self.settle_dealt_stats(false);
                     }
                 } else {
                     m.heal(

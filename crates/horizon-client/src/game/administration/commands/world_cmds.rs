@@ -459,13 +459,20 @@ impl Game<'_> {
         let by_shulker_bullet = self.command_damage_by_shulker_bullet;
         let mut reinforcements = Vec::new();
         let mut health_changed = false;
+        let mut dealt = (0, 0);
         let hurt = self.mobs.iter_mut().find(|m| m.id == id).is_some_and(|m| {
             let queued = m.outbox.len();
             let old_health = m.health;
+            m.dealt_resisted = 0;
+            m.dealt_absorbed = 0;
             let hurt = m.damage(
                 crate::game::entity::damage_level_of!(self, attack),
                 amount,
                 damage,
+            );
+            dealt = (
+                std::mem::take(&mut m.dealt_resisted),
+                std::mem::take(&mut m.dealt_absorbed),
             );
             health_changed = hurt && m.health != old_health;
             if hurt && by_shulker_bullet {
@@ -476,6 +483,11 @@ impl Game<'_> {
             }
             hurt
         });
+        // `getDamageAfterMagicAbsorb` and `actuallyHurt` credit the causing `ServerPlayer`
+        // (`by <player>`), the player in place here, with what Resistance and absorption took.
+        if damage.attacker == Some(Who::Player) {
+            self.award_dealt_stats(dealt.0, dealt.1);
+        }
         if hurt {
             self.resolve_player_responsible(id, damage);
             if damage.attacker == Some(Who::Player) {

@@ -5337,7 +5337,13 @@ impl Game<'_> {
     pub(super) fn projectile_hit(&mut self, p: &Projectile, hit: Hit) -> Result<()> {
         let attack = self.projectile_attack(p);
         let result = self.with_attack(attack, |g| g.projectile_hit_landed(p, hit));
-        self.settle_dealt_absorbed(p.owner == Some(Who::Player));
+        // The resisted and absorbed damage go to the shooter: a guest's arrow credits
+        // that guest, not the player whose turn it is.
+        if p.owner == Some(Who::Player) {
+            self.settle_dealt_stats_of(p.guest);
+        } else {
+            self.settle_dealt_stats(false);
+        }
         result?;
         // The hit's hurt teleports an enderman or a shulker now (`hurtServer`).
         self.settle_hurt_teleports()
