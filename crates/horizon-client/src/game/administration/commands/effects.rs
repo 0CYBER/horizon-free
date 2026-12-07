@@ -23,7 +23,40 @@ impl Tracker {
 fn effect_name(id: &str) -> Text {
     Text::translate(&brewing::description_id(id), &[])
 }
+/// What `EnchantCommand.enchant` did to one player's main hand item.
+enum HandEnchant {
+    Applied,
+    Itemless,
+    /// `getHoverName().getString()` of the refused item.
+    Incompatible(String),
+}
 impl Game<'_> {
+    /// `EnchantCommand.enchant`'s body for the player in place: `getMainHandItem()`,
+    /// `canEnchant` and `isEnchantmentCompatible` against what it already carries, then
+    /// `item.enchant(enchantment, level)`.
+    fn enchant_main_hand(&mut self, id: &str, level: i32) -> HandEnchant {
+        let Some(stack) = self.inventory.get(self.selected).cloned().flatten() else {
+            return HandEnchant::Itemless;
+        };
+        let e = &self.stations().enchantments;
+        let compatible = e.can_enchant(self.items(), id, &stack.item)
+            && stack
+                .crafting_enchantments()
+                .iter()
+                .all(|(other, _)| e.compatible(other, id));
+        if !compatible {
+            // getHoverName().getString(): the custom or item name, no brackets.
+            return HandEnchant::Incompatible(
+                stack
+                    .custom_name()
+                    .unwrap_or_else(|| self.pack.names.item(&stack.item).to_string()),
+            );
+        }
+        if let Some(s) = self.inventory[self.selected].as_mut() {
+            s.enchant(id, level.max(0) as u32);
+        }
+        HandEnchant::Applied
+    }
     fn effect_arg(ctx: &Context) -> R<&'static brewing::EffectDef> {
         let Some(Arg::Resource(id)) = ctx.get("effect") else {
             return Err(err("argument.resource.invalid_type", &[]));
@@ -180,8 +213,9 @@ impl Game<'_> {
         self.feedback(message);
         Ok(tracker.total)
     }
-    /// `EnchantCommand.enchant` (mobs hold bare item ids, so only the player's
-    /// main hand item can carry the enchantment).
+    /// `EnchantCommand.enchant` (mobs hold bare item ids, so only a player's
+    /// main hand item can carry the enchantment): every player the selector
+    /// returns, the one in place or another server player (`for_player`).
     pub(super) fn cmd_enchant(&mut self, ctx: &Context) -> R<i32> {
         let Some(Arg::Resource(id)) = ctx.get("enchantment").cloned() else {
             return Ok(0);
@@ -203,35 +237,21 @@ impl Game<'_> {
         let mut tracker = Tracker::default();
         for t in targets {
             match t {
-                Target::Player => {
-                    let Some(stack) = self.inventory[self.selected].clone() else {
-                        if single {
+                Target::Player | Target::Guest(_) => {
+                    // `getMainHandItem()` of that player: theirs, with their state in place.
+                    let outcome = self.for_player(t, |g| g.enchant_main_hand(&id, level));
+                    match outcome {
+                        Some(HandEnchant::Applied) => tracker.track(t, true),
+                        Some(HandEnchant::Itemless) if single => {
                             return Err(err(
                                 "commands.enchant.failed.itemless",
                                 &[&self.target_name(t).plain()],
                             ));
                         }
-                        continue;
-                    };
-                    let e = &self.stations().enchantments;
-                    let compatible = e.can_enchant(self.items(), &id, &stack.item)
-                        && stack
-                            .crafting_enchantments()
-                            .iter()
-                            .all(|(other, _)| e.compatible(other, &id));
-                    if compatible {
-                        if let Some(s) = self.inventory[self.selected].as_mut() {
-                            s.enchant(&id, level.max(0) as u32);
+                        Some(HandEnchant::Incompatible(item)) if single => {
+                            return Err(err("commands.enchant.failed.incompatible", &[&item]));
                         }
-                        tracker.track(t, true);
-                    } else if single {
-                        // getHoverName().getString(): the custom or item name, no brackets.
-                        return Err(err(
-                            "commands.enchant.failed.incompatible",
-                            &[&stack
-                                .custom_name()
-                                .unwrap_or_else(|| self.pack.names.item(&stack.item).to_string())],
-                        ));
+                        _ => {}
                     }
                 }
                 Target::Mob(mob) => {

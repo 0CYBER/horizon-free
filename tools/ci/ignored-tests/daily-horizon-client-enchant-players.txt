@@ -1,0 +1,1 @@
+horizon-client game::commands::enchant_player_tests::enchant_reaches_another_players_main_hand lib daily resources
