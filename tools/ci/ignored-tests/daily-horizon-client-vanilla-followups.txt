@@ -1,0 +1,2 @@
+# These tests read the prepared 26.3 data.
+horizon-client game::commands::execute::conditional_feedback_key_tests::terminal_conditions_answer_with_the_vanilla_key lib daily resources

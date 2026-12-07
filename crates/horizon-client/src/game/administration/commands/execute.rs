@@ -1758,6 +1758,48 @@ mod terminal_fork_tests {
 }
 
 #[cfg(test)]
+mod conditional_feedback_key_tests {
+    use super::*;
+    use crate::game::game_tests::tests::server_game;
+
+    fn key(game: &mut Game<'_>, command: &str) -> (bool, Vec<Option<String>>) {
+        game.chat_capture = Some(Vec::new());
+        let ok = game.run_command(command);
+        let said = game.chat_capture.take().unwrap_or_default();
+        (
+            ok,
+            said.iter()
+                .map(|t| t.translation_key().map(str::to_owned))
+                .collect(),
+        )
+    }
+
+    /// `ExecuteCommand`: `if entity|data|items|slots|blocks` answer
+    /// `pass_count` (`createNumericConditionalHandler`, `checkIfRegions`);
+    /// `unless` and every other test (`if block`, `if score`, ...) answer `pass`.
+    #[test]
+    #[ignore = "daily"]
+    fn terminal_conditions_answer_with_the_vanilla_key() {
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        assert!(game.run_command("fill 0 99 0 3 99 3 stone"));
+        assert!(game.run_command("summon minecraft:pig 1 100 1"));
+        for (command, want) in [
+            ("execute if block 1 99 1 stone", "commands.execute.conditional.pass"),
+            ("execute unless block 1 98 1 stone", "commands.execute.conditional.pass"),
+            ("execute if entity @e[type=pig]", "commands.execute.conditional.pass_count"),
+            ("execute unless entity @e[type=cow]", "commands.execute.conditional.pass"),
+        ] {
+            let (ok, said) = key(&mut game, command);
+            assert!(ok, "{command}: {said:?}");
+            assert_eq!(said, vec![Some(want.to_owned())], "{command}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod score_condition_tests {
     use super::*;
     use crate::game::game_tests::tests::server_game;
