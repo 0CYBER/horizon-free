@@ -121,3 +121,37 @@ fn an_ominous_item_spawner_is_named_by_its_custom_name() {
         assert_eq!(game.target_name(Target::Spawner(id)), Text::literal("sw"));
     });
 }
+
+/// `SummonCommand.spawnEntity` names the summoned dragon by
+/// `Entity.getDisplayName`: "Ender Dragon" with the `show_entity` hover and
+/// its UUID as the insertion, not the empty name of a mob id it isn't (#20668).
+#[test]
+#[ignore = "daily"]
+fn a_summoned_ender_dragon_is_named_by_its_display_name() {
+    with_game(|game| {
+        assert!(
+            game.run_command("summon minecraft:ender_dragon 4.5 200 4.5"),
+            "{:?}",
+            game.ui.chat.recent_lines(3)
+        );
+        let id = game.dragon.as_ref().expect("a dragon").id;
+        let uuid = horizon_client::save::uuid_text(game.persist.uuid_of(id).expect("a UUID"));
+        let name = serde_json::json!({ "translate": "entity.minecraft.ender_dragon" });
+        assert_eq!(
+            game.ui.chat.recent_components(1),
+            vec![serde_json::json!({
+                "translate": "commands.summon.success",
+                "with": [{
+                    "translate": "entity.minecraft.ender_dragon",
+                    "hover_event": {
+                        "action": "show_entity",
+                        "id": "minecraft:ender_dragon",
+                        "uuid": uuid,
+                        "name": name,
+                    },
+                    "insertion": uuid,
+                }],
+            })]
+        );
+    });
+}
