@@ -890,6 +890,9 @@ impl DataStore {
         conditions: Option<&horizon_world::conditions::LoadConditions>,
     ) -> Self {
         let mut s = Self::default();
+        // Ids with an entry in `s.errors`, so an override scans the errors only
+        // when a lower pack's copy of that function failed.
+        let mut failed_functions = std::collections::BTreeSet::<String>::new();
         for pack in packs {
             // `tags` walks the whole tags tree, so a `tags/function` file is
             // listed by both kinds: handle every file once.
@@ -929,14 +932,28 @@ impl DataStore {
                 {
                     s.files.entry(id).or_default().push(bytes);
                 }
-                if let Some(id) = resource_id(&f, "function", ".mcfunction")
-                    && let Some(bytes) = pack.read(&f)
-                {
-                    match parse_function(&id, &String::from_utf8_lossy(&bytes)) {
+                if let Some(id) = resource_id(&f, "function", ".mcfunction") {
+                    // `ServerFunctionLibrary.reload` compiles only the top
+                    // pack's file (`listMatchingResources`): when it cannot be
+                    // read or fails `CommandFunction.fromLines`, the function
+                    // is gone, and a lower pack's copy or error never counts.
+                    s.functions.remove(&id);
+                    if failed_functions.remove(&id) {
+                        s.errors.retain(|(old, _)| old != &id);
+                    }
+                    match pack
+                        .source
+                        .read(&f)
+                        .map_err(|error| error.to_string())
+                        .and_then(|bytes| parse_function(&id, &String::from_utf8_lossy(&bytes)))
+                    {
                         Ok(func) => {
                             s.functions.insert(id, func);
                         }
-                        Err(e) => s.errors.push((id, e)),
+                        Err(e) => {
+                            failed_functions.insert(id.clone());
+                            s.errors.push((id, e));
+                        }
                     }
                 } else if let Some(id) = resource_id(&f, "tags/function", ".json")
                     && let Some(bytes) = pack.read(&f)
@@ -2189,6 +2206,70 @@ mod tests {
         let store = DataStore::load(&[&packs[0]]);
         assert!(store.functions.contains_key("up:own"));
         assert!(!store.functions.contains_key("up:outside"));
+    }
+
+    #[test]
+    fn only_the_top_packs_function_file_counts() {
+        let dir = std::env::temp_dir().join(format!("hz-datapack-top-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |pack: &str, p: &str, t: &str| {
+            let path = dir.join("datapacks").join(pack).join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, t).unwrap();
+        };
+        for pack in ["lib", "patch"] {
+            write(
+                pack,
+                "pack.mcmeta",
+                "{\"pack\":{\"description\":\"\",\"pack_format\":1}}",
+            );
+        }
+        write("lib", "data/lib/function/tick.mcfunction", "say lib\n");
+        write("lib", "data/lib/function/greet.mcfunction", "say lib\n");
+        write(
+            "lib",
+            "data/lib/function/fixed.mcfunction",
+            "say broken \\\n",
+        );
+        write(
+            "patch",
+            "data/lib/function/tick.mcfunction",
+            "say patch \\\n",
+        );
+        write("patch", "data/lib/function/greet.mcfunction", "$say hi\n");
+        write("patch", "data/lib/function/fixed.mcfunction", "say fixed\n");
+        let packs = discover(&dir);
+        let pack = |id: &str| packs.iter().find(|p| p.id == id).unwrap();
+        let store = DataStore::load(&[pack("file/lib"), pack("file/patch")]);
+        // The higher pack's broken override removes the function.
+        for (id, error) in [
+            ("lib:tick", "Line continuation at end of file"),
+            ("lib:greet", "No variables in macro"),
+        ] {
+            assert!(
+                !store.functions.contains_key(id),
+                "{id} kept the lower copy"
+            );
+            assert!(
+                store
+                    .errors
+                    .iter()
+                    .any(|(e, m)| e == id && m.contains(error)),
+                "{id} has no load error: {:?}",
+                store.errors
+            );
+        }
+        // A lower pack's broken copy, overridden, is never compiled.
+        assert_eq!(
+            store.functions["lib:fixed"].lines,
+            [FunctionLine::Command("say fixed".into())]
+        );
+        assert!(
+            !store.errors.iter().any(|(e, _)| e == "lib:fixed"),
+            "{:?}",
+            store.errors
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
