@@ -629,6 +629,12 @@ fn frozen_meta(state: &mut EntityState, ticks: i32) {
     state.defaults.push((7, serializer::INT, Value::Int(0)));
 }
 
+/// The most entity data entries a player's tracked state holds besides its effects'
+/// (`player_state`'s 7, then the stuck arrows and stingers, frozen ticks and the two shoulders),
+/// and the most defaults (`player_state`'s 4, then those of the same).
+const PLAYER_META_ENTRIES: usize = 12;
+const PLAYER_META_DEFAULTS: usize = 9;
+
 /// `Player.DATA_SHOULDER_PARROT_LEFT` (19) and `_RIGHT` (20), an
 /// `OptionalInt`: 0 for none, else the parrot variant's id plus one.
 fn shoulder_meta(state: &mut EntityState, shoulders: [Option<i32>; 2]) {
@@ -3538,7 +3544,9 @@ impl Hub {
         } else {
             0
         };
-        let mut meta = Vec::new();
+        // Sized for every entry this and the callers (`stuck_meta`, `frozen_meta`, `shoulder_meta`)
+        // add: built for every player every tick, it is not grown on the way.
+        let mut meta = Vec::with_capacity(PLAYER_META_ENTRIES + effect_meta.len());
         if shared != 0 {
             meta.push((0, serializer::BYTE, Value::Byte(shared)));
         }
@@ -3581,12 +3589,16 @@ impl Hub {
             // swirls to none, the hand one holds LEFT back to RIGHT (send_dirty
             // sends defaults, entity.rs), and the skin parts to 0, every outer
             // layer hidden (Avatar.DATA_PLAYER_MODE_CUSTOMISATION).
-            defaults: vec![
-                (10, serializer::PARTICLES, Value::Particles(Vec::new())),
-                (11, serializer::BOOLEAN, Value::Bool(false)),
-                (15, serializer::HUMANOID_ARM, Value::Id(1)),
-                (16, serializer::BYTE, Value::Byte(0)),
-            ],
+            defaults: {
+                let mut defaults = Vec::with_capacity(PLAYER_META_DEFAULTS);
+                defaults.extend([
+                    (10, serializer::PARTICLES, Value::Particles(Vec::new())),
+                    (11, serializer::BOOLEAN, Value::Bool(false)),
+                    (15, serializer::HUMANOID_ARM, Value::Id(1)),
+                    (16, serializer::BYTE, Value::Byte(0)),
+                ]);
+                defaults
+            },
             equipment,
             attributes,
             ..EntityState::default()

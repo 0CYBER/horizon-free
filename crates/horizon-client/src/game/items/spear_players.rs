@@ -21,6 +21,24 @@ pub(super) struct StabPlayer {
     pub(super) movement: Vec3,
 }
 
+/// Whether the stack a guest uses (`slot` of its inventory, or the offhand)
+/// is a spear: of all the items in use, only a spear's use tick
+/// (`KineticWeapon.damageEntities`) stabs the other players. A use goes on
+/// only with the item it began with (`isSameItem`), so a use of anything else
+/// never reaches a spear's tick.
+pub(super) fn uses_spear(
+    inventory: &[Option<horizon_client::items::ItemStack>],
+    offhand: Option<&horizon_client::items::ItemStack>,
+    slot: usize,
+) -> bool {
+    let stack = if slot == super::shield::OFFHAND_SLOT {
+        offhand
+    } else {
+        inventory.get(slot).and_then(Option::as_ref)
+    };
+    stack.is_some_and(|s| horizon_client::spear::Kinetic::of(&s.item).is_some())
+}
+
 /// One stab on a player, as the attacker worked it out.
 pub(super) struct PlayerStab {
     victim: u32,

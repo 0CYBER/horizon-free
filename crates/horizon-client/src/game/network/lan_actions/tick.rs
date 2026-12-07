@@ -145,9 +145,15 @@ impl Game<'_> {
             play.creative_drops = play.creative_drops.saturating_sub(1);
             let digging = play.digging;
             let using = play.using.is_some();
+            // Only a spear's use tick (`KineticWeapon.damageEntities`) reads the
+            // players it could stab: the list is not built for any other use.
+            let stabbing = play.using.is_some_and(|(slot, _)| {
+                let g = &host.hub.guests[gi];
+                crate::game::spear_players::uses_spear(&g.inventory, g.offhand.as_ref(), slot)
+            });
             let delayed = play.destroy_delay > 0 || play.use_delay > 0 || play.attack_ticks < 100;
             if digging.is_some() || using || delayed {
-                let players = if using {
+                let players = if stabbing {
                     self.stab_players_for(conn)
                 } else {
                     Vec::new()
