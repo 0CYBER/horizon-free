@@ -123,6 +123,22 @@ pub trait PlayersServerHost {
         data: Compound,
     ) -> Result<(), OfflinePlayerDataRefusal>;
     /// Side: server.
+    /// Side: server.
+    /// Writes a fresh saved player file for a UUID that never joined (`players/data/<uuid>.dat`):
+    /// empty inventory and ender chest, full health and food, the world's default game mode, the
+    /// Overworld at the world spawn, and `bukkit.lastKnownName` set to `name`, so
+    /// `set_offline_player_data` and the offline slot writes have a file to edit. When that
+    /// player later joins, the engine loads the file as it does any returning player's. Refuses
+    /// with nothing written: `Exists` when a file (or its backup) is there already, `Online`
+    /// while the player is connected, `NoServer` on a client or a remote world, and `Write`
+    /// when the file cannot be written. Call it outside a transaction.
+    #[access(WorldOnly)]
+    fn create_offline_player_data(
+        &mut self,
+        uuid: u128,
+        name: &str,
+    ) -> Result<(), OfflinePlayerDataRefusal>;
+    /// Side: server.
     /// The profile of the player with this name, any case, as
     /// `profile_by_uuid` knows it: an online player's, else an unexpired
     /// user cache entry. Never asked of Mojang, and an unknown name is not

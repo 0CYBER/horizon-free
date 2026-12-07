@@ -165,4 +165,7 @@ pub enum OfflinePlayerDataRefusal {
     Online,
     /// The file could not be written; the saved file stays as it was.
     Write,
+    /// `create_offline_player_data` found a player file for the UUID already, or the UUID
+    /// is the world's own player: nothing was written.
+    Exists,
 }

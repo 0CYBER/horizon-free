@@ -452,3 +452,7 @@ reads. `host.set_offline_player_data(uuid, data)` replaces that file whole, the 
 `OfflinePlayerDataRefusal::Online` while the player is connected: change a connected player through the player writes
 (their inventory, ender chest and hands), since their file is written again when they leave. A client or a remote world
 gets `NoServer`, and a file that cannot be written gets `Write`; nothing is changed by a refusal.
+`host.create_offline_player_data(uuid, name)` writes a fresh file for a UUID that never joined, so the writes above have
+something to edit: empty inventory and ender chest, full health and food, the world's default game mode, the Overworld at
+the world spawn and `bukkit.lastKnownName` set to `name`. It refuses with `OfflinePlayerDataRefusal::Exists` when a file
+(or its backup) is already there, and otherwise like `set_offline_player_data`.
