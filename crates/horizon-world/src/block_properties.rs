@@ -97,7 +97,7 @@ const CAN_OCCLUDE: u8 = 16;
 /// Immutable FULL face-occlusion results, independent of support/collision.
 #[derive(Clone, Debug)]
 pub struct BoundOcclusionFaces {
-    states: Arc<[u8]>,
+    pub(crate) states: Arc<[u8]>,
 }
 impl BoundOcclusionFaces {
     pub fn is_full(&self, state: BlockStateId, direction: Direction) -> io::Result<bool> {
@@ -109,10 +109,10 @@ impl BoundOcclusionFaces {
 }
 
 pub struct BlockPropertiesRegistry<'r> {
-    registry: &'r BlockRegistry,
-    definitions: BTreeMap<String, BlockDefinitionProperties>,
-    states: Arc<[u8]>,
-    occlusion_faces: BoundOcclusionFaces,
+    pub(crate) registry: &'r BlockRegistry,
+    pub(crate) definitions: BTreeMap<String, BlockDefinitionProperties>,
+    pub(crate) states: Arc<[u8]>,
+    pub(crate) occlusion_faces: BoundOcclusionFaces,
 }
 impl<'r> BlockPropertiesRegistry<'r> {
     pub fn from_nbt(tag: &Tag, collisions: &CachedCollisionRegistry<'r>) -> io::Result<Self> {
