@@ -10684,8 +10684,8 @@ impl Game<'_> {
                     {
                         return Ok(());
                     }
+                    // `Minecraft.handleKeybinds`: key.smoothCamera is clicked on a repeat too.
                     if event.state == ElementState::Pressed
-                        && !event.repeat
                         && horizon_client::keybinds::key_name(key)
                             .is_some_and(|n| self.settings.keys.get("key.smoothCamera") == n)
                     {

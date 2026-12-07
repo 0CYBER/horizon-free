@@ -1,0 +1,2 @@
+# A held key's system repeat clicks its mapping again, as KeyboardHandler.keyPress does (#20883).
+horizon-client game::key_repeat_tests::a_held_key_repeats_its_mapping_like_a_press lib daily game-boot
