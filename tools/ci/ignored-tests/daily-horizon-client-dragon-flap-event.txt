@@ -1,0 +1,2 @@
+# The ender dragon's wing beats post minecraft:flap (#20726), using prepared vanilla resources.
+horizon-client game::dragon::flap_event_tests::a_wing_beat_posts_flap_from_the_dragon_on_the_next_tick lib daily resources
