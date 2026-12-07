@@ -1623,6 +1623,11 @@ pub struct Mob {
     /// being dealt (`Projectile.calculateHorizontalHurtKnockbackDirection`): the knock goes the
     /// way it was travelling. None for any other direct entity.
     pub projectile_motion: Option<[f64; 2]>,
+    /// `!DamageSource.isDirect()` of the blast being dealt, which its damage kind does not
+    /// tell: the entity that exploded (a primed TNT, a fireball, a wither skull, an end
+    /// crystal) is not the blast's causing entity, as it is for a creeper's own blast. Set by
+    /// the explosion that deals the blow and cleared once it is dealt.
+    pub indirect_blast: bool,
     pub climbing: bool,
     /// `LivingEntity.onClimbable` as of the last mob tick, for `isPushable`
     /// checks made outside the mob world (minecarts, boats).
@@ -3799,6 +3804,7 @@ impl Mob {
             attacker_aim: None,
             creative_attacker: false,
             projectile_motion: None,
+            indirect_blast: false,
             climbing: false,
             on_climbable: false,
             fire_ticks: 0,
