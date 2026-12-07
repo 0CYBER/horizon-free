@@ -233,3 +233,77 @@ fn a_water_potion_with_custom_effects_does_not_douse_fire() {
     throw(&mut game, &water);
     assert!(!lit(&game), "plain water puts the campfire out");
 }
+
+/// `AreaEffectCloud.serverTick` takes its victims through
+/// `getEntitiesOfClass(LivingEntity, box)`, which skips spectators
+/// (`EntitySelector.NO_SPECTATORS`): a spectator in a lingering cloud gets
+/// none of its effect and leaves its radius to `radiusPerTick` alone, while a
+/// survival player in the same spot is dosed and costs it `radiusOnUse`.
+#[test]
+#[ignore = "daily"]
+fn a_lingering_cloud_skips_a_spectator() {
+    use horizon_client::command::args::GameMode;
+    let mut resources = None;
+    let mut game = player_game(&mut resources);
+    game.mode = GameMode::Spectator;
+    let stack =
+        ItemStack::new("minecraft:lingering_potion", 1).with_potion("minecraft:night_vision");
+    game.splash(
+        &stack,
+        Vec3::new(0.5, 64.0, 0.5),
+        None,
+        None,
+        0,
+        &PotionOwner::default(),
+        true,
+        Vec3::ZERO,
+    );
+    assert_eq!(game.breath_clouds.len(), 1, "the lingering cloud");
+    let radius = |game: &Game<'_>| game.breath_clouds[0].radius;
+    let shrink = game.breath_clouds[0]
+        .potion
+        .as_ref()
+        .unwrap()
+        .radius_per_tick;
+    let start = radius(&game);
+    // The first dose falls at age 10, the end of the cloud's wait.
+    for _ in 0..LINGERING_WAIT {
+        game.tick_potion_clouds();
+    }
+    assert!(
+        game.potions.effects.get("night_vision").is_none(),
+        "a spectator gets no effect"
+    );
+    assert!(
+        game.breath_clouds[0]
+            .potion
+            .as_ref()
+            .unwrap()
+            .victims
+            .is_empty(),
+        "a spectator takes no reapplication slot"
+    );
+    // Waiting, it keeps its radius; age 10 is its first tick of `radiusPerTick`.
+    let ticked = start + shrink;
+    assert!(
+        (radius(&game) - ticked).abs() < 1.0e-4,
+        "only radiusPerTick, not radiusOnUse: {} vs {ticked}",
+        radius(&game)
+    );
+    // The same player in survival is dosed at the next five-tick mark.
+    game.mode = GameMode::Survival;
+    let before = radius(&game);
+    for _ in 0..5 {
+        game.tick_potion_clouds();
+    }
+    assert!(
+        game.potions.effects.get("night_vision").is_some(),
+        "a survival player is dosed"
+    );
+    assert!(
+        (radius(&game) - (before + shrink * 5.0 - 0.5)).abs() < 1.0e-4,
+        "and the dose costs radiusOnUse: {} vs {}",
+        radius(&game),
+        before + shrink * 5.0 - 0.5
+    );
+}

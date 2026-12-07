@@ -558,7 +558,7 @@ pub(super) struct FightPlayer {
     pub(super) bounds: Aabb,
     pub(super) alive: bool,
     creative: bool,
-    spectator: bool,
+    pub(super) spectator: bool,
     /// `LivingEntity.getVisibilityPercent(level, dragon)`: how far into a
     /// targeting range the dragon notices the player.
     visibility: f64,
