@@ -1,0 +1,1 @@
+horizon-client-lib mobs::aquatic::pufferfish_sting_tests::an_armor_stand_within_two_blocks_puffs_a_pufferfish lib daily resources

@@ -2421,6 +2421,11 @@ impl ArmorStand {
         // `brokenByAnything` receives as the `DamageSource`.
         (self.health <= 0.5).then(|| hit_by.unwrap_or("minecraft:generic"))
     }
+    /// `ArmorStand.canBeSeenByAnyone`: neither invisible nor a marker (dead or not, as vanilla
+    /// asks nothing else), so targeting conditions such as a pufferfish's find it.
+    pub fn can_be_seen_by_anyone(&self) -> bool {
+        !self.invisible && !self.marker
+    }
     /// EntityType.ARMOR_STAND dimensions (0.5 x 1.975F, half for small), times its scale
     /// (`LivingEntity.getDimensions`: `getDefaultDimensions(pose).scale(getScale())`); a
     /// marker's are empty (`ArmorStand.MARKER_DIMENSIONS`), its box a point.

@@ -991,7 +991,8 @@ impl Goal for FollowFlockLeader {
         }
     }
 }
-/// Pufferfish.PufferfishPuffGoal: inflate when a mob or player is within 2.
+/// `Pufferfish.PufferfishPuffGoal`: inflate when a player, a mob or an armor stand is within 2
+/// (`getEntitiesOfClass(LivingEntity.class, ...)` under `TARGETING_CONDITIONS`).
 #[derive(Clone, Debug)]
 pub struct PufferfishPuff;
 impl Goal for PufferfishPuff {
@@ -999,6 +1000,7 @@ impl Goal for PufferfishPuff {
     fn flags(&self) -> u8 {
         0
     }
+    /// `Pufferfish.PufferfishPuffGoal.canUse`: any target the conditions pass within 2.
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         let area = m.bounds().inflate(Vec3::new(2.0, 2.0, 2.0));
         let player = cx
@@ -1012,7 +1014,10 @@ impl Goal for PufferfishPuff {
                 && !not_scary_for_pufferfish(s.species)
                 && area.intersects(s.bounds)
         });
-        player || mob
+        // An armor stand is a LivingEntity outside `#not_scary_for_pufferfish`: its
+        // `canBeSeenByAnyone` (visible, not a marker) is all the conditions ask of it.
+        let stand = || cx.w.armor_stands.iter().any(|(_, s)| area.intersects(s.bounds));
+        player || mob || stand()
     }
     fn start(&mut self, m: &mut Mob, _: &mut Cx) {
         m.extra.counter = 1;
@@ -1749,6 +1754,75 @@ mod pufferfish_sting_tests {
             outcomes,
             vec![true, false],
             "a survival player puffs it; a spectator does not"
+        );
+    }
+
+    /// `Pufferfish.PufferfishPuffGoal.canUse` scans every `LivingEntity` within 2, and
+    /// `ArmorStand.canBeSeenByAnyone` passes a visible, non-marker stand: it puffs the fish.
+    #[test]
+    #[ignore = "daily"]
+    fn an_armor_stand_within_two_blocks_puffs_a_pufferfish() {
+        use crate::entities::ArmorStand;
+        use crate::mobs::world::with_test_world;
+        let mut outcomes = Vec::new();
+        if !with_test_world(&[], |w, types| {
+            let kind = Arc::new(types.types["minecraft:pufferfish"].clone());
+            // A stand one block beside the fish, then one 4 blocks away.
+            for (dx, invisible, marker) in [
+                (1.0, false, false),
+                (1.0, true, false),
+                (1.0, false, true),
+                (4.0, false, false),
+            ] {
+                let mut stand = ArmorStand::new(2, Vec3::new(0.5 + dx, 64.0, 0.5), 0.0);
+                stand.invisible = invisible;
+                stand.marker = marker;
+                let boxes: Vec<_> = [stand]
+                    .iter()
+                    .filter(|s| s.can_be_seen_by_anyone())
+                    .map(|s| {
+                        let bounds = s.bounds();
+                        let target = crate::mobs::TargetInfo {
+                            position: s.position,
+                            eye_y: s.position.y + 1.7775,
+                            bounds,
+                            hitbox: bounds,
+                            alive: true,
+                            can_be_seen_as_enemy: true,
+                            is_player: false,
+                            creative: false,
+                            passenger: false,
+                        };
+                        (s.id, target)
+                    })
+                    .collect();
+                let world = MobWorld {
+                    player: None,
+                    armor_stands: &boxes,
+                    ..w.clone()
+                };
+                let mut fish = Mob::new(1, kind.clone(), Vec3::new(0.5, 64.0, 0.5), 0.0);
+                fish.no_gravity = true;
+                fish.ai.goals.add(1, PufferfishPuff);
+                let mut lr = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w: &world,
+                    level: &mut lr.level(),
+                    events: &mut events,
+                };
+                let mut goals = std::mem::take(&mut fish.ai.goals);
+                goals.tick(&mut fish, &mut cx);
+                outcomes.push((goals.is_running("PufferfishPuff"), fish.extra.counter));
+                fish.ai.goals = goals;
+            }
+        }) {
+            return;
+        }
+        assert_eq!(
+            outcomes,
+            vec![(true, 1), (false, 0), (false, 0), (false, 0)],
+            "a visible stand beside it puffs it; an invisible one, a marker or a far one does not"
         );
     }
 }
