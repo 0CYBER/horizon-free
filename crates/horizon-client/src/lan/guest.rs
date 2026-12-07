@@ -2666,6 +2666,23 @@ pub(super) fn network_stack(
             horizon_protocol::item::Component::Ident(style),
         ));
     }
+    // `ResolvableProfile`: a player head's owner, by name, id and/or skin properties. Without it
+    // the client draws a default head.
+    if s.data()
+        .is_some_and(|d| d.other("!minecraft:profile").is_some())
+    {
+        stack
+            .removed
+            .push(horizon_protocol::item::component::PROFILE);
+    } else if let Some(profile) = s
+        .data()
+        .and_then(|d| d.other("minecraft:profile"))
+        .and_then(profile_component)
+    {
+        stack
+            .added
+            .push((horizon_protocol::item::component::PROFILE, profile));
+    }
     // Arbitrary NBT other mods and item models read back client-side
     // (`item_model.rs`'s `custom_data_at`), as vanilla's DataComponentPatch does.
     if let Some(tag @ horizon_core::nbt::Tag::Compound(_)) =
@@ -2686,6 +2703,59 @@ pub(super) fn network_stack(
         ));
     }
     stack
+}
+
+/// `ResolvableProfile.CODEC` read from its saved form (a bare name, or a compound with `name`,
+/// `id` and `properties`), for its stream codec.
+fn profile_component(t: &horizon_core::nbt::Tag) -> Option<horizon_protocol::item::Component> {
+    let p = crate::entity_nbt::profile_from_nbt(t)?;
+    Some(horizon_protocol::item::Component::Profile(
+        horizon_protocol::item::Profile {
+            name: p.name,
+            id: p.uuid,
+            properties: p
+                .properties
+                .into_iter()
+                .map(|p| (p.name, p.value, p.signature))
+                .collect(),
+            skin: horizon_protocol::item::SkinPatch {
+                body: p.body,
+                cape: p.cape,
+                elytra: p.elytra,
+                slim: p.slim,
+            },
+        },
+    ))
+}
+
+/// A player on the server: its name, id and profile properties.
+pub(super) type OnlineProfile = (String, u128, Vec<(String, String, Option<String>)>);
+
+/// What Paper's `ResolvableProfile` resolution does before an item is sent: a head whose profile
+/// has a name or an id but no properties takes the `textures` (and other properties) of the
+/// player of that name or id who is on, so it shows their skin at once. `player` finds that
+/// player by id or name (any case); the mods' property overrides are included. A head nobody on
+/// the server wears is left to the client to resolve.
+pub(super) fn resolve_profile(
+    stack: &mut Stack,
+    player: impl Fn(Option<u128>, Option<&str>) -> Option<OnlineProfile>,
+) {
+    for (kind, component) in &mut stack.added {
+        if *kind != horizon_protocol::item::component::PROFILE {
+            continue;
+        }
+        let horizon_protocol::item::Component::Profile(profile) = component else {
+            continue;
+        };
+        if !profile.properties.is_empty() || (profile.name.is_none() && profile.id.is_none()) {
+            continue;
+        }
+        if let Some((name, id, properties)) = player(profile.id, profile.name.as_deref()) {
+            profile.name = Some(name);
+            profile.id = Some(id);
+            profile.properties = properties;
+        }
+    }
 }
 
 /// `CustomModelData.CODEC` read from its saved form, for its stream codec.
@@ -2749,6 +2819,94 @@ mod tests {
     use horizon_core::nbt::Tag;
     use horizon_protocol::buf::{Codec, Reader, Writer};
     use horizon_protocol::item::{Component, component};
+
+    /// A player head's `minecraft:profile` reaches the client: by name, by name and id with a
+    /// textures property, and a head with no properties takes the skin of the player who is on.
+    #[test]
+    fn a_player_heads_profile_is_sent_and_resolved_from_the_player_who_is_on() {
+        use horizon_core::nbt::parse_snbt;
+        let stack_of = |snbt: &str| {
+            let (tag, _) = parse_snbt(snbt).unwrap();
+            let mut s = crate::items::ItemStack::new("minecraft:player_head", 1);
+            s.data_mut().set_other("minecraft:profile", Some(tag));
+            s
+        };
+        let head = |snbt: &str| {
+            let mut out = network_stack(&|_| 1, &|_, _| None, &stack_of(snbt));
+            let kinds: Vec<i32> = out.added.iter().map(|(k, _)| *k).collect();
+            assert_eq!(kinds, vec![component::PROFILE], "{snbt}");
+            let Component::Profile(p) = out.added.remove(0).1 else {
+                panic!("{snbt}")
+            };
+            p
+        };
+        // A bare name and a name field are the same partial profile.
+        for snbt in [r#""Notch""#, r#"{name:"Notch"}"#] {
+            let p = head(snbt);
+            assert_eq!(
+                (p.name.as_deref(), p.id, p.properties.is_empty()),
+                (Some("Notch"), None, true)
+            );
+        }
+        // The textures a mod wrote, with no name or id.
+        let p = head(r#"{properties:[{name:"textures",value:"abc",signature:"sig"}]}"#);
+        assert_eq!((p.name, p.id), (None, None));
+        assert_eq!(
+            p.properties,
+            vec![("textures".into(), "abc".into(), Some("sig".into()))]
+        );
+        // The id as an int array.
+        let p = head(r#"{id:[I;1,2,3,4],name:"A"}"#);
+        assert_eq!(p.id, Some(0x0000_0001_0000_0002_0000_0003_0000_0004));
+        // A removal patch stays a removal.
+        let mut s = crate::items::ItemStack::new("minecraft:player_head", 1);
+        s.data_mut()
+            .set_other("!minecraft:profile", Some(Tag::Byte(0)));
+        assert_eq!(
+            network_stack(&|_| 1, &|_, _| None, &s).removed,
+            vec![component::PROFILE]
+        );
+
+        // Resolution: only a profile without properties is filled, by name in any case or by id.
+        let on = |id: Option<u128>, name: Option<&str>| {
+            let hit = id == Some(7) || name.is_some_and(|n| n.eq_ignore_ascii_case("Alex"));
+            hit.then(|| {
+                (
+                    "Alex".to_string(),
+                    7u128,
+                    vec![("textures".to_string(), "skin".to_string(), None)],
+                )
+            })
+        };
+        let mut out = network_stack(&|_| 1, &|_, _| None, &stack_of(r#""aLEX""#));
+        resolve_profile(&mut out, on);
+        let Component::Profile(p) = &out.added[0].1 else {
+            panic!()
+        };
+        assert_eq!((p.name.as_deref(), p.id), (Some("Alex"), Some(7)));
+        assert_eq!(p.properties, vec![("textures".into(), "skin".into(), None)]);
+        // Someone who is not on stays a partial profile for the client to resolve.
+        let mut out = network_stack(&|_| 1, &|_, _| None, &stack_of(r#""Nobody""#));
+        resolve_profile(&mut out, on);
+        let Component::Profile(p) = &out.added[0].1 else {
+            panic!()
+        };
+        assert_eq!(
+            (p.name.as_deref(), p.id, p.properties.is_empty()),
+            (Some("Nobody"), None, true)
+        );
+        // Textures a mod wrote are never replaced.
+        let mut out = network_stack(
+            &|_| 1,
+            &|_, _| None,
+            &stack_of(r#"{name:"Alex",properties:[{name:"textures",value:"mine"}]}"#),
+        );
+        resolve_profile(&mut out, on);
+        let Component::Profile(p) = &out.added[0].1 else {
+            panic!()
+        };
+        assert_eq!(p.properties[0].1, "mine");
+    }
 
     /// A consumable a client made goes out as `Consumable.STREAM_CODEC`. A byte
     /// flag is `Codec.BOOL` (non-zero is true). An unknown animation is refused.
