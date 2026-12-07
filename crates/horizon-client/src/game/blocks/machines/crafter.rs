@@ -446,9 +446,10 @@ impl Game<'_> {
                 },
             ));
         }
+        // CrafterScreen.updateSlotState: `player.playSound(UI_BUTTON_CLICK)`,
+        // LocalPlayer.playSound at the player on PLAYERS, not an Interface sound.
         let pitch = if enabled { 1.0 } else { 0.75 };
-        self.audio
-            .play("minecraft:ui.button.click", None, 0.4, pitch);
+        self.play_client_player_sound("minecraft:ui.button.click", 0.4, pitch);
     }
 }
 
