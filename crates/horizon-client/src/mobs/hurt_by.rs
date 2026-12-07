@@ -25,11 +25,18 @@ impl Ai {
 /// `LivingEntity.resolveMobResponsibleForDamage` and
 /// `resolvePlayerResponsibleForDamage` after a hit landed: a mob's hit names
 /// its attacker, unless the type is in `#no_anger` (`DamageTypeTagsProvider`
-/// holds `mob_attack_no_aggro` alone, a goat's ram), which skips only the mob
+/// holds `mob_attack_no_aggro` alone, a goat's ram), or it is a
+/// `wind_charge` and the mob is in `#no_anger_from_wind_charge` (breezes,
+/// skeletons, zombies, spiders, slimes and their kin). Both skip only the mob
 /// record: a player's hit still counts for the kill credit.
 pub(super) fn resolve(m: &mut Mob, source: &Damage) {
     let Some(who) = source.attacker else { return };
-    if !matches!(source.kind, DamageKind::MobAttackNoAggro) {
+    let no_anger = match source.kind {
+        DamageKind::MobAttackNoAggro => true,
+        DamageKind::WindCharge => m.kind.flags.no_anger_from_wind_charge,
+        _ => false,
+    };
+    if !no_anger {
         m.ai.hurt_by(who, m.age as i32);
     }
     if who == Who::Player {
@@ -62,3 +69,6 @@ pub(super) fn base_tick(m: &mut Mob, w: &MobWorld) {
         m.ai.forget_hurt_by(m.age as i32);
     }
 }
+#[cfg(test)]
+#[path = "hurt_by_tests.rs"]
+mod tests;

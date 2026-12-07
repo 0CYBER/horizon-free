@@ -12,6 +12,9 @@ pub struct Flags {
     pub lava_walker: bool,
     /// EntityTypeTags.POWDER_SNOW_WALKABLE_MOBS, resolved at load.
     pub powder_snow_walkable: bool,
+    /// EntityTypeTags.NO_ANGER_FROM_WIND_CHARGE, resolved at load: a wind
+    /// charge's hit does not name its shooter as the mob's attacker.
+    pub no_anger_from_wind_charge: bool,
     /// LivingEntity.omnidirectionalAirMover (bees and parrots).
     pub omnidirectional: bool,
     pub fire_immune: bool,

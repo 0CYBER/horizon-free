@@ -14,7 +14,9 @@ summon, not from a hit, then ages past 100 ticks. A third pig (`ghost`) is summo
 no entity has: the reference does not resolve, so `baseTick` does not end it and it stays, aging; when an
 entity with that UUID arrives, it resolves, is past 100 ticks, and ends. A fourth pig (`self`) is summoned
 naming its own UUID: `EntityReference.getEntity` resolves any matching living entity, the holder
-included, so it is kept like `echo`'s and ends after 100 ticks.
+included, so it is kept like `echo`'s and ends after 100 ticks. A NoAI spider (`calm`) and a fifth pig
+(`stirred`) each take a `wind_charge` hit from `a`: the spider is in `#no_anger_from_wind_charge`, so it
+records nobody, while the pig names `a`.
 
 Label classes, declared before any native run: `target-` rows are the precise `last_hurt_by_mob` and
 `ticks_since_last_hurt_by_mob` reads after each action; `body-` rows are the victim's full saved body
@@ -30,6 +32,7 @@ def uuid(n):
 
 
 VICTIM, A, B, ECHO, GHOST, SELF = uuid(1), uuid(2), uuid(3), uuid(4), uuid(5), uuid(6)
+CALM, STIRRED = uuid(7), uuid(8)
 
 
 def last_hurt_by_mob(full=False):
@@ -70,9 +73,10 @@ def last_hurt_by_mob(full=False):
     actors = [('victim', 'pig', 1, 4.5, ''), ('a', 'cow', 2, 8.5, ''), ('b', 'cow', 3, 12.5, ''),
               ('echo', 'pig', 4, 4.5, ',last_hurt_by_mob:[I;24724,0,0,2]'),
               ('ghost', 'pig', 5, 8.5, ',last_hurt_by_mob:[I;24724,0,0,99],ticks_since_last_hurt_by_mob:7'),
-              ('self', 'pig', 6, 1.5, ',last_hurt_by_mob:[I;24724,0,0,6]')]
+              ('self', 'pig', 6, 1.5, ',last_hurt_by_mob:[I;24724,0,0,6]'),
+              ('calm', 'spider', 7, 1.5, ''), ('stirred', 'pig', 8, 4.5, '')]
     for name, kind, n, x, extra in actors:
-        z = 12.5 if name in ('echo', 'ghost', 'self') else 4.5
+        z = 12.5 if name in ('echo', 'ghost', 'self') else 8.5 if name in ('calm', 'stirred') else 4.5
         cmd(f'/summon {kind} {x} {Y} {z} {{NoAI:1b,PersistenceRequired:1b,Silent:1b,Health:10f,'
             f'Rotation:[0f,0f],Motion:[0d,0d,0d],UUID:[I;24724,0,0,{n}]{extra}}}', f'{name}-summon',
             admission=False)
@@ -100,6 +104,11 @@ def last_hurt_by_mob(full=False):
     step(10, 'after-a-more')
     cmd(f'/damage {VICTIM} 1 minecraft:mob_attack by {B}', 'b-hit', admission=False)
     read('b')
+    # `minecraft:wind_charge` skips the record for a mob in `#no_anger_from_wind_charge` only.
+    cmd(f'/damage {CALM} 1 minecraft:wind_charge by {A}', 'calm-wind-hit', admission=False)
+    read('calm-wind', CALM)
+    cmd(f'/damage {STIRRED} 1 minecraft:wind_charge by {A}', 'stirred-wind-hit', admission=False)
+    read('stirred-wind', STIRRED)
     step(59, 'after-b')
     read('echo-100', ECHO)
     read('self-100', SELF)
