@@ -6838,6 +6838,10 @@ impl Game<'_> {
                 body.damage = held_damage.max(0) as u32;
                 body.extra = held_extra;
                 m.extra.set_body_stack(Some(body));
+                horizon_client::mobs::finalize::guarantee_equipped_drop(
+                    m,
+                    horizon_items::equipment::BODY,
+                );
                 consume = true;
                 eat = Some(("item.armor.equip_wolf", 1.0, 1.0));
                 equip_event = Some(true);

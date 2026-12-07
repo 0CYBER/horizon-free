@@ -1263,6 +1263,34 @@ mod slot_tests {
         assert!(!helmet(&out), "no timer, no equipment: {out:?}");
     }
 
+    /// The first chance a wolf stores (a helmet's guaranteed drop) keeps the 2.0 its worn body
+    /// armour had from `Equippable`, and leaves an empty slot at the default.
+    #[test]
+    fn storing_one_chance_keeps_the_worn_body_armours_guaranteed_drop() {
+        let mut wolf = mob("minecraft:wolf", Species::Wolf);
+        wolf.extra.set_body(Some("minecraft:wolf_armor".into()));
+        crate::mobs::finalize::set_drop_chance(&mut wolf, horizon_items::equipment::HEAD, 2.0);
+        assert_eq!(drop_chance(&wolf, "head"), 2.0);
+        assert_eq!(drop_chance(&wolf, "body"), 2.0);
+        assert_eq!(drop_chance(&wolf, "saddle"), DEFAULT_DROP_CHANCE);
+    }
+
+    /// A horse a dispenser saddled stores its chances, its empty body at the default; armour
+    /// a player puts on afterwards (`setItemSlotAndDropWhenKilled`) is still a guaranteed drop.
+    #[test]
+    fn armour_put_on_after_a_dispensed_saddle_stays_a_guaranteed_drop() {
+        use horizon_items::equipment::{BODY, SADDLE};
+        let mut horse = mob("minecraft:horse", Species::Horse);
+        crate::mobs::finalize::set_drop_chance(&mut horse, SADDLE, 2.0);
+        assert_eq!(drop_chance(&horse, "body"), DEFAULT_DROP_CHANCE);
+        horse
+            .extra
+            .set_body(Some("minecraft:iron_horse_armor".into()));
+        crate::mobs::finalize::guarantee_equipped_drop(&mut horse, BODY);
+        assert_eq!(drop_chance(&horse, "body"), 2.0);
+        assert_eq!(drop_chance(&horse, "saddle"), 2.0);
+    }
+
     #[test]
     fn preserved_equipment_drops_when_chance_exceeds_one() {
         let mut m = mob("minecraft:zombie", Species::Zombie);
