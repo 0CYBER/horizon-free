@@ -6,3 +6,4 @@ horizon-client game::native_path_types_tests::cache_follows_update_flags_and_dir
 horizon-client-lib mobs::data::path_type_tests::a_states_path_type_follows_the_land_answer_its_parts_gave lib daily resources
 horizon-client-lib mobs::path::tests::a_frog_measures_deep_water_from_the_levels_sea_level lib daily resources
 horizon-client-lib mobs::path::tests::astar_and_check_neighbours_match_reference_across_hazards_chunks_and_evaluators lib daily resources
+horizon-client-lib mobs::path::tests::a_heart_bound_path_stays_within_32_blocks_of_the_heart lib daily resources

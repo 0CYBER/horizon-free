@@ -289,6 +289,9 @@ pub struct PathMob {
     pub can_walk_over_fences: bool,
     /// Striders stand on lava (`canStandOnFluid`).
     pub stands_on_lava: bool,
+    /// A heart-bound creaking's heart (`Creaking.getHomePos`): its
+    /// `HomeNodeEvaluator` keeps paths within 32 blocks of it.
+    pub home: Option<[i32; 3]>,
 }
 impl PathMob {
     pub fn malus(&self, t: PathType) -> f32 {
@@ -762,6 +765,9 @@ impl<'a, 'w> Finder<'a, 'w> {
         t
     }
     fn compute_path_type(&self, x: i32, y: i32, z: i32) -> PathType {
+        if self.beyond_home(x, y, z) {
+            return PathType::Blocked;
+        }
         match self.eval {
             Evaluator::Fly => self.fly_path_type(x, y, z),
             Evaluator::Amphibious { .. } => {
@@ -791,6 +797,22 @@ impl<'a, 'w> Finder<'a, 'w> {
             }
             _ => self.walk_path_type(x, y, z),
         }
+    }
+    /// `Creaking.HomeNodeEvaluator.getPathType`: a node more than 32 blocks
+    /// (`MAX_DISTANCE_TO_HOME_SQ`) from the heart is blocked, unless it is
+    /// closer to the heart than the block the creaking stands in.
+    fn beyond_home(&self, x: i32, y: i32, z: i32) -> bool {
+        const MAX_DISTANCE_TO_HOME_SQ: f64 = 1024.0;
+        let Some(home) = self.mob.home else {
+            return false;
+        };
+        let dist_sqr = |p: [i32; 3]| {
+            let d = |a: i32, b: i32| f64::from(a) - f64::from(b);
+            let (dx, dy, dz) = (d(home[0], p[0]), d(home[1], p[1]), d(home[2], p[2]));
+            dx * dx + dy * dy + dz * dz
+        };
+        let distance = dist_sqr([x, y, z]);
+        distance > MAX_DISTANCE_TO_HOME_SQ && distance >= dist_sqr(self.mob.block_position())
     }
     pub fn walk_path_type(&self, x: i32, y: i32, z: i32) -> PathType {
         let t = self.type_from_state(x, y, z);
@@ -2184,6 +2206,7 @@ mod tests {
             can_pass_doors: true,
             can_walk_over_fences: false,
             stands_on_lava: false,
+            home: None,
         }
     }
 
@@ -2225,6 +2248,75 @@ mod tests {
                 let warden = find(true).expect("a path");
                 assert!(warden.reached, "horizontal steps stay inside the limit");
                 assert_eq!(warden.nodes.last().map(|n| [n.x, n.y, n.z]), Some(top[0]));
+            },
+        );
+        assert!(
+            ran,
+            "prepared vanilla test resources required for daily test"
+        );
+    }
+
+    /// `Creaking.HomeNodeEvaluator`: a path stops 32 blocks from the heart,
+    /// but a creaking already past that line may still walk back towards it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_heart_bound_path_stays_within_32_blocks_of_the_heart() {
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                for cx in -1..=3 {
+                    for cz in -1..=0 {
+                        world
+                            .chunks
+                            .insert((cx, cz), std::sync::Arc::new(Chunk::empty(cx, cz)));
+                    }
+                }
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                for x in -2..=48 {
+                    for z in -2..=2 {
+                        world.set(x, 64, z, stone).unwrap();
+                    }
+                }
+            },
+            |w, _| {
+                let home = [0, 65, 0];
+                let dist_sqr = |n: &PathNode| {
+                    let (dx, dy, dz) = (n.x - home[0], n.y - home[1], n.z - home[2]);
+                    dx * dx + dy * dy + dz * dz
+                };
+                let free = test_path_mob(Vec3::new(25.5, 65.0, 0.5), 0.9, 2.7);
+                let mut bound = free.clone();
+                bound.home = Some(home);
+
+                let unbound =
+                    Finder::new(w, &free, Evaluator::Walk).find(&[[40, 65, 0]], 32.0, 0, 560);
+                assert!(
+                    unbound.is_some_and(|p| p.reached),
+                    "without a heart the creaking reaches x = 40"
+                );
+
+                let path = Finder::new(w, &bound, Evaluator::Walk)
+                    .find(&[[40, 65, 0]], 32.0, 0, 560)
+                    .expect("a partial path towards the target");
+                assert!(!path.reached, "x = 40 is 40 blocks from the heart");
+                let end = path.end().unwrap();
+                // The body's box is checked too (`getPathTypeWithinMobBB`):
+                // at x = 32 the block above the feet is 1025 from the heart.
+                assert_eq!(
+                    (end.x, end.y, end.z),
+                    (31, 65, 0),
+                    "the path ends at the 32-block line"
+                );
+                assert!(path.nodes.iter().all(|n| dist_sqr(n) <= 1024));
+
+                let mut outside = bound.clone();
+                outside.position = Vec3::new(36.5, 65.0, 0.5);
+                let back =
+                    Finder::new(w, &outside, Evaluator::Walk).find(&[[20, 65, 0]], 32.0, 0, 560);
+                assert!(
+                    back.is_some_and(|p| p.reached),
+                    "past the line it may still walk back to the heart"
+                );
             },
         );
         assert!(

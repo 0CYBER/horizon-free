@@ -259,6 +259,14 @@ def scenarios():
     add('heart_hurt', 260, TRUNK + ['heart 3 -59 3 minecraft:creaking_heart[axis=y,creaking_heart_state=awake,natural=true]', 'player 0.5 -60 -6.5',
                             'hurt 60 0', 'hurt 64 0', 'hurt 200 0'], 'time=18000 spawning')
     add('heart_far', 120, TRUNK + ['heart 3 -59 3 minecraft:creaking_heart[axis=y,creaking_heart_state=awake,natural=true]', 'player 40.5 -60 0.5'], 'time=18000 spawning')
+    # Creaking.HomeNodeEvaluator: nodes more than 32 blocks from the heart are blocked. The player stands in
+    # a fenced pen whose only way in (z = 35) is past that line, its back to the heart: the creaking's path
+    # ends behind the pen instead of going round to the mouth.
+    add('heart_pen_beyond_home', 400, TRUNK + ['heart 3 -59 3 minecraft:creaking_heart[axis=y,creaking_heart_state=awake,natural=true]',
+                                               'fill 1 -60 26 5 -60 26 minecraft:oak_fence',
+                                               'fill 1 -60 27 1 -60 35 minecraft:oak_fence',
+                                               'fill 5 -60 27 5 -60 35 minecraft:oak_fence',
+                                               'player 3.5 -60 28.5'], 'time=18000 spawning')
     # Llamas and trader llamas: strolling, looking at the player, a baby following its parent and a
     # llama hunting a wolf (LlamaAttackWolfGoal) and spitting at it.
     for species, seed in [('llama', 61), ('trader_llama', 62)]:
