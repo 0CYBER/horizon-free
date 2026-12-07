@@ -3519,6 +3519,35 @@ impl Game<'_> {
                     data,
                     ..
                 } => self.trial_level_event(id, [pos.x, pos.y, pos.z], data),
+                // LevelEventHandler 1000-1004, 1018 and 1049-1051 (dispenser,
+                // crafter, blaze and wind charge sounds), 2000 and 2010 (smoke
+                // shot out of a dispenser's or crafter's front). Horizon's
+                // server plays these with `dispenser_event` itself, so they
+                // arrive as level events only from another server: kept out
+                // of a host's capture, as the guests play the event.
+                LevelEvent::LevelEvent {
+                    id: id @ (1000 | 1001 | 1002 | 1004 | 1018 | 1049 | 1050 | 1051 | 2000 | 2010),
+                    pos,
+                    data,
+                    ..
+                } => {
+                    let capture = self.audio.capture.take();
+                    self.dispenser_event(id, (pos.x, pos.y, pos.z), data);
+                    self.audio.capture = capture;
+                }
+                // LevelEventHandler 2008: one explosion at the block's centre
+                // (the dying dragon's puffs).
+                LevelEvent::LevelEvent { id: 2008, pos, .. } => self.particles.add(
+                    &horizon_client::particles::ParticleOptions::simple(
+                        horizon_client::particles::ParticleType::Explosion,
+                    ),
+                    [
+                        f64::from(pos.x) + 0.5,
+                        f64::from(pos.y) + 0.5,
+                        f64::from(pos.z) + 0.5,
+                    ],
+                    [0.0; 3],
+                ),
                 // LevelEvent.SOUND_PORTAL_TRAVEL: LevelEventHandler.levelEvent
                 // plays SimpleSoundInstance.forLocalAmbience (ambient, no
                 // position). EndPortalBlock.entityInside travels through
@@ -3575,6 +3604,21 @@ impl Game<'_> {
                         1039 => Some(("minecraft:entity.phantom.bite", 0.3)),
                         // LevelEvent.SOUND_SPLASH_POTION and its instant twin.
                         1053 | 1054 => Some(("minecraft:entity.splash_potion.break", 1.0)),
+                        // A ghast's warning and fireball, the dragon's fireball.
+                        1015 => Some(("minecraft:entity.ghast.warn", 10.0)),
+                        1016 => Some(("minecraft:entity.ghast.shoot", 10.0)),
+                        1017 => Some(("minecraft:entity.ender_dragon.shoot", 10.0)),
+                        // The wither breaking blocks and shooting a skull.
+                        1022 => Some(("minecraft:entity.wither.break_block", 2.0)),
+                        1024 => Some(("minecraft:entity.wither.shoot", 2.0)),
+                        1025 => Some(("minecraft:entity.bat.takeoff", 0.05)),
+                        1035 => Some(("minecraft:block.brewing_stand.brew", 1.0)),
+                        // Zombie to drowned, husk to zombie, skeleton to stray.
+                        1040 => Some(("minecraft:entity.zombie.converted_to_drowned", 2.0)),
+                        1041 => Some(("minecraft:entity.husk.converted_to_zombie", 2.0)),
+                        1048 => Some(("minecraft:entity.skeleton.converted_to_stray", 2.0)),
+                        // The dragon's growl as its respawn starts.
+                        3001 => Some(("minecraft:entity.ender_dragon.growl", 64.0)),
                         _ => None,
                     };
                     if let Some((name, volume)) = sound {
@@ -3598,10 +3642,12 @@ impl Game<'_> {
                             1029 | 1030 | 1042 | 1043 | 1044 => {
                                 self.world.random.next_float() * 0.1 + 0.9
                             }
-                            1026 | 1027 => {
+                            1015 | 1016 | 1017 | 1022 | 1024 | 1025 | 1026 | 1027 | 1040 | 1041
+                            | 1048 => {
                                 let r = self.particles.level_random();
                                 (r.next_float() - r.next_float()) * 0.2 + 1.0
                             }
+                            3001 => 0.8 + self.particles.level_random().next_float() * 0.3,
                             1019 | 1021 => {
                                 (self.world.random.next_float() - self.world.random.next_float())
                                     * 0.2
@@ -3609,7 +3655,38 @@ impl Game<'_> {
                             }
                             _ => 1.0,
                         };
-                        self.audio.play(name, c, volume, pitch);
+                        if matches!(
+                            id,
+                            1015 | 1016
+                                | 1017
+                                | 1019
+                                | 1021
+                                | 1022
+                                | 1024
+                                | 1025
+                                | 1035
+                                | 1040
+                                | 1041
+                                | 1048
+                                | 3001
+                                | 1026
+                                | 1027
+                                | 1029
+                                | 1030
+                                | 1039
+                                | 1045
+                                | 1052
+                                | 1053
+                                | 1054
+                                | 1501
+                                | 1503
+                        ) {
+                            // Clients play these sounds from their level events;
+                            // capturing it also sends a duplicate sound packet.
+                            self.audio.play_unshared(name, c, volume, pitch);
+                        } else {
+                            self.audio.play(name, c, volume, pitch);
+                        }
                     }
                     // LevelEventHandler draws smoke after the sound.
                     match id {

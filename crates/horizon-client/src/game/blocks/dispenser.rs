@@ -369,15 +369,21 @@ impl Game<'_> {
             // LevelEventHandler runs on the client: its pitch draws come from
             // the client level's random, never the server stream.
             1018 => {
-                let r = self.particles.random();
+                let r = self.particles.level_random();
                 let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
                 self.audio
                     .play("minecraft:entity.blaze.shoot", Some(c), 2.0, pitch);
             }
+            // SoundSource.BLOCKS, not the wind charge's own NEUTRAL.
             1051 => {
-                let pitch = 0.4 / (self.particles.random().next_float() * 0.4 + 0.8);
-                self.audio
-                    .play("minecraft:entity.wind_charge.throw", Some(c), 0.5, pitch);
+                let pitch = 0.4 / (self.particles.level_random().next_float() * 0.4 + 0.8);
+                self.audio.play_on(
+                    horizon_client::sound_engine::BLOCKS,
+                    "minecraft:entity.wind_charge.throw",
+                    Some(c),
+                    0.5,
+                    pitch,
+                );
             }
             1049 => self
                 .audio
@@ -393,7 +399,8 @@ impl Game<'_> {
                 } else {
                     ParticleType::Smoke
                 };
-                let s = match data {
+                // `Direction.from3DDataValue`: `abs(data % 6)`.
+                let s = match (data % 6).abs() {
                     0 => [0, -1, 0],
                     1 => [0, 1, 0],
                     2 => [0, 0, -1],
@@ -402,7 +409,7 @@ impl Game<'_> {
                     _ => [1, 0, 0],
                 };
                 for _ in 0..10 {
-                    let r = self.particles.random();
+                    let r = self.particles.level_random();
                     let pow = r.next_double() * 0.2 + 0.01;
                     let (sx, sy, sz) = (f64::from(s[0]), f64::from(s[1]), f64::from(s[2]));
                     let p = [
