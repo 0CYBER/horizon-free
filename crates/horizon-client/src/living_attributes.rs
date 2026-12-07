@@ -313,6 +313,22 @@ impl LivingAttributes {
             .is_some_and(|w| w.iter().any(Option::is_some))
     }
 
+    /// Whether a map built now would hold something of `name` beyond the
+    /// type's default: a loaded or written base or permanent modifier, or a
+    /// mod's transient modifier. A built map answers for itself, and item
+    /// modifiers only live on a built one.
+    pub fn holds(&self, name: &str) -> bool {
+        self.saved
+            .iter()
+            .flat_map(|s| s.iter())
+            .any(|e| text(e.get("id")).as_deref() == Some(name))
+            || self
+                .transient
+                .iter()
+                .flat_map(|t| t.iter())
+                .any(|(n, _)| &**n == name)
+    }
+
     /// Drops the map, because what it was built from changed: the next use
     /// builds it again and the next equipment pass puts the item modifiers back.
     pub fn invalidate(&mut self) {

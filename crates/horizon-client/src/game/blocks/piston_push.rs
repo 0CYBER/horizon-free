@@ -885,18 +885,29 @@ impl Game<'_> {
                         .is_some_and(|m| pos.is_some() && m.ground.supporting_block == pos),
                 })
             }
-            MoveWho::Entity(handle) => with_entity!(self, handle, entity => {
-                if !entity.is_alive() || entity.get_piston_push_reaction() == IgnoreEntity {
-                    return None;
-                }
-                Some(Body {
-                    bounds: Entity::bounds(entity),
-                    position: entity.position(),
-                    on_ground: entity.on_ground(),
-                    step_height: entity.get_step_height(),
-                    supported: pos.is_some_and(|pos| entity.is_supported_by(pos)),
+            MoveWho::Entity(handle) => {
+                // A mob's `maxUpStep` reads its attribute map, which the
+                // entity trait has no catalog for.
+                let mob_step = match handle {
+                    EntityHandle::Mob(i) => self
+                        .mobs
+                        .get(i)
+                        .map(|m| m.max_up_step(&self.motion.attributes)),
+                    _ => None,
+                };
+                with_entity!(self, handle, entity => {
+                    if !entity.is_alive() || entity.get_piston_push_reaction() == IgnoreEntity {
+                        return None;
+                    }
+                    Some(Body {
+                        bounds: Entity::bounds(entity),
+                        position: entity.position(),
+                        on_ground: entity.on_ground(),
+                        step_height: mob_step.unwrap_or_else(|| entity.get_step_height()),
+                        supported: pos.is_some_and(|pos| entity.is_supported_by(pos)),
+                    })
                 })
-            }),
+            }
         }
     }
 
@@ -2003,7 +2014,7 @@ mod h255_mob_piston_ground_tests {
         let (bounds, at, step, ground) = (
             m.bounds(),
             [m.position.x, m.position.z],
-            m.kind.step_height as f32,
+            m.max_up_step(&game.motion.attributes),
             m.on_ground,
         );
         // Mob owns its actual piston budget; the map is for other entity kinds.

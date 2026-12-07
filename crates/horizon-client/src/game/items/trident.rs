@@ -394,18 +394,6 @@ impl Game<'_> {
         t.owner_uuid = owner;
         self.tridents.push(t);
     }
-    /// `settle_dealt_absorbed` for the player who threw a trident: a LAN guest's own
-    /// statistics are only reachable inside `as_guest`, so the host is not credited.
-    fn thrower_dealt_absorbed(&mut self, guest: Option<u32>) {
-        let Some(conn) = guest.filter(|c| self.lan_acting != Some(*c)) else {
-            self.settle_dealt_absorbed(true);
-            return;
-        };
-        let entered = self.as_guest(conn, |g| g.settle_dealt_absorbed(true));
-        if entered.is_none() {
-            self.settle_dealt_absorbed(false);
-        }
-    }
     /// The thrower's `PLAYER_HURT_ENTITY` for a trident hit: run as the
     /// guest that threw it, and not at all once they have left.
     fn thrower_hit(

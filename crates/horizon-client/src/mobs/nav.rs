@@ -150,10 +150,15 @@ fn comfortable_fall_distance(f: f32) -> i32 {
     (f + 3.0).floor() as i32
 }
 impl Mob {
-    /// The body the path finder plans for. `difficulty` is the level's
-    /// `Difficulty.getId` (0 peaceful to 3 hard), which sets how far a
-    /// chasing mob will drop.
-    pub fn path_mob(&self, difficulty: u8) -> PathMob {
+    /// The body the pathfinder plans for, with `LivingEntity.maxUpStep` from
+    /// the mob's own attribute map (`catalog`'s, as [`Mob::max_up_step`]). `difficulty` is the
+    /// level's `Difficulty.getId` (0 peaceful to 3 hard), which sets how far a chasing mob
+    /// will drop.
+    pub fn path_mob(
+        &self,
+        catalog: &std::sync::Arc<horizon_world::attributes::entity::Catalog>,
+        difficulty: u8,
+    ) -> PathMob {
         if let Some(redirect) = &self.ai.navigation_redirect {
             return redirect.body.clone();
         }
@@ -163,7 +168,7 @@ impl Mob {
             height: self.height(),
             on_ground: self.on_ground,
             in_water: self.fluids.in_water,
-            max_up_step: self.kind.step_height as f32,
+            max_up_step: self.max_up_step(catalog),
             max_fall_distance: self.max_fall_distance(difficulty),
             malus: self.ai.malus,
             can_float: self.ai.nav.can_float,
@@ -344,7 +349,7 @@ impl Mob {
         {
             return Some(path.clone());
         }
-        let pm = self.path_mob(w.difficulty.id);
+        let pm = self.path_mob(w.attributes, w.difficulty.id);
         let max_visited =
             (self.ai.nav.max_visited_nodes as f32 * self.ai.nav.max_visited_multiplier) as i32;
         let evaluator = self.ai.nav.evaluator();
@@ -475,7 +480,7 @@ impl Mob {
         if path.nodes.is_empty() {
             return;
         }
-        let body = self.path_mob(w.difficulty.id);
+        let body = self.path_mob(w.attributes, w.difficulty.id);
         let finder = Finder::new(w, &body, self.ai.nav.evaluator());
         for node in &mut path.nodes {
             node.kind = finder.path_type_at(node.x, node.y, node.z);
@@ -1021,7 +1026,15 @@ mod tests {
         m.ai.target = Some(crate::mobs::Who::Player);
         let drops: Vec<i32> = (0..=3).map(|d| m.max_fall_distance(d)).collect();
         assert_eq!(drops, [4, 8, 12, 16]);
-        assert_eq!(m.path_mob(3).max_fall_distance, 16);
+        let catalog = std::sync::Arc::new(
+            horizon_world::attributes::entity::Catalog::from_json(&serde_json::json!({
+                "data_version": horizon_world::DATA_VERSION,
+                "attributes": [],
+                "entities": {}
+            }))
+            .unwrap(),
+        );
+        assert_eq!(m.path_mob(&catalog, 3).max_fall_distance, 16);
     }
 
     /// `GroundPathNavigation.canUpdatePath`: `onGround() || isInLiquid() ||

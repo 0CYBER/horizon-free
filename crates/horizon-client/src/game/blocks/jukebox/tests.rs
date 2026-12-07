@@ -319,6 +319,7 @@ fn a_server_chunk_unload_stops_its_jukeboxes_for_the_players_around() {
                 pos: at,
                 event: "minecraft:jukebox_stop_play",
                 state: Some(state),
+                sourceless: true,
             },
             LevelEvent::LevelEvent {
                 id: 1011,
