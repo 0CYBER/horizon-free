@@ -4,7 +4,11 @@
 //! attack (blocking, armour, knockback), when the `pvp` game rule allows it
 //! (`ServerPlayer.canHarmPlayer`, `isPvpAllowed`). A player's arrow on
 //! another player lands the same way.
-use super::{Game, lan_mobs::guest_bounds, mace::Spared};
+use super::{
+    Game,
+    lan_mobs::guest_bounds,
+    mace::{PlayerTarget, Spared},
+};
 use horizon_client::enchant::EffectContext;
 
 use horizon_client::{
@@ -170,17 +174,21 @@ impl Strike {
 }
 
 impl Game<'_> {
-    /// Whether the player a hit landed on stands on the ground.
-    pub(super) fn pvp_victim_on_ground(&self, victim: Victim) -> bool {
-        let Some(host) = self.lan.as_ref() else {
-            return false;
-        };
+    /// The player a hit landed on, as a mace's smash reads it: where they
+    /// stand, whether on the ground, their entity id and UUID.
+    pub(super) fn pvp_smash_target(&self, victim: Victim) -> Option<PlayerTarget> {
+        let host = self.lan.as_ref()?;
         match victim {
-            Victim::Guest(conn) => host
-                .hub
-                .guest(conn)
-                .and_then(|g| g.motion.as_deref())
-                .is_some_and(|p| p.ground.on_ground),
+            Victim::Guest(conn) => host.hub.guest(conn).map(|g| {
+                let motion = g.motion.as_deref();
+                let [x, y, z] = g.position;
+                PlayerTarget {
+                    entity_id: g.entity_id,
+                    uuid: horizon_client::lan::playerdata::uuid_ints(g.uuid),
+                    position: motion.map_or(Vec3::new(x, y, z), |p| p.position),
+                    on_ground: motion.is_some_and(|p| p.ground.on_ground),
+                }
+            }),
         }
     }
 
