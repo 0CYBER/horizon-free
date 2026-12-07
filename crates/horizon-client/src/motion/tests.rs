@@ -2626,6 +2626,14 @@ fn resident_bubble_columns_and_nautilus_preserve_their_air_rules() {
     w.tick_environment_damage().unwrap();
     assert_eq!(w.player.air, 0);
     assert_eq!(w.player.health.health(), 18.0);
+    // A data pack's `#can_breathe_under_water` with `minecraft:player`
+    // (canBreatheUnderwater): the air refills under water and nothing hurts.
+    w.player.breathes_under_water = true;
+    w.player.air = -19;
+    w.fluid_base_tick().unwrap();
+    w.tick_environment_damage().unwrap();
+    assert_eq!(w.player.air, -15);
+    assert_eq!(w.player.health.health(), 18.0);
 }
 
 #[test]

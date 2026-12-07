@@ -245,6 +245,31 @@ impl Game<'_> {
             .as_ref()
             .map_or_else(|| self.res.suffocation(), |t| &t.suffocation)
     }
+    /// The world's entity type tags, its data packs' over the game's own; None without
+    /// packs, or when their entity type tags didn't load: the game's own
+    /// (`MobData::entity_tags`).
+    pub(in crate::game) fn world_entity_tags(
+        &self,
+    ) -> Option<&HashMap<String, std::collections::HashSet<String>>> {
+        self.world_tables
+            .as_ref()
+            .and_then(|t| t.pack_tags.get("entity_type"))
+    }
+    /// The entity type tags `EntityType.is` reads in this world.
+    pub(in crate::game) fn entity_type_tags(
+        &self,
+    ) -> &HashMap<String, std::collections::HashSet<String>> {
+        self.world_entity_tags()
+            .unwrap_or(&self.res.mob_data().entity_tags)
+    }
+    /// `LivingEntity.canBreatheUnderwater` for a player (`Player` doesn't override it):
+    /// `minecraft:player` in the world's `#can_breathe_under_water`. Vanilla's tag doesn't
+    /// list it; a data pack can add it.
+    pub(in crate::game) fn player_breathes_under_water(&self) -> bool {
+        self.entity_type_tags()
+            .get(horizon_client::mobs::ai::CAN_BREATHE_UNDER_WATER)
+            .is_some_and(|members| members.contains("minecraft:player"))
+    }
     pub(super) fn recipes(&self) -> &Recipes {
         match &self.world_tables {
             Some(t) => &t.recipes,

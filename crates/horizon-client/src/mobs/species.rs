@@ -1556,7 +1556,9 @@ impl Def {
                         | S::Wither
                 ),
             undead,
-            // `#can_breathe_under_water`. Not the dolphin: it holds its breath
+            // `#can_breathe_under_water` as the game ships it, for resources
+            // without the tag file: the loaded tag decides
+            // (`ai::type_breathes_under_water`). Not the dolphin: it holds its breath
             // (4800 ticks) and surfaces for air; nor the iron golem, which keeps
             // its air through its own `decreaseAirSupply` (`ai.rs`).
             breathes_water: (aquatic && s != S::Dolphin)

@@ -70,6 +70,7 @@ impl MotionWorld<'_, '_, '_> {
             .is_some_and(|state| state.name == "minecraft:bubble_column");
         let submerged = self.player.is_eye_in_fluid(WATER) && !bubble_column;
         let drowns = submerged
+            && !self.player.breathes_under_water
             && !self.player.status.water_breathing
             && !self.player.status.breath_of_the_nautilus
             && !self.player.invulnerable
