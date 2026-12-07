@@ -66,9 +66,9 @@ impl Game<'_> {
     fn find_trader_spawn_near(&mut self, reference: [i32; 3], radius: i32) -> Option<[i32; 3]> {
         horizon_gameplay::wandering_trader::find_spawn_near(self, reference, radius)
     }
-    /// `hasEnoughSpace`: no collision in the 2 by 3 by 2 box.
+    /// `hasEnoughSpace`: no collision shape in the 2 by 3 by 2 box.
     fn trader_has_space(&self, pos: [i32; 3]) -> bool {
-        horizon_gameplay::wandering_trader::has_space(&self.world, self.res.facts(), pos)
+        horizon_gameplay::wandering_trader::has_space(&self.world, self.collision, pos)
     }
     /// The closest bell (`PoiTypes.MEETING`) within `range` blocks.
     fn nearest_bell(&self, from: [i32; 3], range: i32) -> Option<[i32; 3]> {

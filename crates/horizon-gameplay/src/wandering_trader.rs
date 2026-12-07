@@ -2,10 +2,12 @@
 use crate::custom_spawner::CustomSpawnerLevel;
 use horizon_client::{
     blocks::BlockFacts,
+    collisions::SceneCollisions,
     mobs::{Species, leash::Holder, spawn_rules, trader},
     world::World,
 };
-use horizon_core::{geometry::Vec3, nbt::Tag, random::RandomSource};
+use horizon_core::{geometry::Vec3, nbt::Tag, position::BlockPos, random::RandomSource};
+use horizon_world::{block_collision::BlockCollisionRegistry, collision_context::CollisionContext};
 
 const TICK_DELAY: i32 = 1200;
 const SPAWN_DELAY: i32 = 24000;
@@ -224,14 +226,27 @@ pub fn find_spawn_near(
     None
 }
 
-/// `hasEnoughSpace`: no collision in the 2 by 3 by 2 box.
-pub fn has_space(world: &World, facts: &BlockFacts, pos: [i32; 3]) -> bool {
+/// `WanderingTraderSpawner.hasEnoughSpace`: every block of the 2 by 3 by 2 box from `pos` has an
+/// empty collision shape (`BlockState.getCollisionShape(level, pos)`, the empty context), so a
+/// slab, fence, carpet or bed in it refuses the spot as a full block does.
+pub fn has_space(world: &World, collision: &BlockCollisionRegistry<'_>, pos: [i32; 3]) -> bool {
+    let mut scene = SceneCollisions {
+        world,
+        binding: collision,
+        subject: None,
+    };
     (0..=1).all(|dx| {
         (0..=2).all(|dy| {
             (0..=1).all(|dz| {
-                !facts
-                    .get(world.block(pos[0] + dx, pos[1] + dy, pos[2] + dz))
-                    .full_collision
+                let p = BlockPos::new(pos[0] + dx, pos[1] + dy, pos[2] + dz);
+                collision
+                    .collision_shape_with_context(
+                        &mut scene,
+                        world.block(p.x, p.y, p.z),
+                        p,
+                        &CollisionContext::empty(false),
+                    )
+                    .is_ok_and(|shape| shape.is_empty())
             })
         })
     })
@@ -270,6 +285,103 @@ mod tests {
 
     fn ticks_until_due(s: &mut Spawner, n: u32) -> Vec<(u32, i32)> {
         (1..=n).filter_map(|t| s.due().map(|c| (t, c))).collect()
+    }
+
+    /// A table of three states: air (no shape), stone (a full block) and a bottom slab.
+    fn collision_fixture() -> BlockCollisionRegistry<'static> {
+        use horizon_core::geometry::{Aabb, Axis, VoxelShape};
+        use horizon_world::{collision::CachedCollisionRegistry, registry::BlockRegistry};
+        fn shape_tag(shape: &VoxelShape) -> Tag {
+            let sizes = shape.sizes();
+            let mut bits = Vec::new();
+            for z in 0..sizes[2] {
+                for y in 0..sizes[1] {
+                    for x in 0..sizes[0] {
+                        bits.push(u8::from(shape.is_full(x as i32, y as i32, z as i32)));
+                    }
+                }
+            }
+            let (min, max) = shape.discrete_bounds();
+            let axes = shape.cube_coordinate_axes();
+            let mut fields = vec![
+                ("occupied", Tag::ByteArray(bits)),
+                ("cube", Tag::Byte(i8::from(shape.is_cube()))),
+                (
+                    "cube_axes",
+                    Tag::Byte((0..3).fold(0, |m, i| m | (i8::from(axes[i]) << i))),
+                ),
+                ("discrete_min", Tag::IntArray(min.to_vec())),
+                ("discrete_max", Tag::IntArray(max.to_vec())),
+            ];
+            for (axis, name) in [(Axis::X, "x"), (Axis::Y, "y"), (Axis::Z, "z")] {
+                let coords = shape.coordinates(axis).iter();
+                fields.push((
+                    name,
+                    Tag::LongArray(coords.map(|v| v.to_bits() as i64).collect()),
+                ));
+            }
+            Tag::compound(fields)
+        }
+        let names = ["minecraft:air", "minecraft:stone", "minecraft:oak_slab"];
+        let states = || Tag::List(names.iter().map(|n| Tag::String((*n).into())).collect());
+        // The collision table borrows the registry for the test's life.
+        let registry: &'static BlockRegistry = Box::leak(Box::new(
+            BlockRegistry::from_nbt(&Tag::compound([
+                ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+                ("states", states()),
+                (
+                    "defaults",
+                    Tag::Compound(
+                        names
+                            .iter()
+                            .enumerate()
+                            .map(|(i, n)| ((*n).into(), Tag::Int(i as i32)))
+                            .collect(),
+                    ),
+                ),
+            ]))
+            .unwrap(),
+        ));
+        let slab = VoxelShape::from_box(Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0))).unwrap();
+        let table = Tag::compound([
+            ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+            ("states", states()),
+            (
+                "shapes",
+                Tag::List(
+                    [VoxelShape::empty(), VoxelShape::block(), slab]
+                        .iter()
+                        .map(shape_tag)
+                        .collect(),
+                ),
+            ),
+            ("cached_shapes", Tag::IntArray(vec![0, 1, 2])),
+        ]);
+        let cached = CachedCollisionRegistry::from_nbt(&table, registry).unwrap();
+        BlockCollisionRegistry::new(std::sync::Arc::new(cached)).unwrap()
+    }
+
+    #[test]
+    fn a_slab_in_the_box_refuses_the_spot_as_a_full_block_does() {
+        use horizon_client::chunk::Chunk;
+        use horizon_world::registry::BlockStateId;
+        let collision = collision_fixture();
+        let with = |cell: Option<([i32; 3], u32)>| {
+            let mut world = World::new(BlockStateId(0), 0);
+            world
+                .chunks
+                .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+            if let Some((p, state)) = cell {
+                world.set(p[0], p[1], p[2], BlockStateId(state)).unwrap();
+            }
+            has_space(&world, &collision, [4, 64, 4])
+        };
+        assert!(with(None));
+        // The top layer of the box, two blocks up, and the far corner of it.
+        assert!(!with(Some(([5, 66, 5], 2))), "slab");
+        assert!(!with(Some(([4, 64, 4], 1))), "stone");
+        // Outside the box.
+        assert!(with(Some(([6, 64, 4], 1))));
     }
 
     #[test]
