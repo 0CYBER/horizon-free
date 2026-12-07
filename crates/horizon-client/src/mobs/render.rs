@@ -218,17 +218,20 @@ pub fn abgr(rgb: u32) -> u32 {
 
 /// `EquipmentLayerRenderer.getColorForLayer`: a dyeable layer takes the
 /// stack's dye colour (`minecraft:dyed_color`), the colour it has when
-/// undyed otherwise; a layer that is not dyeable is not tinted.
+/// undyed otherwise; a layer that is not dyeable is not tinted. `undyed` is
+/// `None` for a layer that is not dyeable, else its `color_when_undyed`
+/// (`ARGB.opaque`), 0 when the asset gives none. 0: the layer is not drawn
+/// (`renderLayers` skips colour 0), as a dyeable layer with no colour when
+/// undyed on an undyed stack (wolf armour's `armadillo_scute_overlay`).
 pub fn armor_tint(undyed: Option<u32>, stack: Option<&crate::items::ItemStack>) -> u32 {
     let Some(undyed) = undyed else {
         return 0xFFFF_FFFF;
     };
-    let dyed = stack
-        .and_then(|s| s.extra.as_ref())
-        .and_then(|e| e.dyed_color)
-        .map(|d| d as u32)
-        .unwrap_or(undyed);
-    abgr(dyed)
+    match stack.and_then(|s| s.extra.as_ref()).and_then(|e| e.dyed_color) {
+        Some(dyed) => abgr(dyed as u32),
+        None if undyed == 0 => 0,
+        None => abgr(undyed),
+    }
 }
 pub use crate::pack_palette::{diffuse as dye, sheep_wool as sheep_wool_rgb};
 /// `ColorLerper.getLerpedColor(ColorLerper.Type.SHEEP, ageInTicks)`: the 16
@@ -731,16 +734,14 @@ pub fn layers(m: &Mob, age: f32, worn: &WornArmor) -> Vec<Layer> {
             } else {
                 ("wolf#main", "entity/wolf/wolf_collar")
             };
-            // The armor, then the cracks of its damage (`Crackiness.WOLF_ARMOR`).
+            // The armor's `wolf_body` layers (the dyed scute overlay too),
+            // then the cracks of its damage (`Crackiness.WOLF_ARMOR`).
+            if !m.is_baby() {
+                body_equipment(m, worn, "wolf_armor#main", &mut v);
+            }
             if !m.is_baby() && m.extra.body_id() == Some("minecraft:wolf_armor") {
                 let left = (super::WOLF_ARMOR_DURABILITY - m.extra.body_damage()) as f32
                     / super::WOLF_ARMOR_DURABILITY as f32;
-                push_body(
-                    &mut v,
-                    "wolf_armor#main",
-                    "entity/equipment/wolf_body/armadillo_scute",
-                    white,
-                );
                 let crack = [(0.32, "high"), (0.69, "medium"), (0.95, "low")]
                     .iter()
                     .find(|(t, _)| left < *t);
@@ -843,24 +844,18 @@ pub fn layers(m: &Mob, age: f32, worn: &WornArmor) -> Vec<Layer> {
                     false,
                 );
             }
-            if let Some(armor) = m.extra.body_id()
-                && let Some(material) = armor
-                    .strip_prefix("minecraft:")
-                    .and_then(super::equine::horse_armor_asset)
+            // SimpleEquipmentLayer(HORSE_BODY), with no baby model: the
+            // armour's `horse_body` layers (leather's dyed base, then its
+            // overlay). UndeadHorseRenderer bakes its own armour layer.
+            let layer = match s {
+                S::Horse => Some("horse_armor#main"),
+                S::ZombieHorse | S::SkeletonHorse => Some("undead_horse_armor#main"),
+                _ => None,
+            };
+            if let Some(layer) = layer
+                && !m.is_baby()
             {
-                let tex = interned(format_args!("entity/equipment/horse_body/{material}"));
-                let color = if material == "leather" {
-                    abgr(0xA06540)
-                } else {
-                    white
-                };
-                // UndeadHorseRenderer bakes its own armour layer.
-                let layer = if matches!(s, S::ZombieHorse | S::SkeletonHorse) {
-                    "undead_horse_armor#main"
-                } else {
-                    "horse_armor#main"
-                };
-                push_body(&mut v, layer, tex, color);
+                body_equipment(m, worn, layer, &mut v);
             }
         }
         // SimpleEquipmentLayer: pig and strider saddles.
@@ -1123,12 +1118,44 @@ pub fn layers(m: &Mob, age: f32, worn: &WornArmor) -> Vec<Layer> {
     humanoid_armor(m, worn, &mut v);
     v
 }
-/// A mob's worn armour, resolved by the game from each stack's `equippable`
-/// asset and the equipment table: per slot (`equipment::ARMOR`'s order: head,
-/// chest, legs, feet) the asset's layers in vanilla's layer type for that mob,
-/// each (texture, the colour it has when undyed) — the table's own lists, lent
-/// for the frame. A stack without an asset wears no layer at all.
-pub type WornArmor<'a> = [Option<&'a [(String, Option<u32>)]>; 4];
+/// The layers of an equipment asset for one layer type, in order: each
+/// (texture, the colour it has when undyed, see [`armor_tint`]).
+pub type EquipmentLayers = [(String, Option<u32>)];
+/// A mob's worn equipment, resolved by the game from each stack's `equippable`
+/// asset and the equipment table — the table's own lists, lent for the frame.
+/// A stack without an asset wears no layer at all.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WornArmor<'a> {
+    /// Per slot (`equipment::ARMOR`'s order: head, chest, legs, feet) the
+    /// asset's layers in vanilla's layer type for that mob.
+    pub armor: [Option<&'a EquipmentLayers>; 4],
+    /// The body slot's asset layers in the mob's body layer type
+    /// (`wolf_body`, `horse_body`), when the mob draws one.
+    pub body: Option<&'a EquipmentLayers>,
+}
+/// `EquipmentLayerRenderer.renderLayers` for the body slot: each layer of the
+/// body stack's asset on `model`, coloured by [`armor_tint`]; a layer whose
+/// colour is 0 is skipped.
+fn body_equipment(m: &Mob, worn: &WornArmor, model: &'static str, v: &mut Vec<Layer>) {
+    let Some(layers) = worn.body else {
+        return;
+    };
+    let stack = m.extra.body_stack();
+    for (texture, undyed) in layers {
+        let color = armor_tint(*undyed, stack);
+        if color == 0 {
+            continue;
+        }
+        v.push(Layer {
+            model: model.into(),
+            texture: interned(format_args!("{texture}")),
+            color,
+            full_bright: false,
+            scroll: 0.0,
+            worn: Some(mod_api::EquipmentRenderSlot::Body),
+        });
+    }
+}
 /// `HumanoidArmorLayer`: the armour models of the mob's main model with the
 /// equipment layers `worn` resolved (`EquipmentLayerRenderer.renderLayers`):
 /// a dyeable layer takes the stack's dye colour, the colour it has when undyed
@@ -1139,7 +1166,7 @@ fn humanoid_armor(m: &Mob, worn: &WornArmor, v: &mut Vec<Layer>) {
     if super::equine::is_equine(m.species()) || avatar(m) {
         return;
     }
-    if worn.iter().all(Option::is_none) {
+    if worn.armor.iter().all(Option::is_none) {
         return;
     }
     let (model, _) = body(m);
@@ -1158,16 +1185,20 @@ fn humanoid_armor(m: &Mob, worn: &WornArmor, v: &mut Vec<Layer>) {
         .zip(slots)
         .enumerate()
     {
-        let Some(layers) = worn[i] else {
+        let Some(layers) = worn.armor[i] else {
             continue;
         };
         let stack = m.extra.slot_stack(slot);
         let model = interned(format_args!("{base}#{layer}"));
         for (texture, undyed) in layers {
+            let color = armor_tint(*undyed, stack);
+            if color == 0 {
+                continue;
+            }
             v.push(Layer {
                 model: model.clone(),
                 texture: interned(format_args!("{texture}")),
-                color: armor_tint(*undyed, stack),
+                color,
                 full_bright: false,
                 scroll: 0.0,
                 worn: Some(part),
@@ -3368,11 +3399,14 @@ mod tests {
         // Iron's one equipment layer, as the game resolves it for each slot that wears it.
         let iron = [("entity/equipment/humanoid/iron".to_owned(), None)];
         let draw = |mob: &Mob| {
-            let worn: WornArmor = std::array::from_fn(|i| {
-                mob.extra
-                    .slot_stack(horizon_items::equipment::ARMOR[i])
-                    .map(|_| &iron[..])
-            });
+            let worn = WornArmor {
+                armor: std::array::from_fn(|i| {
+                    mob.extra
+                        .slot_stack(horizon_items::equipment::ARMOR[i])
+                        .map(|_| &iron[..])
+                }),
+                body: None,
+            };
             let mut out = Vec::new();
             render_with_hidden(
                 mob,
@@ -5229,7 +5263,7 @@ mod texture_table_tests {
                     assert_eq!(m.is_baby(), baby);
                     let sub = if baby { "baby" } else { "type" };
                     let expected = format!("entity/{dir}/{sub}/{biome}");
-                    let out = layers(&m, 0.0, &[None; 4]);
+                    let out = layers(&m, 0.0, &Default::default());
                     assert_eq!(
                         out[0].texture.as_ref(),
                         expected.as_str(),
@@ -5245,7 +5279,7 @@ mod texture_table_tests {
                 m.extra.villager_level = level;
                 let tier = LEVELS[(level.clamp(1, 5) - 1) as usize];
                 let expected = format!("entity/{dir}/profession_level/{tier}");
-                let out = layers(&m, 0.0, &[None; 4]);
+                let out = layers(&m, 0.0, &Default::default());
                 assert_eq!(out.len(), 3, "{dir} level={level}");
                 assert_eq!(
                     out[2].texture.as_ref(),
