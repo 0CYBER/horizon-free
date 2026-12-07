@@ -808,7 +808,8 @@ impl Game<'_> {
         self.fire_health_hud(inputs, wi, hi, draws);
     }
     /// Raw mouse button input on any screen, before dispatch; cancel skips dispatch and Post.
-    /// Button/modifiers use the same GLFW encoding as screen hooks. Synthetic clicks skip it.
+    /// Button/modifiers use the same GLFW encoding as screen hooks. Synthetic clicks skip it,
+    /// except a gamepad's over a mod's own screen.
     pub(in crate::game) fn native_mouse_button_pre(
         &mut self,
         button: i32,
@@ -1261,7 +1262,8 @@ impl Game<'_> {
     /// `screen.id` from the title state machine). It does not fire on the
     /// connect and loading screens, nor for server dialogs or prompts.
     /// The active book or sign editor receives it, including clicks routed
-    /// there from the controller or keyboard focus.
+    /// there from the controller or keyboard focus. A gamepad's click also
+    /// fires it over a mod's own screen; a keyboard-focus click there does not.
     pub(in crate::game) fn native_screen_mouse_button_pressed_pre(
         &self,
         screen: &ScreenView<'_>,
@@ -1325,7 +1327,8 @@ impl Game<'_> {
     /// `menu`; the title's own). It
     /// does not fire on the connect and loading screens or server dialogs and
     /// prompts. The active book or sign editor receives it, including wheels
-    /// routed there from a controller.
+    /// routed there from a controller. A gamepad's wheel also fires it over a
+    /// mod's own screen; one the keyboard's focus sends there does not.
     pub(in crate::game) fn native_screen_mouse_scrolled_pre(
         &self,
         screen: &ScreenView<'_>,
@@ -4699,9 +4702,9 @@ impl Game<'_> {
     /// a single-player game (as the inventory doesn't). True when it is open:
     /// false while another screen is (or another mod's), over the title
     /// screen, a book, a sign editor, a dialog or a prompt, while the world
-    /// loads, and anywhere but the window's own client (the server thread, a
-    /// dedicated server). A gamepad can close it (B, Start) but not click on
-    /// it: its clicks don't reach the mouse hooks.
+    /// loads, and anywhere but the window's own client (the server thread, a dedicated server). A
+    /// gamepad's clicks, wheel and drags reach the mouse hooks as the mouse's do, B and Start ask
+    /// the Escape hook first, and the on-screen keyboard types into a focused `widget_text_field`.
     pub(in crate::game) fn mod_screen_open(&mut self, mod_id: &str) -> bool {
         // What `screen_hooks_open` would refuse over the world: the mod's
         // screen would be up with no hook to draw or click it.

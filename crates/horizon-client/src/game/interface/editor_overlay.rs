@@ -36,9 +36,11 @@ impl Game<'_> {
     }
 
     /// Keep the ordinary screen contract (no controller/focus emulation), but let a
-    /// replacement editor intercept clicks and scrolling that actually target its UI.
+    /// replacement editor intercept clicks and scrolling that actually target its UI,
+    /// and a mod's own screen hear the pad's, its only way in (`pad_mod_screen_input`).
     pub(super) fn screen_mouse_hooks_input(&self) -> bool {
         !self.pad_synthetic_input()
+            || self.pad_mod_screen_input()
             || (self.active_editor_overlay().is_some() && !self.pad_keyboard_captures())
     }
 
