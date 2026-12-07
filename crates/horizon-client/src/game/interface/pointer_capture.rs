@@ -130,7 +130,7 @@ impl Game<'_> {
     /// mapping it is bound to, so a key pressed or kept down behind a screen
     /// counts once the game has the keyboard back. A sneak or sprint that
     /// toggles keeps its toggle state (`shouldSetOnIngameFocus`).
-    pub(super) fn restore_held_keys(&mut self) {
+    pub(in crate::game) fn restore_held_keys(&mut self) {
         let held: Vec<KeyCode> = self.physical_keys.iter().copied().collect();
         let toggles = [self.settings.toggle_crouch, self.settings.toggle_sprint];
         for key in held {
@@ -203,7 +203,8 @@ impl Game<'_> {
             self.capture_mode = None;
             return;
         }
-        if capture && !self.captured && !cfg!(target_os = "macos") {
+        // A mod screen that grabs the pointer keeps the world's keys up.
+        if capture && !self.captured && !cfg!(target_os = "macos") && self.screen != Screen::Mod {
             // MouseHandler.grabMouse: KeyMapping.setAll unless
             // InputQuirks.RESTORE_KEY_STATE_AFTER_MOUSE_GRAB is off (macOS).
             self.restore_held_keys();
@@ -446,7 +447,8 @@ impl Game<'_> {
             self.capture(false);
             return;
         }
-        if std::mem::take(&mut self.regrab_on_refocus) && self.screen == Screen::Playing {
+        let held = std::mem::take(&mut self.regrab_on_refocus);
+        if native_hooks::refocus_regrabs(held, self.screen, self.native_screen_pointer.grab) {
             self.capture(true);
         }
     }
