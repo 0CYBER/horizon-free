@@ -1,0 +1,2 @@
+# A drinking wandering trader gulps seven times at half volume and raises drink, using prepared vanilla resources.
+horizon-client-lib mobs::trader::drink_sound_tests::a_drinking_trader_gulps_seven_times_at_half_volume_and_raises_drink lib daily resources

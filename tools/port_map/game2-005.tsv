@@ -64,6 +64,7 @@ WanderingTrader.updateTrades	port	crates/horizon-client/src/game/items/trading.r
 WanderingTrader.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	DespawnDelay and wander_target are written with the trader
 WanderingTrader.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::read_villager	DespawnDelay and wander_target are read back
 WanderingTrader.rewardTradeXp	port	crates/horizon-client/src/merchant.rs::Session::notify_trade	the orb for offers that reward experience; the trader gets no villager XP
+WanderingTrader.getConsumeSound	port	crates/horizon-client/src/mobs/trader.rs::trader_consume_sound	OverrideConsumeSound: milk or potion drinking sound for each gulp of Consumable.emitParticlesAndSounds
 WanderingTrader.WanderToPositionGoal.isTooFarAway	port	crates/horizon-client/src/mobs/trader.rs::too_far
 WanderingTraderSpawner.getTraderData	port	crates/horizon-client/src/game/mobs/wandering_trader.rs::Game::load_trader_data
 WanderingTraderSpawner.tryToSpawnLlamaFor	port	crates/horizon-client/src/game/mobs/wandering_trader.rs::Game::spawn_trader_llama

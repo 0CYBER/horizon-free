@@ -318,6 +318,11 @@ def scenarios():
                                'mob minecraft:wandering_trader 0.5 -60 0.5 0 104 persistent',
                                'mob minecraft:trader_llama 3.5 -60 1.5 0 105 persistent leashto=0 strength=2',
                                'mob minecraft:trader_llama 3.5 -60 -1.5 0 106 persistent leashto=0 strength=4'])
+    # The wandering trader's UseItemGoal: by night it drinks a potion of invisibility, by day an invisible one
+    # drinks milk; seven gulps of WanderingTrader.getConsumeSound at half volume as the drink is used
+    # (Consumable.emitParticlesAndSounds), then the finish sound.
+    add('wandering_trader_night_potion', 80, ['mob minecraft:wandering_trader 0.5 -60 0.5 0 107 persistent'], 'time=18000')
+    add('wandering_trader_day_milk', 80, ['mob minecraft:wandering_trader 0.5 -60 0.5 0 108 persistent effect=invisibility:0'])
     # Death must detach immediately and drop exactly one lead throughout the corpse animation.
     add('leash_death_trader_llama', 10, [
         'player 14.5 -60 0.5',

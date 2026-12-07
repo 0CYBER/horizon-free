@@ -2432,12 +2432,15 @@ impl Game<'_> {
                 }
                 // A mob's own `gameEvent(..)` calls: Armadillo.rollUp/rollOut's ENTITY_ACTION,
                 // PRIME_FUSE, EAT, a fox's DRINK, the shulker's lid, an evoker's vexes
-                // (ENTITY_PLACE), TELEPORT, EQUIP/UNEQUIP, updateFallFlying's ELYTRA_GLIDE.
+                // (ENTITY_PLACE), TELEPORT, EQUIP/UNEQUIP, updateFallFlying's ELYTRA_GLIDE,
+                // a wandering trader's ITEM_INTERACT_START/FINISH around its drink.
                 MobEvent::GameEvent {
                     event, at, source, ..
                 } if matches!(
                     event,
                     "minecraft:entity_action"
+                        | "minecraft:item_interact_start"
+                        | "minecraft:item_interact_finish"
                         | "minecraft:prime_fuse"
                         | "minecraft:eat"
                         | "minecraft:drink"
