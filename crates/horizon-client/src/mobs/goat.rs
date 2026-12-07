@@ -2,11 +2,12 @@
 //! events 58 and 59) and the ram activity: `PrepareRamNearestTarget` picks
 //! the nearest living thing it can see, walks to a spot four to seven
 //! blocks away in a straight line and waits there 20 ticks with its head
-//! down; `RamTarget` then charges at it, knocks it back, or breaks a horn
+//! down (an armor stand is such a target while `mobGriefing` is on);
+//! `RamTarget` then charges at it, knocks it back, or breaks a horn
 //! on a log, stone or ore. Both are one goal here. The long jump activity is
 //! the frog's goal (frog.rs) with the goat's numbers.
 use super::{
-    Damage, DamageKind, Mob, MobEvent, MobWorld, Who,
+    Damage, DamageKind, Mob, MobEvent, MobWorld, TargetInfo, Who,
     goals::{Cx, Goal, LOOK, MOVE, goal_clone},
 };
 use horizon_core::{geometry::Vec3, random::RandomSource};
@@ -33,11 +34,41 @@ enum Phase {
     RamStart,
     Ram,
 }
+/// The `LivingEntity` a ram aims at: a player or a mob, or an armor stand
+/// (kept outside the mob list) by its id.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Living(Who),
+    Stand(u32),
+}
 #[derive(Clone, Copy, Debug)]
 struct Candidate {
     start: [i32; 3],
     target_pos: [i32; 3],
-    target: Who,
+    target: Target,
+}
+fn target_info(w: &MobWorld, target: Target) -> Option<TargetInfo> {
+    match target {
+        Target::Living(who) => w.target_info(who),
+        Target::Stand(id) => w.armor_stands.iter().find(|s| s.0 == id).map(|s| s.1),
+    }
+}
+/// `Sensing.hasLineOfSight`: an armor stand's is `LivingEntity.hasLineOfSight`
+/// from the goat's eyes to the stand's, as a mob's.
+fn sees(m: &mut Mob, w: &MobWorld, target: Target) -> bool {
+    match target {
+        Target::Living(who) => m.sees(w, who),
+        Target::Stand(_) => target_info(w, target).is_some_and(|t| {
+            let eye = Vec3::new(m.position.x, m.eye_y(), m.position.z);
+            let to = Vec3::new(t.position.x, t.eye_y, t.position.z);
+            w.line_of_sight_for(Some(m.position.y), eye, to)
+        }),
+    }
+}
+/// `GoatAi.RAM_TARGET_CONDITIONS` for an armor stand: `mobGriefing` on, and
+/// `canBeSeenAsEnemy` (not `Invulnerable`).
+fn rams_stand(w: &MobWorld, t: &TargetInfo) -> bool {
+    w.mob_griefing && t.can_be_seen_as_enemy
 }
 
 /// The lowered head and the ram behaviours' state. `RAM_COOLDOWN_TICKS` is a
@@ -229,10 +260,10 @@ fn ramming_start(m: &mut Mob, w: &MobWorld, target: [i32; 3]) -> Option<[i32; 3]
         .find(|&p| m.create_path_to(w, p, 0).is_some_and(|path| path.reached))
 }
 /// `PrepareRamNearestTarget.chooseRamPosition`.
-fn choose(m: &mut Mob, w: &MobWorld, target: Who) {
+fn choose(m: &mut Mob, w: &MobWorld, target: Target) {
     let g = &mut m.extra.goat;
     g.reached_at = None;
-    let Some(t) = w.target_info(target) else {
+    let Some(t) = target_info(w, target) else {
         g.candidate = None;
         return;
     };
@@ -244,9 +275,10 @@ fn choose(m: &mut Mob, w: &MobWorld, target: Who) {
     });
 }
 /// The nearest living thing the goat sees that `RAM_TARGET_CONDITIONS`
-/// allow: not a goat, a player who is not creative or a spectator.
-fn nearest_target(m: &mut Mob, w: &MobWorld) -> Option<Who> {
-    let mut best: Option<(Who, f64)> = None;
+/// allow: not a goat, a player who is not creative or a spectator, an armor
+/// stand only while `mobGriefing` is on.
+fn nearest_target(m: &mut Mob, w: &MobWorld) -> Option<Target> {
+    let mut best: Option<(Target, f64)> = None;
     if let Some(p) = w.selected_player()
         && p.alive
         && !p.creative
@@ -255,7 +287,7 @@ fn nearest_target(m: &mut Mob, w: &MobWorld) -> Option<Who> {
         && m.distance_sqr(p.position) <= SENSE_RANGE * SENSE_RANGE
         && m.sees(w, Who::Player)
     {
-        best = Some((Who::Player, m.distance_sqr(p.position)));
+        best = Some((Target::Living(Who::Player), m.distance_sqr(p.position)));
     }
     let id = m.id;
     let mobs: Vec<(u32, f64)> = w
@@ -266,7 +298,18 @@ fn nearest_target(m: &mut Mob, w: &MobWorld) -> Option<Who> {
         .collect();
     for (mob, d) in mobs {
         if best.is_none_or(|b| d < b.1) && m.sees(w, Who::Mob(mob)) {
-            best = Some((Who::Mob(mob), d));
+            best = Some((Target::Living(Who::Mob(mob)), d));
+        }
+    }
+    // `NEAREST_VISIBLE_LIVING_ENTITIES` holds the armor stands too.
+    for &(stand, t) in w.armor_stands {
+        let d = m.distance_sqr(t.position);
+        if d <= SENSE_RANGE * SENSE_RANGE
+            && rams_stand(w, &t)
+            && best.is_none_or(|b| d < b.1)
+            && sees(m, w, Target::Stand(stand))
+        {
+            best = Some((Target::Stand(stand), d));
         }
     }
     best.map(|b| b.0)
@@ -300,7 +343,7 @@ impl Goal for Ram {
                     && !breeding(m, cx.w)
                     && g.time <= PREPARE_TIME_OUT
                     && g.candidate
-                        .is_some_and(|c| cx.w.target_info(c.target).is_some_and(|t| t.alive))
+                        .is_some_and(|c| target_info(cx.w, c.target).is_some_and(|t| t.alive))
             }
             Phase::RamStart | Phase::Ram => g.ram_target.is_some() && g.time <= RAM_TIME_OUT,
         }
@@ -363,7 +406,7 @@ fn prepare_tick(m: &mut Mob, cx: &mut Cx) {
     let Some(c) = m.extra.goat.candidate else {
         return;
     };
-    let Some(t) = cx.w.target_info(c.target) else {
+    let Some(t) = target_info(cx.w, c.target) else {
         return;
     };
     m.look_at([t.position.x, t.eye_y, t.position.z]);
@@ -422,14 +465,14 @@ fn ram_tick(m: &mut Mob, cx: &mut Cx) {
         // hurtServer by `noAggroMobAttack`, then the knockback.
         let amount = m.attrs.attack_damage;
         match target {
-            Who::Player => cx
+            Target::Living(Who::Player) => cx
                 .events
                 .push(cx.w.route_player_event(MobEvent::DamagePlayer {
                     amount,
                     from,
                     kind: "minecraft:mob_attack_no_aggro",
                 })),
-            Who::Mob(id) => cx.events.push(MobEvent::AttackMob {
+            Target::Living(Who::Mob(id)) => cx.events.push(MobEvent::AttackMob {
                 target: id,
                 amount,
                 // The same `noAggroMobAttack`: a ram angers no mob.
@@ -438,6 +481,9 @@ fn ram_tick(m: &mut Mob, cx: &mut Cx) {
                     ..Damage::mob(m.id, from)
                 },
             }),
+            // `ArmorStand.hurtServer` refuses `noAggroMobAttack`: it is in
+            // neither `#can_break_armor_stand` nor `#always_kills_armor_stands`.
+            Target::Stand(_) => {}
         }
         let level = |effect: &str| {
             m.extra
@@ -454,15 +500,26 @@ fn ram_tick(m: &mut Mob, cx: &mut Cx) {
         let power = f64::from(factor) * force;
         let d = m.extra.goat.ram_direction;
         // The knockback's source is `mobAttack`, not the hurt's `noAggroMobAttack`.
-        let event = MobEvent::Knockback {
-            target,
-            power,
-            x: d.x,
-            z: d.z,
-            source: Damage::mob(m.id, from),
-            apply_blocking: Some(amount),
+        let source = Damage::mob(m.id, from);
+        let event = match target {
+            // A stand never uses an item, so `applyItemBlocking` blocks nothing.
+            Target::Stand(stand) => MobEvent::KnockbackArmorStand {
+                stand,
+                power,
+                x: d.x,
+                z: d.z,
+                source,
+            },
+            Target::Living(target) => MobEvent::Knockback {
+                target,
+                power,
+                x: d.x,
+                z: d.z,
+                source,
+                apply_blocking: Some(amount),
+            },
         };
-        cx.events.push(if target == Who::Player {
+        cx.events.push(if target == Target::Living(Who::Player) {
             cx.w.route_player_event(event)
         } else {
             event
@@ -481,8 +538,8 @@ fn ram_tick(m: &mut Mob, cx: &mut Cx) {
     }
 }
 /// The first living thing in the goat's box that `RAM_TARGET_CONDITIONS`
-/// allow.
-fn rammed(m: &Mob, w: &MobWorld) -> Option<Who> {
+/// allow: a player, a mob, then an armor stand while `mobGriefing` is on.
+fn rammed(m: &Mob, w: &MobWorld) -> Option<Target> {
     let bounds = m.bounds();
     if let Some(p) = w.selected_player()
         && p.alive
@@ -491,9 +548,10 @@ fn rammed(m: &Mob, w: &MobWorld) -> Option<Who> {
         && !p.allies.contains(&m.id)
         && p.bounds.intersects(bounds)
     {
-        return Some(Who::Player);
+        return Some(Target::Living(Who::Player));
     }
-    w.others_near(bounds)
+    let mob = w
+        .others_near(bounds)
         .find(|s| {
             s.id != m.id
                 && s.alive
@@ -501,7 +559,13 @@ fn rammed(m: &Mob, w: &MobWorld) -> Option<Who> {
                 && !s.playing_dead
                 && s.bounds.intersects(bounds)
         })
-        .map(|s| Who::Mob(s.id))
+        .map(|s| Target::Living(Who::Mob(s.id)));
+    mob.or_else(|| {
+        w.armor_stands
+            .iter()
+            .find(|(_, t)| rams_stand(w, t) && t.bounds.intersects(bounds))
+            .map(|&(stand, _)| Target::Stand(stand))
+    })
 }
 /// `RamTarget.hasRammedHornBreakingBlock`: the block one step ahead, or the
 /// one above it, snaps a horn.
@@ -825,6 +889,101 @@ mod ram_tests {
             // clamp(3.0 * 1.65, 0.2, 3.0) * 2.5, and the hit's damage for the
             // victim's second `applyItemBlocking`.
             assert_eq!(push, (7.5, 0.0, 1.0, Some(2.0)));
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `GoatAi.RAM_TARGET_CONDITIONS` takes an armor stand while `mobGriefing`
+    /// is on: the goat picks a stand it sees, and a charge that reaches it
+    /// pushes it (`RamTarget.tick`'s `knockback`) with no hurt, which
+    /// `ArmorStand.hurtServer` refuses for `noAggroMobAttack`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_goat_rams_an_armor_stand_only_while_mob_griefing_is_on() {
+        use horizon_core::geometry::Aabb;
+        let kind = fake_goat();
+        let stand = |x: f64, z: f64| {
+            let bounds = Aabb::new(
+                Vec3::new(x - 0.25, 64.0, z - 0.25),
+                Vec3::new(x + 0.25, 65.975, z + 0.25),
+            );
+            TargetInfo {
+                position: Vec3::new(x, 64.0, z),
+                eye_y: 64.0 + 1.7775,
+                bounds,
+                hitbox: bounds,
+                alive: true,
+                can_be_seen_as_enemy: true,
+                is_player: false,
+                creative: false,
+                passenger: false,
+            }
+        };
+        let ran = with_test_world(&[], |w, _| {
+            let far = [(12, stand(0.5, 6.5))];
+            let mut scene = w.clone();
+            scene.player = None;
+            scene.armor_stands = &far;
+            scene.mob_griefing = true;
+            let mut goat = Mob::new(7, kind.clone(), Vec3::new(0.5, 64.0, 0.5), 0.0);
+            assert_eq!(
+                nearest_target(&mut goat, &scene),
+                Some(Target::Stand(12)),
+                "the goat picks the stand it sees"
+            );
+            scene.mob_griefing = false;
+            assert_eq!(nearest_target(&mut goat, &scene), None);
+
+            let touching = [(12, stand(0.5, 0.5))];
+            scene.armor_stands = &touching;
+            goat.attrs.attack_damage = 2.0;
+            goat.ai.speed = 3.0;
+            goat.extra.goat.ram_direction = Vec3::new(0.0, 0.0, 1.0);
+            let charge = |goat: &mut Mob, scene: &MobWorld| {
+                let mut damage = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                ram_tick(
+                    goat,
+                    &mut Cx {
+                        w: scene,
+                        level: &mut damage.level(),
+                        events: &mut events,
+                    },
+                );
+                events
+            };
+            let events = charge(&mut goat, &scene);
+            assert!(
+                !events.iter().any(|e| matches!(e, MobEvent::KnockbackArmorStand { .. })),
+                "no stand is rammed with mobGriefing off: {events:?}"
+            );
+            scene.mob_griefing = true;
+            let events = charge(&mut goat, &scene);
+            let pushes: Vec<_> = events
+                .iter()
+                .filter_map(|e| match e {
+                    MobEvent::KnockbackArmorStand {
+                        stand, power, x, z, ..
+                    } => Some((*stand, *power, *x, *z)),
+                    _ => None,
+                })
+                .collect();
+            // clamp(3.0 * 1.65, 0.2, 3.0) * 2.5, unblocked.
+            assert_eq!(pushes, [(12, 7.5, 0.0, 1.0)]);
+            assert!(
+                !events.iter().any(|e| matches!(
+                    e,
+                    MobEvent::AttackMob { .. } | MobEvent::DamagePlayer { .. }
+                )),
+                "the stand takes no hurt: {events:?}"
+            );
+            assert!(events.iter().any(|e| matches!(
+                e,
+                MobEvent::BoundSound {
+                    sound: "entity.goat.ram_impact",
+                    ..
+                }
+            )));
         });
         assert!(ran, "vanilla data is missing");
     }

@@ -187,6 +187,7 @@ impl Game<'_> {
                     .iter()
                     .map(super::super::boat_leads::boat_state)
                     .collect();
+                self.stand_targets = self.armor_stand_targets();
                 let mut base = self.mob_world_base(&[]);
                 // Install the shared observer only on the per-mob view below; keeping the
                 // reusable base empty lets its reference fields remain copyable between rows.

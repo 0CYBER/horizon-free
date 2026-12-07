@@ -86,3 +86,33 @@ fn a_shield_halves_the_push_of_a_ram() {
         "a ram a shield blocks pushes half as far"
     );
 }
+
+/// `RamTarget.tick` on an armor stand: `LivingEntity.knockback`, which its
+/// `knockback_resistance` scales, pushes it away from the goat.
+#[test]
+#[ignore = "daily"]
+fn a_ram_pushes_an_armor_stand_less_by_its_knockback_resistance() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let goat = game.mobs[0].id;
+    assert!(game.run_command("summon minecraft:armor_stand 0.5 64 2.5"));
+    let stand = game.armor_stands.iter().next().expect("the stand").id;
+    let ram = |game: &mut Game<'_>| {
+        game.handle_mob_events(vec![MobEvent::KnockbackArmorStand {
+            stand,
+            power: 7.5,
+            x: 0.0,
+            z: -1.0,
+            source: Damage::mob(goat, [0.5, 64.0, 1.5]),
+        }])
+        .unwrap();
+        let s = game.armor_stands.iter().find(|s| s.id == stand).unwrap();
+        s.velocity.z
+    };
+    assert_eq!(ram(&mut game), 7.5, "a bare stand takes the whole push");
+    game.armor_stands.iter_mut().for_each(|s| s.velocity = Vec3::ZERO);
+    assert!(game.run_command(
+        "attribute @e[type=minecraft:armor_stand,limit=1] minecraft:knockback_resistance base set 0.5"
+    ));
+    assert_eq!(ram(&mut game), 3.75, "half the push through 0.5 resistance");
+}

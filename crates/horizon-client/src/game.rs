@@ -1550,6 +1550,9 @@ struct Game<'a> {
     boats: horizon_client::join_seq::JoinList<boats::Boat, false>,
     /// The boats a mob's lead can hang on, for this tick's mob ticks.
     leash_boats: Vec<(u32, horizon_client::mobs::leash::HolderState)>,
+    /// The armor stands a mob's living-entity search can pick this tick
+    /// ([`horizon_client::mobs::MobWorld::armor_stands`]), rebuilt with `leash_boats`.
+    stand_targets: Vec<(u32, horizon_client::mobs::TargetInfo)>,
     boat_models: boats::BoatModels,
     /// EndCrystalModel's baked layer.
     crystal_model: Option<horizon_client::mobs::Part>,
@@ -11383,6 +11386,7 @@ impl<'a> Game<'a> {
             experience_display: Default::default(),
             boats: Default::default(),
             leash_boats: Vec::new(),
+            stand_targets: Vec::new(),
             boat_models: prepared.boat_models,
             crystal_model: prepared.crystal_model,
             cushion_model: prepared.cushion_model,

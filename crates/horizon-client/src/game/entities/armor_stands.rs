@@ -2634,6 +2634,81 @@ pub(super) fn skull_kind(item: &str) -> Option<&'static str> {
     })
 }
 
+impl Game<'_> {
+    /// The armor stands a mob's `getEntitiesOfClass(LivingEntity.class)` can pick
+    /// ([`horizon_client::mobs::MobWorld::armor_stands`]): `canBeSeenByAnyone` leaves out an
+    /// invisible stand and a marker, and `canBeSeenAsEnemy` an invulnerable one.
+    pub(in crate::game) fn armor_stand_targets(&self) -> Vec<(u32, horizon_client::mobs::TargetInfo)> {
+        self.armor_stands
+            .iter()
+            .filter(|a| !a.invisible && !a.marker && a.health > 0.0)
+            .map(|a| {
+                let bounds = a.bounds();
+                // `getEyeY`: the type's eye height (half size for a small stand), times its scale.
+                let eye = a.probe_dimensions().2 as f32 * a.scale;
+                let target = horizon_client::mobs::TargetInfo {
+                    position: a.position,
+                    eye_y: a.position.y + f64::from(eye),
+                    bounds,
+                    hitbox: bounds,
+                    alive: true,
+                    // `Entity.isInvulnerable`: the `Invulnerable` flag, or a hurt's window still
+                    // open (`isTemporarilyInvulnerable`, `invulnerableTime > 0`).
+                    can_be_seen_as_enemy: {
+                        let (flag, window) = self.saved_invulnerability(a.id);
+                        !flag && window <= 0
+                    },
+                    is_player: false,
+                    creative: false,
+                    passenger: a.vehicle.is_some(),
+                };
+                (a.id, target)
+            })
+            .collect()
+    }
+    /// The end of `LivingEntity.knockback` for armor stand `id`, with what the native hook
+    /// left of the push: its `knockback_resistance` (netherite it wears) scales the strength,
+    /// then the stand keeps half its motion and takes the push, upward too when on the ground.
+    pub(in crate::game) fn knock_armor_stand(&mut self, id: u32, knock: horizon_client::health::Knock) {
+        let catalog = self.motion.attributes.clone();
+        let Some(a) = self.armor_stands.iter().find(|a| a.id == id) else {
+            return;
+        };
+        let resistance = a
+            .live
+            .read(
+                &catalog,
+                "minecraft:armor_stand",
+                "minecraft:knockback_resistance",
+                horizon_world::attribute_map::ValueKind::Computed,
+                Vec::new,
+            )
+            .unwrap_or(0.0);
+        let power = knock.strength * (1.0 - resistance);
+        if power <= 0.0 {
+            return;
+        }
+        let (mut xd, mut zd) = (knock.x, knock.z);
+        while xd * xd + zd * zd < f64::from(1.0e-5_f32) {
+            let r = &mut self.world.random;
+            xd = (r.next_double() - r.next_double()) * 0.01;
+            zd = (r.next_double() - r.next_double()) * 0.01;
+        }
+        let len = (xd * xd + zd * zd).sqrt();
+        if let Some(s) = self.armor_stands.iter_mut().find(|s| s.id == id) {
+            s.velocity = Vec3::new(
+                s.velocity.x / 2.0 - xd / len * power,
+                if s.on_ground {
+                    (s.velocity.y / 2.0 + power).min(0.4)
+                } else {
+                    s.velocity.y
+                },
+                s.velocity.z / 2.0 - zd / len * power,
+            );
+        }
+    }
+}
+
 /// `ArmorStand.ignoreExplosion` (an invisible stand), and `hurtServer`
 /// refusing an invisible or marker stand: such a stand outlasts any blast.
 pub(super) fn spared_by_blast(a: &ArmorStand) -> bool {

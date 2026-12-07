@@ -1,0 +1,2 @@
+horizon-client-lib mobs::goat::ram_tests::a_goat_rams_an_armor_stand_only_while_mob_griefing_is_on lib daily resources
+horizon-client game::shield::ram_tests::a_ram_pushes_an_armor_stand_less_by_its_knockback_resistance lib daily resources

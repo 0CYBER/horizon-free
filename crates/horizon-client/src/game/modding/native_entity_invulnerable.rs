@@ -169,7 +169,7 @@ impl Game<'_> {
     /// A non-mob kind's saved invulnerability (arismoko/horizon#916), the one parse of its
     /// entity data: the `Invulnerable` flag and the `invulnerable_time`
     /// window. `(false, 0)` where its data has neither.
-    fn saved_invulnerability(&self, id: u32) -> (bool, i32) {
+    pub(in crate::game) fn saved_invulnerability(&self, id: u32) -> (bool, i32) {
         use horizon_core::nbt::{JavaString, Tag};
         use std::sync::LazyLock;
         // The two keys, built once: a `JavaString` is UTF-16 in a `Vec`, and building one per

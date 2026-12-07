@@ -2112,6 +2112,15 @@ pub enum MobEvent {
         source: Damage,
         apply_blocking: Option<f32>,
     },
+    /// `LivingEntity.knockback(power, x, z, source, damage)` of the armor stand
+    /// `stand` (`RamTarget.tick`): a mob's hurt never breaks it, the push moves it.
+    KnockbackArmorStand {
+        stand: u32,
+        power: f64,
+        x: f64,
+        z: f64,
+        source: Damage,
+    },
     /// Set another mob's attack target (`HurtByTargetGoal.alertOthers`,
     /// `PiglinAi.broadcastAngerTarget`): `mob` takes the alerting mob's attacker.
     /// For a `Who::Player` target, `player` is the connection the alerting mob
@@ -3335,6 +3344,11 @@ pub struct MobWorld<'a> {
     pub live_mobs: Option<&'a dyn LiveMobs>,
     /// The separately simulated dragon, visible to revenge and melee goals.
     pub dragon: Option<(u32, TargetInfo)>,
+    /// The level's armor stands a living-entity search can pick
+    /// (`ArmorStand.canBeSeenByAnyone`: neither invisible nor a marker), by
+    /// id, for the goals that choose any `LivingEntity` (a goat's ram). Empty
+    /// where the caller keeps none.
+    pub armor_stands: &'a [(u32, TargetInfo)],
     /// The boats and rafts a lead can hang on (`Holder::Boat`): id and state.
     pub leash_boats: &'a [(u32, leash::HolderState)],
     /// `others` by position, when the caller keeps one (the mob ticks).

@@ -32,6 +32,7 @@ impl Game<'_> {
             others,
             live_mobs: None,
             dragon: self.dragon_target(),
+            armor_stands: &self.stand_targets,
             leash_boats: &self.leash_boats,
             others_grid: None,
             others_index: None,
