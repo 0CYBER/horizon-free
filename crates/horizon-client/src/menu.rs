@@ -2163,12 +2163,14 @@ impl Menu {
         self.state.containers[RESULT][0] = result;
     }
 
-    /// `FurnaceResultSlot.checkTakeAchievements`: what `carried` and
-    /// `removeCount` were, kept for `ItemSmeltedEvent` when a server caller
-    /// listens; the count starts again.
+    /// `FurnaceResultSlot.checkTakeAchievements`: `carried.onCraftedBy(player, removeCount)`
+    /// (`Stats.ITEM_CRAFTED`), then what `carried` and `removeCount` were, kept for
+    /// `ItemSmeltedEvent` when a server caller listens; the count starts again. The caller
+    /// awards the furnace's used recipes after the click.
     fn furnace_take(&mut self, env: &Env, carried: &ItemStack) {
         self.touch();
         let removed = std::mem::take(&mut self.state.output_removed);
+        self.crafted_by(carried, removed as i32);
         if self.state.item_smelted_hook && env.loop_context.side() == LoopSide::Server {
             let carried = (carried.count > 0).then(|| carried.clone());
             self.state.item_smelted.push((carried, removed));
@@ -3656,6 +3658,37 @@ pub(crate) mod tests {
             let mut menu = furnace(false);
             menu.click(env, 2, 0, Input::Pickup).unwrap();
             assert!(menu.item_smelted.is_empty());
+        });
+    }
+
+    /// `FurnaceResultSlot.checkTakeAchievements` calls `carried.onCraftedBy(player,
+    /// removeCount)`: a pickup counts the whole stack; a shift-click with room for 2 counts
+    /// the 2 (`onQuickCraft`), then the 62 left with 0 (`onTake`).
+    #[test]
+    fn a_furnace_take_counts_the_item_crafted() {
+        bare_env(|env| {
+            let mut menu = Menu::new(Kind::Furnace("smelting"));
+            menu.set_slot(env, 2, stack("iron_ingot", 64));
+            menu.click(env, 2, 0, Input::Pickup).unwrap();
+            assert_eq!(
+                menu.crafted_counts,
+                [(Arc::<str>::from("minecraft:iron_ingot"), 64)]
+            );
+
+            let mut menu = Menu::new(Kind::Furnace("smelting"));
+            menu.set_slot(env, 2, stack("iron_ingot", 64));
+            for s in 3..39 {
+                menu.set_slot(env, s, stack("dirt", 64));
+            }
+            menu.set_slot(env, 3, stack("iron_ingot", 62));
+            menu.click(env, 2, 0, Input::QuickMove).unwrap();
+            assert_eq!(
+                menu.crafted_counts,
+                [
+                    (Arc::<str>::from("minecraft:iron_ingot"), 2),
+                    (Arc::<str>::from("minecraft:iron_ingot"), 0)
+                ]
+            );
         });
     }
 

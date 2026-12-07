@@ -1076,25 +1076,53 @@ impl Game<'_> {
         Some(item.id)
     }
 
-    /// `FurnaceResultSlot.checkTakeAchievements`: the player took from the output of the
-    /// furnace at `pos`, which pops the experience of what it made at them
-    /// (`awardUsedRecipesAndPopExperience`) and forgets it.
-    pub(super) fn award_furnace_recipes(&mut self, pos: (i32, i32, i32), at: [f64; 3]) {
+    /// `AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience`'s first half
+    /// (`getRecipesToAwardAndPopExperience`), from `FurnaceResultSlot.checkTakeAchievements`:
+    /// the player took from the output of the furnace at `pos`, which pops the experience of
+    /// what it made at them and forgets it. Returns the recipes it paid for, which
+    /// [`Self::award_furnace_used_recipes`] then awards as the player who took.
+    #[must_use]
+    pub(super) fn award_furnace_recipes(
+        &mut self,
+        pos: (i32, i32, i32),
+        at: [f64; 3],
+    ) -> Vec<String> {
         let used = match self.world.block_entities.get_mut(&pos) {
             Some(BlockEntity::Furnace(f)) => {
                 let used = f.recipe_experience(world_recipes!(self));
                 f.recipes_used.clear();
                 used
             }
-            _ => return,
+            _ => return Vec::new(),
         };
-        for (count, experience) in used {
+        let mut awarded = Vec::with_capacity(used.len());
+        for (id, count, experience) in used {
             let xp = horizon_client::containers::create_experience(
                 count,
                 experience,
                 &mut self.world.random,
             );
             self.spawn_orbs(at, xp);
+            awarded.push(id);
+        }
+        awarded
+    }
+
+    /// `AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience`'s second half, for the
+    /// acting player: `ServerPlayer.awardRecipes` (the recipe book, its toast and
+    /// `recipe_unlocked`), then `triggerRecipeCrafted` for each recipe with the furnace's
+    /// three items as they are after the take.
+    pub(super) fn award_furnace_used_recipes(&mut self, pos: (i32, i32, i32), recipes: &[String]) {
+        if recipes.is_empty() {
+            return;
+        }
+        let items = match self.world.block_entities.get(&pos) {
+            Some(BlockEntity::Furnace(f)) => f.items.to_vec(),
+            _ => return,
+        };
+        self.award_recipes(recipes);
+        for recipe in recipes {
+            self.trigger_recipe_crafted(recipe, &items);
         }
     }
 }
