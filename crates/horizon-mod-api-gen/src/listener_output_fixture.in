@@ -71,6 +71,7 @@ impl Iterator for Entered {
     }
 }
 impl Drop for Entered { fn drop(&mut self) { OWNER.set("outside"); } }
+fn contain_listener_refusal(f: impl FnOnce() -> bool) -> bool { f() }
 fn entered(_: mod_api::HookId, _: &str) -> Entered { Entered { next: 0, count: ACTIONS.with_borrow(Vec::len) } }
 mod runtime {
     pub struct ListenerScope;

@@ -630,4 +630,131 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn contained_out_of_phase_call_returns_named_refusal_without_panicking() {
+        use crate::prelude::EntitiesHost as _;
+        struct LocalHost;
+        impl Host for LocalHost {}
+        crate::impl_host_areas!(LocalHost);
+
+        let _phase = PhaseOwner::scope(ModPhase::Setup);
+        let _mod_guard = crate::content::crash::enter_native_mod(crate::content::crash::ModCall {
+            id: "bad_mod",
+            hook: "client_setup",
+            part: None,
+        });
+        let err = crate::__private::contain_phase_refusals(|| {
+            let _ = LocalHost.entity(1);
+        })
+        .unwrap_err();
+        assert_eq!(err.r#mod, "bad_mod");
+        assert_eq!(err.operation, "entity");
+        assert_eq!(err.phase, ModPhase::Setup);
+        assert!(err.to_string().contains("bad_mod"));
+        assert!(err.to_string().contains("entity"));
+        assert!(err.to_string().contains("Setup"));
+    }
+
+    #[test]
+    fn contained_refusal_latches_first_violation_even_when_mod_catches_unwind() {
+        let _phase = PhaseOwner::scope(ModPhase::Config);
+        let _mod_guard = crate::content::crash::enter_native_mod(crate::content::crash::ModCall {
+            id: "sneaky_mod",
+            hook: "config_loading",
+            part: None,
+        });
+        let err = crate::__private::contain_phase_refusals(|| {
+            let _ = std::panic::catch_unwind(|| check_access("entity", LoadAccess::WorldOnly));
+            let _ = std::panic::catch_unwind(|| check_access("level", LoadAccess::WorldOnly));
+            42
+        })
+        .unwrap_err();
+        assert_eq!(err.r#mod, "sneaky_mod");
+        assert_eq!(err.operation, "entity");
+        assert_eq!(err.phase, ModPhase::Config);
+    }
+
+    #[test]
+    fn contained_scope_allows_valid_calls_and_propagates_non_phase_panics() {
+        let _phase = PhaseOwner::scope(ModPhase::Setup);
+        let ok = crate::__private::contain_phase_refusals(|| {
+            check_access("setting", LoadAccess::WorldOnly);
+            check_access("block_states", LoadAccess::Metadata);
+            7
+        });
+        assert_eq!(ok, Ok(7));
+
+        let panic_payload = std::panic::catch_unwind(|| {
+            let _ = crate::__private::contain_phase_refusals(|| {
+                panic!("ordinary mod bug");
+            });
+        })
+        .unwrap_err();
+        assert_eq!(
+            panic_payload.downcast_ref::<&str>().copied(),
+            Some("ordinary mod bug")
+        );
+
+        // Catching a phase refusal and then panicking with an unrelated bug must propagate the
+        // unrelated panic instead of discarding it as a refusal.
+        let mixed_panic = std::panic::catch_unwind(|| {
+            let _ = crate::__private::contain_phase_refusals(|| {
+                let _ = std::panic::catch_unwind(|| check_access("entity", LoadAccess::WorldOnly));
+                panic!("ordinary mod bug");
+            });
+        })
+        .unwrap_err();
+        assert_eq!(
+            mixed_panic.downcast_ref::<&str>().copied(),
+            Some("ordinary mod bug")
+        );
+    }
+
+    #[test]
+    fn per_listener_phase_refusal_does_not_skip_later_listeners() {
+        use crate::{ClientHost, ClientSetupEvent, Hooks, Host, ModEntry};
+        use std::sync::{Arc, Mutex};
+
+        crate::__private::initialize().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+
+        struct BadMod(Arc<Mutex<Vec<&'static str>>>);
+        #[crate::__subscriptions]
+        impl Hooks for BadMod {
+            fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
+                self.0.lock().unwrap().push("bad_before");
+                let _ = host.entity(1);
+                self.0.lock().unwrap().push("bad_after");
+            }
+        }
+
+        struct GoodMod(Arc<Mutex<Vec<&'static str>>>);
+        #[crate::__subscriptions]
+        impl Hooks for GoodMod {
+            fn client_setup(&self, _: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
+                self.0.lock().unwrap().push("good");
+            }
+        }
+
+        struct LocalClientHost;
+        impl Host for LocalClientHost {}
+        crate::impl_host_areas!(LocalClientHost);
+        impl ClientHost for LocalClientHost {}
+        crate::impl_client_host_areas!(LocalClientHost);
+
+        let _phase = PhaseOwner::scope(ModPhase::Setup);
+        let mut host = LocalClientHost;
+        crate::testing::with_mods(
+            vec![
+                ModEntry::new("bad_mod", Box::new(BadMod(Arc::clone(&seen)))),
+                ModEntry::new("good_mod", Box::new(GoodMod(Arc::clone(&seen)))),
+            ]
+            .into(),
+            || {
+                crate::dispatch_client_setup(&mut host);
+            },
+        );
+        assert_eq!(*seen.lock().unwrap(), vec!["bad_before", "good"]);
+    }
 }
