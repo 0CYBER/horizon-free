@@ -8520,6 +8520,10 @@ impl Game<'_> {
                 self.shoulder_parrots_geometry(mob, camera, alpha as f32, packed, out);
                 self.spin_attack_geometry(mob, camera, alpha as f32, packed, out);
                 self.stuck_in_body_geometry(mob, mob.id as i32, camera, alpha as f32, packed, out);
+            } else if layers && !modded {
+                // HumanoidMobRenderer's WingsLayer: no `isInvisible` check either. A mod's
+                // renderer for the type replaces the vanilla layers, wings included.
+                self.humanoid_mob_wings_geometry(mob, camera, alpha as f32, packed, out);
             }
             // Cosmetics (game/cosmetics.rs), posed on the GPU with the mob's own jobs: culled
             // with it.

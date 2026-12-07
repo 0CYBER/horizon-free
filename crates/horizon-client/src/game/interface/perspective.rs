@@ -1156,6 +1156,39 @@ impl Game<'_> {
     }
 }
 
+/// What a `WingsLayer` reads of its wearer's render state: a player's cape
+/// texture, `isBaby`, the `elytraRot` angles and `isCrouching`.
+#[derive(Clone, Copy)]
+struct Wearer<'a> {
+    cape: Option<&'a str>,
+    baby: bool,
+    angles: [f32; 3],
+    crouching: bool,
+}
+
+/// The species whose renderer extends `HumanoidMobRenderer`, which adds a
+/// `WingsLayer`: `AbstractZombieRenderer`'s, `AbstractSkeletonRenderer`'s,
+/// `ZombieVillagerRenderer`, `PiglinRenderer` and `ZombifiedPiglinRenderer`.
+/// The illagers, villagers and other humanoid shapes draw no wings.
+fn has_wings_layer(species: horizon_client::mobs::Species) -> bool {
+    use horizon_client::mobs::Species;
+    matches!(
+        species,
+        Species::Zombie
+            | Species::Husk
+            | Species::Drowned
+            | Species::ZombieVillager
+            | Species::Skeleton
+            | Species::Stray
+            | Species::WitherSkeleton
+            | Species::Bogged
+            | Species::Parched
+            | Species::Piglin
+            | Species::PiglinBrute
+            | Species::ZombifiedPiglin
+    )
+}
+
 impl Game<'_> {
     /// `WingsLayer` for a player wearing `chest`.
     pub(super) fn player_elytra_geometry(
@@ -1171,6 +1204,57 @@ impl Game<'_> {
             .extra
             .slot_stack(horizon_items::equipment::CHEST)
             .filter(|s| chest == Some(&*s.item));
+        let base = horizon_client::mobs::render::base_transform(m, partial, camera);
+        let wearer = Wearer {
+            cape: m.cape.as_deref(),
+            baby: false,
+            angles: m.extra.elytra.angles(partial),
+            crouching: m.extra.crouching,
+        };
+        self.worn_wings_geometry(chest, stack, wearer, base, light, out);
+    }
+    /// `HumanoidMobRenderer` adds a `WingsLayer`: a zombie, husk, drowned,
+    /// zombie villager, skeleton, stray, wither skeleton, bogged, parched,
+    /// piglin, piglin brute or zombified piglin draws the elytra its chest slot
+    /// holds, on the baby elytra model while it is a baby. A mob never glides or
+    /// crouches, so its `elytraAnimationState` rests at the standing angles.
+    pub(in crate::game) fn humanoid_mob_wings_geometry(
+        &self,
+        m: &Mob,
+        camera: glam::DVec3,
+        partial: f32,
+        light: u32,
+        out: &mut Vec<horizon_client_render::render_geometry::Vertex>,
+    ) {
+        if !has_wings_layer(m.species()) {
+            return;
+        }
+        use horizon_client::mobs::finalize;
+        // `getEquipmentIfRenderable`'s copy of the chest stack, its
+        // enchantments included for the glint.
+        let Some(stack) = finalize::item_stack(m, finalize::CHEST) else {
+            return;
+        };
+        let base = horizon_client::mobs::render::base_transform(m, partial, camera);
+        let wearer = Wearer {
+            cape: None,
+            baby: m.is_baby(),
+            angles: horizon_client::mobs::ElytraAnimation::RESTING,
+            crouching: false,
+        };
+        self.worn_wings_geometry(Some(&*stack.item), Some(&stack), wearer, base, light, out);
+    }
+    /// `WingsLayer` for any wearer, as a mod's `render_worn_equipment` lets it draw:
+    /// hidden, without its glint, or tinted.
+    fn worn_wings_geometry(
+        &self,
+        chest: Option<&str>,
+        stack: Option<&horizon_client::items::ItemStack>,
+        wearer: Wearer<'_>,
+        base: glam::Mat4,
+        light: u32,
+        out: &mut Vec<horizon_client_render::render_geometry::Vertex>,
+    ) {
         // As a mod's `render_worn_equipment` lets the wings be drawn.
         let shown = horizon_client::mobs::render::shown_equipment();
         let (wings, glint) = (
@@ -1189,11 +1273,11 @@ impl Game<'_> {
         self.wings_geometry(
             chest,
             stack,
-            m.cape.as_deref(),
-            false,
-            horizon_client::mobs::render::base_transform(m, partial, camera),
-            m.extra.elytra.angles(partial),
-            m.extra.crouching,
+            wearer.cape,
+            wearer.baby,
+            base,
+            wearer.angles,
+            wearer.crouching,
             light,
             overlay,
             out,
@@ -2299,3 +2383,7 @@ mod preview_tests {
         assert_eq!(body(170.0, -170.0), 190.0);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/mob_wings_tests.rs"]
+mod mob_wings_tests;

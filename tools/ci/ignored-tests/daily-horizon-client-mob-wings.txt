@@ -1,0 +1,1 @@
+horizon-client game::perspective::mob_wings_tests::humanoid_mobs_draw_the_elytra_they_wear lib daily resources
