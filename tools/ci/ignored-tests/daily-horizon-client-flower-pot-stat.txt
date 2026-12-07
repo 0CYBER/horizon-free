@@ -1,0 +1,2 @@
+# FlowerPotBlock.useItemOn awards only Flowers Potted, not the plant's Times Used (#20779).
+horizon-client game::use_hand::flower_pot_stat_tests::potting_a_plant_counts_flowers_potted_but_not_the_plant_as_used lib daily resources
