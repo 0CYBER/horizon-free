@@ -391,9 +391,18 @@ impl Game<'_> {
                 }
             }
             if ok && !s.predicates.is_empty() {
-                // EntityPredicates: the datapack predicate with the entity as
-                // `this` and the entity's position as origin.
-                let view = self.entity_view_of(t);
+                // `EntitySelectorOptions`' `predicate` option: the datapack
+                // predicate with the entity as `this` and the entity's
+                // position as origin. A player's `PlayerPredicate` reads that
+                // player's food, level, stats, recipes and advancements, as
+                // `/execute if predicate` does: fill what the predicates ask.
+                let asked = (s.predicates.iter())
+                    .filter_map(|(id, _)| self.fns.store.predicates.get(id))
+                    .fold(
+                        horizon_client::advancements::FactsAsked::default(),
+                        |all, json| all.or(horizon_client::advancements::facts_asked_in(json)),
+                    );
+                let view = self.entity_view_asking(t, asked);
                 let origin = self.target_position(t).unwrap_or_default();
                 for (id, negated) in &s.predicates {
                     // EntitySelectorOptions rejects a missing registry entry
