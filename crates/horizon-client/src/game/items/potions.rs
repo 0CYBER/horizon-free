@@ -880,8 +880,14 @@ impl Game<'_> {
                 else {
                     return Ok(false);
                 };
-                self.audio
-                    .play("minecraft:item.bottle.fill", Some(at), 1.0, 1.0);
+                // BottleItem.use: SoundSource.NEUTRAL.
+                self.audio.play_on(
+                    mod_api::SoundSource::Neutral.index(),
+                    "minecraft:item.bottle.fill",
+                    Some(at),
+                    1.0,
+                    1.0,
+                );
                 self.post_block_game_event(
                     "minecraft:fluid_pickup",
                     hit.pos,

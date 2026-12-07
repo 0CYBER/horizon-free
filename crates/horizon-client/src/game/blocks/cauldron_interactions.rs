@@ -232,8 +232,10 @@ impl Game<'_> {
                 }
             }
         });
+        // On SoundSource.BLOCKS, as every vanilla `CauldronInteractions` sound.
         if let Some(sound) = effects.sound {
-            self.audio.play(
+            self.audio.play_on(
+                mod_api::SoundSource::Blocks.index(),
                 &sound,
                 Some(effects.pos.map(|v| f64::from(v) + 0.5)),
                 1.0,

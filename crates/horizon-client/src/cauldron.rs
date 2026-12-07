@@ -39,6 +39,8 @@ pub struct Interaction {
     pub outcome: Outcome,
     /// The cauldron's new state.
     pub block: Option<BlockState>,
+    /// The sound at the cauldron; every `CauldronInteractions` one plays on
+    /// SoundSource.BLOCKS, whatever its name.
     pub sound: Option<&'static str>,
     /// The custom statistic the player earns (`use_cauldron`, ...).
     pub stat: Option<&'static str>,

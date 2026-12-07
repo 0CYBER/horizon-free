@@ -335,11 +335,13 @@ pub(super) enum DeferredEffect {
         item: std::sync::Arc<str>,
         amount: i32,
     },
+    /// `level.playSound(null, pos, sound, source, volume, pitch)`.
     Sound {
         sound: &'static str,
         at: [f64; 3],
         volume: f32,
         pitch: f32,
+        source: mod_api::SoundSource,
     },
 }
 
@@ -1069,7 +1071,10 @@ impl Game<'_> {
                     at,
                     volume,
                     pitch,
-                } => self.audio.play(sound, Some(at), volume, pitch),
+                    source,
+                } => self
+                    .audio
+                    .play_on(source.index(), sound, Some(at), volume, pitch),
             },
             // Only reached through a root commit, which sets the block itself.
             After::Block(..) => {}

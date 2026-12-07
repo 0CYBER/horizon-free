@@ -88,6 +88,8 @@ impl Game<'_> {
                     at: pos.map(|v| f64::from(v) + 0.5),
                     volume: 1.0,
                     pitch: 1.0,
+                    // Every `CauldronInteractions` sound plays on SoundSource.BLOCKS.
+                    source: mod_api::SoundSource::Blocks,
                 });
             }
             if let Some(event) = result.fluid_event {
@@ -140,6 +142,8 @@ impl Game<'_> {
                     at: pos.map(|v| f64::from(v) + 0.5),
                     volume: 1.0,
                     pitch: 1.0,
+                    // Every `CauldronInteractions` sound plays on SoundSource.BLOCKS.
+                    source: mod_api::SoundSource::Blocks,
                 });
             }
             if let Some(event) = result.fluid_event {
