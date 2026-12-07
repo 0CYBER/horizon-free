@@ -391,7 +391,7 @@ impl Game<'_> {
         let entity_events = std::mem::take(&mut self.guest_entity_events);
         let cooldown_events = std::mem::take(&mut self.guest_cooldowns);
         let player_sounds = std::mem::take(&mut self.guest_player_sounds);
-        let block_sounds = std::mem::take(&mut self.guest_block_sounds);
+        let level_sounds = std::mem::take(&mut self.guest_level_sounds);
         let equipment_breaks = std::mem::take(&mut self.guest_equipment_breaks);
         let swings = self.swings_started;
         let projectiles = self.creatures.projectiles.len();
@@ -491,7 +491,7 @@ impl Game<'_> {
             modifiers,
             cooldown_events,
             player_sounds,
-            block_sounds,
+            level_sounds,
             combat: host_combat,
             building_boxes,
         })
@@ -633,7 +633,7 @@ impl Game<'_> {
             modifiers,
             cooldown_events,
             player_sounds,
-            block_sounds,
+            level_sounds,
         } = swap;
         // `ServerPlayer.permissions()` back to the host's after the turn.
         self.ui.registries.permission = permission;
@@ -693,11 +693,12 @@ impl Game<'_> {
             let sound = LevelSound::new(&name, at, volume, pitch).in_source(SoundSource::Players);
             self.send_level_sound(sound, Some(conn));
         }
-        // Block-source sounds exclude the acting player, like player sounds.
-        for (name, at, volume, pitch) in
-            std::mem::replace(&mut self.guest_block_sounds, block_sounds)
+        // `Level.playSound(player, …)` excludes the acting player too, in the
+        // source its caller named.
+        for (name, at, volume, pitch, source) in
+            std::mem::replace(&mut self.guest_level_sounds, level_sounds)
         {
-            let sound = LevelSound::new(&name, at, volume, pitch).in_source(SoundSource::Blocks);
+            let sound = LevelSound::new(&name, at, volume, pitch).in_source(source);
             self.send_level_sound(sound, Some(conn));
         }
         let outgoing = std::mem::replace(&mut self.guest_packets, packets);

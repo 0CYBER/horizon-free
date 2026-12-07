@@ -731,7 +731,7 @@ pub(super) const HOLDS: &[&str] = &[
     "game.guest_entity_events.is_empty()",
     "game.guest_cooldowns.is_empty()",
     "game.guest_player_sounds.is_empty()",
-    "game.guest_block_sounds.is_empty()",
+    "game.guest_level_sounds.is_empty()",
     "game.guest_equipment_breaks.is_empty()",
     "!horizon_client::block_contact::has_pending()",
 ];
@@ -840,7 +840,7 @@ impl QuietTurn {
             && gate(25, game.guest_entity_events.is_empty())
             && gate(26, game.guest_cooldowns.is_empty())
             && gate(27, game.guest_player_sounds.is_empty())
-            && gate(28, game.guest_block_sounds.is_empty())
+            && gate(28, game.guest_level_sounds.is_empty())
             && gate(29, game.guest_equipment_breaks.is_empty())
             && gate(30, !horizon_client::block_contact::has_pending())
     }

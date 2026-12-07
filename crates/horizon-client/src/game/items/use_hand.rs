@@ -1,16 +1,19 @@
 use super::*;
 
 impl Game<'_> {
-    /// `Level.playSound(player, ...)`: a guest's client already predicted the
-    /// fire-starter sound, so play it locally on the server and forward it to
-    /// the other guests without leaving it in the broadcast capture.
+    /// `Level.playSound(player, …, SoundSource.BLOCKS, …)`: a guest's client
+    /// already predicted the sound (a fire starter, waxing, a tool's
+    /// transform), so play it locally on the server and forward it to the
+    /// other guests on Blocks without leaving it in the broadcast capture.
     pub(super) fn play_block_use_sound(&mut self, sound: &str, at: [f64; 3], pitch: f32) {
+        let blocks = mod_api::SoundSource::Blocks;
         if self.lan_acting.is_some() {
             self.audio.play_unshared(sound, Some(at), 1.0, pitch);
-            self.guest_block_sounds
-                .push((sound.to_owned(), at, 1.0, pitch));
+            self.guest_level_sounds
+                .push((sound.to_owned(), at, 1.0, pitch, blocks));
         } else {
-            self.audio.play(sound, Some(at), 1.0, pitch);
+            self.audio
+                .play_on(blocks.index(), sound, Some(at), 1.0, pitch);
         }
     }
 

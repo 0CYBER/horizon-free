@@ -5,7 +5,11 @@ use horizon_client::first_person::UseResult;
 use horizon_client::items::ItemStack;
 use horizon_core::{geometry::Direction, position::BlockPos};
 use horizon_world::level::BucketContent;
-use mod_api::HostTransaction;
+use mod_api::{HostTransaction, SoundSource};
+
+#[cfg(test)]
+#[path = "tests/guest_sound_source_tests.rs"]
+mod guest_sound_source_tests;
 
 impl Game<'_> {
     /// `BucketItem.use`'s `emptyContents` for the acting player's `stack`,
@@ -56,26 +60,30 @@ impl Game<'_> {
 
     /// `BucketItem.emptyContents` plays `playSound(player, …)`: a guest's own client already
     /// played the empty or evaporate `sound` from its prediction (arismoko/horizon#4684), so those go to the
-    /// guest's own list instead of being sent back to them.
-    pub(in crate::game) fn keep_guest_bucket_sounds(&mut self, sound: &str) {
-        if self.lan_acting.is_none() {
-            return;
-        }
+    /// guest's own list instead of being sent back to them. Each keeps its vanilla
+    /// category ([`Self::bucket_sound_source`]), not the one its name suggests: `item.*` is
+    /// not a player's sound here.
+    pub(in crate::game) fn keep_guest_bucket_sounds(&mut self, sound: &str, mob: bool) {
+        let acting = self.lan_acting.is_some();
         let Some(capture) = self.audio.capture.as_mut() else {
             return;
         };
-        let want = sound.trim_start_matches("minecraft:");
         let mut keep = Vec::with_capacity(capture.len());
-        for entry in capture.drain(..) {
-            let name = entry.event.trim_start_matches("minecraft:");
-            if name == want || name == "block.fire.extinguish" {
-                self.guest_player_sounds.push((
+        for mut entry in capture.drain(..) {
+            let Some(source) = Self::bucket_sound_source(&entry.event, sound, mob) else {
+                keep.push(entry);
+                continue;
+            };
+            if acting {
+                self.guest_level_sounds.push((
                     entry.event,
                     entry.position,
                     entry.volume,
                     entry.pitch,
+                    source,
                 ));
             } else {
+                entry.source = source.index();
                 keep.push(entry);
             }
         }
@@ -93,5 +101,29 @@ impl Game<'_> {
             return None;
         }
         horizon_client::items::bucket_contents(&stack.item)
+    }
+
+    /// The `SoundSource` of `event` when it is one of the sounds `BucketItem.emptyContents` plays
+    /// for a bucket whose empty sound is `empty` (`None` for any other sound): a mob bucket's
+    /// empty sound is `MobBucketItem.playEmptySound`'s NEUTRAL; a fluid or powder snow bucket's
+    /// (`BucketItem.playEmptySound`, `SolidBucketItem.emptyContents`) and the Nether's
+    /// `FIRE_EXTINGUISH` hiss are BLOCKS.
+    pub(in crate::game) fn bucket_sound_source(
+        event: &str,
+        empty: &str,
+        mob: bool,
+    ) -> Option<SoundSource> {
+        let name = event.trim_start_matches("minecraft:");
+        if name == "block.fire.extinguish" {
+            Some(SoundSource::Blocks)
+        } else if name == empty.trim_start_matches("minecraft:") {
+            Some(if mob {
+                SoundSource::Neutral
+            } else {
+                SoundSource::Blocks
+            })
+        } else {
+            None
+        }
     }
 }
