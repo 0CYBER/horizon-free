@@ -846,6 +846,48 @@ fn a_mod_chat_line_shows_locally_and_sends_nothing() {
     });
 }
 
+/// `ClientPacketListener.handleGameEvent`'s DEMO_EVENT: parameter 0 opens the
+/// demo intro popup, 103 adds the inventory help line with the player's own key.
+#[test]
+#[ignore = "daily"]
+fn a_demo_server_opens_the_intro_and_adds_its_help_lines() {
+    use super::super::{
+        Screen, execution_role::ExecutionRole, native_entity_refs::tests::with_game,
+    };
+    use horizon_protocol::{
+        connection::Pipe,
+        packets::play::{Clientbound as C, GameEvent},
+    };
+
+    with_game(|game| {
+        game.options.execution_role = ExecutionRole::Client;
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "DemoTest").unwrap();
+        game.handle_packet(C::GameEvent(GameEvent {
+            event: 5,
+            param: 0.0,
+        }))
+        .unwrap();
+        assert!(game.screen == Screen::DemoIntro, "the intro opens");
+        game.close_demo_intro();
+        game.settings.keys.set("key.inventory", "key.keyboard.i");
+        game.handle_packet(C::GameEvent(GameEvent {
+            event: 5,
+            param: 103.0,
+        }))
+        .unwrap();
+        let history: Vec<_> = game
+            .remote
+            .as_ref()
+            .unwrap()
+            .chat
+            .iter()
+            .map(|(line, _)| line.clone())
+            .collect();
+        assert_eq!(history, ["Use the I key to open your inventory"]);
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn rejected_menu_packets_retire_the_previous_client_menu() {

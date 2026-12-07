@@ -1457,6 +1457,8 @@ impl Game<'_> {
                         );
                     }
                 }
+                // DEMO_EVENT: the demo intro popup, or a help line in chat.
+                5 => self.demo_event(p.param),
                 // LIMITED_CRAFTING: LocalPlayer.setDoLimitedCrafting.
                 12 => {
                     if let Some(r) = self.remote.as_mut() {

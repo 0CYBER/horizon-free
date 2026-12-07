@@ -536,6 +536,7 @@ fn debug_options_interrupts(screen: Screen, playing_overlay: bool) -> bool {
         | Screen::ServerLinks
         | Screen::ConfirmLink
         | Screen::DialogWarning
+        | Screen::DemoIntro
         | Screen::Mod => true,
         Screen::Chat
         | Screen::Options
@@ -600,6 +601,7 @@ mod tests {
             Screen::ServerLinks,
             Screen::ConfirmLink,
             Screen::DialogWarning,
+            Screen::DemoIntro,
             Screen::Mod,
         ] {
             assert!(

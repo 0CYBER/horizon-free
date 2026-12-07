@@ -83,7 +83,7 @@ const PORT_TOP: f32 = 166.0;
 /// PopupScreen: 250 wide less its 18 pixel border each side, two buttons
 /// `min((214 - 6) / 2, 150)` wide and 6 apart, rows 12 apart.
 const POPUP_CONTENT: f32 = 214.0;
-const POPUP_BUTTON: f32 = 104.0;
+pub(super) const POPUP_BUTTON: f32 = 104.0;
 /// RestrictionsScreen's text widgets: 250 wide, padded by 4.
 const RESTRICTION_WIDTH: f32 = 250.0;
 
@@ -557,18 +557,20 @@ fn centred_lines(font: &Font, lines: Vec<Text>, mid: f32, top: f32) -> Vec<(Text
 }
 
 /// PopupScreen centred on the screen: its title (bold) and message lines,
-/// the background sprite's rectangle and its two buttons.
-struct Popup {
-    lines: Vec<(Text, f32, f32)>,
-    frame: (f32, f32, f32, f32),
-    buttons: [(f32, f32); 2],
+/// the background sprite's rectangle and its two buttons, `POPUP_BUTTON` wide.
+pub(super) struct Popup {
+    pub(super) lines: Vec<(Text, f32, f32)>,
+    pub(super) frame: (f32, f32, f32, f32),
+    pub(super) buttons: [(f32, f32); 2],
 }
 impl Popup {
-    fn new(font: &Font, title: &Text, message: &Text, (w, h): (f32, f32)) -> Self {
-        let blocks = [
-            wrap(font, title, POPUP_CONTENT),
-            wrap(font, message, POPUP_CONTENT),
-        ];
+    /// `PopupScreen.init`: the title, then each message, wrapped to the 214 of content and
+    /// 12 apart, then `buildButtonRow`.
+    pub(super) fn new(font: &Font, title: &Text, messages: &[Text], (w, h): (f32, f32)) -> Self {
+        let blocks: Vec<Vec<Text>> = std::iter::once(title)
+            .chain(messages)
+            .map(|t| wrap(font, t, POPUP_CONTENT))
+            .collect();
         let row = 2.0 * POPUP_BUTTON + 6.0;
         let lw = blocks.iter().map(|b| widest(font, b)).fold(row, f32::max);
         let lh = blocks
@@ -605,7 +607,7 @@ impl Popup {
         Self::new(
             font,
             &Text::translate("difficulty.lock.title", &[]).bold(),
-            &Text::translate("difficulty.lock.question", &[name]),
+            &[Text::translate("difficulty.lock.question", &[name])],
             size,
         )
     }

@@ -214,6 +214,9 @@ enum Screen {
     ConfirmLink,
     /// DialogScreen.WarningScreen: the note about custom screens.
     DialogWarning,
+    /// A demo server's intro popup, `ClientPacketListener.openDemoIntroScreen`
+    /// (game/network/demo_intro.rs).
+    DemoIntro,
     /// WinScreen: the end poem and the credits (game/interface/win.rs).
     Win,
     /// DebugOptionsScreen, F3+F6 (game/interface/debug_options.rs).
@@ -252,6 +255,7 @@ impl Screen {
             Screen::ServerLinks => "server_links",
             Screen::ConfirmLink => "confirm_link",
             Screen::DialogWarning => "dialog_warning",
+            Screen::DemoIntro => "demo_intro",
             Screen::Win => "win",
             Screen::DebugOptions => "debug_options",
             Screen::Mod => "mod",
@@ -5359,6 +5363,7 @@ impl Game<'_> {
             Screen::ServerLinks => self.draw_server_links(batch),
             Screen::ConfirmLink => self.draw_confirm_link(batch),
             Screen::DialogWarning => self.draw_dialog_warning(batch),
+            Screen::DemoIntro => self.draw_demo_intro(batch),
             Screen::CommandBlock => self.draw_command_block(batch),
             Screen::BlockEditor => self.draw_block_editor(batch),
             Screen::DebugOptions => self.draw_debug_options(batch),
@@ -10345,6 +10350,9 @@ impl Game<'_> {
                         }
                         Screen::DialogWarning if pressed && button == MouseButton::Left => {
                             self.dialog_warning_click()?
+                        }
+                        Screen::DemoIntro if pressed && button == MouseButton::Left => {
+                            self.demo_intro_click()
                         }
                         Screen::WorldOptions if button == MouseButton::Left => {
                             self.world_options_release()

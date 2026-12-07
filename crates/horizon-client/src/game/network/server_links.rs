@@ -390,8 +390,17 @@ impl Game<'_> {
                 }
                 _ => {}
             }
-            self.set_screen(self.confirm_link_back());
+            self.close_confirm_link();
             return;
+        }
+    }
+    /// `ConfirmLinkScreen`'s callback: `setScreen(parent)`, and a parent of none
+    /// (the demo intro's store link) grabs the mouse again as `setScreen(null)` does.
+    pub(super) fn close_confirm_link(&mut self) {
+        let back = self.confirm_link_back();
+        self.set_screen(back);
+        if back == Screen::Playing {
+            self.capture(true);
         }
     }
     /// `DialogScreen.WarningScreen`: the custom-screens note, a disconnect

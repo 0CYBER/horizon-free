@@ -586,7 +586,7 @@ impl Game<'_> {
         }
     }
     /// `KeyMapping.getTranslatedKeyMessage`.
-    fn key_text(&self, mapping: &str) -> Text {
+    pub(super) fn key_text(&self, mapping: &str) -> Text {
         keybinds::display_name(self.settings.keys.get(mapping))
     }
     /// `KeyboardHandler.decorateDebugComponent`: `[Debug]:` in bold, a space,
