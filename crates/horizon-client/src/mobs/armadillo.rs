@@ -468,8 +468,8 @@ fn ball_up_tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
 fn next_peek_timer(m: &mut Mob) -> i32 {
     animation_duration(SCARED) + m.random.next_int_between_inclusive(100, 400).unwrap_or(100)
 }
-/// `level.broadcastEntityEvent(body, 64)`; the sound is the client's
-/// `playLocalSound`, which the server plays for everyone here.
+/// `level.broadcastEntityEvent(body, 64)`. The server plays nothing: each
+/// client plays the peek sound from the event (`peek_sound`).
 fn peek(m: &mut Mob, events: &mut Vec<MobEvent>) {
     entity_event(m, 64);
     let at = [m.position.x, m.position.y, m.position.z];
@@ -478,13 +478,24 @@ fn peek(m: &mut Mob, events: &mut Vec<MobEvent>) {
         event: 64,
         at,
     });
-    events.push(MobEvent::Sound("entity.armadillo.peek", at, 1.0, 1.0));
 }
 /// `Armadillo.handleEntityEvent`: 64 is a peek.
 pub fn entity_event(m: &mut Mob, event: u8) {
     if event == 64 {
         m.extra.armadillo.peek_received = true;
     }
+}
+/// `Armadillo.handleEntityEvent(64)` on a client: `playLocalSound` of
+/// `ARMADILLO_PEEK` at the armadillo, 1.0 and 1.0, not distance-delayed.
+pub fn peek_sound(m: &Mob, event: u8) -> Option<MobEvent> {
+    (event == 64 && m.species() == Species::Armadillo).then(|| {
+        MobEvent::Sound(
+            "entity.armadillo.peek",
+            [m.position.x, m.position.y, m.position.z],
+            1.0,
+            1.0,
+        )
+    })
 }
 
 /// `Armadillo.tick`: the animation states on a client, the ball's head held
@@ -659,6 +670,43 @@ mod tests {
         let mut m = Mob::new(1, kind, Vec3::ZERO, 0.0);
         m.on_ground = true;
         m
+    }
+
+    /// ArmadilloBallUp's peek sends only entity event 64; the sound is each
+    /// client's `Armadillo.handleEntityEvent` (#20923), so a vanilla server's
+    /// armadillo is heard and a Horizon server's isn't heard twice.
+    #[test]
+    fn a_peek_is_heard_from_the_event_on_the_client() {
+        let mut m = armadillo();
+        m.position = Vec3::new(1.0, 2.0, 3.0);
+        set_state(&mut m, SCARED);
+        let a = &mut m.extra.armadillo;
+        a.ball_up = true;
+        a.danger = 80;
+        a.danger_was_around = true;
+        a.next_peek = 1;
+        let mut events = Vec::new();
+        ball_up_tick(&mut m, &mut events);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, MobEvent::EntityEvent { event: 64, .. })),
+            "the server broadcasts the peek event"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, MobEvent::Sound(s, ..) if *s == "entity.armadillo.peek")),
+            "the server plays no peek sound itself"
+        );
+        let Some(MobEvent::Sound(name, at, volume, pitch)) = peek_sound(&m, 64) else {
+            panic!("event 64 plays the peek sound on the client");
+        };
+        assert_eq!(
+            (name, at, volume, pitch),
+            ("entity.armadillo.peek", [1.0, 2.0, 3.0], 1.0, 1.0)
+        );
+        assert!(peek_sound(&m, 63).is_none(), "only event 64 peeks");
     }
 
     /// Spider eyes are armadillo food. Rolled up, the click fails; a brush
