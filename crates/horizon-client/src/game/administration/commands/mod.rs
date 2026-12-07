@@ -22,6 +22,9 @@ mod players;
 mod position_args;
 pub(super) mod pregen;
 mod profiles;
+/// A dedicated server with two operators online, for the console's tests.
+#[cfg(test)]
+pub(in crate::game) use profiles::save_all_command_tests::{server_with_two_operators, world};
 mod raid;
 mod selector_bounds;
 mod summon;

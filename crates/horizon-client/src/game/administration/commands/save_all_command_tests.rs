@@ -41,7 +41,7 @@ fn admin_lines(lines: &[Value]) -> Vec<&Value> {
 
 /// A dedicated server of the world in `dir`, with the operators Alice (conn
 /// 1) and Bob (conn 7): each one's connection, as its packets are sent.
-fn server_with_two_operators(
+pub(in crate::game) fn server_with_two_operators(
     dir: &std::path::Path,
 ) -> (Game<'static>, mpsc::Receiver<Out>, mpsc::Receiver<Out>) {
     let mut game = crate::game::native_machines::tests::server_game();
@@ -139,7 +139,7 @@ fn save_all(game: &mut Game<'_>, conn: u32, quiet: bool) -> (bool, Vec<Text>) {
     .expect("the operator is connected")
 }
 
-fn world(name: &str) -> std::path::PathBuf {
+pub(in crate::game) fn world(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("horizon-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
