@@ -259,3 +259,57 @@ fn a_brain_boarding_mob_drops_its_lead() {
         assert_eq!(leads[0].position, at, "at the piglin's feet");
     });
 }
+
+#[test]
+fn a_vehicle_in_another_level_is_the_wrong_dimension() {
+    with_game(|game| {
+        // A pig in the Nether, and none in the Overworld where the player, a cow and an
+        // armor stand are: `@e[type=minecraft:pig,limit=1]` has no place, so it finds the
+        // Nether's pig (`EntitySelector.findEntities` over every level).
+        for command in [
+            "execute in minecraft:the_nether run forceload add 0 0",
+            "execute in minecraft:the_nether run summon minecraft:pig 4.5 80 0.5 {NoAI:1b,PersistenceRequired:1b,NoGravity:1b,Silent:1b}",
+        ] {
+            let (ok, said) = run(game, command);
+            assert!(ok, "{command}: {said:?}");
+        }
+        assert_eq!(game.dim, Dim::Overworld);
+        summon(game, "minecraft:cow", 5.5, [24730, 0, 0, 2], false);
+        let (ok, said) = run(
+            game,
+            "summon minecraft:armor_stand 6.5 201 0.5 {NoGravity:1b,Tags:[\"rider\"]}",
+        );
+        assert!(ok, "{said:?}");
+        // `RideCommand.mount`: `target.level() != vehicle.level()` throws
+        // `ERROR_WRONG_DIMENSION` before `startRiding`, for the player (the player's own
+        // seat), a mob (a mob's seat) and any other entity (a passenger link).
+        for rider in [
+            "@p",
+            "@e[type=minecraft:cow,limit=1]",
+            "@e[type=minecraft:armor_stand,tag=rider,limit=1]",
+        ] {
+            let command = format!("ride {rider} mount @e[type=minecraft:pig,limit=1]");
+            let (ok, said) = run(game, &command);
+            assert!(!ok, "{command}: the pig is in the Nether");
+            assert!(
+                said.iter().any(|line| {
+                    line.contains("Can't mount entity in different dimension")
+                        || line.contains("commands.ride.mount.failure.wrong_dimension")
+                }),
+                "{command}: {said:?}"
+            );
+        }
+        assert_eq!(game.riding, None, "the player rides nothing");
+        assert!(
+            game.mobs.iter().all(|m| m.extra.mount.is_none()),
+            "the cow rides nothing"
+        );
+        let stand = game.armor_stands[0].id;
+        assert_eq!(
+            game.passenger_vehicle_target(super::Target::Stand(stand)),
+            None,
+            "the armor stand rides nothing"
+        );
+        assert_eq!(game.dim, Dim::Overworld, "the level in place is put back");
+    });
+}
