@@ -619,11 +619,9 @@ impl SpawnLevel for super::MobWorld<'_> {
             .is_some_and(|members| members.contains(biome))
     }
     fn sky_light(&self, x: i32, y: i32, z: i32) -> i32 {
-        // Kept as before: vanilla's End has sky light, but Horizon reads 0 there.
-        if matches!(
-            self.dimension_type.id.as_str(),
-            "minecraft:the_nether" | "minecraft:the_end"
-        ) {
+        // Level.getBrightness(SKY): a dimension type without sky light has no sky
+        // engine (its dummy listener reads 0); the End has one and reads its chunks.
+        if !self.dimension_type.height.has_skylight {
             return 0;
         }
         i32::from(self.world.light(x, y, z) >> 4)
@@ -807,6 +805,49 @@ mod light_draw_tests {
                             "{type_id}"
                         );
                     }
+                },
+            ),
+            "vanilla data is missing"
+        );
+    }
+
+    /// `Level.getBrightness(LightLayer.SKY)`: the End has sky light, so open End
+    /// ground reads 15 and fails `isDarkEnoughToSpawn`'s first roll 15 times in
+    /// 32; the Nether has no sky engine and reads 0 (#20750).
+    #[test]
+    #[ignore = "daily"]
+    fn end_reads_its_sky_light_and_the_nether_reads_none() {
+        assert!(
+            with_built_test_world(
+                &[],
+                |world, _| {
+                    world.chunks.insert(
+                        (0, 0),
+                        std::sync::Arc::new(crate::chunk::Chunk::empty(0, 0)),
+                    );
+                },
+                |w, _| {
+                    let level = |type_id| MobWorld {
+                        dimension_type: DimensionFacts::vanilla(type_id).unwrap(),
+                        ..w.clone()
+                    };
+                    let end = level("minecraft:the_end");
+                    assert_eq!(end.sky_light(0, 70, 0), 15);
+                    assert_eq!(level("minecraft:the_nether").sky_light(0, 70, 0), 0);
+                    // Open ground, no block light: only the sky roll decides. Seeds
+                    // in a row start alike, so they come from one stream.
+                    let mut seeds = LegacyRandom::new(1);
+                    let passed = (0..64)
+                        .map(|_| seeds.next_long())
+                        .filter(|&seed| {
+                            let roll = LegacyRandom::new(seed).next_int_bound(32).unwrap();
+                            let dark =
+                                is_dark_enough(&end, &mut LegacyRandom::new(seed), 0, 70, 0);
+                            assert_eq!(dark, roll >= 15, "seed {seed}");
+                            dark
+                        })
+                        .count();
+                    assert!(passed < 64, "some rolls fail under the End sky");
                 },
             ),
             "vanilla data is missing"
