@@ -115,6 +115,9 @@ public final class VanillaWorldgenOracle {
                 out.println("biomes "+preset.getKey()+" "+entries.size());
                 var resolver=source.createResolver(climate);
                 for(var position:positions)out.println("biome "+resolver.getNoiseBiome(position[0],position[1],position[2]).unwrapKey().orElseThrow().identifier());
+                // F3's Biome builder line (MultiNoiseBiomeSource.addDebugInfo) at block positions.
+                int[][] feet={{0,64,0},{-17,-64,32},{1000,100,-2000},{30000000,319,-30000000},{Integer.MIN_VALUE,Integer.MAX_VALUE,-1}};
+                for(var position:feet){var lines=new java.util.ArrayList<String>();source.addDebugInfo(lines,new net.minecraft.core.BlockPos(position[0],position[1],position[2]),climate);for(var line:lines)out.println("biomedebug "+line);}
                 int[][] minima={{-5,-16,8},{-4,-16,8},{Integer.MAX_VALUE-1,Integer.MIN_VALUE,-1}},extents={{3,4,2},{3,4,2},{2,2,2}};
                 for(int v=0;v<3;v++) {
                     var min=minima[v];var size=extents[v];

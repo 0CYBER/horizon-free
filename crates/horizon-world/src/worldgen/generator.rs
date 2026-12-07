@@ -2182,6 +2182,8 @@ trait SeededPipeline: Send + Sync {
     fn set_old_world(&self, world: Arc<dyn super::blending::OldWorld>);
     /// `NoiseBasedChunkGenerator.addDebugScreenInfo`.
     fn debug_density_line(&self, feet: [i32; 3]) -> Option<String>;
+    /// `BiomeSource.addDebugInfo`.
+    fn debug_climate_line(&self, feet: [i32; 3]) -> Option<String>;
     fn find_closest_biome(
         &self,
         worker: &mut WorkerState,
@@ -2426,6 +2428,23 @@ where
         }
         line.pop();
         Some(line)
+    }
+    /// `BiomeSource.addDebugInfo`: a multi-noise source's `Biome builder`
+    /// line (`MultiNoiseBiomeSource.addDebugInfo`), the climate sampled at the
+    /// feet's quart with a caching context; the other sources add nothing.
+    fn debug_climate_line(&self, feet: [i32; 3]) -> Option<String> {
+        if !matches!(
+            self.source,
+            ResolvedBiomeSource::MultiNoise(_) | ResolvedBiomeSource::Regions(_)
+        ) {
+            return None;
+        }
+        let quart = feet.map(|v| v >> 2);
+        let target = self
+            .climate
+            .sample(&mut SamplerContext::cached(), quart)
+            .ok()?;
+        Some(super::climate::biome_builder_line(target))
     }
     fn find_closest_biome(
         &self,
@@ -3194,6 +3213,11 @@ impl OverworldGenerator {
     /// It reads the pipeline's samplers only, so it needs no worker.
     pub fn debug_density_line(&self, feet: [i32; 3]) -> Option<String> {
         self.pipeline.debug_density_line(feet)
+    }
+    /// `BiomeSource.addDebugInfo`: F3's `Biome builder` line at the feet, for
+    /// a multi-noise biome source only. Like the `Density` line, no worker.
+    pub fn debug_climate_line(&self, feet: [i32; 3]) -> Option<String> {
+        self.pipeline.debug_climate_line(feet)
     }
     /// Create per-thread state. Workers are cheap; keep one per thread.
     pub fn worker(&self) -> GeneratorWorker {
