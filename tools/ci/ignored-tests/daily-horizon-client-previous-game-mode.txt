@@ -1,0 +1,2 @@
+# The Login and Respawn packet test needs prepared client resources.
+horizon-client game::remote::previous_game_mode_tests::login_and_respawn_take_the_servers_previous_game_mode lib daily resources

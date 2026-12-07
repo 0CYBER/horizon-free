@@ -488,6 +488,17 @@ fn hub_with_a_guest() -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
     hub_with_sync(sync)
 }
 
+/// ServerPlayer.createCommonSpawnInfo: the Login, Respawn and level-change packets carry the
+/// player's previous game mode, so F3+N leaves spectator for it on the client (#20711).
+#[test]
+fn spawn_info_carries_the_previous_game_mode() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    assert_eq!(hub.spawn_info(0, 0, 63).previous_game_type, None);
+    hub.guests.update(0, |g| g.change_game_mode(3));
+    let info = hub.spawn_info(0, 0, 63);
+    assert_eq!((info.game_type, info.previous_game_type), (3, Some(0)));
+}
+
 #[test]
 fn modprofile_guest_tree_survives_refresh_with_permissions() {
     for level in 0..=4 {

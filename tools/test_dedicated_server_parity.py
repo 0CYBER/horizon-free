@@ -13,7 +13,8 @@ does: the server checks then which entities it sees), receives the
 chunks around the spawn (their bytes are compared: the world is loaded from
 the same files), chats, runs /list and commands that fail (`/random value
 7..7`, `/random value x`, `/trigger nope`), trades, is made an operator by
-the console, runs /kill, runs a command while dead, respawns (as vanilla's
+the console (after it set the player's game mode to creative and back),
+runs /kill, runs a command while dead, respawns (as vanilla's
 LevelLoadTracker waits: until the "level chunks load start" event and the
 chunk under the player), sets a furnace
 beside itself, gives itself raw iron and coal, sets and asks its own score
@@ -367,6 +368,10 @@ def run_side(label, command, directory, client):
                 break
             time.sleep(0.2)
         if joined.is_alive():
+            # Creative and back first: the Respawn after /kill then carries a previous game mode
+            # (ServerPlayer.createCommonSpawnInfo), creative where none would be empty.
+            server.console(f'gamemode creative {PLAYER}')
+            server.console(f'gamemode survival {PLAYER}')
             server.console(f'op {PLAYER}')
         joined.join()
         if failure:
