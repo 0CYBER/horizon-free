@@ -3243,6 +3243,7 @@ mod tests {
             .join("debug")
             .join("disconnect-x-client.txt");
         let mut screen = Screen::Disconnected {
+            title: DisconnectTitle::Lost,
             reason: Text::literal("Network Protocol Error"),
             retry: None,
             lines: std::cell::Cell::new(1),
@@ -3296,6 +3297,7 @@ mod tests {
             unreachable!()
         };
         let plain = Screen::Disconnected {
+            title: DisconnectTitle::Lost,
             reason,
             retry: None,
             lines: std::cell::Cell::new(1),
@@ -3376,6 +3378,8 @@ mod tests {
                     retry: None,
                     lines: std::cell::Cell::new(1),
                     to_title: false,
+                    report: None,
+                    bug_report: None,
                 }
                 .narration()
                 .title

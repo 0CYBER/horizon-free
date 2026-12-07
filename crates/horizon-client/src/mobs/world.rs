@@ -1090,7 +1090,6 @@ fn run_test_world(
         thundering: false,
         level: horizon_core::LevelKey::OVERWORLD,
         block_tags: &items.block_tags,
-        entity_tags: None,
         landing: &motion.landing,
         biomes,
         mob_griefing,

@@ -151,10 +151,37 @@ fn a_hit_the_armour_does_not_take_cracks_it_silently() {
     assert!(m.damage(level, 24.0, thorns()), "the hit landed");
     assert_eq!(m.extra.body_damage(), 6, "past the first crack step");
     assert!(
-        !m.outbox
-            .iter()
-            .any(|e| matches!(e, MobEvent::Sound("item.wolf_armor.crack", ..))),
+        !m.outbox.iter().any(|e| matches!(
+            e,
+            MobEvent::Sound("item.wolf_armor.crack", ..)
+                | MobEvent::SourcedSound("item.wolf_armor.crack", ..)
+        )),
         "no crack sound: {:?}",
+        m.outbox
+    );
+}
+
+/// `Wolf.getHurtSound` is `WOLF_ARMOR_DAMAGE` while the armour takes the hit,
+/// and `makeSound` plays it on the wolf's own `getSoundSource()`: NEUTRAL,
+/// though the `item.` name alone would put it on PLAYERS.
+#[test]
+fn the_armour_damage_sound_plays_on_the_wolfs_own_source() {
+    let mut test_level = crate::health::TestLevel::new(0);
+    let level = &mut test_level.level();
+    let mut m = wolf();
+    assert!(m.damage(level, 2.0, Damage::of(DamageKind::MobAttack)));
+    let damage: Vec<_> = m
+        .outbox
+        .iter()
+        .filter_map(|e| match e {
+            MobEvent::SourcedSound("item.wolf_armor.damage", source, ..) => Some(*source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        damage,
+        [mod_api::SoundSource::Neutral],
+        "the hurt sound: {:?}",
         m.outbox
     );
 }

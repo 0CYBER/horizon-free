@@ -686,7 +686,10 @@ impl Game<'_> {
         self.next_entity += 1;
         let (_, uuid) = horizon_client::mobs::living_random();
         self.persist.uuids.insert(stand.id, uuid);
-        self.audio.play(
+        // ArmorStandItem.useOn: `level.playSound(null, stand, ARMOR_STAND_PLACE,
+        // SoundSource.BLOCKS, 0.75, 0.8)`, not the stand's own NEUTRAL.
+        self.audio.play_on(
+            mod_api::SoundSource::Blocks.index(),
             "minecraft:entity.armor_stand.place",
             Some([foot.x, foot.y, foot.z]),
             0.75,

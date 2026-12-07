@@ -6697,8 +6697,15 @@ impl Game<'_> {
             filled.extra = Some(Box::new(horizon_client::entity_nbt::bucket_components(
                 &self.mobs[index],
             )));
-            self.audio
-                .play(sound, Some(self.mobs[index].center()), 1.0, 1.0);
+            // `pickupEntity.playSound(getPickupSound(), 1, 1)`: the mob's own
+            // `Entity.playSound`, at its feet on its own source, and nothing
+            // from a silent one.
+            let m = &self.mobs[index];
+            if !m.silent {
+                let at = [m.position.x, m.position.y, m.position.z];
+                self.audio
+                    .play_on(m.sound_source().index(), sound, Some(at), 1.0, 1.0);
+            }
             self.trigger_item("minecraft:filled_bucket", &filled);
             // PlayerInteractTrigger: the water bucket as it was, and the mob picked up.
             if let Some(stack) = &held {
@@ -6884,6 +6891,8 @@ impl Game<'_> {
         let mut eat: Option<(&'static str, f32, f32)> = None;
         let mut fed_mob_left = false;
         let feet = [m.position.x, m.position.y, m.position.z];
+        // Its `getSoundSource()`, read now: a love-mode hook may remove the mob.
+        let mob_source = m.sound_source();
         let mut handled = true;
         let mut ignited_creeper = false;
         let mut clear_wolf_target = false;
@@ -7498,7 +7507,11 @@ impl Game<'_> {
                     LevelSound::new(&name, feet, volume, pitch).in_source(SoundSource::Neutral);
                 self.play_bound_sound(sound, mob.0, None);
             } else {
-                self.audio.play(&name, Some(feet), volume, pitch);
+                // The mob's own `playSound` or `onEquipItem` (wolf armor put on,
+                // sheared off or repaired, a creeper lit): its `getSoundSource()`,
+                // which an `item.*` name alone would put on PLAYERS.
+                self.audio
+                    .play_on(mob_source.index(), &name, Some(feet), volume, pitch);
             }
         }
         if consume
@@ -9887,6 +9900,8 @@ mod shulker_arrow_tests {
 mod breeding_tests;
 #[cfg(test)]
 mod love_mode_tests;
+#[cfg(test)]
+mod entity_sound_source_tests;
 
 #[cfg(test)]
 mod projectile_batch_tests;

@@ -214,7 +214,7 @@ impl Game<'_> {
     /// (unturned) and `player_sheared_equipment` triggers.
     pub(super) fn shear_equipment(&mut self, index: usize, slot: usize, sound: &str) {
         let m = &self.mobs[index];
-        let (id, silent, at) = (m.id, m.silent, m.position);
+        let (id, silent, at, source) = (m.id, m.silent, m.position, m.sound_source());
         let offset = horizon_client::mobs::riders::average_attachment(m);
         let stack = if slot == horizon_items::equipment::SADDLE {
             m.saddle_item()
@@ -239,9 +239,10 @@ impl Game<'_> {
         );
         let target = self.mob_entity(&self.mobs[index]);
         self.trigger_item_entity("minecraft:player_sheared_equipment", &stack, &target);
-        // Entity.playSound: nothing from a silent mob.
+        // Entity.playSound: on the mob's own source, nothing from a silent mob.
         if !silent {
-            self.audio.play(sound, Some([at.x, at.y, at.z]), 1.0, 1.0);
+            self.audio
+                .play_on(source.index(), sound, Some([at.x, at.y, at.z]), 1.0, 1.0);
         }
     }
     /// `Pig` / `Strider.mobInteract`: saddle an adult, or ride a saddled one.

@@ -35,23 +35,15 @@ fn observer(conn: u32, position: [f64; 3], dimension: &str) -> (Guest, mpsc::Rec
     (guest, rx)
 }
 
+/// The crack stages a guest was sent.
 fn cracks(rx: &mpsc::Receiver<Out>) -> Vec<(i32, [i32; 3], u8)> {
-    let mut result = Vec::new();
-    for out in rx.try_iter() {
-        let bodies = match out {
-            Out::Packet(body) => vec![body],
-            Out::Packets(bodies) => bodies,
-            Out::Disconnect(_) => panic!("unexpected disconnect"),
-        };
-        for body in bodies {
-            let mut reader = horizon_protocol::buf::Reader::new(&body);
-            let id = reader.varint().unwrap();
-            if let C::BlockDestruction(packet) = C::decode(id, reader.rest()).unwrap() {
-                result.push((packet.id, packet.pos, packet.progress));
-            }
-        }
-    }
-    result
+    received(rx)
+        .into_iter()
+        .filter_map(|packet| match packet {
+            C::BlockDestruction(p) => Some((p.id, p.pos, p.progress)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A LAN host with a stone block at `[0, 100, 0]` and `guests` joined (conn 1 first), its
