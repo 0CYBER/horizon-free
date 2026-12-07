@@ -68,8 +68,9 @@ impl Game<'_> {
         }
         l.last_inputs = inputs;
     }
-    /// A sound the loom or stonecutter menu played: the result's once per
-    /// tick (`lastSoundTime`).
+    /// A sound the loom, stonecutter or cartography table menu played: the
+    /// result's once per tick (`lastSoundTime`), on `SoundSource.BLOCKS` as
+    /// the menus' `onTake` plays it.
     pub(super) fn station_sound(&mut self, sound: &str) {
         let ticks = self.ticks;
         let Some(s) = self.station.as_mut() else {
@@ -85,7 +86,13 @@ impl Game<'_> {
             f64::from(pos[1]) + 0.5,
             f64::from(pos[2]) + 0.5,
         ];
-        self.audio.play(sound, Some(at), 1.0, 1.0);
+        self.audio.play_on(
+            horizon_client::sound_engine::BLOCKS,
+            sound,
+            Some(at),
+            1.0,
+            1.0,
+        );
     }
     /// `LoomScreen.mouseClicked` on a pattern button: `clickMenuButton`, and
     /// the select sound when the menu took it.

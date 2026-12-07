@@ -1,0 +1,2 @@
+# Station take sounds on SoundSource.BLOCKS (#20805) need prepared resources for a server Game.
+horizon-client game::lan_stations::take_sound_tests::station_take_sounds_play_on_the_blocks_source lib daily resources
