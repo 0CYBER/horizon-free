@@ -301,6 +301,7 @@ fn stab_attack(
                 amount: damage,
                 from,
                 kind: "minecraft:spear",
+                attack: true,
             })),
             Who::Mob(id) => events.push(MobEvent::AttackMob {
                 target: id,

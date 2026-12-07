@@ -117,6 +117,14 @@ pub(super) struct CombatTracker {
     /// `hurtOrSimulate` was true), so its shooter, when another player, is
     /// sent the arrow-hit ding (`projectile_hits_player`).
     pub(super) arrow_hurt_player: bool,
+    /// The hit on the player now is an attack's, so a landed hit runs its
+    /// post-attack effects (the player's Thorns on the attacker). Vanilla
+    /// calls `EnchantmentHelper.doPostAttackEffects` from the attacks
+    /// (`Mob.doHurtTarget`, `AbstractArrow.onHitEntity`, the fireballs,
+    /// `EvokerFangs.dealDamageTo`...), never from `hurtServer`: a sonic boom,
+    /// `/damage`, a ravager's roar, a pufferfish or a snowball leave it unset.
+    /// `hurt_player_from` takes it.
+    pub(super) post_attack: bool,
     /// The hit on the player now runs its post-attack effects (thorns) only
     /// if the player lives through it (`WitherSkull.onHitEntity`).
     pub(super) post_attack_if_alive: bool,
@@ -1010,6 +1018,7 @@ impl Game<'_> {
         };
         let landed = match target {
             Who::Player => {
+                self.combat.post_attack = true;
                 self.hurt_player_from(amount, Some(from), "minecraft:mob_attack", Some(mob), false)
             }
             Who::Mob(id) => self.mob_attacks_mob(id, amount, source),

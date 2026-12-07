@@ -33,7 +33,7 @@ impl Game<'_> {
         p: &horizon_client::projectiles::Projectile,
     ) -> bool {
         self.combat.piercing_hit = p.arrow.as_ref().is_some_and(|a| a.pierce > 0);
-        let hurt = self.mob_hits_player(
+        let hurt = self.attack_hits_player(
             amount,
             [p.previous.x, p.previous.y, p.previous.z],
             "minecraft:arrow",

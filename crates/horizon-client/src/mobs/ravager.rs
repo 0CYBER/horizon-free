@@ -258,7 +258,13 @@ fn roar(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
         && p.alive
         && p.bounds.intersects(area)
     {
-        events.push(w.route_player_event(MobEvent::AttackPlayer(6.0, from)));
+        // `hurtServer(mobAttack(this), 6)` and no `doPostAttackEffects`: no Thorns.
+        events.push(w.route_player_event(MobEvent::DamagePlayer {
+            amount: 6.0,
+            from,
+            kind: "minecraft:mob_attack",
+            attack: false,
+        }));
         events.push(w.route_player_event(MobEvent::Push {
             target: Who::Player,
             velocity: fling(p.position),

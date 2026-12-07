@@ -2447,7 +2447,7 @@ impl Game<'_> {
                 MobEvent::GameEvent { .. } => {}
                 MobEvent::AttackPlayer(amount, from) => {
                     self.combat.hit_landed =
-                        self.mob_hits_player(amount, from, "minecraft:mob_attack");
+                        self.attack_hits_player(amount, from, "minecraft:mob_attack");
                 }
                 // Bee.doHurtTarget: a sting that hurt leaves the stinger in the
                 // body, then the poison; the bee's own stinger, calm-down and
@@ -2466,12 +2466,18 @@ impl Game<'_> {
                     amplifier,
                 } => {
                     self.combat.hit_landed =
-                        self.mob_hits_player(amount, from, "minecraft:mob_attack");
+                        self.attack_hits_player(amount, from, "minecraft:mob_attack");
                     if self.combat.hit_landed {
                         self.give_player_effect(effect, ticks, amplifier);
                     }
                 }
-                MobEvent::DamagePlayer { amount, from, kind } => {
+                MobEvent::DamagePlayer {
+                    amount,
+                    from,
+                    kind,
+                    attack,
+                } => {
+                    self.combat.post_attack = attack;
                     self.mob_hits_player(amount, from, kind);
                 }
                 MobEvent::ElderCurse { at, silent } => self.elder_curse(at, silent),
@@ -2700,6 +2706,8 @@ impl Game<'_> {
                     // two pitch draws, made even for a silent cube, whose
                     // Entity.playSound is then skipped) only follows a hit
                     // that landed.
+                    // AbstractCubeMob.dealDamage runs doPostAttackEffects.
+                    self.combat.post_attack = true;
                     if self.hurt_player_from(
                         amount,
                         Some(from),
@@ -2817,7 +2825,7 @@ impl Game<'_> {
                     let hurt = match target {
                         Who::Player => {
                             let from = source.from.unwrap_or_default();
-                            self.mob_hits_player(amount, from, "minecraft:mob_attack")
+                            self.attack_hits_player(amount, from, "minecraft:mob_attack")
                         }
                         Who::Mob(id) => self.mob_hits_mob(id, amount, source),
                     };
@@ -4132,6 +4140,7 @@ impl Game<'_> {
         by_creative_player: bool,
     ) -> bool {
         let post_attack_if_alive = std::mem::take(&mut self.combat.post_attack_if_alive);
+        let post_attack = std::mem::take(&mut self.combat.post_attack) || post_attack_if_alive;
         let rocket = std::mem::take(&mut self.combat.rocket_hit);
         let pierce = std::mem::take(&mut self.combat.piercing_hit);
         let melee = self.combat.melee_mob.take();
@@ -4243,15 +4252,16 @@ impl Game<'_> {
                 };
                 default_push = Some(([xd, zd], source));
             }
-            // The thorns hurt the entity that caused the hit, if there is one.
-            // Thorns' own hit is no attack, so nothing answers it
-            // (`doPostAttackEffects` runs from the attacks, not `hurtServer`).
+            // The thorns hurt the entity that caused the hit, if there is one,
+            // and only when the hit is an attack's: `doPostAttackEffects` runs
+            // from the attacks, not `hurtServer` (a sonic boom, `/damage`, a
+            // roar or Thorns' own hit answer nothing).
             let killed = self.player.as_ref().is_some_and(|p| {
                 super::wither::killed(true, p.health.dead_or_dying(), p.health.totem_used)
             });
             if let Some(a) = attacker.or(owner)
+                && post_attack
                 && !(post_attack_if_alive && killed)
-                && damage_type != "minecraft:thorns"
             {
                 self.thorns(a);
             }
@@ -5560,7 +5570,7 @@ impl Game<'_> {
                 };
                 let amount = self.shot_damage(&mut trident, victim.as_deref(), who);
                 let hurt = match who {
-                    Who::Player => self.mob_hits_player(
+                    Who::Player => self.attack_hits_player(
                         amount,
                         [p.previous.x, p.previous.y, p.previous.z],
                         "minecraft:trident",
@@ -6040,7 +6050,7 @@ impl Game<'_> {
                         if let Some(p) = self.player.as_mut() {
                             p.ignite_for_ticks(100)?;
                         }
-                        let hurt = self.mob_hits_player(
+                        let hurt = self.attack_hits_player(
                             5.0,
                             [p.previous.x, p.previous.y, p.previous.z],
                             "minecraft:fireball",
@@ -6119,7 +6129,7 @@ impl Game<'_> {
                 if let Hit::Entity { who, .. } = hit {
                     match who {
                         Who::Player => {
-                            self.mob_hits_player(
+                            self.attack_hits_player(
                                 6.0,
                                 [p.previous.x, p.previous.y, p.previous.z],
                                 "minecraft:fireball",
@@ -6225,7 +6235,7 @@ impl Game<'_> {
             (ProjectileKind::LlamaSpit, Hit::Entity { .. }) if p.owner.is_none() => {}
             (ProjectileKind::LlamaSpit, Hit::Entity { who, .. }) => match who {
                 Who::Player => {
-                    self.mob_hits_player(
+                    self.attack_hits_player(
                         1.0,
                         [p.previous.x, p.previous.y, p.previous.z],
                         "minecraft:spit",
@@ -6249,7 +6259,7 @@ impl Game<'_> {
             (ProjectileKind::ShulkerBullet { .. }, Hit::Entity { who, .. }) => match who {
                 Who::Player => {
                     // Only a hit that hurt (`wasHurt`) brings the levitation.
-                    if self.mob_hits_player(
+                    if self.attack_hits_player(
                         4.0,
                         [p.previous.x, p.previous.y, p.previous.z],
                         "minecraft:mob_projectile",
