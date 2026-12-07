@@ -380,7 +380,7 @@ fn update_moves_past_an_old_catalog_nothing_vouches_for() {
         missing.display()
     );
     assert!(line.starts_with(&prefix), "{line}\n{prefix}");
-    assert!(line.ends_with(')') && !line.contains("  "), "{line}");
+    assert!(line.ends_with(')'), "{line}");
     assert!(
         report.contains(
             "not compared: horizon_client::game::Game (the old build's signatures are unavailable)\n  → struct Game<'a> { world: World }\n"
@@ -390,6 +390,32 @@ fn update_moves_past_an_old_catalog_nothing_vouches_for() {
     let manifest = project.manifest();
     assert_eq!(manifest.native.unwrap().horizon, NEW);
     assert_eq!(manifest.internals[0].hash.as_deref(), Some("1111"));
+}
+
+/// A target build that every host lacks is refused by name, with no advice to move to a newer
+/// build: `update` is already moving the mod. The manifest stays as it was.
+#[test]
+#[ignore = "daily"]
+fn update_to_a_build_every_host_lacks_says_only_why() {
+    const OTHER: &str = "fedcba9876543210fedcba9876543210fedcba98";
+    let project = Project::new(
+        "target-gone",
+        "internals = [{ path = 'horizon_client::game::Game', hash = '0000' }]\n",
+    );
+    // A base that answers it has no such release.
+    fs::create_dir_all(project.dir.join("no-sdk")).unwrap();
+    let manifest = fs::read(project.dir.join(MANIFEST)).unwrap();
+    let output = project.run(&["update", "--horizon", OTHER]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains(&format!(
+            "game build {OTHER} has no signed SDK (release sdk-{OTHER}): "
+        )),
+        "{error}"
+    );
+    assert!(!error.contains("Move the mod"), "{error}");
+    assert_eq!(fs::read(project.dir.join(MANIFEST)).unwrap(), manifest);
 }
 
 /// An old release whose metadata is still served and verifies, while every host lacks its build

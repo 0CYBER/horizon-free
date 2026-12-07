@@ -442,12 +442,18 @@ pub fn load(dir: &Path, revision: &str) -> Result<Vec<ListedInternal>, String> {
     read_catalog(&crate::sdk_fetch::build_data(dir, revision)?)
 }
 
+/// The internals of the build `update` moves a mod to. A build whose build data is gone is
+/// refused with only why: no newer build is named, since the mod is already being moved.
+pub fn load_target(dir: &Path, revision: &str) -> Result<Vec<ListedInternal>, String> {
+    read_catalog(&crate::sdk_fetch::update_build_data(dir, revision).map_err(String::from)?)
+}
+
 /// The internals of the build a mod moves away from, or why they aren't compared: its kept build
 /// data can't be used, and every host answered that it is gone. Nothing of that
 /// build data is read, and the move goes on without comparing. Any other refusal, a catalog that
 /// is read and refused among them, still fails.
 pub fn load_old(dir: &Path, revision: &str) -> Result<Result<Vec<ListedInternal>, String>, String> {
-    match crate::sdk_fetch::old_build_data(dir, revision) {
+    match crate::sdk_fetch::update_build_data(dir, revision) {
         Ok(data) => read_catalog(&data).map(Ok),
         Err(crate::sdk_fetch::BuildDataError::MovedOn(why)) => Ok(Err(why)),
         Err(error) => Err(error.into()),
