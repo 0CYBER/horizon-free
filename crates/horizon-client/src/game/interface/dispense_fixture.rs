@@ -1361,6 +1361,7 @@ impl Game<'_> {
         super::living_attributes::collect_equipment(
             &self.motion.attributes,
             world_items!(self),
+            &world_stations!(self).enchantments,
             &mut mob,
         );
         self.mobs.push(mob);

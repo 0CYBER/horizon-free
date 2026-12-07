@@ -1,0 +1,3 @@
+# A mob's enchanted gear grants its attribute effects (Respiration, Depth Strider): prepared resources.
+horizon-client-lib mobs::ai::gear_attribute_tests::a_respiration_helmet_spares_a_drowning_mobs_air lib daily resources
+horizon-client-lib mobs::ai::gear_attribute_tests::depth_strider_boots_speed_a_mob_through_water lib daily resources

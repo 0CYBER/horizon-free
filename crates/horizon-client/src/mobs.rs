@@ -2767,6 +2767,35 @@ impl Mob {
         true
     }
 
+    /// `getAttributeValue(name)` of an attribute no record of the mob's own
+    /// keeps: its live map's value (`Extra::live`, with what its gear and the
+    /// gear's enchantments add). An unbuilt map is built first when its loaded
+    /// entries or a mod's modifiers name the attribute; otherwise it would read
+    /// `default`, the type's base, which is returned without building it.
+    pub fn live_attribute(
+        &self,
+        catalog: &Arc<horizon_world::attributes::entity::Catalog>,
+        name: &str,
+        default: f64,
+    ) -> f64 {
+        let live = &self.extra.live;
+        if live.built().is_none() && !live.unbuilt_names(name) {
+            return default;
+        }
+        live.read(
+            catalog,
+            &self.kind.id,
+            name,
+            horizon_world::attribute_map::ValueKind::Computed,
+            || {
+                crate::entity_nbt::attribute_entries(self)
+                    .into_iter()
+                    .map(|(_, entry)| entry)
+                    .collect()
+            },
+        )
+        .unwrap_or(default)
+    }
     pub fn burning_time(&self) -> f64 {
         let base = finalize::value(self, finalize::Attr::BurningTime);
         let protection: u32 = gear::ARMOR
