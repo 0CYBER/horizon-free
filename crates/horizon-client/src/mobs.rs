@@ -1965,6 +1965,9 @@ pub enum MobEvent {
     },
     /// A sound event id that is not a static string (variant sounds).
     SoundId(String, [f64; 3], f32, f32),
+    /// `SourcedSound` for an id that is not a static string: a block's step or
+    /// fall sound played by `Entity.playSound` on the mob's own source.
+    SourcedSoundId(String, mod_api::SoundSource, [f64; 3], f32, f32),
     /// `Level.playLocalSound`: a sound the client plays for itself, never
     /// sent by a server (a breeze's whirl and idle sounds).
     LocalSound(&'static str, [f64; 3], f32, f32),
@@ -2918,13 +2921,9 @@ impl Mob {
     pub fn extinguish_fire(&mut self) {
         if self.is_on_fire() {
             let pitch = 1.6 + (self.random.next_float() - self.random.next_float()) * 0.4;
-            let at = [self.position.x, self.position.y, self.position.z];
-            self.outbox.push(MobEvent::Sound(
-                "entity.generic.extinguish_fire",
-                at,
-                0.7,
-                pitch,
-            ));
+            // On the mob's own source: a burning zombie hisses on Hostile.
+            let sound = self.played_sound("entity.generic.extinguish_fire", 0.7, pitch);
+            self.outbox.push(sound);
         }
         self.fire_ticks = self.fire_ticks.min(0);
     }
@@ -4465,17 +4464,21 @@ impl Mob {
             if !sound.is_empty() {
                 let pitch = self.voice_pitch();
                 if !self.silent {
-                    let at = [self.position.x, self.position.y, self.position.z];
-                    self.outbox
-                        .push(MobEvent::Sound(sound, at, ai::sound_volume(self), pitch));
+                    let sound = self.played_sound(sound, ai::sound_volume(self), pitch);
+                    self.outbox.push(sound);
                 }
             }
             // playSecondaryHurtSound: a thorns hit sounds where the mob
-            // stands, silent or not.
+            // stands, silent or not, on HOSTILE for anything but a player.
             if source.kind == DamageKind::Thorns {
                 let at = [self.position.x, self.position.y, self.position.z];
-                self.outbox
-                    .push(MobEvent::Sound("enchant.thorns.hit", at, 1.0, 1.0));
+                self.outbox.push(MobEvent::SourcedSound(
+                    "enchant.thorns.hit",
+                    mod_api::SoundSource::Hostile,
+                    at,
+                    1.0,
+                    1.0,
+                ));
             }
         }
         // IronGolem.hurtServer: a new crack level plays the damage sound.
@@ -5168,8 +5171,43 @@ impl Mob {
             return;
         }
         // Entity.playSound: at the entity's feet.
+        events.push(self.played_sound(event, ai::sound_volume(self), pitch));
+    }
+    /// `Entity.playSound(sound, volume, pitch)`: `sound` at the mob's feet on
+    /// its own `getSoundSource`, whatever the event's name says (a cow's
+    /// `block.grass.step` on Neutral, a zombie's
+    /// `entity.generic.extinguish_fire` on Hostile). It stays a plain `Sound`
+    /// when the name table (`settings::sound_source`) already gives that
+    /// source, so a reader of `Sound` sees no change; otherwise it is a
+    /// `SourcedSound`.
+    pub fn played_sound(&self, sound: &'static str, volume: f32, pitch: f32) -> MobEvent {
         let at = [self.position.x, self.position.y, self.position.z];
-        events.push(MobEvent::Sound(event, at, ai::sound_volume(self), pitch));
+        let source = self.sound_source();
+        if crate::settings::sound_source(sound) == source.index() {
+            MobEvent::Sound(sound, at, volume, pitch)
+        } else {
+            MobEvent::SourcedSound(sound, source, at, volume, pitch)
+        }
+    }
+    /// `played_sound` for a sound id that may not be static (a block's own
+    /// sound type): `SoundId` or `SourcedSoundId`.
+    pub fn played_sound_id(
+        &self,
+        sound: std::borrow::Cow<'static, str>,
+        volume: f32,
+        pitch: f32,
+    ) -> MobEvent {
+        let sound = match sound {
+            std::borrow::Cow::Borrowed(name) => return self.played_sound(name, volume, pitch),
+            std::borrow::Cow::Owned(name) => name,
+        };
+        let at = [self.position.x, self.position.y, self.position.z];
+        let source = self.sound_source();
+        if crate::settings::sound_source(&sound) == source.index() {
+            MobEvent::SoundId(sound, at, volume, pitch)
+        } else {
+            MobEvent::SourcedSoundId(sound, source, at, volume, pitch)
+        }
     }
 }
 /// Model geometry for a mob, posed for its animation state, as camera-relative
@@ -6354,11 +6392,14 @@ mod magic_absorb_tests {
             from: Some([4.0, 2.0, 3.0]),
             attacker_species: None,
         };
+        // playSecondaryHurtSound: HOSTILE for every non-player.
         let sounds = |m: &Mob| -> Vec<(&'static str, [f64; 3], f32, f32)> {
             m.outbox
                 .iter()
                 .filter_map(|e| match e {
-                    MobEvent::Sound(s, at, volume, pitch) => Some((*s, *at, *volume, *pitch)),
+                    MobEvent::SourcedSound(s, mod_api::SoundSource::Hostile, at, volume, pitch) => {
+                        Some((*s, *at, *volume, *pitch))
+                    }
                     _ => None,
                 })
                 .collect()

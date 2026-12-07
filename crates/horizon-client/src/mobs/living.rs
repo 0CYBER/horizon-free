@@ -1175,13 +1175,9 @@ impl Mob {
                     && heard
                     && !self.silent
                 {
-                    let at = [self.position.x, self.position.y, self.position.z];
-                    events.push(match sound {
-                        std::borrow::Cow::Borrowed(name) => {
-                            MobEvent::Sound(name, at, volume, pitch)
-                        }
-                        std::borrow::Cow::Owned(name) => MobEvent::SoundId(name, at, volume, pitch),
-                    });
+                    // Entity.playStepSound goes through playSound: the block's
+                    // step sound on the mob's source, not Blocks.
+                    events.push(self.played_sound_id(sound, volume, pitch));
                 }
                 // Entity.walkingStepSound: the amethyst chime after the
                 // footfall, by the effect block's state.
@@ -1215,8 +1211,7 @@ impl Mob {
                 // when the mob is silent, and a skeleton horse counts there.
                 let sound = super::ai::swim_sound(self);
                 if !self.silent {
-                    let at = [self.position.x, self.position.y, self.position.z];
-                    events.push(MobEvent::Sound(sound, at, volume, pitch));
+                    events.push(self.played_sound(sound, volume, pitch));
                 }
             }
         } else if w.facts.is_air(state)
@@ -1553,7 +1548,6 @@ impl Mob {
                 self.block_fall_sound(contact, events);
                 return true;
             }
-            let at = [self.position.x, self.position.y, self.position.z];
             // Monster.getFallSounds: the hostile pair.
             let monster = super::ai::is_monster(self.species());
             let sound = match (monster, damage > 4.0) {
@@ -1565,7 +1559,9 @@ impl Mob {
             // Horses thud and llamas make no generic fall sound; a client's
             // copy leaves every fall sound to the server's broadcast.
             if !horse && !self.extra.client_side {
-                events.push(MobEvent::Sound(sound, at, 1.0, 1.0));
+                // LivingEntity.causeFallDamage's playSound: a hoglin's
+                // generic fall on Hostile.
+                events.push(self.played_sound(sound, 1.0, 1.0));
                 self.block_fall_sound(contact, events);
             }
             self.damage(level, damage as f32, super::Damage::of(source));
@@ -1590,10 +1586,9 @@ impl Mob {
             let state = w.world.block(pos[0], pos[1], pos[2]);
             if !w.facts.is_air(state) {
                 let sounds = w.block_sound_type(self, pos, state, mod_api::BlockSoundCause::Fall);
-                let at = [self.position.x, self.position.y, self.position.z];
-                events.push(MobEvent::SoundId(
-                    sounds.fall.to_string(),
-                    at,
+                // Through Entity.playSound: on the mob's source, not Blocks.
+                events.push(self.played_sound_id(
+                    std::borrow::Cow::Owned(sounds.fall.to_string()),
                     sounds.volume * 0.5,
                     sounds.pitch * 0.75,
                 ));
@@ -1735,12 +1730,7 @@ impl Mob {
                     (false, false) => "entity.generic.small_fall",
                 };
                 if !self.silent {
-                    events.push(MobEvent::Sound(
-                        sound,
-                        [self.position.x, self.position.y, self.position.z],
-                        1.0,
-                        1.0,
-                    ));
+                    events.push(self.played_sound(sound, 1.0, 1.0));
                 }
                 self.damage(
                     level,
@@ -2322,12 +2312,9 @@ impl horizon_world::water_splash::WaterSplashWorld for Splash<'_> {
         pitch: f32,
     ) -> Result<(), Self::Error> {
         if !self.mob.silent {
-            let at = [
-                self.mob.position.x,
-                self.mob.position.y,
-                self.mob.position.z,
-            ];
-            self.events.push(MobEvent::Sound(sound, at, volume, pitch));
+            // A hostile mob's fast-entry `entity.generic.splash` is Hostile.
+            self.events
+                .push(self.mob.played_sound(sound, volume, pitch));
         }
         Ok(())
     }
@@ -3804,7 +3791,7 @@ mod tests {
                         &mut events,
                     );
                     assert!(
-                        matches!(events.as_slice(), [MobEvent::Sound("entity.hostile.small_fall", _, 1.0, 1.0), MobEvent::SoundId(id, _, 0.5, 0.75), ..] if id == block_sound),
+                        matches!(events.as_slice(), [MobEvent::Sound("entity.hostile.small_fall", _, 1.0, 1.0), MobEvent::SourcedSoundId(id, mod_api::SoundSource::Hostile, _, 0.5, 0.75), ..] if id == block_sound),
                         "{events:?}"
                     );
                 }

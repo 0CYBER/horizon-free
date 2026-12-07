@@ -324,7 +324,16 @@ fn farming_uses_the_first_tagged_block_item_and_consumes_one_seed() {
             assert_eq!(
                 events
                     .iter()
-                    .filter(|e| matches!(e, MobEvent::Sound("item.crop.plant", _, 1.0, 1.0)))
+                    .filter(|e| matches!(
+                        e,
+                        MobEvent::SourcedSound(
+                            "item.crop.plant",
+                            mod_api::SoundSource::Blocks,
+                            _,
+                            1.0,
+                            1.0
+                        )
+                    ))
                     .count(),
                 1
             );

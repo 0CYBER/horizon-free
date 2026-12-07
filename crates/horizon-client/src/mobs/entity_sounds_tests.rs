@@ -74,6 +74,12 @@ fn mob(types: &MobTypes, id: &str) -> Mob {
 // Use the production audio capture consumed by server packet delivery, then replay
 // the captured ids through seeded client audio. Muted slots reach neither sink.
 fn ids(events: &[MobEvent]) -> Vec<String> {
+    captured(events)
+        .into_iter()
+        .map(|sound| sound.event)
+        .collect()
+}
+fn captured(events: &[MobEvent]) -> Vec<crate::audio::CapturedSound> {
     let source = horizon_assets::resource_source::ResourceSource::directory(PathBuf::from(
         "/nonexistent/horizon-content-entity-sounds",
     ));
@@ -86,12 +92,20 @@ fn ids(events: &[MobEvent]) -> Vec<String> {
                 server.play(&full_id(id), Some(*at), *volume, *pitch)
             }
             MobEvent::SoundId(id, at, volume, pitch) => server.play(id, Some(*at), *volume, *pitch),
+            MobEvent::SourcedSound(id, source, at, volume, pitch) => {
+                server.play_on(source.index(), &full_id(id), Some(*at), *volume, *pitch)
+            }
+            MobEvent::SourcedSoundId(id, source, at, volume, pitch) => {
+                server.play_on(source.index(), id, Some(*at), *volume, *pitch)
+            }
             _ => {}
         }
     }
     let captured = server.capture.take().unwrap();
+    // The packet carries the category: the client plays it there.
     for sound in &captured {
-        remote.play_seeded(
+        remote.play_on_seeded(
+            sound.source,
             &sound.event,
             Some(sound.position),
             sound.volume,
@@ -100,11 +114,14 @@ fn ids(events: &[MobEvent]) -> Vec<String> {
             Some(sound.source),
         );
     }
-    let ids: Vec<_> = captured.into_iter().map(|sound| sound.event).collect();
-    assert_eq!(remote.heard.values().sum::<u32>() as usize, ids.len());
+    assert_eq!(remote.heard.values().sum::<u32>() as usize, captured.len());
     assert_eq!(server.heard, remote.heard);
-    assert!(ids.iter().all(|id| !id.contains("minecraft:minecraft:")));
-    ids
+    assert!(
+        captured
+            .iter()
+            .all(|sound| !sound.event.contains("minecraft:minecraft:"))
+    );
+    captured
 }
 fn ambient(m: &mut Mob, w: &MobWorld) -> Vec<String> {
     let mut events = vec![];
@@ -124,6 +141,51 @@ fn hit(m: &mut Mob, amount: f32) -> Vec<String> {
         Damage::of(DamageKind::Generic)
     ));
     ids(&std::mem::take(&mut m.outbox))
+}
+
+/// `Entity.playSound` plays on the entity's own `getSoundSource`, whatever the
+/// sound's name: a block's step sound (`Entity.playStepSound`), a hurt voice
+/// (`LivingEntity.playHurtSound`) and the fire hiss
+/// (`Entity.playEntityOnFireExtinguishedSound`). `Rabbit.getSoundSource`
+/// makes a killer bunny hostile.
+#[test]
+fn a_mobs_steps_voice_and_hiss_play_on_its_own_sound_source() {
+    fixture("minecraft:villager", serde_json::json!({}), |w, types| {
+        let sources = |events: &[MobEvent]| -> Vec<(String, &'static str)> {
+            captured(events)
+                .into_iter()
+                .map(|sound| (sound.event, crate::settings::SOUND_SOURCES[sound.source]))
+                .collect()
+        };
+        let stone = |source| vec![("minecraft:block.stone.step".to_owned(), source)];
+        for (id, source) in [
+            ("minecraft:villager", "neutral"),
+            ("minecraft:creeper", "hostile"),
+        ] {
+            let mut m = mob(types, id);
+            let mut events = vec![];
+            m.movement_emission(w, Vec3::new(2.0, 0.0, 0.0), &mut events);
+            assert_eq!(sources(&events), stone(source), "{id}");
+        }
+        let mut bunny = mob(types, "minecraft:rabbit");
+        bunny.extra.variant = crate::mobs::rabbit::EVIL;
+        let mut fixture = crate::health::TestLevel::new(0);
+        assert!(bunny.damage(&mut fixture.level(), 1.0, Damage::of(DamageKind::Generic)));
+        assert_eq!(
+            sources(&std::mem::take(&mut bunny.outbox)),
+            [("minecraft:entity.rabbit.hurt".to_owned(), "hostile")]
+        );
+        let mut zombie = mob(types, "minecraft:zombie");
+        zombie.fire_ticks = 40;
+        zombie.extinguish_fire();
+        assert_eq!(
+            sources(&std::mem::take(&mut zombie.outbox)),
+            [(
+                "minecraft:entity.generic.extinguish_fire".to_owned(),
+                "hostile"
+            )]
+        );
+    });
 }
 
 #[test]

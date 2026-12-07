@@ -22,6 +22,7 @@ use horizon_client::{
         Mob, MobData, MobEvent, MobTypes, MobWorld, PlayerView, Seen, Species, Who,
         control::Operation, seen_grid::SeenGrid, spawning::LocalDifficulty,
     },
+    settings::{SOUND_SOURCES, sound_source},
     world::World,
 };
 use horizon_core::{
@@ -1742,28 +1743,44 @@ pub fn main() -> horizon_client::Result<()> {
                 let _ = writeln!(out, "{t} leads {dropped_leads}");
             }
             for e in &events {
-                if let MobEvent::Sound(name, _, volume, pitch) = e {
+                // Each sound with the `SoundSource` its packet carries: the
+                // name table's for a plain sound, else the one it names.
+                let sound = match e {
+                    MobEvent::Sound(name, _, volume, pitch) => {
+                        let id = format!("minecraft:{name}");
+                        Some((sound_source(&id), id, *volume, *pitch))
+                    }
+                    MobEvent::SourcedSound(name, source, _, volume, pitch) => {
+                        Some((source.index(), format!("minecraft:{name}"), *volume, *pitch))
+                    }
+                    MobEvent::BoundSound {
+                        sound,
+                        source,
+                        volume,
+                        pitch,
+                        ..
+                    } => Some((
+                        source.index(),
+                        format!("minecraft:{sound}"),
+                        *volume,
+                        *pitch,
+                    )),
+                    MobEvent::SoundId(name, _, volume, pitch) => {
+                        Some((sound_source(name), name.clone(), *volume, *pitch))
+                    }
+                    MobEvent::SourcedSoundId(name, source, _, volume, pitch) => {
+                        Some((source.index(), name.clone(), *volume, *pitch))
+                    }
+                    _ => None,
+                };
+                if let Some((source, id, volume, pitch)) = sound {
                     let _ = writeln!(
                         out,
-                        "{t} sound minecraft:{name} {} {}",
-                        f(*volume),
-                        f(*pitch)
+                        "{t} sound {id} {} {} {}",
+                        f(volume),
+                        f(pitch),
+                        SOUND_SOURCES[source]
                     );
-                } else if let MobEvent::BoundSound {
-                    sound,
-                    volume,
-                    pitch,
-                    ..
-                } = e
-                {
-                    let _ = writeln!(
-                        out,
-                        "{t} sound minecraft:{sound} {} {}",
-                        f(*volume),
-                        f(*pitch)
-                    );
-                } else if let MobEvent::SoundId(name, _, volume, pitch) = e {
-                    let _ = writeln!(out, "{t} sound {name} {} {}", f(*volume), f(*pitch));
                 } else if player_hurt(player.as_ref(), e) {
                     // The oracle's survival player, healed and made hurtable every tick,
                     // takes the damage (LivingEntity.playHurtSound).
@@ -1774,7 +1791,7 @@ pub fn main() -> horizon_client::Result<()> {
                     };
                     let _ = writeln!(
                         out,
-                        "{t} sound minecraft:entity.player.{sound} 3f800000 3f800000"
+                        "{t} sound minecraft:entity.player.{sound} 3f800000 3f800000 player"
                     );
                 }
             }

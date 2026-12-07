@@ -2026,12 +2026,9 @@ fn extinguish_if_wet(m: &mut Mob, w: &MobWorld, was_on_fire: bool, events: &mut 
     if m.fire_ticks > 0 && (m.fluids.in_water || in_rain(m, w)) {
         m.fire_ticks = 0;
         if was_on_fire {
-            events.push(MobEvent::Sound(
-                "entity.generic.extinguish_fire",
-                [m.position.x, m.position.y, m.position.z],
-                0.7,
-                1.6 + (m.random.next_float() - m.random.next_float()) * 0.4,
-            ));
+            // Entity.playEntityOnFireExtinguishedSound: on the mob's own source.
+            let pitch = 1.6 + (m.random.next_float() - m.random.next_float()) * 0.4;
+            events.push(m.played_sound("entity.generic.extinguish_fire", 0.7, pitch));
         }
     }
 }
