@@ -545,3 +545,40 @@ fn a_spinning_thread_has_wall_samples_that_are_running() {
         })
     });
 }
+
+/// Set in the child process `a_zero_rt_time_limit_refuses_cpu_timers_instead_of_killing` starts.
+const ZERO_RT_TIME_CHILD: &str = "HORIZON_TEST_ZERO_RT_TIME_CHILD";
+
+#[test]
+#[ignore = "daily"]
+fn a_zero_rt_time_limit_refuses_cpu_timers_instead_of_killing() {
+    if std::env::var_os(ZERO_RT_TIME_CHILD).is_some() {
+        // An unprivileged process cannot raise a lowered hard limit again, so this runs in its own process.
+        let zero = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: zero is a live, initialised rlimit.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_RTTIME, &zero) }, 0);
+        assert!(sampled_thread("t-rttime"));
+        let started = start(HZ_1K, |n| n == "t-rttime");
+        // Before the fix the kernel killed the process here, at the timer's first expiry.
+        spin_known(50);
+        assert_eq!(
+            started.err().map(|e| e.kind()),
+            Some(io::ErrorKind::Unsupported)
+        );
+        return;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sampler::tests::a_zero_rt_time_limit_refuses_cpu_timers_instead_of_killing",
+            "--include-ignored",
+            "--test-threads=1",
+        ])
+        .env(ZERO_RT_TIME_CHILD, "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "the child process ended with {status}");
+}
