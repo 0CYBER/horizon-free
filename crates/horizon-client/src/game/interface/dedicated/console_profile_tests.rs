@@ -16,6 +16,7 @@ fn state(lists: Arc<Mutex<Lists>>) -> ServerState {
         empty_ticks: 0,
         empty_since: None,
         given_back: 0,
+        released_at: Instant::now(),
         pause_when_empty_seconds: 0,
         ticks: Default::default(),
         paused: false,
