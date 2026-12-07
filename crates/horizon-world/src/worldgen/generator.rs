@@ -1375,8 +1375,8 @@ where
                 center.z.wrapping_shl(4),
             ))
     }
-    /// The Y range `getBaseHeight` and `getBaseColumn` answer for: the noise's, or a superflat
-    /// world's whole level (its layers are not bound by any noise settings).
+    /// The Y range `getBaseColumn` answers for: the noise's, or a superflat world's whole level
+    /// (its layers are not bound by any noise settings).
     fn column_range(&self) -> (i32, i32) {
         if self.flat.is_some() {
             (self.settings.level_min_y, self.settings.level_height)
@@ -1384,11 +1384,12 @@ where
             (self.settings.noise_min_y, self.settings.noise_height)
         }
     }
-    /// ChunkGenerator.getBaseHeight: the first free Y above the noise column
-    /// (with aquifers, without terrain adaptation) for a heightmap type.
+    /// `NoiseBasedChunkGenerator.getBaseHeight`: the first free Y above the noise column
+    /// (with aquifers, without terrain adaptation) for a heightmap type. A column with no
+    /// block that counts answers the level's minimum Y (`heightAccessor.getMinY()`), not the
+    /// noise's: a data pack's noise may start above its dimension's floor.
     fn base_height(&self, worker: &mut WorkerState, x: i32, z: i32, kind: HeightmapType) -> i32 {
-        let (min, _) = self.column_range();
-        let mut found = min;
+        let mut found = self.settings.level_min_y;
         self.noise_column(worker, x, z, &mut |y, state| {
             if kind.is_opaque(self.data.states.get(state)) {
                 found = y + 1;
@@ -3573,6 +3574,49 @@ mod tests {
         assert_eq!((kept.min_y, kept.height), (-64, 384));
         let plain = OverworldGenerator::new(vanilla, 0).unwrap();
         assert!(plain.noise_clamped().is_none());
+    }
+    /// `NoiseBasedChunkGenerator.getBaseHeight` falls back to the level's minimum Y: the
+    /// floating islands' noise (from Y 0) in the Overworld's range (from Y -64), with a density
+    /// that leaves every column air, answers -64 (#20696).
+    #[test]
+    fn an_empty_noise_column_above_the_level_floor_has_the_level_min_y_as_base_height() {
+        let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.3")
+            });
+        if !root.join("worldgen/world_presets.json").exists() {
+            eprintln!("skipping: no worldgen bundle at {}", root.display());
+            return;
+        }
+        let registry = Box::leak(Box::new(crate::level::data::load_registry(&root).unwrap()));
+        let data = GeneratorData::load(&root.join("worldgen"), registry).unwrap();
+        let preset: Value = serde_json::from_str(&data.world_presets["minecraft:normal"]).unwrap();
+        let mut settings: Value =
+            serde_json::from_str(&data.settings["minecraft:floating_islands"]).unwrap();
+        assert_eq!(settings["noise"]["min_y"], 0);
+        settings["noise_router"]["final_density"] = (-1.0).into();
+        let pipeline = Arc::new(
+            Pipeline::new(
+                data,
+                12345,
+                XoroshiroRandom::new(12345),
+                &preset["dimensions"]["minecraft:overworld"]["generator"],
+                &settings,
+                false,
+                Some((-64, 384)),
+                None,
+            )
+            .unwrap(),
+        );
+        let generator = OverworldGenerator {
+            pipeline: pipeline.clone(),
+            noise_clamped: None,
+        };
+        let mut worker = generator.worker();
+        for kind in [HeightmapType::WorldSurfaceWg, HeightmapType::OceanFloorWg] {
+            assert_eq!(pipeline.base_height(&mut worker.state, 8, 8, kind), -64);
+        }
     }
     #[test]
     fn end_identity_surface_matches_normal_surface_and_rejects_custom_rules() {
