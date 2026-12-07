@@ -280,7 +280,10 @@ impl OptionsUi {
             .as_ref()
             .expect("resource error remains open");
         let (w, h) = (batch.width, batch.height);
-        let title = tr("resourcePack.load_fail");
+        let title = self
+            .resource_error_title
+            .clone()
+            .unwrap_or_else(|| tr("resourcePack.load_fail"));
         // An alert: its title and its message.
         crate::widgets::begin_screen(|| {
             crate::widgets::ScreenInfo::new(

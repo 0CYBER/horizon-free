@@ -1875,6 +1875,9 @@ pub struct OptionsUi {
     data_pack_stamp: (Vec<(String, Option<std::time::SystemTime>)>, Instant),
     /// A reload failure, dismissed before returning to the current page.
     pub resource_error: Option<String>,
+    /// The title over `resource_error`, when it is not `resourcePack.load_fail`
+    /// (a pack drop's alert, `pack_drop::show_drop_outcome`).
+    resource_error_title: Option<Text>,
     /// When the pack screen's search box took the focus (its cursor blink).
     pack_focus: Instant,
     /// The selection carried over from a pack screen made again over a changed pack list
@@ -1988,6 +1991,7 @@ impl Default for OptionsUi {
             additional_data_pack_infos: Vec::new(),
             data_pack_stamp: (Vec::new(), Instant::now()),
             resource_error: None,
+            resource_error_title: None,
             pack_focus: Instant::now(),
             pack_reselected: false,
             in_world: false,
@@ -3215,6 +3219,7 @@ impl OptionsUi {
                 && ui::hovered((x, y), size.0 / 2.0 - 100.0, size.1 - 28.0, 200.0, 20.0)
             {
                 self.resource_error = None;
+                self.resource_error_title = None;
                 return vec![Event::ButtonClick];
             }
             return Vec::new();
@@ -3360,7 +3365,19 @@ impl OptionsUi {
                 self.pack_focus = Instant::now();
             }
             match action {
-                crate::pack_screen::Action::Import(paths) => events.push(Event::ImportPacks(paths)),
+                crate::pack_screen::Action::Import(paths) => match self.data_pack_dir.clone() {
+                    // The Data Packs screen copies into its own folder; its watcher
+                    // lists what arrived.
+                    Some(dir) => {
+                        let outcome = crate::packs::import_dropped(
+                            &paths,
+                            &dir,
+                            &crate::packs::DirectoryValidator::game(),
+                        );
+                        self.show_drop_outcome(&outcome);
+                    }
+                    None => events.push(Event::ImportPacks(paths)),
+                },
                 crate::pack_screen::Action::OpenFolder => events.push(match &self.data_pack_dir {
                     Some(dir) => Event::OpenDataPackFolder(dir.clone()),
                     None => Event::OpenPackFolder,
@@ -4215,6 +4232,7 @@ impl OptionsUi {
         if self.resource_error.is_some() {
             if matches!(key, K::Escape | K::Enter | K::NumpadEnter) {
                 self.resource_error = None;
+                self.resource_error_title = None;
             }
             return Vec::new();
         }

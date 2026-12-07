@@ -9,7 +9,7 @@ use crate::resource_source::stays_inside;
 use crate::text::Style;
 use crate::text::Text;
 pub use horizon_client_core::pattern;
-pub use import::copy_pack;
+pub use import::{DropOutcome, import_dropped};
 use pattern::Pattern;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -947,14 +947,16 @@ fn refused(entry: &Path, issues: &[(PathBuf, PathBuf)]) {
         list.join(", ")
     );
 }
-/// `PackDetector.detectPackResources`: the path a pack entry names, once the
-/// validator accepts the entry and every link inside it; `None` when it is
-/// missing or not a pack, `Err` when it cannot be read. A link is followed one
-/// level, to its target as written rather than resolved, as vanilla does.
-pub(crate) fn detected_pack_path(
+/// `PackDetector.detectPackResources` up to its pack test: the entry's path, or
+/// its link's target, with that target's kind. Links the validator refuses go to
+/// `issues` and give `None`, as does a missing entry; `Err` when it cannot be
+/// read. A link is followed one level, to its target as written rather than
+/// resolved, as vanilla does.
+pub(crate) fn validated_entry(
     path: &Path,
     validator: &DirectoryValidator,
-) -> io::Result<Option<PathBuf>> {
+    issues: &mut Vec<(PathBuf, PathBuf)>,
+) -> io::Result<Option<(PathBuf, fs::FileType)>> {
     let mut kind = match fs::symlink_metadata(path) {
         Ok(meta) => meta.file_type(),
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None), // `NoSuchFileException`
@@ -964,26 +966,38 @@ pub(crate) fn detected_pack_path(
     if kind.is_symlink() {
         let link = fs::read_link(path)?;
         if !validator.allows(&link) {
-            refused(path, &[(path.to_path_buf(), link)]);
+            issues.push((path.to_path_buf(), link));
             return Ok(None);
         }
         target = link;
         // One level only: the attributes read on the target do not follow a
         // second link, and such an entry is neither a directory nor a file.
         kind = fs::symlink_metadata(&target)?.file_type();
-        if kind.is_symlink() {
-            return Ok(None);
-        }
     }
     if kind.is_dir() {
-        let mut issues = Vec::new();
-        forbidden_links(&target, validator, &mut issues)?;
-        if !issues.is_empty() {
-            refused(path, &issues);
+        let before = issues.len();
+        forbidden_links(&target, validator, issues)?;
+        if issues.len() > before {
             return Ok(None);
         }
     }
-    Ok(Some(target))
+    Ok(Some((target, kind)))
+}
+/// `PackDetector.detectPackResources`: the path a pack entry names, once the
+/// validator accepts the entry and every link inside it; `None` when it is
+/// missing or not a pack, `Err` when it cannot be read.
+pub(crate) fn detected_pack_path(
+    path: &Path,
+    validator: &DirectoryValidator,
+) -> io::Result<Option<PathBuf>> {
+    let mut issues = Vec::new();
+    let found = validated_entry(path, validator, &mut issues)?;
+    if !issues.is_empty() {
+        refused(path, &issues);
+    }
+    Ok(found
+        .filter(|(_, kind)| !kind.is_symlink())
+        .map(|(target, _)| target))
 }
 /// A file a pack provides: its path (folder packs) and its name inside the pack.
 type Provided = (
