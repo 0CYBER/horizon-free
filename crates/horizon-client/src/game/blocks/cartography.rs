@@ -173,7 +173,7 @@ impl Game<'_> {
                 u32::MAX,
             );
             if let Some(name) = &d.name {
-                let text = horizon_client::text::Text::literal(name);
+                let text = horizon_client::component::name_text(name);
                 let f = self.gui.atlas.font.width_text(&text);
                 if f > 0.0 {
                     let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);

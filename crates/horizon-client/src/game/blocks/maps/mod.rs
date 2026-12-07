@@ -29,14 +29,16 @@ pub(super) enum Key {
     Frame(i32),
 }
 /// A decoration (`MapDecoration`): sprite, map position (-128..127, half
-/// pixels), rotation (0..15) and name, filed under its key.
+/// pixels), rotation (0..15) and name, filed under its key. The name is the
+/// `Component` as NBT (`ComponentSerialization.CODEC`): its style and parts
+/// reach the packet and the drawn label.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Decoration {
     pub sprite: &'static str,
     pub x: i8,
     pub y: i8,
     pub rot: u8,
-    pub name: Option<String>,
+    pub name: Option<Tag>,
     pub key: Key,
 }
 
@@ -46,24 +48,32 @@ pub(super) struct MapBanner {
     pub pos: [i32; 3],
     /// `DyeColor.getName` of the banner's base colour.
     pub color: String,
-    pub name: Option<String>,
+    /// The banner's custom name, the `Component` as NBT: a string tag for a
+    /// plain literal, a compound or list for a styled, translatable or
+    /// multi-part one.
+    pub name: Option<Tag>,
 }
 impl MapBanner {
     /// `MapBanner.getDecoration`: the marker of the banner's colour.
     fn sprite(&self) -> &'static str {
         decoration_sprite(&format!("banner_{}", self.color)).unwrap_or(BANNER_WHITE)
     }
-    /// `MapBanner.CODEC`.
+    /// `MapBanner.CODEC`: the name is written back as the component it is.
     fn to_nbt(&self) -> Tag {
         let mut entries = vec![
             ("pos", Tag::IntArray(self.pos.to_vec())),
             ("color", Tag::String(self.color.as_str().into())),
         ];
         if let Some(name) = &self.name {
-            entries.push(("name", Tag::String(name.as_str().into())));
+            entries.push(("name", name.clone()));
         }
         Tag::compound(entries)
     }
+    /// `MapBanner.CODEC`: `name` is `ComponentSerialization.CODEC` read with
+    /// `lenientOptionalFieldOf`, so a string, a compound or a non-empty list
+    /// is a name and anything else is none. It is read as the banner's own
+    /// name is (`block_entity_nbt::component`), so an unstyled `{text: ...}`
+    /// is the same name as the string the banner holds and the marker stays.
     fn from_nbt(tag: &Tag) -> Option<Self> {
         // DyeColor.CODEC is read leniently: white when missing or unknown.
         let color = horizon_client::save::text(tag.get("color"))
@@ -72,8 +82,21 @@ impl MapBanner {
         Some(Self {
             pos: block_pos(tag.get("pos"))?,
             color,
-            name: horizon_client::save::text(tag.get("name")),
+            name: tag
+                .get("name")
+                .filter(|name| is_component(name))
+                .and_then(horizon_client::block_entity_nbt::component),
         })
+    }
+}
+/// Whether `tag` has the shape `ComponentSerialization.CODEC` decodes: a
+/// string, a compound, or a non-empty list (the first part with the rest as
+/// its siblings).
+fn is_component(tag: &Tag) -> bool {
+    match tag {
+        Tag::String(_) | Tag::Compound(_) => true,
+        Tag::List(parts) => !parts.is_empty(),
+        _ => false,
     }
 }
 /// `MapFrame`: an item frame a map hangs in, as `frames` saves it.
@@ -314,7 +337,7 @@ impl MapData {
         x_pos: f64,
         z_pos: f64,
         y_rot: f64,
-        name: Option<String>,
+        name: Option<Tag>,
     ) {
         let scaling = (1 << self.scale) as f32;
         let dx = (x_pos - f64::from(self.center[0])) as f32 / scaling;
@@ -546,7 +569,7 @@ impl MapData {
                             x: d.x,
                             y: d.y,
                             rot: d.rot as i8,
-                            name: d.name.as_ref().map(|n| Tag::String(n.as_str().into())),
+                            name: d.name.clone(),
                         })
                     })
                     .collect(),
@@ -942,10 +965,7 @@ impl Game<'_> {
                         x: d.x,
                         y: d.y,
                         rot: (d.rot & 15) as u8,
-                        name: d
-                            .name
-                            .as_ref()
-                            .map(|t| horizon_client::entity_nbt::name_text(t).plain()),
+                        name: d.name.clone(),
                         key: Key::Remote,
                     })
                 })
@@ -1814,7 +1834,8 @@ impl Game<'_> {
                 [[s.u0, s.v0], [s.u1, s.v0], [s.u1, s.v1], [s.u0, s.v1]],
             );
             if let Some(name) = &d.name {
-                let text = horizon_client::text::Text::literal(name);
+                // `MapRenderer` draws the component with its own style.
+                let text = horizon_client::component::name_text(name);
                 let f = self.gui.atlas.font.width_text(&text);
                 if f > 0.0 {
                     let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
