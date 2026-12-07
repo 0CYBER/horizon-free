@@ -3,11 +3,30 @@
 //! check is in `move_collision`.
 use super::*;
 impl Hub {
+    /// Whether guest `g` hovering at `at` can't fall yet, for a while the server sets: on its
+    /// loading screen after a join or a respawn, or in a chunk it wasn't sent after a respawn or a
+    /// teleport far away (the deadlines `loading_exempt_until`, `unsent_exempt_until`).
+    pub(super) fn hover_excused(&self, g: &Guest, at: [f64; 3]) -> bool {
+        let chunk = ((at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4);
+        (g.loading && self.ticks < g.loading_exempt_until)
+            || (!g.sent_chunks.contains(&chunk) && self.ticks < g.unsent_exempt_until)
+    }
+
     /// `ServerGamePacketListenerImpl.tickPlayer`'s flying check: a player the
     /// last move left hovering for more than `getMaximumFlyingTicks` ticks is
     /// kicked.
     pub(super) fn tick_floating(&mut self, i: usize, events: &mut Vec<HostEvent>) {
+        // A hover the loading screen or an unsent chunk excused floats once its deadline passes,
+        // with no new move needed.
+        let expired = {
+            let g = &self.guests[i];
+            g.hover_excused && !self.hover_excused(g, g.position)
+        };
         let kick = self.guests.update(i, |g| {
+            if expired {
+                g.hover_excused = false;
+                g.client_is_floating = true;
+            }
             if g.client_is_floating && !g.sleeping && g.vehicle.is_none() && !g.dead {
                 g.above_ground_ticks += 1;
                 // `getMaximumFlyingTicks(this.player)`: `Entity.getGravity` is

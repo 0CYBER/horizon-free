@@ -78,6 +78,63 @@ impl Hub {
             },
         )
     }
+
+    /// Whether guest `i`'s box at `at` rests on something: the same collision as a move's,
+    /// exclusions included, cuts a little fall from there short. Unlike [`Self::collide`]'s
+    /// `stands`, it doesn't need the move to have come down onto it: a client sends a landing
+    /// already clipped to the floor.
+    pub(super) fn supported(&self, i: usize, at: [f64; 3], ctx: &TickCtx) -> bool {
+        let g = &self.guests[i];
+        let Some(binding) = ctx.collision else {
+            return false;
+        };
+        let mut scene = SceneCollisions {
+            world: ctx.world,
+            binding,
+            subject: None,
+        };
+        if g.collision_exclusions.is_empty() {
+            return rests(g, at, &mut scene);
+        }
+        let boxes = g.collision_exclusions.boxes();
+        rests(
+            g,
+            at,
+            &mut Excluding {
+                world: &mut scene,
+                boxes,
+            },
+        )
+    }
+}
+
+/// [`Hub::supported`] against `world`'s blocks.
+fn rests<W>(g: &Guest, at: [f64; 3], world: &mut W) -> bool
+where
+    W: BlockCollisionWorld<Error = io::Error> + EntityMovementWorld<Error = io::Error>,
+{
+    let d = g.dimensions();
+    let half = f64::from(d.width) / 2.0;
+    let bounds = Aabb::new(
+        Vec3::new(at[0] - half, at[1], at[2] - half),
+        Vec3::new(at[0] + half, at[1] + f64::from(d.height), at[2] + half),
+    );
+    let fall = Vec3::new(0.0, -1.0e-5, 0.0);
+    resolve_world_movement(
+        world,
+        MovementRequest {
+            entity: EntityIdentity(0),
+            context: CollisionContext::position(at[1])
+                .with_descending(g.sneaking)
+                .with_entity_kind(EntityContextKind::Player),
+            bounds,
+            movement: fall,
+            max_step: 0.0,
+            on_ground: false,
+            candidate_budget: 1_000_000,
+        },
+    )
+    .is_ok_and(|done| done.y > fall.y)
 }
 
 /// [`Hub::collide`] against `world`'s blocks, entity boxes and border.
