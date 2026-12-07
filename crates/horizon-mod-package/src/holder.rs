@@ -90,8 +90,10 @@ impl Snapshot {
         })
     }
 }
+/// `data` is the folder whose `run-leases` registry `registry` opened, named in refusals.
 fn acquire_snapshots(
     registry: &std::sync::Arc<Registry>,
+    data: &Path,
     snapshots: &[Snapshot],
 ) -> io::Result<Vec<Claim>> {
     let claims = snapshots
@@ -100,12 +102,16 @@ fn acquire_snapshots(
             registry
                 .lock(&snapshot.directory, LockMode::Shared)
                 .map_err(|error| match error {
-                    // Usually the game was started without the launcher's Play (a shortcut, or
-                    // the executable under versions/), so the launcher never registered it.
+                    // The launcher never registered it: a launcher from before Windows runtime
+                    // slots were registered (0.2.69 and older), or a start without its Play
+                    // (a shortcut, or the executable under versions/).
                     crate::runtime_leases::Error::Io(error)
                         if error.kind() == io::ErrorKind::NotFound =>
                     {
-                        refusal(io::ErrorKind::NotFound, unregistered(&snapshot.tree.path))
+                        refusal(
+                            io::ErrorKind::NotFound,
+                            unregistered(&snapshot.tree.path, data),
+                        )
                     }
                     crate::runtime_leases::Error::Busy => {
                         refusal(io::ErrorKind::WouldBlock, busy(Some(&snapshot.tree.path)))
@@ -199,7 +205,7 @@ impl Entry {
             .iter()
             .map(Tree::snapshot)
             .collect::<io::Result<Vec<_>>>()?;
-        let claims = acquire_snapshots(&registry, &snapshots)?;
+        let claims = acquire_snapshots(&registry, &self.data, &snapshots)?;
         self.check_image(&std::env::current_exe()?)?;
         Ok(Acquired {
             _record: None,
@@ -303,10 +309,12 @@ fn shown(path: &Path) -> String {
     text.strip_prefix(r"\\?\")
         .map_or_else(|| text.clone(), str::to_owned)
 }
-fn unregistered(path: &Path) -> String {
+fn unregistered(path: &Path, data: &Path) -> String {
     format!(
-        "{} isn't registered by the launcher. Start Horizon with the launcher's Play button.",
-        shown(path)
+        "{} isn't registered in {}. If your launcher isn't the newest, install it from \
+         https://playhorizon.dev/download, then start Horizon with its Play button.",
+        shown(path),
+        shown(&data.join("run-leases"))
     )
 }
 fn busy(path: Option<&Path>) -> String {
