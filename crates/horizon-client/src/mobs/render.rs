@@ -2108,6 +2108,16 @@ fn cem_key(model_key: &str) -> &str {
 /// and the warden's glowing layers (whether they glow this frame or not). Random textures
 /// choose a variant for each.
 pub fn drawn_textures(m: &Mob, data: &MobData, worn: &WornArmor) -> Vec<String> {
+    drawn_textures_picking(m, data, worn, &|key| m.random_textures.model(key))
+}
+
+/// [`drawn_textures`] with the custom models' random variants `pick` gives by layer key.
+pub fn drawn_textures_picking(
+    m: &Mob,
+    data: &MobData,
+    worn: &WornArmor,
+    pick: &dyn Fn(&str) -> u32,
+) -> Vec<String> {
     fn push(names: &mut Vec<String>, custom: Option<&super::cem::CemLayer>, vanilla: String) {
         if let Some(texture) = custom.and_then(|c| c.texture_for(&vanilla)) {
             names.push(texture.to_owned());
@@ -2121,7 +2131,9 @@ pub fn drawn_textures(m: &Mob, data: &MobData, worn: &WornArmor) -> Vec<String> 
     let (model_key, texture) = body(m);
     let cem_key = cem_key(&model_key);
     let mut names = Vec::new();
-    let custom_body = (!cem.is_empty()).then(|| cem.layer(cem_key)).flatten();
+    let custom_body = (!cem.is_empty())
+        .then(|| cem.layer_picked(cem_key, pick(cem_key)))
+        .flatten();
     push(&mut names, custom_body, texture.into_owned());
     let mut all_layers = layers(m, m.age as f32, worn);
     if m.species() == Species::Warden {
@@ -2139,7 +2151,7 @@ pub fn drawn_textures(m: &Mob, data: &MobData, worn: &WornArmor) -> Vec<String> 
     let body_keys = [&*model_key, cem_key];
     for (i, layer) in all_layers.iter().enumerate() {
         let custom = (!cem.is_empty())
-            .then(|| cem.layer(&layer.model))
+            .then(|| cem.layer_picked(&layer.model, pick(&layer.model)))
             .flatten()
             .filter(|_| paints_with_jem(&all_layers, i, body_keys));
         push(&mut names, custom, layer.texture.to_string());
@@ -2187,7 +2199,7 @@ fn posed_body(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let custom = (!cem.is_empty())
-        .then(|| cem.layer(cem_key(&model_key)))
+        .then(|| cem.layer_of(cem_key(&model_key), m))
         .flatten();
     let model = match custom {
         Some(c) => c.model.clone(),
@@ -2314,7 +2326,9 @@ fn render_visible(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cem_key = cem_key(&model_key);
-    let custom_body = (!cem.is_empty()).then(|| cem.layer(cem_key)).flatten();
+    let custom_body = (!cem.is_empty())
+        .then(|| cem.layer_of(cem_key, m))
+        .flatten();
     let body_animation = custom_body.and_then(|c| c.animation.as_ref());
     let model = match custom_body {
         Some(custom) => custom.model.clone(),
@@ -2410,7 +2424,7 @@ fn render_visible(
                     // is the only difference from a plain draw.
                     (skin.models.tagged && (eyes_layer(m, layer) || !layer.full_bright)
                         || !layer.full_bright && !translucent_layer(m, layer))
-                        && (cem.is_empty() || cem.layer(&layer.model).is_none())
+                        && (cem.is_empty() || cem.layer_of(&layer.model, m).is_none())
                         && m.kind
                             .layer(&layer.model)
                             .is_none_or(|part| skin.supports(part))
@@ -2511,7 +2525,9 @@ fn render_visible(
     let body_keys = [&*model_key, cem_key];
     let shown = shown_equipment();
     for (i, layer) in all_layers.iter().enumerate() {
-        let custom = (!cem.is_empty()).then(|| cem.layer(&layer.model)).flatten();
+        let custom = (!cem.is_empty())
+            .then(|| cem.layer_of(&layer.model, m))
+            .flatten();
         // `layer.texture` stays the vanilla name (the villager hats below look for its
         // `/type/` folder).
         let texture = cem_texture(
