@@ -55,6 +55,12 @@ const PORTAL_TIMEOUT: i64 = 300;
 /// minus it.
 const PORTAL_RADIUS: i32 = 3;
 const PORTAL_LEVEL: i32 = FULL as i32 - PORTAL_RADIUS;
+/// `TicketType.ENDER_PEARL`'s timeout, in ticks.
+const ENDER_PEARL_TIMEOUT: i64 = 40;
+/// `ServerPlayer.placeEnderPearlTicket`'s radius: `addTicketWithRadius(ENDER_PEARL, chunk, 2)`,
+/// level `FULL` (33) minus it, so the pearl's chunk entity ticks.
+const ENDER_PEARL_RADIUS: i32 = 2;
+const ENDER_PEARL_LEVEL: i32 = FULL as i32 - ENDER_PEARL_RADIUS;
 /// `EnderDragonFight.tick`'s radius on the arena it holds a ticket on:
 /// `addTicketWithRadius(TicketType.DRAGON, new ChunkPos(0, 0), 9)`, whose level
 /// is `FULL` (33) minus the radius.
@@ -68,7 +74,7 @@ const ARENA_LEVEL: i32 = FULL as i32 - ARENA_RADIUS;
 pub struct Sources {
     pub players: Vec<(i32, i32)>,
     pub forced: Vec<(i32, i32)>,
-    /// Each `PORTAL` ticket's chunk and level.
+    /// Each `PORTAL` and `ENDER_PEARL` ticket's chunk and level.
     pub portal: Vec<((i32, i32), i32)>,
     /// The arena the dragon fight holds a `TicketType.DRAGON` ticket on while
     /// its boss bar has a watcher (`EnderDragonFight.tick`), `None` once none
@@ -453,7 +459,8 @@ impl Levels {
     }
 }
 
-/// A `TicketType.PORTAL` ticket, as `chunk_tickets.dat` saves it.
+/// A timed ticket: a `TicketType.PORTAL` one, as `chunk_tickets.dat` saves it,
+/// or an `ENDER_PEARL` one ([`ChunkTickets::add_ender_pearl`]), never saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PortalTicket {
     pub chunk: (i32, i32),
@@ -468,6 +475,9 @@ pub struct ChunkTickets {
     sources: Option<Sources>,
     levels: Levels,
     portal: Vec<PortalTicket>,
+    /// The `TicketType.ENDER_PEARL` tickets: timed as `PORTAL` ones are, but not saved
+    /// (`TicketType`'s flags 14 have no `FLAG_PERSIST`).
+    ender_pearl: Vec<PortalTicket>,
     /// Whether [`Self::update`] keeps the level changes it makes.
     recording: bool,
     /// The level changes since the game last took them, in the order the
@@ -501,7 +511,7 @@ impl ChunkTickets {
             s.players.dedup();
             s.forced.sort_unstable();
             s.viewed.sort_unstable();
-            s.portal = self.portal.iter().map(|t| (t.chunk, t.level)).collect();
+            s.portal = self.timed().map(|t| (t.chunk, t.level)).collect();
             s.portal.sort_unstable();
         }
         if sources == self.sources {
@@ -525,12 +535,15 @@ impl ChunkTickets {
     }
 
     fn portal_matches(&self, sources: &Sources) -> bool {
-        self.portal.len() == sources.portal.len()
+        self.portal.len() + self.ender_pearl.len() == sources.portal.len()
             && sources.portal.iter().all(|chunk| {
-                self.portal
-                    .iter()
+                self.timed()
                     .any(|ticket| (ticket.chunk, ticket.level) == *chunk)
             })
+    }
+    /// The timed tickets that give levels: `PORTAL`, then `ENDER_PEARL`.
+    fn timed(&self) -> impl Iterator<Item = &PortalTicket> {
+        self.portal.iter().chain(&self.ender_pearl)
     }
     /// Keep (or stop keeping) each chunk's level changes, for a
     /// `chunk_ticket_level_updated` listener. With `false`, updates omit the
@@ -630,14 +643,7 @@ impl ChunkTickets {
     /// `TicketStorage.addTicket`: one of the same level already on the chunk
     /// only starts its timeout again.
     fn add(&mut self, ticket: PortalTicket) {
-        match self
-            .portal
-            .iter_mut()
-            .find(|t| t.chunk == ticket.chunk && t.level == ticket.level)
-        {
-            Some(t) => t.ticks_left = PORTAL_TIMEOUT,
-            None => self.portal.push(ticket),
-        }
+        add_timed(&mut self.portal, ticket, PORTAL_TIMEOUT);
     }
     /// `Entity.placePortalTicket`: a `PORTAL` ticket of radius 3.
     pub fn add_portal(&mut self, chunk: (i32, i32)) {
@@ -647,23 +653,64 @@ impl ChunkTickets {
             ticks_left: PORTAL_TIMEOUT,
         });
     }
-    /// `TicketStorage.purgeStaleTickets` for the `PORTAL` tickets, once a
-    /// tick: a ticket counts down only where `can_expire` (`canTicketExpire`:
-    /// `PORTAL` waits for its chunk to finish loading) and goes below zero,
-    /// `PORTAL_TIMEOUT + 1` counted ticks after it was placed.
+    /// `ServerPlayer.placeEnderPearlTicket`: an `ENDER_PEARL` ticket of radius 2,
+    /// which starts the timeout of one already on the chunk again.
+    pub fn add_ender_pearl(&mut self, chunk: (i32, i32)) {
+        add_timed(
+            &mut self.ender_pearl,
+            PortalTicket {
+                chunk,
+                level: ENDER_PEARL_LEVEL,
+                ticks_left: ENDER_PEARL_TIMEOUT,
+            },
+            ENDER_PEARL_TIMEOUT,
+        );
+    }
+    /// `TicketStorage.purgeStaleTickets` for the `PORTAL` and `ENDER_PEARL`
+    /// tickets, once a tick: a ticket counts down only where `can_expire`
+    /// (`canTicketExpire`: neither type has `FLAG_CAN_EXPIRE_IF_UNLOADED`, so
+    /// each waits for its chunk to finish loading) and goes below zero, its
+    /// timeout + 1 counted ticks after it was placed.
     pub fn tick_portal(&mut self, mut can_expire: impl FnMut(&PortalTicket) -> bool) {
-        self.portal.retain_mut(|t| {
+        let mut tick = |t: &mut PortalTicket| {
             if !can_expire(t) {
                 return true;
             }
             // `Ticket.decreaseTicksLeft`: a long, which wraps.
             t.ticks_left = t.ticks_left.wrapping_sub(1);
             t.ticks_left >= 0
-        });
+        };
+        self.portal.retain_mut(&mut tick);
+        self.ender_pearl.retain_mut(tick);
     }
-    /// While one is held, it keeps its level active (`shouldKeepDimensionActive`).
+    /// The `PORTAL` tickets, which `chunk_tickets.dat` saves.
     pub fn portal_tickets(&self) -> &[PortalTicket] {
         &self.portal
+    }
+    /// The `ENDER_PEARL` tickets.
+    pub fn ender_pearl_tickets(&self) -> &[PortalTicket] {
+        &self.ender_pearl
+    }
+    /// The `PORTAL` and `ENDER_PEARL` tickets, each with its chunk and level.
+    pub fn timed_tickets(&self) -> impl Iterator<Item = &PortalTicket> {
+        self.timed()
+    }
+    /// While a `PORTAL` or `ENDER_PEARL` ticket is held, it keeps its level
+    /// active (`TicketType.shouldKeepDimensionActive`: flag 8 on both).
+    pub fn keeps_dimension_active(&self) -> bool {
+        !self.portal.is_empty() || !self.ender_pearl.is_empty()
+    }
+}
+
+/// `TicketStorage.addTicket` of a timed ticket: one of the same type and
+/// level already on the chunk only starts its timeout again.
+fn add_timed(tickets: &mut Vec<PortalTicket>, ticket: PortalTicket, timeout: i64) {
+    match tickets
+        .iter_mut()
+        .find(|t| t.chunk == ticket.chunk && t.level == ticket.level)
+    {
+        Some(t) => t.ticks_left = timeout,
+        None => tickets.push(ticket),
     }
 }
 
@@ -1379,6 +1426,34 @@ mod tests {
         assert!(l.block_ticking(4, 4) && !l.block_ticking(5, 0));
         assert!(l.block_ticking(40, 0) && !l.entity_ticking(40, 0));
         assert!(!l.block_ticking(41, 0));
+    }
+
+    /// `placeEnderPearlTicket`'s `ENDER_PEARL` ticket of radius 2 (level 31): the
+    /// pearl's chunk entity ticks, its neighbours block tick; it holds the
+    /// level active for 41 counted ticks (timeout 40) and is not saved.
+    #[test]
+    fn an_ender_pearl_ticket_entity_ticks_its_chunk_for_forty_ticks() {
+        let mut t = ChunkTickets::default();
+        t.add_ender_pearl((100, -7));
+        t.update(Some(Sources::default()));
+        let l = t.levels();
+        assert!(l.entity_ticking(100, -7) && !l.entity_ticking(101, -7));
+        assert!(l.block_ticking(101, -6) && !l.block_ticking(102, -7));
+        assert!(
+            t.portal_tickets().is_empty(),
+            "chunk_tickets.dat saves none"
+        );
+        assert!(t.keeps_dimension_active());
+        // Not yet loaded: the timeout waits.
+        t.tick_portal(|_| false);
+        for _ in 0..40 {
+            t.tick_portal(|_| true);
+        }
+        assert!(t.keeps_dimension_active(), "40 counted ticks in");
+        t.tick_portal(|_| true);
+        assert!(!t.keeps_dimension_active(), "gone at the 41st");
+        t.update(Some(Sources::default()));
+        assert!(!t.levels().block_ticking(100, -7));
     }
 
     fn one_player(chunk: (i32, i32), view: i32, simulation: i32) -> Option<Sources> {

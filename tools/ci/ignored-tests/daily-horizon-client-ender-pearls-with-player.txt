@@ -1,0 +1,4 @@
+# A player's ender pearls leave with them and come back at login (#20694): prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_ender_pearls_tests::a_joining_guests_pearls_come_back_with_a_ticket lib daily resources
+horizon-client game::lan_ender_pearls_tests::a_leaving_guests_pearl_goes_into_their_file lib daily resources
