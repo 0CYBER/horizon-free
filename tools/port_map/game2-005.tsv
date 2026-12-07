@@ -69,6 +69,7 @@ WanderingTraderSpawner.getTraderData	port	crates/horizon-client/src/game/mobs/wa
 WanderingTraderSpawner.tryToSpawnLlamaFor	port	crates/horizon-client/src/game/mobs/wandering_trader.rs::Game::spawn_trader_llama
 WanderingTraderSpawner.findSpawnPositionNear	port	crates/horizon-client/src/game/mobs/wandering_trader.rs::Game::find_trader_spawn_near
 WanderingTraderSpawner.hasEnoughSpace	port	crates/horizon-client/src/game/mobs/wandering_trader.rs::Game::trader_has_space
+WanderingTraderSpawner.spawn	port	crates/horizon-client/src/game/mobs/wandering_trader.rs::Game::spawn_trader	the reference is PoiManager.find of a meeting POI within 48, else the player
 Inventory.setSelectedSlot	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::set_selected	invalid slot is an error here, not a thrown exception
 Inventory.hasRemainingSpaceForItem	port	crates/horizon-world/src/inventory_pickup.rs::remaining
 Inventory.getFreeSlot	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::free_slot

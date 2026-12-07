@@ -78,6 +78,7 @@ PoiManager.remove	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSe
 PoiManager.findAll	port	crates/horizon-client/src/mobs/villager_brain.rs::pois_in_range	square then sphere filter over the sections' POI blocks, nearest first, with a caller filter
 PoiManager.findAllWithType	port	crates/horizon-client/src/mobs/villager_brain.rs::pois_in_range	returns (type, pos) pairs; only HAS_SPACE occupancy (any-occupancy searches use homes_in_range)
 PoiManager.findAllClosestFirstWithType	port	crates/horizon-client/src/mobs/villager_brain.rs::pois_in_range	sorted by squared distance
+PoiManager.find	port	crates/horizon-gameplay/src/wandering_trader.rs::find_first_poi	getInRange in getInSquare chunk order, sections bottom up, each section in its HashSet order; the first inside the sphere (the trader spawner's bell)
 PoiManager.getRandom	inline	crates/horizon-client/src/mobs/raider.rs::MoveThroughVillage::can_use	random home within 48 blocks not visited lately (the raider's village walk); the villager's hiding place picks its own home
 PoiManager.release	inline	crates/horizon-client/src/mobs/villager_brain.rs::PoiMem::clear	tickets are derived from the villagers' job, potential job, home and meeting memories, so clearing the memory frees the ticket
 PoiManager.getType	port	crates/horizon-client/src/mobs/villager_brain.rs::poi_at	POI kind of the block at a position, from the per-state table
