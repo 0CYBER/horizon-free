@@ -7,6 +7,8 @@ mod below_world;
 mod friction_tests;
 #[cfg(test)]
 mod lifetime_tests;
+#[cfg(test)]
+mod paddle_sound_tests;
 mod placement;
 pub(super) use placement::OutlineFluidRay;
 
@@ -544,11 +546,16 @@ impl Game<'_> {
             None,
         );
         b.velocity = horizon_world::entity_move::scale_by_block_speed(b.velocity, factor);
-        Self::tick_boat_paddles(&mut b, &mut self.audio);
+        Self::tick_boat_paddles(&mut b, &mut self.audio, self.remote.is_none());
         b
     }
-    /// `AbstractBoat.tick` advances the oars even when this client does not move the hull.
-    pub(super) fn tick_boat_paddles(b: &mut Boat, audio: &mut super::Audio) {
+    /// `AbstractBoat.tick`'s paddle loop: it advances the oars on both sides,
+    /// even when this side does not move the hull. Its sound is
+    /// `level.playSound(null, …)`: a server (`server`) sends it to every player
+    /// in range, the driver too; on a client `ClientLevel.playSeededSound` plays
+    /// only a sound whose `except` is the local player, so the client draws the
+    /// pitch and the level's seed and plays nothing (it hears the server's packet).
+    pub(super) fn tick_boat_paddles(b: &mut Boat, audio: &mut super::Audio, server: bool) {
         // Paddle sounds at the top of each stroke.
         for i in 0..2 {
             if b.paddle_state(i) {
@@ -565,12 +572,17 @@ impl Game<'_> {
                         let v = view_vector(b.yaw, 0.0);
                         let (dx, dz) = if i == 1 { (-v[2], v[0]) } else { (v[2], -v[0]) };
                         let pitch = 0.8 + 0.4 * b.random.next_float();
-                        audio.play(
-                            sound,
-                            Some([b.position.x + dx, b.position.y, b.position.z + dz]),
-                            1.0,
-                            pitch,
-                        );
+                        if server {
+                            audio.play(
+                                sound,
+                                Some([b.position.x + dx, b.position.y, b.position.z + dz]),
+                                1.0,
+                                pitch,
+                            );
+                        } else {
+                            // `Level.playSound` draws `soundSeedGenerator.nextLong()`.
+                            audio.next_sound_seed();
+                        }
                     }
                 }
                 b.paddles[i] += PI / 8.0;
@@ -726,6 +738,15 @@ impl Game<'_> {
             self.eject_boat_riders(i);
         }
         self.boat_bubble_tick(i);
+        // `AbstractBoat.tick`'s paddle loop, after `tickBubbleColumn`, on the
+        // server too for the boat its player drives: the strokes the guest's
+        // `ServerboundPaddleBoatPacket` set sound for every player in range.
+        if driven.contains(&id) {
+            let server = self.remote.is_none();
+            let audio = &mut self.audio;
+            self.boats
+                .update(i, |b| Self::tick_boat_paddles(b, audio, server));
+        }
         self.boat_contacts(i);
     }
     /// `Entity.canSimulateMovement`: for a boat (`AUTHORITATIVE_SIDE`) a
