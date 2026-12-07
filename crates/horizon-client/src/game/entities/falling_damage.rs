@@ -504,6 +504,67 @@ mod tests {
         });
     }
 
+    /// `FallingBlockEntity.tick`'s `moveVec > 1.0` clip: concrete powder
+    /// faster than a block a tick sets in the first water source block its
+    /// path crossed: the top of a deep pool, and a one-block water layer it
+    /// passed through within the tick.
+    #[test]
+    #[ignore = "daily"]
+    fn fast_concrete_powder_sets_in_the_first_water_source_it_crossed() {
+        with_game(|game| {
+            let registry = game.pack.assets.registry;
+            let water = registry.default_state("minecraft:water").unwrap();
+            let air = registry.default_state("minecraft:air").unwrap();
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            let powder = registry.default_state("minecraft:red_concrete_powder").unwrap();
+            let concrete = registry.default_state("minecraft:red_concrete").unwrap();
+            for (id, pool, case) in [
+                (72, 60..=62, "a deep pool"),
+                (73, 62..=62, "one water layer over air"),
+            ] {
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                let _ = game
+                    .block_ticks
+                    .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0));
+                game.world.set(0, 50, 0, stone).unwrap();
+                for y in pool.clone() {
+                    game.world.set(0, y, 0, water).unwrap();
+                }
+                // Three blocks a tick down: from 64 it ends the tick at
+                // 60.96, past the pool's top block.
+                let at = Vec3::new(0.5, 64.0, 0.5);
+                game.falling.push(FallingBlock {
+                    on_ground: false,
+                    attachment_lifetime: Default::default(),
+                    rotation: [0.0; 2],
+                    join: Default::default(),
+                    id,
+                    state: powder,
+                    start_pos: BlockPos::new(0, 64, 0),
+                    position: at,
+                    previous: at,
+                    velocity: Vec3::new(0.0, -3.0, 0.0),
+                    age: 0,
+                    no_gravity: false,
+                    portal: Default::default(),
+                    drop_item: true,
+                    fall_distance: 0.0,
+                    stuck: Vec3::ZERO,
+                    damage: Default::default(),
+                    saved: None,
+                });
+                game.tick_one_falling(0, &[]).unwrap();
+                assert!(game.falling.is_empty(), "{case}: it stops in its first tick");
+                assert_eq!(game.world.block(0, 62, 0), concrete, "{case}: it sets in the top water block");
+                let below = if pool.start() < &62 { water } else { air };
+                assert_eq!(game.world.block(0, 61, 0), below, "{case}: the cell below is untouched");
+                assert_eq!(game.world.block(0, 51, 0), air, "{case}: nothing lands on the floor");
+            }
+        });
+    }
+
     use horizon_client::{items::ItemStack, motion::PlayerMotion};
     use horizon_core::{equipment_slot::EquipmentSlot, geometry::Vec3};
     use mod_api::{

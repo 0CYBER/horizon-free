@@ -290,12 +290,22 @@ impl Game<'_> {
         let outside = y <= self.world.bottom_y() || y >= self.world.top_y();
         // isStuckInWater: concrete powder in water lands there like on the
         // ground (only the server runs this branch).
-        let at = [
+        let mut at = [
             f.position.x.floor() as i32,
             f.position.y.floor() as i32,
             f.position.z.floor() as i32,
         ];
-        let stuck_in_water = self.remote.is_none() && self.concrete_stuck_in_water(f.state, at);
+        let mut stuck_in_water = self.remote.is_none() && self.concrete_stuck_in_water(f.state, at);
+        // moveVec > 1.0: concrete powder faster than a block a tick lands in
+        // the first water source block its path from last tick crossed.
+        if self.remote.is_none()
+            && f.velocity.length_squared() > 1.0
+            && self.is_concrete_powder(f.state)
+            && let Some(water) = self.concrete_water_clip(f)
+        {
+            at = water;
+            stuck_in_water = true;
+        }
         if !on_ground && !stuck_in_water && (f.age > 100 && outside || f.age > 600) {
             return Ok(if f.drop_item && entity_drops {
                 FallStep::Dropped(next)
@@ -329,16 +339,65 @@ impl Game<'_> {
         state: BlockStateId,
         at: [i32; 3],
     ) -> bool {
-        self.res
-            .behaviours()
-            .data(state)
-            .is(horizon_world::level::classes::Class::ConcretePowder)
+        self.is_concrete_powder(state)
             && self
                 .res
                 .facts()
                 .get(self.world.block(at[0], at[1], at[2]))
                 .fluid
                 == horizon_client::blocks::Fluid::Water
+    }
+    /// `FallingBlockEntity.tick`'s `blockState.getBlock() instanceof ConcretePowderBlock`.
+    fn is_concrete_powder(&self, state: BlockStateId) -> bool {
+        self.res
+            .behaviours()
+            .data(state)
+            .is(horizon_world::level::classes::Class::ConcretePowder)
+    }
+    /// `FallingBlockEntity.tick`'s clip for concrete powder moving faster than
+    /// a block a tick: `Level.clip` from last tick's position to this one with
+    /// `ClipContext.Block.COLLIDER` and `ClipContext.Fluid.SOURCE_ONLY`. The
+    /// block it hits, when that block holds water and `f` carries concrete
+    /// powder.
+    fn concrete_water_clip(&self, f: &FallingBlock) -> Option<[i32; 3]> {
+        use horizon_world::world_ray::{RayBlockMode, RayFluidMode, clip_world};
+        let context = CollisionContext::for_entity(
+            CollisionEntity {
+                identity: EntityIdentity(0),
+                kind: horizon_world::collision_context::EntityContextKind::Other,
+                y: f.position.y,
+                descending: false,
+                main_hand: None,
+            },
+            false,
+        );
+        let mut rays = ColliderSourceRays {
+            blocks: super::explosion::ColliderRays {
+                scene: collisions::SceneCollisions {
+                    world: &self.world,
+                    binding: self.collision,
+                    subject: Some(collisions::PowderSnowSubject {
+                        fall_distance: f.fall_distance,
+                        falling_block: true,
+                        ..Default::default()
+                    }),
+                },
+                context,
+                clip_data: None,
+            },
+            fluids: super::boats::OutlineFluidRay(self),
+        };
+        let hit = clip_world(
+            &mut rays,
+            f.previous,
+            f.position,
+            RayBlockMode::Collider,
+            RayFluidMode::SourceOnly,
+            4096,
+        )
+        .ok()?;
+        let at = [hit.hit.block.x, hit.hit.block.y, hit.hit.block.z];
+        (!hit.miss && self.concrete_stuck_in_water(f.state, at)).then_some(at)
     }
     /// `Entity.spawnAtLocation`: an item entity where the block was.
     pub(super) fn drop_falling_block(&mut self, state: BlockStateId, at: Vec3) {
@@ -355,6 +414,58 @@ impl Game<'_> {
             };
             self.spawn_item_own(stack, [at.x, at.y, at.z], 10);
         }
+    }
+}
+
+/// `ClipContext(Block.COLLIDER, Fluid.SOURCE_ONLY, entity)`: the blocks'
+/// collision shapes in the falling block's context, and the source fluids'
+/// shapes.
+struct ColliderSourceRays<'a, 'r> {
+    blocks: super::explosion::ColliderRays<'a, 'r>,
+    fluids: super::boats::OutlineFluidRay<'a, 'r>,
+}
+type SourceFluid<'a, 'r> =
+    <super::boats::OutlineFluidRay<'a, 'r> as horizon_world::world_ray::RayWorld>::Fluid;
+impl<'a, 'r> horizon_world::world_ray::RayWorld for ColliderSourceRays<'a, 'r> {
+    type Error = std::io::Error;
+    type Block = BlockStateId;
+    type Fluid = SourceFluid<'a, 'r>;
+    fn block_state(&mut self, p: BlockPos) -> std::io::Result<BlockStateId> {
+        self.blocks.block_state(p)
+    }
+    fn fluid_state(&mut self, p: BlockPos) -> std::io::Result<Self::Fluid> {
+        self.fluids.fluid_state(p)
+    }
+    fn block_shape(
+        &mut self,
+        state: BlockStateId,
+        p: BlockPos,
+        mode: horizon_world::world_ray::RayBlockMode,
+    ) -> std::io::Result<horizon_core::geometry::VoxelShape> {
+        self.blocks.block_shape(state, p, mode)
+    }
+    fn interaction_shape(
+        &mut self,
+        state: BlockStateId,
+        p: BlockPos,
+    ) -> std::io::Result<horizon_core::geometry::VoxelShape> {
+        self.blocks.interaction_shape(state, p)
+    }
+    fn fluid_is_source(&mut self, s: Self::Fluid) -> std::io::Result<bool> {
+        self.fluids.fluid_is_source(s)
+    }
+    fn fluid_is_empty(&mut self, s: Self::Fluid) -> std::io::Result<bool> {
+        self.fluids.fluid_is_empty(s)
+    }
+    fn fluid_is_water(&mut self, s: Self::Fluid) -> std::io::Result<bool> {
+        self.fluids.fluid_is_water(s)
+    }
+    fn fluid_shape(
+        &mut self,
+        s: Self::Fluid,
+        p: BlockPos,
+    ) -> std::io::Result<horizon_core::geometry::VoxelShape> {
+        self.fluids.fluid_shape(s, p)
     }
 }
 
