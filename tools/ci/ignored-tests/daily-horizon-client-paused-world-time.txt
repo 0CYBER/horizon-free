@@ -1,0 +1,2 @@
+# IntegratedServer.tickPaused's Time with World Open award (#20705), using prepared vanilla resources.
+horizon-client game::stats::tests::a_paused_tick_counts_world_time_for_every_player lib daily resources
