@@ -553,6 +553,9 @@ def player_state():
         cmd('/setworldspawn 0 20000000 0'),
         cmd('/spawnpoint @s 30000000 64 0'),
         cmd('/spawnpoint @s 29999999 64 29999999'),
+        # Mth.wrapDegrees keeps a yaw inside [-180, 180) as typed (#20738).
+        cmd('/spawnpoint @s 8 230 8 37.3 0'),
+        cmd('/spawnpoint @s 8 230 8 200.2 -12.5'),
         cmd('/setworldspawn 8 230 8'),
         cmd('/spawnpoint @s 8 230 8'),
         cmd('/tp @s 8.5 230 8.5'),
