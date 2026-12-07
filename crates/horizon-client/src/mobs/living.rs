@@ -353,16 +353,28 @@ impl MobWorld<'_> {
     }
 }
 impl Mob {
-    /// `Entity.refreshDimensions` after growing from `old_w` by `old_h`:
-    /// `fudgePositionAfterSizeChange` moves the mob to the free spot nearest
-    /// its old centre where the bigger box fits (`findFreePosition`), or
-    /// failing that, one that fits at the old height.
-    pub fn fudge_position_after_size_change(&mut self, w: &MobWorld, old_w: f64, old_h: f64) {
+    /// `Entity.refreshDimensions` after growing from `old_w` by `old_h`: past
+    /// its first tick, a small mob whose box grew is moved to a free spot
+    /// ([`fudge_position_after_size_change`](Self::fudge_position_after_size_change)).
+    pub fn refresh_dimensions_after(&mut self, w: &MobWorld, old_w: f64, old_h: f64) {
         let (new_w, new_h, _) = self.dims();
         let small = new_w <= 4.0 && new_h <= 4.0;
         if self.age == 0 || self.no_physics() || !small || !(new_w > old_w || new_h > old_h) {
             return;
         }
+        self.fudge_position_after_size_change(w, old_w, old_h);
+    }
+    /// `Entity.fudgePositionAfterSizeChange` from an `old_w` by `old_h` box:
+    /// moves the mob to the free spot nearest its old centre where its box
+    /// fits (`findFreePosition`), or failing that, one that fits at the old
+    /// height. False when neither is found; the mob stays where it was.
+    pub fn fudge_position_after_size_change(
+        &mut self,
+        w: &MobWorld,
+        old_w: f64,
+        old_h: f64,
+    ) -> bool {
+        let (new_w, new_h, _) = self.dims();
         let center = Vec3::new(
             self.position.x,
             self.position.y + old_h / 2.0,
@@ -377,7 +389,7 @@ impl Mob {
                 Vec3::new(p.x, p.y - new_h / 2.0, p.z),
                 w.section_writer.clone(),
             );
-            return;
+            return true;
         }
         if new_w > old_w
             && new_h > old_h
@@ -388,7 +400,9 @@ impl Mob {
                 Vec3::new(p.x, p.y - old_h / 2.0 + 1.0e-6, p.z),
                 w.section_writer.clone(),
             );
+            return true;
         }
+        false
     }
     fn no_physics(&self) -> bool {
         false
@@ -4040,6 +4054,9 @@ mod climbable_player_push_tests;
 #[cfg(test)]
 #[path = "living_climbable_tests.rs"]
 mod climbable_tests;
+#[cfg(test)]
+#[path = "egg_chick_fudge_tests.rs"]
+mod egg_chick_fudge_tests;
 #[cfg(test)]
 #[path = "horse_fall_sound_tests.rs"]
 mod horse_fall_sound_tests;
