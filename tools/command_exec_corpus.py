@@ -692,6 +692,10 @@ def entities():
         cmd('/waypoint modify @e[tag=h,type=minecraft:pig,limit=1] color red'),
         cmd('/waypoint modify @e[type=minecraft:armor_stand,limit=1] color red'),
         cmd('/fetchprofile entity @e[tag=h,type=minecraft:pig,limit=1]'),
+        # A mannequin is an Avatar: printForEntity reports the profile it was given (#20671).
+        cmd('/summon minecraft:mannequin 4.5 210 8.5 {UUID:[I;20671,0,0,1],Tags:["fp"],NoGravity:1b,profile:{name:"Notch"}}'),
+        cmd('/fetchprofile entity @e[tag=fp,limit=1]'),
+        cmd('/kill @e[tag=fp]'),
         cmd('/kill @e[tag=h,type=minecraft:pig]'),
         cmd('/kill @e[tag=h,type=minecraft:pig]'),
         cmd('/execute as @e[tag=h] run say mob'),

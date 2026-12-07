@@ -174,12 +174,12 @@ impl Game<'_> {
         let Some(gi) = host.hub.guests.iter().position(|g| g.conn == conn) else {
             return;
         };
-        let Some((uuid, name, properties, bounds)) = host
+        let Some((picked, bounds)) = host
             .hub
             .guests
             .iter()
             .find(|g| g.entity_id == id && host.hub.here(g))
-            .map(|g| (g.uuid, g.name.clone(), g.properties.clone(), g.bounds()))
+            .map(|g| (g.conn, g.bounds()))
         else {
             return;
         };
@@ -189,7 +189,7 @@ impl Game<'_> {
         }
         self.as_guest_messaged(conn, |g| {
             if g.can_use_game_master_blocks() {
-                g.report_avatar_profile(uuid, &name, &properties);
+                g.report_guest_avatar_profile(picked);
             }
         });
     }

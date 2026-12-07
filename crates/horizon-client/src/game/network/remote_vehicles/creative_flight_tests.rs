@@ -1,6 +1,6 @@
 //! A rider's double jump toggles creative flight, a refused toggle re-sends the
-//! server's own flying speed, and Ctrl-pick with `include_data` prints an
-//! avatar's profile.
+//! server's own flying speed, and Ctrl-pick with `include_data` and
+//! `/fetchprofile entity` print another player's profile.
 use crate::game::*;
 use horizon_client::{
     items::ItemStack,
@@ -302,6 +302,35 @@ fn ctrl_pick_with_include_data_prints_another_players_profile() {
     );
     assert!(text.contains("Target"), "{text}");
     assert!(text.contains("textures"), "{text}");
+}
+
+#[test]
+#[ignore = "daily"]
+fn fetchprofile_entity_prints_another_players_profile() {
+    let (mut game, rx) = lan_game("fetchprofile-entity-test");
+    pass(
+        &mut game,
+        1,
+        S::ChatCommand(play::ChatCommand {
+            command: "fetchprofile entity Target".into(),
+        }),
+    );
+    let chats: Vec<_> = output(&rx)
+        .into_iter()
+        .filter_map(|packet| match packet {
+            C::SystemChat(chat) => Some(horizon_client::snbt::to_snbt(&chat.content)),
+            _ => None,
+        })
+        .collect();
+    let report = chats
+        .iter()
+        .find(|text| text.contains("commands.fetchprofile.entity.success"))
+        .unwrap_or_else(|| panic!("a profile report, not {chats:?}"));
+    // The target's own name, UUID and skin, not the player who ran it.
+    assert!(report.contains("Target"), "{report}");
+    assert!(report.contains("[I;0,0,0,2]"), "{report}");
+    assert!(report.contains("textures"), "{report}");
+    assert!(!report.contains("Picker"), "{report}");
 }
 
 #[test]
