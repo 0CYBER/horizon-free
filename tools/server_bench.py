@@ -11,6 +11,8 @@ then measures for a while:
 - chunks the bots receive per second (new terrain while the `explore` bots fly outwards), chunks sent again
   while a bot still held them, and the moves the server refused (pull-backs; "moved too quickly" and
   "moved wrongly" lines);
+- the block changes a second the `build` bots made, as the server told them back (they also use chests, chat
+  and send `/msg`: a block log's and chat moderation's load);
 - the start time to `Done`, and every bot that failed to join or was dropped.
 
     python3 tools/server_bench.py --servers horizon,vanilla --bots 1,10,25 --behaviour walk,explore
@@ -526,6 +528,18 @@ def spread(server, bot_lines, bots, size, seed, wait, height=0):
     return online
 
 
+def block_changes(window, summary):
+    """A run with `build` bots: the block changes a second over the measured window, as the server told the bots
+    of them, and over the whole run the chests they opened and the chat lines and /msg they sent."""
+    if not summary.get('block_changes'):
+        return {}
+    out = {k: summary.get(k) for k in ('block_changes', 'chests_opened', 'chat_lines', 'msgs')}
+    if len(window) > 1:
+        out['block_changes_per_second'] = round(
+            (window[-1]['block_changes'] - window[0]['block_changes']) / (len(window) - 1), 2)
+    return out
+
+
 def populate(server, spec, seed):
     """Fills the level around the players with `spec` = "items,carts,mobs" (counts), as a busy server has it: the
     entity tracker and the entity states cost by what is in the level, not only by how many players walk in it.
@@ -665,6 +679,7 @@ def run_once(kind, bots, behaviour, args, out):
             **({k + '_per_second': round((window[-1][k] - window[0][k]) / max(len(window) - 1, 1), 2)
                 for k in ('unique', 'forgotten', 'waited_ticks', 'pulled_back')} if len(window) > 1 else {}),
             'chunks_total': summary.get('chunks'),
+            **block_changes(window, summary),
             # Per bot over the whole run: every chunk received, the different ones, and those sent again
             # while the bot still held them.
             'chunks_per_bot': {k: mean([b['chunks'] for b in v]) for k, v in by_behaviour.items()},
@@ -822,6 +837,12 @@ def main():
               f'{r["mspt"]["p95"]!s:>6} {r["mspt"]["p99"]!s:>6} {r["rss_mb"]["mean"]!s:>7} {r["cpu_percent"]!s:>6} '
               f'{r["chunks_per_second"]!s:>8} {per_bot!s:>6} {r["resent"]!s:>6} {r["pulled_back"]!s:>6} '
               f'{r["bots_joined"]!s:>6} {(r.get("join_ms") or {}).get("p50_ms")!s:>7}')
+    built = [r for r in runs if 'block_changes' in r]
+    if built:
+        print('\nBlock changes a second (as the server told the bots; chests opened, chat lines, /msg in the run):')
+        for r in built:
+            print(f'{r["server"]:8} {r["behaviour"]:8} {r["bots"]:>4}  {r.get("block_changes_per_second")}  '
+                  f'({r["chests_opened"]}, {r["chat_lines"]}, {r["msgs"]})')
     if report['work']:
         print(f'\nWork, against the busiest server (chunks a second sent, new; ticks a second bots waited):')
         for row in report['work']:

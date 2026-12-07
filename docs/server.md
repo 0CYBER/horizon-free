@@ -896,11 +896,15 @@ reproducible by anyone, and show the same gameplay on both sides.
   offline login and configuration, accepts teleports, answers keep-alives and pings, acknowledges chunk
   batches as vanilla's client does, and sends movement at 20 Hz. The bots play in creative and fly 24 blocks
   above their spawn point: they never touch terrain, so they need no copy of the world, and no server can
-  refuse a move for walking into a block. Each behaviour is deterministic per bot from a seed:
+  refuse a move for walking into a block. (`build` bots change blocks, but only ones they place in the air.) Each behaviour is deterministic per bot from a seed:
   - `idle`: hovers above spawn;
   - `walk`: flies to random points within 48 blocks of spawn at sprint speed (5.6 blocks/s);
   - `explore`: flies straight outwards at creative flying speed (22 blocks/s), which forces chunk generation;
   - `mixed`: 60 % walk, 20 % explore, 20 % idle.
+  - `build`: a block log's and chat moderation's load. Each bot flies to its own spot over the spawn and there places
+    and breaks 2 blocks a second, moves a stack into or out of a chest every 20 s, chats every 10 s and sends `/msg`
+    to another bot every 30 s (`--build-rate`, `--chest-every`, `--chat-every`, `--msg-every`). The report counts the
+    block changes the server told the bots of (`block_changes`), and `server_bench.py` prints them a second.
   - `fight`: survival bots (`gamemode=survival`, `force-gamemode=true`, `allow-flight=true`) that track the entities the server
     sends, walk to the nearest living one and attack it every 5 ticks, vanilla's bare-hand cooldown; with `--pvp true` (the
     default) they attack each other too, which needs `pvp=true` on the server. The report counts `attacks`.
