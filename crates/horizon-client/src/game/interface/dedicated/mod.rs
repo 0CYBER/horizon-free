@@ -41,6 +41,7 @@ use std::{
 
 mod biome_regions;
 mod missing_mods;
+mod safe_mode;
 pub(crate) use missing_mods::is_missing_mods_refusal;
 pub(super) mod events;
 mod management;
@@ -257,6 +258,8 @@ struct Setup {
     started: Instant,
     /// `--allowMissingMods`: open a world whose saved mods are missing (`missing_mods`).
     allow_missing_mods: bool,
+    /// `--safeMode`: load the world with the vanilla data pack only (`safe_mode`).
+    safe_mode: bool,
 }
 /// Whether `horizon-server` runs this game, and so starts it again after a `/restart`.
 pub(super) fn supervised() -> bool {
@@ -536,6 +539,7 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
     let mut port = None;
     let mut init_settings = false;
     let mut allow_missing_mods = false;
+    let mut safe_mode = false;
     for argument in crate::entry::dedicated_arguments::parse(&args) {
         let (name, value) = argument?;
         match name {
@@ -545,10 +549,10 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
             | "forceUpgrade"
             | "eraseCache"
             | "recreateRegionFiles"
-            | "safeMode"
             | "jfrProfile"
             | "game-tests" => {}
             "initSettings" => init_settings = true,
+            "safeMode" => safe_mode = true,
             name if name == horizon_client::save::level_mods::ALLOW_FLAG => {
                 allow_missing_mods = true
             }
@@ -557,7 +561,7 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
                     horizon_client::lang::get("horizon.missing_mods.server.help")
                 });
                 eprintln!(
-                    "Option                Description\n------                -----------\n--allowMissingMods    {allow}\n--help\n--game-tests          Enables test-only mod content (or HORIZON_GAME_TESTS=1/true)\n--initSettings        Initializes 'server.properties' and 'eula.txt', then quits\n--nogui\n--port <Integer>      (default: -1)\n--universe <String>   (default: .)\n--world <String>"
+                    "Option                Description\n------                -----------\n--allowMissingMods    {allow}\n--help\n--game-tests          Enables test-only mod content (or HORIZON_GAME_TESTS=1/true)\n--initSettings        Initializes 'server.properties' and 'eula.txt', then quits\n--nogui\n--port <Integer>      (default: -1)\n--safeMode            Loads level with vanilla datapack only\n--universe <String>   (default: .)\n--world <String>"
                 );
                 return Ok(false);
             }
@@ -647,6 +651,7 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
             port,
             started,
             allow_missing_mods,
+            safe_mode,
         });
     Ok(true)
 }
@@ -1169,6 +1174,7 @@ impl Game<'_> {
             port,
             started,
             allow_missing_mods,
+            safe_mode,
         } = SETUP
             .get()
             .and_then(|m| m.lock().unwrap().take())
@@ -1183,6 +1189,10 @@ impl Game<'_> {
             // Before anything writes the world: a refusal leaves it as it was saved.
             self.check_missing_mods(&world_dir, allow_missing_mods)?;
         }
+        // Main.main: the warning, then the safe selection the world loads with (`safe_mode`).
+        let safe_mode = safe_mode
+            .then(|| self.begin_safe_mode(&world_dir))
+            .transpose()?;
         // The console thread starts first, as in initServer.
         let (tx, console) = mpsc::channel();
         std::thread::Builder::new()
@@ -1327,6 +1337,10 @@ impl Game<'_> {
         // `finish_open_world` loads the data packs, which admits the reloadable registries (WorldLoader)
         // before the server listens or reports Ready.
         self.finish_open_world(prepared)?;
+        // Main.main's `access.saveDataTag`: the packs loaded, so their selection is the world's.
+        if let Some(safe_mode) = safe_mode {
+            safe_mode.keep(self.fns.enabled());
+        }
         if new_world {
             self.level.hardcore = props.hardcore;
         }

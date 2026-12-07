@@ -1413,6 +1413,56 @@ pub fn enabled_ids(world: &Path, packs: &[DataPack], enabled_features: &[String]
     selected_ids(packs.iter(), &enabled)
 }
 
+/// `MinecraftServer.configurePackRepository`'s safe mode (a dedicated server's `--safeMode`):
+/// this load selects `vanilla` alone, then the feature packs the world's saved flags force
+/// (`enableForcedFeaturePacks`) and the packs a source requires. Writes the `datapacks.json`
+/// that makes `enabled_ids` give exactly that (every pack of `packs` disabled, the world's
+/// own selection ignored) and returns what the file held before, `None` when there was none,
+/// for the caller to put back if the load fails: vanilla saves nothing then.
+pub fn select_safe_mode(world: &Path, packs: &[DataPack]) -> std::io::Result<Option<Vec<u8>>> {
+    let file = world.join("datapacks.json");
+    let before = match std::fs::read(&file) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let disabled: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
+    std::fs::create_dir_all(world)?;
+    replace_file(
+        &file,
+        serde_json::json!({"enabled": [], "disabled": disabled})
+            .to_string()
+            .as_bytes(),
+    )?;
+    Ok(before)
+}
+
+/// Write `file` through a sibling and rename it over, so a failed write leaves the old
+/// file whole.
+fn replace_file(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)
+        .and_then(|()| std::fs::rename(&tmp, file))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+}
+
+/// `Main.main`'s `access.saveDataTag` after a safe-mode load: the selection that loaded
+/// (`enabled`, as `enabled_ids` gave it) with no pack disabled, because safe mode's
+/// `getSelectedPacks` runs with `disableInactive = false`. The next normal start therefore finds
+/// the world's own packs as new ones and loads them again (`configurePackRepository`'s
+/// "Found new data pack"), while a feature pack only the old selection had stays off.
+pub fn save_safe_mode_selection(world: &Path, enabled: &[String]) -> std::io::Result<()> {
+    let empty: [&str; 0] = [];
+    replace_file(
+        &world.join("datapacks.json"),
+        serde_json::json!({"enabled": enabled, "disabled": empty})
+            .to_string()
+            .as_bytes(),
+    )
+}
+
 /// Rebuild a data-pack selection, preserving its order and inserting required packs.
 pub fn selected_ids<'a>(
     packs: impl Iterator<Item = &'a DataPack>,
@@ -1613,6 +1663,41 @@ mod tests {
         assert_eq!(store.slot_source_errors.len(), 1);
         assert_eq!(store.slot_source_errors[0].0, "test:other");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// `--safeMode` loads `vanilla` alone whatever the world selected, then saves that selection
+    /// with nothing disabled, so a normal start loads the world's packs again (vanilla's
+    /// `configurePackRepository` with `disableInactive = false` in safe mode).
+    #[test]
+    fn safe_mode_loads_no_world_pack_and_saves_nothing_disabled() {
+        let dir = std::env::temp_dir().join(format!("horizon-safe-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["broken", "fine"] {
+            let pack = dir.join("datapacks").join(name);
+            std::fs::create_dir_all(&pack).unwrap();
+            std::fs::write(
+                pack.join("pack.mcmeta"),
+                r#"{"pack":{"description":"","pack_format":15}}"#,
+            )
+            .unwrap();
+        }
+        let saved = r#"{"enabled":["file/fine","file/broken"],"disabled":[]}"#;
+        std::fs::write(dir.join("datapacks.json"), saved).unwrap();
+        let packs = discover(&dir);
+        assert_eq!(enabled_ids(&dir, &packs, &[]), ["file/fine", "file/broken"]);
+
+        let before = select_safe_mode(&dir, &packs).unwrap();
+        assert_eq!(before.as_deref(), Some(saved.as_bytes()));
+        let loaded = enabled_ids(&dir, &packs, &[]);
+        assert!(loaded.is_empty(), "{loaded:?}");
+
+        save_safe_mode_selection(&dir, &loaded).unwrap();
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("datapacks.json")).unwrap()).unwrap();
+        assert_eq!(file, serde_json::json!({"enabled": [], "disabled": []}));
+        // The next normal start finds both packs as new ones, in name order.
+        assert_eq!(enabled_ids(&dir, &packs, &[]), ["file/broken", "file/fine"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
