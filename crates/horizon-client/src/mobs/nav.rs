@@ -347,8 +347,10 @@ impl Mob {
         let pm = self.path_mob(w.difficulty.id);
         let max_visited =
             (self.ai.nav.max_visited_nodes as f32 * self.ai.nav.max_visited_multiplier) as i32;
-        let finder = Finder::new(w, &pm, self.ai.nav.evaluator())
-            .horizontal_step_cost(self.ai.nav.horizontal_step_cost);
+        let evaluator = self.ai.nav.evaluator();
+        let finder = Finder::new(w, &pm, evaluator)
+            .horizontal_step_cost(self.ai.nav.horizontal_step_cost)
+            .with_random(&mut self.random);
         let path = finder.find(targets, max_len, reach, max_visited);
         if let Some(p) = &path {
             self.ai.nav.target_pos = Some(p.target);

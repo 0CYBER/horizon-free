@@ -29,7 +29,7 @@ BinaryHeap.remove	skip:other	-	no vanilla caller: the search only uses insert, p
 FlyNodeEvaluator.getNeighbors	port	crates/horizon-client/src/mobs/path.rs::Finder::fly_neighbors	fly neighbours
 FlyNodeEvaluator.hasMalus	inline	crates/horizon-client/src/mobs/path.rs::Finder::fly_neighbors	the cost_malus >= 0 test is a closure inside fly_neighbors
 FlyNodeEvaluator.getCachedPathType	port	crates/horizon-client/src/mobs/path.rs::Finder::fly_path_type	-
-FlyNodeEvaluator.iteratePathfindingStartNodeCandidatePositions	inline	crates/horizon-client/src/mobs/path.rs::Finder::start	gap: minor: flying start candidates are the four corners only; the small-mob branch (ten random positions in the inflated box) is not ported
+FlyNodeEvaluator.iteratePathfindingStartNodeCandidatePositions	port	crates/horizon-client/src/mobs/path.rs::Finder::fly_start_candidate	corners for a box averaging 1 or more; else up to 10 random blocks of the grown box from the mob's random, first that passes
 pathfinder/Node.createDebugStreamCodec	skip:debug	-	stream codec for the debug path overlay
 pathfinder/Node.cloneAndMove	inline	crates/horizon-client/src/mobs/path.rs::Path::raise_cauldron_nodes	the copy-and-move is written in place: PathNode is Copy, so the cauldron trim writes the raised y
 pathfinder/Node.createHash	skip:java	-	Java map key; Horizon indexes nodes inside Finder
