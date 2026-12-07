@@ -413,10 +413,16 @@ mod tests {
         write_helper(
             "api={package='horizon-mod-api',path='../../../.horizon/sdk/api/crates/horizon-mod-api',optional=true}\n[features]\nwith-api=['dep:api']",
         );
-        let error = rewrite("src/crates/helper").0.unwrap_err();
+        // Named as staging names it: the crate's folder with the platform's separators.
+        let crate_dir: PathBuf = ["src", "crates", "helper"].iter().collect();
+        let error = rewrite(crate_dir.to_str().unwrap()).0.unwrap_err();
+        let manifest = crate_dir.join("Cargo.toml");
         assert_eq!(
             error,
-            "src/crates/helper/Cargo.toml: api can't be optional; the build always supplies the mod API"
+            format!(
+                "{}: api can't be optional; the build always supplies the mod API",
+                manifest.display()
+            )
         );
         assert_eq!(stage(&bundle, output.path()).unwrap_err(), error);
         write_helper("itoa='1'");
@@ -454,10 +460,11 @@ mod tests {
         let error =
             proc_macro("horizon-mod-api={path='../../../.horizon/sdk/api/crates/horizon-mod-api'}")
                 .unwrap_err();
-        assert!(
-            error.starts_with("src/crates/helper: a proc-macro crate can't depend on the mod API"),
-            "{error}"
+        let refused = format!(
+            "{}: a proc-macro crate can't depend on the mod API",
+            crate_dir.display()
         );
+        assert!(error.starts_with(&refused), "{error}");
         proc_macro("itoa='1'").unwrap();
 
         // The root crate still names its SDK from the mod's folder, and queues its local crates.

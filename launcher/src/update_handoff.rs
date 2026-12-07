@@ -618,12 +618,16 @@ mod tests {
         header.set_size(NEW_LAUNCHER.len() as u64);
         header.set_mode(0o755);
         header.set_cksum();
-        tar.append_data(&mut header, "top/horizon-launcher", NEW_LAUNCHER)
-            .unwrap();
+        // The platform's binary name: on Windows the archive holds `horizon-launcher.exe`.
+        let binary = format!("top/{}", backend::LAUNCHER_BINARY);
+        tar.append_data(&mut header, &binary, NEW_LAUNCHER).unwrap();
         let archive = tar.into_inner().unwrap().finish().unwrap();
         fs::write(stage.join("download.tar.gz"), &archive).unwrap();
 
-        let payload = stage.join("unpacked").join("top").join("horizon-launcher");
+        let payload = stage
+            .join("unpacked")
+            .join("top")
+            .join(backend::LAUNCHER_BINARY);
         fs::create_dir_all(payload.parent().unwrap()).unwrap();
         fs::write(&payload, NEW_LAUNCHER).unwrap();
         let staged = Staged {
