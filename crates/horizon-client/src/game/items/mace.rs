@@ -466,22 +466,27 @@ impl Game<'_> {
         self.audio.play(sound, Some(feet), 1.0, 1.0);
         Some(fall)
     }
-    /// What a server's guest does after their hit landed on another player:
-    /// the weapon's side, the exhaustion and the sprint a knockback stops.
+    /// What a server's guest does after their hit hurt another player
+    /// (`Player.attack`'s `wasHurt` block): `setLastHurtMob`, the weapon's
+    /// side, `damageStatsAndHearts`, the exhaustion and the sprint a
+    /// knockback stops.
     /// Returns the attacker's motion when a smash set it, which
     /// `MaceItem.hurtEnemy` sends at once (`ClientboundSetEntityMotionPacket`),
     /// not at the end of the tick after gravity (#8246). The mark from before
     /// the hit stays.
     pub(in crate::game) fn pvp_hit_after(
         &mut self,
+        dealt: &super::lan_pvp::Dealt,
         victim_on_ground: bool,
         stops_sprint: bool,
     ) -> Option<Vec3> {
         let p = self.player.as_mut()?;
         let marked = std::mem::take(&mut p.health.sync_velocity);
+        self.combat.last_hurt_mob = Some((dealt.id as u32, self.world.game_time));
         self.weapon_hit_player(victim_on_ground);
         let p = self.player.as_mut()?;
         let sent = std::mem::replace(&mut p.health.sync_velocity, marked).then_some(p.velocity);
+        self.damage_stats_and_hearts(dealt.actual, dealt.feet, dealt.height);
         self.pvp_exhaustion();
         if stops_sprint {
             self.stop_sprint_after_extra_knockback();

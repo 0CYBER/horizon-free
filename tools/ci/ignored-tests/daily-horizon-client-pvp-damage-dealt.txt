@@ -1,0 +1,2 @@
+# Player-on-player melee: damage dealt statistic and last hurt mob (#20675), using prepared vanilla resources.
+horizon-client game::lan_pvp::damage_dealt_tests::a_guest_sword_blow_on_a_guest_counts_damage_dealt lib daily resources
