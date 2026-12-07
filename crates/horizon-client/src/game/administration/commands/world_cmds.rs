@@ -1601,6 +1601,11 @@ impl Game<'_> {
             }
             up = self.passenger_vehicle_target(v);
         }
+        // `target.level() != vehicle.level()`: a selector without a place (`@e[limit=1]`)
+        // reaches every loaded level, so the vehicle can be in another one.
+        if self.target_entity_level(target) != self.target_entity_level(vehicle) {
+            return Err(err("commands.ride.mount.failure.wrong_dimension", &[]));
+        }
         let generic = || {
             err(
                 "commands.ride.mount.failure.generic",

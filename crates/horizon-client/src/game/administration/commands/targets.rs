@@ -24,6 +24,16 @@ impl Game<'_> {
             _ => false,
         }
     }
+    /// `Entity.level` for a target a selector may have found in any loaded level: a player's
+    /// own level ([`Self::target_level`]), else the level whose entity table holds it, else the
+    /// level in place.
+    pub(in crate::game) fn target_entity_level(&self, t: Target) -> Dim {
+        if t.is_player() {
+            return self.target_level(t);
+        }
+        self.resident_target_dimension(t)
+            .unwrap_or_else(|| self.target_level(t))
+    }
     pub(in crate::game) fn target_position(&self, t: Target) -> Option<[f64; 3]> {
         match t {
             Target::Player => self
