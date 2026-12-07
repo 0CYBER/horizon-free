@@ -619,6 +619,7 @@ impl Game<'_> {
                 Text::translate("entity.minecraft.falling_block_type", &[block])
             }
             Target::Mob(id) => self.mob_command_name(id),
+            Target::Dragon(id) => self.dragon_command_name(id),
             other => {
                 // Entity.getDisplayName: the CustomName component, else the type.
                 // An ominous item spawner keeps its compound in its own `raw`.
@@ -2383,7 +2384,14 @@ impl Game<'_> {
                     ),
                 )
                 .ok_or_else(|| err("commands.summon.failed.uuid", &[]))?;
-            name = self.target_name(Target::Mob(id));
+            // `spawn_dragon_spawned` gives the level's dragon id, not a mob's.
+            name = if kind == "minecraft:ender_dragon" {
+                // The UUID `Entity`'s constructor gives it, for the name's insertion.
+                let _ = self.uuid_for(id);
+                self.target_name(Target::Dragon(id))
+            } else {
+                self.target_name(Target::Mob(id))
+            };
         } else {
             match short.as_str() {
                 "experience_orb" => {
