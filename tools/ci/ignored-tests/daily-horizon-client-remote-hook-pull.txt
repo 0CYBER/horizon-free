@@ -1,0 +1,2 @@
+# A reeled-in hook pulls a vanilla server client, using prepared vanilla resources.
+horizon-client game::fishing::remote_pull_tests::a_reeled_in_hook_pulls_this_player_and_the_boat_it_steers lib daily resources
