@@ -269,13 +269,13 @@ impl Game<'_> {
                     self.award_stat("used", &used.item, 1);
                     self.consume_held();
                 }
-                // FlowerPotBlock.useItemOn: the plant is potted, used up, and counted.
+                // FlowerPotBlock.useItemOn: the plant is potted and used up. Vanilla awards
+                // only POT_FLOWER here, never ITEM_USED for the plant.
                 if block_answer.is_none()
                     && pots_flower
                     && result == horizon_world::level::InteractionResult::Success
                     && let Some(used) = held.as_ref()
                 {
-                    self.award_stat("used", &used.item, 1);
                     self.award_custom_stat("pot_flower", 1);
                     self.consume_held();
                     if let (Some(player), Some(name)) =
@@ -1010,3 +1010,7 @@ mod bow_enchantment_tests;
 #[cfg(test)]
 #[path = "tests/jigsaw_place_tests.rs"]
 mod jigsaw_place_tests;
+
+#[cfg(test)]
+#[path = "tests/flower_pot_stat_tests.rs"]
+mod flower_pot_stat_tests;
