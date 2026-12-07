@@ -21,7 +21,8 @@ use std::collections::HashSet;
 const LOOKING_AT_RANGE: f64 = 20.0;
 
 /// The entries whose lines come from the server thread.
-const SERVER_ENTRIES: [&str; 4] = [
+const SERVER_ENTRIES: [&str; 5] = [
+    "chunk_generation_stats",
     "chunk_source_stats",
     "entity_spawn_counts",
     "heightmap",
@@ -37,6 +38,9 @@ pub(super) struct ServerDebug {
     pub difficulty: Option<String>,
     pub spawn_counts: Option<String>,
     pub chunks: Option<String>,
+    /// `ChunkAccess.isOldNoiseGeneration` of the server chunk at the feet:
+    /// it was loaded with `blending_data`.
+    pub old_noise: bool,
 }
 
 impl Game<'_> {
@@ -196,6 +200,7 @@ impl Game<'_> {
                 // here: the window's server thread publishes its generators.
                 "chunk_generation_stats" => {
                     if let Some(p) = self.player.as_ref() {
+                        let old_noise = server.as_ref().is_some_and(|s| s.old_noise);
                         let terrain = self
                             .integrated
                             .as_ref()
@@ -210,13 +215,28 @@ impl Game<'_> {
                         ];
                         let dim = self.dim.id();
                         let mut cache = self.debug_density.borrow_mut();
-                        let line = cache.line(
+                        // `update`: the generator's `Density` line, then the
+                        // biome source's (`Biome builder`, multi-noise only).
+                        let lines = cache.lines(
                             dim,
                             feet,
-                            terrain.map(|t| move || t.density_debug_line(feet)),
+                            terrain.map(|t| {
+                                move || {
+                                    let density = t.density_debug_line(feet);
+                                    density.into_iter().chain(t.climate_debug_line(feet)).collect()
+                                }
+                            }),
                         );
-                        if let Some(line) = line {
-                            d.group("chunk_generation", [line.to_owned()]);
+                        // Then `Blending: Old` when the server chunk is
+                        // `isOldNoiseGeneration`; with no generator, nothing.
+                        if let Some(lines) = lines {
+                            let mut lines = lines.to_vec();
+                            if old_noise {
+                                lines.push("Blending: Old".to_owned());
+                            }
+                            if !lines.is_empty() {
+                                d.group("chunk_generation", lines);
+                            }
                         }
                     }
                 }
@@ -594,11 +614,18 @@ impl Game<'_> {
             "Chunks[S] W: {loaded} E: {entities},{entities},{},{loaded},{loaded},0,0",
             self.debug_entity_sections()
         ));
+        let old_noise = self.world.chunks.get(&key).is_some_and(|chunk| {
+            chunk
+                .saved
+                .as_ref()
+                .is_some_and(|saved| saved.root.contains_key(&"blending_data".into()))
+        });
         ServerDebug {
             heights,
             difficulty,
             spawn_counts,
             chunks,
+            old_noise,
         }
     }
 }

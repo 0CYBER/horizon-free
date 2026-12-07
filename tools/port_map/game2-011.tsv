@@ -67,7 +67,7 @@ MobSpawnSettings.SpawnerData.toString	skip:debug		debug text only
 MultiNoiseBiomeSource.stable	skip:other		preset check used only by world creation dimension validation
 MultiNoiseBiomeSource.createResolver	port	crates/horizon-world/src/worldgen/biome.rs::MultiNoiseBiomeSource::resolver	resolver over the sampler
 MultiNoiseBiomeSource.createResolverForChunk	port	crates/horizon-world/src/worldgen/biome.rs::BiomeResolver::prepare_volume	samples the climate volume for the chunk; sample_prepared then resolves each quart
-MultiNoiseBiomeSource.addDebugInfo	skip:debug		debug screen line with the climate values
+MultiNoiseBiomeSource.addDebugInfo	port	crates/horizon-world/src/worldgen/climate/debug.rs::biome_builder_line	F3's Biome builder line from the climate at the feet quart
 AbstractBedBlock.getSleepHeight	inline	crates/horizon-client/src/game.rs::Game::tick_sleep	the sleep height is the fixed bed top 0.5625 above the head cell; the shape is not read
 AbstractBedBlock.onStopSleeping	port	crates/horizon-client/src/game/blocks/beds.rs::Game::free_left_beds	ticked in arismoko/horizon#3516; `AbstractBedBlock.onStopSleeping` is cited at crates/horizon-client/src/game/blocks/beds.rs:70 (in a comment, so `where` names the enclosing fn)
 AbstractBedBlock.kickVillagerOutOfBed	port	crates/horizon-gameplay/src/villagers.rs::kick_villager_out_of_bed
@@ -142,3 +142,11 @@ BeehiveBlock.trySpawnDripParticles	port	crates/horizon-client/src/animate_tick.r
 BeehiveBlock.createBlockStateDefinition	skip:data		state definition comes from the block data tables
 BeehiveBlock.playerWillDestroy	port	crates/horizon-client/src/game.rs::Game::break_block_as_player	a creative break drops the hive with its bees and honey level
 BeehiveBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate	rotation through the state transform table
+OverworldBiomeBuilder.getDebugStringForPeaksAndValleys	port	crates/horizon-world/src/worldgen/climate/debug.rs::peaks_and_valleys_name	F3's Biome builder PV name
+OverworldBiomeBuilder.getDebugStringForContinentalness	port	crates/horizon-world/src/worldgen/climate/debug.rs::continentalness_name	F3's Biome builder C name
+OverworldBiomeBuilder.getDebugStringForNoiseValue	port	crates/horizon-world/src/worldgen/climate/debug.rs::band_name	the index of the first band above the quantized value, or ?
+OverworldBiomeBuilder.getDebugStringForErosion	inline	crates/horizon-world/src/worldgen/climate/debug.rs::biome_builder_line	band_name over the erosion bands
+OverworldBiomeBuilder.getDebugStringForTemperature	inline	crates/horizon-world/src/worldgen/climate/debug.rs::biome_builder_line	band_name over the temperature bands
+OverworldBiomeBuilder.getDebugStringForHumidity	inline	crates/horizon-world/src/worldgen/climate/debug.rs::biome_builder_line	band_name over the humidity bands
+NoiseRouterData.peaksAndValleys	inline	crates/horizon-world/src/worldgen/climate/debug.rs::peaks_and_valleys	calls TerrainProvider.peaksAndValleys
+TerrainProvider.peaksAndValleys	port	crates/horizon-world/src/worldgen/climate/debug.rs::peaks_and_valleys	weirdness folded into peaks and valleys

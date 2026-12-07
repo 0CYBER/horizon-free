@@ -213,6 +213,18 @@ fn router_probe(
         ] {
             writeln!(out, "biome {}", resolver.sample(&mut context, position)?)?;
         }
+        // F3's Biome builder line (MultiNoiseBiomeSource.addDebugInfo) at block positions.
+        for feet in [
+            [0, 64, 0],
+            [-17, -64, 32],
+            [1000, 100, -2000],
+            [30000000, 319, -30000000],
+            [i32::MIN, i32::MAX, -1],
+        ] {
+            let target = climate.sample(&mut context, feet.map(|v| v >> 2))?;
+            let line = horizon_world::worldgen::climate::biome_builder_line(target);
+            writeln!(out, "biomedebug {line}")?;
+        }
         for (minimum, extents) in [
             ([-5, -16, 8], [3, 4, 2]),
             ([-4, -16, 8], [3, 4, 2]),

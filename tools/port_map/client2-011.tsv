@@ -85,8 +85,8 @@ WidgetTooltipHolder.refreshTooltipForNextRenderPass	port	crates/horizon-client-r
 WidgetTooltipHolder.createTooltipPositioner	missing		minor: a keyboard-focused widget gets no tooltip placed below or above it
 DebugEntryBiome.display	port	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_biome_line	the biome's name at the feet, inside the build height
 DebugEntryBiome.printBiome	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_biome_line	the biome's name is printed
-DebugEntryChunkGeneration.display	inline	crates/horizon-client/src/game/interface/debug_keys.rs::DensityCache::line	gap: minor: the density line only; no blending status line
-DebugEntryChunkGeneration.update	port	crates/horizon-client/src/game/interface/debug_keys.rs::DensityCache::line	sampled again only when the feet block or the dimension changes
+DebugEntryChunkGeneration.display	inline	crates/horizon-client/src/game/interface/debug_keys.rs::DensityCache::lines	the Density and Biome builder lines, then Blending: Old from the server chunk
+DebugEntryChunkGeneration.update	port	crates/horizon-client/src/game/interface/debug_keys.rs::DensityCache::lines	sampled again only when the feet block or the dimension changes; Blending: Old is read each tick from the server chunk
 DebugEntryChunkSourceStats.display	port	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_chunk_source_lines	the client level's chunks, entities and sections, then the server level's
 DebugEntryDayCount.display	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_entry_lines	Day # from the world time
 DebugEntryDetailedMemory.display	skip:java		JVM heap and non-heap readout (MemoryMXBean); Rust has no JVM heap
