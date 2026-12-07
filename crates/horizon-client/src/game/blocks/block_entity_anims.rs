@@ -265,7 +265,10 @@ impl Game<'_> {
         }
     }
     /// `ShulkerBoxBlock.canOpen`: a closed box opens only when its lid has
-    /// room to rise (`level.noCollision` of the half-open lid box).
+    /// room to rise (`level.noCollision` of the half-open lid box): no block
+    /// and no entity whose `canBeCollidedWith(null)` holds, a boat, a living
+    /// shulker or a happy ghast held still (`EntityGetter.getEntityCollisions`,
+    /// which looks 1e-7 beyond the box).
     pub(super) fn shulker_can_open(&self, pos: [i32; 3]) -> bool {
         let state = self.world.block(pos[0], pos[1], pos[2]).0;
         let Some(Ticker::Shulker { facing }) = self.be_anims.ticker(state) else {
@@ -280,15 +283,20 @@ impl Game<'_> {
             return true;
         }
         let b = Shulker::lid_box(pos, facing);
+        let lid = Aabb::new(Vec3::new(b[0], b[1], b[2]), Vec3::new(b[3], b[4], b[5]));
         let mut scene = SceneCollisions {
             world: &self.world,
             binding: self.collision,
             subject: None,
         };
-        no_collision_empty(
-            &mut scene,
-            Aabb::new(Vec3::new(b[0], b[1], b[2]), Vec3::new(b[3], b[4], b[5])),
-        )
+        if !no_collision_empty(&mut scene, lid) {
+            return false;
+        }
+        let near = lid.inflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7));
+        !self
+            .item_entity_collisions()
+            .iter()
+            .any(|entity| entity.intersects(near))
     }
     /// `BellBlockEntity.serverTick`: ringing server bells belong to the world,
     /// including when no renderer is attached.
@@ -993,9 +1001,8 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    #[test]
-    #[ignore = "daily"]
-    fn replacing_a_gateway_discards_its_old_cooldown() {
+    /// A server-side game over one empty chunk at (0, 0), on prepared resources.
+    fn with_game(test: impl FnOnce(&mut crate::game::Game<'_>)) {
         use crate::game::*;
         let root = std::path::PathBuf::from(
             std::env::var_os("HORIZON_TEST_RESOURCES").expect("set HORIZON_TEST_RESOURCES"),
@@ -1037,51 +1044,101 @@ mod tests {
         );
         game.streaming.forced.insert((0, 0));
         game.build_registries();
-        fn command(game: &mut Game<'_>, line: &str) -> bool {
-            game.as_console(|game| game.run_command(line))
-        }
-        let portal = game
-            .pack
-            .assets
-            .registry
-            .default_state("minecraft:end_gateway")
-            .unwrap();
-        for x in [2, 4] {
+        test(&mut game);
+    }
+
+    fn command(game: &mut crate::game::Game<'_>, line: &str) -> bool {
+        game.as_console(|game| game.run_command(line))
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn replacing_a_gateway_discards_its_old_cooldown() {
+        with_game(|game| {
+            let portal = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:end_gateway")
+                .unwrap();
+            for x in [2, 4] {
+                assert!(command(
+                    game,
+                    &format!(
+                        "setblock {x} 200 2 end_gateway{{Age:200L,exit_portal:[I;8,210,8],ExactTeleport:1b}}"
+                    )
+                ));
+                assert_eq!(game.world.block(x, 200, 2), portal);
+                assert!(
+                    game.gateway_enter([x, 200, 2]),
+                    "fresh gateway admits a traveller"
+                );
+                assert!(
+                    !game.gateway_available([x, 200, 2]),
+                    "entry starts its cooldown"
+                );
+            }
+            assert!(command(game, "setblock 2 200 2 air"));
+            assert!(game.res.facts().is_air(game.world.block(2, 200, 2)));
             assert!(command(
-                &mut game,
-                &format!(
-                    "setblock {x} 200 2 end_gateway{{Age:200L,exit_portal:[I;8,210,8],ExactTeleport:1b}}"
-                )
+                game,
+                "setblock 2 200 2 end_gateway{Age:200L,exit_portal:[I;8,210,8],ExactTeleport:1b}"
             ));
-            assert_eq!(game.world.block(x, 200, 2), portal);
+            assert_eq!(game.world.block(2, 200, 2), portal);
             assert!(
-                game.gateway_enter([x, 200, 2]),
-                "fresh gateway admits a traveller"
+                game.gateway_enter([2, 200, 2]),
+                "replacement is a fresh block entity, not the cooling predecessor"
             );
             assert!(
-                !game.gateway_available([x, 200, 2]),
-                "entry starts its cooldown"
+                !game.gateway_available([4, 200, 2]),
+                "the untouched gateway stays on cooldown"
             );
-        }
-        assert!(command(&mut game, "setblock 2 200 2 air"));
-        assert!(game.res.facts().is_air(game.world.block(2, 200, 2)));
-        assert!(command(
-            &mut game,
-            "setblock 2 200 2 end_gateway{Age:200L,exit_portal:[I;8,210,8],ExactTeleport:1b}"
-        ));
-        assert_eq!(game.world.block(2, 200, 2), portal);
-        assert!(
-            game.gateway_enter([2, 200, 2]),
-            "replacement is a fresh block entity, not the cooling predecessor"
-        );
-        assert!(
-            !game.gateway_available([4, 200, 2]),
-            "the untouched gateway stays on cooldown"
-        );
-        assert!(
-            !game.gateway_enter([2, 200, 2]),
-            "the replacement starts its own cooldown"
-        );
+            assert!(
+                !game.gateway_enter([2, 200, 2]),
+                "the replacement starts its own cooldown"
+            );
+        });
+    }
+
+    /// `ShulkerBoxBlock.canOpen` counts the entities that `canBeCollidedWith(null)`
+    /// where the lid rises: a living shulker, a boat and a happy ghast held still keep
+    /// the box shut; a happy ghast free to float, like a pig, does not.
+    #[test]
+    #[ignore = "daily"]
+    fn a_shulker_box_stays_shut_under_a_shulker_a_boat_or_a_still_happy_ghast() {
+        with_game(|game| {
+            let cases = [
+                ([2, 200, 2], Some("shulker 2.5 201 2.5 {NoAI:1b}"), false),
+                ([2, 200, 8], Some("oak_boat 2.5 201 8.5"), false),
+                (
+                    [8, 200, 2],
+                    Some("happy_ghast 8.5 201 2.5 {NoAI:1b,still_timeout:100}"),
+                    false,
+                ),
+                (
+                    [13, 200, 13],
+                    Some("happy_ghast 13.5 201 13.5 {NoAI:1b}"),
+                    true,
+                ),
+                ([8, 200, 13], Some("pig 8.5 201 13.5 {NoAI:1b}"), true),
+                ([13, 200, 8], None, true),
+            ];
+            for (pos, _, _) in cases {
+                let [x, y, z] = pos;
+                assert!(command(
+                    game,
+                    &format!("setblock {x} {y} {z} shulker_box[facing=up]")
+                ));
+            }
+            for (_, entity, _) in cases {
+                if let Some(entity) = entity {
+                    assert!(command(game, &format!("summon {entity}")), "{entity}");
+                }
+            }
+            for (pos, entity, opens) in cases {
+                assert_eq!(game.shulker_can_open(pos), opens, "{entity:?} over the lid");
+            }
+        });
     }
 
     /// A chest a player opened, then closed without the close path (a death, a
