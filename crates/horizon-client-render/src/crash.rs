@@ -112,6 +112,29 @@ const COMMENTS: &[&str] = &[
     "Details below.",
 ];
 
+/// `ReportType.NETWORK_PROTOCOL_ERROR`'s comments: vanilla's are jokes too, these only say what
+/// happened.
+const NETWORK_COMMENTS: &[&str] = &[
+    "The connection ended here.",
+    "The connection to the server failed.",
+    "Details below.",
+];
+
+/// A `ReportType`: the report's first line and the comments its second line picks from.
+struct ReportType {
+    header: &'static str,
+    comments: &'static [&'static str],
+}
+const CRASH: ReportType = ReportType {
+    header: "Horizon Crash Report",
+    comments: COMMENTS,
+};
+/// `ReportType.NETWORK_PROTOCOL_ERROR`, a disconnect's report.
+const NETWORK_PROTOCOL_ERROR: ReportType = ReportType {
+    header: "Horizon Network Protocol Error Report",
+    comments: NETWORK_COMMENTS,
+};
+
 /// One crash, ready to be written.
 pub struct Report {
     pub time: DateTime<Local>,
@@ -134,16 +157,39 @@ pub fn file_name(time: &DateTime<Local>, side: &str) -> String {
     format!("crash-{}-{side}.txt", time.format("%Y-%m-%d_%H.%M.%S"))
 }
 
+/// `disconnect-2026-10-14_09.05.07-client.txt` (`storeDisconnectionReport`'s
+/// `"disconnect-" + Util.getFilenameFormattedDateTime() + "-client.txt"`).
+pub fn disconnect_file_name(time: &DateTime<Local>) -> String {
+    format!("disconnect-{}-client.txt", time.format("%Y-%m-%d_%H.%M.%S"))
+}
+
 impl Report {
     /// The report's text.
     pub fn text(&self) -> String {
-        let comment = COMMENTS[self.time.timestamp().rem_euclid(COMMENTS.len() as i64) as usize];
+        self.text_as(&CRASH, &[], &[])
+    }
+
+    /// `CrashReport.getFriendlyReport(reportType, extraComments)`: the header, a comment, then
+    /// each extra comment on its own `// ` line; `connection` is the `Connection` category
+    /// (`PacketUtils.fillCrashReport`), left out when empty.
+    fn text_as(
+        &self,
+        kind: &ReportType,
+        extra_comments: &[String],
+        connection: &[(String, String)],
+    ) -> String {
+        let comments = kind.comments;
+        let comment = comments[self.time.timestamp().rem_euclid(comments.len() as i64) as usize];
         let mut out = String::new();
-        let _ = writeln!(out, "---- Horizon Crash Report ----");
+        let _ = writeln!(out, "---- {} ----", kind.header);
         for header in &self.headers {
             let _ = writeln!(out, "{header}");
         }
-        let _ = writeln!(out, "// {comment}\n");
+        let _ = writeln!(out, "// {comment}");
+        for extra in extra_comments {
+            let _ = writeln!(out, "// {extra}");
+        }
+        let _ = writeln!(out);
         let _ = writeln!(out, "Time: {}", self.time.format("%Y-%m-%d %H:%M:%S"));
         let _ = writeln!(out, "Description: {}\n", self.description);
         let _ = writeln!(out, "{}", self.error);
@@ -157,6 +203,14 @@ impl Report {
         let _ = writeln!(out, "{}\n", "-".repeat(87));
         let _ = writeln!(out, "-- Head --");
         let _ = writeln!(out, "Thread: {}\n", self.thread);
+        if !connection.is_empty() {
+            let _ = writeln!(out, "-- Connection --");
+            let _ = writeln!(out, "Details:");
+            for (key, value) in connection {
+                let _ = writeln!(out, "\t{key}: {value}");
+            }
+            let _ = writeln!(out);
+        }
         let _ = writeln!(out, "-- System Details --");
         let _ = writeln!(out, "Details:");
         for (key, value) in &self.details {
@@ -176,6 +230,62 @@ impl Report {
         let path = dir.join(file_name(&self.time, self.side));
         std::fs::write(&path, self.text())?;
         Ok(path)
+    }
+}
+
+/// `ClientCommonPacketListenerImpl.storeDisconnectionReport`: the exception that ended the
+/// connection, as a "Packet handling error" report (`ReportType.NETWORK_PROTOCOL_ERROR`) in
+/// `game_dir/debug`, with the server's bug reporting link as an extra comment when it sent one.
+/// `connection` is the `Connection` category's details. The report's path; None when it could not
+/// be written (`CrashReport.saveToFile` logs it, and the screen offers no folder).
+pub fn save_disconnect_report(
+    game_dir: &Path,
+    error: &str,
+    connection: &[(String, String)],
+    bug_report: Option<&str>,
+) -> Option<PathBuf> {
+    let report = Report {
+        time: Local::now(),
+        headers: mod_headers(),
+        description: "Packet handling error".into(),
+        error: error.to_owned(),
+        stack: String::new(),
+        thread: thread_name("client"),
+        side: "client",
+        details: system_details("client"),
+        log: crate::logging::recent_lines(),
+    };
+    let path = game_dir
+        .join("debug")
+        .join(disconnect_file_name(&report.time));
+    write_disconnect_report(&report, &path, connection, bug_report)
+}
+
+fn write_disconnect_report(
+    report: &Report,
+    path: &Path,
+    connection: &[(String, String)],
+    bug_report: Option<&str>,
+) -> Option<PathBuf> {
+    let extra: Vec<String> = bug_report
+        .map(|link| format!("Server bug reporting link: {link}"))
+        .into_iter()
+        .collect();
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| {
+            std::fs::write(
+                path,
+                report.text_as(&NETWORK_PROTOCOL_ERROR, &extra, connection),
+            )
+        });
+    match written {
+        Ok(()) => Some(path.to_owned()),
+        Err(e) => {
+            log::error!("Could not save crash report to {}: {e}", path.display());
+            None
+        }
     }
 }
 
@@ -1300,6 +1410,44 @@ mod tests {
             ],
             log: vec!["[09:05:06] [Render thread/INFO]: load assets: 1.20s".into()],
         }
+    }
+
+    /// `storeDisconnectionReport`: a network protocol error report in `debug/`, the server's bug
+    /// link as an extra comment and the connection's details as their own category.
+    #[test]
+    fn a_disconnect_report_is_a_network_protocol_error_report() {
+        let scratch = tempfile::tempdir().unwrap();
+        let report = Report {
+            description: "Packet handling error".into(),
+            error: "Bad VarInt".into(),
+            stack: String::new(),
+            ..report()
+        };
+        let path = scratch
+            .path()
+            .join("debug")
+            .join(disconnect_file_name(&report.time));
+        let connection = [("Server brand".to_owned(), "vanilla".to_owned())];
+        let written = write_disconnect_report(
+            &report,
+            &path,
+            &connection,
+            Some("https://example.com/bugs"),
+        );
+        assert_eq!(written.as_deref(), Some(path.as_path()));
+        assert!(path.ends_with("debug/disconnect-2026-10-14_09.05.07-client.txt"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "---- Horizon Network Protocol Error Report ----");
+        assert!(lines[1].starts_with("// "));
+        assert_eq!(
+            lines[2],
+            "// Server bug reporting link: https://example.com/bugs"
+        );
+        assert_eq!(lines[3], "");
+        assert_eq!(lines[5], "Description: Packet handling error");
+        assert_eq!(lines[7], "Bad VarInt");
+        assert!(text.contains("-- Connection --\nDetails:\n\tServer brand: vanilla\n"));
     }
 
     #[test]

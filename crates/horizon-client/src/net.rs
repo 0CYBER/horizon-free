@@ -147,6 +147,9 @@ pub enum Event {
         /// (`reconnect::allowed` classifies by it).
         key: Option<String>,
         from_server: bool,
+        /// The exception that ended it ([`Reason::exception`]): the game writes a disconnect
+        /// report and offers it on the screen.
+        exception: Option<String>,
     },
     /// A closed server bundle. These travel as one channel item so
     /// `Session::poll` never hands the game a prefix, and the receiving loop
@@ -210,7 +213,11 @@ impl Event {
                 reason,
                 key,
                 from_server: _,
-            } => reason.capacity().saturating_add(key.owned_heap_bytes()),
+                exception,
+            } => reason
+                .capacity()
+                .saturating_add(key.owned_heap_bytes())
+                .saturating_add(exception.owned_heap_bytes()),
             Self::Bundle(events) => {
                 let mut bytes = events.len().saturating_mul(size_of::<Self>());
                 for event in events.iter() {
@@ -891,12 +898,25 @@ fn tr(lang: &Language, key: &str) -> String {
 pub struct Reason {
     pub text: String,
     pub key: Option<String>,
+    /// The exception that ended the connection (`Connection.exceptionCaught`), when one did:
+    /// the game writes a disconnect report for it (`storeDisconnectionReport`). None for a
+    /// kick, a timeout, a closed stream or a refusal.
+    pub exception: Option<String>,
 }
 impl Reason {
     fn plain(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
             key: None,
+            exception: None,
+        }
+    }
+    /// A failure vanilla raises as an exception (a packet that won't decode): the text the
+    /// screen shows, with `error` kept for the disconnect report.
+    fn exception(text: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            exception: Some(error.into()),
+            ..Self::plain(text)
         }
     }
     /// A vanilla key's text in the session's language, with the key.
@@ -904,6 +924,7 @@ impl Reason {
         Self {
             text: tr(lang, key),
             key: Some(key.to_owned()),
+            exception: None,
         }
     }
     /// A Horizon key's text with a `%s` argument filled.
@@ -928,6 +949,7 @@ impl Reason {
         Self {
             text: plain(&translatable(wrapper, &[&reason]), lang),
             key: Some(key.to_owned()),
+            exception: None,
         }
     }
     /// A server's disconnect component: the resolved text and the
@@ -951,6 +973,7 @@ impl Reason {
                         .get("translate")
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_owned),
+                    exception: None,
                 }
             }
             Err(_) => Self::plain(reason_json),
@@ -971,6 +994,7 @@ impl Reason {
         Self {
             text: plain(tag, lang),
             key,
+            exception: None,
         }
     }
 }
@@ -1044,20 +1068,24 @@ fn older_server(address: &str) -> Option<horizon_protocol::adapter::ServerVersio
 
 /// `Connection.exceptionCaught`: a read that timed out ends with
 /// `disconnect.timeout`, any other failure with `disconnect.genericReason`
-/// ("Internal Exception: ..."); a stream the server closed ends with
-/// `disconnect.endOfStream` (`Connection.channelInactive`).
-fn connection_lost(e: horizon_protocol::Error, lang: &Language) -> String {
+/// ("Internal Exception: ...") and the exception kept for its report
+/// (`ClientCommonPacketListenerImpl.createDisconnectionInfo`); a stream the server closed ends
+/// with `disconnect.endOfStream` (`Connection.channelInactive`).
+fn connection_lost(e: horizon_protocol::Error, lang: &Language) -> Reason {
     if e.is_timed_out() {
-        tr(lang, "disconnect.timeout")
+        Reason::plain(tr(lang, "disconnect.timeout"))
     } else if e.is_end_of_stream() {
-        tr(lang, "disconnect.endOfStream")
+        Reason::plain(tr(lang, "disconnect.endOfStream"))
     } else {
-        plain(
-            &translatable(
-                "disconnect.genericReason",
-                &[&format!("Internal Exception: {e}")],
+        Reason::exception(
+            plain(
+                &translatable(
+                    "disconnect.genericReason",
+                    &[&format!("Internal Exception: {e}")],
+                ),
+                lang,
             ),
-            lang,
+            e.to_string(),
         )
     }
 }
@@ -1141,7 +1169,7 @@ fn run(
     // ClientHandshakePacketListenerImpl: an end from here on is a failed login.
     reached.store(Reached::Login as u8, Ordering::Release);
     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());
-    let e = |e: horizon_protocol::Error| Reason::plain(connection_lost(e, lang));
+    let e = |e: horizon_protocol::Error| connection_lost(e, lang);
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {
             protocol: PROTOCOL_VERSION,
@@ -1378,9 +1406,7 @@ fn receive_play(
         let (id, payload, packet) = if let Some(packet) = pending.pop_front() {
             packet
         } else {
-            let (id, payload) = reader
-                .recv()
-                .map_err(|e| Reason::plain(connection_lost(e, lang)))?;
+            let (id, payload) = reader.recv().map_err(|e| connection_lost(e, lang))?;
             if id == EXPORT_FENCE && reader.is_memory() && payload.len() == size_of::<u64>() {
                 deliver(
                     send,
@@ -1397,7 +1423,10 @@ fn receive_play(
                 Ok(p) => p,
                 Err(err) => {
                     if id == horizon_protocol::ids::play::clientbound::CUSTOM_PAYLOAD {
-                        return Err(Reason::plain(format!("custom play payload refused: {err}")));
+                        return Err(Reason::exception(
+                            format!("custom play payload refused: {err}"),
+                            err.to_string(),
+                        ));
                     }
                     let name = horizon_protocol::ids::name(
                         horizon_protocol::State::Play,
@@ -1427,7 +1456,10 @@ fn receive_play(
                 // leave the rest of the bundle unapplied. For this client the
                 // only terminal play packet is StartConfiguration.
                 if matches!(&packet, play::Clientbound::StartConfiguration(_)) {
-                    return Err(Reason::plain("terminal packet in a bundle"));
+                    return Err(Reason::exception(
+                        "terminal packet in a bundle",
+                        "terminal packet in a bundle",
+                    ));
                 }
                 let entry = bundle_entry_bytes(payload.capacity(), &packet);
                 let retained = send.stats().reserved_bytes.saturating_add(bundle_bytes);
@@ -1435,7 +1467,10 @@ fn receive_play(
                     return Err(Reason::plain("bundle exceeds the incoming byte budget"));
                 }
                 if bundle.len() >= 4096 {
-                    return Err(Reason::plain("Too many packets in a bundle"));
+                    return Err(Reason::exception(
+                        "Too many packets in a bundle",
+                        "Too many packets in a bundle",
+                    ));
                 }
                 bundle_bytes = bundle_bytes.saturating_add(entry);
                 bundle.push((id, payload, packet));
@@ -1476,7 +1511,7 @@ fn receive_play(
                             horizon_protocol::payload_negotiation::Phase::Configuration,
                             &play::Serverbound::ConfigurationAcknowledged(Empty).encode(),
                         )
-                        .map_err(|error| Reason::plain(connection_lost(error, lang)))?;
+                        .map_err(|error| connection_lost(error, lang))?;
                     }
                     configuring.store(true, Ordering::Release);
                 }
@@ -1553,6 +1588,7 @@ fn receive_play(
                         reason: reason.text.clone(),
                         key: reason.key.clone(),
                         from_server: true,
+                        exception: None,
                     });
                     publish_bundle(send, events)?;
                 }
@@ -1651,6 +1687,7 @@ fn publish_disconnect(send: &ingress::Producer<Event>, why: Reason, from_server:
         reason: why.text,
         key: why.key,
         from_server,
+        exception: why.exception,
     });
 }
 
@@ -1761,7 +1798,7 @@ fn configure(
             Some(w) => p
                 .try_encode_with_payload_codecs(&payloads.local.codecs)
                 .and_then(|body| w.send(&body))
-                .map_err(|e| Reason::plain(connection_lost(e, lang))),
+                .map_err(|e| connection_lost(e, lang)),
             None => Err(Reason::plain("Disconnected")),
         }
     };
@@ -1799,11 +1836,9 @@ fn configure(
         send_control(control, &mut build_sent)?;
     }
     loop {
-        let (id, payload) = reader
-            .recv()
-            .map_err(|e| Reason::plain(connection_lost(e, lang)))?;
+        let (id, payload) = reader.recv().map_err(|e| connection_lost(e, lang))?;
         match cfg::Clientbound::decode_with_payload_codecs(id, &payload, &payloads.local.codecs)
-            .map_err(|e| Reason::plain(connection_lost(e, lang)))?
+            .map_err(|e| connection_lost(e, lang))?
         {
             cfg::Clientbound::KeepAlive(k) => reply(cfg::Serverbound::KeepAlive(k))?,
             cfg::Clientbound::CustomPayload(p) if p.channel == crate::build_mismatch::CHANNEL => {
@@ -1981,6 +2016,8 @@ fn configure(
                 }
                 crate::datapack_net::finish_transfer().map_err(Reason::plain)?;
                 registries.custom_components = content_verified;
+                // A failed write keeps its exception for the disconnect report.
+                let mut lost = None;
                 payloads
                     .finish_configuration_with(|| {
                         let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
@@ -1989,11 +2026,16 @@ fn configure(
                             horizon_protocol::payload_negotiation::Phase::Play,
                             &cfg::Serverbound::FinishConfiguration(Empty).encode(),
                         )
-                        .map_err(|e| connection_lost(e, lang))?;
+                        .map_err(|e| {
+                            let reason = connection_lost(e, lang);
+                            let text = reason.text.clone();
+                            lost = Some(reason);
+                            text
+                        })?;
                         configuring.store(false, Ordering::Release);
                         Ok(())
                     })
-                    .map_err(Reason::plain)?;
+                    .map_err(|text| lost.take().unwrap_or_else(|| Reason::plain(text)))?;
                 return Ok(registries);
             }
             _ => {}
@@ -2021,6 +2063,7 @@ fn negotiation_refused(initial: bool, server_build: Option<&str>, error: &str) -
         Some(text) => Reason {
             text: text.plain(),
             key: Some(crate::build_mismatch::KEY.to_owned()),
+            exception: None,
         },
         None => Reason::plain(error),
     }
@@ -3284,7 +3327,7 @@ mod tests {
     #[test]
     fn lost_connections_read_like_vanillas_disconnect_reasons() {
         let lang = disconnect_language();
-        let lost = |e| connection_lost(e, &lang);
+        let lost = |e| connection_lost(e, &lang).text;
         assert_eq!(lost(horizon_protocol::Error::timed_out()), "Timed out");
         assert_eq!(
             lost(horizon_protocol::Error::end_of_stream()),
@@ -3293,6 +3336,14 @@ mod tests {
         assert_eq!(
             lost(horizon_protocol::Error::new("Bad VarInt")),
             "Internal Exception: Bad VarInt"
+        );
+        // createDisconnectionInfo: only the exception leaves a report (#20925).
+        let exception = |e| connection_lost(e, &lang).exception;
+        assert_eq!(exception(horizon_protocol::Error::timed_out()), None);
+        assert_eq!(exception(horizon_protocol::Error::end_of_stream()), None);
+        assert_eq!(
+            exception(horizon_protocol::Error::new("Bad VarInt")).as_deref(),
+            Some("Bad VarInt")
         );
     }
 
@@ -4734,7 +4785,7 @@ mod tests {
         assert!(
             matches!(
                 &bundle[2],
-                Event::Disconnected { reason, key: None, from_server: true }
+                Event::Disconnected { reason, key: None, from_server: true, .. }
                     if reason == "Closed by the server"
             ),
             "the disconnect is not after the events it closed"

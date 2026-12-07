@@ -2596,6 +2596,22 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     lan,
                     realm: false,
                 },
+                // ConfirmLinkScreen's callback: the parent screen returns, then the link opens
+                // or is copied.
+                crate::multiplayer::Outcome::OpenUri(url, back) => {
+                    self.set_mode(Mode::Multiplayer(*back));
+                    Action::OpenUri(url)
+                }
+                crate::multiplayer::Outcome::CopyText(url, back) => {
+                    self.set_mode(Mode::Multiplayer(*back));
+                    Action::CopyText(url)
+                }
+                crate::multiplayer::Outcome::OpenFolder(dir) => {
+                    if let Err(e) = crate::desktop::open_path(&dir) {
+                        log::warn!("Horizon: could not open {}: {e}", dir.display());
+                    }
+                    Action::None
+                }
                 crate::multiplayer::Outcome::None | crate::multiplayer::Outcome::Open(_) => {
                     Action::None
                 }

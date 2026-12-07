@@ -153,6 +153,19 @@ pub enum Screen {
         /// Back leads to the title screen, not the server list: the world was single player
         /// (`ClientCommonPacketListenerImpl.createDisconnectScreen` without `ServerData`).
         to_title: bool,
+        /// `DisconnectionDetails.report`: the disconnect report an exception left, which
+        /// Open Report Directory shows.
+        report: Option<PathBuf>,
+        /// `DisconnectionDetails.bugReportLink`: the server's `bug_report` link, which Report to
+        /// Server opens after asking.
+        bug_report: Option<String>,
+    },
+    /// `ConfirmLinkScreen.confirmLink(parent, uri, false)`: the untrusted link a button asks
+    /// about, the screen every answer returns to, and its three buttons as last drawn.
+    ConfirmLink {
+        url: String,
+        parent: Box<Screen>,
+        buttons: std::cell::Cell<[(f32, f32); 3]>,
     },
 }
 mod page;
@@ -225,6 +238,12 @@ pub enum Outcome {
     /// through `Title::set_mode`, so a mod's `screen_opening` answer is heard
     /// first.
     Open(Box<Screen>),
+    /// `ConfirmLinkScreen`'s yes: the browser opens the link, and the screen returns.
+    OpenUri(String, Box<Screen>),
+    /// `ConfirmLinkScreen`'s copy: the link to the clipboard, and the screen returns.
+    CopyText(String, Box<Screen>),
+    /// `Blaze3D.openPath`: Open Report Directory's folder.
+    OpenFolder(PathBuf),
 }
 
 /// The job of [`Screen::buttons`]'s button `id`, for the controller.
@@ -233,7 +252,7 @@ pub fn button_action(id: u8) -> Option<crate::widgets::Action> {
     match id {
         46 => Some(Action::Back),
         50 => Some(Action::Done),
-        51 | 53 | 57 | 59 => Some(Action::Cancel),
+        51 | 53 | 57 | 59 | CONFIRM_LINK_NO => Some(Action::Cancel),
         _ => None,
     }
 }
@@ -252,9 +271,18 @@ impl Screen {
             Self::Friend { .. } => "friends_join",
             Self::Page(form) => form.id(),
             Self::Disconnected { .. } => "disconnected",
+            Self::ConfirmLink { .. } => "confirm_link",
         }
     }
 }
+
+/// Disconnected's Report to Server and Open Report Directory.
+const REPORT_TO_SERVER: u8 = 61;
+const OPEN_REPORT_DIR: u8 = 62;
+/// ConfirmLinkScreen's yes, copy and no.
+const CONFIRM_LINK_YES: u8 = 63;
+const CONFIRM_LINK_COPY: u8 = 64;
+const CONFIRM_LINK_NO: u8 = 65;
 
 /// A button: x, y, width, label, enabled, id.
 pub type ButtonSpec = (f32, f32, f32, String, bool, u8);
@@ -897,16 +925,38 @@ impl Screen {
                     57,
                 ),
             ],
-            Self::Disconnected { retry, lines, .. } => {
-                let btn = disconnected_layout(h, lines.get(), retry.is_some()).buttons;
-                let mut v = vec![b(
+            Self::Disconnected {
+                retry,
+                lines,
+                report,
+                bug_report,
+                ..
+            } => {
+                let extra = disconnected_extra_buttons(report, bug_report);
+                let mut btn =
+                    disconnected_layout(h, lines.get(), retry.is_some(), extra.len()).buttons;
+                // DisconnectedScreen.init: Report to Server, then Open Report Directory, above
+                // Back, 200 wide with 2 of padding around each.
+                let mut v = Vec::new();
+                for (id, key, fallback) in extra {
+                    v.push(b(
+                        half(w) - 100.0,
+                        btn,
+                        200.0,
+                        &crate::lang::get_or(key, fallback),
+                        true,
+                        id,
+                    ));
+                    btn += 24.0;
+                }
+                v.push(b(
                     half(w) - 100.0,
                     btn,
                     200.0,
                     &crate::lang::get_or("gui.toMenu", "Back to Server List"),
                     true,
                     54,
-                )];
+                ));
                 if retry.is_some() {
                     v.push(b(
                         half(w) - 100.0,
@@ -922,6 +972,20 @@ impl Screen {
                 }
                 v
             }
+            // ConfirmLinkScreen.addButtons: Yes, Copy to Clipboard and No, 100 wide, where the
+            // last draw laid them out under the link.
+            Self::ConfirmLink { buttons, .. } => buttons
+                .get()
+                .into_iter()
+                .zip([
+                    (CONFIRM_LINK_YES, "gui.yes", "Yes"),
+                    (CONFIRM_LINK_COPY, "chat.copy", "Copy to Clipboard"),
+                    (CONFIRM_LINK_NO, "gui.no", "No"),
+                ])
+                .map(|((x, y), (id, key, fallback))| {
+                    b(x, y, 100.0, &crate::lang::get_or(key, fallback), true, id)
+                })
+                .collect(),
         }
     }
     /// An EditBox and its label: the label at `label_y` (one pixel in, in
@@ -1008,6 +1072,17 @@ impl Screen {
             Self::Disconnected { title, reason, .. } => ScreenInfo::new(
                 "multiplayer/disconnected",
                 join(&[&title.text(), &reason_plain(reason)]),
+            ),
+            // ConfirmScreen: its title and its message, the link.
+            Self::ConfirmLink { url, .. } => ScreenInfo::new(
+                "multiplayer/confirm_link",
+                join(&[
+                    &get(
+                        "chat.link.confirm",
+                        "Are you sure you want to open the following website?",
+                    ),
+                    url,
+                ]),
             ),
         }
     }
@@ -1522,6 +1597,8 @@ impl Screen {
                 reason,
                 retry,
                 lines,
+                report,
+                bug_report,
                 ..
             } => {
                 // DisconnectedScreen: the reason wraps to width - 50, rendered in the language
@@ -1529,7 +1606,12 @@ impl Screen {
                 let reason = reason_plain(reason);
                 let wrapped = wrap(&reason, (w.ceil() - 50.0).max(1.0), atlas);
                 lines.set(wrapped.len());
-                let l = disconnected_layout(h, wrapped.len(), retry.is_some());
+                let l = disconnected_layout(
+                    h,
+                    wrapped.len(),
+                    retry.is_some(),
+                    disconnected_extra_buttons(report, bug_report).len(),
+                );
                 centered(batch, &title.text(), l.title, rgba(170, 170, 170, 255));
                 for (i, line) in wrapped.iter().enumerate() {
                     centered(batch, line, l.message + i as f32 * 9.0, u32::MAX);
@@ -1537,6 +1619,15 @@ impl Screen {
                 if let Some(r) = retry {
                     let text = r.text(std::time::Instant::now());
                     centered(batch, &text, l.retry, rgba(170, 170, 170, 255));
+                }
+            }
+            Self::ConfirmLink { url, buttons, .. } => {
+                let layout = crate::confirm_screen::confirm_link_layout(atlas, (w, h), url, false);
+                for (line, x, y) in &layout.lines {
+                    batch.text_styled(atlas, line, *x, *y, u32::MAX, true);
+                }
+                if let [yes, copy, no] = layout.buttons[..] {
+                    buttons.set([yes, copy, no]);
                 }
             }
         }
@@ -1817,6 +1908,40 @@ impl Screen {
                 Some(51 | 53 | 54 | 57),
             ) => return Outcome::Open(Box::new(Self::list(saves))),
             (Self::Disconnected { retry, .. }, Some(55)) => *retry = None,
+            // ConfirmLinkScreen.confirmLink(this, bugReportLink, false).
+            (
+                Self::Disconnected {
+                    bug_report: Some(url),
+                    ..
+                },
+                Some(REPORT_TO_SERVER),
+            ) => {
+                return Outcome::Open(Box::new(Self::ConfirmLink {
+                    url: url.clone(),
+                    parent: Box::new(self.clone()),
+                    buttons: std::cell::Cell::new([(0.0, 0.0); 3]),
+                }));
+            }
+            // Blaze3D.openPath(report.getParent()).
+            (
+                Self::Disconnected {
+                    report: Some(report),
+                    ..
+                },
+                Some(OPEN_REPORT_DIR),
+            ) => {
+                if let Some(dir) = report.parent() {
+                    return Outcome::OpenFolder(dir.to_owned());
+                }
+            }
+            // ConfirmLinkScreen.confirmLinkNow's callback: yes opens the link, copy copies it,
+            // and every answer returns to the screen that asked.
+            (Self::ConfirmLink { url, parent, .. }, Some(id)) => match id {
+                CONFIRM_LINK_YES => return Outcome::OpenUri(url.clone(), parent.clone()),
+                CONFIRM_LINK_COPY => return Outcome::CopyText(url.clone(), parent.clone()),
+                CONFIRM_LINK_NO => return Outcome::Open(parent.clone()),
+                _ => {}
+            },
             (Self::Direct { address }, Some(52)) => {
                 let address = direct_address(address);
                 remember_direct_join(saves, &address);
@@ -2141,6 +2266,7 @@ impl Screen {
             | Self::Disconnected { to_title: true, .. } => Outcome::Back,
             // ConfirmScreen.keyPressed: Escape answers no.
             Self::ConfirmDelete { list, .. } => Outcome::Open(list.clone()),
+            Self::ConfirmLink { parent, .. } => Outcome::Open(parent.clone()),
             _ => Outcome::Open(Box::new(Self::list(saves))),
         }
     }
@@ -2186,10 +2312,31 @@ struct DisconnectedLayout {
 /// `DisconnectedScreen.init`: a vertical layout centred on the screen. The
 /// title and message cells pad 10 on each side, the buttons 2; the message
 /// is `lines` rows of 9, so the buttons always sit below it.
-fn disconnected_layout(h: f32, lines: usize, retry: bool) -> DisconnectedLayout {
+/// `DisconnectedScreen.init`'s buttons above Back: Report to Server when the server sent a
+/// `bug_report` link, Open Report Directory when a report was written; id, key and fallback.
+fn disconnected_extra_buttons(
+    report: &Option<PathBuf>,
+    bug_report: &Option<String>,
+) -> Vec<(u8, &'static str, &'static str)> {
+    let mut extra = Vec::new();
+    if bug_report.is_some() {
+        extra.push((REPORT_TO_SERVER, "gui.report_to_server", "Report to Server"));
+    }
+    if report.is_some() {
+        extra.push((
+            OPEN_REPORT_DIR,
+            "gui.open_report_dir",
+            "Open Report Directory",
+        ));
+    }
+    extra
+}
+
+/// `extra`: how many buttons sit above Back ([`disconnected_extra_buttons`]).
+fn disconnected_layout(h: f32, lines: usize, retry: bool, extra: usize) -> DisconnectedLayout {
     let message_h = lines as f32 * 9.0 + 20.0;
     let retry_h = if retry { 13.0 } else { 0.0 };
-    let buttons = if retry { 48.0 } else { 24.0 };
+    let buttons = 24.0 * (1 + usize::from(retry) + extra) as f32;
     let top = half(h - (29.0 + message_h + retry_h + buttons));
     DisconnectedLayout {
         title: top + 10.0,
@@ -2517,11 +2664,13 @@ mod tests {
             retry: None,
             lines: std::cell::Cell::new(1),
             to_title: false,
+            report: None,
+            bug_report: None,
         };
         assert_eq!(at(&lost, 427.0, 253.0), [(113.0, 145.0)]);
         // Taller messages push the button down instead of under the text.
-        let l1 = disconnected_layout(253.0, 1, false);
-        let l6 = disconnected_layout(253.0, 6, false);
+        let l1 = disconnected_layout(253.0, 1, false, 0);
+        let l6 = disconnected_layout(253.0, 6, false, 0);
         assert!(l6.buttons >= l6.message + 6.0 * 9.0);
         assert!(l1.buttons >= l1.message + 9.0);
         // centeredText: `width / 2 - font.width(text) / 2`.
@@ -3064,6 +3213,8 @@ mod tests {
             retry: None,
             lines: std::cell::Cell::new(1),
             to_title,
+            report: None,
+            bug_report: None,
         };
         let size = (427.0, 240.0);
         assert!(matches!(
@@ -3075,6 +3226,84 @@ mod tests {
             lost(false).click(Some(54), 0.0, 0.0, size, &saves),
             Outcome::Open(list) if matches!(*list, Screen::List { .. })
         ));
+    }
+
+    /// #20925: `DisconnectedScreen.init` with a report and a bug report link puts Report to
+    /// Server, then Open Report Directory, above Back. Report to Server asks with
+    /// `ConfirmLinkScreen` (untrusted), whose answers return to the disconnect screen; Open
+    /// Report Directory opens the report's folder.
+    #[test]
+    fn a_disconnect_report_and_a_bug_link_get_their_buttons() {
+        let saves = std::env::temp_dir().join(format!(
+            "horizon-mp-disconnect-report-{}",
+            std::process::id()
+        ));
+        let url = "https://example.com/bugs";
+        let report = PathBuf::from("game")
+            .join("debug")
+            .join("disconnect-x-client.txt");
+        let mut screen = Screen::Disconnected {
+            reason: Text::literal("Network Protocol Error"),
+            retry: None,
+            lines: std::cell::Cell::new(1),
+            to_title: false,
+            report: Some(report.clone()),
+            bug_report: Some(url.to_owned()),
+        };
+        let buttons: Vec<(f32, u8)> = screen
+            .buttons(427.0, 253.0)
+            .iter()
+            .map(|b| (b.1, b.5))
+            .collect();
+        assert_eq!(
+            buttons,
+            [
+                (121.0, REPORT_TO_SERVER),
+                (145.0, OPEN_REPORT_DIR),
+                (169.0, 54)
+            ]
+        );
+        let size = (427.0, 253.0);
+        assert!(matches!(
+            screen.click(Some(OPEN_REPORT_DIR), 0.0, 0.0, size, &saves),
+            Outcome::OpenFolder(dir) if dir == Path::new("game").join("debug")
+        ));
+        let lost = screen.clone();
+        click(&mut screen, Some(REPORT_TO_SERVER), 0.0, 0.0, size, &saves);
+        assert!(matches!(&screen, Screen::ConfirmLink { url: u, .. } if u == url));
+        assert!(matches!(
+            screen.click(Some(CONFIRM_LINK_YES), 0.0, 0.0, size, &saves),
+            Outcome::OpenUri(u, back) if u == url && matches!(*back, Screen::Disconnected { .. })
+        ));
+        assert!(matches!(
+            screen.click(Some(CONFIRM_LINK_COPY), 0.0, 0.0, size, &saves),
+            Outcome::CopyText(u, _) if u == url
+        ));
+        assert!(
+            matches!(screen.escape(&saves), Outcome::Open(back) if matches!(*back, Screen::Disconnected { .. }))
+        );
+        click(&mut screen, Some(CONFIRM_LINK_NO), 0.0, 0.0, size, &saves);
+        assert!(matches!(
+            screen,
+            Screen::Disconnected {
+                bug_report: Some(_),
+                report: Some(_),
+                ..
+            }
+        ));
+        // Without either, Back stays alone.
+        let Screen::Disconnected { reason, .. } = lost else {
+            unreachable!()
+        };
+        let plain = Screen::Disconnected {
+            reason,
+            retry: None,
+            lines: std::cell::Cell::new(1),
+            to_title: false,
+            report: None,
+            bug_report: None,
+        };
+        assert_eq!(plain.buttons(427.0, 253.0).len(), 1);
     }
 
     #[test]
@@ -3093,6 +3322,8 @@ mod tests {
                 retry: None,
                 lines: std::cell::Cell::new(1),
                 to_title: false,
+                report: None,
+                bug_report: None,
             };
             assert_eq!(
                 translated.narration().title,
@@ -3104,6 +3335,8 @@ mod tests {
                 retry: None,
                 lines: std::cell::Cell::new(1),
                 to_title: false,
+                report: None,
+                bug_report: None,
             };
             assert_eq!(plain.narration().title, "Connexion perdue. You were kicked");
         });
@@ -3204,6 +3437,8 @@ mod tests {
                 retry: None,
                 lines: std::cell::Cell::new(1),
                 to_title: false,
+                report: None,
+                bug_report: None,
             }
         });
         let ((), _missed) = crate::lang::scoped(english, || {

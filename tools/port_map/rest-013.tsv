@@ -138,5 +138,5 @@ ServerFunctionLibrary.reload	port	crates/horizon-client/src/game/administration/
 ServerFunctionLibrary.readLines	inline	crates/horizon-client-render/src/datapack.rs::parse_function	splits the function text into lines
 ServerFunctionManager.executeTagFunctions	port	crates/horizon-client/src/game/administration/functions.rs::Game::tick_functions	runs the functions of a tag
 ServerFunctionManager.execute	port	crates/horizon-client/src/game/administration/functions.rs::Game::run_function	runs one function as the sender
-ServerLinks.findKnownType	missing		minor: no lookup by known link type; only the bug-report link is sent (dedicated.rs)
+ServerLinks.findKnownType	port	crates/horizon-client/src/game/network/server_links.rs::bug_report_link	the client's only lookup, BUG_REPORT, for the disconnect report and screen
 ServerLinks.untrust	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	links are built as ServerLink entries for the net config, after valid_untrusted_uri

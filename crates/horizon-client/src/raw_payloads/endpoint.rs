@@ -195,6 +195,7 @@ impl Endpoint {
                     reason: reason.plain(),
                     key: None,
                     from_server: false,
+                    exception: None,
                 });
                 if let Some(writer) = writer.lock().unwrap().as_ref() {
                     writer.shutdown();
