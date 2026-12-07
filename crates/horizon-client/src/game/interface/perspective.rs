@@ -985,9 +985,9 @@ impl Game<'_> {
         }
         // The post hooks, whether or not the layers drew (a spectator draws none).
         self.mod_render_post(m, Some(who), parts, alpha as f32, camera, packed, out);
-        // Entity.isCurrentlyGlowing on a client: shared flag 6 (`own_glowing`).
-        let vanilla = self
-            .own_glowing()
+        // Minecraft.shouldEntityAppearGlowing: shared flag 6 (`own_glowing`), or a
+        // spectator holding Highlight Players.
+        let vanilla = (self.own_glowing() || self.spectator_highlights("minecraft:player"))
             .then(|| super::glowing::team_color(self.own_team()));
         let id = u32::try_from(self.own_entity_id()).unwrap_or(0);
         if let Some(color) = self.entity_outline(id, "minecraft:player", vanilla) {

@@ -288,3 +288,37 @@ fn an_invisible_mob_keeps_its_armour_and_eyes() {
         "the drowned's outer layer hides with its body"
     );
 }
+
+/// `Minecraft.shouldEntityAppearGlowing`: a spectator holding Highlight Players
+/// (`key.spectatorOutlines`) sees every player with the glowing outline in its team
+/// colour (white with no team), and no other entity (#20922).
+#[test]
+#[ignore = "daily"]
+fn a_spectator_holding_highlight_players_outlines_players() {
+    let mut game = game();
+    game.player = Some(
+        horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(6.5, 64.0, 6.5)).unwrap(),
+    );
+    let player_kind = crate::game::perspective::player_type(&root()).unwrap();
+    let other = Mob::new(2, player_kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+    let types = MobTypes::load(&root()).unwrap();
+    let pig = Mob::new(
+        3,
+        Arc::new(types.types["minecraft:pig"].clone()),
+        Vec3::new(2.5, 64.0, 0.5),
+        0.0,
+    );
+    game.settings
+        .keys
+        .set("key.spectatorOutlines", "key.keyboard.r");
+    game.physical_keys.insert(winit::keyboard::KeyCode::KeyR);
+
+    // Held, but not a spectator: nothing glows.
+    assert_eq!(game.mob_outline(&other), None);
+    game.set_mode(GameMode::Spectator);
+    assert_eq!(game.mob_outline(&other), Some(0xFF_FFFF));
+    assert_eq!(game.mob_outline(&pig), None, "only players are highlighted");
+    // Released: the outline goes with it.
+    game.physical_keys.clear();
+    assert_eq!(game.mob_outline(&other), None);
+}
