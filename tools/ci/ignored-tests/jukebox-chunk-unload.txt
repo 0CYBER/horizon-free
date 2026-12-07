@@ -1,0 +1,3 @@
+# A jukebox's songs stop when its chunk unloads, on a client and on a server (#20698).
+horizon-client game::jukebox::jukebox_tests::a_client_stops_a_jukebox_song_when_its_column_unloads lib daily resources
+horizon-client game::jukebox::jukebox_tests::a_server_chunk_unload_stops_its_jukeboxes_for_the_players_around lib daily resources

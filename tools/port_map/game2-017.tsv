@@ -90,6 +90,7 @@ JukeboxBlockEntity.setTheItem	port	crates/horizon-client/src/game/blocks/jukebox
 JukeboxBlockEntity.canPlaceItem	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::can_place	a playable disc into the empty single slot (`Jukebox.items`, which `BlockEntity.slots` now exposes), so a hopper reaches a jukebox
 JukeboxBlockEntity.setSongItemWithoutPlaying	skip:other		@VisibleForTesting setter; no player behaviour
 JukeboxBlockEntity.tryForcePlaySong	skip:other		@VisibleForTesting hook; no player behaviour
+JukeboxBlockEntity.setRemoved	port	crates/horizon-client/src/game/blocks/jukebox.rs::Game::client_jukeboxes_removed	a client's column that unloads or is replaced stops its jukeboxes' songs (level event 1011); the server's chunk unload is `Game::server_jukeboxes_unloaded`, a broken jukebox the spill's `jukebox_stopped`
 LecternBlockEntity.hasBook	inline	crates/horizon-client/src/game/interface/books.rs::Game::use_lectern	book-present check before a book is placed
 LecternBlockEntity.onBookItemRemove	port	crates/horizon-client/src/game/interface/books.rs::Game::lectern_menu_done	book gone: has_book off, container changed
 LecternBlockEntity.resolveBook	port	crates/horizon-client/src/game/interface/books.rs::Game::resolve_lectern_book	setBook resolves a book put on the lectern and the first open resolves a saved one; selectors and scores resolve at the lectern's centre, with its placer as the entity

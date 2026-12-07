@@ -267,3 +267,65 @@ fn only_a_saved_clock_brings_a_song_back() {
         "a record alone is no song"
     );
 }
+
+/// `ClientLevel.unload` -> `LevelChunk.clearAllBlockEntities` ->
+/// `JukeboxBlockEntity.setRemoved`: a client that lets a column go runs level
+/// event 1011 for its jukebox, so the song stops (#20698). A server's client
+/// kept the song until it ended, fading with distance and loud again on return.
+#[test]
+#[ignore = "daily"]
+fn a_client_stops_a_jukebox_song_when_its_column_unloads() {
+    let Some((started, playing_after)) = with_game(|game| {
+        place_jukebox(game, true);
+        game.world
+            .block_entities
+            .insert((0, 64, 0), BlockEntity::Jukebox(Jukebox::default()));
+        game.start_song([0, 64, 0], "minecraft:cat");
+        let started = game.jukebox_sounds.contains_key(&(0, 64, 0));
+        game.client_chunk_unload(0, 0, true);
+        (started, game.jukebox_sounds.contains_key(&(0, 64, 0)))
+    }) else {
+        return;
+    };
+    assert!(started, "the song plays before the column goes");
+    assert!(!playing_after, "the song stops with its column");
+}
+
+/// `ServerLevel.unload` -> `clearAllBlockEntities` -> `JukeboxBlockEntity.setRemoved`
+/// on a server: `JUKEBOX_STOP_PLAY` at the jukebox, then level event 1011 to the
+/// players around it, whether a song played or not.
+#[test]
+#[ignore = "daily"]
+fn a_server_chunk_unload_stops_its_jukeboxes_for_the_players_around() {
+    use horizon_core::position::BlockPos;
+    use horizon_world::level::LevelEvent;
+    let Some((state, events)) = with_game(|game| {
+        let state = place_jukebox(game, false);
+        game.world
+            .block_entities
+            .insert((0, 64, 0), BlockEntity::Jukebox(Jukebox::default()));
+        let chunk = game.world.chunks.get(&(0, 0)).cloned().unwrap();
+        game.level_events.clear();
+        game.server_jukeboxes_unloaded(&[chunk]);
+        (state, std::mem::take(&mut game.level_events))
+    }) else {
+        return;
+    };
+    let at = BlockPos::new(0, 64, 0);
+    assert_eq!(
+        events,
+        vec![
+            LevelEvent::GameEvent {
+                pos: at,
+                event: "minecraft:jukebox_stop_play",
+                state: Some(state),
+            },
+            LevelEvent::LevelEvent {
+                id: 1011,
+                pos: at,
+                data: 0,
+                source: None,
+            },
+        ]
+    );
+}
