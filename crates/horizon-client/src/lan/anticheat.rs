@@ -187,9 +187,9 @@ const GROUND_GRACE: u64 = 10;
 pub(super) enum GroundRefusal {
     /// Flagged and dropped.
     Dropped,
-    /// Dropped without a flag: the same claim again, standing still where one was dropped. The move
-    /// counts toward vanilla's floating kick and the client is told the blocks under it, as for a
-    /// claim that stands.
+    /// Dropped without a flag: the same claim again, standing still where one was dropped, or one
+    /// made before the client could hear the blocks under it (`Hub::ghost_grace`). The move counts
+    /// toward vanilla's floating kick and the client is told the blocks under it.
     Again,
     /// Flagged, and the player kicked: the move is refused.
     Kicked,
@@ -397,7 +397,10 @@ impl Hub {
         }
         // The same claim again, standing still where one was dropped: dropped again, without a flag.
         // A client on a block the server doesn't have sends one with every turn of its head.
-        if still && self.guests[i].anticheat.ground_refused == Some(to) {
+        // A client on a block the server doesn't have (a ghost block) was just told what is under
+        // it: until that arrives, every move claims the ground again.
+        if (still && self.guests[i].anticheat.ground_refused == Some(to)) || self.ghost_grace(i, to)
+        {
             let logs_only = self.anticheat.as_deref()?.config.ground.setback == 0.0;
             return (!logs_only).then_some(GroundRefusal::Again);
         }
