@@ -1,0 +1,1 @@
+horizon-client game::creatures::spectator_view_tests::an_invisible_mob_keeps_its_armour_and_eyes lib daily resources

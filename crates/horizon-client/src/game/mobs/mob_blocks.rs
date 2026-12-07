@@ -240,7 +240,8 @@ impl Game<'_> {
     /// antenna slot (a flower, or any block item), drawn at the antenna by
     /// `CopperGolemModel.applyBlockOnAntennaTransform` with `NO_OVERLAY`. Only
     /// the block's default state with the item's `block_state` component
-    /// applied (`BlockItemStateProperties.apply`).
+    /// applied (`BlockItemStateProperties.apply`). It has no `isInvisible` check: the block
+    /// stays on an invisible golem.
     fn antenna_block_geometry(
         &self,
         mob: &Mob,
@@ -249,7 +250,7 @@ impl Game<'_> {
         light: u32,
         out: &mut Vec<Vertex>,
     ) {
-        if mob.species() != Species::CopperGolem || mob.is_invisible() {
+        if mob.species() != Species::CopperGolem {
             return;
         }
         let Some(stack) = mob.saddle_item() else {
@@ -294,7 +295,8 @@ impl Game<'_> {
         self.block_layer_vertices(state, 42, t, light, out);
     }
     /// `IronGolemFlowerLayer`: the poppy in the right arm while the golem
-    /// offers it (`getOfferFlowerTick() > 0`), drawn with `NO_OVERLAY`.
+    /// offers it (`getOfferFlowerTick() > 0`), drawn with `NO_OVERLAY`, an invisible golem's too
+    /// (the layer has no `isInvisible` check).
     fn golem_flower_geometry(
         &self,
         mob: &Mob,
@@ -304,7 +306,7 @@ impl Game<'_> {
         out: &mut Vec<Vertex>,
     ) {
         use glam::{Mat4, Vec3};
-        if mob.species() != Species::IronGolem || mob.extra.counter <= 0 || mob.is_invisible() {
+        if mob.species() != Species::IronGolem || mob.extra.counter <= 0 {
             return;
         }
         let Some(state) = self.pack.assets.registry.default_state("minecraft:poppy") else {
