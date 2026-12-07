@@ -672,14 +672,14 @@ impl Game<'_> {
         let from = Vec3::new(sweep.from[0], sweep.from[1], sweep.from[2]);
         let mut victims = Vec::new();
         for g in &host.hub.guests {
-            if host.hub.here(g)
+            // The distance first: it rules out all but the few nearby before the level's name is compared.
+            if Vec3::new(g.position[0], g.position[1], g.position[2]).distance_squared(from) < 9.0
+                && host.hub.here(g)
                 && g.loaded
                 && !g.dead
                 && !g.spectator()
                 && sweep.attacker != Some(g.conn)
                 && guest_bounds(g).intersects(sweep.hit_box)
-                && Vec3::new(g.position[0], g.position[1], g.position[2]).distance_squared(from)
-                    < 9.0
             {
                 let team = self.score.board.players_team(&g.name).cloned();
                 victims.push((Victim::Guest(g.conn), g.entity_id, team));

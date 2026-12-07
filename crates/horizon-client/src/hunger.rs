@@ -117,7 +117,7 @@ impl PlayerMotion {
             sync_velocity: &mut h.sync_velocity,
             game_time: h.game_time,
             events: &mut self.events,
-            status: self.status.clone(),
+            status: &self.status,
             random: &mut self.random,
         };
         h.food.tick(&mut world)
@@ -144,7 +144,9 @@ struct TickWorld<'a> {
     /// Resistance, fire resistance and armor protection (effects.rs): the
     /// starvation hurt is a `LivingEntity.hurtServer` like any other, so its
     /// `onMobHurt` (Infested) and magic absorb see them.
-    status: crate::effects::StatusFlags,
+    /// Borrowed: the food tick runs for every player every tick, and only
+    /// a starvation hurt needs its own copy.
+    status: &'a crate::effects::StatusFlags,
     random: &'a mut horizon_core::random::EntityRandom,
 }
 impl FoodWorld for TickWorld<'_> {
