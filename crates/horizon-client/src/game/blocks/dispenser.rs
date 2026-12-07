@@ -1331,6 +1331,11 @@ impl Game<'_> {
             });
             return;
         }
+        // `TridentItem.asProjectile`: a thrown trident, not a snowball.
+        if item == "minecraft:trident" {
+            self.shoot_trident_item(at, dir, stack, power, uncertainty, None);
+            return;
+        }
         // Projectile.shoot spreads the shot with the projectile's own random.
         match item.as_str() {
             "minecraft:experience_bottle"

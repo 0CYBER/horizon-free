@@ -351,6 +351,61 @@ impl Game<'_> {
         .in_source(SoundSource::Players);
         self.play_bound_sound(throw, id, None);
     }
+    /// `TridentItem.asProjectile` and `Projectile.spawnProjectileUsingShoot`:
+    /// a `ThrownTrident` of one of `stack` at `at` (its loyalty read from the
+    /// item, `Pickup.ALLOWED`), shot along `dir` with its own random, then
+    /// `setOwner` (`owner`'s UUID; an ominous item spawner's is gone by the
+    /// trident's first tick, so nobody owns it then). No throw sound.
+    pub(in crate::game) fn shoot_trident_item(
+        &mut self,
+        at: Vec3,
+        dir: [f64; 3],
+        stack: &ItemStack,
+        power: f32,
+        uncertainty: f32,
+        owner: Option<[i32; 4]>,
+    ) {
+        let one = ItemStack {
+            count: 1,
+            ..stack.clone()
+        };
+        let mut t = ThrownTrident::remote(self.take_entity_id(), at, 0.0, 0.0);
+        // The constructor's `getLoyaltyFromItem` draws from the level's random.
+        t.loyalty = loyalty_from_item(
+            &world_stations!(self).enchantments,
+            &one,
+            &mut self.world.random,
+        );
+        t.stack = one;
+        t.pickup = Pickup::Allowed;
+        let mut shot = horizon_client::projectiles::Projectile::new(
+            horizon_client::projectiles::ProjectileKind::Trident,
+            at,
+            None,
+        );
+        shot.shoot_own(dir, power, uncertainty);
+        t.velocity = shot.velocity;
+        t.yaw = shot.yaw;
+        t.pitch = shot.pitch;
+        t.random = shot.random.0;
+        if let Some(uuid) = shot.uuid {
+            self.persist.uuids.insert(t.id, uuid);
+        }
+        t.owner_uuid = owner;
+        self.tridents.push(t);
+    }
+    /// `settle_dealt_absorbed` for the player who threw a trident: a LAN guest's own
+    /// statistics are only reachable inside `as_guest`, so the host is not credited.
+    fn thrower_dealt_absorbed(&mut self, guest: Option<u32>) {
+        let Some(conn) = guest.filter(|c| self.lan_acting != Some(*c)) else {
+            self.settle_dealt_absorbed(true);
+            return;
+        };
+        let entered = self.as_guest(conn, |g| g.settle_dealt_absorbed(true));
+        if entered.is_none() {
+            self.settle_dealt_absorbed(false);
+        }
+    }
     /// The thrower's `PLAYER_HURT_ENTITY` for a trident hit: run as the
     /// guest that threw it, and not at all once they have left.
     fn thrower_hit(
