@@ -3206,6 +3206,13 @@ impl Game<'_> {
         if event == 16 && self.options.execution_role.is_client() {
             self.zombie_villager_cure_sound(id as u32);
         }
+        // Event 32: a window that simulates the world itself wobbles the
+        // stand and hears its hit (ArmorStand.handleEntityEvent).
+        if event == super::armor_stands::ARMOR_STAND_HIT_EVENT
+            && self.options.execution_role.is_client()
+        {
+            self.armor_stand_hit_event(id as u32);
+        }
         // Event 63: a sniffer's digging sound loop starts (ClientPacketListener.handleEntityEvent 63).
         if event == 63 && self.options.execution_role.is_client() {
             self.start_sniffer_digging_sound(id as u32);

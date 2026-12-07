@@ -346,6 +346,9 @@ fn a_player_attack_from_damage_wobbles_then_breaks_the_stand() {
         r#",equipment:{head:{id:"minecraft:diamond_helmet",count:1}}"#,
     );
     assert!(game.run_command("summon pig 14.5 100 2.5 {NoAI:1b}"));
+    let id = game.armor_stands[0].id as i32;
+    game.lan_entity_events.clear();
+    game.audio.capture = Some(Vec::new());
     // First hit: hurtServer sets lastHit and returns true; the stand stays.
     let (ok, said) = say(
         &mut game,
@@ -356,6 +359,17 @@ fn a_player_attack_from_damage_wobbles_then_breaks_the_stand() {
     assert!(game.run_command(&format!("execute if entity {STAND}")));
     assert_eq!(items(&mut game), "Test failed");
     assert_eq!(game.armor_stands[0].last_hit, game.world.game_time);
+    // `broadcastEntityEvent(this, 32)`: the clients wobble the stand and play
+    // its hit sound; the server plays none itself (#20907).
+    assert_eq!(game.lan_entity_events, [(id, 32)]);
+    let sounds = game.audio.capture.take().unwrap();
+    assert!(
+        !sounds
+            .iter()
+            .any(|s| s.event == "minecraft:entity.armor_stand.hit"),
+        "{:?}",
+        sounds.iter().map(|s| &s.event).collect::<Vec<_>>()
+    );
     // A second hit within five ticks breaks it (brokenByPlayer): the stand
     // item and its helmet drop.
     assert!(game.run_command(&format!(

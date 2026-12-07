@@ -22,6 +22,9 @@ use horizon_core::{
 };
 use std::{collections::HashMap, sync::Arc};
 pub(super) const TYPE_ID: &str = "minecraft:armor_stand";
+/// `ArmorStand.handleEntityEvent` 32: a first hit, which wobbles the stand and
+/// plays its hit sound on each client.
+pub(super) const ARMOR_STAND_HIT_EVENT: i8 = 32;
 /// Build the living-drops input at the loot-source boundary, before equipment pops.
 fn armor_stand_dying_drops<'a>(
     stand: &ArmorStand,
@@ -1022,6 +1025,25 @@ impl Game<'_> {
             Some(super::commands::Target::Player),
         )
     }
+    /// `ArmorStand.handleEntityEvent` 32 on a client: the hit sound, played
+    /// locally on the stand's source (`NEUTRAL`, 0.3, 1.0), and `lastHit` set
+    /// to the level's game time, which starts `ArmorStandRenderer`'s wobble.
+    pub(super) fn armor_stand_hit_event(&mut self, id: u32) {
+        let time = self.world.game_time;
+        let Some(a) = self.armor_stands.iter_mut().find(|a| a.id == id) else {
+            return;
+        };
+        a.last_hit = time;
+        let at = [a.position.x, a.position.y, a.position.z];
+        // `Level.playLocalSound`: heard on this client.
+        self.audio.play_on(
+            horizon_client::sound_engine::NEUTRAL,
+            "minecraft:entity.armor_stand.hit",
+            Some(at),
+            0.3,
+            1.0,
+        );
+    }
     /// The end of `ArmorStand.hurtServer` for a source in
     /// `#can_break_armor_stand` or `#always_kills_armor_stands`, which returns
     /// true: a creative causing player breaks the stand at once; otherwise the
@@ -1049,10 +1071,12 @@ impl Game<'_> {
             return true;
         }
         if time - self.armor_stands[i].last_hit > 5 && !always_kills {
-            // First hit: entity event 32, the wobble and the hit sound, then
+            // First hit: `broadcastEntityEvent(this, 32)`, whose clients play
+            // the hit sound and wobble the stand (`handleEntityEvent`); the
+            // server plays no sound itself. Then
             // gameEvent(ENTITY_DAMAGE, the causing entity).
-            self.audio
-                .play("minecraft:entity.armor_stand.hit", Some(at), 0.3, 1.0);
+            let id = self.armor_stands[i].id as i32;
+            self.lan_entity_event(id, ARMOR_STAND_HIT_EVENT, at);
             self.stand_game_event("minecraft:entity_damage", at, by);
             self.armor_stands[i].last_hit = time;
             return true;
@@ -2695,6 +2719,9 @@ fn usable_equipment_slot(stand: &ArmorStand, wanted: usize) -> usize {
 #[cfg(test)]
 #[path = "armor_stands/burn_drop_tests.rs"]
 mod burn_drop_tests;
+#[cfg(test)]
+#[path = "armor_stands/hit_event_tests.rs"]
+mod hit_event_tests;
 #[cfg(test)]
 #[path = "armor_stands/swap_tests.rs"]
 mod swap_tests;
