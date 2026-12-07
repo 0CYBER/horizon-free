@@ -1,0 +1,1 @@
+horizon-client game::stand_command_hurt_tests::an_adventure_player_cannot_punch_the_stand_to_pieces lib daily resources
