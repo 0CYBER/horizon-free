@@ -1074,6 +1074,8 @@ impl Game<'_> {
                 }
                 self.remote_fangs_event(p.id as u32, p.event);
                 self.remote_boat_event(p.id, p.event);
+                // FishingHook.handleEntityEvent 31: a reeled-in hook pulls this player.
+                self.remote_hook_event(p.id, p.event);
                 // MinecartTNT.handleEntityEvent 70: prime the fuse the window draws.
                 self.remote_tnt_cart_event(p.id, p.event);
                 // Arrow.handleEntityEvent 0: a tipped arrow's burst of particles.

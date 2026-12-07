@@ -16,7 +16,7 @@ FishingHook.onHitBlock	port	crates/horizon-client/src/game/items/fishing.rs::Gam
 FishingHook.setHookedEntity	port	crates/horizon-client/src/game/items/fishing.rs::Game::tick_fishing	Hooked(id) state; the id goes out as meta 8 in Hook::track
 FishingHook.getOpenWaterTypeForArea	inline	crates/horizon-client/src/game/items/fishing.rs::Game::calculate_open_water	the area is walked layer by layer and folded into the layer check
 FishingHook.getOpenWaterTypeForBlock	port	crates/horizon-client/src/game/items/fishing.rs::Game::open_water_type	air or lily pad above water, still water source inside, anything else invalid
-FishingHook.handleEntityEvent	inline	crates/horizon-client/src/game/items/fishing.rs::Game::retrieve_hook	event 31 pull: retrieve_hook pulls the hooked mob, item or player when the rod is reeled in
+FishingHook.handleEntityEvent	port	crates/horizon-client/src/game/items/fishing.rs::Game::remote_hook_event	event 31 on a server's client pulls this player or the vehicle it steers; Horizon's own server pulls in retrieve_hook
 FishingHook.getPlayerOwner	skip:other		owner is implicit: the host's hook is self.hook and a guest's is in that guest's play state
 FishingHook.getAddEntityPacket	port	crates/horizon-client/src/game/items/fishing.rs::Hook::track	add-entity payload: the owner entity id is the bobber's data field
 LlamaSpit.onHitEntity	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	spit hit: 1.0 damage with the spit source to a player (mob_hits_player) or a mob

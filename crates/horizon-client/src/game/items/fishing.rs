@@ -206,6 +206,10 @@ fn pull_item(item: &mut horizon_client::entities::ItemEntity, delta: Vec3) {
     item.needs_sync = true;
 }
 /// `FishingHook.pullEntity`: add a tenth of the vector from the hook to its owner.
+/// The entity event `FishingHook.retrieve` broadcasts when it pulls what the
+/// hook holds (`handleEntityEvent` runs `pullEntity` on the client).
+pub(super) const HOOK_PULL_EVENT: i8 = 31;
+
 fn pull_hooked(velocity: Vec3, hook: Vec3, owner: Vec3) -> Vec3 {
     Vec3::new(
         velocity.x + (owner.x - hook.x) * 0.1,
@@ -1942,6 +1946,47 @@ impl Game<'_> {
         }
     }
 
+    /// `FishingHook.handleEntityEvent(31)`: the server reeled in another
+    /// player's hook (`FishingHook.retrieve`), and `pullEntity` moves what it
+    /// hooked where that entity is simulated. On a client that is this player
+    /// and the vehicle it controls (`Entity.canSimulateMovement`): a server
+    /// leaves a player's own movement to its client, so without this a rod
+    /// never pulls the player on a vanilla server.
+    pub(super) fn remote_hook_event(&mut self, id: i32, event: i8) {
+        if event != HOOK_PULL_EVENT {
+            return;
+        }
+        let Some(own) = self.remote.as_ref().map(|r| r.entity_id as u32) else {
+            return;
+        };
+        let Some(h) = self.remote_hooks.iter().find(|h| h.id == id as u32) else {
+            return;
+        };
+        let State::Hooked(hooked) = h.state else {
+            return;
+        };
+        // `getOwner() != null`: the angler must be in this client's level.
+        let Some(owner) = self.mobs.iter().find(|m| m.id == h.owner).map(|m| m.position) else {
+            return;
+        };
+        let hook = h.position;
+        let pulled = |v: Vec3| pull_hooked(v, hook, owner);
+        if hooked == own {
+            if let Some(p) = self.player.as_mut() {
+                p.velocity = pulled(p.velocity);
+            }
+        } else if self.controls_boat(hooked)
+            && let Some(i) = self.boats.iter().position(|b| b.id == hooked)
+        {
+            // `controls_boat` holds for any vehicle it steers first: a mount falls through.
+            self.boats.update(i, |b| b.velocity = pulled(b.velocity));
+        } else if self.driven_mount().is_some_and(|m| m.id == hooked)
+            && let Some(m) = self.mob_index.get_mut(&mut self.mobs, hooked)
+        {
+            m.velocity = pulled(m.velocity);
+        }
+    }
+
     /// `Entity.lerpMotion` for a hook a server tracks: the motion its own tick
     /// moves it on with between the tracker's updates.
     pub(super) fn remote_hook_motion(&mut self, id: u32, v: Vec3) -> bool {
@@ -2639,3 +2684,7 @@ mod fishing_air_tests;
 #[cfg(test)]
 #[path = "fishing_tests/fishing_catch_tests.rs"]
 mod fishing_catch_tests;
+
+#[cfg(test)]
+#[path = "fishing_tests/remote_pull_tests.rs"]
+mod remote_pull_tests;
