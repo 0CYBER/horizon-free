@@ -2273,37 +2273,33 @@ fn swap_with_equipment_slot(
         to_inventory: current,
     }
 }
-/// `Equippable.swapWithEquipmentSlot`'s armour slot for `stack`: the stack's
-/// own `equippable` component (a saved one, or the server's patch), else its
-/// item's, and only while it is swappable.
+/// `Equippable.swapWithEquipmentSlot`'s armour slot for `stack`: the slot of
+/// the stack's own `equippable` component (a saved one, or the server's patch),
+/// else its item's, whatever else the component holds, and only while it is
+/// swappable and `canBeEquippedBy` the player. `tags` are the entity type tags
+/// a `#tag` in `allowed_entities` names, `builtin` the registries a server's
+/// patch names entity types by.
 pub(super) fn hand_equip_slot(
     stack: &ItemStack,
     items: &crate::items::Items,
+    tags: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    builtin: Option<&horizon_protocol::registry::Builtin>,
 ) -> Option<(usize, &'static str)> {
     let equippable = horizon_client::item_sync::equippable(stack, items)?;
-    let actual = stack
-        .data()
-        .and_then(|data| data.other("minecraft:equippable"));
-    // Only adopt the default-allowed shape here. Restricted or otherwise
-    // shaped overrides keep their existing admission until supported.
-    let supported = actual.is_none_or(|tag| {
-        matches!(tag, horizon_core::nbt::Tag::Compound(map)
-            if map.keys().all(|key| matches!(key.to_string_lossy().as_str(), "slot" | "swappable")))
-            && matches!(tag.get("slot"), Some(horizon_core::nbt::Tag::String(_)))
-            && tag
-                .get("swappable")
-                .is_none_or(|flag| horizon_client::item_data::component_bool(flag).is_some())
-    });
-    let (slot, swappable) = if supported {
-        (equippable.slot.as_str(), equippable.swappable)
-    } else {
-        let info = items.get(&stack.item)?;
-        (info.equip_slot.as_deref()?, info.swappable)
-    };
-    if !swappable {
+    // Item.use swaps only a swappable component; Player.canUseSlot holds for
+    // every armour slot, and canBeEquippedBy reads allowed_entities.
+    if !equippable.swappable
+        || !horizon_client::item_sync::equippable_allows(
+            stack,
+            items,
+            "minecraft:player",
+            tags,
+            builtin,
+        )
+    {
         return None;
     }
-    Some(match slot {
+    Some(match equippable.slot.as_str() {
         "head" => (0, "head"),
         "chest" => (1, "chest"),
         "legs" => (2, "legs"),
@@ -2327,9 +2323,15 @@ fn stand_slot(items: &crate::items::Items, stack: &ItemStack) -> usize {
 
 #[cfg(test)]
 mod stack_equip_tests {
-    use super::{hand_equip_slot, stand_slot};
+    use super::stand_slot;
     use horizon_client::items::{ItemInfo, ItemStack, Items};
     use horizon_core::nbt::Tag;
+    use std::collections::{HashMap, HashSet};
+
+    /// `hand_equip_slot` with no entity type tags and no server.
+    fn hand_equip_slot(stack: &ItemStack, items: &Items) -> Option<(usize, &'static str)> {
+        super::hand_equip_slot(stack, items, &HashMap::new(), None)
+    }
 
     fn with_equippable(fields: Vec<(&str, Tag)>) -> ItemStack {
         let mut stack = ItemStack::new("minecraft:stick", 1);
@@ -2378,6 +2380,65 @@ mod stack_equip_tests {
         assert_eq!(hand_equip_slot(&removed, &items), None);
     }
 
+    /// `Equippable.swapWithEquipmentSlot` reads only the component's slot,
+    /// `swappable` and `allowed_entities`: a stick's own component with an
+    /// equip sound wears it, a helmet's moved to the chest goes there, and
+    /// `allowed_entities` leaving the player out (an id, a list, a `#tag`)
+    /// passes (#20737).
+    #[test]
+    fn a_right_click_wears_any_component_shape_the_player_is_allowed() {
+        let mut items = Items::for_tests(Default::default());
+        items.items.insert(
+            "minecraft:diamond_helmet".into(),
+            ItemInfo {
+                equip_slot: Some("head".into()),
+                ..Default::default()
+            },
+        );
+        let hat = with_equippable(vec![
+            ("slot", Tag::String("head".into())),
+            (
+                "equip_sound",
+                Tag::String("minecraft:item.armor.equip_gold".into()),
+            ),
+        ]);
+        assert_eq!(hand_equip_slot(&hat, &items), Some((0, "head")));
+
+        let helmet = |fields: Vec<(&str, Tag)>| {
+            let mut stack = ItemStack::new("minecraft:diamond_helmet", 1);
+            stack
+                .data_mut()
+                .set_other("minecraft:equippable", Some(Tag::compound(fields)));
+            stack
+        };
+        let moved = helmet(vec![
+            ("slot", Tag::String("chest".into())),
+            ("asset_id", Tag::String("minecraft:diamond".into())),
+        ]);
+        assert_eq!(hand_equip_slot(&moved, &items), Some((1, "chest")));
+
+        let head = || ("slot", Tag::String("head".into()));
+        let only = |allowed: Tag| helmet(vec![head(), ("allowed_entities", allowed)]);
+        let zombie = || Tag::String("minecraft:zombie".into());
+        let player = || Tag::String("player".into());
+        assert_eq!(hand_equip_slot(&only(zombie()), &items), None);
+        assert_eq!(hand_equip_slot(&only(Tag::List(vec![])), &items), None);
+        assert_eq!(
+            hand_equip_slot(&only(Tag::List(vec![zombie(), player()])), &items),
+            Some((0, "head"))
+        );
+        let tags = HashMap::from([(
+            "minecraft:wearers".to_owned(),
+            HashSet::from(["minecraft:player".to_owned()]),
+        )]);
+        let wearers = only(Tag::String("#wearers".into()));
+        assert_eq!(hand_equip_slot(&wearers, &items), None);
+        assert_eq!(
+            super::hand_equip_slot(&wearers, &items, &tags, None),
+            Some((0, "head"))
+        );
+    }
+
     /// `ArmorStand.interact` puts a stack in the slot its `equippable` names,
     /// not the one its item type names.
     #[test]
@@ -2418,7 +2479,9 @@ enum EquipUse {
 impl Game<'_> {
     /// `Equippable.swapWithEquipmentSlot`'s answer, without the swing.
     fn equip_from_hand_use(&mut self, stack: &ItemStack) -> EquipUse {
-        let Some((index, slot)) = hand_equip_slot(stack, self.items()) else {
+        let builtin = self.remote.as_ref().map(|r| &*r.builtin);
+        let tags = &world_stations!(self).enchantments.entity_tags;
+        let Some((index, slot)) = hand_equip_slot(stack, self.items(), tags, builtin) else {
             return EquipUse::Pass;
         };
         let current = self.armor[index].clone();
