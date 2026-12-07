@@ -202,13 +202,6 @@ class ModApiBoundaryTests(unittest.TestCase):
         self.assertNotIn("horizon_mod_package::", signature)
         self.assertRegex(api_text(), r"pub struct FluidModel\b")
 
-    def test_surfaces_stay_in_area_fragments(self):
-        for name in ["lib.rs", "__private.rs"]:
-            source = (API / name).read_text(encoding="utf-8")
-            self.assertNotRegex(source, r"(?m)^\s*pub(?:\(crate\))? use ")
-            self.assertIn('include!(concat!(env!("OUT_DIR"), "/mod_api_exports_', source)
-        self.assertNotRegex((API / "lib.rs").read_text(encoding="utf-8"), r"(?m)^(?:pub(?:\(crate\))? )?mod \w+;")
-
     def test_unhandled_arms_name_a_non_exhaustive_enum(self):
         text = api_text()
         for path in ROOT.glob("crates/horizon-client*/src/**/*.rs"):

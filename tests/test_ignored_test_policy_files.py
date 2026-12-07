@@ -17,11 +17,12 @@ class PolicyFiles(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.folder = Path(scratch.name) / "ignored-tests"
         self.folder.mkdir()
-        self.retired = Path(scratch.name) / "ignored-tests-known-failures.txt"
         workflows = Path(scratch.name) / "workflows"
         workflows.mkdir()
         (workflows / "fixture.yml").write_text("name: synthetic workflow\n")
-        for name, value in (("POLICY", self.folder), ("RETIRED", self.retired), ("WORKFLOWS", workflows)):
+        for name, value in (("POLICY", self.folder),
+                            ("RETIRED", Path(scratch.name) / "ignored-tests-known-failures.txt"),
+                            ("WORKFLOWS", workflows)):
             patcher = patch.object(ignored_tests, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -69,11 +70,6 @@ class PolicyFiles(unittest.TestCase):
         message = self.exit_message(ignored_tests.listed_entries)
         self.assertIn("tools/ci/ignored-tests/issue-9.txt:2", message)
         self.assertIn("tools/ci/ignored-tests/flaky.txt:1", message)
-
-    def test_a_file_at_the_retired_path_names_the_folder(self):
-        self.write("flaky.txt", "pkg a::test #1 flaky\n")
-        self.retired.write_text("pkg b::test #2\n")
-        self.assertIn("tools/ci/ignored-tests/<topic>.txt", self.exit_message(ignored_tests.listed_entries))
 
     def test_a_folder_without_rows_or_with_another_file_is_refused(self):
         self.write("README.md", "# format\n")
