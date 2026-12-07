@@ -390,3 +390,44 @@ fn packets_ask_client_level_before_playback_not_ui() {
         });
     });
 }
+
+/// `CrafterScreen.updateSlotState` plays the slot toggle's click through
+/// `LocalPlayer.playSound`: the player's own sound on PLAYERS, asked of the
+/// mods at the player like any client-local level sound, not a UI sound.
+#[test]
+#[ignore = "daily"]
+fn crafter_slot_toggle_clicks_as_the_players_own_sound() {
+    use horizon_client::containers::{BlockEntity, Crafter};
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mods = vec![mod_api::ModEntry::new(
+        "local_tuner",
+        Box::new(LocalTuner(requests.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(1.0, 64.0, 1.0)).unwrap());
+            let key = (2, 64, 3);
+            let mut crafter = Crafter::default();
+            crafter.set_slot_state(3, false);
+            game.world
+                .block_entities
+                .insert(key, BlockEntity::Crafter(crafter));
+            game.container = Some(key);
+            let player = game.remote.as_ref().unwrap().entity_id as u32;
+
+            // Enabling clicks at 1.0, disabling with nothing carried at 0.75.
+            game.crafter_slot_clicked(303, 0, horizon_client::menu::Input::Pickup);
+            game.crafter_slot_clicked(304, 0, horizon_client::menu::Input::Pickup);
+
+            let click = || Request {
+                sound: "minecraft:ui.button.click".into(),
+                source: SoundSource::Players,
+                emitter: Some(player),
+                position: None,
+            };
+            assert_eq!(*requests.lock().unwrap(), [click(), click()]);
+        });
+    });
+}

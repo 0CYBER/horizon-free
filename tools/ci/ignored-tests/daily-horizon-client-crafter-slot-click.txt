@@ -1,0 +1,2 @@
+# A crafter slot toggle's click is the player's own sound, using prepared vanilla resources.
+horizon-client game::remote::level_sound_tests::crafter_slot_toggle_clicks_as_the_players_own_sound lib daily resources
