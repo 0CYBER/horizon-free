@@ -279,6 +279,11 @@ impl Game<'_> {
         }
         horizon_client::spans::time("spawn_fresh_chunks", || self.spawn_fresh_chunks());
         self.ask_loaded_light_emission();
+        // `ServerLevel.unload`: the saved chunks' block entities go, a jukebox telling the
+        // players around it that its song stops.
+        if self.remote.is_none() && !unloaded.is_empty() {
+            self.server_jukeboxes_unloaded(&unloaded);
+        }
         // Vanilla saves the chunk before its unload hook and drops its block entities afterwards.
         horizon_client::spans::time("mods_chunks_changed", || {
             self.native_chunks_loaded();

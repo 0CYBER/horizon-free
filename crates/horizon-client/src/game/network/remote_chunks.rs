@@ -986,9 +986,11 @@ impl Game<'_> {
     /// A resident column was freed, whichever route freed it — the last
     /// event for it, its data still there. Tells `client_chunk_unload` and,
     /// when the level stays (`level_stays`), `on_chunk_unloaded`: a level that
-    /// goes takes its block entities with it. Its passages go with it.
+    /// goes takes its block entities with it. Its passages go with it, and its
+    /// jukeboxes' songs stop (`ClientLevel.unload` -> `clearAllBlockEntities`).
     pub(in crate::game) fn client_chunk_unload(&mut self, x: i32, z: i32, level_stays: bool) {
         self.forget_chunk_passages(x, z);
+        self.client_jukeboxes_removed((x, z));
         if mod_api::__private::listened(mod_api::HookId::ClientChunkUnload)
             && let Some(dimension) = self.client_chunk_dimension()
         {
@@ -1049,6 +1051,11 @@ impl Game<'_> {
             });
         } else {
             self.streaming.insert_remote(&mut self.world, chunk);
+        }
+        // LevelChunk.replaceWithPacketData: `clearAllBlockEntities` first, so a resident column's
+        // jukeboxes stop their songs, and the ones the packet sends again stay silent.
+        if resident {
+            self.client_jukeboxes_removed((x, z));
         }
         self.world.block_entities.unload_chunks(&[(x, z)]);
         self.load_block_entities((x, z), &p.chunk.block_entities);
