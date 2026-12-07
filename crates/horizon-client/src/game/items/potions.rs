@@ -1937,10 +1937,14 @@ impl Game<'_> {
         if self.breath_clouds.iter().all(|c| c.potion.is_none()) {
             return;
         }
+        // `AreaEffectCloud.serverTick`'s `getEntitiesOfClass(LivingEntity, box)`
+        // passes `EntitySelector.NO_SPECTATORS`, then `isAffectedByPotions`
+        // (`!isDeadOrDying`): a spectator is never a victim, so it gets no
+        // effect and uses up none of the cloud's radius or duration.
         let players: Vec<FightPlayer> = self
             .fight_players()
             .into_iter()
-            .filter(|p| p.alive)
+            .filter(|p| p.alive && !p.spectator)
             .collect();
         let mut clouds = self.breath_clouds.lift();
         #[cfg(test)]
