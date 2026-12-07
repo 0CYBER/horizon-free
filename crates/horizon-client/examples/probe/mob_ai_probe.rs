@@ -1255,6 +1255,7 @@ pub fn main() -> horizon_client::Result<()> {
                     thundering: s.thunder,
                     level: horizon_core::LevelKey::OVERWORLD,
                     block_tags: &items.block_tags,
+                    entity_tags: None,
                     landing: &motion.landing,
                     biomes: &biomes,
                     mob_griefing: true,

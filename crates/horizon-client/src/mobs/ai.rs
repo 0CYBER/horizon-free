@@ -2033,11 +2033,30 @@ fn extinguish_if_wet(m: &mut Mob, w: &MobWorld, was_on_fire: bool, events: &mut 
     }
 }
 
-/// `LivingEntity.canBreatheUnderwater`: the `can_breathe_under_water` tag, which
-/// `MobType.flags.breathes_water` holds, and the two overrides — a baby happy ghast
-/// and a sulfur cube with a block in its body breathe under water too.
-fn can_breathe_under_water(m: &Mob) -> bool {
-    m.kind.flags.breathes_water
+/// `EntityTypeTags.CAN_BREATHE_UNDER_WATER`.
+pub const CAN_BREATHE_UNDER_WATER: &str = "minecraft:can_breathe_under_water";
+
+/// `getType().is(EntityTypeTags.CAN_BREATHE_UNDER_WATER)` (`LivingEntity.canBreatheUnderwater`)
+/// against the loaded entity type tags `tags`, which a data pack can add a type to or take
+/// one out of. A content mod's type the tag doesn't name answers as its template's vanilla
+/// type does. Resources without the tag keep the species' own rule
+/// (`MobFlags::breathes_water`, the vanilla tag's members).
+pub fn type_breathes_under_water(
+    kind: &super::MobType,
+    tags: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+) -> bool {
+    let Some(members) = tags.get(CAN_BREATHE_UNDER_WATER) else {
+        return kind.flags.breathes_water;
+    };
+    let template = super::species::vanilla_id(kind.species);
+    members.contains(&kind.id) || kind.id != template && members.contains(template)
+}
+
+/// `LivingEntity.canBreatheUnderwater`: the world's `can_breathe_under_water` tag
+/// ([`type_breathes_under_water`]), and the two overrides — a baby happy ghast and a
+/// sulfur cube with a block in its body breathe under water too.
+pub fn can_breathe_under_water(m: &Mob, w: &MobWorld) -> bool {
+    type_breathes_under_water(&m.kind, w.entity_type_tags())
         || m.species() == Species::HappyGhast && m.is_baby()
         || m.species() == Species::SulfurCube && crate::mobs::sulfur_cube::has_body(m)
 }
@@ -2152,7 +2171,8 @@ fn base_tick(
             let water_breathing = m.has_effect("minecraft:water_breathing")
                 || m.has_effect("minecraft:conduit_power");
             let nautilus = m.has_effect("minecraft:breath_of_the_nautilus");
-            let drowns = submerged && !can_breathe_under_water(m) && !water_breathing && !nautilus;
+            let drowns =
+                submerged && !can_breathe_under_water(m, w) && !water_breathing && !nautilus;
             let held = submerged && nautilus && !water_breathing;
             let max = m.max_air_supply();
             // `decreaseAirSupply` runs, and draws, only while the mob drowns.
@@ -7314,6 +7334,63 @@ mod air_tests {
             );
         });
         // Without the extracted vanilla data the world cannot be built.
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `LivingEntity.canBreatheUnderwater` reads the world's loaded
+    /// `#can_breathe_under_water`, so a data pack changes who drowns: with the tag
+    /// `{"values":["minecraft:cow"]}` a cow keeps its air under water, and with
+    /// `{"replace":true,"values":[]}` a zombie (undead) loses it and takes the drown's 2.
+    /// The baby happy ghast's override holds either way.
+    #[test]
+    #[ignore = "daily"]
+    fn a_data_packs_breathe_tag_decides_who_drowns() {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(crate::chunk::Chunk::empty(0, 0)),
+            );
+            let water = registry.default_state("minecraft:water").unwrap();
+            for x in 0..=4 {
+                for z in 0..=4 {
+                    for y in 0..=8 {
+                        world.set(x, y, z, water).unwrap();
+                    }
+                }
+            }
+        };
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let drowned = |tag: &[&str], id: &str, baby: bool| {
+                let mut tags = std::collections::HashMap::new();
+                tags.insert(
+                    CAN_BREATHE_UNDER_WATER.to_owned(),
+                    tag.iter().map(|id| (*id).to_owned()).collect(),
+                );
+                let w = MobWorld {
+                    entity_tags: Some(&tags),
+                    ..w.clone()
+                };
+                let kind = std::sync::Arc::new(types.types[id].clone());
+                let mut m = Mob::new(1, kind, Vec3::new(2.5, 3.0, 2.5), 0.0);
+                if baby {
+                    m.extra.age = -24000;
+                }
+                let start = m.health;
+                let mut events = Vec::new();
+                let mut test_level = crate::health::TestLevel::new(0);
+                for _ in 0..320 {
+                    base_tick(&mut m, &w, &mut test_level.level(), &mut events);
+                }
+                (start - m.health, m.air)
+            };
+            let cow = ["minecraft:cow"];
+            assert_eq!(drowned(&cow, "minecraft:cow", false), (0.0, 300));
+            assert_eq!(drowned(&cow, "minecraft:zombie", false), (2.0, 0));
+            assert_eq!(drowned(&[], "minecraft:zombie", false), (2.0, 0));
+            assert_eq!(drowned(&[], "minecraft:cow", false), (2.0, 0));
+            assert_eq!(drowned(&[], "minecraft:happy_ghast", true), (0.0, 300));
+        });
         assert!(ran, "vanilla data is missing");
     }
 

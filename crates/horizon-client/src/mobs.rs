@@ -3587,6 +3587,12 @@ impl MobWorld<'_> {
             None => self.data.entity_has(tag, id),
         }
     }
+    /// The entity type tags `EntityType.is` reads in this world: the data
+    /// packs' when the world has some, the game's own otherwise.
+    pub fn entity_type_tags(&self) -> &HashMap<String, std::collections::HashSet<String>> {
+        self.entity_tags.unwrap_or(&self.data.entity_tags)
+    }
+
     /// The currently selected player view. The ordinary tick uses `player`;
     /// target-change callbacks can switch a scoped selection during a tick.
     pub fn selected_player(&self) -> Option<&PlayerView> {

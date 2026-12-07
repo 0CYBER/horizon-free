@@ -571,6 +571,9 @@ pub struct PlayerMotion {
     pub leather_boots: bool,
     /// An armor piece in `#freeze_immune_wearables` (`LivingEntity.canFreeze`).
     pub freeze_immune: bool,
+    /// `LivingEntity.canBreatheUnderwater`: `minecraft:player` in the world's
+    /// `#can_breathe_under_water`, which only a data pack puts it in.
+    pub breathes_under_water: bool,
     /// A worn enchantment's `damage_immunity` to `#burn_from_stepping` (frost walker).
     pub burn_from_stepping_immune: bool,
     /// `Entity.oldPosition`: where this tick started.

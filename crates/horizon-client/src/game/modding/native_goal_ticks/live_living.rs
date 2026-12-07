@@ -130,7 +130,10 @@ impl GoalCx<'_, '_> {
     }
 
     pub(super) fn r_living_can_breathe_underwater(&self, living: LivingRef) -> Option<bool> {
-        Some(self.live_living_mob(living)?.kind.flags.breathes_water)
+        Some(horizon_client::mobs::ai::type_breathes_under_water(
+            &self.live_living_mob(living)?.kind,
+            self.w.entity_type_tags(),
+        ))
     }
     pub(super) fn r_living_has_line_of_sight(
         &self,
