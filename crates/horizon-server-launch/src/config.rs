@@ -96,7 +96,7 @@ events = ["chat", "join", "leave", "death"]   # what is posted; "kick" too if yo
 enabled = true               # false pauses it and keeps the webhook
 
 # Horizon's anticheat (docs/anticheat.md) is on: `combat` drops attacks no vanilla client sends and
-# `ground` the false ground claims of a no-fall or a walk on water; both kick, and ban at the second kick.
+# `ground` the false ground claims of a no-fall or a walk on water; both kick, and neither bans unless ban_after is set.
 # timer and prediction only write logs/anticheat.log until they're trusted. To change it:
 # [anticheat]
 # enabled = true             # false: the server checks only what vanilla's checks
