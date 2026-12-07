@@ -828,6 +828,13 @@ impl Game<'_> {
                 let Some(hit) = self.pick_fluid() else {
                     return Ok(false);
                 };
+                // `level.mayInteract` at the ray's block passes the use: spawn
+                // protection and the world border (`ServerLevel.mayInteract`).
+                if !self.may_interact_at(horizon_core::position::BlockPos::new(
+                    hit.pos[0], hit.pos[1], hit.pos[2],
+                )) {
+                    return Ok(false);
+                }
                 let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
                 if self.res.facts().get(state).fluid != horizon_client::blocks::Fluid::Water {
                     return Ok(false);

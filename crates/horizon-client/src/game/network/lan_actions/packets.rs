@@ -4,7 +4,7 @@ impl Game<'_> {
     /// DedicatedServer.isUnderSpawnProtection: no operators, an operator or a
     /// radius of 0 or less is never under it; else a block within the radius
     /// of the world spawn (square, in the Overworld) is.
-    pub(super) fn under_spawn_protection(&self, gi: usize, pos: [i32; 3]) -> bool {
+    pub(in crate::game) fn under_spawn_protection(&self, gi: usize, pos: [i32; 3]) -> bool {
         let Some(host) = self.lan.as_ref() else {
             return false;
         };

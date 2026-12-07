@@ -1,0 +1,3 @@
+# ServerPlayer.mayInteract's world-border half for fluid-ray item uses and a player's projectiles (#20893).
+horizon-client game::buckets::bucket_spawn_protection_tests::outside_the_world_border_buckets_bottles_and_spawn_eggs_leave_the_water_alone lib daily resources
+horizon-client game::creatures::shooter_border_tests::outside_the_world_border_a_players_projectile_lights_no_tnt_and_breaks_no_pot lib daily resources

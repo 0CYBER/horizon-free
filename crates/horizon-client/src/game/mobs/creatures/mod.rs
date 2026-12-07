@@ -5028,7 +5028,12 @@ impl Game<'_> {
         );
         use horizon_client::arrows::OwnerLookup;
         let shooter_may_break = match p.owner {
-            Some(Who::Player) => self.mode != GameMode::Adventure,
+            // ServerPlayer.mayInteract (this runs as the shooter), then
+            // Player.mayBreak's adventure-mode refusal.
+            Some(Who::Player) => {
+                self.may_interact_at(BlockPos::new(pos[0], pos[1], pos[2]))
+                    && self.mode != GameMode::Adventure
+            }
             Some(Who::Mob(_)) => {
                 matches!(p.kind, ProjectileKind::Arrow { .. })
                     && self
@@ -5142,10 +5147,19 @@ impl Game<'_> {
                     .play_on(6, name, Some([at.x, at.y, at.z]), volume, pitch);
             }
             ArrowEvent::BubbleColumnParticles { pos } => self.bubble_column_particles(pos),
+            // `Projectile.mayInteract` of a player's arrow: the shooter's
+            // spawn protection and the world border (a mob's was asked in the tick).
+            // A guest's arrow carries the guest's entity as its owner during the
+            // tick (`tick_projectiles_now`), so its `guest` names it too.
+            ArrowEvent::Block {
+                pos, owner, guest, ..
+            } if (owner == Some(Who::Player) || guest.is_some())
+                && !self.shooter_may_interact_at(guest, pos) => {}
             ArrowEvent::Block {
                 pos,
                 reaction,
                 owner,
+                ..
             } => match reaction {
                 BlockReaction::PrimeTnt => {
                     // `TntBlock.onProjectileHit`: the arrow's owner lights it.
@@ -10307,6 +10321,9 @@ mod mob_pearl_hook_tests;
 
 #[cfg(test)]
 mod breeding_orb_tests;
+
+#[cfg(test)]
+mod shooter_border_tests;
 
 #[cfg(test)]
 mod enchanted_block_loot_breaker_tests {
