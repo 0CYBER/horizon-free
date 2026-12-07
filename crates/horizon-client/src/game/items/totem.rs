@@ -157,8 +157,16 @@ impl Game<'_> {
             body.bounds,
             30,
         );
-        self.audio
-            .play_unshared("minecraft:item.totem.use", Some(body.bounds.feet), 1.0, 1.0);
+        // On the holder's `getSoundSource()`: PLAYERS for a player, HOSTILE or
+        // NEUTRAL for a mob that held one.
+        let source = self.totem_sound_source(target);
+        self.audio.play_unshared_on(
+            source as usize,
+            "minecraft:item.totem.use",
+            Some(body.bounds.feet),
+            1.0,
+            1.0,
+        );
         if target == TrackingTarget::LocalPlayer {
             self.input_feedback(horizon_client::input_source::Feedback::Totem);
             // findTotem, then LocalPlayer.displayItemActivation. The offsets
@@ -169,6 +177,18 @@ impl Game<'_> {
             let totem = body.protector.unwrap_or_else(|| self.find_totem());
             self.item_activation
                 .activate(totem, self.particles.random());
+        }
+    }
+    /// `Entity.getSoundSource` of the totem's holder: PLAYERS for this
+    /// client's player and every other player, the mob's own source for a
+    /// mob, PLAYERS for a guest this window doesn't draw as a mob.
+    fn totem_sound_source(&mut self, target: TrackingTarget) -> mod_api::SoundSource {
+        let TrackingTarget::Entity(id) = target else {
+            return mod_api::SoundSource::Players;
+        };
+        match self.mob_index.get(&self.mobs, id as u32) {
+            Some(m) if &*m.kind.id != "minecraft:player" => m.sound_source(),
+            _ => mod_api::SoundSource::Players,
         }
     }
     /// `ClientPacketListener.findTotem`: the first hand's item with

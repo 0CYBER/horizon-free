@@ -88,11 +88,13 @@ pub fn sound_source(event: &str) -> usize {
         index("record")
     } else if matches!(
         e,
-        "item.honeycomb.wax_on" | "item.bone_meal.use" | "item.book.put"
+        "item.honeycomb.wax_on" | "item.bone_meal.use" | "item.book.put" | "item.book.page_turn"
     ) {
         // Vanilla plays these on SoundSource.BLOCKS at every call site:
         // HoneycombItem.java:83,88,104, CopperGolem.java:233,
         // DispenseItemBehavior.java:357, LevelEventHandler.java:285 and LecternBlock.java:137.
+        // The page turn is LevelEventHandler's 1043, a lectern's page; the book
+        // screen's own button names the UI source (`PageButton.playDownSound`).
         index("block")
     } else if e.starts_with("music.") {
         index("music")
@@ -1070,7 +1072,7 @@ mod tests {
         assert_eq!(super::sound_source("minecraft:item.bottle.empty"), 4);
         assert_eq!(super::sound_source("item.bottle.empty"), 4);
         // Another `item.*` sound still follows the family rule.
-        assert_eq!(super::sound_source("minecraft:item.book.page_turn"), 7);
+        assert_eq!(super::sound_source("minecraft:item.trident.throw"), 7);
     }
 
     /// `Equippable.shearingSound` for a llama carpet is played by `Mob.playSound`
@@ -1082,7 +1084,7 @@ mod tests {
             6
         );
         assert_eq!(super::sound_source("item.llama_carpet.unequip"), 6);
-        assert_eq!(super::sound_source("minecraft:item.book.page_turn"), 7);
+        assert_eq!(super::sound_source("minecraft:item.trident.throw"), 7);
     }
 
     /// These item id events play on SoundSource.BLOCKS in pinned vanilla 26.3.
@@ -1092,6 +1094,7 @@ mod tests {
             "item.honeycomb.wax_on",
             "item.bone_meal.use",
             "item.book.put",
+            "item.book.page_turn",
         ] {
             assert_eq!(sound_source(event), 4, "{event}");
         }

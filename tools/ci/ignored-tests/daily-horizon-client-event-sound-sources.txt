@@ -1,0 +1,4 @@
+# Level-event, totem and book page sounds play on the SoundSource vanilla names (#20897).
+horizon-client game::remote::event_sound_source_tests::level_event_sounds_play_on_the_source_the_handler_names lib daily resources
+horizon-client game::remote::event_sound_source_tests::a_totem_plays_on_its_holders_sound_source lib daily resources
+horizon-client game::books::page_turn_sound_tests::a_book_page_button_turns_on_the_ui_source lib daily resources

@@ -2595,6 +2595,29 @@ impl Audio {
         self.play(event, at, volume, pitch);
         self.capture = capture;
     }
+    /// `play_unshared` on a given `SoundSource` index: a packet handler's
+    /// `playLocalSound` that names its source.
+    pub fn play_unshared_on(
+        &mut self,
+        source: usize,
+        event: &str,
+        at: Option<[f64; 3]>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let capture = self.capture.take();
+        self.play_on(source, event, at, volume, pitch);
+        self.capture = capture;
+    }
+    /// `SimpleSoundInstance.forUI(sound, pitch, volume)`: an unseeded,
+    /// relative sound on the UI source, as a screen's widget plays it.
+    pub fn play_ui(&mut self, event: &str, pitch: f32, volume: f32) {
+        let event = crate::sound_events::normalize_cow(event);
+        self.play_instance(
+            SoundInstance::for_ui(&event, pitch, volume, crate::random_source::create()),
+            false,
+        );
+    }
     /// `AbstractWidget.playButtonClickSound`: an unseeded, relative UI sound.
     pub fn play_button_click(&mut self) {
         self.play_instance(
