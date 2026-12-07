@@ -296,7 +296,24 @@ impl Game<'_> {
                         }
                     }
                 }
-                1 => {}
+                1 => {
+                    // ServerPlayerGameMode.handleBlockBreakAction CHANGE_DESTROY_DIRECTION:
+                    // past the reach check, the dig's face becomes the one the client is
+                    // hitting now, so tick's 2019/2020 events crack off that face.
+                    let Some(host) = self.lan.as_mut() else {
+                        return;
+                    };
+                    host.hub.ack(conn, a.sequence);
+                    if !host.hub.guests.update(gi, |g| g.may_reach_block(a.pos)) {
+                        return;
+                    }
+                    let face = crate::game::hit::direction(i32::from(a.direction));
+                    if let Some((_, dig_face)) =
+                        host.play.get_mut(&conn).and_then(|p| p.digging.as_mut())
+                    {
+                        *dig_face = face;
+                    }
+                }
                 3 => {
                     let Some(host) = self.lan.as_mut() else {
                         return;
