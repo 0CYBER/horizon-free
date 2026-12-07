@@ -517,10 +517,18 @@ impl Game<'_> {
                     p.on_ground,
                     MovePacket::Teleport,
                 );
-                // handleTeleportEntity: the mount this client moves is put
-                // there at once.
-                if self.driven_mount().is_some_and(|m| m.id as i32 == p.id) {
-                    self.remote_move_vehicle(position, p.yaw);
+                // handleTeleportEntity: the mount this client moves takes
+                // the packet's place, turn and motion.
+                self.remote_teleport_driven_mount(&p);
+                // That mount stands where its own place put it: a later relative teleport
+                // (after the rider gets off, too) counts from there, not from the server's.
+                if let Some(at) = self
+                    .driven_mount()
+                    .filter(|m| m.id as i32 == p.id)
+                    .map(|m| [m.position.x, m.position.y, m.position.z])
+                    && let Some(t) = self.remote.as_mut().and_then(|r| r.entities.get_mut(&p.id))
+                {
+                    t.position = at;
                 }
                 self.entity_section_moved_id(p.id as u32);
             }
@@ -553,7 +561,7 @@ impl Game<'_> {
                     });
                 }
             }
-            C::MoveVehicle(p) => self.remote_move_vehicle_and_file(p.position, p.yaw),
+            C::MoveVehicle(p) => self.remote_move_vehicle_and_file(p.position, p.yaw, p.pitch),
             C::MoveMinecartAlongTrack(p) => self.remote_move_minecart(p),
             // ClientPacketListener.handleRotateMob: lerpHeadTo(yHeadRot, 3).
             C::RotateHead(p) => {

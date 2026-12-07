@@ -647,12 +647,7 @@ impl Game<'_> {
             return Vec::new();
         };
         vec![
-            S::MoveVehicle(play::MoveVehicleRequest {
-                position: [b.position.x, b.position.y, b.position.z],
-                yaw: b.yaw,
-                pitch: 0.0,
-                on_ground: b.on_ground,
-            }),
+            boat_move(b),
             S::PaddleBoat(play::PaddleBoat {
                 left: b.paddling[0],
                 right: b.paddling[1],
@@ -661,33 +656,105 @@ impl Game<'_> {
     }
 
     /// `ClientPacketListener.handleMoveVehicle`: the server put the boat or
-    /// the mount the player drives back.
-    pub(super) fn remote_move_vehicle(&mut self, position: [f64; 3], yaw: f32) {
+    /// the mount the player drives back. The vehicle is snapped there
+    /// (`absSnapTo`, which keeps its motion) unless it is already within
+    /// 1e-5 of it, and the client answers at once with where its vehicle now
+    /// is (`ServerboundMoveVehiclePacket.fromEntity`), outside its tick's own.
+    pub(super) fn remote_move_vehicle(&mut self, position: [f64; 3], yaw: f32, pitch: f32) {
         let at = Vec3::new(position[0], position[1], position[2]);
-        if let Some(id) = self.driven_mount().map(|m| m.id)
-            && let Some(m) = self.mob_index.get_mut(&mut self.mobs, id)
-        {
-            m.previous = at;
-            m.position = at;
-            m.yaw = yaw;
-            m.previous_yaw = yaw;
-            m.velocity = Vec3::ZERO;
-            return;
+        let reply = if let Some(id) = self.driven_mount().map(|m| m.id) {
+            if let Some(r) = self.remote.as_mut() {
+                // `getInterpolation().cancel()`: no steps of the server's are
+                // left for the mount.
+                r.stepped.remove(&(id as i32));
+            }
+            self.mob_index.get_mut(&mut self.mobs, id).map(|m| {
+                if snap_needed(m.position, at) {
+                    let (yaw, pitch) = snapped_rotation(yaw, pitch);
+                    m.position = snapped_position(at);
+                    m.previous = m.position;
+                    (m.yaw, m.previous_yaw) = (yaw, yaw);
+                    (m.head_pitch, m.previous_head_pitch) = (pitch, pitch);
+                }
+                mount_move(m)
+            })
+        } else {
+            let Some(i) = self
+                .riding
+                .filter(|&id| self.controls_boat(id))
+                .and_then(|id| self.boats.iter().position(|b| b.id == id))
+            else {
+                return;
+            };
+            self.boats.update(i, |b| {
+                if snap_needed(b.position, at) {
+                    let (yaw, pitch) = snapped_rotation(yaw, pitch);
+                    b.position = snapped_position(at);
+                    b.previous = b.position;
+                    (b.yaw, b.previous_yaw) = (yaw, yaw);
+                    b.pitch = pitch;
+                }
+            });
+            Some(boat_move(&self.boats[i]))
+        };
+        if let Some(packet) = reply {
+            self.send(packet);
         }
-        let Some(i) = self
-            .riding
-            .filter(|&id| self.controls_boat(id))
-            .and_then(|id| self.boats.iter().position(|b| b.id == id))
+    }
+
+    /// `ClientPacketListener.handleTeleportEntity` for the mount this client
+    /// moves (`setValuesFromPositionPacket`): it is put where the packet says,
+    /// relative parts from where it is, with the packet's motion
+    /// (`setDeltaMovement`). Vanilla interpolates a move of up to 64 blocks
+    /// there; this client keeps no steps for the mount it drives
+    /// (`move_entity_body`), so it is placed at once either way. Only the
+    /// snap of a longer move answers with the mount's place (`fromEntity`).
+    pub(super) fn remote_teleport_driven_mount(&mut self, p: &play::TeleportEntity) {
+        use play::relative::{X, X_ROT, Y, Y_ROT, Z};
+        let Some(id) = self
+            .driven_mount()
+            .map(|m| m.id)
+            .filter(|&id| id as i32 == p.id)
         else {
             return;
         };
-        self.boats.update(i, |b| {
-            b.previous = at;
-            b.position = at;
-            b.yaw = yaw;
-            b.previous_yaw = yaw;
-            b.velocity = Vec3::ZERO;
-        });
+        let Some(m) = self.mob_index.get_mut(&mut self.mobs, id) else {
+            return;
+        };
+        let rel = |bit: i32, base: f64, change: f64| {
+            if p.relatives & bit != 0 {
+                base + change
+            } else {
+                change
+            }
+        };
+        let at = Vec3::new(
+            rel(X, m.position.x, p.position[0]),
+            rel(Y, m.position.y, p.position[1]),
+            rel(Z, m.position.z, p.position[2]),
+        );
+        let yaw = rel(Y_ROT, f64::from(m.yaw), f64::from(p.yaw)) as f32;
+        let pitch = rel(X_ROT, f64::from(m.head_pitch), f64::from(p.pitch)) as f32;
+        let far = m.position.distance_squared(at) > 4096.0;
+        m.velocity = horizon_client::player_sync::relative_velocity(
+            m.velocity,
+            (m.yaw, m.head_pitch),
+            (yaw, pitch),
+            p.relatives,
+            p.delta,
+        );
+        m.previous = at;
+        m.position = at;
+        (m.yaw, m.previous_yaw) = (yaw, yaw);
+        (m.head_pitch, m.previous_head_pitch) = (pitch, pitch);
+        m.on_ground = p.on_ground;
+        let reply = far.then(|| mount_move(m));
+        if let Some(r) = self.remote.as_mut() {
+            r.stepped.remove(&p.id);
+        }
+        if let Some(packet) = reply {
+            self.send(packet);
+        }
     }
 
     /// `AbstractBoat.handleEntityEvent`: 71 and 72, a bubble column dragging
@@ -911,6 +978,34 @@ fn riding_jump(player: i32, scale: f32) -> S {
     })
 }
 
+/// `ServerboundMoveVehiclePacket.fromEntity` for the boat this client
+/// drives.
+fn boat_move(b: &super::boats::Boat) -> S {
+    S::MoveVehicle(play::MoveVehicleRequest {
+        position: [b.position.x, b.position.y, b.position.z],
+        yaw: b.yaw,
+        pitch: b.pitch,
+        on_ground: b.on_ground,
+    })
+}
+
+/// `handleMoveVehicle`: the vehicle is snapped only when the server's place
+/// is more than 1e-5 (a float, widened) from its own.
+fn snap_needed(position: Vec3, target: Vec3) -> bool {
+    target.distance(position) > f64::from(1.0e-5_f32)
+}
+
+/// `Entity.absSnapTo(x, y, z)`: X and Z kept inside the world's 3e7 border.
+fn snapped_position(at: Vec3) -> Vec3 {
+    Vec3::new(at.x.clamp(-3.0e7, 3.0e7), at.y, at.z.clamp(-3.0e7, 3.0e7))
+}
+
+/// `Entity.absSnapRotationTo`: the yaw wrapped by 360, the pitch clamped to
+/// ±90 first.
+fn snapped_rotation(yaw: f32, pitch: f32) -> (f32, f32) {
+    (yaw % 360.0, pitch.clamp(-90.0, 90.0) % 360.0)
+}
+
 /// `ServerboundMoveVehiclePacket.fromEntity`: where the mount this client
 /// moves is, and how it is turned.
 fn mount_move(m: &Mob) -> S {
@@ -929,6 +1024,9 @@ mod creative_flight_tests;
 #[cfg(test)]
 #[path = "remote_vehicles/boat_boarding_tests.rs"]
 mod boat_boarding_tests;
+#[cfg(test)]
+#[path = "remote_vehicles/correction_tests.rs"]
+mod correction_tests;
 
 /// Avatar's VEHICLE attachment scales independently of the vehicle's seat.
 fn generic_player_seat(at: glam::DVec3, before: glam::DVec3, scale: f32) -> (Vec3, Vec3) {

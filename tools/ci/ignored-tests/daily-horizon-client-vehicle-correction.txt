@@ -1,0 +1,3 @@
+# A server's vehicle correction and teleport of the driven mount (#20862), using prepared vanilla resources.
+horizon-client game::remote_vehicles::correction_tests::a_corrected_vehicle_keeps_its_speed_and_answers_with_its_place lib daily resources
+horizon-client game::remote_vehicles::correction_tests::a_teleported_driven_mount_takes_the_packets_motion lib daily resources
