@@ -151,6 +151,10 @@ pub(super) fn closed_screen() -> horizon_protocol::packets::play::SeenAdvancemen
 }
 
 impl Game<'_> {
+    /// `AdvancementsScreen.removed`: the server hears the screen closed.
+    pub(super) fn advancements_removed(&mut self) {
+        self.send(horizon_protocol::packets::play::Serverbound::SeenAdvancements(closed_screen()));
+    }
     pub(super) fn open_advancements(&mut self, from_pause: bool) {
         self.load_advancements();
         let tab = self.adv_ui.tab;
@@ -164,8 +168,7 @@ impl Game<'_> {
         self.capture(false);
     }
     pub(super) fn close_advancements(&mut self) {
-        // AdvancementsScreen.removed: the server hears the screen closed.
-        self.send(horizon_protocol::packets::play::Serverbound::SeenAdvancements(closed_screen()));
+        self.advancements_removed();
         if self.adv_ui.from_pause {
             self.set_screen(Screen::Paused);
         } else {

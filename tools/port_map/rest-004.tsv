@@ -117,6 +117,7 @@ LocalPlayer.sendChanges	port	crates/horizon-client/src/game/network/remote/playe
 LocalPlayer.getCurrentMood	inline	crates/horizon-client/src/ambience.rs::Ambience::tick_biome	gap: minor: moodiness is built here; no getter is exposed
 LocalPlayer.sendIsSprintingIfNeeded	inline	crates/horizon-client/src/game/network/remote/player_state.rs::Game::remote_send_state_body	sprint start and stop commands
 LocalPlayer.closeContainer	port	crates/horizon-client/src/game/network/remote/menus.rs::Game::remote_close_container_body
+LocalPlayer.clientSideCloseContainer	port	crates/horizon-client/src/game/network/remote/menus.rs::Game::remote_client_side_close_container	Player.closeContainer, then Gui.setScreen(null): each open screen's removed, a dying player's new DeathScreen
 LocalPlayer.isSuppressingSlidingDownLadder	port	crates/horizon-client/src/motion.rs::MotionWorld::suppressing_ladder_slide	gap: minor: sneak only; vanilla also requires not flying
 LocalPlayer.canSpawnSprintParticle	port	crates/horizon-client/src/game/interface/client_ambient.rs::Game::sprint_dust	gap: minor: the test there is Entity.canSpawnSprintParticle's (sprinting, not spectator, not crouching, alive, out of water and lava) without the !abilities.flying LocalPlayer adds
 LocalPlayer.sendRidingJump	port	crates/horizon-client/src/game/network/remote_vehicles.rs::riding_jump	START_RIDING_JUMP carrying the jump scale
