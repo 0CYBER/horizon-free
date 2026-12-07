@@ -1455,7 +1455,14 @@ impl Game<'_> {
         let area = self.boats[i].bounds();
         // Player.attack's full damage against the boat's entity type.
         let (kind, id) = (self.boats[i].entity_type(), self.boats[i].id as i32);
-        let (damage, scale, _, magic) = self.melee_damage(&kind, false, Some(id as u32));
+        let ((damage, scale, _, magic), admitted) =
+            self.melee_damage_with_admission(&kind, false, Some(id as u32));
+        if !admitted {
+            // Player.attack: no base or enchantment damage, so no hurt, no
+            // sounds and no sweep; `onAttack` still resets the charge.
+            self.attack_ticks = 0;
+            return;
+        }
         let sweep = self.sweep_before_hit(&kind, false);
         let chest = self.boats[i].chest;
         let attacker = self.own_entity_id();

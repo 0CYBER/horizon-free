@@ -30,12 +30,18 @@ impl Game<'_> {
             return false;
         }
         // A dragon part is no LivingEntity: `canCriticalAttack` is false.
-        let (amount, scale, _, _) = self.melee_damage(
+        let ((amount, scale, _, _), admitted) = self.melee_damage_with_admission(
             "minecraft:ender_dragon",
             false,
             self.dragon.as_ref().map(|dragon| dragon.id),
         );
         self.swing_arm();
+        if !admitted {
+            // Player.attack: no base or enchantment damage, so the part is not
+            // hurt and no sound plays; `onAttack` still resets the charge.
+            self.attack_ticks = 0;
+            return true;
+        }
         // The part's box.
         let area = self
             .special_targets()
@@ -70,7 +76,15 @@ impl Game<'_> {
         // Player.attack's full damage against the cart's entity type.
         let id = self.carts[i].id as i32;
         let kind = self.carts[i].kind.id();
-        let (damage, scale, _, magic) = self.melee_damage(kind, false, Some(id as u32));
+        let ((damage, scale, _, magic), admitted) =
+            self.melee_damage_with_admission(kind, false, Some(id as u32));
+        if !admitted {
+            // Player.attack: no base or enchantment damage, so no hurt, no
+            // sounds and no sweep; `onAttack` still resets the charge.
+            self.attack_ticks = 0;
+            self.swing_arm();
+            return true;
+        }
         let sweep = self.sweep_before_hit(kind, false);
         let attacker = self.own_entity_id();
         let source = horizon_client::health::HurtSource {
