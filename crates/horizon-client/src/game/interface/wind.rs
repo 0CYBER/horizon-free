@@ -1243,6 +1243,7 @@ mod tests {
                     mob: breeze,
                     silent: false,
                     cause: BurstCause::default(),
+                    ..Source::charge(breeze, false)
                 };
                 game.wind_burst([0.5, 65.0, 0.5], 1.2, 1.22, src).unwrap();
             }

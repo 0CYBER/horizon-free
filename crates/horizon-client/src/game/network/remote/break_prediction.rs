@@ -34,13 +34,15 @@ impl Game<'_> {
             self.play_break_sound(pos, state);
             self.destroy_particles(pos, state);
         }
-        // The server's block update follows (waterlogged blocks leave water).
-        let air = self.world.air;
+        // `level.setBlock(pos, fluidState.createLegacyBlock(), 11)`: a waterlogged block,
+        // kelp or seagrass leaves its water, the state the server's update will carry.
+        let behaviours = self.res.behaviours();
+        let left = behaviours.legacy_block(behaviours.fluid(state));
         let wrote =
-            self.with_player_block_edit(|g| g.world.set(pos[0], pos[1], pos[2], air).is_ok());
+            self.with_player_block_edit(|g| g.world.set(pos[0], pos[1], pos[2], left).is_ok());
         if wrote {
             self.world.block_entities.remove(&(pos[0], pos[1], pos[2]));
-            self.client_block_written(pos, state, air, true);
+            self.client_block_written(pos, state, left, true);
         }
         self.mining = None;
     }

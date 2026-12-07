@@ -1,0 +1,2 @@
+# A predicted break leaves the broken block's fluid (MultiPlayerGameMode.destroyBlock, #20812): boots a client Game on the prepared data.
+horizon-client game::remote::tests::predicted_block_notice_tests::predicted_break_of_a_watery_block_leaves_its_water lib daily game-boot
