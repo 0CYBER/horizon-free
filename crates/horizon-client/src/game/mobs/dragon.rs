@@ -2802,26 +2802,12 @@ impl Game<'_> {
                 }
             }
             Phase::Charging { target, since } => {
-                if target.is_none() {
+                if target.is_none() || charge_tick(since, far(*target), collided) {
                     next = Some(Phase::Holding {
                         path: None,
                         target: None,
                         clockwise: false,
                     });
-                } else if *since > 0 {
-                    *since += 1;
-                    if *since >= 10 {
-                        next = Some(Phase::Holding {
-                            path: None,
-                            target: None,
-                            clockwise: false,
-                        });
-                    }
-                } else {
-                    let dt = far(*target);
-                    if dt < 100.0 || dt > 22500.0 {
-                        *since += 1;
-                    }
                 }
             }
             Phase::Dying { target, time } => {
@@ -5349,6 +5335,26 @@ mod crystal;
 #[path = "dragon/death_render.rs"]
 mod death_render;
 use death_render::{dissolve_color, dissolve_mask};
+
+/// `DragonChargePlayerPhase.doServerTick` once a target is set: true when the
+/// charge ends (back to `HOLDING_PATTERN`). Once counting, the post-increment
+/// tests the old value against 10; when that fails the distance test still
+/// runs and steps the counter again, so near the point it climbs by 2 a tick:
+/// the charge ends 6 ticks after reaching the point if the dragon stays within
+/// 10 blocks, 10 if it leaves at once.
+fn charge_tick(since: &mut i32, dist_sq: f64, collided: bool) -> bool {
+    if *since > 0 {
+        let old = *since;
+        *since += 1;
+        if old >= 10 {
+            return true;
+        }
+    }
+    if dist_sq < 100.0 || dist_sq > 22500.0 || collided {
+        *since += 1;
+    }
+    false
+}
 
 #[cfg(test)]
 #[path = "dragon/tests.rs"]

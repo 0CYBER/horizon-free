@@ -1546,3 +1546,24 @@ fn the_holding_pattern_aims_at_the_outer_ring_with_no_crystal_left() {
         assert_eq!(step(game, false, 3, true), Some(nodes[15]));
     });
 }
+
+/// `DragonChargePlayerPhase.doServerTick`: once counting, the counter steps
+/// twice a tick near the point and once away from it, and the charge ends on
+/// the tick its old value is 10 or more. Reaching the point (the first step)
+/// and staying within 10 blocks ends it 6 ticks later; leaving at once, 10.
+#[test]
+fn the_charge_ends_six_ticks_after_the_point_when_near_and_ten_when_away() {
+    let ticks_after_reaching = |near_after: bool| {
+        let mut since = 0;
+        assert!(!charge_tick(&mut since, 400.0, false));
+        assert_eq!(since, 0, "far from the point and inside 150 blocks");
+        assert!(!charge_tick(&mut since, 50.0, false));
+        assert_eq!(since, 1, "reaching the point starts the count");
+        let dist = if near_after { 50.0 } else { 400.0 };
+        (1..=20)
+            .find(|_| charge_tick(&mut since, dist, false))
+            .expect("the charge ends")
+    };
+    assert_eq!(ticks_after_reaching(true), 6);
+    assert_eq!(ticks_after_reaching(false), 10);
+}
