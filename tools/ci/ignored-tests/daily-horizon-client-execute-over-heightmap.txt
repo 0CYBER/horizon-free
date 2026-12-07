@@ -1,0 +1,2 @@
+# #20771: `execute positioned over` reads the heightmap block tags, with the prepared 26.3 data.
+horizon-client game::commands::execute::execute_facing_tests::over_motion_heightmaps_pass_through_cobwebs_and_bamboo_saplings lib daily resources
