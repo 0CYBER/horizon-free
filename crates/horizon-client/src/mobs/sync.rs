@@ -47,6 +47,8 @@ pub fn pose_id(m: &Mob) -> u8 {
         Species::Frog | Species::Cat | Species::Ocelot | Species::Goat => m.extra.pose,
         // LivingEntity.startSleeping: the pose, with the bed in index 14.
         Species::Villager if villager::sleeping(m) => SLEEPING,
+        // Mannequin.setPose from its `pose` field.
+        Species::Mannequin => m.extra.avatar_pose.id() as u8,
         _ => STANDING,
     }
 }

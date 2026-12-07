@@ -600,6 +600,10 @@ impl Game<'_> {
                     .rider
                     .is_some_and(|rider| mob_passengers.contains(&rider));
                 m.body_rotation_tick();
+                // A mannequin's swim amount and wings, from its synched pose.
+                if &*m.kind.id == "minecraft:mannequin" {
+                    m.tick_avatar_pose(m.fluids.in_water);
+                }
             }
             // Squid.aiStep; WalkAnimationState.update from the horizontal distance.
             horizon_client::mobs::aquatic::squid_client_step(m, &mut mob_fx);

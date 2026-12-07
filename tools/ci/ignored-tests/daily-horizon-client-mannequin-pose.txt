@@ -1,0 +1,1 @@
+horizon-client game::remote::tests::a_servers_mannequin_is_drawn_in_its_pose lib daily resources
