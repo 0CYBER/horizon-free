@@ -265,3 +265,27 @@ fn unapplied_guesses_are_unheard() {
         assert!(seen.0.lock().unwrap().is_empty());
     });
 }
+/// `MultiPlayerGameMode.destroyBlock`: a creative player without game master rights predicts no
+/// break of a `GameMasterBlock` (#20807). The block stays, nothing is retained for the ack.
+#[test]
+#[ignore = "daily"]
+fn non_op_creative_predicts_no_game_master_block_break() {
+    with_client(
+        "non_op_creative_predicts_no_game_master_block_break",
+        |game, seen, _| {
+            let command_block = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:command_block")
+                .unwrap();
+            game.world.set(1, 64, 1, command_block).unwrap();
+            seen.0.lock().unwrap().clear();
+            game.creative = true;
+            game.ui.registries.permission = 0;
+            game.predict_break([1, 64, 1], command_block, 7);
+            assert_eq!(game.world.block(1, 64, 1), command_block);
+            assert!(game.remote.as_ref().unwrap().predictions.is_empty());
+        },
+    );
+}
