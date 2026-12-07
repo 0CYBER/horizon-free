@@ -1601,6 +1601,10 @@ mod bed_loss_tests;
 mod bar_players_tests;
 
 #[cfg(test)]
+#[path = "tests/walk_to_village.rs"]
+mod walk_to_village_tests;
+
+#[cfg(test)]
 mod entity_ticking_tests {
     use super::{Lvl, RaidLevel};
     use crate::game::native_entity_refs::tests::with_game;
