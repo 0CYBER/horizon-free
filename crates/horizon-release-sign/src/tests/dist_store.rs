@@ -13,6 +13,8 @@ fn key() -> SigningKey {
     SigningKey::generate().unwrap().0
 }
 
+/// A fresh folder for one test: `name` must be unique in this file, since tests run in parallel and
+/// each call clears its folder.
 fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("dist-store-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -199,7 +201,7 @@ fn a_refused_list_says_it_was_refused_and_why() {
     let mut hosts = Hosts::default();
     hosts.put(PRIMARY, "roles-2.json", chain.roles(2, 0));
     hosts.put(PRIMARY, "releases.json", chain.releases(1, 6, "x", &[]));
-    let why = refused(&hosts, "superseded");
+    let why = refused(&hosts, "superseded-list");
     assert!(
         why.contains("was refused") && why.contains("superseded"),
         "{why}"
