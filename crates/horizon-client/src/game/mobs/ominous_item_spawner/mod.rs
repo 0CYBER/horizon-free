@@ -57,7 +57,8 @@ fn projectile(item: &str) -> Option<(f32, f32, Option<i32>)> {
         | "minecraft:snowball"
         | "minecraft:egg"
         | "minecraft:blue_egg"
-        | "minecraft:brown_egg" => (1.1, 6.0, None),
+        | "minecraft:brown_egg"
+        | "minecraft:trident" => (1.1, 6.0, None),
         _ => return None,
     })
 }
@@ -216,7 +217,14 @@ impl Game<'_> {
                     self.level_event_at(event, at, 0);
                 }
                 let from = Vec3::new(p[0], p[1], p[2]);
-                self.shoot_projectile_item(from, [0.0, -1.0, 0.0], &s.item, power, uncertainty);
+                let down = [0.0, -1.0, 0.0];
+                // `spawnProjectile` then `setOwner(this)`.
+                if &*s.item.item == "minecraft:trident" {
+                    let owner = Some(s.uuid);
+                    self.shoot_trident_item(from, down, &s.item, power, uncertainty, owner);
+                } else {
+                    self.shoot_projectile_item(from, down, &s.item, power, uncertainty);
+                }
             }
             None => {
                 self.spawn_item_own(s.item.clone(), p, 0);
@@ -282,6 +290,8 @@ impl Game<'_> {
     }
 }
 
+#[cfg(test)]
+mod projectile_tests;
 #[cfg(test)]
 mod warning_tests;
 
