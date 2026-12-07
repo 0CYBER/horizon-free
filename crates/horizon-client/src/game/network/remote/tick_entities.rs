@@ -367,6 +367,20 @@ impl Game<'_> {
         } else {
             Vec::new()
         };
+        // `BodyRotationControl.notCarryingMobPassengers`: the passengers that are a `Mob`, for
+        // the vehicles whose first passenger (`SetPassengers`) is one of them.
+        let mob_passengers: std::collections::HashSet<u32> =
+            self.remote.as_ref().map_or_else(Default::default, |r| {
+                self.mobs
+                    .iter()
+                    .filter(|m| {
+                        m.extra.mount.is_some()
+                            && horizon_client::mobs::riders::is_mob(m)
+                            && !r.level_players.contains_key(&(m.id as i32))
+                    })
+                    .map(|m| m.id)
+                    .collect()
+            });
         let Some(r) = self.remote.as_mut() else {
             return;
         };
@@ -578,6 +592,10 @@ impl Game<'_> {
                     m.previous_head_pitch = 0.0;
                 }
             } else if m.alive() {
+                m.ai.body.mob_passenger = m
+                    .extra
+                    .rider
+                    .is_some_and(|rider| mob_passengers.contains(&rider));
                 m.body_rotation_tick();
             }
             // Squid.aiStep; WalkAnimationState.update from the horizontal distance.

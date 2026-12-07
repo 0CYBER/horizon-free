@@ -183,9 +183,35 @@ impl Game<'_> {
         for m in &mut self.mobs {
             m.extra.rider = riding.get(&m.id).map(|&(_, id)| id);
         }
+        self.note_mob_passengers();
         self.position_riders();
         if self.remote.is_none() {
             self.position_saved_passengers();
+        }
+    }
+    /// `BodyRotationControl.notCarryingMobPassengers` for each mob: is its first passenger
+    /// (`getFirstPassenger`) a `Mob`? A server seats a player ahead of any first passenger that is
+    /// no player (`Entity.addPassenger`), so a vehicle a player rides is never held; otherwise the
+    /// first is `extra.rider`.
+    fn note_mob_passengers(&mut self) {
+        let dimension = self.dim.id();
+        let players: std::collections::HashSet<u32> = self
+            .lan
+            .iter()
+            .flat_map(|h| h.hub.guests.iter())
+            .filter(|g| g.placed && g.dimension == dimension)
+            .filter_map(|g| g.vehicle)
+            .chain(self.riding.filter(|_| self.player.is_some()))
+            .collect();
+        // Retained passengers too: a resident vehicle's first rider may be off level.
+        let mobs: std::collections::HashSet<u32> = self
+            .mob_objects()
+            .filter(|m| m.extra.mount.is_some() && riders::is_mob(m))
+            .map(|m| m.id)
+            .collect();
+        for m in &mut self.mobs {
+            m.ai.body.mob_passenger = !players.contains(&m.id)
+                && m.extra.rider.is_some_and(|rider| mobs.contains(&rider));
         }
     }
     fn sync_retained_riders(&mut self) {
@@ -231,6 +257,7 @@ impl Game<'_> {
         for id in ids {
             self.mob_object_mut(id).unwrap().extra.rider = first.get(&id).map(|&(_, id)| id);
         }
+        self.note_mob_passengers();
         let blocked = self.mobs_below_off_level();
         for m in &mut self.mobs {
             if !blocked.contains(&m.id) && m.extra.boarding_cooldown > 0 {
