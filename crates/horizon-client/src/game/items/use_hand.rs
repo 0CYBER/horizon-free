@@ -845,7 +845,8 @@ impl Game<'_> {
             return;
         };
         // BowItem.shootProjectile: shootFromRotation(power * 3, inaccuracy 1).
-        let p = Vec3::new(eye[0], eye[1] - 0.1, eye[2]);
+        // AbstractArrow(type, owner, level, ...): getEyeY() - 0.1F, widened.
+        let p = Vec3::new(eye[0], eye[1] - f64::from(0.1_f32), eye[2]);
         let ammo = ammo.stack;
         let (power_bonus, infinity) = self.bow_enchantments(&ammo.item);
         let effect = dispenser::tipped_effect(&ammo).or_else(|| {

@@ -371,7 +371,8 @@ impl Game<'_> {
                 };
                 let mut arrow = Projectile::new(
                     kind,
-                    Vec3::new(eye[0], eye[1] - 0.1, eye[2]),
+                    // AbstractArrow(type, owner, level, ...): getEyeY() - 0.1F.
+                    Vec3::new(eye[0], eye[1] - f64::from(0.1_f32), eye[2]),
                     Some(Who::Player),
                 );
                 if let Some(a) = arrow.arrow.as_mut() {
@@ -511,6 +512,53 @@ mod tests {
             .map(|s| s.position)
             .collect();
         assert_eq!(at, vec![feet]);
+    }
+
+    /// `AbstractArrow(type, owner, level, ...)` and
+    /// `ThrowableItemProjectile(type, owner, level, stack)` start a player's
+    /// projectile at `getEyeY() - 0.1F`: the float widens to
+    /// 0.10000000149011612, not the double 0.1 (#20691). Bow and crossbow
+    /// arrows, the trident and every thrown item share the two constructors.
+    #[test]
+    #[ignore = "daily"]
+    fn a_players_projectiles_start_a_widened_float_tenth_below_the_eye() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let mut resources = None;
+        let (mut game, _) = game_with_player(&mut resources, &root);
+        let eye = game.eye_position().unwrap();
+        let start = eye[1] - 0.10000000149011612;
+        let mut starts = Vec::new();
+        let last = |game: &Game<'_>| game.creatures.projectiles.last().unwrap().position.y;
+
+        game.release_bow(&ItemStack::new("minecraft:bow", 1), 20);
+        starts.push(("bow", last(&game)));
+
+        let mut crossbow = ItemStack::new(CROSSBOW, 1);
+        crossbow.data_mut().charged = vec![ItemStack::new(ARROW, 1)];
+        *game.held_mut() = Some(crossbow);
+        game.shoot_crossbow();
+        starts.push(("crossbow", last(&game)));
+
+        for item in ["minecraft:snowball", "minecraft:egg", "minecraft:ender_pearl"] {
+            let stack = ItemStack::new(item, 1);
+            *game.held_mut() = Some(stack.clone());
+            assert!(game.throw_item(&stack).unwrap(), "{item}");
+            starts.push((item, last(&game)));
+        }
+        for item in ["minecraft:splash_potion", "minecraft:experience_bottle"] {
+            let stack = ItemStack::new(item, 1);
+            *game.held_mut() = Some(stack.clone());
+            assert!(game.use_potion_item(&stack).unwrap(), "{item}");
+            starts.push((item, last(&game)));
+        }
+
+        *game.held_mut() = Some(ItemStack::new("minecraft:trident", 1));
+        game.release_trident(20);
+        starts.push(("trident", game.tridents.last().unwrap().position.y));
+
+        for (what, y) in starts {
+            assert_eq!(y, start, "{what}");
+        }
     }
 
     /// `Projectile.applyOnProjectileSpawned` runs `EnchantmentHelper.onProjectileSpawned`

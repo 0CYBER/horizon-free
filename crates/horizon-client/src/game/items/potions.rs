@@ -778,8 +778,12 @@ impl Game<'_> {
                     count: 1,
                     ..stack.clone()
                 };
-                let mut shot =
-                    thrown_projectile(one, Vec3::new(eye[0], eye[1] - 0.1, eye[2]), true);
+                // ThrowableItemProjectile(type, owner, level, stack): getEyeY() - 0.1F.
+                let mut shot = thrown_projectile(
+                    one,
+                    Vec3::new(eye[0], eye[1] - f64::from(0.1_f32), eye[2]),
+                    true,
+                );
                 shot.shoot_from_rotation(
                     self.pitch, self.yaw, -20.0, power, 1.0, velocity, on_ground,
                 );

@@ -274,7 +274,8 @@ impl Game<'_> {
         if !self.creative {
             *self.held_mut() = None;
         }
-        let start = Vec3::new(eye[0], eye[1] - 0.1, eye[2]);
+        // ThrownTrident's AbstractArrow(type, owner, level, ...): getEyeY() - 0.1F.
+        let start = Vec3::new(eye[0], eye[1] - f64::from(0.1_f32), eye[2]);
         let mut projectile = horizon_client::projectiles::Projectile::new(
             horizon_client::projectiles::ProjectileKind::Snowball,
             start,

@@ -652,7 +652,7 @@ fn shoot_crossbow(m: &mut Mob, who: Who, cx: &mut Cx) {
     else {
         return;
     };
-    let start = Vec3::new(m.position.x, m.eye_y() - 0.1, m.position.z);
+    let start = Vec3::new(m.position.x, m.eye_y() - f64::from(0.1_f32), m.position.z);
     let dx = t.position.x - m.position.x;
     let dz = t.position.z - m.position.z;
     let dist = (dx * dx + dz * dz).sqrt();
