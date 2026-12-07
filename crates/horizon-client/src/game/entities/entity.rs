@@ -177,6 +177,14 @@ pub(super) trait Entity: EntityRules {
     fn pushed_by_explosion(&self) -> bool {
         true
     }
+    /// `ServerExplosion.hurtEntities`: the share of the push a `LivingEntity`
+    /// resists (`EXPLOSION_KNOCKBACK_RESISTANCE`); nothing for the rest.
+    fn explosion_knockback_resistance(
+        &self,
+        _cx: &super::living_attributes::AttributeReads<'_>,
+    ) -> f64 {
+        0.0
+    }
     /// The box the blast casts its rays at: `getSeenPercent`.
     fn explosion_box(&self) -> Aabb {
         self.bounds()
@@ -1716,6 +1724,12 @@ impl Entity for Mob {
             || blast.spared == Some(self.id)
             || (self.species() == Species::Warden
                 && horizon_client::mobs::warden::digging_or_emerging(self))
+    }
+    fn explosion_knockback_resistance(
+        &self,
+        cx: &super::living_attributes::AttributeReads<'_>,
+    ) -> f64 {
+        super::living_attributes::explosion_knockback_resistance(cx, self)
     }
     /// `getEyeHeight` of the mob as it stands: a baby's, a slime's or a
     /// phantom's own scaled eye height, not the adult kind's. The blast's box

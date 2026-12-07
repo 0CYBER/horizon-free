@@ -335,6 +335,29 @@ impl LivingAttributes {
                 .any(|(n, _)| &**n == name)
     }
 
+    /// The ids of `attribute`'s modifiers the map holds from the items it last
+    /// collected (`lastEquipmentItems`), the ones `collectEquipmentChanges`
+    /// takes away first. A read that puts the current gear's modifiers in
+    /// drops these, so it never mixes two equipment states.
+    pub fn worn_modifier_ids(&self, attribute: &str, items: &Items) -> Vec<String> {
+        let Some(worn) = self.worn.as_deref() else {
+            return Vec::new();
+        };
+        let mut ids = Vec::new();
+        for (slot, stack) in worn.iter().enumerate() {
+            let Some(stack) = stack else {
+                continue;
+            };
+            let slot_name = horizon_items::equipment::SLOT_NAMES[slot];
+            for row in crate::item_attributes::attribute_modifiers(stack, items).iter() {
+                if row.attribute == attribute && modifier_applies(&row.slot, slot_name) {
+                    ids.push(row.id.clone());
+                }
+            }
+        }
+        ids
+    }
+
     /// The map, if it is built.
     pub fn built(&self) -> Option<&Live> {
         self.map.get().map(|map| &**map)
