@@ -327,6 +327,12 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
   treat entities like solid terrain. Translucent entities store their frontmost point; quads Horizon draws itself
   (beacon beams, End portals) and mods' prepared models store none. A pack without the key is drawn and checked as
   before, its prelude has no new name, and the surface target stays 1x1 unless its material calls `set_surface`.
+- 2026-11-22: API 0.2 (change, preview; first build: Nightly `TBD`; an older 0.2 build refuses a pack past 12
+  post passes, 64 options or 20 000 expressions): a pack may chain 40 post passes (was 12), declare 128 options (was
+  64), and a stage may hold 24 000 naga expressions (was 20 000), room for a traced GI chain (ReSTIR, a temporal
+  denoise, light probes, each with its kept copy) and the options of a full ray-traced pack. Every pack that passed
+  still passes, unchanged; `budget.gpu_ms` and the post target memory are as they were. The device still bounds the
+  `output`s a pass reads (its sampled textures a stage): the game refuses a chain it cannot bind (Limits).
 
 - 2026-11-22: API 0.2 (addition, preview): `[sky] sun_path_rotation`, degrees from -90 to 90 (0 when absent): the
   tilt of the sun's and moon's path, as `shaders/` packs' `sunPathRotation`. It turns `sun_direction`,
