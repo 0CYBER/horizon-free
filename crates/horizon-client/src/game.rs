@@ -3315,6 +3315,15 @@ impl Game<'_> {
         self.lan_record_events(&events);
         dispense_fixture::record_events(&events);
         for event in events {
+            // `ServerLevel.levelEvent` only sends the event: each client plays
+            // its sound from `LevelEventHandler.levelEvent`, and every event
+            // reached the guests above (`lan_record_events`). What the handler
+            // plays here is this `Game`'s own copy, kept out of the capture so
+            // the guests don't also get it as a sound packet.
+            let shared = match event {
+                LevelEvent::LevelEvent { .. } => self.audio.capture.as_ref().map(Vec::len),
+                _ => None,
+            };
             match event {
                 LevelEvent::LevelEvent {
                     id: 2001,
@@ -3591,27 +3600,7 @@ impl Game<'_> {
                             }
                             _ => 1.0,
                         };
-                        if matches!(
-                            id,
-                            1019 | 1021
-                                | 1026
-                                | 1027
-                                | 1029
-                                | 1030
-                                | 1039
-                                | 1045
-                                | 1052
-                                | 1053
-                                | 1054
-                                | 1501
-                                | 1503
-                        ) {
-                            // Clients play these sounds from their level events;
-                            // capturing it also sends a duplicate sound packet.
-                            self.audio.play_unshared(name, c, volume, pitch);
-                        } else {
-                            self.audio.play(name, c, volume, pitch);
-                        }
+                        self.audio.play(name, c, volume, pitch);
                     }
                     // LevelEventHandler draws smoke after the sound.
                     match id {
@@ -3892,6 +3881,9 @@ impl Game<'_> {
                 LevelEvent::GrowTree { .. }
                 | LevelEvent::PlaceFeature { .. }
                 | LevelEvent::BlockEvent { .. } => {}
+            }
+            if let (Some(len), Some(capture)) = (shared, self.audio.capture.as_mut()) {
+                capture.truncate(len);
             }
         }
         Ok(())
@@ -12268,6 +12260,10 @@ mod sign_use_tests;
 #[cfg(test)]
 #[path = "game/interface/tests/camera_roll_tests.rs"]
 mod camera_roll_tests;
+
+#[cfg(test)]
+#[path = "game/interface/tests/level_event_sound_share_tests.rs"]
+mod level_event_sound_share_tests;
 
 /// Stack-only GUI metrics computed without allocating a scratch [`HudBatch`].
 #[derive(Clone, Copy)]
