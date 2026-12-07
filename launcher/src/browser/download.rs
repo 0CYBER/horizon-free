@@ -8,14 +8,12 @@ use std::path::{Path, PathBuf};
 
 /// Hosts a file may come from: Modrinth's and CurseForge's file servers, and the release assets
 /// of Horizon's registry (and, see [`github_release_asset`], of the repository a registry entry
-/// names).
-const HOSTS: [&str; 5] = [
+/// names), besides the bases of Horizon's signed registry list for a registry file ([`fetch_from`]).
+const HOSTS: [&str; 4] = [
     "https://cdn.modrinth.com/",
     "https://edge.forgecdn.net/",
     "https://mediafilez.forgecdn.net/",
     horizon_platform::mod_package::index::FILE_HOST,
-    // The registry's files at their address before the move to horizon-rust (GitHub redirects it).
-    "https://github.com/ludovic111/horizon-mods/releases/download/",
 ];
 /// `https://github.com/<owner>/<repo>/releases/download/<tag>/<name>`: a release asset of a mod's
 /// own repository, which the registry's index lists once its release passed the registry's checks
@@ -66,7 +64,15 @@ pub(super) fn agent(url: &str) -> ureq::Agent {
 
 /// Why a file can't be downloaded at all, before any byte is read.
 pub fn refuse(file: &FileRef) -> Option<String> {
-    if !HOSTS.iter().any(|h| file.url.starts_with(h)) && !github_release_asset(&file.url) {
+    refuse_from(file, &|_| false)
+}
+
+/// [`refuse`], also allowing the URLs `listed` allows.
+pub(super) fn refuse_from(file: &FileRef, listed: &dyn Fn(&str) -> bool) -> Option<String> {
+    if !HOSTS.iter().any(|h| file.url.starts_with(h))
+        && !listed(&file.url)
+        && !github_release_asset(&file.url)
+    {
         return Some(format!(
             "{} isn't on Modrinth's, CurseForge's or Horizon's file servers, or a GitHub release.",
             file.url
@@ -193,7 +199,17 @@ pub(super) fn save_from_anywhere(
 
 /// Downloads `file` into `folder`, checked as [`save`] does.
 pub fn fetch(file: &FileRef, folder: &Path, progress: &dyn Fn(f32)) -> Result<PathBuf, String> {
-    if let Some(why) = refuse(file) {
+    fetch_from(file, folder, &|_| false, progress)
+}
+
+/// [`fetch`], also from the URLs `listed` allows.
+pub(super) fn fetch_from(
+    file: &FileRef,
+    folder: &Path,
+    listed: &dyn Fn(&str) -> bool,
+    progress: &dyn Fn(f32),
+) -> Result<PathBuf, String> {
+    if let Some(why) = refuse_from(file, listed) {
         return Err(why);
     }
     let response = agent(&file.url)
@@ -203,5 +219,5 @@ pub fn fetch(file: &FileRef, folder: &Path, progress: &dyn Fn(f32)) -> Result<Pa
             ureq::Error::Status(code, _) => format!("{} answered {code}.", file.url),
             ureq::Error::Transport(t) => format!("No connection: {t}"),
         })?;
-    save(file, response.into_reader(), folder, progress)
+    save_from_anywhere(file, response.into_reader(), folder, progress)
 }

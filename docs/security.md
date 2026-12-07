@@ -133,11 +133,18 @@ and any host only serves the bytes. This section says what is enforced today and
   A list is accepted only if it is above the record, or equal to it with identical bytes. Dates never decide
   acceptance.
 
-**Enforced today: nothing.** `horizon-release-sign` has the verifier (`horizon_release_sign::dist`), a client's
-record store (`dist_store`), the root's public key (`root-keys.txt`, 1 of 1) and the tools to make, sign and check
-lists (`make-list`, `sign-list`, `verify-list`), with tests. No launcher, server, game or install script reads the
-lists yet. Downloads are still checked as
-"Signed updates" describes above. Later merge requests switch each client over.
+**Enforced today: the mod registry's index only.** `horizon-release-sign` has the verifier
+(`horizon_release_sign::dist`), a client's record store (`dist_store`), the root's public key (`root-keys.txt`, 1 of
+1) and the tools to make, sign and check lists (`make-list`, `sign-list`, `verify-list`), with tests.
+- The launcher reads the registry index only as `registry.json` pins it: no verified list, no index.
+- The game reads the index the launcher verified, by the copy of its pin in `mod-browser/v2/record.json`, and checks
+  only the digest. It can't link the verifier (`docs/layers.md`: the game is in the engine layer).
+- The game trusts that copy as it trusts its own files: whoever can write the game folder can already replace the
+  game and its mods. The launcher rewrites the copy in each game folder it starts, and removes it when its own list
+  fails closed.
+
+Nothing else reads the lists yet. Other downloads are still checked as "Signed updates" describes above, and later
+merge requests switch each client over.
 
 **What the scheme does not do, even when live:**
 - A host can withhold new lists (a freeze). Clients show how old their list is but keep using it.

@@ -272,6 +272,18 @@ fn load(state: &Path, anchor: &Anchor) -> Result<Snapshot, String> {
 /// so it never mixes files from before and after a refresh's commit. It only reads: a missing
 /// folder is an empty state, and `.lock` is opened read-only, so a read-only data folder works.
 pub fn snapshot(dir: &Path, anchor: &Anchor) -> Result<Snapshot, String> {
+    with_snapshot(dir, anchor, |snapshot| snapshot)
+}
+
+/// [`snapshot`], with `then` run on it while the folder's shared lock is still held, so no
+/// refresh commits until `then` returns. For a consumer that publishes what the snapshot holds
+/// (the launcher's game-folder copy of the registry list); `then` should be short and must not
+/// reach the network. With no lock file yet the state is empty, and nothing holds it.
+pub fn with_snapshot<T>(
+    dir: &Path,
+    anchor: &Anchor,
+    then: impl FnOnce(Result<Snapshot, String>) -> T,
+) -> T {
     let state = state_dir(dir, anchor);
     let path = state.join(LOCK_FILE);
     let lock = match fs::File::open(&path) {
@@ -279,18 +291,23 @@ pub fn snapshot(dir: &Path, anchor: &Anchor) -> Result<Snapshot, String> {
         // No refresh has made the lock, and a refresh makes it before any record: the empty state,
         // with nothing read unlocked.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Snapshot {
+            return then(anchor.roles().map(|roles| Snapshot {
                 dir: state,
-                roles: anchor.roles()?,
+                roles,
                 releases: None,
                 registry: None,
-            });
+            }));
         }
-        Err(e) => return Err(format!("{}: {e}", path.display())),
+        Err(e) => return then(Err(format!("{}: {e}", path.display()))),
     };
-    lock.lock_shared()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    load(&state, anchor)
+    let read = lock
+        .lock_shared()
+        .map_err(|e| format!("{}: {e}", path.display()))
+        .and_then(|()| load(&state, anchor));
+    let out = then(read);
+    // Closing the file releases the lock: only now may a refresh commit.
+    drop(lock);
+    out
 }
 
 /// What a refresh did: the state after it, how the roles walk ended, and each copy refused.

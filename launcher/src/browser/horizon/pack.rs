@@ -4,7 +4,7 @@
 //! mods in `home/horizon-mods/`, each downloaded and checked against the index like any
 //! registry mod, turned on or off as the pack says. The pack's overrides (settings, resource
 //! packs, a mod's saved settings) are copied in once, when it is installed.
-use super::{fetch, index, install_version, local, newest, Index};
+use super::{fetch, install_version, loaded, newest, Files, Index};
 use crate::browser::{java, FileRef};
 use horizon_platform::mod_package::{index as idx, modpack::Modpack};
 use serde::{Deserialize, Serialize};
@@ -77,12 +77,13 @@ pub fn home(work: &Path) -> PathBuf {
 /// Installs the registry modpack `id`: its newest version for this game, then each of its mods.
 /// Installing it again updates it; its saves and options stay.
 pub fn install(id: &str, progress: &dyn Fn(&str, f32)) -> Result<Installed, String> {
-    install_in(&*index()?, local(), id, &packs_dir(), progress)
+    let l = loaded()?;
+    install_in(&l.index, &l.files, id, &packs_dir(), progress)
 }
 
 fn install_in(
     index: &Index,
-    local: bool,
+    files: &Files,
     id: &str,
     dir: &Path,
     progress: &dyn Fn(&str, f32),
@@ -110,7 +111,7 @@ fn install_in(
         .and_then(|file| file.lock().map(|()| file))
         .map_err(|e| format!("{}: {e}", lock.display()))?;
     let fresh = !work.exists();
-    let result = install_version_in(index, local, p, v, &work, progress);
+    let result = install_version_in(index, files, p, v, &work, progress);
     if result.is_err() && fresh {
         let _ = fs::remove_dir_all(&work);
     }
@@ -119,7 +120,7 @@ fn install_in(
 
 fn install_version_in(
     index: &Index,
-    local: bool,
+    files: &Files,
     p: &idx::Project,
     v: &idx::Version,
     work: &Path,
@@ -136,7 +137,7 @@ fn install_version_in(
         primary: true,
     };
     let downloads = crate::modpacks::downloads()?;
-    let path = fetch(&file, downloads.path(), local, &|f| progress(&line, f))?;
+    let path = fetch(&file, downloads.path(), files, &|f| progress(&line, f))?;
     idx::check_file(index, p, v, &path).inspect_err(|_| {
         let _ = fs::remove_file(&path);
     })?;
@@ -173,7 +174,7 @@ fn install_version_in(
             .iter()
             .any(|s| s.split(' ').next() == Some(m.id.as_str()))
             .then(|| java::is_enabled(&home, &m.id));
-        install_version(index, local, mp, mv, &home, progress)?;
+        install_version(index, files, mp, mv, &home, progress)?;
         java::set_enabled(&home, &m.id, was.unwrap_or(m.on))?;
         mods.push(format!("{} {}", m.id, m.version));
     }
@@ -529,7 +530,7 @@ mod tests {
         let dir = scratch("install");
         let index = registry(&dir, false, "");
         let packs = dir.join("horizon-packs");
-        let pack = install_in(&index, true, "cozy", &packs, &|_, _| {}).unwrap();
+        let pack = install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap();
         assert_eq!(pack.mods, ["coords_hud 0.1.0"]);
         let kept = pack.work.join("cozy-1.0.0.hpack");
         assert_eq!(idx::sha256_file(&kept).unwrap(), pack.sha256);
@@ -553,16 +554,18 @@ mod tests {
         );
         // Settings the player changed stay on an update.
         fs::write(home.join("options.txt"), "renderDistance:12\n").unwrap();
-        install_in(&index, true, "cozy", &packs, &|_, _| {}).unwrap();
+        install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap();
         assert_eq!(
             fs::read_to_string(home.join("options.txt")).unwrap(),
             "renderDistance:12\n"
         );
         // Not a modpack, and not there.
-        assert!(install_in(&index, true, "coords_hud", &packs, &|_, _| {})
-            .unwrap_err()
-            .contains("not a modpack"));
-        assert!(install_in(&index, true, "nope", &packs, &|_, _| {}).is_err());
+        assert!(
+            install_in(&index, &Files::LOCAL, "coords_hud", &packs, &|_, _| {})
+                .unwrap_err()
+                .contains("not a modpack")
+        );
+        assert!(install_in(&index, &Files::LOCAL, "nope", &packs, &|_, _| {}).is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -573,7 +576,7 @@ mod tests {
         let dir = scratch("keep-choice");
         let packs = dir.join("horizon-packs");
         let first = registry_at(&dir, "1.0.0", true, "");
-        install_in(&first, true, "cozy", &packs, &|_, _| {}).unwrap();
+        install_in(&first, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap();
         let home = home(&packs.join("cozy"));
         assert!(
             java::is_enabled(&home, "coords_hud"),
@@ -583,7 +586,7 @@ mod tests {
         // The player turns it off on the Mods page; the next pack version leaves it off.
         java::set_enabled(&home, "coords_hud", false).unwrap();
         let second = registry_at(&dir, "1.1.0", true, "");
-        let pack = install_in(&second, true, "cozy", &packs, &|_, _| {}).unwrap();
+        let pack = install_in(&second, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap();
         assert_eq!(pack.version, "1.1.0", "it was an update");
         assert!(
             !java::is_enabled(&home, "coords_hud"),
@@ -593,7 +596,7 @@ mod tests {
         // Turned back on, the next one leaves it on.
         java::set_enabled(&home, "coords_hud", true).unwrap();
         let third = registry_at(&dir, "1.2.0", true, "");
-        install_in(&third, true, "cozy", &packs, &|_, _| {}).unwrap();
+        install_in(&third, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap();
         assert!(java::is_enabled(&home, "coords_hud"));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -606,7 +609,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let packs = dir.path().join("horizon-packs");
         let first = registry(dir.path(), true, "");
-        let pack = install_in(&first, true, "cozy", &packs, &|_, _| {}).unwrap();
+        let pack = install_in(&first, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap();
         let module = home(&pack.work).join("horizon-mods/coords_hud.hmod");
         fs::remove_file(&module).unwrap();
 
@@ -614,7 +617,8 @@ mod tests {
         let permissions = fs::metadata(&pack.work).unwrap().permissions();
         fs::set_permissions(&pack.work, fs::Permissions::from_mode(0o555)).unwrap();
         let refused = tempfile::NamedTempFile::new_in(&pack.work).is_err();
-        let update = refused.then(|| install_in(&second, true, "cozy", &packs, &|_, _| {}));
+        let update =
+            refused.then(|| install_in(&second, &Files::LOCAL, "cozy", &packs, &|_, _| {}));
         fs::set_permissions(&pack.work, permissions).unwrap();
 
         if let Some(result) = update {
@@ -652,7 +656,7 @@ mod tests {
         if archive {
             fs::create_dir_all(packs.join("cozy/cozy-1.0.0.hpack")).unwrap();
         }
-        let result = install_in(&index, true, "cozy", &packs, &|_, _| {});
+        let result = install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {});
         let options =
             fs::read_to_string(home.join("options.txt")).unwrap_or_else(|e| format!("({e})"));
         let left = fs::read_dir(packs.join("cozy"))
@@ -869,7 +873,7 @@ mod tests {
             let (go, wait) = std::sync::mpsc::channel::<()>();
             let first = s.spawn(move || {
                 let once = std::sync::Once::new();
-                install_in(index, true, "cozy", packs, &|_, _| {
+                install_in(index, &Files::LOCAL, "cozy", packs, &|_, _| {
                     once.call_once(|| {
                         fetching.send(()).unwrap();
                         wait.recv().unwrap();
@@ -880,7 +884,7 @@ mod tests {
             let (started, at_start) = std::sync::mpsc::channel();
             let second = s.spawn(move || {
                 let once = std::sync::Once::new();
-                install_in(index, true, "cozy", packs, &|_, _| {
+                install_in(index, &Files::LOCAL, "cozy", packs, &|_, _| {
                     once.call_once(|| {
                         fs::create_dir_all(options.parent().unwrap()).unwrap();
                         fs::write(options, "the player's change").unwrap();
@@ -926,10 +930,10 @@ mod tests {
         fs::write(&pack, "the player's").unwrap();
         let in_the_way = packs.join("cozy/cozy-1.0.0.hpack");
         fs::create_dir_all(&in_the_way).unwrap();
-        install_in(&index, true, "cozy", &packs, &|_, _| {}).unwrap_err();
+        install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap_err();
         assert_eq!(fs::read_to_string(&pack).unwrap(), "the player's");
         fs::remove_dir(&in_the_way).unwrap();
-        install_in(&index, true, "cozy", &packs, &|_, _| {}).unwrap();
+        install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap();
         assert_eq!(fs::read_to_string(&pack).unwrap(), "zip");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -943,7 +947,7 @@ mod tests {
             r#", "revoked": [{"id": "coords_hud", "reason": "Test."}]"#,
         );
         let packs = dir.join("horizon-packs");
-        let e = install_in(&index, true, "cozy", &packs, &|_, _| {}).unwrap_err();
+        let e = install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap_err();
         assert!(e.contains("taken down: Test."), "{e}");
         assert!(!packs.join("cozy").exists(), "nothing left behind");
         fs::remove_dir_all(&dir).unwrap();
@@ -965,7 +969,7 @@ mod tests {
         let packs = dir.join("horizon-packs");
         let fetched = std::sync::Mutex::new(Vec::new());
         let install = || {
-            install_in(&index, true, "cozy", &packs, &|line, _| {
+            install_in(&index, &Files::LOCAL, "cozy", &packs, &|line, _| {
                 fetched.lock().unwrap().push(line.to_owned())
             })
         };

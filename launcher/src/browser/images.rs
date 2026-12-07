@@ -9,8 +9,9 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Hosts images may come from.
-const HOSTS: [&str; 7] = [
+/// Hosts images may come from, besides the registry index's own images under its list's bases
+/// ([`super::horizon::listed_image`]).
+const HOSTS: [&str; 6] = [
     "https://cdn.modrinth.com/",
     // Fabric's and Forge's own icons, for instances that play them (no published logo licence:
     // drawn from their sites, never shipped).
@@ -18,10 +19,8 @@ const HOSTS: [&str; 7] = [
     "https://files.minecraftforge.net/static/images/",
     "https://media.forgecdn.net/",
     "https://edge.forgecdn.net/",
-    // Horizon's registry's icons (its GitHub Pages), and the mirror kept at the address it had
-    // before the repositories moved to the horizon-rust organization.
+    // Horizon's registry's icons on its GitHub Pages.
     "https://horizon-rust.github.io/horizon-mods/",
-    "https://ludovic111.github.io/horizon-mods/",
 ];
 /// The most an image may weigh before decoding.
 pub const MAX_DOWNLOAD: u64 = 8 << 20;
@@ -41,7 +40,7 @@ fn dir(home: &Path) -> PathBuf {
 
 /// Why `url` is never fetched.
 pub fn refuse(url: &str) -> Option<&'static str> {
-    if !HOSTS.iter().any(|h| url.starts_with(h)) {
+    if !HOSTS.iter().any(|h| url.starts_with(h)) && !super::horizon::listed_image(url) {
         return Some("not on Modrinth's or CurseForge's image servers over HTTPS");
     }
     if url.len() > 2048 || url.contains(char::is_whitespace) {

@@ -115,11 +115,15 @@ Options > Mods gets a **Browse mods** button beside **Open mod folder**. It open
 with the options screen's widgets (`options_ui`), every string through `Text::tr` keys in
 `assets/horizon/lang/*.json`.
 
-- **The index.** The same file the launcher reads (`horizon-mods` `index.json`, `HORIZON_MOD_INDEX` for a test
-  registry), fetched on a worker with the game's `ureq` when the page opens (a Pages file, not the API: no rate
-  limit), kept in `mod-browser/horizon-index.json` beside `options.txt`. The launcher and the game share that copy,
-  so an offline game still lists what the launcher saw last. Parsed with `horizon_mod_package::index::Index::parse`, which
-  refuses an index with a bad entry as the launcher does.
+- **The index.** The same file the launcher reads: the one Horizon's signed registry list pins, which the launcher
+  verifies, fetches and keeps by its SHA-256 in `mod-browser/v2/` beside `options.txt`
+  (`horizon_mod_package::index::record`). The game reads it on a worker when the page opens, through
+  `mod-browser/v2/record.json` and its digest, under the folder's install lock; it never fetches the registry (the
+  game can't link the signature verifier, `docs/layers.md`), and without a record it asks the player to open the
+  launcher. The launcher writes that copy into every game folder it starts and removes it when its own list fails
+  closed, so the in-game index is as fresh as the launcher's last verified read; an install reads the record again
+  first. `HORIZON_MOD_INDEX` still reads a test registry directly. Parsed with
+  `horizon_mod_package::index::Index::parse`, which refuses an index with a bad entry as the launcher does.
 - **The list.** A search box and the projects this game can install, sorted by downloads: name, author, summary,
   its categories, and **Installed**, **Update** or nothing. A search matches the name, id, summary, tags and
   categories.
