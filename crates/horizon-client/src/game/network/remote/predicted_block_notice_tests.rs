@@ -289,3 +289,35 @@ fn non_op_creative_predicts_no_game_master_block_break() {
         },
     );
 }
+
+/// `MultiPlayerGameMode.destroyBlock` predicts `fluidState.createLegacyBlock()`: a block
+/// that holds water leaves a water source at once, not an air pocket until the server answers.
+#[test]
+#[ignore = "daily"]
+fn predicted_break_of_a_watery_block_leaves_its_water() {
+    with_client(
+        "predicted_break_of_a_watery_block_leaves_its_water",
+        |game, _, _| {
+            let water = game.block_state_id("minecraft:water[level=0]").unwrap();
+            for broken in [
+                "minecraft:oak_slab[type=bottom,waterlogged=true]",
+                "minecraft:oak_stairs[waterlogged=true]",
+                "minecraft:seagrass",
+                "minecraft:kelp",
+                "minecraft:kelp_plant",
+                "minecraft:tube_coral_fan[waterlogged=true]",
+            ] {
+                let state = game.block_state_id(broken).unwrap();
+                game.world.set(1, 64, 1, state).unwrap();
+                game.predict_break([1, 64, 1], state, 7);
+                assert_eq!(game.world.block(1, 64, 1), water, "{broken}");
+            }
+            let dry = game
+                .block_state_id("minecraft:oak_slab[type=bottom,waterlogged=false]")
+                .unwrap();
+            game.world.set(1, 64, 1, dry).unwrap();
+            game.predict_break([1, 64, 1], dry, 7);
+            assert_eq!(game.world.block(1, 64, 1), game.world.air);
+        },
+    );
+}
