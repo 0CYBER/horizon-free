@@ -25,6 +25,7 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 - **Locate before reading:** use [docs/architecture.md](docs/architecture.md) and `python3 tools/port_ledger.py where Class.method`; read only changed functions and callers.
 - **Compile cheaply:** run `cargo check -p <crate>` while editing; run clippy, fmt, and tests once at the end via `tools/pr_ready.py`. Never run `cargo clippy -p horizon-client` or `cargo build -p horizon-client` after every edit; build the game only when running it.
 - **Don't poll:** background long commands or wait once; never use `sleep` or `until grep` loops on builds, harnesses, or CI.
+- **Don't take the person's screen:** agent runs use `--offscreen` (no window, no pointer grab) or a `--control` window, which stays unfocused until they click it; a visible pointer-grabbing window (`--show`) only when they asked to look.
 - **Unrelated CI failures:** if `verify` fails in a test your change cannot reach, note it in the MR and move on.
 - **CodeRabbit reviews are advice:** fix valid findings, reply once with the reason and resolve wrong ones; missing/rate-limited reviews block nothing.
 - **Unsure about a rule?** Pick the reading that lets you finish, state it in the MR, and don't stop or reverse mid-task.
