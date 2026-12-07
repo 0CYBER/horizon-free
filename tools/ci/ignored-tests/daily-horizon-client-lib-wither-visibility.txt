@@ -1,0 +1,2 @@
+# Wither side-head targeting by visibility (#20699), using prepared vanilla resources.
+horizon-client-lib mobs::wither::tests::side_heads_find_a_hidden_player_from_less_far lib daily resources
