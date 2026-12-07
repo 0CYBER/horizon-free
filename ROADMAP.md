@@ -864,7 +864,7 @@ Every download Horizon makes is checked against the project's signature, includi
 
 <details><summary>Technical</summary>
 
-Releases carry signed checksums, and the launcher and `horizon-server update` refuse anything unsigned ([!1011](https://gitlab.com/horizon-rust/horizon/-/merge_requests/1011), [!1014](https://gitlab.com/horizon-rust/horizon/-/merge_requests/1014)). Left: the first install through `install.sh` and `install.ps1` still trusts only the checksum GitLab publishes, because verifying Ed25519 signatures needs OpenSSL 3, which macOS doesn't ship ([docs/security.md](docs/security.md)).
+Releases carry signed checksums, and the launcher and `horizon-server update` refuse anything unsigned ([!1011](https://gitlab.com/horizon-rust/horizon/-/merge_requests/1011), [!1014](https://gitlab.com/horizon-rust/horizon/-/merge_requests/1014)). The first install through `install.sh` and `install.ps1` installs only what Horizon's signed releases list pins, and refuses to install without OpenSSL 3 ([docs/security.md](docs/security.md)).
 
 More: [#10354](https://gitlab.com/horizon-rust/horizon/-/issues/10354)
 

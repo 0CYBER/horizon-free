@@ -103,7 +103,3 @@ pub const HORIZON_MIXINS_SOURCE: &str =
 /// whose `sdk.json` names their build; a release's tag and file follow. `HORIZON_SDK_BASE`
 /// overrides it.
 pub const SDK_RELEASES: &str = "https://github.com/horizon-rust/horizon/releases/download";
-
-/// The fork's newest releases, which `cargo horizon-mod` reads to find the one SDK a short sha names.
-pub const SDK_RELEASE_LIST: &str =
-    "https://api.github.com/repos/horizon-rust/horizon/releases?per_page=100";

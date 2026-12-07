@@ -7,7 +7,13 @@ const BUILD: &str = "0123456789abcdef0123456789abcdef01234567";
 /// key.
 fn release(nightly: Option<&str>) -> (tempfile::TempDir, PublicKey) {
     let base = tempfile::tempdir().unwrap();
-    let folder = base.path().join(format!("sdk-{BUILD}"));
+    let key = release_in(base.path(), BUILD, nightly);
+    (base, key)
+}
+
+/// The release folder `sdk-<build>` in `base`, signed with a fresh key: the key.
+fn release_in(base: &Path, build: &str, nightly: Option<&str>) -> PublicKey {
+    let folder = base.join(format!("sdk-{build}"));
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join(SURFACE), r#"{"hash":"ab"}"#).unwrap();
     // Any archive the unpack reads stands in for the API source and the build data.
@@ -18,13 +24,13 @@ fn release(nightly: Option<&str>) -> (tempfile::TempDir, PublicKey) {
         )
         .unwrap();
     }
-    let build = sdk::Build {
-        commit: BUILD.into(),
+    let build_info = sdk::Build {
+        commit: build.into(),
         game: sdk::GAME.into(),
         date: "2026-11-13".into(),
         nightly: nightly.map(str::to_owned),
     };
-    let index = Index::of_folder(&folder, build, "1.99.1".into()).unwrap();
+    let index = Index::of_folder(&folder, build_info, "1.99.1".into()).unwrap();
     fs::write(folder.join(sdk::INDEX), index.to_json()).unwrap();
     let digest = |name: &str| format!("{:x}", Sha256::digest(fs::read(folder.join(name)).unwrap()));
     let sums = horizon_release_sign::sums_file(
@@ -33,7 +39,7 @@ fn release(nightly: Option<&str>) -> (tempfile::TempDir, PublicKey) {
     fs::write(folder.join(horizon_release_sign::SUMS), &sums).unwrap();
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
     let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
-    let message = horizon_release_sign::message(&format!("sdk-{BUILD}"), sums.as_bytes());
+    let message = horizon_release_sign::message(&format!("sdk-{build}"), sums.as_bytes());
     use base64::Engine;
     let signature = base64::engine::general_purpose::STANDARD.encode(pair.sign(&message).as_ref());
     fs::write(
@@ -41,8 +47,15 @@ fn release(nightly: Option<&str>) -> (tempfile::TempDir, PublicKey) {
         signature + "\n",
     )
     .unwrap();
-    let key: PublicKey = pair.public_key().as_ref().try_into().unwrap();
-    (base, key)
+    pair.public_key().as_ref().try_into().unwrap()
+}
+
+/// SDKs checked by their signatures, against `key` alone.
+fn trusting(key: PublicKey) -> Trust {
+    Trust {
+        keys: vec![key],
+        list: None,
+    }
 }
 
 #[test]
@@ -51,7 +64,7 @@ fn a_signed_release_is_unpacked_once_and_reused() {
     let project = tempfile::tempdir().unwrap();
     let dir = project.path().join(DIR);
     let base = Base::Folder(base.path().to_owned());
-    let pinned = fetch(&base, &[key], BUILD, &dir, true).unwrap();
+    let pinned = fetch(&base, &trusting(key), BUILD, &dir, true).unwrap();
     assert_eq!(pinned.build, BUILD);
     assert_eq!(pinned.name, "nightly-2026-11-13 (0123456)");
     assert!(dir.join(SURFACE).is_file());
@@ -61,7 +74,9 @@ fn a_signed_release_is_unpacked_once_and_reused() {
     // The stamp names the build: the folder is used as it is, with nothing read from the base.
     let gone = Base::Folder(project.path().join("nowhere"));
     assert_eq!(
-        fetch(&gone, &[key], BUILD, &dir, true).unwrap().name,
+        fetch(&gone, &trusting(key), BUILD, &dir, true)
+            .unwrap()
+            .name,
         pinned.name
     );
 }
@@ -74,7 +89,7 @@ fn a_release_not_signed_by_a_trusted_key_or_not_matching_its_sums_is_refused() {
     let folder = base.path().join(format!("sdk-{BUILD}"));
     let base = Base::Folder(base.path().to_owned());
     let (_, other) = release(None);
-    let error = fetch(&base, &[other], BUILD, &dir, true).unwrap_err();
+    let error = fetch(&base, &trusting(other), BUILD, &dir, true).unwrap_err();
     assert!(error.contains("signature doesn't match"), "{error}");
     assert!(!dir.join(STAMP).exists());
     // A changed sdk.json is not the one the signed sums list.
@@ -84,7 +99,7 @@ fn a_release_not_signed_by_a_trusted_key_or_not_matching_its_sums_is_refused() {
         index.replacen("\"ab\"", "\"cd\"", 1),
     )
     .unwrap();
-    let error = fetch(&base, &[key], BUILD, &dir, true).unwrap_err();
+    let error = fetch(&base, &trusting(key), BUILD, &dir, true).unwrap_err();
     assert!(
         error.contains("is not the one its signed SHA256SUMS list"),
         "{error}"
@@ -92,13 +107,13 @@ fn a_release_not_signed_by_a_trusted_key_or_not_matching_its_sums_is_refused() {
     fs::write(folder.join(sdk::INDEX), index).unwrap();
     // An archive that is not the one sdk.json lists.
     fs::write(folder.join(API_SOURCE), b"not the archive").unwrap();
-    let error = fetch(&base, &[key], BUILD, &dir, true).unwrap_err();
+    let error = fetch(&base, &trusting(key), BUILD, &dir, true).unwrap_err();
     assert!(error.starts_with(&format!("sdk-{BUILD}: ")), "{error}");
     assert!(!dir.join(STAMP).exists());
     // Another build's release under this build's name.
     let other = "89abcdef0123456789abcdef0123456789abcdef";
     fs::rename(&folder, base_folder(&base).join(format!("sdk-{other}"))).unwrap();
-    assert!(fetch(&base, &[key], other, &dir, false).is_err());
+    assert!(fetch(&base, &trusting(key), other, &dir, false).is_err());
 }
 
 #[test]
@@ -109,7 +124,7 @@ fn build_data_comes_from_the_signed_sdk_once_and_only_from_it() {
     let project = tempfile::tempdir().unwrap();
     // A build with no SDK release is refused by name.
     let other = "89abcdef0123456789abcdef0123456789abcdef";
-    let error = build_data_from(&base, &[key], project.path(), other).unwrap_err();
+    let error = build_data_from(&base, &trusting(key), project.path(), other).unwrap_err();
     assert!(
         error.starts_with(&format!(
             "game build {other} has no signed SDK (release sdk-{other}): "
@@ -119,13 +134,13 @@ fn build_data_comes_from_the_signed_sdk_once_and_only_from_it() {
     // An archive that is not the one sdk.json lists leaves no build data.
     let archive = fs::read(folder.join(build_data::ARCHIVE)).unwrap();
     fs::write(folder.join(build_data::ARCHIVE), b"not the archive").unwrap();
-    let error = build_data_from(&base, &[key], project.path(), BUILD).unwrap_err();
+    let error = build_data_from(&base, &trusting(key), project.path(), BUILD).unwrap_err();
     assert!(error.starts_with(&format!("sdk-{BUILD}: ")), "{error}");
     let into = project.path().join(CACHE).join(BUILD).join(BUILD_DATA);
     assert!(!into.exists());
     fs::write(folder.join(build_data::ARCHIVE), archive).unwrap();
     assert_eq!(
-        build_data_from(&base, &[key], project.path(), BUILD).unwrap(),
+        build_data_from(&base, &trusting(key), project.path(), BUILD).unwrap(),
         into
     );
     assert!(into.join("deps/a.rmeta").is_file());
@@ -133,7 +148,7 @@ fn build_data_comes_from_the_signed_sdk_once_and_only_from_it() {
     // Unpacked once: later reads need no release.
     let gone = Base::Folder(project.path().join("nowhere"));
     assert_eq!(
-        build_data_from(&gone, &[key], project.path(), BUILD).unwrap(),
+        build_data_from(&gone, &trusting(key), project.path(), BUILD).unwrap(),
         into
     );
 }
@@ -141,7 +156,7 @@ fn build_data_comes_from_the_signed_sdk_once_and_only_from_it() {
 fn base_folder(base: &Base) -> &Path {
     match base {
         Base::Folder(folder) => folder,
-        Base::Url(_) => unreachable!("a folder"),
+        _ => unreachable!("a folder"),
     }
 }
 
@@ -156,20 +171,75 @@ fn a_build_is_named_by_sha_short_sha_or_nightly() {
     )
     .unwrap();
     let base = Base::Folder(base.path().to_owned());
-    assert_eq!(resolve(&base, BUILD).unwrap(), BUILD);
-    assert_eq!(resolve(&base, "0123456").unwrap(), BUILD);
-    assert_eq!(resolve(&base, "nightly-2026-11-13").unwrap(), BUILD);
-    let error = resolve(&base, "nightly").unwrap_err();
+    assert_eq!(
+        resolve(
+            &base,
+            &Trust {
+                keys: Vec::new(),
+                list: None
+            },
+            BUILD
+        )
+        .unwrap(),
+        BUILD
+    );
+    assert_eq!(
+        resolve(
+            &base,
+            &Trust {
+                keys: Vec::new(),
+                list: None
+            },
+            "0123456"
+        )
+        .unwrap(),
+        BUILD
+    );
+    assert_eq!(
+        resolve(
+            &base,
+            &Trust {
+                keys: Vec::new(),
+                list: None
+            },
+            "nightly-2026-11-13"
+        )
+        .unwrap(),
+        BUILD
+    );
+    let error = resolve(
+        &base,
+        &Trust {
+            keys: Vec::new(),
+            list: None,
+        },
+        "nightly",
+    )
+    .unwrap_err();
     assert!(error.starts_with("Nightly nightly has no SDK"), "{error}");
     assert!(
-        resolve(&base, "89abcde")
-            .unwrap_err()
-            .contains("no SDK release")
+        resolve(
+            &base,
+            &Trust {
+                keys: Vec::new(),
+                list: None
+            },
+            "89abcde"
+        )
+        .unwrap_err()
+        .contains("no SDK release")
     );
     assert!(
-        resolve(&base, "main")
-            .unwrap_err()
-            .contains("is not a build")
+        resolve(
+            &base,
+            &Trust {
+                keys: Vec::new(),
+                list: None
+            },
+            "main"
+        )
+        .unwrap_err()
+        .contains("is not a build")
     );
 }
 
@@ -194,7 +264,15 @@ fn a_nightly_name_is_only_nightly_or_a_dated_one() {
         "nightly-2026-11-130",
         "nightly-",
     ] {
-        let error = resolve(&base, text).unwrap_err();
+        let error = resolve(
+            &base,
+            &Trust {
+                keys: Vec::new(),
+                list: None,
+            },
+            text,
+        )
+        .unwrap_err();
         assert!(error.contains("is not a build"), "{text}: {error}");
     }
 }
@@ -306,8 +384,9 @@ fn url_fetch_routes_through_configured_proxy() {
 
     let _reset = ResetProxy;
     horizon_port_pack::net::set_proxy(Some(format!("http://127.0.0.1:{port}")));
-    let base = Base::Url("http://horizon.invalid/releases".to_owned());
-    let body = base.read("sdk-test", "sdk.json", 64).unwrap();
+    let body = Host::Url("http://horizon.invalid/releases")
+        .read("sdk-test", "sdk.json", 64)
+        .unwrap();
     assert_eq!(body, b"proxied-sdk");
     let request_line = server.join().unwrap();
     assert!(
@@ -315,3 +394,7 @@ fn url_fetch_routes_through_configured_proxy() {
         "unexpected proxy request line: {request_line:?}"
     );
 }
+
+// The signed lists' tests, in a `tests/` folder as horizon-release-sign keeps dist_store's.
+#[path = "../tests/sdk_fetch_dist.rs"]
+mod signed;

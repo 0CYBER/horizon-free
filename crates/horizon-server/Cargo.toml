@@ -24,9 +24,10 @@ getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.1"
-# Updates: the release from GitHub, checked against the SHA-256 in its signed checksums (both already in the
-# lockfile, ureq through horizon-server-files).
+# Updates: the release Horizon's signed list offers, from the list's bases (docs/security.md, "Signed lists").
+horizon-addresses = { path = "../horizon-addresses" }
 horizon-release-sign = { path = "../horizon-release-sign" }
+# The control API token compare.
 sha2 = "0.10"
 # Vanilla's management protocol: the WebSocket handshake's SHA-1 and Base64 (both already in the lockfile).
 sha1 = "0.10"

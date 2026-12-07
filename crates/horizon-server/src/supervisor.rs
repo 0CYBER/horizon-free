@@ -625,7 +625,7 @@ fn check_updates(shared: Arc<Shared>) {
         .spawn(move || {
             thread::sleep(Duration::from_secs(60));
             loop {
-                if let (Ok(release), Some(current)) = (update::release(None), install.current()) {
+                if let (Ok(release), Some(current)) = (update::release(&install, None), install.current()) {
                     let newer = update::update_available(&release.tag, &current)
                         .then_some(release.tag);
                     let told = shared.update.lock().unwrap().available.clone();

@@ -52,10 +52,11 @@ Windows (x64 or ARM64), in PowerShell:
 irm https://gitlab.com/horizon-rust/horizon/-/raw/main/packaging/server/install.ps1 | iex
 ```
 
-The script picks the machine's x64 or ARM64 archive, including when PowerShell runs under x64 emulation. It downloads
-the current Horizon Nightly from GitLab (the only build Horizon ships;
-`--version` picks another), checks it against the release's signature when OpenSSL 3 is installed (on Windows, Git
-for Windows includes it), else against the SHA-256 GitLab publishes, and never asks for sudo or administrator rights. It installs:
+The script picks the machine's x64 or ARM64 archive, including when PowerShell runs under x64 emulation. It installs
+the newest Horizon Nightly that Horizon's signed releases list offers (`--version` picks another listed build),
+downloaded from dl.playhorizon.dev and checked against the SHA-256 the list pins. It needs OpenSSL 3 to check the
+list's signature (on Windows, Git for Windows includes it; on macOS, `brew install openssl@3`) and installs nothing
+without it. It never asks for sudo or administrator rights. It installs:
 
 - the release in `~/.local/share/horizon/releases/<version>` (Windows: `%LOCALAPPDATA%\Horizon`), with
   `current` pointing at the one in use;
@@ -517,7 +518,7 @@ minutes. It keeps the crash report and gives up after 5 crashes in 10 minutes, a
 after it starts and every 6 hours after, and says so in its log, in `status` and in the panel; it never
 updates by itself. `horizon-server update --check` (add `--json` for machine output) asks once. `horizon-server update`:
 
-1. downloads the current Nightly and checks it against its signed SHA-256;
+1. downloads the newest Nightly Horizon's signed releases list offers and checks it against the SHA-256 the list pins;
 2. stops the game, backs up the world (`backups/<time>-before-<release>.zip`) and switches to the new
    release;
 3. starts the game on it and waits up to 5 minutes (`--timeout SECONDS`) for it to come up.
@@ -806,11 +807,11 @@ the world first.
 
 Import `packaging/server/pterodactyl-egg.json` under Nests. Its Docker image is
 `ghcr.io/ptero-eggs/yolks:debian`. The `HORIZON_VERSION` variable picks the release to install (`nightly`, or a tag);
-it is read at install and reinstall.
+it is read at install and reinstall. The install fetches `install.sh` from GitLab and runs it, so it installs only
+what Horizon's signed releases list pins; it installs OpenSSL in the installer container when the image lacks it.
 
 **AMP** (CubeCoders): `packaging/server/amp/` is a template for AMP's generic module, the same setup with AMP's
-words. Its update runs the egg's install script (the release named by "Horizon release", checked against its
-SHA-256) and the start runs the same `horizon-start.sh`, with the port from AMP's "Server Port". AMP reads templates
+words. Its update runs the egg's install script (the release named by "Horizon release", through `install.sh`) and the start runs the same `horizon-start.sh`, with the port from AMP's "Server Port". AMP reads templates
 from the root of a configuration repository: put the five files at the root of a repository of yours (a fork of
 CubeCoders/AMPTemplates, for example), add it under Configuration → Instance Deployment → Configuration Repositories,
 then Fetch latest, and "Horizon" is in the list of applications for a new instance. Linux only, x86-64.

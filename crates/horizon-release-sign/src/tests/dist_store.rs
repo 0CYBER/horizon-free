@@ -729,3 +729,45 @@ fn an_oversized_stored_file_is_read_only_up_to_the_cap() {
     ));
     let _ = fs::remove_dir_all(dir);
 }
+
+/// A records folder and its state folder are made private, and either one another account could
+/// write, or a link in the state folder's place, is refused.
+#[cfg(unix)]
+#[test]
+fn a_records_folder_another_account_could_write_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let anchor = Anchor::built_in();
+    let dir = folder("private").join("records");
+    let state = state_dir(&dir, &anchor);
+    private_dir(&dir, &anchor).unwrap();
+    for made in [&dir, &state] {
+        assert_eq!(
+            fs::metadata(made).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    for (folder, back) in [(&dir, 0o755), (&state, 0o700)] {
+        for mode in [0o770, 0o707, 0o777] {
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+            let error = private_dir(&dir, &anchor).unwrap_err();
+            assert!(
+                error.contains("could be changed by another account"),
+                "{}: {mode:o}: {error}",
+                folder.display()
+            );
+        }
+        // Only its owner can write a 0755 records folder.
+        fs::set_permissions(folder, fs::Permissions::from_mode(back)).unwrap();
+        private_dir(&dir, &anchor).unwrap();
+    }
+    let elsewhere = dir.with_file_name("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_dir(&state).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &state).unwrap();
+    let error = private_dir(&dir, &anchor).unwrap_err();
+    assert!(
+        error.contains("could be changed by another account"),
+        "{error}"
+    );
+}
