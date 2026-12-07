@@ -1,0 +1,2 @@
+# A mob's effect packets reach that mob on the client (a rider moves its mount by them), using prepared vanilla resources.
+horizon-client game::remote::effect_blend_tests::a_mobs_effect_packets_reach_that_mob lib daily resources

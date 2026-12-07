@@ -2934,6 +2934,7 @@ impl Game<'_> {
                 return;
             };
             host.states = states;
+            self.lan_vehicle_effects();
         }
         if self.lan.as_ref().is_some_and(|host| !host.quiet.is_empty()) {
             self.run_quiet_commands();

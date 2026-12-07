@@ -452,6 +452,10 @@ pub struct Guest {
     /// the duration and `effects.tick_count` at the time, so a duration that
     /// only counted down is not sent again (`ServerPlayer.onEffectUpdated`).
     pub sent_effects: Vec<SentEffect>,
+    /// The living vehicle whose effects the client was told (`ServerPlayer.startRiding`,
+    /// `LivingEntity.sendEffectToPassengers`), and each effect as last seen there
+    /// (`Hub::sync_vehicle_effects`).
+    pub vehicle_effects: Option<(u32, Vec<SentEffect>)>,
     /// What the client believes the inventory menu holds (for change detection).
     pub menu_sent: Vec<Option<ItemStack>>,
     pub menu_state: i32,
@@ -886,6 +890,7 @@ impl Guest {
             effects: Default::default(),
             modified_effect_particles: None,
             sent_effects: Vec::new(),
+            vehicle_effects: None,
             menu_sent: vec![None; 46],
             menu_state: 0,
             sent_health: None,

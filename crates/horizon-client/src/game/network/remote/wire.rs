@@ -88,21 +88,49 @@ impl Game<'_> {
         let name = r.builtin.get("minecraft:mob_effect")?.name(effect)?;
         horizon_client::brewing::effect(name)
     }
-    /// ClientPacketListener.handleUpdateMobEffect for the player itself
-    /// (`LivingEntity.forceAddEffect`): the effect replaces any of its kind.
-    /// Other entities' effects are not shown.
-    pub(super) fn remote_effect_body(&mut self, p: &play::UpdateMobEffect) {
-        if self.remote.as_ref().is_none_or(|r| r.entity_id != p.id) {
-            return;
-        }
+    /// ClientPacketListener.handleRemoveMobEffect (`LivingEntity.removeEffectNoUpdate`), on the
+    /// player itself or on a mob it rides or rode.
+    pub(super) fn remote_remove_effect_body(&mut self, p: &play::RemoveMobEffect) {
         let Some(def) = self.remote_effect_def(p.effect) else {
             return;
         };
-        let id = def.id;
+        if self.remote.as_ref().is_some_and(|r| r.entity_id == p.id) {
+            self.potions.effects.list.retain(|e| e.id != def.id);
+        } else if let Some(m) = self.mob_index.get_mut(&mut self.mobs, p.id as u32) {
+            let id = horizon_client::brewing::namespaced(def.id);
+            m.extra.effects.retain(|e| e.id != id);
+            m.extra.ambient_effects.retain(|x| *x != id);
+            m.extra.hidden_effects.retain(|x| *x != id);
+        }
+    }
+    /// ClientPacketListener.handleUpdateMobEffect (`LivingEntity.forceAddEffect`): the effect
+    /// replaces any of its kind, on the player itself or on a mob. A server sends a mob's effects
+    /// to its riders (`ServerPlayer.startRiding`, `LivingEntity.sendEffectToPassengers`), whose
+    /// client moves it by them.
+    pub(super) fn remote_effect_body(&mut self, p: &play::UpdateMobEffect) {
+        let Some(def) = self.remote_effect_def(p.effect) else {
+            return;
+        };
         let mut e = horizon_client::effects::EffectInstance::from_def(def, p.duration, p.amplifier);
         e.ambient = p.flags & 1 != 0;
         e.visible = p.flags & 2 != 0;
         e.show_icon = p.flags & 4 != 0;
+        if self.remote.as_ref().is_none_or(|r| r.entity_id != p.id) {
+            if let Some(m) = self.mob_index.get_mut(&mut self.mobs, p.id as u32) {
+                let id = horizon_client::brewing::namespaced(def.id);
+                m.load_effect(horizon_client::mobs::StoredEffect::from_instance(id, &e));
+                m.extra.ambient_effects.retain(|x| *x != id);
+                m.extra.hidden_effects.retain(|x| *x != id);
+                if e.ambient {
+                    m.extra.ambient_effects.push(id);
+                }
+                if !e.visible {
+                    m.extra.hidden_effects.push(id);
+                }
+            }
+            return;
+        }
+        let id = def.id;
         let list = &mut self.potions.effects.list;
         match list.iter_mut().find(|x| x.id == id) {
             // forceAddEffect's copyBlendState: an updated effect keeps its fade.
