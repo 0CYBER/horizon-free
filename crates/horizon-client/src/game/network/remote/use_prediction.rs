@@ -430,6 +430,10 @@ impl Game<'_> {
     }
     /// `InstrumentItem.use` on this client: unless the horn is on cooldown,
     /// it is held up, plays its sound at the player and starts its cooldown.
+    /// No wear here: vanilla's `ItemStack.hurtAndBreak` only applies damage on
+    /// the server (`owner.level() instanceof ServerLevel`), so the client's
+    /// durability bar moves when the server's slot update arrives, not at the
+    /// click.
     pub(super) fn remote_use_instrument_body(&mut self, held: &ItemStack) {
         let Some(instrument) = self.res.items().instrument(held) else {
             return;
