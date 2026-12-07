@@ -3256,14 +3256,11 @@ impl Game<'_> {
             .registry
             .default_state("minecraft:dragon_egg")
         {
-            let y = (0..256)
-                .rev()
-                .find(|&y| {
-                    let f = self.res.facts().get(self.world.block(0, y, 0));
-                    f.full_collision || f.legacy_solid
-                })
-                .map_or(64, |y| y + 1);
-            let pos = BlockPos::new(0, y, 0);
+            // `getHeightmapPos(MOTION_BLOCKING, getPodiumLocation(origin))`: one above the
+            // column's top block in `blocks_motion_in_heightmap` or holding a fluid.
+            let pos =
+                self.with_level(|b, level, _| b.motion_blocking_top(level, BlockPos::new(0, 0, 0)));
+            let y = pos.y;
             let won_before = self.fight.previously_killed;
             let allowed = self.with_level(|_, level, _| {
                 // Vanilla's egg, on the first win only, which `dragon_egg_form` may cancel;

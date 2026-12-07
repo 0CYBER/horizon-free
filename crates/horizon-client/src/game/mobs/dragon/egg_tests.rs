@@ -38,6 +38,12 @@ impl Hooks for EveryWin {
 
 /// The heights of the dragon eggs on the podium's column after two won fights.
 fn eggs_after_two_wins(mods: mod_api::Mods) -> Vec<i32> {
+    eggs_after_wins(mods, &[], 2)
+}
+
+/// The heights of the dragon eggs on the podium's column after `wins` won fights, with
+/// `blocks` (name, height) placed in that column before the first.
+fn eggs_after_wins(mods: mod_api::Mods, blocks: &[(&str, i32)], wins: usize) -> Vec<i32> {
     let mut eggs = Vec::new();
     mod_platform::testing::with_mods(mods, || {
         super::super::native_entity_refs::tests::with_game(|game| {
@@ -47,8 +53,13 @@ fn eggs_after_two_wins(mods: mod_api::Mods) -> Vec<i32> {
                     .chunks
                     .insert((x, z), Arc::new(horizon_client::chunk::Chunk::empty(x, z)));
             }
-            game.dragon_killed();
-            game.dragon_killed();
+            for &(name, y) in blocks {
+                let state = game.pack.assets.registry.default_state(name).unwrap();
+                game.level_set([0, y, 0], state).unwrap();
+            }
+            for _ in 0..wins {
+                game.dragon_killed();
+            }
             let egg = game
                 .pack
                 .assets
@@ -90,5 +101,20 @@ fn every_win_asks_dragon_fight_won_and_dragon_egg_form_keeps_to_the_first() {
         *every_win.lock().unwrap(),
         [(false, true), (true, false)],
         "every win, with what happens unless it answers"
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn the_egg_lands_on_a_fluid_above_the_podium() {
+    // `getHeightmapPos(MOTION_BLOCKING, …)`: a fluid tops the column. The podium clears the
+    // 32 blocks above its rim (pillar to y 64), so water at y 120 stays and holds the egg.
+    assert_eq!(
+        eggs_after_wins(Vec::new().into(), &[("minecraft:water", 120)], 1),
+        [121]
+    );
+    assert_eq!(
+        eggs_after_wins(Vec::new().into(), &[("minecraft:lava", 120)], 1),
+        [121]
     );
 }
