@@ -82,14 +82,27 @@ pub(super) fn list(mods: &[ModRecord]) -> Tag {
 /// of `fml` (left as it is while the loaded mods aren't known), and Horizon's records into its
 /// `horizon` compound.
 pub(super) fn write(data: &mut Tag) {
+    let had_saved_list = saved(data).is_some();
     if let Some(mods) = loaded() {
         write_list(data, &mods);
     }
-    write_horizon(data);
+    write_horizon(data, had_saved_list);
 }
 
-/// `write` with the list given.
+/// `write` with the list given. An empty list is omitted so unmodded saves do not
+/// add an empty `fml.LoadingModList` tag that vanilla never writes.
 fn write_list(data: &mut Tag, mods: &[ModRecord]) {
+    if mods.is_empty() {
+        if let Tag::Compound(root) = data
+            && let Some(Tag::Compound(fml)) = root.get_mut(&"fml".into())
+        {
+            fml.remove(&"LoadingModList".into());
+            if fml.is_empty() {
+                root.remove(&"fml".into());
+            }
+        }
+        return;
+    }
     let mut fml = compound_or_empty(data.get("fml").cloned());
     put(&mut fml, "LoadingModList", list(mods));
     put(data, "fml", fml);
@@ -243,29 +256,65 @@ pub fn horizon_records(root: &Tag) -> HorizonRecords {
 /// content mods and block namespaces once startup said them (left as they are before), and this
 /// build's commit (removed when the build does not know it, so the marker never names an
 /// earlier build than the last one to save).
-fn write_horizon(root: &mut Tag) {
-    write_with(
+fn write_horizon(root: &mut Tag, had_saved_list: bool) {
+    write_with_preserved(
         root,
         content_mods().as_deref(),
         block_namespaces().as_deref(),
         build_commit(),
+        had_saved_list,
     );
 }
 
-/// `write` with what it records given.
+/// `write` with what it records given. Empty lists and absent commits are omitted,
+/// and the `horizon` root compound itself is omitted when nothing remains in it.
+#[cfg(test)]
 fn write_with(
     root: &mut Tag,
     content: Option<&[ModRecord]>,
     namespaces: Option<&[String]>,
     commit: Option<&str>,
 ) {
+    let had_saved_list = saved(root).is_some();
+    write_with_preserved(root, content, namespaces, commit, had_saved_list);
+}
+
+/// `write_with` carrying whether `root` already had a saved mod list before `write_list` ran.
+/// When a world already had a saved list and both lists are now empty, an empty
+/// `horizon.ContentModList` is kept so `saved()` still returns `Some(vec![])` on reopen and
+/// `check_mod_mismatch` preserves its one-call guarantee.
+fn write_with_preserved(
+    root: &mut Tag,
+    content: Option<&[ModRecord]>,
+    namespaces: Option<&[String]>,
+    commit: Option<&str>,
+    had_saved_list: bool,
+) {
     let mut compound = compound_or_empty(root.get(COMPOUND).cloned());
     if let Some(content) = content {
-        put(&mut compound, CONTENT_MODS, list(content));
+        if content.is_empty() {
+            if let Tag::Compound(map) = &mut compound {
+                map.remove(&CONTENT_MODS.into());
+            }
+        } else {
+            put(&mut compound, CONTENT_MODS, list(content));
+        }
+    }
+    if had_saved_list
+        && saved_code(root).is_none()
+        && !matches!(compound.get(CONTENT_MODS), Some(Tag::List(_)))
+    {
+        put(&mut compound, CONTENT_MODS, list(&[]));
     }
     if let Some(namespaces) = namespaces {
-        let list = namespaces.iter().map(|namespace| string(namespace));
-        put(&mut compound, BLOCK_NAMESPACES, Tag::List(list.collect()));
+        if namespaces.is_empty() {
+            if let Tag::Compound(map) = &mut compound {
+                map.remove(&BLOCK_NAMESPACES.into());
+            }
+        } else {
+            let list = namespaces.iter().map(|namespace| string(namespace));
+            put(&mut compound, BLOCK_NAMESPACES, Tag::List(list.collect()));
+        }
     }
     match commit {
         Some(commit) => put(&mut compound, BUILD_COMMIT, string(commit)),
@@ -275,7 +324,13 @@ fn write_with(
             }
         }
     }
-    put(root, COMPOUND, compound);
+    if matches!(&compound, Tag::Compound(map) if map.is_empty()) {
+        if let Tag::Compound(map) = root {
+            map.remove(&COMPOUND.into());
+        }
+    } else {
+        put(root, COMPOUND, compound);
+    }
 }
 
 /// What is loaded now, to check a world against.
@@ -661,5 +716,81 @@ mod tests {
             ..Level::default()
         };
         assert!(unchanged.mod_mismatches(&loaded).is_empty());
+    }
+
+    #[test]
+    fn unmodded_saves_omit_empty_fml_and_horizon_tags() {
+        let mut root = Tag::compound([(
+            "Data",
+            Tag::compound([("LevelName", Tag::String("Vanilla".into()))]),
+        )]);
+        write_list(&mut root, &[]);
+        write_with(&mut root, Some(&[]), Some(&[]), None);
+        assert!(root.get("fml").is_none(), "unexpected fml tag: {root:?}");
+        assert!(
+            root.get(COMPOUND).is_none(),
+            "unexpected horizon tag: {root:?}"
+        );
+        assert_eq!(saved(&root), None);
+
+        // Existing populated lists clear out stale entries and drop `fml`/`BlockNamespaces` while
+        // preserving unrelated keys and the saved-empty-list distinction (`saved() == Some([])`).
+        let mut with_populated = Tag::compound([
+            (
+                "fml",
+                Tag::compound([
+                    ("LoadingModList", list(&[record("old_code", "1.0.0")])),
+                    ("Other", Tag::Int(1)),
+                ]),
+            ),
+            (
+                COMPOUND,
+                Tag::compound([
+                    (CONTENT_MODS, list(&[record("old_content", "2.0.0")])),
+                    (BLOCK_NAMESPACES, Tag::List(vec![string("old_code")])),
+                    ("Other", Tag::Int(2)),
+                ]),
+            ),
+        ]);
+        let had_list = saved(&with_populated).is_some();
+        assert!(had_list);
+        write_list(&mut with_populated, &[]);
+        write_with_preserved(&mut with_populated, Some(&[]), Some(&[]), None, had_list);
+        assert!(
+            with_populated
+                .get("fml")
+                .and_then(|c| c.get("LoadingModList"))
+                .is_none()
+        );
+        assert_eq!(
+            with_populated.get("fml").and_then(|c| c.get("Other")),
+            Some(&Tag::Int(1))
+        );
+        assert!(
+            with_populated
+                .get(COMPOUND)
+                .and_then(|c| c.get(BLOCK_NAMESPACES))
+                .is_none()
+        );
+        assert_eq!(
+            with_populated.get(COMPOUND).and_then(|c| c.get("Other")),
+            Some(&Tag::Int(2))
+        );
+        assert_eq!(saved(&with_populated), Some(vec![]));
+
+        // A world that only had an empty `fml.LoadingModList` keeps `saved() == Some([])` across
+        // save and reopen while omitting the empty `fml` compound.
+        let mut explicit_empty = Tag::compound([
+            (
+                "Data",
+                Tag::compound([("LevelName", Tag::String("EmptyList".into()))]),
+            ),
+            ("fml", Tag::compound([("LoadingModList", list(&[]))])),
+        ]);
+        let had_list = saved(&explicit_empty).is_some();
+        write_list(&mut explicit_empty, &[]);
+        write_with_preserved(&mut explicit_empty, Some(&[]), Some(&[]), None, had_list);
+        assert!(explicit_empty.get("fml").is_none());
+        assert_eq!(saved(&explicit_empty), Some(vec![]));
     }
 }
