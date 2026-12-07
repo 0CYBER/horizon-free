@@ -702,7 +702,7 @@ impl SyncData {
                 Some(kept) => kept.advancements.clone(),
                 None => {
                     let (recipes, groups) = startup::time("sync.network_recipes", || {
-                        super::recipes::network_recipes(
+                        super::recipe_snapshot::network_recipes(
                             resources, overlay, defaults, sources, damage,
                         )
                     })

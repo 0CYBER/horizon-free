@@ -1,0 +1,440 @@
+//! A disposable snapshot of the network copy of the recipes
+//! (`recipes::network_recipes`): every accepted recipe as its compact JSON and
+//! the recipe book's group numbers. Building it reads the item catalog and the
+//! recipe tables again, 0.4 to 0.6 s at every start; the snapshot in the game
+//! folder's `.horizon-cache` holds the same output.
+//!
+//! The sources stay authoritative: a missing, stale or corrupt snapshot, a
+//! failed write, or inputs that can't be fingerprinted all use the normal
+//! build. The key covers everything the build reads:
+//! - the build itself (the executable's path, length and modification time);
+//! - the installed mods with their versions. A code mod (native or wasm) runs
+//!   its own code during the load (registered serializers, load conditions),
+//!   which a version string doesn't pin, so with one installed the snapshot is
+//!   never read or written;
+//! - the load's conditions (enabled packages, feature flags) and the world's
+//!   data packs' files (`PackOverlay`);
+//! - the resource root: the contents of its top-level files up to 256 KB and of
+//!   every tag file under `data/*/tags/`, the length and modification time of
+//!   its bigger top-level files. A content-mod root's stamp and marker files
+//!   are among the top-level ones;
+//! - the item defaults, the damage registry's ids and tags, and the resolved
+//!   recipe sources: each file as written and with the mods' `ingredient`
+//!   answers in place.
+use horizon_client::crafting::ResolvedSources;
+use horizon_world::{item_defaults::ItemDefaults, loot::PackOverlay};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+
+const MAGIC: &[u8; 8] = b"HZNETRC\0";
+const VERSION: u32 = 1;
+const FILE_NAME: &str = "network-recipes-v1.bin";
+const HEADER: usize = 8 + 4 + 32 + 32;
+/// A top-level file up to this size is keyed by its contents, a bigger one
+/// (the block facts and behaviours, the models, the packed data) by its
+/// length and modification time: hashing them too made the key take twice
+/// as long (55 ms against 30) on a later start.
+const HASHED_FILE: u64 = 256 << 10;
+const MAX_FILE_BYTES: u64 = 256 << 20;
+
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// What `network_recipes` returns: each recipe's compact JSON by id, and the
+/// group numbers.
+pub(super) type NetworkRecipes = (BTreeMap<String, Box<str>>, HashMap<String, i32>);
+
+/// Keep the snapshot in `dir` (`<game folder>/.horizon-cache`). Without it
+/// (tests, tools) the copy is always built.
+pub fn set_cache_dir(dir: PathBuf) {
+    let _ = DIR.set(dir);
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static TEST_HITS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_DIR.with_borrow(Clone::clone) {
+        return Some(dir);
+    }
+    DIR.get().cloned()
+}
+
+/// `recipes::network_recipes`, from the snapshot when one was made for the
+/// same inputs. A miss builds the copy and writes the snapshot on a thread of
+/// its own. With no snapshot at all (a first start) the key is computed beside
+/// the build, so that start takes no longer than without the cache.
+pub(super) fn network_recipes(
+    resources: &Path,
+    overlay: &PackOverlay,
+    defaults: &ItemDefaults,
+    sources: &ResolvedSources,
+    damage: horizon_client_core::registries::RegistryIds,
+) -> crate::Result<NetworkRecipes> {
+    use crate::spans::startup;
+    let build = |damage| super::recipes::network_recipes(resources, overlay, defaults, sources, damage);
+    let Some(dir) = dir() else {
+        return build(damage);
+    };
+    let key_of = |damage: &horizon_client_core::registries::RegistryIds| {
+        startup::time("sync.network_recipes.key", || {
+            key(resources, overlay, defaults, sources, damage)
+        })
+    };
+    let (built, key) = if dir.join(FILE_NAME).is_file() {
+        let key = key_of(&damage);
+        if let Some(key) = &key
+            && let Some(found) =
+                startup::time("sync.network_recipes.snapshot", || load(&dir, key))
+        {
+            #[cfg(test)]
+            TEST_HITS.set(TEST_HITS.get() + 1);
+            return Ok(found);
+        }
+        (build(damage)?, key)
+    } else {
+        let keyed = damage.clone();
+        std::thread::scope(|scope| {
+            let key = std::thread::Builder::new()
+                .name("Recipe snapshot key".into())
+                .spawn_scoped(scope, move || key_of(&keyed));
+            let built = build(damage);
+            let key = key.ok().and_then(|key| key.join().ok()).flatten();
+            built.map(|built| (built, key))
+        })?
+    };
+    if let Some(key) = key {
+        let body = encode(&built);
+        let write = move || {
+            if let Err(error) = write(&dir, &key, &body) {
+                log::debug!("network recipe snapshot not written: {error}");
+            }
+        };
+        if cfg!(test) {
+            write();
+        } else {
+            let _ = std::thread::Builder::new()
+                .name("Recipe snapshot".into())
+                .spawn(write);
+        }
+    }
+    Ok(built)
+}
+
+/// The snapshot's key, or `None` when the inputs can't be fingerprinted (a
+/// code mod is installed, a file can't be read): the copy is then built and
+/// nothing is stored.
+fn key(
+    resources: &Path,
+    overlay: &PackOverlay,
+    defaults: &ItemDefaults,
+    sources: &ResolvedSources,
+    damage: &horizon_client_core::registries::RegistryIds,
+) -> Option<[u8; 32]> {
+    if !mod_api::__private::mods().is_empty() || overlay.conditions.has_registered() {
+        return None;
+    }
+    let mods = mod_api::__private::loaded_mods();
+    if mods
+        .iter()
+        .any(|package| package.kind() == mod_api::PackageKind::Code)
+    {
+        return None;
+    }
+    let mut h = Hashing(Sha256::new());
+    h.str("horizon network recipes 1");
+    h.str(env!("CARGO_PKG_VERSION"));
+    let exe = std::env::current_exe().ok()?;
+    h.str(&exe.to_string_lossy());
+    h.stamp(&fs::metadata(&exe).ok()?);
+    for package in mods.iter() {
+        h.str(package.id());
+        h.str(package.version());
+        h.0.update([overlay.conditions.mod_loaded(package.id()) as u8]);
+    }
+    h.str("features");
+    for flag in overlay.conditions.feature_flags().into_iter().flat_map(|f| f.iter()) {
+        h.str(flag);
+    }
+    h.str("packs");
+    h.len(overlay.files.len());
+    for (name, versions) in overlay.files {
+        h.str(name);
+        h.len(versions.len());
+        for bytes in versions {
+            h.bytes(bytes);
+        }
+    }
+    if let Err(error) = resources_digest(&mut h, resources) {
+        log::debug!("network recipe snapshot skipped: {error}");
+        return None;
+    }
+    h.str("defaults");
+    serde_json::to_writer(&mut h, defaults.entries()).ok()?;
+    h.str("damage");
+    h.len(damage.ids.len());
+    for id in &damage.ids {
+        h.str(id);
+    }
+    h.len(damage.tags.len());
+    for tag in &damage.tags {
+        h.str(tag);
+    }
+    h.str("recipes");
+    h.len(sources.recipes.len());
+    for recipe in &sources.recipes {
+        h.str(&recipe.name);
+        serde_json::to_writer(&mut h, &*recipe.file).ok()?;
+        if !std::sync::Arc::ptr_eq(&recipe.file, &recipe.resolved) {
+            h.str("resolved");
+            serde_json::to_writer(&mut h, &*recipe.resolved).ok()?;
+        }
+        h.str("");
+    }
+    Some(h.0.finalize().into())
+}
+
+/// The resource root's top-level files and its tag files.
+fn resources_digest(h: &mut Hashing, root: &Path) -> io::Result<()> {
+    let mut top = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let meta = fs::metadata(entry.path())?;
+        if meta.is_file() {
+            top.push((entry.file_name(), meta));
+        }
+    }
+    top.sort_by(|a, b| a.0.cmp(&b.0));
+    h.str("top");
+    h.len(top.len());
+    for (name, meta) in &top {
+        h.str(&name.to_string_lossy());
+        if meta.len() <= HASHED_FILE {
+            h.bytes(&fs::read(root.join(name))?);
+        } else {
+            h.stamp(meta);
+        }
+    }
+    h.str("tags");
+    let mut tags = Vec::new();
+    match fs::read_dir(root.join("data")) {
+        Ok(namespaces) => {
+            for namespace in namespaces {
+                let tags_dir = namespace?.path().join("tags");
+                if tags_dir.is_dir() {
+                    walk(&tags_dir, &mut tags)?;
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    tags.sort();
+    h.len(tags.len());
+    for path in &tags {
+        let relative = path.strip_prefix(root).unwrap_or(path);
+        h.str(&relative.to_string_lossy());
+        h.bytes(&fs::read(path)?);
+    }
+    Ok(())
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if fs::metadata(&path)?.is_dir() {
+            walk(&path, out)?;
+        } else {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// A SHA-256 with length-prefixed fields; `Write` takes serialized JSON.
+struct Hashing(Sha256);
+
+impl Hashing {
+    fn len(&mut self, n: usize) {
+        self.0.update((n as u64).to_le_bytes());
+    }
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.len(bytes.len());
+        self.0.update(bytes);
+    }
+    fn str(&mut self, text: &str) {
+        self.bytes(text.as_bytes());
+    }
+    fn stamp(&mut self, meta: &fs::Metadata) {
+        self.0.update(meta.len().to_le_bytes());
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        self.0.update(modified.to_le_bytes());
+    }
+}
+
+impl Write for Hashing {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode((recipes, groups): &NetworkRecipes) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut put = |text: &str| {
+        body.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        body.extend_from_slice(text.as_bytes());
+    };
+    put(&recipes.len().to_string());
+    for (id, text) in recipes {
+        put(id);
+        put(text);
+    }
+    put(&groups.len().to_string());
+    for (group, number) in groups {
+        put(group);
+        put(&number.to_string());
+    }
+    body
+}
+
+fn decode(body: &[u8]) -> Option<NetworkRecipes> {
+    let mut rest = body;
+    let mut take = || -> Option<&str> {
+        let len = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+        let text = std::str::from_utf8(rest.get(4..4 + len)?).ok()?;
+        rest = &rest[4 + len..];
+        Some(text)
+    };
+    let mut recipes = BTreeMap::new();
+    for _ in 0..take()?.parse::<usize>().ok()? {
+        let id = take()?.to_owned();
+        recipes.insert(id, take()?.into());
+    }
+    let mut groups = HashMap::new();
+    for _ in 0..take()?.parse::<usize>().ok()? {
+        let group = take()?.to_owned();
+        groups.insert(group, take()?.parse().ok()?);
+    }
+    rest.is_empty().then_some((recipes, groups))
+}
+
+fn load(dir: &Path, key: &[u8; 32]) -> Option<NetworkRecipes> {
+    let path = dir.join(FILE_NAME);
+    if fs::metadata(&path).ok()?.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() < HEADER
+        || &bytes[..8] != MAGIC
+        || bytes[8..12] != VERSION.to_le_bytes()
+        || bytes[12..44] != key[..]
+    {
+        return None;
+    }
+    let body = &bytes[HEADER..];
+    if Sha256::digest(body).as_slice() != &bytes[44..76] {
+        return None;
+    }
+    decode(body)
+}
+
+/// Replace the snapshot atomically: a temporary file renamed over it.
+fn write(dir: &Path, key: &[u8; 32], body: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(
+        "{FILE_NAME}.tmp-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let result = (|| {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(MAGIC)?;
+        file.write_all(&VERSION.to_le_bytes())?;
+        file.write_all(key)?;
+        file.write_all(&Sha256::digest(body))?;
+        file.write_all(body)?;
+        file.sync_all()?;
+        fs::rename(&tmp, dir.join(FILE_NAME))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lan::data::SyncData;
+
+    /// The packets a server sends from the snapshot (the recipe property sets
+    /// and stonecutter list, and the recipe book holding every recipe) are
+    /// byte for byte those of a fresh build. Needs the prepared resources
+    /// (`HORIZON_TEST_RESOURCES`, or the checkout's `.local`); passes without
+    /// them.
+    #[test]
+    fn packets_from_the_snapshot_match_a_fresh_build() {
+        let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/horizon-client")
+                    .join(horizon_core::VANILLA_VERSION)
+            });
+        if !root.join("registries.json").exists() {
+            return;
+        }
+        let none = &PackOverlay::NONE;
+        let defaults = horizon_world::item_defaults::read(&root).unwrap();
+        let sources = crate::test_resources::server_sources(&root, none);
+        let cache = std::env::temp_dir().join(format!(
+            "horizon-network-recipes-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&cache);
+        TEST_DIR.with_borrow_mut(|dir| *dir = Some(cache.clone()));
+        let load = || SyncData::load(&root, none, &defaults, &sources).unwrap();
+        let fresh = load();
+        assert!(cache.join(FILE_NAME).exists(), "the fresh build stored a snapshot");
+        assert_eq!(TEST_HITS.get(), 0);
+        let from_snapshot = load();
+        assert_eq!(TEST_HITS.get(), 1, "the second load read the snapshot");
+        TEST_DIR.with_borrow_mut(|dir| *dir = None);
+        let _ = fs::remove_dir_all(&cache);
+        let ids: Vec<String> = sources
+            .recipes
+            .iter()
+            .map(|recipe| horizon_client::crafting::qualified(&recipe.name))
+            .collect();
+        assert!(!fresh.recipes.is_empty());
+        assert_eq!(fresh.recipes, from_snapshot.recipes);
+        let added = fresh.advancements.recipes_added(&ids, &fresh);
+        assert!(added.is_some());
+        assert_eq!(
+            added,
+            from_snapshot.advancements.recipes_added(&ids, &from_snapshot)
+        );
+    }
+}
