@@ -1,0 +1,4 @@
+# CustomHeadLayer only on the renderers that add one (horizon-rust/horizon#20914): these tests draw mobs from the prepared 26.3 data.
+horizon-client game::custom_head_layer_tests::only_a_renderer_with_a_custom_head_layer_draws_the_head_slot lib daily resources
+horizon-client game::custom_head_layer_tests::a_sulfur_cube_wears_the_skull_it_swallowed lib daily resources
+horizon-client game::custom_head_layer_tests::a_villagers_worn_item_sits_higher_than_a_wandering_traders lib daily resources
