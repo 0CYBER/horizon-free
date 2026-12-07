@@ -1235,7 +1235,10 @@ impl Game<'_> {
         facing: Direction,
         stack: ItemStack,
     ) -> Result<Dispensed> {
-        let (kind, _) = horizon_client::block_entity_item::spawn_egg_on_spawner(&stack, false);
+        // `SpawnEggItem.getType` null (`[!entity_data]`): the stack stays.
+        let Some(kind) = horizon_client::block_entity_item::spawn_egg_type(&stack) else {
+            return Ok((Some(stack), CLICK));
+        };
         let front = offset(pos, facing);
         let Some(id) = self.spawn_mob_at(&kind, front, facing != Direction::Up) else {
             return Ok((Some(stack), CLICK));

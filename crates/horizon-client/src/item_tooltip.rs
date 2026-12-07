@@ -657,9 +657,9 @@ pub fn bees_line(
 /// `TypedEntityData.addToTooltip` for a spawn egg: in Peaceful, the red
 /// "Disabled in Peaceful" under an egg whose entity type is not allowed there
 /// (`EntityType.isAllowedInPeaceful`). The type is the one in the egg's
-/// `entity_data` component, else the egg's own (`zombie_spawn_egg`).
-/// `allowed_in_peaceful` answers for an entity type id; one it does not know
-/// is allowed.
+/// `entity_data` component, else the egg's own (`zombie_spawn_egg`), as
+/// `block_entity_item::entity_data_type` reads it. `allowed_in_peaceful` answers for an
+/// entity type id; one it does not know is allowed.
 pub fn spawn_egg_peaceful_line(
     stack: &ItemStack,
     peaceful: bool,
@@ -671,29 +671,9 @@ pub fn spawn_egg_peaceful_line(
         return None;
     }
     // `TypedEntityData.addToTooltip` hangs on the `entity_data` component, whatever the item;
-    // a spawn egg without the component has its own mob as the default.
-    let id = match stack
-        .data()
-        .and_then(|d| d.other("minecraft:entity_data"))
-        .and_then(|data| data.get("id"))
-    {
-        Some(Tag::String(id)) => {
-            let id = id.to_string_lossy();
-            if id.contains(':') {
-                id
-            } else {
-                format!("minecraft:{id}")
-            }
-        }
-        _ if stack.item.ends_with("_spawn_egg") => format!(
-            "minecraft:{}",
-            stack
-                .item
-                .trim_start_matches("minecraft:")
-                .trim_end_matches("_spawn_egg")
-        ),
-        _ => return None,
-    };
+    // a spawn egg without its own has its mob as the default, and one that
+    // removed it (`[!entity_data]`) shows nothing.
+    let id = crate::block_entity_item::entity_data_type(stack)?;
     (!allowed_in_peaceful(&id)).then(|| {
         translate("item.spawn_egg.peaceful").unwrap_or_else(|| "item.spawn_egg.peaceful".into())
     })

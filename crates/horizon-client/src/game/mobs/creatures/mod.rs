@@ -7655,7 +7655,7 @@ impl Game<'_> {
         };
         let parent = &self.mobs[index];
         if !parent.alive()
-            || !horizon_client::mobs::finalize::spawn_egg_is_for(&stack.item, &parent.kind.id)
+            || !horizon_client::mobs::finalize::spawn_egg_is_for(&stack, &parent.kind.id)
             || !horizon_client::mobs::species::can_be_a_baby(parent.species())
             // WanderingTrader.getBreedOffspring returns null: no offspring, the
             // click carries on to trading.
@@ -7747,14 +7747,18 @@ impl Game<'_> {
         )
         .then_some(hit)
     }
-    /// Shared peaceful-mode eligibility for spawn eggs.
-    pub(super) fn spawn_egg_allowed(&self, item: &str) -> bool {
-        let kind = item.trim_end_matches("_spawn_egg");
+    /// `SpawnEggItem.useOn` and `use`'s first test: the egg has a type
+    /// (`getType`, its `entity_data` id) and `EntityType.canSpawn` lets it
+    /// spawn here (no Peaceful for a monster). False is the use's FAIL.
+    pub(super) fn spawn_egg_allowed(&self, stack: &ItemStack) -> bool {
+        let Some(kind) = horizon_client::block_entity_item::spawn_egg_type(stack) else {
+            return false;
+        };
         self.ui.difficulty != 0
             || self
                 .res
                 .mob_types()
-                .get(kind)
+                .get(&kind)
                 .is_none_or(|t| horizon_client::mobs::spawn_rules::allowed_in_peaceful(t.species))
     }
     /// `SpawnEggItem.useOn` for a block, or `use` for a fluid source.
@@ -7767,16 +7771,19 @@ impl Game<'_> {
         }) else {
             return Ok(false);
         };
-        let kind = stack.item.trim_end_matches("_spawn_egg").to_owned();
         // ItemStack.useOn in adventure mode: an egg used on a block without a
         // matching `can_place_on` passes to `use`, whose fluid ray finds none.
         if !fluid && !self.may_use_on(hit.pos) {
             return Ok(false);
         }
-        if !self.spawn_egg_allowed(&stack.item) {
+        // SpawnEggItem.getType: the type in the egg's `entity_data`, not its
+        // item id; an egg without the component fails.
+        let Some(kind) = horizon_client::block_entity_item::spawn_egg_type(stack)
+            .filter(|_| self.spawn_egg_allowed(stack))
+        else {
             self.use_failed = true;
             return Ok(true);
-        }
+        };
         if fluid
             && !self.may_build()
             && !self.can_place_on_in_adventure([
@@ -7789,11 +7796,12 @@ impl Game<'_> {
             return Ok(true);
         }
         // SpawnEggItem.useOn on a spawner sets its mob (and an op's egg data).
-        let (spawner_id, data) = horizon_client::block_entity_item::spawn_egg_on_spawner(
+        let data = horizon_client::block_entity_item::spawn_egg_on_spawner(
             stack,
             self.acting_player_is_op(),
-        );
-        if let Some(done) = self.use_spawn_egg_on_spawner(hit.pos, &spawner_id, data.as_ref()) {
+        )
+        .and_then(|(_, data)| data);
+        if let Some(done) = self.use_spawn_egg_on_spawner(hit.pos, &kind, data.as_ref()) {
             if done {
                 self.swing_arm();
                 self.award_stat("used", &stack.item, 1);

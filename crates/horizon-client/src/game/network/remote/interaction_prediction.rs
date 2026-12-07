@@ -412,7 +412,7 @@ impl Game<'_> {
                 // Either way no UseItem follows, so the server does not spawn
                 // a second mob from the fluid ray. ItemStack.useOn's adventure
                 // predicate was checked before selecting this phase.
-                if self.spawn_egg_allowed(&stack.item) {
+                if self.spawn_egg_allowed(stack) {
                     self.with_hand(hand, Game::swing_arm);
                 }
                 return true;
