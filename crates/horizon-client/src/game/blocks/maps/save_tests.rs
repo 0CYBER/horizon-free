@@ -78,6 +78,75 @@ fn default_map_fields_are_omitted_without_losing_nondefaults() {
     }
 }
 
+/// A case's JSON as NBT, as the oracle reads it: string, object (compound),
+/// boolean (byte), integer (int).
+fn json_tag(json: &serde_json::Value) -> Tag {
+    match json {
+        serde_json::Value::String(s) => Tag::String(s.as_str().into()),
+        serde_json::Value::Bool(b) => Tag::Byte(i8::from(*b)),
+        serde_json::Value::Number(n) => Tag::Int(n.as_i64().unwrap() as i32),
+        serde_json::Value::Object(o) => {
+            Tag::compound(o.iter().map(|(k, v)| (k.as_str(), json_tag(v))))
+        }
+        other => panic!("unexpected case value: {other}"),
+    }
+}
+
+/// `MapBanner.CODEC` reads `name` with `ComponentSerialization.CODEC`: a
+/// styled name from a vanilla map file is kept, put on the marker and written
+/// back as the same compound; a tag that is no component is no name.
+#[test]
+fn a_banner_marker_keeps_a_component_name() {
+    let name = Tag::compound([
+        ("text", Tag::String("Base".into())),
+        ("color", Tag::String("red".into())),
+    ]);
+    let banner = |name: Tag| {
+        Tag::compound([
+            ("pos", Tag::IntArray(vec![7, 70, -11])),
+            ("color", Tag::String("red".into())),
+            ("name", name),
+        ])
+    };
+    let mut map = MapData::fresh(0.0, 0.0, 0, "minecraft:overworld");
+    map.banners
+        .push(MapBanner::from_nbt(&banner(Tag::Int(5))).unwrap());
+    map.banners
+        .push(MapBanner::from_nbt(&banner(name.clone())).unwrap());
+    map.banners[0].pos = [8, 70, -11];
+    let loaded = MapData::from_nbt(&map.to_nbt()).unwrap();
+    assert_eq!(loaded.banners[0].name, None, "an int is no component");
+    assert_eq!(loaded.banners[1].name.as_ref(), Some(&name));
+    assert_eq!(
+        loaded.decorations[1].name.as_ref(),
+        Some(&name),
+        "the marker carries the component"
+    );
+    let saved = loaded.to_nbt();
+    let Some(Tag::List(banners)) = saved.get("data").unwrap().get("banners") else {
+        panic!("no banners");
+    };
+    assert_eq!(banners[0].get("name"), None);
+    assert_eq!(banners[1].get("name"), Some(&name), "the style is saved");
+}
+
+/// A map file's unstyled `{text: "Base"}` is the same name as the banner's own
+/// `"Base"` (both decode to `Component.literal("Base")`), so `checkBanners`
+/// keeps the marker.
+#[test]
+fn an_unstyled_banner_name_matches_the_banners_string() {
+    let tag = Tag::compound([
+        ("pos", Tag::IntArray(vec![7, 70, -11])),
+        ("color", Tag::String("red".into())),
+        (
+            "name",
+            Tag::compound([("text", Tag::String("Base".into()))]),
+        ),
+    ]);
+    let banner = MapBanner::from_nbt(&tag).unwrap();
+    assert_eq!(banner.name, Some(Tag::String("Base".into())));
+}
+
 /// Sorted, typed NBT transport shared with the Java oracle for these cases.
 fn canonical(tag: &Tag) -> String {
     match tag {
@@ -133,11 +202,15 @@ fn saved_map_codec_fixture() {
         map.unlimited = case["unlimited"].as_bool().unwrap();
         map.colors = (0..128 * 128).map(|i| (i * 17) as u8).collect();
         if case["banner"].as_bool().unwrap() {
-            map.banners.push(MapBanner {
-                pos: [7, 70, -11],
-                color: "red".into(),
-                name: None,
-            });
+            let mut entry = vec![
+                ("pos", Tag::IntArray(vec![7, 70, -11])),
+                ("color", Tag::String("red".into())),
+            ];
+            if let Some(name) = case.get("banner_name") {
+                entry.push(("name", json_tag(name)));
+            }
+            map.banners
+                .extend(MapBanner::from_nbt(&Tag::compound(entry)));
         }
         if case["frame"].as_bool().unwrap() {
             map.frames.push(MapFrame {

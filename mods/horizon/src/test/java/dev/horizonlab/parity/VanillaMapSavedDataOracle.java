@@ -1,5 +1,6 @@
 package dev.horizonlab.parity;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,6 +34,7 @@ public final class VanillaMapSavedDataOracle {
                 var banner = new CompoundTag();
                 banner.putIntArray("pos", new int[]{7, 70, -11});
                 banner.putString("color", "red");
+                if (row.has("banner_name")) banner.put("name", nbt(row.get("banner_name")));
                 banners.add(banner);
             }
             input.put("banners", banners);
@@ -55,10 +57,28 @@ public final class VanillaMapSavedDataOracle {
             if (row.get("banner").getAsBoolean()) expected.add("banners");
             if (row.get("frame").getAsBoolean()) expected.add("frames");
             if (!saved.keySet().equals(expected)) throw new AssertionError(row.toString());
+            // A name that is no component is dropped (lenientOptionalFieldOf); the rest
+            // is written back unchanged.
+            boolean component = !row.has("banner_name") || !row.get("banner_name").isJsonPrimitive()
+                    || row.get("banner_name").getAsJsonPrimitive().isString();
             for (var key : expected)
-                if (!saved.get(key).equals(input.get(key))) throw new AssertionError(key + ": " + row);
+                if (!(key.equals("banners") && !component) && !saved.get(key).equals(input.get(key)))
+                    throw new AssertionError(key + ": " + row);
             lines.add(row.get("name").getAsString() + " " + ParityData.canon(saved));
         }
         Files.write(Path.of(args[1]), lines);
+    }
+
+    /** The case's JSON as NBT: string, object (compound), boolean (byte), integer (int). */
+    private static Tag nbt(JsonElement json) {
+        if (json.isJsonObject()) {
+            var tag = new CompoundTag();
+            for (var entry : json.getAsJsonObject().entrySet()) tag.put(entry.getKey(), nbt(entry.getValue()));
+            return tag;
+        }
+        var value = json.getAsJsonPrimitive();
+        if (value.isString()) return StringTag.valueOf(value.getAsString());
+        if (value.isBoolean()) return ByteTag.valueOf(value.getAsBoolean());
+        return IntTag.valueOf(value.getAsInt());
     }
 }

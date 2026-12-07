@@ -3,7 +3,10 @@
 
 All six default/nondefault combinations, scales 0..4, required fields, full
 color bytes and nonempty banner/frame contents are compared as typed NBT.
-This does not exercise menus, marker behavior, rendering or save/reopen.
+A banner's `name` (MapBanner.CODEC's lenient component field) is read and
+written back: a plain string, a styled and a translatable compound, and a
+tag that is no component. This does not exercise menus, marker behavior,
+rendering or save/reopen.
 """
 import argparse
 import hashlib
@@ -28,6 +31,15 @@ def corpus():
                    frame=bool(mask & 32), x=-64 if mask & 1 else 128,
                    z=192 if mask & 1 else 0,
                    dimension="minecraft:the_nether" if mask & 1 else "minecraft:overworld")
+    # A banner's name as JSON standing for NBT: string, object (compound),
+    # boolean (byte), integer (int).
+    for label, name in [("plain", "Base"),
+                        ("styled", {"text": "Base", "color": "red", "bold": True}),
+                        ("translatable", {"translate": "block.minecraft.white_banner"}),
+                        ("not-component", 5)]:
+        yield dict(name=f"banner-name-{label}", scale=0, locked=False, tracking=True,
+                   unlimited=False, banner=True, frame=False, x=128, z=0,
+                   dimension="minecraft:overworld", banner_name=name)
 
 
 def main():
