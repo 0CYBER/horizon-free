@@ -1,0 +1,3 @@
+# A spectator watching through a player who changes level goes with them (Entity.teleportSpectators, #20693).
+horizon-client game::server_travel::spectator_tests::a_spectator_follows_the_player_it_watches_through_a_teleport_into_another_level lib daily resources
+horizon-client game::server_travel::spectator_tests::a_spectator_lands_where_the_player_it_watches_lands_through_a_portal lib daily resources

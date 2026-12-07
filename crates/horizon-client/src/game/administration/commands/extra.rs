@@ -112,6 +112,9 @@ pub(in crate::game) struct CommandExtras {
     /// `/spectate` for a guest: connection and the camera's network id
     /// (None to stop), taken in the guests' tick.
     pub camera_requests: Vec<(u32, Option<i32>)>,
+    /// The spectators of entities that went through a portal, taken along in
+    /// the guests' tick (`Entity.teleportSpectators`).
+    pub camera_travels: Vec<super::super::server_travel::CameraTravel>,
     /// ServerPlayer.postEffects, in insertion order.
     pub post_effects: Vec<String>,
     /// MinecraftServer's tick profiler (`/debug start`): when it started and

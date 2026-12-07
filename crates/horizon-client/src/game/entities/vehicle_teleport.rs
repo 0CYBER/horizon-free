@@ -443,6 +443,15 @@ impl Game<'_> {
             game.enter_level(destination)?;
             game.spawn_teleported_entity(Self::chunk_of(to), tag.into(), Some(state));
             game.enter_level(source)?;
+            game.teleport_spectators_of(
+                &[id],
+                &super::server_travel::Along {
+                    to: destination,
+                    at: Some(at),
+                    rotation: Some([yaw, pitch]),
+                    portal: None,
+                },
+            );
             Ok(Some(true))
         })
         .unwrap_or(Ok(Some(false)))
@@ -577,6 +586,15 @@ impl Game<'_> {
             }
             game.native_joins_flush(false, 0);
             game.enter_level(source)?;
+            game.teleport_spectators_of(
+                &tree,
+                &super::server_travel::Along {
+                    to: destination,
+                    at: Some(at),
+                    rotation,
+                    portal: None,
+                },
+            );
             Ok(true)
         })
         .unwrap_or(Ok(false))

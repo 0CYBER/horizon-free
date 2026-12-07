@@ -226,8 +226,9 @@ impl Game<'_> {
         }
     }
 
-    /// The camera part of `ServerPlayer.tick` for every guest, after the
-    /// `/spectate` requests commands queued.
+    /// The camera part of `ServerPlayer.tick` for every guest in the level in
+    /// place, after the `/spectate` requests commands queued and the
+    /// spectators the entities that went through a portal take along.
     pub(super) fn tick_guest_cameras(&mut self) {
         for (conn, id) in std::mem::take(&mut self.cmds.camera_requests) {
             if let Some(gi) = self
@@ -238,6 +239,7 @@ impl Game<'_> {
                 self.guest_set_camera(gi, id);
             }
         }
+        self.run_camera_travels();
         let cameras: Vec<(u32, GuestCamera)> = self
             .cmds
             .guest_cameras
@@ -253,6 +255,11 @@ impl Game<'_> {
                 continue;
             };
             let g = &host.hub.guests[gi];
+            // ServerPlayer.tick runs in the player's own level: a spectator elsewhere
+            // watches an entity that is not in this one.
+            if !host.hub.here(g) {
+                continue;
+            }
             let state = self.camera_state(camera.id);
             if camera_ends(
                 state.is_some(),
