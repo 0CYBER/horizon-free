@@ -973,6 +973,9 @@ impl Game<'_> {
     fn remote_effect(&mut self, p: &play::UpdateMobEffect) {
         self.remote_effect_body(p)
     }
+    fn remote_remove_effect(&mut self, p: &play::RemoveMobEffect) {
+        self.remote_remove_effect_body(p)
+    }
     fn item_id(&self, name: &str) -> i32 {
         self.item_id_body(name)
     }

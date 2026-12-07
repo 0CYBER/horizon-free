@@ -12,7 +12,7 @@
 use super::{Dim, Game, Keys, lan::LanHost, minecarts::SEAT};
 use horizon_client::collisions::SceneCollisions;
 use horizon_client::lan::guest::Guest;
-use horizon_client::lan::hub::no_blocks_in;
+use horizon_client::lan::hub::{VehicleEffect, no_blocks_in};
 use horizon_client::mobs::equine;
 use horizon_core::geometry::{Aabb, Axis, Vec3};
 use horizon_protocol::{
@@ -874,6 +874,43 @@ pub(super) fn ridden_known_movement(guests: &[Guest], conn: u32, vehicle: u32) -
 /// goes on with the usual checks, so it does not disconnect.
 fn contains_invalid_values([x, y, z]: [f64; 3], yaw: f32, pitch: f32) -> bool {
     x.is_nan() || y.is_nan() || z.is_nan() || !yaw.is_finite() || !pitch.is_finite()
+}
+
+/// A mob's effects as its riders' clients are told them (`ClientboundUpdateMobEffectPacket`).
+fn vehicle_effects(m: &horizon_client::mobs::Mob) -> Vec<VehicleEffect> {
+    (m.extra.effects.iter())
+        .map(|e| VehicleEffect {
+            id: e.id,
+            amplifier: e.amplifier,
+            duration: e.duration,
+            flags: i8::from(m.extra.ambient_effects.contains(&e.id))
+                | i8::from(!m.extra.hidden_effects.contains(&e.id)) << 1
+                | i8::from(e.show_icon) << 2,
+        })
+        .collect()
+}
+
+impl Game<'_> {
+    /// `ServerPlayer.startRiding` / `removeVehicle` and `LivingEntity.sendEffectToPassengers`
+    /// for the players in this level: each one's client learns the effects of the mob it rides,
+    /// which its copy of that mob moves by.
+    pub(super) fn lan_vehicle_effects(&mut self) {
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        for i in 0..host.hub.guests.len() {
+            let g = &host.hub.guests[i];
+            if !host.hub.here(g) {
+                continue;
+            }
+            let ridden = g.vehicle.and_then(|id| {
+                let m = self.mob_index.get(&self.mobs, id)?;
+                (!m.removed).then(|| (id, vehicle_effects(m)))
+            });
+            host.hub
+                .sync_vehicle_effects(i, ridden.as_ref().map(|(id, e)| (*id, e.as_slice())));
+        }
+    }
 }
 
 #[cfg(test)]

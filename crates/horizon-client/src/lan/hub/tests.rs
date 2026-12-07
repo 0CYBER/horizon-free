@@ -2318,6 +2318,85 @@ fn an_effect_synced_after_its_command_is_sent_once_at_its_full_duration() {
     assert_eq!(sent_durations(&rx), vec![599]);
 }
 
+/// A horse's Levitation and Slow Falling reach the player riding it, whose client moves the
+/// horse by them: `ServerPlayer.startRiding` sends each effect unblended, `tickEffects`'
+/// `onEffectUpdated` refreshes one at 600 ticks left and `addEffect` a changed one
+/// (`sendEffectToPassengers`), `onEffectsRemoved` takes one away and `ServerPlayer.removeVehicle`
+/// takes the rest as the player gets off (#20814).
+#[test]
+fn a_ridden_mobs_effects_go_to_its_rider_from_mounting_to_dismounting() {
+    let mut sync = SyncData::empty();
+    sync.builtin.registries.insert(
+        "minecraft:mob_effect".to_string(),
+        horizon_protocol::registry::Ids::from_names(vec![
+            "minecraft:levitation".to_string(),
+            "minecraft:slow_falling".to_string(),
+        ]),
+    );
+    let (mut hub, rx) = hub_with_sync(sync);
+    let sent = || {
+        let mut packets = Vec::new();
+        while let Ok(out) = rx.try_recv() {
+            let crate::lan::Out::Packet(body) = out else {
+                continue;
+            };
+            let mut r = horizon_protocol::buf::Reader::new(&body);
+            let id = r.varint().unwrap();
+            match C::decode(id, r.rest()) {
+                Ok(C::UpdateMobEffect(p)) => packets.push(format!(
+                    "update {} {} {}x{} flags {}",
+                    p.id, p.effect, p.duration, p.amplifier, p.flags
+                )),
+                Ok(C::RemoveMobEffect(p)) => packets.push(format!("remove {} {}", p.id, p.effect)),
+                _ => {}
+            }
+        }
+        packets
+    };
+    let effect = |id, duration, amplifier| VehicleEffect {
+        id,
+        amplifier,
+        duration,
+        flags: 6,
+    };
+    let levitation = "minecraft:levitation";
+    // On foot: nothing to tell.
+    hub.sync_vehicle_effects(0, None);
+    assert!(sent().is_empty());
+    // It gets on horse 40, levitating for 601 more ticks.
+    hub.sync_vehicle_effects(0, Some((40, &[effect(levitation, 601, 2)])));
+    assert_eq!(sent(), ["update 40 0 601x2 flags 6"]);
+    // 600 left refreshes it; a tick that only counts down does not.
+    hub.sync_vehicle_effects(0, Some((40, &[effect(levitation, 600, 2)])));
+    hub.sync_vehicle_effects(0, Some((40, &[effect(levitation, 599, 2)])));
+    assert_eq!(sent(), ["update 40 0 600x2 flags 6"]);
+    // The same duration again: it was given again, not counted down.
+    hub.sync_vehicle_effects(0, Some((40, &[effect(levitation, 599, 2)])));
+    assert_eq!(sent(), ["update 40 0 599x2 flags 6"]);
+    // A stronger Levitation and a new Slow Falling.
+    hub.sync_vehicle_effects(
+        0,
+        Some((
+            40,
+            &[
+                effect(levitation, 598, 3),
+                effect("minecraft:slow_falling", 200, 0),
+            ],
+        )),
+    );
+    assert_eq!(
+        sent(),
+        ["update 40 0 598x3 flags 6", "update 40 1 200x0 flags 6"]
+    );
+    // Levitation ends.
+    hub.sync_vehicle_effects(0, Some((40, &[effect("minecraft:slow_falling", 199, 0)])));
+    assert_eq!(sent(), ["remove 40 0"]);
+    // It gets off: what the horse still has goes, and nothing more afterwards.
+    hub.sync_vehicle_effects(0, None);
+    hub.sync_vehicle_effects(0, None);
+    assert_eq!(sent(), ["remove 40 1"]);
+}
+
 /// Minecraft.startAttack sends the attack, then the arm swing, and the next client tick
 /// a turn. Vanilla handles both in the tick they came in; the swing starts the attack
 /// strength again, so a swing left for the next tick took a tick off every hit's
