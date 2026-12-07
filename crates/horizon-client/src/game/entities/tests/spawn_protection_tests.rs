@@ -35,6 +35,9 @@ fn server<'a>(
     resources: &'a mut Option<Arc<crate::game::Resources>>,
 ) -> Game<'a> {
     let mut game = crate::game::game_tests::tests::server_game(resources);
+    // `DedicatedServer.isUnderSpawnProtection` is the dedicated server's:
+    // `server_game` is an integrated server, which never protects the spawn.
+    game.options.execution_role = crate::game::execution_role::ExecutionRole::DedicatedServer;
     game.build_registries();
     game.set_allow_commands(true);
     game.block_ticks
@@ -225,4 +228,69 @@ fn a_guest_cannot_knock_a_decoration_off_inside_spawn_protection() {
         game.armor_stands.is_empty(),
         "the creative guest breaks the stand unprotected"
     );
+}
+
+/// A cushion refuses a guest's punch where vanilla does (#20792):
+/// `BlockAttachedEntity.skipAttackInteraction` skips the attack where
+/// `mayInteract` refuses (spawn protection, the world border), whoever punches,
+/// and `BlockAttachedEntity.hurtServer` refuses one saved `Invulnerable`
+/// (`isInvulnerableToBase`) unless the attacker is in creative
+/// (`isCreativePlayer`).
+#[test]
+#[ignore = "daily"]
+fn a_cushion_refuses_a_punch_under_spawn_protection_past_the_border_or_invulnerable() {
+    let mut resources = None;
+    let mut game = server(&mut resources);
+    game.level.world_spawn = Some(SPAWN);
+    let set_mode = |game: &mut Game<'_>, mode: i32| {
+        game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+            guest.game_mode = mode;
+        });
+    };
+    let at = [8.5, 200.0, 10.5];
+    let from = [8.5, 200.0, 12.5];
+    let summon = |game: &mut Game<'_>, nbt: &str| {
+        assert!(
+            game.summon_with_nbt("minecraft:cushion", at, nbt)
+                .unwrap()
+                .is_some(),
+            "the cushion {nbt} joins"
+        );
+        game.cushions[0].id as i32
+    };
+
+    // Inside the spawn protection radius the creative guest's punch is skipped.
+    let id = summon(&mut game, "{}");
+    punch(&mut game, from, id);
+    assert_eq!(game.cushions.len(), 1, "the protected cushion stays");
+    game.lan.as_mut().unwrap().hub.spawn_protection = 0;
+    punch(&mut game, from, id);
+    assert!(game.cushions.is_empty(), "it breaks unprotected");
+
+    // Saved `Invulnerable`: a survival punch leaves it, a creative one breaks it.
+    let id = summon(&mut game, "{Invulnerable:1b}");
+    set_mode(&mut game, 0);
+    punch(&mut game, from, id);
+    assert_eq!(
+        game.cushions.len(),
+        1,
+        "a survival punch leaves the invulnerable cushion"
+    );
+    assert!(game.dropped.is_empty(), "and drops nothing");
+    set_mode(&mut game, 1);
+    punch(&mut game, from, id);
+    assert!(game.cushions.is_empty(), "a creative punch breaks it");
+
+    // Outside the border, as `/worldborder center 1000 1000` and
+    // `/worldborder set 100` leave the cushion: even creative may not touch it.
+    let id = summon(&mut game, "{}");
+    let (centre, size) = (game.border.center(), game.border.size());
+    game.border.set_center([1000.0, 1000.0]);
+    game.border.set_size(100.0);
+    punch(&mut game, from, id);
+    assert_eq!(game.cushions.len(), 1, "the cushion past the border stays");
+    game.border.set_center(centre);
+    game.border.set_size(size);
+    punch(&mut game, from, id);
+    assert!(game.cushions.is_empty(), "inside the border it breaks");
 }

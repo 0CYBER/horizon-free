@@ -368,7 +368,8 @@ impl Game<'_> {
         true
     }
 
-    /// `Cushion.hurtServer` from a player: killed, then the item dropped.
+    /// `BlockAttachedEntity.skipAttackInteraction`, then `Cushion.hurtServer`
+    /// from a player: killed, then the item dropped.
     pub(super) fn attack_cushion(&mut self) -> bool {
         let Some((i, d, _)) = self.cushion_hit() else {
             return false;
@@ -376,13 +377,26 @@ impl Game<'_> {
         if !self.before_block(d) || self.mob_hit().is_some_and(|m| m.1 < d) {
             return false;
         }
-        // `Cushion.hurtServer` refuses a player who may not build, so
+        // BlockAttachedEntity.skipAttackInteraction: where `mayInteract`
+        // refuses (spawn protection, the world border) the attack goes no
+        // further, not even to onAttack.
+        let at = self.cushions[i].pos;
+        if !self.may_interact_at(horizon_core::position::BlockPos::new(at[0], at[1], at[2])) {
+            return true;
+        }
+        // `Cushion.hurtServer` refuses a player who may not build
+        // (`isBreakingDeniedFor`), then `BlockAttachedEntity.hurtServer`
+        // refuses through `isInvulnerableToBase`. Either way
         // skipAttackInteraction is false and Player.attack goes on to onAttack.
-        if !self.may_build() {
+        let id = self.cushions[i].id;
+        if !self.may_build() || self.native_player_hit_invulnerable(id, "minecraft:cushion") {
             self.attack_ticks = 0;
             return true;
         }
-        self.break_cushion(i, true);
+        // The mod hook above had `&mut self`: find the cushion again by id.
+        if let Some(i) = self.cushions.iter().position(|c| c.id == id) {
+            self.break_cushion(i, true);
+        }
         true
     }
 

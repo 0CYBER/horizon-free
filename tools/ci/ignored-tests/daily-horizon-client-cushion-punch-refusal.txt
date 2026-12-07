@@ -1,0 +1,3 @@
+# Cushion punch refusals for horizon-rust/horizon#20792: they need prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::melee::spawn_protection_tests::a_cushion_refuses_a_punch_under_spawn_protection_past_the_border_or_invulnerable lib daily resources
