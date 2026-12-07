@@ -368,7 +368,7 @@ impl Game<'_> {
                 self.physical_buttons.remove(button);
             }
         }
-        let mouse = if !self.pad_synthetic_input()
+        let mouse = if (!self.pad_synthetic_input() || self.pad_mod_screen_input())
             && let WindowEvent::MouseInput { state, button, .. } = &event
         {
             Some((

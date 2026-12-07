@@ -19,7 +19,9 @@ pub trait Hooks {
     /// `screen.id` from the title state machine). It does not fire on the
     /// connect and loading screens, nor for server dialogs or prompts.
     /// It does fire for the active book or sign editor. Controller and keyboard
-    /// focus clicks are only reported when routed to an editor overlay.
+    /// focus clicks are only reported when routed to an editor overlay; a
+    /// gamepad's click also fires it over a mod's own screen, where a
+    /// keyboard-focus click does not.
     #[hook(
         side = "client",
         contract = "cancel",

@@ -17,6 +17,9 @@
 //! of its own.
 #[path = "pad_menu/keys.rs"]
 mod keys;
+#[cfg(test)]
+#[path = "pad_menu/mod_screen_tests.rs"]
+mod mod_screen_tests;
 
 use super::event_loop::EventLoopCtl;
 use super::{Game, Screen, books::BookScreen, editor_overlay::EditorOverlay, key_focus};
@@ -68,6 +71,8 @@ struct Pending {
     before: Vec<Rect>,
     /// How far the list was scrolled, when it has a scrollbar.
     amount: Option<f32>,
+    /// The keyboard's focus took the step: its later scrolls are its sends too.
+    keyboard: bool,
 }
 
 /// What the focused widget is called (`widgets::slug`), found again by that when it moves: a list
@@ -183,6 +188,14 @@ pub(super) struct MenuCursor {
     shortcut_focus: Option<Rect>,
     /// A pointer event the pad or the keyboard sends is being handled.
     pub(super) synthetic: bool,
+    /// The pad's pointer event being handled reaches the mods' mouse hooks (`pad_synthetic_event`).
+    hooks_hear: bool,
+    /// The keyboard's focus sends the pointer event being handled (`Game::key_focus_sends`).
+    key_sends: bool,
+    /// The pad's left and right presses that reached the mouse hooks: their releases are owed.
+    hooked: [bool; 2],
+    /// `widgets::generation() + 1` when a mod's screen last drew a text field with the focus.
+    mod_field_drawn: std::cell::Cell<u64>,
     /// Where the real mouse last moved the pointer (window pixels).
     real_pointer: Option<PhysicalPosition<f64>>,
     /// The screen the keyboard's focus is on (`Game::key_screen`), and the
@@ -626,25 +639,66 @@ impl Game<'_> {
 
     /// A click (press and release) at a point, the pointer staying there.
     /// A pointer event of the pad's or the keyboard's, as the window would
-    /// send it (marked, so it isn't taken for the real mouse).
+    /// send it (marked, so it isn't taken for the real mouse). Over a mod's
+    /// own screen the pad's reach the mouse hooks, and so does the release of
+    /// a press that reached them, wherever the screen has gone since.
     fn pad_synthetic_event(
         &mut self,
         event_loop: &dyn EventLoopCtl,
         id: WindowId,
         event: WindowEvent,
     ) {
+        let button = match &event {
+            WindowEvent::MouseInput {
+                state,
+                button: b @ (MouseButton::Left | MouseButton::Right),
+                ..
+            } => Some((
+                usize::from(*b == MouseButton::Right),
+                *state == ElementState::Pressed,
+            )),
+            _ => None,
+        };
+        let owed = button.is_some_and(|(i, pressed)| !pressed && self.pad.menu.hooked[i]);
+        let hear = owed
+            || (!self.pad.menu.key_sends && !self.prompt_open() && self.mod_screen().is_some());
         let was = std::mem::replace(&mut self.pad.menu.synthetic, true);
+        let heard = std::mem::replace(&mut self.pad.menu.hooks_hear, hear);
         self.handle_window_event(event_loop, id, event, super::input_trace::InputOrigin::Game);
         self.pad.menu.synthetic = was;
+        self.pad.menu.hooks_hear = heard;
+        if let Some((i, pressed)) = button {
+            self.pad.menu.hooked[i] = pressed && hear;
+        }
     }
 
     /// The event being handled is one the pad or the keyboard's focus made
     /// up (`pad_synthetic_event`), or a registered input source made
     /// (`input_made_pointer_event`), not the window's. A controller's click or
     /// a focused widget's is not the mouse, so the native mods' mouse hooks
-    /// skip it.
+    /// skip it, but for the pad's over a mod's own screen (`pad_mod_screen_input`).
     pub(super) fn pad_synthetic_input(&self) -> bool {
         self.input_made_pointer_event()
+    }
+
+    /// The pad's pointer event being handled reaches the mods' mouse hooks as the mouse's does:
+    /// a mod's own screen takes its input only through them.
+    pub(in crate::game) fn pad_mod_screen_input(&self) -> bool {
+        self.pad.menu.hooks_hear
+    }
+
+    /// A mod's own screen drew one of its text fields with the focus, in the frame being drawn.
+    pub(super) fn pad_mod_field_drawn(&self) {
+        if self.mod_screen().is_some() {
+            self.pad.menu.mod_field_drawn.set(widgets::generation() + 1);
+        }
+    }
+
+    /// A text field of the open mod's screen had the focus in the last drawn frame (or the one
+    /// being drawn): the on-screen keyboard types into it.
+    fn pad_mod_field_focused(&self) -> bool {
+        let at = self.pad.menu.mod_field_drawn.get();
+        self.mod_screen().is_some() && at != 0 && at >= widgets::generation()
     }
 
     fn pad_click_at(&mut self, event_loop: &dyn EventLoopCtl, at: (f32, f32), right: bool) {
@@ -1256,6 +1310,7 @@ impl Game<'_> {
                     tries: 1,
                     before: rects,
                     amount: list_amount(&areas, &focus.rect),
+                    keyboard: self.pad.menu.key_sends,
                 });
             }
             None => {}
@@ -1857,7 +1912,11 @@ impl Game<'_> {
             match step {
                 Some(i) => self.pad_focus_on(event_loop, targets[i]),
                 None if shift.is_some() && p.tries < SCROLL_TRIES => {
-                    self.pad_step_wheel(event_loop, p.button);
+                    if p.keyboard {
+                        self.key_focus_sends(|game| game.pad_step_wheel(event_loop, p.button));
+                    } else {
+                        self.pad_step_wheel(event_loop, p.button);
+                    }
                     self.pad.menu.pending = Some(Pending {
                         from,
                         generation: widgets::generation(),
@@ -2070,6 +2129,7 @@ impl Game<'_> {
         self.pad_typing()
             || self.title.is_some()
             || matches!(self.screen, Screen::Options | Screen::WorldOptions)
+            || self.pad_mod_field_focused()
     }
 
     /// Enter on these goes on to a new line: a dialog's, a sign's or a book's page.
@@ -2212,6 +2272,14 @@ impl Game<'_> {
             let text = text.and_then(|text| self.editor_text_pre(text));
             if key.is_some() || text.is_some() {
                 self.editor_input(editor, key, text.as_deref());
+            }
+        } else if self.pad_mod_field_focused() {
+            // A mod's own screen hears its typing through the hooks, as the keyboard's.
+            match text {
+                Some(t) => self.screen_chars_typed(Some(t)),
+                None => {
+                    self.screen_key_pressed(key.expect("a key"), false);
+                }
             }
         } else if self.screen == Screen::Chat && self.title.is_none() {
             match text {

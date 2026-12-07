@@ -22,7 +22,8 @@ pub trait Hooks {
     /// `menu`; the title's own). It
     /// does not fire on the connect and loading screens or on server dialogs
     /// or prompts. The active book or sign editor receives it, including
-    /// a wheel routed there from a controller.
+    /// a wheel routed there from a controller. A gamepad's wheel also fires it
+    /// over a mod's own screen; one the keyboard's focus sends there does not.
     #[hook(
         side = "client",
         contract = "cancel",
