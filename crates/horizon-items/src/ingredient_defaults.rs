@@ -10,7 +10,7 @@ impl Items {
         )?);
         let entity_type_tags = load_tags(root, "entity_type", overlay)?;
         let mut items = Self {
-            items: HashMap::new(),
+            items: Default::default(),
             block_items: Default::default(),
             component_registry: component_registry(root, &enchantments, &entity_type_tags)?,
             component_defaults: component_defaults(defaults)?,
