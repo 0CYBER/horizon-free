@@ -57,6 +57,53 @@ impl Game<'_> {
         }
         written.map_err(|_| OfflinePlayerDataRefusal::Write)
     }
+
+    /// The compound a player new to the world gets: empty inventory, the Overworld spawn, the
+    /// last known name Bukkit-style, the default state a first join starts from.
+    fn fresh_player_tag(&self, uuid: u128, name: &str) -> Tag {
+        let mut extra = Compound::new();
+        let mut bukkit = Compound::new();
+        bukkit.insert("lastKnownName".into(), Tag::String(name.into()));
+        extra.insert("bukkit".into(), Tag::Compound(bukkit));
+        let level = horizon_client::save::Level {
+            player_uuid: Some(playerdata::uuid_ints(uuid)),
+            health: 20.0,
+            food: 20,
+            saturation: 5.0,
+            game_mode: self.level.game_mode,
+            dimension: "minecraft:overworld".into(),
+            position: self
+                .level
+                .world_spawn
+                .map(|[x, y, z]| [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5]),
+            player_extra: Some(Tag::Compound(extra)),
+            ..horizon_client::save::Level::default()
+        };
+        level.player_tag()
+    }
+
+    /// Writes a fresh player file for `uuid`, refusing when one exists or the player is connected.
+    pub(super) fn create_offline_player_data(
+        &mut self,
+        uuid: u128,
+        name: &str,
+    ) -> Result<(), OfflinePlayerDataRefusal> {
+        if self.remote.is_some() || self.lan.is_none() {
+            return Err(OfflinePlayerDataRefusal::NoServer);
+        }
+        if self.offline_player_online(uuid) {
+            return Err(OfflinePlayerDataRefusal::Online);
+        }
+        let path = playerdata::path(&self.world_root, uuid);
+        if path.exists() || path.with_extension("dat_old").exists() {
+            return Err(OfflinePlayerDataRefusal::Exists);
+        }
+        let tag = self.fresh_player_tag(uuid, name);
+        match tag {
+            Tag::Compound(data) => self.set_offline_player_data(uuid, data),
+            _ => Err(OfflinePlayerDataRefusal::Write),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +158,14 @@ mod tests {
             game.lan_acting_uuid = Some(GUEST);
             game.lan_acting_name = Some("Guest".into());
             game.level.player_uuid = Some(playerdata::uuid_ints(OWNER));
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    horizon_core::geometry::Vec3::new(0.0, 65.0, 0.0),
+                )
+                .unwrap(),
+            );
+            game.player.as_mut().unwrap().entity_id = 30;
             bind_acting_guest(game);
             for uuid in [OWNER, GUEST] {
                 assert_eq!(
@@ -124,6 +179,61 @@ mod tests {
             game.set_offline_player_data(42, score(2)).unwrap();
             let read = game.offline_player_data(42).unwrap();
             assert_eq!(read.get(&"Score".into()), Some(&Tag::Int(2)));
+        });
+    }
+
+    /// A fresh file is refused with no server, for a connected player and for a UUID that has a
+    /// file; otherwise it is written with an empty inventory, the spawn and the last known name.
+    #[test]
+    #[ignore = "daily"]
+    fn a_fresh_offline_player_file_is_created_once_for_a_player_who_never_joined() {
+        use super::super::native_entity_refs::tests::bind_acting_guest;
+        const GUEST: u128 = 77;
+        with_game(|game| {
+            let dir = tempfile::tempdir().unwrap();
+            game.world_root = dir.path().into();
+            assert_eq!(
+                game.create_offline_player_data(42, "Nobody"),
+                Err(OfflinePlayerDataRefusal::NoServer),
+            );
+            assert!(!playerdata::path(dir.path(), 42).exists());
+            game.lan_acting = Some(5);
+            game.lan_acting_entity = Some(30);
+            game.lan_acting_uuid = Some(GUEST);
+            game.lan_acting_name = Some("Guest".into());
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    horizon_core::geometry::Vec3::new(0.0, 65.0, 0.0),
+                )
+                .unwrap(),
+            );
+            game.player.as_mut().unwrap().entity_id = 30;
+            bind_acting_guest(game);
+            game.level.world_spawn = Some([10, 64, -4]);
+            assert_eq!(
+                game.create_offline_player_data(GUEST, "Guest"),
+                Err(OfflinePlayerDataRefusal::Online),
+            );
+            game.create_offline_player_data(42, "Nobody").unwrap();
+            let data = game.offline_player_data(42).unwrap();
+            let Some(Tag::Compound(bukkit)) = data.get(&"bukkit".into()) else {
+                panic!("no bukkit compound: {data:?}");
+            };
+            assert_eq!(
+                bukkit.get(&"lastKnownName".into()),
+                Some(&Tag::String("Nobody".into())),
+            );
+            assert_eq!(data.get(&"Inventory".into()), Some(&Tag::List(Vec::new())),);
+            let Some(Tag::List(pos)) = data.get(&"Pos".into()) else {
+                panic!("no Pos: {data:?}");
+            };
+            assert_eq!(pos.len(), 3);
+            assert_eq!(
+                game.create_offline_player_data(42, "Other"),
+                Err(OfflinePlayerDataRefusal::Exists),
+                "a second create never replaces the file",
+            );
         });
     }
 }
