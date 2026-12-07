@@ -16,7 +16,7 @@ use std::path::Path;
 /// `SimpleJsonResourceReloadListener` sees one resource per id.
 pub fn load_predicates(root: &Path, overlay: &PackOverlay) -> io::Result<HashMap<String, Value>> {
     let mut predicates = HashMap::new();
-    load_kind(&root.join("data"), "predicate", &mut predicates)?;
+    load_kind(&root.join("data"), "predicate", &mut predicates, overlay)?;
     overlay_map(overlay, "predicate", &mut predicates);
     Ok(predicates)
 }

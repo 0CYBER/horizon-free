@@ -1,5 +1,42 @@
 use super::*;
 use serde_json::json;
+
+/// A pack's `filter` hides the game's own advancements: a pack blocking
+/// `advancement/` takes the vanilla tree away.
+#[test]
+fn a_pack_filter_hides_the_games_advancements() {
+    let data =
+        std::env::temp_dir().join(format!("horizon-advancement-filter-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(data.join("minecraft/advancement/story")).unwrap();
+    let plain = json!({"criteria":{"never":{"trigger":"minecraft:impossible"}}});
+    std::fs::write(
+        data.join("minecraft/advancement/story/root.json"),
+        plain.to_string(),
+    )
+    .unwrap();
+    let filter = horizon_world::pack_filter::PackFilter::from_meta(
+        "file/test",
+        &json!({"filter":{"block":[{"namespace":"minecraft","path":"advancement/.*"}]}}),
+    )
+    .unwrap();
+    let hidden = [filter];
+    let overlay = horizon_world::loot::PackOverlay {
+        hidden: &hidden,
+        ..horizon_world::loot::PackOverlay::NONE
+    };
+    assert!(
+        Tree::shared(&data, &overlay)
+            .get("minecraft:story/root")
+            .is_none()
+    );
+    assert!(
+        Tree::shared(&data, &horizon_world::loot::PackOverlay::NONE)
+            .get("minecraft:story/root")
+            .is_some()
+    );
+    std::fs::remove_dir_all(data).unwrap();
+}
 #[test]
 fn conditional_advancements_select_before_filtering_and_cache_by_inventory() {
     let data = std::env::temp_dir().join(format!(

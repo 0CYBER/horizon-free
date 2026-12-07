@@ -5,6 +5,8 @@ pub(crate) fn data_files(root: &Path, kind: &str, overlay: &PackOverlay) -> Hash
     let mut files: HashMap<_, _> = horizon_world::damage_source::resource_files(root, kind)
         .unwrap_or_default()
         .into_iter()
+        // A pack's filter hides the root's own file.
+        .filter(|(id, _)| !overlay.hides_id(kind, id))
         .filter_map(|(id, bytes)| {
             let value = if kind == "enchantment" {
                 let path = root

@@ -41,6 +41,7 @@ pub(super) fn load_world_rest(
     let overlay = &horizon_world::loot::PackOverlay {
         conditions: &conditions,
         files: &files,
+        hidden: &[],
     };
     progress.set(6);
     // Independent tables load together, within the worker budget the settings

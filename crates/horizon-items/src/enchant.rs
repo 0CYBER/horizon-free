@@ -213,8 +213,13 @@ fn string_list(v: &Value) -> Vec<String> {
         _ => vec![],
     }
 }
-fn read_tag_dir(dir: &Path) -> HashMap<String, TagLayers> {
-    read_tag_dir_in(dir, "minecraft")
+/// `minecraft`'s tags of `registry` under `data` (`data/minecraft`).
+fn read_tag_dir(
+    data: &Path,
+    registry: &str,
+    overlay: &horizon_world::loot::PackOverlay,
+) -> HashMap<String, TagLayers> {
+    read_tag_dir_in(data, "minecraft", registry, overlay)
 }
 /// The resource root's `data/` namespaces other than `minecraft`, in name
 /// order: content mods' files land there (`horizon_client::mod_content`'s
@@ -224,13 +229,21 @@ fn other_namespaces(root: &Path) -> Vec<String> {
     out.retain(|ns| ns != "minecraft");
     out
 }
-fn read_tag_dir_in(dir: &Path, namespace: &str) -> HashMap<String, TagLayers> {
-    let Ok(folder) = horizon_world::json_folder::read(dir) else {
+/// The tag files of `data/<namespace>/tags/<registry>/` (`data` is
+/// `data/<namespace>`), less those a pack's filter hides.
+fn read_tag_dir_in(
+    data: &Path,
+    namespace: &str,
+    registry: &str,
+    overlay: &horizon_world::loot::PackOverlay,
+) -> HashMap<String, TagLayers> {
+    let Ok(folder) = horizon_world::json_folder::read(&data.join("tags").join(registry)) else {
         return HashMap::new();
     };
     folder
         .files
         .iter()
+        .filter(|file| !overlay.hides(namespace, &format!("tags/{registry}/{}.json", file.name)))
         .filter_map(|file| {
             let v = serde_json::from_slice::<Value>(file.bytes().ok()?).ok()?;
             Some((
@@ -343,13 +356,13 @@ impl Enchantments {
         defaults: &horizon_world::item_defaults::ItemDefaults,
     ) -> crate::Result<Self> {
         let data = root.join("data/minecraft");
-        let mut raw_tags = read_tag_dir(&data.join("tags/enchantment"));
+        let mut raw_tags = read_tag_dir(&data, "enchantment", overlay);
         let namespaces = other_namespaces(root);
         // Mods' own enchantment tags (`data/<ns>/tags/enchantment/`): an
         // `exclusive_set` or a tag of the mod's enchantments.
         for ns in &namespaces {
-            let dir = root.join("data").join(ns).join("tags/enchantment");
-            for (id, values) in read_tag_dir_in(&dir, ns) {
+            let dir = root.join("data").join(ns);
+            for (id, values) in read_tag_dir_in(&dir, ns, "enchantment", overlay) {
                 raw_tags.insert(id, values);
             }
         }
@@ -373,7 +386,8 @@ impl Enchantments {
                 .map(|(id, members)| (id, members.into_iter().collect()))
                 .collect::<HashMap<String, HashSet<String>>>()
         };
-        let entity_tags = unordered(read_tag_dir(&data.join("tags/entity_type")));
+        // The game's own files less what a pack's filter hides, with the packs' layers over them.
+        let entity_tags = crate::items::load_tags(root, "entity_type", overlay)?;
         let damage_tags = match horizon_world::damage_source::Catalog::load(root, overlay) {
             Ok(catalog) => catalog
                 .tags()
@@ -385,7 +399,7 @@ impl Enchantments {
                 })
                 .collect(),
             // Small tools/fixtures may not carry the prepared catalog.
-            Err(_) => unordered(read_tag_dir(&data.join("tags/damage_type"))),
+            Err(_) => unordered(read_tag_dir(&data, "damage_type", overlay)),
         };
         // The registry lists entries sorted by id, like the data-pack loader.
         let mut files: BTreeMap<String, Value> =

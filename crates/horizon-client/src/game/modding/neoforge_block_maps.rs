@@ -40,6 +40,7 @@ impl Game<'_> {
             let overlay = horizon_world::loot::PackOverlay {
                 conditions: &tables.conditions,
                 files: &tables.files,
+                hidden: &tables.filters,
             };
             let table = &self.res.behaviours().table;
             let rank = |block: &str| {

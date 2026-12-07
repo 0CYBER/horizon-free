@@ -57,6 +57,7 @@ mod tests {
         let overlay = horizon_world::loot::PackOverlay {
             conditions: &horizon_world::conditions::LoadConditions::vanilla(),
             files: &files,
+            hidden: &[],
         };
         let mut entries = vec![
             (

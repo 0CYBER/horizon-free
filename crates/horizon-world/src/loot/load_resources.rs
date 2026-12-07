@@ -1,9 +1,12 @@
 use super::*;
 
+/// The files of `data/<ns>/<kind>/` of every namespace, by `ns:path`, less
+/// those a pack's filter hides (`overlay.hides`).
 pub(super) fn load_kind(
     data: &Path,
     kind: &str,
     out: &mut HashMap<String, Value>,
+    overlay: &PackOverlay,
 ) -> io::Result<()> {
     for ns in crate::json_folder::namespaces(data) {
         load_dir(
@@ -12,6 +15,7 @@ pub(super) fn load_kind(
             "",
             out,
             kind == "enchantment",
+            |name| !overlay.hides(&ns, &format!("{kind}/{name}.json")),
         )?;
     }
     Ok(())
@@ -46,6 +50,7 @@ pub(super) fn load_dir(
     prefix: &str,
     out: &mut HashMap<String, Value>,
     enchantment: bool,
+    keep: impl Fn(&str) -> bool,
 ) -> io::Result<()> {
     // Through `json_folder`: a load holding the folder (the recipes, read by
     // the item tables, the recipe book and the server's sync too) shares one
@@ -53,7 +58,7 @@ pub(super) fn load_dir(
     let Ok(folder) = crate::json_folder::read(dir) else {
         return Ok(());
     };
-    for file in &folder.files {
+    for file in folder.files.iter().filter(|file| keep(&file.name)) {
         let bytes = file.bytes()?;
         let value = if enchantment {
             let Some(value) = crate::json_folder::enchantment_definition(
