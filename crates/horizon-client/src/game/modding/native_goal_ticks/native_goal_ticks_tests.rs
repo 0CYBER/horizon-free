@@ -562,6 +562,7 @@ fn view_player(at: [f64; 3]) -> horizon_client::mobs::PlayerView {
         ),
         eye: [at[0], at[1] + 1.62, at[2]],
         alive: true,
+        health: 20.0,
         invulnerable: false,
         creative: false,
         sneaking: false,

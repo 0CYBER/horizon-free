@@ -642,6 +642,7 @@ mod golem_touch_tests {
                 ),
                 eye: [at.x, at.y + 1.62, at.z],
                 alive: true,
+                health: 20.0,
                 invulnerable: false,
                 creative: false,
                 sneaking: false,
