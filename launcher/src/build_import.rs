@@ -355,7 +355,7 @@ fn finish(
 
 /// `step`, tried for a second: Windows refuses to rename or delete a folder while a scan still
 /// holds a file just written in it (`backend::remove` waits the same).
-fn retried(mut step: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+pub(crate) fn retried(mut step: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let mut attempt = 1;
     loop {
         match step() {
