@@ -149,10 +149,13 @@ pub fn spawn(l: &mut impl TraderLevel) -> bool {
         f64::from(pos[1]),
         f64::from(pos[2]) + 0.5,
     ];
+    // `EntityType.spawn(level, pos, EVENT)` leaves the trader without
+    // `PersistenceRequired`: it counts toward the creature cap, stays through
+    // `removeWhenFarAway` (false) and leaves through its despawn delay.
     let Some(id) = l.spawn_mob(
         "minecraft:wandering_trader",
         at,
-        true,
+        false,
         spawn_rules::Reason::Event,
     ) else {
         return false;

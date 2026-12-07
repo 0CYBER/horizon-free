@@ -98,3 +98,7 @@ impl TraderLevel for Game<'_> {
         Game::nearest_bell(self, from, range)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/wandering_trader_tests.rs"]
+mod wandering_trader_tests;

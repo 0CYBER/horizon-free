@@ -1,0 +1,2 @@
+# WanderingTraderSpawner.spawn's trader is not persistent (#20751): needs prepared resources.
+horizon-client game::wandering_trader::wandering_trader_tests::a_spawned_wandering_trader_is_not_persistent lib daily resources
