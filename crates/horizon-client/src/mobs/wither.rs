@@ -413,10 +413,12 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
             let p = m.position;
             // WitherBoss.TARGETING_CONDITIONS.forCombat().range(20):
             // the bounding box is only a broad phase; the target must also
-            // be within a 20-block sphere (distanceToSqr <= 400).
-            let near = |q: Vec3| {
+            // be within the sphere `TargetingConditions.test` scales by its
+            // `getVisibilityPercent` (sneaking, invisibility by armour cover),
+            // never under 2 blocks.
+            let near = |q: Vec3, reach_sqr: f64| {
                 let (dx, dy, dz) = (q.x - p.x, q.y - p.y, q.z - p.z);
-                dx * dx + dy * dy + dz * dz <= 400.0
+                dx * dx + dy * dy + dz * dz <= reach_sqr
                     && dx.abs() <= 20.0
                     && dy.abs() <= 8.0
                     && dz.abs() <= 20.0
@@ -428,7 +430,7 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
                     s.alive
                         && s.id != m.id
                         && !undead(s.species)
-                        && near(s.position)
+                        && near(s.position, w.reach_sqr(s.id, m, 20.0))
                         && m.sees(w, Who::Mob(s.id))
                 })
                 .map(|s| s.id as i32)
@@ -437,7 +439,11 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
                 && pl.alive
                 && !pl.creative
                 && !pl.spectator
-                && near(pl.position)
+                && near(pl.position, {
+                    let visibility =
+                        w.player_visibility(pl, m.id, pl.visibility_percent(Species::Wither));
+                    (20.0 * visibility).max(2.0).powi(2)
+                })
                 && m.sees(w, Who::Player)
             {
                 found.push(-1);
@@ -576,6 +582,39 @@ pub fn scale(m: &Mob, alpha: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `TargetingConditions.test` scales a side head's 20-block range by the
+    /// player's `getVisibilityPercent`: a sneaking player is found within 16
+    /// blocks, an invisible one with no armour only within the 2-block floor.
+    #[test]
+    #[ignore = "daily"]
+    fn side_heads_find_a_hidden_player_from_less_far() {
+        use crate::mobs::world::{test_player, with_test_world};
+        let targets = |distance: f64, sneaking: bool, invisible: bool| {
+            let mut found = None;
+            with_test_world(&[], |w, types| {
+                let mut w = w.clone();
+                let mut player = test_player(Vec3::new(0.5 + distance, 64.0, 0.5));
+                player.sneaking = sneaking;
+                player.invisible = invisible;
+                w.player = Some(player);
+                let kind = std::sync::Arc::new(types.types["minecraft:wither"].clone());
+                let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                m.extra.counter = 0;
+                custom_server_ai_step(&mut m, &w, &mut Vec::new());
+                found = Some(m.extra.ints[0] == -1);
+            });
+            found
+        };
+        // No prepared data: the world did not run, as other mob tests skip.
+        let Some(plain) = targets(18.0, false, false) else {
+            return;
+        };
+        assert!(plain, "a plain player 18 blocks away is a target");
+        assert_eq!(targets(18.0, true, false), Some(false), "20 x 0.8 = 16");
+        assert_eq!(targets(15.0, true, false), Some(true), "within 16");
+        assert_eq!(targets(8.0, false, true), Some(false), "20 x 0.07 < 2");
+        assert_eq!(targets(1.5, false, true), Some(true), "the 2-block floor");
+    }
     /// The break sound waits for the game's verdict only when a listener can
     /// cancel the break: an installed mod that does not listen leaves it plain.
     #[test]
