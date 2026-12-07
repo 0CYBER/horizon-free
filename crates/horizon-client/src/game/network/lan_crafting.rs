@@ -1528,9 +1528,6 @@ impl Game<'_> {
                 conn,
                 &C::ContainerClose(play::ContainerClose { container: window }),
             );
-            if let Some(gi) = host.hub.guests.iter().position(|g| g.conn == conn) {
-                self.guest_carried_back(gi);
-            }
         }
     }
 
@@ -1611,10 +1608,6 @@ impl Game<'_> {
         host.hub.guests.update(gi, |g| g.inventory_told());
     }
 
-    /// `AbstractContainerMenu.removed` of a crafting menu: the closed window
-    /// (`window`; None closes the table whichever it is, and 0 the inventory
-    /// menu) gives its grid back to the inventory, what doesn't fit is
-    /// dropped. False when no such window is open.
     /// The open crafting table's own slots (result and grid) before the
     /// player's inventory, if the guest has one open.
     pub(super) fn lan_crafting_table_own_slots(&self, conn: u32) -> Option<usize> {
@@ -1629,22 +1622,22 @@ impl Game<'_> {
         Some(menu.slot_count() - 36)
     }
 
+    /// `AbstractContainerMenu.removed` of a crafting menu: the closed window
+    /// (`window`; None closes the table whichever it is, and 0 the inventory
+    /// menu) gives the cursor stack, then its grid, back to the inventory;
+    /// what doesn't fit is dropped. False when no such window is open.
     pub(super) fn lan_crafting_closed(&mut self, conn: u32, window: Option<i32>) -> bool {
         let closed = self.lan_crafting_removed(conn, window, MenuRemoval::Live);
         if closed && window != Some(0) {
-            if let Some(gi) = self
-                .lan
-                .as_ref()
-                .and_then(|host| host.hub.guests.iter().position(|g| g.conn == conn))
-            {
-                self.guest_carried_back(gi);
-            }
             self.player_menu_closing(conn);
         }
         closed
     }
 
-    /// Remove only input slots; disconnected players drop their inputs.
+    /// `InventoryMenu.removed` / `CraftingMenu.removed`: `super.removed` puts the
+    /// cursor stack back first, then `clearContainer` the grid, so the cursor
+    /// stack takes the earlier free slot. Disconnected players drop their inputs
+    /// (their cursor stack is dropped before this).
     pub(super) fn lan_crafting_removed(
         &mut self,
         conn: u32,
@@ -1684,6 +1677,9 @@ impl Game<'_> {
                 None => return false,
             }
         };
+        if removal == MenuRemoval::Live {
+            self.guest_carried_back(gi);
+        }
         if !grid.is_empty() {
             match removal {
                 MenuRemoval::Live => self.lan_place_back(gi, grid),
