@@ -1,0 +1,3 @@
+# A raid's first wave walks to the village on the server's level tick (#19469): prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::raids::walk_to_village_tests::a_wave_walks_from_its_spawn_to_the_village lib daily resources
