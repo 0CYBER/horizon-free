@@ -21,7 +21,7 @@ impl Game<'_> {
     ) -> Option<[f64; 3]> {
         let at = if let Some(rider) = rider {
             if let Some(boat) = self.boats.iter().find(|boat| boat.id == vehicle_id) {
-                Some(self.boat_dismount_target(boat, f64::from(rider.width()), rider.yaw))
+                Some(self.boat_mob_dismount(boat, rider))
             } else if let Some(mount) = vehicle {
                 Some(
                     self.horse_dismount_mobs(mount, rider)
