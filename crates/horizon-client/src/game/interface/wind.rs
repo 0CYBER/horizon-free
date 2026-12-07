@@ -117,6 +117,8 @@ pub(super) struct Source {
     mob: bool,
     silent: bool,
     pub(super) cause: BurstCause,
+    /// What the burst's `minecraft:explode` names as its source.
+    pub(super) event: crate::game::sculk::BlastEventSource,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct BurstCause {
@@ -127,6 +129,9 @@ pub(super) struct BurstCause {
 impl Source {
     pub(super) fn with_cause(self, cause: BurstCause) -> Self {
         Self { cause, ..self }
+    }
+    pub(super) fn with_event(self, event: crate::game::sculk::BlastEventSource) -> Self {
+        Self { event, ..self }
     }
     /// `WindCharge.explode` and `BreezeWindCharge.explode`: the charge itself
     /// is the source, and a breeze's charge's indirect source is its breeze.
@@ -145,6 +150,12 @@ impl Source {
                 source: None,
                 owner: None,
             },
+            event: crate::game::sculk::BlastEventSource {
+                source: None,
+                owner: None,
+                guest: None,
+                exploding: false,
+            },
         }
     }
     /// `WindChargedMobEffect.onMobRemoved`: the dying mob is the source, so it
@@ -161,6 +172,12 @@ impl Source {
                 source: None,
                 owner: None,
             },
+            event: crate::game::sculk::BlastEventSource {
+                source: None,
+                owner: None,
+                guest: None,
+                exploding: false,
+            },
         }
     }
     /// The `minecraft:explode` of the Wind Burst enchantment: the attacker is
@@ -174,6 +191,12 @@ impl Source {
         cause: BurstCause {
             source: None,
             owner: None,
+        },
+        event: crate::game::sculk::BlastEventSource {
+            source: None,
+            owner: None,
+            guest: None,
+            exploding: false,
         },
     };
 }
@@ -336,12 +359,16 @@ impl Game<'_> {
         };
         self.creatures.wind_source = Some(p.join_seq());
         let silent = self.entity_silent(p.id);
+        // `level.explode(this, ...)`: the charge is the explode event's
+        // source, its shooter the projectile's owner listeners hear.
+        let event = self.projectile_blast_event(p.id, p.owner, p.guest);
         let burst = self.wind_burst(
             center,
             radius,
             knockback,
             Source {
                 cause,
+                event,
                 ..Source::charge(breeze, silent)
             },
         );
@@ -844,9 +871,8 @@ impl Game<'_> {
                 return Ok(());
             }
         }
-        // ServerExplosion.explode: the blast is heard first.
-        let ctx = horizon_client::sculk::Context::default();
-        self.post_game_event("minecraft:explode", center, ctx);
+        // ServerExplosion.explode: the blast is heard first, from its source.
+        self.explode_event(center, src.event);
         let mut targets = self.wind_positions(center, radius);
         let pushed = self.wind_knockback(center, radius, multiplier, src, &targets);
         // While pushes are held (this burst's or an earlier one's of the tick),

@@ -126,6 +126,41 @@ fn dist_sqr_f(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]) * (a[i] - b[i])).sum()
 }
 
+/// The source of a blast's `minecraft:explode` (`ServerExplosion.source`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::game) struct BlastEventSource {
+    /// The entity `level.explode` was given: a creeper, a primed TNT, a wind
+    /// charge, a fireball; none for a bed or a respawn anchor.
+    pub source: Option<EventSource>,
+    /// That projectile's live owner (`Projectile.getOwner`).
+    pub owner: Option<Who>,
+    /// The LAN guest `Who::Player` stands for in `source` or `owner`.
+    pub guest: Option<u32>,
+    /// `source` is the mob blowing itself up (a creeper): it is still alive
+    /// in vanilla's level while its blast goes off (`Creeper.explodeCreeper`
+    /// discards it after), though it may have left the mob list already.
+    pub exploding: bool,
+}
+impl BlastEventSource {
+    /// A blast set off by `source` itself.
+    pub(in crate::game) fn of(source: EventSource) -> Self {
+        Self {
+            source: Some(source),
+            ..Self::default()
+        }
+    }
+    /// A blast of the projectile `id`, shot by `owner` (`guest` when a LAN
+    /// guest shot it).
+    pub(in crate::game) fn projectile(id: u32, owner: Option<Who>, guest: Option<u32>) -> Self {
+        Self {
+            source: Some(EventSource::Entity(id)),
+            owner,
+            guest: guest.filter(|_| owner == Some(Who::Player)),
+            exploding: false,
+        }
+    }
+}
+
 /// Where each mob is in `Game::mobs` while the mobs' events are posted, for
 /// the thousands of lookups by id they make, and whether any mob listens.
 struct MobSlots {
@@ -684,6 +719,16 @@ impl Game<'_> {
             Some(EventSource::Entity(id)) => self.entity_event_context(id, state),
             _ => self.who_context(source.and_then(EventSource::actor), state),
         }
+    }
+    /// `ctx` with `owner` as its projectile's owner (`VibrationInfo`'s
+    /// `getProjectileOwner`), which `SculkShriekerBlockEntity.tryGetPlayer`
+    /// resolves to the player who shot it.
+    fn with_projectile_owner(&self, mut ctx: Context, owner: Option<Who>) -> Context {
+        if owner.is_some() {
+            ctx.owner = owner;
+            ctx.player |= owner == Some(Who::Player) || self.rides_player(owner);
+        }
+        ctx
     }
     /// `LivingEntity.onEquipItem`'s game event for a mob: EQUIP when the new
     /// stack is equippable in that slot, UNEQUIP when the slot is emptied.
@@ -1255,7 +1300,7 @@ impl Game<'_> {
                         e.last_frequency = frequency;
                     }
                     let power = sculk::redstone_strength(distance, radius);
-                    self.activate_sensor(key, info.source, power, frequency)?;
+                    self.activate_sensor(key, info.source, info.owner, power, frequency)?;
                 }
             }
             SculkKind::Shrieker => {
@@ -1273,10 +1318,15 @@ impl Game<'_> {
         matches!(who, Some(Who::Mob(id)) if self.mobs.iter().any(|m| m.id == id && m.rider.is_some()))
     }
     /// `SculkSensorBlock.activate`.
+    ///
+    /// The vibration's entity is the source of the events it sets off, so a
+    /// projectile's owner rides along with them as well (`new VibrationInfo`
+    /// takes `getProjectileOwner` from it again).
     fn activate_sensor(
         &mut self,
         key: (i32, i32, i32),
         source: Option<EventSource>,
+        owner: Option<Who>,
         power: i32,
         frequency: i32,
     ) -> Result<()> {
@@ -1291,6 +1341,7 @@ impl Game<'_> {
                 let state = self.world.block(relative.0, relative.1, relative.2);
                 if self.state_is(&self.sculk.tables.resonator, state) {
                     let ctx = self.event_source_context(source, Some(state));
+                    let ctx = self.with_projectile_owner(ctx, owner);
                     self.post_game_event(
                         sculk::RESONANCE[frequency as usize - 1],
                         center(relative),
@@ -1306,6 +1357,7 @@ impl Game<'_> {
             }
         }
         let ctx = self.event_source_context(source, None);
+        let ctx = self.with_projectile_owner(ctx, owner);
         self.post_game_event(sculk::TENDRILS_CLICKING, center(key), ctx);
         self.with_level(|b, level, ticks| b.sculk_sensor_click(level, ticks, pos));
         self.process_level_events()
@@ -1978,6 +2030,52 @@ impl Game<'_> {
             ..Context::default()
         };
         self.post_game_event("minecraft:projectile_land", at, ctx);
+    }
+    /// `ServerExplosion.explode`'s `level.gameEvent(source, EXPLODE, center)`:
+    /// the entity the blast was set off by is the source, and a projectile's
+    /// owner comes with it (`VibrationInfo.getProjectileOwner`), so a shrieker
+    /// answers a player's wind charge or sent-back fireball and a warden gets
+    /// angry at the shooter. A blast of a guest's posts as theirs, outside
+    /// their turn too; once they have left it names no player.
+    pub(in crate::game) fn explode_event(&mut self, at: [f64; 3], mut blast: BlastEventSource) {
+        if let Some(conn) = blast.guest.take()
+            && self.lan_acting != Some(conn)
+            && (blast.source == Some(EventSource::Player) || blast.owner == Some(Who::Player))
+        {
+            if self
+                .as_guest(conn, |g| g.explode_event(at, blast))
+                .is_some()
+            {
+                return;
+            }
+            blast.source = blast.source.filter(|s| *s != EventSource::Player);
+            blast.owner = blast.owner.filter(|o| *o != Who::Player);
+        }
+        let ctx = self.event_source_context(blast.source, None);
+        let mut ctx = self.with_projectile_owner(ctx, blast.owner);
+        // A creeper out of the list is still a living source a warden may
+        // target (`Warden.canTargetEntity` while it explodes).
+        if blast.exploding
+            && let Some(EventSource::Mob(id)) = blast.source
+            && self.mob_slot(id).is_none()
+        {
+            ctx.targetable = true;
+        }
+        self.post_game_event("minecraft:explode", at, ctx);
+    }
+    /// The explode source of the projectile `id`: its owner while that is
+    /// still there (`Projectile.getOwner`), `guest` the player who shot it.
+    pub(in crate::game) fn projectile_blast_event(
+        &self,
+        id: u32,
+        owner: Option<Who>,
+        guest: Option<u32>,
+    ) -> BlastEventSource {
+        let owner = owner.filter(|o| match *o {
+            Who::Mob(m) => self.mobs.iter().any(|mob| mob.id == m && !mob.removed),
+            Who::Player => true,
+        });
+        BlastEventSource::projectile(id, owner, guest)
     }
     /// A projectile's own event (`gameEvent(event)`, `Context.of(this, state)`):
     /// its owner as the projectile's owner, `state` the affected state. A
@@ -2780,6 +2878,68 @@ mod tests {
                 .unwrap();
             assert_eq!(info.source, Some(EventSource::Entity(123)));
             assert_eq!(info.owner, Some(Who::Player));
+        });
+    }
+
+    /// `ServerExplosion.explode` posts `explode` from the wind charge, with its
+    /// shooter as the projectile's owner; the sensor that hears it relays
+    /// both (`SculkSensorBlock.activate`), so the shrieker beside it answers
+    /// the player (`SculkShriekerBlockEntity.tryGetPlayer`).
+    #[test]
+    #[ignore = "daily"]
+    fn a_players_wind_charge_blast_sets_off_a_shrieker_through_a_sensor() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use horizon_client::chunk::Chunk;
+        use horizon_client::projectiles::{Hit, Projectile, ProjectileKind};
+        use std::sync::Arc;
+
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.sculk_prepare();
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = game.pack.assets.registry;
+            let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
+            let shrieker = registry.default_state("minecraft:sculk_shrieker").unwrap();
+            game.world.set(1, 64, 1, sensor).unwrap();
+            game.world.set(3, 64, 1, shrieker).unwrap();
+            game.sculk_sync_index();
+
+            let at = Vec3::new(6.5, 64.0, 1.5);
+            let mut charge = Projectile::new(ProjectileKind::WindCharge, at, Some(Who::Player));
+            charge.id = 900;
+            charge.previous = at;
+            game.wind_charge_hit(
+                &charge,
+                Hit::Block {
+                    pos: [6, 63, 1],
+                    at,
+                    face: [0, 1, 0],
+                },
+            )
+            .unwrap();
+            let (info, _) = game
+                .sculk_entity((1, 64, 1))
+                .unwrap()
+                .vibration
+                .selector
+                .current
+                .unwrap();
+            assert_eq!(info.event, "minecraft:explode");
+            assert_eq!(info.source, Some(EventSource::Entity(900)));
+            assert_eq!(info.owner, Some(Who::Player));
+
+            for _ in 0..20 {
+                game.world.game_time += 1;
+                game.tick_sculk_block((1, 64, 1), true).unwrap();
+                game.tick_sculk_block((3, 64, 1), true).unwrap();
+            }
+            let state = game.world.block(3, 64, 1);
+            assert!(
+                game.shrieker_shrieking(state),
+                "the shrieker answers the player"
+            );
         });
     }
 

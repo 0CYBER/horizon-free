@@ -177,6 +177,8 @@ pub(super) struct ExplosionSource {
     pub(super) portal_proof: bool,
     /// The entity that exploded and its kind (`Explosion.getDirectSourceEntity`), when known.
     entity: Option<(u32, &'static str)>,
+    /// What the blast's `minecraft:explode` names as its source.
+    event: crate::game::sculk::BlastEventSource,
 }
 impl ExplosionSource {
     pub(super) fn with_silence(mut self, silent: bool) -> Self {
@@ -187,8 +189,22 @@ impl ExplosionSource {
         self.portal_proof = portal_proof;
         self
     }
+    /// `kind` is the exploding entity's type: a creeper's and a wither's
+    /// blast is heard from that mob, the others' from the entity.
     pub(super) fn with_entity(mut self, id: u32, kind: &'static str) -> Self {
         self.entity = Some((id, kind));
+        self.event.source = Some(match kind {
+            "minecraft:creeper" | "minecraft:wither" => {
+                horizon_client_core::who::EventSource::Mob(id)
+            }
+            _ => horizon_client_core::who::EventSource::Entity(id),
+        });
+        self
+    }
+    /// The source and projectile owner the blast's `minecraft:explode` names,
+    /// when `with_entity` does not tell them.
+    pub(super) fn with_event(mut self, event: crate::game::sculk::BlastEventSource) -> Self {
+        self.event = event;
         self
     }
 }
@@ -1670,9 +1686,8 @@ impl Game<'_> {
             }
             self.native_explosion_prime(center, radius);
         }
-        // Explosion.explode: the blast is heard.
-        let ctx = horizon_client::sculk::Context::default();
-        self.post_game_event("minecraft:explode", center, ctx);
+        // ServerExplosion.explode: the blast is heard from its source.
+        self.explode_event(center, source.event);
         let mut targets =
             self.exploded_positions(center, radius, resists, source.portal_proof, &start);
         // `shouldBlockExplode`: a calculator that explodes no blocks keeps none.

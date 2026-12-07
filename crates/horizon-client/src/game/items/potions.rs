@@ -503,11 +503,27 @@ impl Game<'_> {
                 source: bearer,
                 owner: bearer,
             };
+            // `level.explode(mob, ...)`: the bearer is the explode event's source.
+            let event = if player {
+                crate::game::sculk::BlastEventSource {
+                    guest: self.lan_acting,
+                    ..crate::game::sculk::BlastEventSource::of(
+                        horizon_client_core::who::EventSource::Player,
+                    )
+                }
+            } else {
+                crate::game::sculk::BlastEventSource {
+                    source: bearer.map(horizon_client_core::who::EventSource::Mob),
+                    ..Default::default()
+                }
+            };
             let _ = self.wind_burst(
                 center,
                 radius,
                 1.0,
-                super::wind::Source::wind_charged(player, silent).with_cause(cause),
+                super::wind::Source::wind_charged(player, silent)
+                    .with_cause(cause)
+                    .with_event(event),
             );
         }
     }
