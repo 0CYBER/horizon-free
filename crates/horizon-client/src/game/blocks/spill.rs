@@ -1053,6 +1053,7 @@ impl GameLevel<'_> {
             pos,
             event: "minecraft:jukebox_stop_play",
             state: Some(state),
+            sourceless: true,
         });
         self.events.push(LevelEvent::LevelEvent {
             id: 1011,
