@@ -163,10 +163,12 @@ class ParityRunnerTests(unittest.TestCase):
         old = [*parity.artifacts_of(["cargo", "build", "--release", "-p", "horizon-world", "--example", "world_probe"]),
                *parity.artifacts_of(["cargo", "build", "--profile", "release", "--bin", "horizon-parity"]),
                ["bin", "horizon-client", "release", ["-p", "horizon-game"], False]]
-        new = [*parity.artifacts_of(["cargo", "build", "--profile", "fast", "-p", "horizon-world", "--example", "world_probe"]),
-               *parity.artifacts_of(["cargo", "build", "--profile", "fast", "--bin", "horizon-parity"]),
-               *parity.artifacts_of(fast_bins.command("horizon-client"))]
-        self.assertEqual(parity.prebuild_commands(old, packages), parity.prebuild_commands(new, packages))
+        self.assertEqual(parity.prebuild_commands(old, packages), [
+            ["cargo", "build", "--locked", "--profile", "fast", "--bin", "horizon-parity"],
+            ["cargo", "build", "--locked", "--profile", "fast", "-p", "horizon-game", "-p", "horizon-client-lib",
+             "-p", "horizon-server", "-p", "horizon-official", "-p", "horizon-relay", "--bin", "horizon-client"],
+            ["cargo", "build", "--locked", "--profile", "fast", "-p", "horizon-world", "--example", "world_probe"],
+        ])
         tests = [parity.test_selection(["cargo", "test", flag, "-p", "horizon-world", "--lib"])
                  for flag in ("--release", "-r")]
         tests.append(["--profile", "release", "-p", "horizon-world", "--lib"])
