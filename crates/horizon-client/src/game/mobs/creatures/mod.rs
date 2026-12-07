@@ -1614,9 +1614,13 @@ impl Game<'_> {
                 };
                 catalyst_xp
             });
-        // CatalystListener: with experience to take, the player who last hurt
-        // the mob gets KILL_MOB_NEAR_SCULK_CATALYST.
-        if consumed && catalyst_xp > 0 {
+        // `SculkCatalystBlockEntity.CatalystListener.tryAwardItSpreadsAdvancement`:
+        // with experience to take, KILL_MOB_NEAR_SCULK_CATALYST goes to the
+        // mob's `getLastHurtByMob` only when that is a player. A tame wolf's
+        // bite, or a mob's hit after a player's, names that mob there, so no
+        // one gets it, though the player credit (`killer`) still takes the
+        // kill. When a player hurt it last, that hit also set the credit.
+        if consumed && catalyst_xp > 0 && m.ai.last_hurt_by == Some(Who::Player) {
             let who = match killer {
                 Some(Some(conn)) if self.lan_acting == Some(conn) => {
                     Some(super::commands::Target::Player)
@@ -9388,7 +9392,7 @@ mod tests {
     #[ignore = "daily"]
     fn wolf_owner_rejoining_receives_the_kill_statistic() {
         use horizon_client::advancements::{Advancement, Criterion, Rewards, Tree};
-        use horizon_client::mobs::{Damage, Mob};
+        use horizon_client::mobs::{Damage, Mob, Who};
         use horizon_core::{geometry::Vec3, position::BlockPos};
         use std::sync::Arc;
 
@@ -9461,16 +9465,20 @@ mod tests {
                         .update(0, |guest| guest.placed = value);
                 }
                 assert_eq!(game.resolve_player_credit(credit), Some(Some(12)));
-                let victim = game.mobs[1].clone();
+                let mut victim = game.mobs[1].clone();
+                // The wolf's bite names it as `lastHurtByMob`: the owner takes
+                // the kill but not It Spreads (`tryAwardItSpreadsAdvancement`).
+                victim.ai.hurt_by(Who::Mob(100), victim.age as i32);
                 game.mob_died(&victim);
                 let stats = &game.lan.as_ref().unwrap().play.get(&12).unwrap().stats;
                 assert_eq!(stats.get("custom", "minecraft:mob_kills"), 1);
                 game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
-                    assert!(guest.advancements.has("test:catalyst", "kill"));
-                    guest.advancements = Default::default();
+                    assert!(!guest.advancements.has("test:catalyst", "kill"));
                 });
+                // The guest's own last hit grants it.
                 let mut second = victim.clone();
                 second.id = 102;
+                second.ai.hurt_by(Who::Player, second.age as i32);
                 game.last_hurt_by_player
                     .insert(102, super::super::combat::PlayerCredit(12));
                 game.as_guest(12, |game| game.mob_died(&second)).unwrap();
