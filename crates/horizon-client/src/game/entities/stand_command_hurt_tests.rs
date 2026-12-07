@@ -434,6 +434,36 @@ fn a_player_who_may_not_build_cannot_hurt_the_stand() {
     }
 }
 
+/// `ArmorStand.hurtServer` for a punch (#20782): an adventure player's
+/// `player_attack` is refused by `mayBuild`, so two punches neither wobble nor
+/// break the stand; a survival player's first punch wobbles it.
+#[test]
+#[ignore = "daily"]
+fn an_adventure_player_cannot_punch_the_stand_to_pieces() {
+    let _language =
+        horizon_client::lang::isolate_publication(horizon_client::lang::Language::of("en_us", []));
+    for (mode, hurts) in [("adventure", false), ("survival", true)] {
+        let mut game_resources = None;
+        let mut game = game(&mut game_resources);
+        with_player(&mut game);
+        summon(
+            &mut game,
+            r#",equipment:{head:{id:"minecraft:diamond_helmet",count:1}}"#,
+        );
+        assert!(game.run_command(&format!("gamemode {mode} @p")));
+        let last_hit = game.armor_stands[0].last_hit;
+        assert_eq!(game.punch_armor_stand(0), hurts, "{mode}");
+        if hurts {
+            assert_eq!(game.armor_stands[0].last_hit, game.world.game_time, "{mode}");
+            continue;
+        }
+        assert!(!game.punch_armor_stand(0), "{mode}");
+        assert!(game.run_command(&format!("execute if entity {STAND}")));
+        assert_eq!(game.armor_stands[0].last_hit, last_hit);
+        assert_eq!(items(&mut game), "Test failed");
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 fn control_a_source_in_neither_tag_still_fails_without_a_hurt() {

@@ -964,8 +964,9 @@ impl Game<'_> {
         self.lan_level_particles(&options, centre, spread, 0.05, 10, Some(state));
     }
     /// `ArmorStand.hurtServer` for a player's attack (also a sweep's): a
-    /// creative player breaks it, otherwise the first hit wobbles it and a
-    /// second within five ticks breaks it.
+    /// player who may not build is refused, a creative player breaks it,
+    /// otherwise the first hit wobbles it and a second within five ticks
+    /// breaks it.
     pub(super) fn punch_armor_stand(&mut self, i: usize) -> bool {
         // `Entity.isInvulnerableTo` before ArmorStand's own branches (arismoko/horizon#916):
         // the saved flag or window refuses the hit — past only for
@@ -990,6 +991,12 @@ impl Game<'_> {
         // marker stand refuses the hit before any creative break or wobble:
         // no sound, no wobble, no drops.
         if self.armor_stands[i].invisible || self.armor_stands[i].marker {
+            return false;
+        }
+        // `player_attack` is in `#can_break_armor_stand`, so the next branch
+        // asks the attacker's `Abilities.mayBuild`: an adventure player's hit
+        // is refused before the creative break or the wobble.
+        if !self.may_build() {
             return false;
         }
         self.break_armor_stand_by_hit(
