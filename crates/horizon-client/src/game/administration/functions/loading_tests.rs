@@ -61,3 +61,61 @@ fn failed_pack_selection_keeps_the_live_library_and_saved_selection() {
         std::fs::remove_dir_all(dir).unwrap();
     });
 }
+
+/// `DataPackCommand.listAvailablePacks` runs `PackRepository.reload` first: a
+/// pack copied into the world while it runs becomes available (and
+/// `/datapack enable` finds it), and a removed one leaves the list.
+#[test]
+#[ignore = "daily"]
+fn datapack_list_rescans_the_world_folder() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        let dir = datapack::temp_folder().unwrap();
+        let write_pack = |name: &str| {
+            let pack = dir.join("datapacks").join(name);
+            std::fs::create_dir_all(pack.join("data/prl/predicate")).unwrap();
+            let metadata = json!({
+                "pack": {
+                    "description": "list rescan test",
+                    "min_format": [121, 0],
+                    "max_format": [121, 0]
+                }
+            });
+            std::fs::write(pack.join("pack.mcmeta"), metadata.to_string()).unwrap();
+            std::fs::write(
+                pack.join(format!("data/prl/predicate/{name}.json")),
+                json!({"type":"all_of", "terms":[]}).to_string(),
+            )
+            .unwrap();
+        };
+        write_pack("base");
+        write_pack("gone");
+        std::fs::write(
+            dir.join("datapacks.json"),
+            json!({"enabled":["vanilla", "file/base", "file/gone"], "disabled":[]}).to_string(),
+        )
+        .unwrap();
+        game.world_root = dir.clone();
+        game.reload_datapacks(false, &game.level.enabled_features.clone())
+            .unwrap();
+        game.build_registries();
+        game.set_allow_commands(true);
+
+        write_pack("new");
+        std::fs::remove_dir_all(dir.join("datapacks/gone")).unwrap();
+        // Before a list the repository is the one loaded, as vanilla's is.
+        assert!(!game.run_command("datapack enable \"file/new\""));
+
+        assert!(game.run_command("datapack list"));
+        assert_eq!(game.fns.enabled, ["file/base"]);
+        assert!(game.fns.packs.iter().any(|pack| pack.id == "file/new"));
+        assert!(!game.fns.packs.iter().any(|pack| pack.id == "file/gone"));
+        // So do the `enable` and `disable` suggestions.
+        let reg = &game.ui.registries;
+        assert!(reg.datapacks_disabled.iter().any(|id| id == "file/new"));
+        assert!(!reg.datapacks_enabled.iter().any(|id| id == "file/gone"));
+        assert!(game.run_command("datapack enable \"file/new\""));
+        assert_eq!(game.fns.enabled, ["file/base", "file/new"]);
+        assert!(game.fns.store.predicates.contains_key("prl:new"));
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
