@@ -1971,13 +1971,25 @@ impl Game<'_> {
         owner: Option<Who>,
         at: [f64; 3],
     ) {
+        self.projectile_source_event("minecraft:projectile_land", id, owner, at);
+    }
+    /// An event of the projectile `id` itself (`Context.of(this)`): the
+    /// projectile is its source and the shooter its owner, also once the
+    /// projectile has been discarded (`ShulkerBullet.destroy`).
+    pub(in crate::game) fn projectile_source_event(
+        &mut self,
+        event: &'static str,
+        id: u32,
+        owner: Option<Who>,
+        at: [f64; 3],
+    ) {
         let ctx = Context {
             source: (id != 0).then_some(EventSource::Entity(id)),
             owner,
             player: owner == Some(Who::Player) || self.rides_player(owner),
             ..Context::default()
         };
-        self.post_game_event("minecraft:projectile_land", at, ctx);
+        self.post_game_event(event, at, ctx);
     }
     /// A projectile's own event (`gameEvent(event)`, `Context.of(this, state)`):
     /// its owner as the projectile's owner, `state` the affected state. A

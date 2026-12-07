@@ -4832,6 +4832,10 @@ impl Game<'_> {
                 }
                 _ => self.projectile_hit(&p, hit)?,
             }
+            // ShulkerBullet.onHit ends with `destroy`, whatever the bullet hit.
+            if matches!(p.kind, ProjectileKind::ShulkerBullet { .. }) {
+                self.shulker_bullet_destroyed(&p);
+            }
         }
         self.flush_lan_explosions();
         self.flush_wind_bursts()
@@ -6300,21 +6304,26 @@ impl Game<'_> {
                 };
                 self.wither_skull_hit(p, who, atp)?;
             }
+            // ShulkerBullet.onHitBlock: `ServerLevel.sendParticles(EXPLOSION, x, y, z,
+            // 2, 0.2, 0.2, 0.2, 0)` reaches the players, then the hit sound.
             (ProjectileKind::ShulkerBullet { .. }, Hit::Block { .. }) => {
+                let options = horizon_client::particles::ParticleOptions::simple(
+                    horizon_client::particles::ParticleType::Explosion,
+                );
+                self.particles
+                    .send_particles(&options, atp, [0.2; 3], 0.0, 2);
+                self.lan_send_particles(super::lan_particles::QueuedParticle {
+                    dimension: self.dim.id(),
+                    options: options.into(),
+                    state: None,
+                    at: atp,
+                    spread: [0.2; 3],
+                    speed: [0.0; 3],
+                    count: 2,
+                    randomization: 0,
+                });
                 self.audio
                     .play("minecraft:entity.shulker_bullet.hit", Some(atp), 1.0, 1.0);
-                if let Some(ty) = horizon_client::particles::ParticleType::from_name("explosion") {
-                    let options = horizon_client::particles::ParticleOptions::simple(ty);
-                    for _ in 0..2 {
-                        let r = &mut self.world.random;
-                        let at = [
-                            atp[0] + r.next_gaussian() * 0.2,
-                            atp[1] + r.next_gaussian() * 0.2,
-                            atp[2] + r.next_gaussian() * 0.2,
-                        ];
-                        self.particles.add(&options, at, [0.0; 3]);
-                    }
-                }
             }
             _ => {}
         }
@@ -10408,6 +10417,9 @@ mod rabbit_colour_tests;
 
 #[cfg(test)]
 mod chorus_projectile_drop_tests;
+
+#[cfg(test)]
+mod shulker_bullet_impact_tests;
 
 #[cfg(test)]
 mod loaded_arrow_shot_tests;

@@ -1,0 +1,108 @@
+//! `ShulkerBullet.onHitBlock`, `onHit` and `hurtServer`: what an impact sends to
+//! the players and posts to the listeners.
+use super::*;
+use crate::game::sculk::TEST_POSTED_EVENTS;
+use horizon_client::{chunk::Chunk, particles::ParticleType, projectiles::Projectile};
+use std::sync::Arc;
+
+type Posted = Vec<(&'static str, [f64; 3], Option<Who>)>;
+
+fn bullet(at: Vec3) -> Projectile {
+    Projectile::new(
+        ProjectileKind::ShulkerBullet {
+            target: None,
+            dir: None,
+            steps: 0,
+            delta: [0.0; 3],
+            seed: 0,
+        },
+        at,
+        None,
+    )
+}
+
+fn posted_by(f: impl FnOnce()) -> Posted {
+    TEST_POSTED_EVENTS.with(|e| *e.borrow_mut() = Some(Vec::new()));
+    f();
+    TEST_POSTED_EVENTS.with(|e| e.borrow_mut().take().unwrap())
+}
+
+/// A bullet that falls on stone: `sendParticles(EXPLOSION, …, 2, 0.2, 0.2, 0.2, 0)`
+/// goes to the players, and `destroy` posts `entity_damage` where the bullet
+/// was, after `Projectile.onHit`'s `projectile_land`.
+#[test]
+#[ignore = "daily"]
+fn a_bullet_hitting_a_block_sends_two_explosion_puffs_and_posts_entity_damage() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        game.world.set(0, 63, 0, stone).unwrap();
+        let mut b = bullet(Vec3::new(0.5, 64.2, 0.5));
+        b.velocity = Vec3::new(0.0, -0.5, 0.0);
+        game.spawn_mob_projectile(b);
+        let id = game.creatures.projectiles.last().unwrap().id;
+        game.creatures.lan_particles.clear();
+
+        let posted = posted_by(|| game.tick_projectiles_now().unwrap());
+
+        assert!(
+            !game.creatures.projectiles.iter().any(|p| p.id == id),
+            "the bullet is gone"
+        );
+        let struck = |at: [f64; 3]| {
+            (0..3).all(|k| (at[k] - [0.5, 64.0, 0.5][k]).abs() < 1e-9)
+        };
+        let puffs: Vec<_> = game
+            .creatures
+            .lan_particles
+            .iter()
+            .filter(|q| q.options.ty == ParticleType::Explosion)
+            .collect();
+        assert_eq!(puffs.len(), 1, "one request for the burst");
+        let puff = puffs[0];
+        assert!(struck(puff.at), "{:?}", puff.at);
+        assert_eq!(
+            (puff.spread, puff.speed, puff.count),
+            ([0.2; 3], [0.0; 3], 2)
+        );
+        let events: Vec<_> = posted
+            .iter()
+            .filter(|(_, at, _)| struck(*at))
+            .map(|(name, ..)| *name)
+            .collect();
+        assert_eq!(
+            events,
+            ["minecraft:projectile_land", "minecraft:entity_damage"]
+        );
+    });
+}
+
+/// A bullet a player's blow knocks down (`hurtServer`) is destroyed too:
+/// `entity_damage` at the bullet.
+#[test]
+#[ignore = "daily"]
+fn a_bullet_knocked_down_by_a_blow_posts_entity_damage() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        let mut b = bullet(Vec3::new(4.5, 200.0, 4.5));
+        b.id = game.take_entity_id();
+        game.creatures.projectiles.push(b);
+
+        let posted = posted_by(|| game.hit_shulker_bullet(0));
+
+        assert!(game.creatures.projectiles.is_empty());
+        assert!(
+            posted
+                .iter()
+                .any(|(name, at, _)| *name == "minecraft:entity_damage" && *at == [4.5, 200.0, 4.5]),
+            "{posted:?}"
+        );
+    });
+}
