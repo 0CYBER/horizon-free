@@ -297,6 +297,14 @@ fn drink(m: &mut Mob, context: &LoopContext, cx_events: &mut Vec<MobEvent>, targ
                     _ => {}
                 }
             }
+            // `this.gameEvent(GameEvent.DRINK)` at its own position, itself the
+            // source, whatever the hand held; then the speed modifier goes.
+            cx_events.push(MobEvent::GameEvent {
+                event: "minecraft:drink",
+                at: [m.position.x, m.position.y, m.position.z],
+                source: m.id,
+                state: horizon_world::registry::BlockStateId(0),
+            });
             m.extra.flag = false;
         }
         return;
@@ -475,6 +483,51 @@ mod tests {
         assert!(events.is_empty());
         let mut untouched = LegacyRandom::new(11);
         assert_eq!(quiet.random.next_float(), untouched.next_float());
+    }
+
+    /// `Witch.aiStep`: the tick a drink ends emits one `GameEvent.DRINK` at the
+    /// witch, with the witch as its source, so sculk sensors hear it; starting
+    /// the drink emits none.
+    #[test]
+    fn a_witch_finishing_a_potion_emits_a_drink_game_event() {
+        let context = crate::test_resources::server_loop_context();
+        let mut m = witch();
+        m.random.set_seed(3);
+        m.position = Vec3::new(4.5, 64.0, -2.5);
+        m.health = m.attrs.max_health;
+        m.fluids.eye_in_water = true;
+        let mut events = Vec::new();
+        for _ in 0..500 {
+            if m.extra.flag {
+                break;
+            }
+            drink(&mut m, context, &mut events, false);
+        }
+        assert!(m.extra.flag, "the witch never started drinking");
+        let drinks = |events: &[MobEvent]| {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    MobEvent::GameEvent {
+                        event: "minecraft:drink",
+                        at,
+                        source,
+                        ..
+                    } => Some((*at, *source)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(drinks(&events).is_empty());
+        events.clear();
+        for _ in 0..40 {
+            if !m.extra.flag {
+                break;
+            }
+            drink(&mut m, context, &mut events, false);
+        }
+        assert!(!m.extra.flag);
+        assert_eq!(drinks(&events), vec![([4.5, 64.0, -2.5], 1)]);
     }
 
     /// `Witch.aiStep` puts `PotionContents.createItemStack(Items.POTION, potion)`
