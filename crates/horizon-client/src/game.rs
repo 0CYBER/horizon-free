@@ -1457,7 +1457,8 @@ struct Game<'a> {
     /// The beds players sleep in that this game marked `occupied`, by level
     /// (game/blocks/beds.rs).
     player_beds: Vec<(Dim, [i32; 3])>,
-    /// `SleepStatus`'s active and sleeping players at the last announcement.
+    /// The level in place's `SleepStatus`: its active and sleeping players at the
+    /// last announcement. Each parked level keeps its own (`levels.rs`).
     sleep_seen: (i64, i64),
     dim: Dim,
     world_root: PathBuf,
