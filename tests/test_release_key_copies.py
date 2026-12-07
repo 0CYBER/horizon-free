@@ -1,4 +1,5 @@
-"""The server installers trust exactly the release keys in crates/horizon-release-sign/release-keys.txt.
+"""The server installers trust exactly the release keys in crates/horizon-release-sign/release-keys.txt, and fetch
+Horizon's releases list from the first of horizon_addresses::DIST_BASES.
 
 PURPOSE: packaging/server/install.sh and install.ps1 carry their own copy of the release public keys, and their
 signature tests swap in a throwaway key, so a key added to (or removed from) release-keys.txt and not to them
@@ -37,6 +38,12 @@ class ReleaseKeyCopies(unittest.TestCase):
     def test_install_ps1_trusts_the_listed_keys(self):
         keys = re.findall(r'"([^"]+)"', one_line("packaging/server/install.ps1", r"^\$ReleaseKeys = @\((.*)\)$"))
         self.assertEqual(keys, listed_keys())
+
+    def test_both_installers_fetch_the_list_from_the_built_in_base(self):
+        addresses = (ROOT / "crates/horizon-addresses/src/lib.rs").read_text(encoding="utf-8")
+        first = re.search(r'pub const DIST_BASES: &\[&str\] = &\["([^"]+)"', addresses).group(1)
+        self.assertEqual(one_line("packaging/server/install.sh", r'^DIST="([^"]*)"$'), first)
+        self.assertEqual(one_line("packaging/server/install.ps1", r'^\$Dist = "([^"]*)"$'), first)
 
 
 if __name__ == "__main__":

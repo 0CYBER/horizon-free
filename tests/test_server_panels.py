@@ -121,8 +121,8 @@ class EggTests(unittest.TestCase):
             # A curl that only records the address it was asked for, then fails: no network, no download.
             (fake / "curl").write_text('#!/bin/sh\nfor a; do last=$a; done\necho "$last" >> "$CURL_LOG"\nexit 22\n')
             (fake / "curl").chmod(0o755)
-            (fake / "sha256sum").write_text("#!/bin/sh\nexit 0\n")  # macOS has none; never reached for a good tag
-            (fake / "sha256sum").chmod(0o755)
+            (fake / "openssl").write_text("#!/bin/sh\nexit 0\n")  # never reached: the installer isn't served
+            (fake / "openssl").chmod(0o755)
 
             def run(version):
                 log = tmp / "curl.log"
@@ -138,7 +138,45 @@ class EggTests(unittest.TestCase):
                 self.assertEqual(asked, "", bad)  # nothing was requested for it
             for good in ("nightly", "v2026.10.12", "nightly-2026-11-03-0c02067"):
                 done, asked = run(good)
-                self.assertIn(f"releases/tags/{good}", asked, good)  # it got as far as asking GitHub for it
+                self.assertIn("packaging/server/install.sh", asked, good)  # it got as far as fetching the installer
+
+    def test_the_install_script_installs_what_install_sh_installs(self):
+        """The release install.sh puts in `<dir>/current` becomes ./horizon, without the installer's game-files link,
+        and the version asked for reaches install.sh."""
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("no bash")
+        script = self.egg["scripts"]["installation"]["script"]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "install.sh").write_text(script)
+            fake = tmp / "bin"
+            fake.mkdir()
+            # The installer it fetches: lays a release out as install.sh does, named by the --version it was given.
+            (tmp / "served.sh").write_text(
+                '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --version) v=$2 ;; --dir) d=$2 ;; esac; shift 2; done\n'
+                'mkdir -p "$d/releases/$v/.local" "$d/game-files"\nln -s "$d/game-files" "$d/releases/$v/.local/horizon-client"\n'
+                'printf "#!/bin/sh\\necho %s\\n" "$v" > "$d/releases/$v/horizon-server"\nchmod +x "$d/releases/$v/horizon-server"\n'
+                'ln -s "$d/releases/$v" "$d/current"\n'
+            )
+            (fake / "curl").write_text('#!/bin/sh\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\ncp "$SERVED" "$out"\n')
+            (fake / "curl").chmod(0o755)
+            (fake / "openssl").write_text("#!/bin/sh\nexit 0\n")
+            (fake / "openssl").chmod(0o755)
+            server = tmp / "srv"
+            (server / "horizon").mkdir(parents=True)
+            (server / "horizon" / "stale").write_text("old program")
+            (server / "server.toml").write_text("port = 1\n")
+            env = {"PATH": f"{fake}:/usr/bin:/bin", "SERVED": str(tmp / "served.sh"), "HORIZON_INSTALL_DIR": str(server),
+                   "HORIZON_VERSION": "nightly-2026-12-06-89abcde"}
+            done = subprocess.run([bash, str(tmp / "install.sh")], capture_output=True, text=True, env=env)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            program = subprocess.run([str(server / "horizon" / "horizon-server")], capture_output=True, text=True)
+            self.assertEqual(program.stdout.strip(), "nightly-2026-12-06-89abcde")
+            self.assertFalse((server / "horizon" / ".local").exists())
+            self.assertFalse((server / "horizon" / "stale").exists())
+            self.assertEqual((server / "server.toml").read_text(), "port = 1\n")
+            self.assertTrue((server / "horizon-start.sh").is_file())
 
 
 def read_kvp(path):

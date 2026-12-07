@@ -395,12 +395,12 @@ pub(crate) fn closest<'s>(old: &Surface, new: &'s Surface, id: &str) -> Option<R
 
 /// What moving the pin from the build the mod is pinned to to `to` (the current Nightly when
 /// `None`) breaks in this mod, item by item with the lines that use it; printed before `update`
-/// repins. A mod made for exactly one build is only named.
+/// repins: the build reported. A mod made for exactly one build is only named.
 pub(crate) fn update_report(
     entry: ChildEntry,
     root: &Path,
     to: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let manifest =
         std::fs::read_to_string(root.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
     let name = display_name(&manifest)?;
@@ -411,7 +411,7 @@ pub(crate) fn update_report(
     let table: toml::Table = toml::from_str(&manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
     if mod_source::mod_uses::exact(&table).is_some() {
         exact_line();
-        return Ok(());
+        return Ok(None);
     }
     let old = ensure_sdk(root)?;
     let old_surface = surface_of(&old)?;
@@ -419,7 +419,7 @@ pub(crate) fn update_report(
         Scanned::Uses(uses) => uses,
         Scanned::Exact(_) => {
             exact_line();
-            return Ok(());
+            return Ok(None);
         }
         Scanned::Unread(why) => return Err(why),
     };
@@ -430,7 +430,7 @@ pub(crate) fn update_report(
         "{}",
         report(&name, &old, &new, &uses, &old_surface, &new_surface, &notes)
     );
-    Ok(())
+    Ok(Some(new.build))
 }
 
 /// The change notes `sdk`'s `sdk.json` carries (`surface.notes`): those of the changes since the

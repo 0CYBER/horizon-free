@@ -18,7 +18,7 @@
         "DisplayName": "Horizon release",
         "Category": "Horizon:public",
         "Subcategory": "Server:dns:1",
-        "Description": "The GitHub release tag to install: nightly (the current Nightly) or an exact tag. Read at install and reinstall only.",
+        "Description": "The release to install: nightly (the newest Nightly Horizon's signed releases list offers) or a tag it lists. Read at install and reinstall only.",
         "Keywords": "horizon,version",
         "FieldName": "HorizonVersion",
         "InputType": "text",

@@ -1,12 +1,14 @@
-# PURPOSE: proves packaging/server/install.ps1 checks the release signature (docs/release-flow.md, "Signed checksums").
-# WHY: the first install on Windows used to trust only the SHA-256 GitHub publishes (docs/security.md).
-# REFS: tests/install_sh_signature.sh (the same cases for install.sh), tools/ci/sign_release.sh (the format signed here).
+# PURPOSE: proves packaging/server/install.ps1 installs only what Horizon's signed releases list pins
+# (docs/security.md, "Signed lists").
+# WHY: the first install on Windows used to trust the SHA-256 GitHub publishes, and GitHub's API no longer answers.
+# REFS: tests/install_sh_signature.sh (the same cases for install.sh), crates/horizon-release-sign/src/dist.rs (the
+# envelope signed here).
 # LOGS: prints one ok/FAIL line per case; exit 1 when any case fails.
 # READS-BY: tests/test_install_ps1_signature.py (unittest wrapper), by hand: pwsh -File tests/install_ps1_signature.ps1
 # ENDS-WHEN: it ends by itself; leaves nothing outside its own temporary folder.
 # Windows only, Windows PowerShell 5.1 or PowerShell 7. Needs OpenSSL 3 (to sign the throwaway releases); skips
-# (exit 77) without it. Invoke-RestMethod and Invoke-WebRequest are replaced by fakes that serve local files, and the
-# user's PATH is never written, so nothing touches the network or the account.
+# (exit 77) without it. Invoke-WebRequest is replaced by a fake that serves local files, and the user's PATH is never
+# written, so nothing touches the network or the account.
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -34,9 +36,7 @@ $env:PROCESSOR_ARCHITECTURE = "AMD64"
 $env:PROCESSOR_ARCHITEW6432 = $null
 $SavedPath = $env:PATH
 $Asset = "horizon-windows-x64.zip"
-$RealKey = "MU4oiIQcCxkZvbwSjjXs7SySCuM6ywRQ3nGaJYZG0gw="
 $script:Fails = 0
-$global:HorizonTestRel = $null
 
 # The user's PATH stays as it is: the copies of install.ps1 write through this class instead of [Environment].
 Add-Type -TypeDefinition @"
@@ -46,82 +46,87 @@ public static class FakeEnvironment {
 }
 "@
 
-# The fakes: the API answers with the case's release, any download with the case's file of that name.
-function Invoke-RestMethod { param($Uri, $Headers) $global:HorizonTestRel.Release }
-function Invoke-WebRequest {
-    param($Uri, $OutFile, [switch]$UseBasicParsing)
-    $Source = Join-Path $global:HorizonTestRel.Files ($Uri -split "/")[-1]
+# The fake transport under install.ps1's Save-Capped: https://<host>/<tag>/<file> is hosts\<host>\<tag>\<file>. A
+# host named in $global:Downgraded answers its archives from an http address, as a redirect off https would.
+function Open-Response([string]$Uri) {
+    $Source = Join-Path (Join-Path $W "hosts") ($Uri -replace '^https://', '' -replace '/', '\')
+    $global:Asked++
     if (-not (Test-Path -LiteralPath $Source)) { throw "404 $Uri" }
-    Copy-Item -LiteralPath $Source -Destination $OutFile
+    $Final = $Uri
+    if ($global:Downgraded -and $Uri.StartsWith("https://$($global:Downgraded)/") -and $Uri -notmatch '/dist/') {
+        $Final = $Uri -replace '^https:', 'http:'
+    }
+    @{ Stream = [IO.File]::OpenRead($Source); Uri = [Uri]$Final }
 }
 
 function Write-Ascii([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, [Text.Encoding]::ASCII) }
 function Get-Sha([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
-function Get-Title([string]$Tag, [string]$Also) {
-    if ($Also) { "Nightly $($Also.Substring(8, 10)) $([char]0xB7) $($Also.Substring(19))" } else { $Tag }
+function Get-Host([string]$Name) { $Dir = Join-Path (Join-Path $W "hosts") $Name; New-Item -ItemType Directory -Force -Path $Dir | Out-Null; $Dir }
+
+# Keys: the release key install.ps1 is given, and one it doesn't trust.
+function New-Key([string]$Name) {
+    $Key = Join-Path $W "$Name.key"
+    & $Ssl genpkey -algorithm ed25519 -outform DER -out $Key
+    & $Ssl pkey -inform DER -in $Key -pubout -outform DER -out "$Key.pub"
+    $Pub = [IO.File]::ReadAllBytes("$Key.pub")
+    [Convert]::ToBase64String($Pub[($Pub.Length - 32)..($Pub.Length - 1)])
 }
 
-# One base64 signature line over "horizon release <tag>\n" + SHA256SUMS, as tools/ci/sign_release.sh writes it.
-function New-SignatureLine([string]$Dir, [string]$Tag) {
-    $Message = Join-Path $Dir "message"
-    [IO.File]::WriteAllBytes($Message, [byte[]]([Text.Encoding]::ASCII.GetBytes("horizon release $Tag`n") + [IO.File]::ReadAllBytes((Join-Path $Dir "files\SHA256SUMS"))))
-    & $Ssl pkeyutl -sign -rawin -inkey (Join-Path $Dir "key") -keyform DER -in $Message -out (Join-Path $Dir "sig.bin")
-    [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $Dir "sig.bin"))) + "`n"
+# A zip holding horizon-server.exe under hosts\<host>\<tag>\.
+function New-Archive([string]$HostName, [string]$Tag) {
+    $Src = Join-Path $W "src\$Tag\horizon-server-x"
+    New-Item -ItemType Directory -Force -Path $Src | Out-Null
+    Write-Ascii (Join-Path $Src "horizon-server.exe") $Tag
+    $Dir = Join-Path (Get-Host $HostName) $Tag; New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    Compress-Archive -Force -Path $Src -DestinationPath (Join-Path $Dir $Asset)
 }
 
-# A fake release: a zip holding horizon-server.exe, signed for Tag with a throwaway key. A Nightly (Tag nightly) is
-# also signed for its own version Also (nightly-<date>-<commit>) in SHA256SUMS.v2.sig, titled as nightly-build.yml
-# titles it.
-function New-Release([string]$Dir, [string]$Tag, [string]$Also = "") {
-    New-Item -ItemType Directory -Force -Path (Join-Path $Dir "src\horizon-server-x"), (Join-Path $Dir "files") | Out-Null
-    Write-Ascii (Join-Path $Dir "src\horizon-server-x\horizon-server.exe") "fake"
-    Compress-Archive -Path (Join-Path $Dir "src\horizon-server-x") -DestinationPath (Join-Path $Dir "files\$Asset")
-    Write-Ascii (Join-Path $Dir "files\SHA256SUMS") "$(Get-Sha (Join-Path $Dir "files\$Asset"))  $Asset`n"
-    & $Ssl genpkey -algorithm ed25519 -outform DER -out (Join-Path $Dir "key")
-    & $Ssl pkey -inform DER -in (Join-Path $Dir "key") -pubout -outform DER -out (Join-Path $Dir "pub.der")
-    $Pub = [IO.File]::ReadAllBytes((Join-Path $Dir "pub.der"))
-    $script:Key = [Convert]::ToBase64String($Pub[($Pub.Length - 32)..($Pub.Length - 1)])
-    Write-Ascii (Join-Path $Dir "files\SHA256SUMS.sig") (New-SignatureLine $Dir $Tag)
-    if ($Also) { Write-Ascii (Join-Path $Dir "files\SHA256SUMS.v2.sig") (New-SignatureLine $Dir $Also) }
-    Set-Release $Dir $Tag $true (Get-Title $Tag $Also)
-    Set-Installer $Dir $script:Key
-}
-
-# GitHub's release, as Invoke-RestMethod returns it: the archive with its digest, and the checksum files.
-function Set-Release([string]$Dir, [string]$Tag, [bool]$Sums, [string]$Title = $Tag) {
-    $Assets = @([pscustomobject]@{
-        name = $Asset; digest = "sha256:$(Get-Sha (Join-Path $Dir "files\$Asset"))"
-        browser_download_url = "https://dl.test/$Asset"
-    })
-    if ($Sums) {
-        foreach ($Name in "SHA256SUMS", "SHA256SUMS.sig", "SHA256SUMS.v2.sig") {
-            if (Test-Path -LiteralPath (Join-Path $Dir "files\$Name")) {
-                $Assets += [pscustomobject]@{ name = $Name; browser_download_url = "https://dl.test/$Name" }
-            }
-        }
+# The releases list offering Tags (each with this computer's archive, pinned from the primary host), signed with the
+# keys named for Kind, onto the primary host.
+function Publish([string[]]$Tags, [string[]]$Signers = @("good"), [string]$Kind = "releases", [int]$Format = 2, [string]$Role = "releases") {
+    $Entries = foreach ($Tag in $Tags) {
+        $Path = Join-Path (Get-Host "one.test") "$Tag\$Asset"
+        $File = [ordered]@{ name = $Asset; sha256 = (Get-Sha $Path); size = (Get-Item -LiteralPath $Path).Length }
+        [ordered]@{ tag = $Tag; title = $Tag; sums = ("0" * 64); files = @($File) }
     }
-    $script:Releases[$Dir] = [pscustomobject]@{ tag_name = $Tag; name = $Title; assets = $Assets }
+    # The newest-dated Nightly has no archive for this computer, so it is never the newest one installed.
+    $Linux = [ordered]@{ name = "horizon-server-linux-x86_64.tar.gz"; sha256 = ("0" * 64); size = 1 }
+    $Entries = @($Entries) + [ordered]@{ tag = "nightly-2099-01-01-0000000"; title = "x"; sums = ("0" * 64); files = @($Linux) }
+    $Payload = [ordered]@{ format = $Format; role = $Role; epoch = 1; seq = 1; issued_at = "2026-12-07"
+        tags = @($Entries); objects = @{}; bases = @("https://one.test/{tag}/{file}", "https://two.test/{tag}/{file}") }
+    $Bytes = [Text.Encoding]::UTF8.GetBytes(($Payload | ConvertTo-Json -Depth 8))
+    $Message = Join-Path $W "message"
+    [IO.File]::WriteAllBytes($Message, [byte[]]([Text.Encoding]::ASCII.GetBytes("horizon dist v2 $Kind`n") + $Bytes))
+    $Signatures = foreach ($Signer in $Signers) {
+        & $Ssl pkeyutl -sign -rawin -inkey (Join-Path $W "$Signer.key") -keyform DER -in $Message -out (Join-Path $W "sig.bin")
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $W "sig.bin")))
+    }
+    $Dist = Join-Path (Get-Host "one.test") "dist"; New-Item -ItemType Directory -Force -Path $Dist | Out-Null
+    $Envelope = [ordered]@{ payload = [Convert]::ToBase64String($Bytes); signatures = @($Signatures) }
+    Write-Ascii (Join-Path $Dist "releases.json") ($Envelope | ConvertTo-Json)
+    $script:Payload = $Bytes
 }
-$script:Releases = @{}
 
-# install.ps1 with the throwaway public key in place of the release key, and the fake environment.
-function Set-Installer([string]$Dir, [string]$Key) {
+# install.ps1 with the throwaway public key in place of the release key, the test host, and the fake environment.
+function Set-Installer([string]$Key) {
     $Text = [IO.File]::ReadAllText($Installer)
-    $Patched = $Text -replace '(?m)^\$ReleaseKeys = .*$', "`$ReleaseKeys = @(`"$Key`")" -replace '\[Environment\]::', '[FakeEnvironment]::'
-    if (-not $Patched.Contains($Key) -or $Patched.Contains("[Environment]::")) { throw "could not patch install.ps1" }
-    Write-Ascii (Join-Path $Dir "install.ps1") $Patched
+    $Patched = $Text -replace '(?m)^\$ReleaseKeys = .*$', "`$ReleaseKeys = @(`"$Key`")" -replace '(?m)^\$Dist = .*$', '$Dist = "https://one.test/{tag}/{file}"' -replace '\[Environment\]::', '[FakeEnvironment]::' -replace '(?m)^function Open-Response\b', 'function Unused-Response'
+    if (-not $Patched.Contains($Key) -or -not $Patched.Contains("one.test") -or $Patched.Contains("[Environment]::") -or -not $Patched.Contains("function Unused-Response")) { throw "could not patch install.ps1" }
+    Write-Ascii (Join-Path $W "install.ps1") $Patched
 }
 
-# Runs the case's install.ps1 with PATH set to Path; returns @{ Ok; Out }.
-function Invoke-Case([string]$Dir, [string]$Path, [string[]]$Arguments = @()) {
-    $global:HorizonTestRel = [pscustomobject]@{ Release = $script:Releases[$Dir]; Files = Join-Path $Dir "files" }
+# Runs the patched install.ps1 into a fresh folder with PATH set to Path; returns @{ Ok; Out; Dir }.
+function Invoke-Case([string]$Name, [string]$Path, [hashtable]$Arguments = @{}) {
+    $Dir = Join-Path $W "case\$Name"
+    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     $env:PATH = $Path
+    $global:Asked = 0
     $Ok = $true
     $Out = try {
-        & (Join-Path $Dir "install.ps1") -Dir (Join-Path $Dir "inst") @Arguments 6>&1 | Out-String
+        & (Join-Path $W "install.ps1") -Dir (Join-Path $Dir "inst") @Arguments 6>&1 | Out-String
     } catch { $Ok = $false; $_.Exception.Message }
     $env:PATH = $SavedPath
-    @{ Ok = $Ok; Out = "$Out" }
+    @{ Ok = $Ok; Out = "$Out"; Dir = $Dir }
 }
 
 function Test-Case([string]$Name, [bool]$WantOk, [string]$Pattern, $Result) {
@@ -136,84 +141,98 @@ function Test-Case([string]$Name, [bool]$WantOk, [string]$Pattern, $Result) {
 function Test-That([string]$Name, [bool]$Condition) {
     if (-not $Condition) { Write-Output "FAIL $Name"; $script:Fails++ }
 }
+# The tag the case installed, from its horizon-server.exe (which holds it), or nothing.
+function Get-Installed($Result) {
+    $Exe = Join-Path $Result.Dir "inst\current\horizon-server.exe"
+    if (Test-Path -LiteralPath $Exe) { [IO.File]::ReadAllText($Exe) }
+}
 
 try {
     # The cases get the OpenSSL 3 found above, alone on their PATH.
     $P = Split-Path $Ssl
     $Empty = Join-Path $W "empty"; New-Item -ItemType Directory -Path $Empty | Out-Null
-    $Nightly = "nightly-2026-11-03-0c02067"
+    $Good = New-Key "good"; $null = New-Key "other"
+    Set-Installer $Good
+    $Old = "nightly-2026-12-05-0123456"; $New = "nightly-2026-12-06-89abcde"; $Later = "nightly-2026-12-06-fedcba9"
+    # A later-dated tag that is not a Nightly ("preview-" is as long as "nightly-") is never the newest Nightly.
+    foreach ($Tag in "v0.2.97", $Old, $New, $Later, "preview-2099-01-01-0000000") { New-Archive "one.test" $Tag }
 
-    # 1. Good signature, a Nightly: SHA256SUMS.v2.sig signed for the version its title names.
-    $d = Join-Path $W "good"; New-Release $d "nightly" $Nightly
-    $r = Invoke-Case $d $P; Test-Case "good signature installs (Nightly, signed for its own version)" $true "Release signature OK" $r
-    Test-That "nothing installed" (Test-Path (Join-Path $d "inst\current\horizon-server.exe"))
-    Test-That "not installed as $Nightly" ($r.Out.Contains("Downloading Horizon $Nightly "))
+    # 1. The newest listed Nightly: of one day's two the later; never a release tag.
+    Publish @("v0.2.97", $Old, $New, $Later, "preview-2099-01-01-0000000")
+    $r = Invoke-Case "newest" $P; Test-Case "the newest listed Nightly installs" $true "Release list signature OK" $r
+    Test-That "installed $(Get-Installed $r), not $Later" ((Get-Installed $r) -eq $Later)
 
-    # 1b. A Nightly with only the channel's signature (published before v2): refused, never the channel's signature.
-    $d = Join-Path $W "channel"; New-Release $d "nightly"; Set-Release $d "nightly" $true (Get-Title "nightly" $Nightly)
-    $r = Invoke-Case $d $P; Test-Case "Nightly without SHA256SUMS.v2.sig refused" $false "has no SHA256SUMS.v2.sig" $r
-    Test-That "a Nightly without v2 was installed" (-not (Test-Path (Join-Path $d "inst\current")))
+    # 2. A listed tag by name; an unlisted one is refused.
+    $r = Invoke-Case "listed" $P @{ Version = $Old }; Test-Case "a listed older Nightly installs by name" $true "Downloading Horizon $Old " $r
+    Test-That "$Old not installed" ((Get-Installed $r) -eq $Old)
+    $r = Invoke-Case "unlisted" $P @{ Version = "nightly-2026-11-01-1111111" }; Test-Case "an unlisted tag is refused" $false "isn't in Horizon's releases list" $r
+    $r = Invoke-Case "url" $P @{ Version = "v1/../x" }; Test-Case "a version that isn't a tag is refused" $false "isn't a release tag" $r
+    $r = Invoke-Case "dots" $P @{ Version = ".." }; Test-Case "a version starting with a dot is refused" $false "isn't a release tag" $r
 
-    # 1c. An older Nightly's files and signature retitled as a newer one: its v2 signature names the old version.
-    $d = Join-Path $W "rollback"; New-Release $d "nightly" "nightly-2026-11-01-1111111"
-    Set-Release $d "nightly" $true (Get-Title "nightly" $Nightly)
-    $r = Invoke-Case $d $P; Test-Case "older Nightly passed off as a newer one refused" $false "signature doesn't match" $r
-
-    # 1d. A Nightly whose title doesn't name its date and commit: refused, not dated some other way.
-    $d = Join-Path $W "title"; New-Release $d "nightly" $Nightly; Set-Release $d "nightly" $true "Nightly"
-    $r = Invoke-Case $d $P; Test-Case "Nightly with an unreadable title refused" $false "title doesn't name its date and commit" $r
-
-    # 2. Good signature, a normal tag.
-    $d = Join-Path $W "tag"; New-Release $d "v1.2.3"
-    $r = Invoke-Case $d $P @("-Version", "v1.2.3"); Test-Case "good signature installs (release tag)" $true "Release signature OK" $r
-
-    # 3. Tampered archive: GitHub's digest is made to agree with the swapped archive, only SHA256SUMS catches it.
-    $d = Join-Path $W "arc"; New-Release $d "v1.2.3"
-    Add-Content -LiteralPath (Join-Path $d "files\$Asset") -Value "x"; Set-Release $d "v1.2.3" $true
-    $r = Invoke-Case $d $P @("-Version", "v1.2.3"); Test-Case "tampered archive refused" $false "doesn't match its SHA-256" $r
-    Test-That "tampered archive was installed" (-not (Test-Path (Join-Path $d "inst\current")))
-
-    # 4. Tampered SHA256SUMS (the archive's line swapped for the hash of the tampered archive).
-    $d = Join-Path $W "sums"; New-Release $d "v1.2.3"
-    Add-Content -LiteralPath (Join-Path $d "files\$Asset") -Value "x"
-    Write-Ascii (Join-Path $d "files\SHA256SUMS") "$(Get-Sha (Join-Path $d "files\$Asset"))  $Asset`n"; Set-Release $d "v1.2.3" $true
-    $r = Invoke-Case $d $P @("-Version", "v1.2.3"); Test-Case "tampered SHA256SUMS refused" $false "signature doesn't match" $r
-
-    # 5. A signature made for another tag does not pass (a release's list replayed under another tag).
-    $d = Join-Path $W "replay"; New-Release $d "v1.2.3"; Set-Release $d "v9.9.9" $true
-    $r = Invoke-Case $d $P @("-Version", "v9.9.9"); Test-Case "signature replayed under another tag refused" $false "signature doesn't match" $r
-
-    # 6. Signed by a key that is not the release key.
-    $d = Join-Path $W "wrong"; New-Release $d "v1.2.3"; Set-Installer $d $RealKey
-    $r = Invoke-Case $d $P @("-Version", "v1.2.3"); Test-Case "wrong key refused" $false "signature doesn't match" $r
-
-    # 7. No OpenSSL: says so, keeps the SHA-256 check.
-    $d = Join-Path $W "none"; New-Release $d "v1.2.3"
-    $r = Invoke-Case $d $Empty @("-Version", "v1.2.3"); Test-Case "no OpenSSL: installs, says it was not checked" $true "OpenSSL isn't installed" $r
-    $d = Join-Path $W "none2"; New-Release $d "v1.2.3"; $script:Releases[$d].assets[0].digest = "sha256:0000"
-    $r = Invoke-Case $d $Empty @("-Version", "v1.2.3"); Test-Case "no OpenSSL: a wrong GitHub SHA-256 still refused" $false "doesn't match its SHA-256" $r
-
-    # 8. Old OpenSSL and LibreSSL: says so, keeps the SHA-256 check.
-    foreach ($v in "OpenSSL 1.1.1w  11 Sep 2023", "LibreSSL 3.3.6") {
-        $d = Join-Path $W ("old-" + $v.Split(" ")[0]); New-Release $d "v1.2.3"
-        $Bin = Join-Path $d "old-bin"; New-Item -ItemType Directory -Path $Bin | Out-Null
-        Write-Ascii (Join-Path $Bin "openssl.cmd") "@echo $v`r`n"
-        $r = Invoke-Case $d $Bin @("-Version", "v1.2.3"); Test-Case "$($v.Split(' ')[0]): installs, says it can't check signatures" $true "can't check Ed25519" $r
+    # 3. Tampering: a payload changed after signing, a key install.ps1 doesn't trust, another kind's prefix.
+    $ListFile = Join-Path (Get-Host "one.test") "dist\releases.json"
+    Publish @($Old); $Signed = [IO.File]::ReadAllText($ListFile); $OldPayload = [Convert]::ToBase64String($script:Payload)
+    Publish @($Later) @(); $NewPayload = [Convert]::ToBase64String($script:Payload)
+    Write-Ascii $ListFile $Signed.Replace($OldPayload, $NewPayload)
+    $r = Invoke-Case "tampered" $P; Test-Case "a payload changed after signing is refused" $false "isn't signed by a Horizon release key" $r
+    Test-That "a tampered list installed something" (-not (Get-Installed $r))
+    Publish @($Old) @("other")
+    $r = Invoke-Case "wrongkey" $P; Test-Case "a list signed by another key is refused" $false "isn't signed by a Horizon release key" $r
+    Publish @($Old) @("good") "registry"
+    $r = Invoke-Case "prefix" $P; Test-Case "a signature for another kind of list is refused" $false "isn't signed by a Horizon release key" $r
+    Publish @($Old) @("other", "good")
+    $r = Invoke-Case "twosigs" $P; Test-Case "one trusted signature among others is enough" $true "Downloading Horizon $Old " $r
+    # The signed header must say what the list is: format 2, for releases.
+    Publish @($Old) -Format 1
+    $r = Invoke-Case "format" $P; Test-Case "a signed list of another format is refused" $false "isn't a format 2 releases list" $r
+    Publish @($Old) -Role "registry"
+    $r = Invoke-Case "role" $P; Test-Case "a signed list for another role is refused" $false "isn't a format 2 releases list" $r
+    # A list past 4 MiB is refused as it streams in.
+    Publish @($Old)
+    [IO.File]::AppendAllText($ListFile, (" " * 4300000))
+    $r = Invoke-Case "huge" $P; Test-Case "a list larger than 4 MiB is refused" $false "is larger than" $r
+    # An archive that a redirect took off https is refused, however right its bytes.
+    Publish @($Old)
+    $global:Downgraded = "one.test"
+    $r = Invoke-Case "downgraded" $P; Test-Case "an archive from an http address is refused" $false "doesn't match its SHA-256" $r
+    $global:Downgraded = $null
+    foreach ($Case in "format", "role", "huge", "downgraded") {
+        Test-That "the $Case case installed something" (-not (Get-Installed @{ Dir = (Join-Path $W "case\$Case") }))
     }
 
-    # 9. A release published before signing (no SHA256SUMS): says so, keeps the SHA-256 check.
-    $d = Join-Path $W "legacy"; New-Release $d "v1.2.3"; Set-Release $d "v1.2.3" $false
-    $r = Invoke-Case $d $P @("-Version", "v1.2.3"); Test-Case "unsigned release: installs, says so" $true "no signed checksums" $r
+    # 4. The archive: a wrong copy on the first host is passed over for the second's; wrong everywhere is refused.
+    Publish @($New)
+    $Second = Join-Path (Get-Host "two.test") $New; New-Item -ItemType Directory -Force -Path $Second | Out-Null
+    Copy-Item -LiteralPath (Join-Path (Get-Host "one.test") "$New\$Asset") -Destination $Second
+    # The same size as the pinned archive, so only its SHA-256 tells it apart.
+    $Wrong = Join-Path (Get-Host "one.test") "$New\$Asset"
+    $Bytes = [IO.File]::ReadAllBytes($Wrong); $Bytes[0] = $Bytes[0] -bxor 1; [IO.File]::WriteAllBytes($Wrong, $Bytes)
+    $r = Invoke-Case "fallback" $P; Test-Case "a wrong copy is passed over for the next host's" $true "Downloading Horizon $New " $r
+    Test-That "the second host's copy wasn't installed" ((Get-Installed $r) -eq $New)
+    Add-Content -LiteralPath (Join-Path $Second $Asset) -Value "x"
+    $r = Invoke-Case "badarchive" $P; Test-Case "an archive that matches no pin is refused" $false "doesn't match its SHA-256" $r
+    Test-That "a tampered archive was installed" (-not (Get-Installed $r))
 
-    # 10. OpenSSL found in Git for Windows, not on the PATH: git.exe in Git\cmd, OpenSSL in Git\usr\bin (or
+    # 5. Without OpenSSL 3 nothing is installed: none at all, OpenSSL 1.1, LibreSSL.
+    Publish @($Old)
+    $r = Invoke-Case "nossl" $Empty; Test-Case "no OpenSSL: refused" $false "OpenSSL 3 is needed" $r
+    Test-That "fetched before refusing without OpenSSL" ($global:Asked -eq 0)
+    foreach ($v in "OpenSSL 1.1.1w  11 Sep 2023", "LibreSSL 3.3.6") {
+        $Bin = Join-Path $W ("old-" + $v.Split(" ")[0]); New-Item -ItemType Directory -Path $Bin | Out-Null
+        Write-Ascii (Join-Path $Bin "openssl.cmd") "@echo $v`r`n"
+        $r = Invoke-Case ("old-" + $v.Split(" ")[0]) $Bin; Test-Case "$($v.Split(' ')[0]): refused" $false "can't check Ed25519" $r
+        Test-That "fetched before refusing without OpenSSL 3" ($global:Asked -eq 0)
+        Test-That "installed without OpenSSL 3" (-not (Get-Installed $r))
+    }
+
+    # 6. OpenSSL found in Git for Windows, not on the PATH: git.exe in Git\cmd, OpenSSL in Git\usr\bin (or
     # Git\mingw64\bin). Only when this machine's OpenSSL is such a copy, which the fake Git folder links to.
     $Up = Split-Path $P
     if ((Split-Path $P -Leaf) -eq "bin" -and (Split-Path $Up -Leaf) -in "usr", "mingw64") {
-        $d = Join-Path $W "git"; New-Release $d "v1.2.3"
-        $GitDir = Join-Path $d "Git"; New-Item -ItemType Directory -Path (Join-Path $GitDir "cmd") | Out-Null
+        $GitDir = Join-Path $W "Git"; New-Item -ItemType Directory -Path (Join-Path $GitDir "cmd") | Out-Null
         Write-Ascii (Join-Path $GitDir "cmd\git.exe") ""
         New-Item -ItemType Junction -Path (Join-Path $GitDir (Split-Path $Up -Leaf)) -Target $Up | Out-Null
-        $r = Invoke-Case $d (Join-Path $GitDir "cmd") @("-Version", "v1.2.3"); Test-Case "OpenSSL from Git for Windows checks the signature" $true "Release signature OK" $r
+        $r = Invoke-Case "git" (Join-Path $GitDir "cmd"); Test-Case "OpenSSL from Git for Windows checks the signature" $true "Release list signature OK" $r
         (Get-Item (Join-Path $GitDir (Split-Path $Up -Leaf))).Delete()
     } else {
         Write-Output "skip OpenSSL from Git for Windows (this OpenSSL isn't Git's)"

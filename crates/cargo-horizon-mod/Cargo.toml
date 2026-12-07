@@ -27,6 +27,8 @@ horizon-mod-vocab = { path = "../horizon-mod-vocab" }
 horizon-mod-surface = { path = "../horizon-mod-surface" }
 horizon-release-sign = { path = "../horizon-release-sign" }
 horizon-port-pack = { path = "../horizon-port-pack" }
+# Horizon's hosts over https only, redirects included (already a dependency of `horizon-port-pack`).
+ureq = { version = "2", default-features = false, features = ["tls"] }
 rustc-demangle = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.151"

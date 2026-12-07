@@ -1,27 +1,30 @@
 #!/bin/sh
-# Installs horizon-server (docs/server.md) on Linux or macOS: the current Horizon Nightly for this computer (the
-# only build Horizon ships; GitHub's latest release while there is none), downloaded from GitHub Releases and
-# checked against the release's signed SHA256SUMS when OpenSSL 3 is installed (docs/release-flow.md, "Signed
-# checksums"), else against the SHA-256 GitHub publishes for it. On Linux that is the server build (horizon-server-linux-x86_64.tar.gz), which needs neither ALSA nor udev.
+# Installs horizon-server (docs/server.md) on Linux or macOS: the newest Horizon Nightly for this computer that
+# Horizon's signed releases list offers (docs/security.md, "Signed lists"), downloaded from the hosts the list names
+# and checked against the SHA-256 it pins. The list must carry a signature by a Horizon release key, checked with
+# OpenSSL 3; without it nothing is installed. On Linux that is the server build (horizon-server-linux-x86_64.tar.gz),
+# which needs neither ALSA nor udev.
 #
 #   curl -fsSL https://gitlab.com/horizon-rust/horizon/-/raw/main/packaging/server/install.sh | sh
-#   curl -fsSL .../install.sh | sh -s -- --version v0.5.0 --dir /opt/horizon --bin /usr/local/bin
+#   curl -fsSL .../install.sh | sh -s -- --version nightly-2026-12-06-11cd443 --dir /opt/horizon --bin /usr/local/bin
 #   sh install.sh --archive horizon-server-linux-x86_64.tar.gz --version mybuild   (an archive you have)
 #
-# It needs curl, tar or unzip, and sha256sum or shasum (and OpenSSL 3 for the signature: macOS's LibreSSL is not
-# enough, and there the GitHub SHA-256 is all that is checked); it never asks for sudo (pick folders you can write).
+# It needs curl, tar or unzip, sha256sum or shasum, and OpenSSL 3 (macOS's LibreSSL can't check Ed25519:
+# `brew install openssl@3`); it never asks for sudo (pick folders you can write).
 # Releases go to <dir>/releases/<version>, <dir>/current points at the one in use, and <bin>/horizon-server
 # runs it. The game files you prepare from your own Minecraft stay in <dir>/game-files across updates.
 # Nothing of Mojang's is downloaded.
 set -eu
 
-REPO=horizon-rust/horizon
 VERSION=latest
+# Where the releases list is fetched: copy of horizon_addresses::DIST_BASES[0].
+DIST="https://dl.playhorizon.dev/{tag}/{file}"
 DIR="${XDG_DATA_HOME:-$HOME/.local/share}/horizon"
 BIN="$HOME/.local/bin"
 ARCHIVE=
-# Horizon's release public keys, base64, space-separated: copy of crates/horizon-release-sign/release-keys.txt
-# (rotation adds a key there first; keep the two in step).
+# Horizon's release public keys, base64, space-separated, which sign the releases list: copy of
+# crates/horizon-release-sign/release-keys.txt and the roles' release keys (rotation adds a key there first; keep
+# them in step).
 RELEASE_KEYS="MU4oiIQcCxkZvbwSjjXs7SySCuM6ywRQ3nGaJYZG0gw= m++JJAsVOqwwVfOArWR4yvwctB7mxJbeapvFs2ZcUfw="
 
 die() { echo "horizon install: $*" >&2; exit 1; }
@@ -32,7 +35,7 @@ while [ $# -gt 0 ]; do
     --dir) [ $# -ge 2 ] || die "--dir needs a folder"; DIR=$2; shift 2 ;;
     --bin) [ $# -ge 2 ] || die "--bin needs a folder"; BIN=$2; shift 2 ;;
     --archive) [ $# -ge 2 ] || die "--archive needs a file"; ARCHIVE=$2; shift 2 ;;
-    -h|--help) sed -n '2,14p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -62,91 +65,77 @@ else
   if command -v sha256sum >/dev/null; then SHA="sha256sum"
   elif command -v shasum >/dev/null; then SHA="shasum -a 256"
   else die "sha256sum or shasum is needed"; fi
+  openssl version 2>/dev/null | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9])\.' || die "OpenSSL 3 is needed to check Horizon's signature, and nothing installs unchecked. On macOS: brew install openssl@3, then run this with PATH=\"\$(brew --prefix openssl@3)/bin:\$PATH\""
+  case "$VERSION" in .*|*[!A-Za-z0-9._@+-]*) die "$VERSION isn't a release tag" ;; esac
 
-  api() { curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/releases/$1"; }
-  if [ "$VERSION" = latest ]; then
-    JSON=$(api tags/nightly) || JSON=$(api latest) || die "no release on GitHub"
-  else
-    JSON=$(api "tags/$VERSION") || die "no release $VERSION on GitHub"
-  fi
-
-  TAG=$(printf '%s\n' "$JSON" | sed -n 's/^  "tag_name": "\([^"]*\)".*/\1/p' | head -n 1)
-  [ -n "$TAG" ] || die "could not read the release's tag"
-  RAWTAG=$TAG
-  # A Nightly installs under its date and commit, as `horizon-server update` names it:
-  # "Nightly 2026-10-28 · 0c02067" is nightly-2026-10-28-0c02067. Its signature is checked for exactly that
-  # version, so the title must name it (as horizon_release_sign::build_title_version reads it, strictly).
-  NAME=
-  case "$TAG" in
-    nightly|nightly-*)
-      NAME=$(printf '%s\n' "$JSON" | sed -n 's/^  "name": "Nightly \([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\) · \([0-9a-f]\{7,40\}\)"[,}]*$/nightly-\1-\2/p' | head -n 1)
-      [ -n "$NAME" ] || die "this Nightly's title doesn't name its date and commit as Horizon signs them, so it can't be checked: not installed"
-      TAG=$NAME ;;
-  esac
-  # A release asset's download address, from its block in the release's JSON.
-  asset_url() {
-    printf '%s\n' "$JSON" | awk -v asset="$1" '
-      /"name": / { line = $0; sub(/.*"name": "/, "", line); sub(/".*/, "", line); current = line }
-      current == asset && /"browser_download_url": / { line = $0; sub(/.*"browser_download_url": "/, "", line); sub(/".*/, "", line); print line; exit }'
-  }
-  # The first asset the release has: its download address and digest, from its block in the release's JSON.
-  for ASSET in $ASSETS; do
-    FIELDS=$(printf '%s\n' "$JSON" | awk -v asset="$ASSET" '
-      /"name": / { line = $0; sub(/.*"name": "/, "", line); sub(/".*/, "", line); current = line }
-      current == asset && /"digest": / { line = $0; sub(/.*"digest": "sha256:/, "", line); sub(/".*/, "", line); digest = line }
-      current == asset && /"browser_download_url": / { line = $0; sub(/.*"browser_download_url": "/, "", line); sub(/".*/, "", line); url = line }
-      END { print url; print digest }')
-    URL=$(printf '%s\n' "$FIELDS" | sed -n 1p)
-    DIGEST=$(printf '%s\n' "$FIELDS" | sed -n 2p)
-    [ -z "$URL" ] || break
+  # The list is one envelope: a base64 payload and base64 Ed25519 signatures, each over
+  # "horizon dist v2 releases\n" + the payload, as horizon-release-sign make-list and sign-list write them.
+  # Each download runs under a file-size limit (in 512-byte blocks), which stops it whatever curl's version;
+  # curl never runs when the limit can't be set.
+  ( ulimit -S -f $((4194304 / 512 + 1)) && exec curl -fsSL --proto =https --proto-redir =https --max-filesize 4194304 \
+    -o "$TMP/list" "$(printf '%s' "$DIST" | sed 's/{tag}/dist/; s/{file}/releases.json/')" ) 2>/dev/null \
+    && [ "$(wc -c < "$TMP/list" | tr -d ' ')" -le 4194304 ] \
+    || die "could not download Horizon's releases list (or it is larger than 4 MiB)"
+  sed -n 's/^  "payload": "\([A-Za-z0-9+/=]*\)",*$/\1/p' "$TMP/list" | openssl base64 -d -A > "$TMP/payload" 2>/dev/null || true
+  { printf 'horizon dist v2 releases\n'; cat "$TMP/payload"; } > "$TMP/message"
+  SIGNED=
+  for KEY in $RELEASE_KEYS; do
+    # The raw 32-byte key in an Ed25519 SubjectPublicKeyInfo, the form OpenSSL reads.
+    { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; printf '%s' "$KEY" | openssl base64 -d -A; } > "$TMP/key.der"
+    for LINE in $(sed -n 's/^    "\([A-Za-z0-9+/=]*\)",*$/\1/p' "$TMP/list"); do
+      printf '%s' "$LINE" | openssl base64 -d -A > "$TMP/signature" 2>/dev/null || continue
+      if openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$TMP/key.der" -in "$TMP/message" -sigfile "$TMP/signature" >/dev/null 2>&1; then SIGNED=yes; fi
+    done
   done
-  [ -n "$URL" ] || die "release $TAG has none of $ASSETS"
+  [ -n "$SIGNED" ] || die "Horizon's releases list isn't signed by a Horizon release key: not installed. The download may have been tampered with; please report it on Discord or GitLab."
+  grep -Eq '^  "format": 2,?$' "$TMP/payload" && grep -Eq '^  "role": "releases",?$' "$TMP/payload" \
+    || die "Horizon's releases list isn't a format 2 releases list: not installed"
 
-  # The signature (docs/release-flow.md, "Signed checksums"): SHA256SUMS.sig holds one base64 Ed25519 signature per
-  # line over "horizon release <tag>\n" + SHA256SUMS. A Nightly is checked against SHA256SUMS.v2.sig instead, signed
-  # for its own version (nightly-<date>-<commit>, from its title), never the channel's SHA256SUMS.sig: an older
-  # Nightly can't be passed off as the current one (docs/security.md, "Nightly signatures").
-  # It needs OpenSSL 3 (LibreSSL, which macOS ships, and OpenSSL 1.x cannot verify Ed25519 this way); without it
-  # the install says so and keeps the GitHub SHA-256 check below.
-  EXPECT=$DIGEST
-  if [ -n "$NAME" ]; then SIGTAG=$NAME; SIGFILE=SHA256SUMS.v2.sig; else SIGTAG=$RAWTAG; SIGFILE=SHA256SUMS.sig; fi
-  if ! command -v openssl >/dev/null; then
-    echo "Note: OpenSSL isn't installed, so the release signature was not checked; checking GitHub's SHA-256 only."
-  elif ! openssl version | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9])\.'; then
-    echo "Note: $(openssl version | cut -d' ' -f1-2) can't check Ed25519 signatures (OpenSSL 3 is needed), so the release signature was not checked; checking GitHub's SHA-256 only."
-  else
-    SUMS_URL=$(asset_url SHA256SUMS)
-    SIG_URL=$(asset_url "$SIGFILE")
-    if [ -n "$NAME" ] && { [ -z "$SUMS_URL" ] || [ -z "$SIG_URL" ]; }; then
-      die "$TAG has no $SIGFILE (its signature for this exact build): it was published before Nightlies were signed for their own version, so it can't be checked. Install the current Nightly (--version latest) instead."
-    elif [ -z "$SUMS_URL" ] || [ -z "$SIG_URL" ]; then
-      echo "Note: release $TAG has no signed checksums (it was published before signing began), so the signature was not checked; checking GitHub's SHA-256 only."
-    else
-      curl -fsSL -o "$TMP/SHA256SUMS" "$SUMS_URL" || die "could not download SHA256SUMS"
-      curl -fsSL -o "$TMP/SHA256SUMS.sig" "$SIG_URL" || die "could not download $SIGFILE"
-      { printf 'horizon release %s\n' "$SIGTAG"; cat "$TMP/SHA256SUMS"; } > "$TMP/message"
-      SIGNED=
-      for KEY in $RELEASE_KEYS; do
-        # The raw 32-byte key in an Ed25519 SubjectPublicKeyInfo, the form OpenSSL reads.
-        { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; printf '%s' "$KEY" | openssl base64 -d -A; } > "$TMP/key.der"
-        while IFS= read -r LINE || [ -n "$LINE" ]; do
-          [ -n "$LINE" ] || continue
-          printf '%s' "$LINE" | openssl base64 -d -A > "$TMP/signature" 2>/dev/null || continue
-          if openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$TMP/key.der" -in "$TMP/message" -sigfile "$TMP/signature" >/dev/null 2>&1; then SIGNED=yes; fi
-        done < "$TMP/SHA256SUMS.sig"
-      done
-      [ -n "$SIGNED" ] || die "$TAG's SHA256SUMS signature doesn't match Horizon's release key: not installed. The download may have been tampered with; please report it on Discord or GitHub."
-      EXPECT=$(awk -v asset="$ASSET" '$2 == asset || $2 == "*" asset { print $1; exit }' "$TMP/SHA256SUMS")
-      [ -n "$EXPECT" ] || die "the signed SHA256SUMS doesn't list $ASSET: not installed"
-      echo "Release signature OK (Horizon release key)."
-    fi
-  fi
-  [ -n "$EXPECT" ] || die "release $TAG publishes no SHA-256 for $ASSET"
+  # The payload's offered files, one "<tag> <file> <sha256> <size>" line each, read from the pretty-printed JSON by
+  # indentation, so the order of the fields doesn't matter. Only what a tag's "files" hold is offered.
+  awk 'function val(l) { sub(/^[^:]*: "/, "", l); sub(/".*/, "", l); return l }
+    /^  "/ { top = $0; sub(/^  "/, "", top); sub(/".*/, "", top) }
+    top != "tags" { next }
+    /^    {/ { tag = ""; n = 0; files = 0 }
+    /^      "tag": "/ { tag = val($0) }
+    /^      "files": \[$/ { files = 1 }
+    /^      \]/ { files = 0 }
+    /^    }/ { for (i = 1; i <= n; i++) print tag, f[i] }
+    !files { next }
+    /^        {/ { name = ""; sha = ""; size = "" }
+    /^          "name": "/ { name = val($0) }
+    /^          "sha256": "/ { sha = val($0) }
+    /^          "size": / { size = $2; sub(/,$/, "", size) }
+    /^        }/ { f[++n] = name " " sha " " size }' "$TMP/payload" > "$TMP/files"
+  BASES=$(sed -n '/^  "bases": \[/,/^  \]/s/^    "\(https:[^"]*\)",*$/\1/p' "$TMP/payload")
+  # The newest Nightly with an archive for this computer (of one day's, the later listed); the moving `nightly`
+  # tag is never listed.
+  case "$VERSION" in
+    latest|nightly) TAG=$(awk -v assets=" $ASSETS " 'index(assets, " " $2 " ") && $1 ~ /^nightly-[0-9-]+-[0-9a-f]+$/ && substr($1, 9, 10) >= best { best = substr($1, 9, 10); tag = $1 } END { print tag }' "$TMP/files") ;;
+    *) TAG=$VERSION ;;
+  esac
+  [ -n "$TAG" ] || die "Horizon's releases list offers no Nightly for this computer"
+  case "$TAG" in .*|*[!A-Za-z0-9._@+-]*) die "the list names a tag that isn't one: $TAG" ;; esac
+  EXPECT=
+  for ASSET in $ASSETS; do
+    LINE=$(awk -v t="$TAG" -v a="$ASSET" '$1 == t && $2 == a { print $3, $4; exit }' "$TMP/files")
+    [ -z "$LINE" ] || break
+  done
+  [ -n "$LINE" ] || die "$TAG isn't in Horizon's releases list for this computer: only listed builds install (--archive takes one you have)"
+  EXPECT=${LINE% *}; SIZE=${LINE#* }
 
+  echo "Release list signature OK (Horizon release key)."
   echo "Downloading Horizon $TAG ($ASSET)..."
-  curl -fL --progress-bar -o "$TMP/$ASSET" "$URL"
-  GOT=$($SHA "$TMP/$ASSET" | cut -d' ' -f1)
-  [ "$GOT" = "$EXPECT" ] || die "$ASSET doesn't match its SHA-256 (got $GOT, expected $EXPECT): not installed"
+  GOT=
+  for BASE in $BASES; do
+    URL=$(printf '%s' "$BASE" | sed "s|{tag}|$TAG|; s|{file}|$ASSET|")
+    ( ulimit -S -f $((SIZE / 512 + 1)) && exec curl -fL --proto =https --proto-redir =https --max-filesize "$SIZE" \
+      --progress-bar -o "$TMP/$ASSET" "$URL" ) || continue
+    [ "$(wc -c < "$TMP/$ASSET" | tr -d ' ')" = "$SIZE" ] || continue
+    GOT=$($SHA "$TMP/$ASSET" | cut -d' ' -f1)
+    [ "$GOT" != "$EXPECT" ] || break
+  done
+  [ "$GOT" = "$EXPECT" ] || die "$ASSET doesn't match its SHA-256 (got ${GOT:-nothing}, expected $EXPECT): not installed"
 fi
 
 mkdir -p "$TMP/x"
@@ -165,9 +154,11 @@ mv "$SOURCE" "$RELEASE"
 mkdir -p "$RELEASE/.local"
 ln -sfn "$DIR/game-files/horizon-client" "$RELEASE/.local/horizon-client"
 ln -sfn "$RELEASE" "$DIR/current"
-# Small launchers rather than links: the programs find their release folder from where they run.
+# Small launchers rather than links: the programs find their release folder from where they run. The folder is
+# written single-quoted, so nothing in its name is expanded when they run.
+QUOTED=$(printf '%s' "$DIR" | sed "s/'/'\\\\''/g")
 for tool in horizon-server horizon-prepare; do
-  printf '#!/bin/sh\nexec "%s/current/%s" "$@"\n' "$DIR" "$tool" > "$BIN/$tool"
+  printf '#!/bin/sh\nexec %s "$@"\n' "'$QUOTED/current/$tool'" > "$BIN/$tool"
   chmod +x "$BIN/$tool"
 done
 

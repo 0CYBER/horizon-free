@@ -74,6 +74,45 @@ impl Anchor<'_> {
     }
 }
 
+/// Makes `dir`, a consumer's records folder, and the anchor's state folder in it ready to hold its
+/// state: created if missing, and on Unix private to this account (mode 0700). An existing one that
+/// another account could write (group- or world-writable, owned by another user, or a link) is
+/// refused, since whoever can write it can replace the roles checkpoint. Its parents are the
+/// consumer's to keep.
+pub fn private_dir(dir: &Path, anchor: &Anchor) -> Result<(), String> {
+    private(dir)?;
+    private(&state_dir(dir, anchor))
+}
+
+fn private(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        if let Some(parent) = dir.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(format!("{}: {e}", dir.display()));
+            }
+            _ => {}
+        }
+        let meta = fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        if !meta.is_dir() || meta.uid() != me || meta.permissions().mode() & 0o022 != 0 {
+            return Err(format!(
+                "{0} could be changed by another account, so Horizon's signed lists can't be kept \
+                 there: make it a folder of your own that only you can write (`chmod 700 {0}`)",
+                dir.display()
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(())
+}
+
 /// The anchor's state folder under `dir`: named for its root alone, so a longer built-in chain
 /// keeps the records it has. Whatever removes or inspects a client's state uses this path.
 pub fn state_dir(dir: &Path, anchor: &Anchor) -> PathBuf {
