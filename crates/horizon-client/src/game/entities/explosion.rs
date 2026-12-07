@@ -906,7 +906,14 @@ impl Game<'_> {
             center,
             [feet.x, feet.y + entity.explosion_eye_height(), feet.z],
         );
-        let power = (1.0 - dist) * f64::from(exposure);
+        // `(1.0 - knockbackResistance)`: a living entity's
+        // `EXPLOSION_KNOCKBACK_RESISTANCE` (Blast Protection) takes its share
+        // off the push; the calculator's multiplier comes on top in the walk.
+        // Read where the walk reaches it, as the gear was before its hurt.
+        let mut power = (1.0 - dist) * f64::from(exposure);
+        if power != 0.0 {
+            power *= 1.0 - entity.explosion_knockback_resistance(&self.attribute_reads());
+        }
         Some(Hit {
             dist,
             exposure,
@@ -1178,9 +1185,9 @@ impl Game<'_> {
                             && self.combat.explicit_explosion_cause.is_none();
                         m.indirect_blast = source.attacker.is_some()
                             && !(own_blast && source.attacker == exploding.map(Who::Mob));
-                        // `EXPLOSION_KNOCKBACK_RESISTANCE`, not `KNOCKBACK_RESISTANCE`:
-                        // its base is 0 for every mob type, so iron golems and
-                        // ravagers are pushed.
+                        // The push resists `EXPLOSION_KNOCKBACK_RESISTANCE`
+                        // (`blast_hit`), not `KNOCKBACK_RESISTANCE`: its base is
+                        // 0 for every mob type, so iron golems and ravagers are pushed.
                         let victim = m.id;
                         let hurt = hurt_mob(
                             crate::game::entity::damage_level_of!(self, scoped),
@@ -3234,3 +3241,7 @@ mod explicit_source_tests {
 #[cfg(test)]
 #[path = "tests/explosion_mob_source_tests.rs"]
 mod explosion_mob_source_tests;
+
+#[cfg(test)]
+#[path = "tests/explosion_knockback_resistance_tests.rs"]
+mod explosion_knockback_resistance_tests;

@@ -47,6 +47,115 @@ pub(in crate::game) fn collect_equipment(
     m.extra.live = live;
 }
 
+/// What a read of a mob's attribute with its gear needs from the level.
+pub(in crate::game) struct AttributeReads<'a> {
+    pub catalog: &'a Arc<Catalog>,
+    pub items: &'a Items,
+    pub enchantments: &'a horizon_client::enchant::Enchantments,
+}
+
+impl Game<'_> {
+    pub(in crate::game) fn attribute_reads(&self) -> AttributeReads<'_> {
+        AttributeReads {
+            catalog: &self.motion.attributes,
+            items: world_items!(self),
+            enchantments: &self.stations().enchantments,
+        }
+    }
+}
+
+/// A scratch instance's edits: nothing watches them.
+struct Scratch;
+impl Observer for Scratch {
+    type Error = Infallible;
+    fn dirty(&mut self, _: &mut Instance) -> Result<(), Infallible> {
+        Ok(())
+    }
+}
+
+/// `getAttributeValue(EXPLOSION_KNOCKBACK_RESISTANCE)` of a mob, as
+/// `ServerExplosion.hurtEntities` reads it to take that share off the push.
+///
+/// The mob's own instance answers first: a sulfur cube's body map (its
+/// archetype's modifiers and `/attribute`'s writes, `SulfurCube.collectEquipmentChanges`),
+/// else the live map (the type's base, the save or summon's `attributes`,
+/// `/attribute`, a mod's modifiers and the gear's own `attribute_modifiers`).
+/// The gear's enchantment `minecraft:attributes` effects (Blast Protection,
+/// +0.15 a level on each armor piece) go in as `collectEquipmentChanges`
+/// puts them, one modifier per slot, each replacing one of its id. A mob
+/// whose live map is not built and holds nothing of it costs no map.
+pub(in crate::game) fn explosion_knockback_resistance(cx: &AttributeReads<'_>, m: &Mob) -> f64 {
+    const NAME: &str = "minecraft:explosion_knockback_resistance";
+    let Some(key) = cx.catalog.id(NAME) else {
+        return 0.0;
+    };
+    let definition = cx.catalog.attribute(key).definition;
+    let default = || {
+        let base = cx
+            .catalog
+            .default_base(&m.kind.id, key)
+            .unwrap_or(definition.default_value());
+        let mut instance = Instance::new(definition);
+        let _ = instance.set_base_value(base, &mut Scratch);
+        instance
+    };
+    let sulfur_cube = m.species() == horizon_client::mobs::Species::SulfurCube;
+    let own = if sulfur_cube {
+        m.extra
+            .armor_attributes
+            .as_deref()
+            .and_then(|map| map.instance(key))
+    } else {
+        let live = &m.extra.live;
+        if live.built().is_none() && live.unbuilt_names(NAME) {
+            // Builds the map the read keeps, from the entries that name it.
+            let _ = live.read(
+                cx.catalog,
+                &m.kind.id,
+                NAME,
+                horizon_world::attribute_map::ValueKind::Computed,
+                || {
+                    horizon_client::entity_nbt::attribute_entries(m)
+                        .into_iter()
+                        .map(|(_, e)| e)
+                        .collect()
+                },
+            );
+        }
+        live.built().and_then(|map| {
+            let handle = map.lookup(Some(&map.key(NAME)?))?;
+            map.instance(&handle).ok()
+        })
+    };
+    // The live map's modifiers from the gear it last collected: the current
+    // gear's replace them below, so a stack a setter changed since counts once.
+    let stale = if sulfur_cube {
+        Vec::new()
+    } else {
+        m.extra.live.worn_modifier_ids(NAME, cx.items)
+    };
+    let gear = finalize::equipment_modifiers(m, NAME, cx.items, cx.enchantments);
+    if gear.is_empty() && stale.is_empty() {
+        return own.map_or_else(|| default().value(), Instance::value);
+    }
+    let mut worn = own.cloned().unwrap_or_else(default);
+    for id in &stale {
+        let _ = worn.remove(id, &mut Scratch);
+    }
+    for (id, amount, op) in gear {
+        let operation = match op {
+            Op::AddValue => Operation::AddValue,
+            Op::AddMultipliedBase => Operation::AddMultipliedBase,
+            Op::AddMultipliedTotal => Operation::AddMultipliedTotal,
+        };
+        let _ = worn.remove(&id, &mut Scratch);
+        if let Ok(modifier) = Modifier::new(&id, amount, operation) {
+            let _ = worn.add_transient(modifier, &mut Scratch);
+        }
+    }
+    worn.value()
+}
+
 /// The attribute `name` when it is one a mob keeps itself: `finalize`'s store,
 /// which its gameplay reads and its save writes, for the attributes its type has.
 fn own_attribute(m: &Mob, name: &str) -> Option<Attr> {

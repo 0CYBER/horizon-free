@@ -658,7 +658,9 @@ impl Game<'_> {
         let b = entity.explosion_box();
         let (lo, hi) = (b.min_position(), b.max_position());
         let exposure = self.seen_percent(center, [lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
-        let power = (1.0 - dist) * f64::from(exposure) * multiplier;
+        // `(1.0 - knockbackResistance)` of a living entity (Blast Protection).
+        let resistance = entity.explosion_knockback_resistance(&self.attribute_reads());
+        let power = (1.0 - dist) * f64::from(exposure) * multiplier * (1.0 - resistance);
         let d = [
             to_feet[0],
             to_feet[1] + entity.explosion_eye_height(),

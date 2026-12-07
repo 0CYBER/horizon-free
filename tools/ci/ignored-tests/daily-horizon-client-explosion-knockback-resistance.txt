@@ -1,0 +1,4 @@
+# A mob's explosion knockback resistance against blasts and wind bursts: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::explosion::explosion_knockback_resistance_tests::a_blast_pushes_a_mob_less_by_its_explosion_knockback_resistance lib daily resources
+horizon-client game::explosion::explosion_knockback_resistance_tests::a_wind_burst_pushes_a_mob_less_by_its_explosion_knockback_resistance lib daily resources
