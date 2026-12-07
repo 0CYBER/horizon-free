@@ -1,0 +1,3 @@
+# A vault's connection particles towards other players on a client: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::trial_visuals::vault_connection_tests::an_activated_vault_streams_towards_every_tracked_connected_player_in_range lib daily resources

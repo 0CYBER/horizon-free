@@ -285,8 +285,10 @@ impl Game<'_> {
         };
         let me = self.level.player_uuid.unwrap_or_default();
         let range = vault.connected_particles_range;
-        // VaultSharedData.getConnectedPlayers, each through getPlayerByUUID: the
-        // host and the guests, with their position and height.
+        // VaultSharedData.getConnectedPlayers, each through
+        // ClientLevel.getPlayerByUUID: this client's player, or another
+        // player's entity it tracks, with their position and box height.
+        let others = self.remote.as_ref().map(|r| &r.level_players);
         let mut players = Vec::new();
         for uuid in &vault.connected_players {
             if *uuid == me {
@@ -294,8 +296,14 @@ impl Game<'_> {
                     let at = [p.position.x, p.position.y, p.position.z];
                     players.push((at, p.dimensions.height));
                 }
-            } else if let Some(g) = self.lan_present().into_iter().find(|g| g.uuid == *uuid) {
-                players.push((g.position, g.height));
+                continue;
+            }
+            let wanted = horizon_client::lan::playerdata::ints_uuid(*uuid);
+            let other = others
+                .and_then(|o| o.iter().find(|(_, u)| **u == wanted))
+                .and_then(|(&id, _)| self.mobs.iter().find(|m| m.id == id as u32));
+            if let Some(m) = other {
+                players.push(([m.position.x, m.position.y, m.position.z], m.height()));
             }
         }
         if players.is_empty() {
@@ -349,3 +357,7 @@ fn cage_point(pos: [i32; 3], random: &mut LegacyRandom) -> [f64; 3] {
         f64::from(pos[2]) + z,
     ]
 }
+
+#[cfg(test)]
+#[path = "tests/vault_connection_tests.rs"]
+mod vault_connection_tests;
