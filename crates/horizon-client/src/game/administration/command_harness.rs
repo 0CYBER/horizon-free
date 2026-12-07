@@ -95,8 +95,7 @@ impl Game<'_> {
         let swap = self
             .enter_guest_in_dimension(conn, back)
             .ok_or("command harness: owner is already acting")?;
-        let result = f(self);
-        self.leave_guest(swap);
+        let result = self.in_entered_turn(swap, f);
         if let Some(host) = self.lan.as_mut() {
             host.hub.sync_all_effects();
         }

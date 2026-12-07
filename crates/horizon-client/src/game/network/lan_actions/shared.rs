@@ -132,7 +132,8 @@ pub(super) struct GuestCommand {
 pub(super) enum TurnRefused {
     /// No guest has that `conn` at that place in the list, or it has no body.
     Gone,
-    /// The guest is already taking a turn: its record holds an outer player's state.
+    /// The guest is already taking a turn: its record holds an outer player's state. Or a turn
+    /// of theirs was interrupted inside a swap: it holds another player's (`leave_guest`).
     Nested,
 }
 

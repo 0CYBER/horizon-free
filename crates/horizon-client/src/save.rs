@@ -3849,7 +3849,7 @@ fn restore_level_dat(dir: &Path) {
 }
 /// `PlayerDataStorage.backup`: a player file that fails to load is copied to
 /// `<uuid>_corrupted_<time>.dat` before it is written over.
-fn back_up_unreadable_player(path: &Path) {
+pub(crate) fn back_up_unreadable_player(path: &Path) {
     if path.is_file()
         && read_dat(path).is_none()
         && let Some(stem) = path.file_stem().and_then(|s| s.to_str())

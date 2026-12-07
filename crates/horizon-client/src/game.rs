@@ -1984,14 +1984,24 @@ struct Game<'a> {
     lan_guest_swaps: Vec<u32>,
     /// Outer vehicle(s) displaced by nested guest turns, outer first.
     lan_outer_ridings: Vec<Option<u32>>,
-    /// Guests whose last turn a panic ended after their state was written back and the outer
-    /// player restored (`as_guest_at`, `as_guest_messaged`, `leave_guest`), which hides the turn
-    /// from `lan_acting`: crash teardown keeps their last saved file (`keep_interrupted_players`).
+    /// Guests whose turn a panic inside its swap left open inside another turn: that turn's
+    /// restore forgets them while their record is still displaced (`leave_guest`), and crash
+    /// teardown keeps their last saved file (`keep_interrupted_players`).
     /// Cleared as each server tick starts: a panic something caught leaves a game that carried on.
     lan_interrupted_turns: Vec<u32>,
     /// Crash teardown left the integrated server's owner unplaced, or lost the hub: the save keeps
     /// the owner's player file, stats and advancements as last saved (`save_game_metadata`).
     keep_owner_files: bool,
+    /// The integrated tick loop failed and began its crash stop (`stop_after_crash`): the stop
+    /// the server's lifecycle runs after it is a crash's too, even if that one unwound.
+    tick_loop_crashed: bool,
+    /// Inside a server's stop: where each player is in its player phase (`StopSave`; a player
+    /// not here is unsaved). The stop's fallback skips the saved, and the world's save after
+    /// them writes no player file.
+    stop_players: Option<HashMap<u128, lan::StopSave>>,
+    /// Inside a server's stop: the players whose ender pearls the stop already took out of the
+    /// world into their record. A retry or the fallback writes those, and doesn't take again.
+    stop_pearls_taken: std::collections::HashSet<u128>,
     /// Live attachments and original snapshots retained during player replacement.
     player_state: original_player::PlayerState,
     /// The block the acting player is breaking (`break_block`): its destroy
@@ -11779,6 +11789,9 @@ impl<'a> Game<'a> {
             lan_outer_ridings: Vec::new(),
             lan_interrupted_turns: Vec::new(),
             keep_owner_files: false,
+            tick_loop_crashed: false,
+            stop_players: None,
+            stop_pearls_taken: Default::default(),
             player_state: Default::default(),
             lan_break_pos: None,
             break_collect: None,

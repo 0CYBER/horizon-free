@@ -126,9 +126,10 @@ pub fn load_owner(
     })
 }
 
-/// Save the world's single-player owner: its state into `level` (`store`),
-/// then to the file level.dat names, which it loads ([`load_owner`]), and to
-/// its own file, so that the one it loads is never the older of the two.
+/// Save the world's single-player owner: its state into `level` (`store`), their file, written
+/// once (its `.dat_old` is the file as it was before this save), then level.dat naming it,
+/// which they load ([`load_owner`]). True if the file was written; if it was not, level.dat is
+/// left as it was, with the legacy `Data.Player` of an older world still in it.
 pub fn save_owner(guest: &Guest, level: &mut Level, world: &Path) -> bool {
     // `MinecraftServer.saveAllChunks`: `saveDataTag(worldData, getSingleplayerProfile().id())`
     // — the server's own profile on every save, never the stale `singleplayer_uuid` a
@@ -136,12 +137,17 @@ pub fn save_owner(guest: &Guest, level: &mut Level, world: &Path) -> bool {
     // then the owner's own, not another player's the world happened to name.
     level.player_uuid = Some(uuid_ints(guest.uuid));
     store(guest, level, None);
+    crate::save::back_up_unreadable_player(&path(world, guest.uuid));
+    if !save(guest, world) {
+        return false;
+    }
     // `saveDataTag`: level.dat carries the profile the player file is named after, so the
-    // file the owner loads next is the one just written.
-    if let Err(e) = level.write(world) {
+    // file the owner loads next is the one just written. Rewriting it drops a legacy
+    // `Data.Player`, which the file now replaces.
+    if let Err(e) = level.write_without_player(world) {
         log::warn!("Horizon: the owner's playerdata is not saved: {e}");
     }
-    save(guest, world)
+    true
 }
 
 /// Move a world that older Horizon builds named by the offline profile to the account's

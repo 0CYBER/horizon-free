@@ -8,6 +8,7 @@ impl Game<'_> {
         entities: &[horizon_client::lan::entity::EntityState],
         spawn: [f64; 3],
     ) -> Vec<HostEvent> {
+        crate::game::dedicated::crash_fixture("resume", || true);
         // Raw transactions finished above. Reborrow current world state only
         // now; no callback captures a TickCtx or an as_guest world swap.
         let clock_rate = self.network_clock_rate();
@@ -51,7 +52,17 @@ impl Game<'_> {
             if !host.hub.packets_paused() {
                 return Some(host);
             }
-            events = self.resume_raw_inbox(&mut host.hub, entities, spawn);
+            // The hub is out of the game here: a panic puts it back.
+            let resumed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.resume_raw_inbox(&mut host.hub, entities, spawn)
+            }));
+            events = match resumed {
+                Ok(events) => events,
+                Err(payload) => {
+                    self.lan = Some(host);
+                    std::panic::resume_unwind(payload);
+                }
+            };
         }
     }
 }

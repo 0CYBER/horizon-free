@@ -543,3 +543,52 @@ fn a_store_that_could_not_be_opened_fails_instead_of_falling_back() {
         1
     );
 }
+
+/// A store whose write panics, as an encoding mod can.
+struct PanickingStore;
+impl Backend for PanickingStore {
+    fn load_chunk(&self, _: i32, _: i32, _: &BackendContext<'_>) -> Result<Option<BackendChunk>> {
+        Ok(None)
+    }
+    fn read_tag(&self, _: &str, _: i32, _: i32) -> Result<Option<NamedTag>> {
+        Ok(None)
+    }
+    fn write(&self, folder: &str, _: &[((i32, i32), BackendRecord<'_>)]) -> Result<()> {
+        panic!("store write panic in {folder}");
+    }
+    fn region_chunks(&self, _: i32, _: i32) -> Result<Vec<(i32, i32)>> {
+        Ok(Vec::new())
+    }
+}
+
+/// A write that panics fails the flush instead of leaving it waiting forever, for its
+/// own batch and for the batches queued behind it.
+#[test]
+fn a_panicking_write_fails_the_flush_instead_of_hanging() {
+    let root = tempfile::tempdir().unwrap();
+    let save = Arc::new(SaveDir::with_backend(
+        root.path().to_path_buf(),
+        LevelShape::OVERWORLD,
+        Arc::new(PanickingStore),
+    ));
+    let tag = || Record::Tag(Arc::new(encode(&Chunk::empty(0, 0), registry(), biomes())));
+    save.queue(Folder::Region, vec![((0, 0), tag())], false)
+        .unwrap();
+    save.queue(Folder::Entities, vec![((0, 0), tag())], false)
+        .ok();
+    let (sent, flushed) = std::sync::mpsc::channel();
+    let waiting = Arc::clone(&save);
+    std::thread::spawn(move || sent.send(waiting.flush().map_err(|e| e.to_string())));
+    let flushed = flushed
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the flush still waits after the writer panicked");
+    assert!(flushed.is_err(), "a panicked write was reported durable");
+    assert_eq!(save.active_chunk_writes(), 0);
+    // The queued chunk stays readable from the pending writes: it never reached the store.
+    assert!(
+        save.pending
+            .lock()
+            .unwrap()
+            .contains_key(&(Folder::Region, 0, 0))
+    );
+}

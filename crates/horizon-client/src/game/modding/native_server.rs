@@ -527,27 +527,24 @@ impl Game<'_> {
         {
             return false;
         }
-        let Some(mut host) = self.lan.take() else {
-            return false;
-        };
-        let index = host.hub.guests.iter().position(|g| {
-            g.is_fake()
-                && g.uuid == player.fields().uuid
-                && g.entity_id as u32 == player.fields().entity.id()
-                && host
-                    .hub
-                    .holder_guest(g.uuid, &g.dimension)
-                    .is_some_and(|owner| owner.conn == g.conn)
-        });
-        let removed = if let Some(index) = index {
+        self.with_lan_lifted(|game, host| {
+            let index = host.hub.guests.iter().position(|g| {
+                g.is_fake()
+                    && g.uuid == player.fields().uuid
+                    && g.entity_id as u32 == player.fields().entity.id()
+                    && host
+                        .hub
+                        .holder_guest(g.uuid, &g.dimension)
+                        .is_some_and(|owner| owner.conn == g.conn)
+            });
+            let Some(index) = index else {
+                return false;
+            };
             let guest = host.hub.guests.remove(index);
-            self.cleanup_fake_player(&mut host, &guest);
+            game.cleanup_fake_player(host, &guest);
             true
-        } else {
-            false
-        };
-        self.lan = Some(host);
-        removed
+        })
+        .unwrap_or(false)
     }
 
     /// A fake player acts as a player does, through the game's own path for the action
@@ -747,20 +744,18 @@ impl Game<'_> {
 
     /// Drop the fake players belonging to a level as it closes.
     pub(super) fn remove_level_fake_players(&mut self, dimension: &str) {
-        let Some(mut host) = self.lan.take() else {
-            return;
-        };
-        let mut i = 0;
-        while i < host.hub.guests.len() {
-            let g = &host.hub.guests[i];
-            if g.is_fake() && g.dimension == dimension {
-                let guest = host.hub.guests.remove(i);
-                self.cleanup_fake_player(&mut host, &guest);
-            } else {
-                i += 1;
+        self.with_lan_lifted(|game, host| {
+            let mut i = 0;
+            while i < host.hub.guests.len() {
+                let g = &host.hub.guests[i];
+                if g.is_fake() && g.dimension == dimension {
+                    let guest = host.hub.guests.remove(i);
+                    game.cleanup_fake_player(host, &guest);
+                } else {
+                    i += 1;
+                }
             }
-        }
-        self.lan = Some(host);
+        });
     }
 
     /// Whether a live player handle names a connectionless actor.

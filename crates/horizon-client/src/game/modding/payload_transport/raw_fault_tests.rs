@@ -174,6 +174,102 @@ fn a_failing_raw_handler_rolls_back_alone_and_the_next_one_commits() {
     });
 }
 
+const RESUME_NAME: &str = "game::payload_transport::raw_fault_tests::a_crash_resuming_the_inbox_after_a_raw_message_still_saves_the_players";
+
+/// The integrated server panics as it resumes the packets after a raw message (`resume_raw_inbox`,
+/// with the hub out of the game): the hub is put back, so the crash's stop saves the guest.
+#[test]
+#[ignore = "daily"]
+fn a_crash_resuming_the_inbox_after_a_raw_message_still_saves_the_players() {
+    super::tests::require_resources();
+    if super::super::native_entity_refs::tests::run_fresh_cases(
+        RESUME_NAME,
+        "HORIZON_RAW_RESUME_CHILD",
+        &["resume"],
+    ) {
+        return;
+    }
+    // A fresh process for this case alone: no other test sees the fixture.
+    *crate::game::dedicated::TEST_CRASH_FIXTURE_ANY_THREAD
+        .lock()
+        .unwrap() = Some(("resume", 1));
+    let log = Log::default();
+    let step = Box::new(Declares(Arc::new(Step {
+        name: "resumeprobe",
+        fails: false,
+        log: log.clone(),
+    })));
+    let mods = vec![ModEntry::new("resumeprobe", step)].into();
+    mod_platform::testing::with_mods(mods, || {
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            game.settings.render_distance = 2;
+            game.settings.simulation_distance = 2;
+            let options = horizon_client::title::WorldOptions {
+                world_type: horizon_client::save::WorldPreset::Flat,
+                ..Default::default()
+            };
+            game.open_integrated(
+                "raw_resume",
+                Some("Raw resume"),
+                Some(1),
+                true,
+                Some(&options),
+            )
+            .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !game
+                .remote
+                .as_ref()
+                .is_some_and(|r| r.logged_in && r.joined)
+            {
+                game.poll_remote().unwrap();
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let server = game.integrated.as_ref().unwrap();
+            let port = server
+                .call(|server| {
+                    server.publish(super::super::lan::LanSettings {
+                        port: 0,
+                        guest_commands: false,
+                        force_game_mode: false,
+                    })
+                })
+                .expect("integrated server answered publication request")
+                .unwrap();
+            let mut peer = connect_vanilla_peer(port);
+            let uuid = horizon_protocol::crypto::offline_uuid(PLAYER);
+            let file = server
+                .call(move |server| horizon_client::lan::playerdata::path(&server.world_root, uuid))
+                .unwrap();
+            let _ = std::fs::remove_file(&file);
+            peer.send(
+                &play::Serverbound::CustomPayload(cfg::CustomPayload {
+                    channel: CHANNEL.into(),
+                    data: vec![1],
+                })
+                .encode(),
+            )
+            .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !game.integrated.as_ref().unwrap().stopped() {
+                let _ = game.poll_remote();
+                assert!(Instant::now() < deadline, "the server crashed and stopped");
+                std::thread::yield_now();
+            }
+            let failure = game.integrated.take().unwrap().stop().unwrap_err();
+            assert!(
+                failure.to_string().contains("crash fixture at resume"),
+                "{failure}"
+            );
+            assert_eq!(log.lock().unwrap().len(), 1, "the raw message was handled");
+            assert!(file.exists(), "the crash's stop saved the guest");
+            drop(peer);
+            let _ = game.leave_server(None);
+        });
+    });
+}
+
 fn await_reply(c: &mut Connection, round: u8) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {

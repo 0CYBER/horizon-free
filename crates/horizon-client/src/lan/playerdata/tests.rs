@@ -518,6 +518,33 @@ fn a_save_cut_off_between_its_renames_loads_the_dat_old() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The owner's save writes their file once: its `.dat_old` is the file from before the save,
+/// not a copy the same save wrote a moment before.
+#[test]
+fn the_owners_save_writes_their_file_once() {
+    let owner = 0x0123_4567_89ab_cdef_0123_4567_89ab_cdef;
+    let dir = world("once");
+    save(&holding(owner, "minecraft:diamond", 5), &dir);
+    let mut level = Level::default();
+    assert!(save_owner(
+        &holding(owner, "minecraft:gold_ingot", 7),
+        &mut level,
+        &dir
+    ));
+    let items = |file: &Path| {
+        let mut level = Level::default();
+        level.read_player(&read_dat(file).unwrap());
+        let mut g = guest();
+        apply(&mut g, &level, &Default::default());
+        first_item(&g).map(|(item, n)| (item.to_owned(), n))
+    };
+    let file = path(&dir, owner);
+    assert_eq!(items(&file), Some(("minecraft:gold_ingot".into(), 7)));
+    let old = file.with_extension("dat_old");
+    assert_eq!(items(&old), Some(("minecraft:diamond".into(), 5)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn the_owner_leaving_saves_the_file_it_loads() {
     // The last autosave wrote both files with a diamond; the owner leaves
