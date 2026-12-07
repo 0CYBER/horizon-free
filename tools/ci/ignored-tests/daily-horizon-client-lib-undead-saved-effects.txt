@@ -1,0 +1,3 @@
+# Saved Poison and Regeneration tick on an undead mob (#20836): prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client-lib mobs::ai::poison_effect_tests::saved_poison_and_regeneration_tick_on_undead_mobs lib daily resources
