@@ -334,10 +334,16 @@ impl Game<'_> {
                         return;
                     };
                     host.hub.ack(conn, a.sequence);
-                    // ServerPlayerGameMode.abortDestroyBlock clears the dig and the crack; the
-                    // clock `destroy_pos` names is left to the next START (arismoko/horizon#4124).
+                    // handleBlockBreakAction: from out of reach ("too far") an ABORT still ends
+                    // a dig in progress (isDestroyingBlock), and does nothing else.
+                    let digging = host.play.get(&conn).is_some_and(|p| p.digging.is_some());
+                    if !digging && !host.hub.guests.update(gi, |g| g.may_reach_block(a.pos)) {
+                        return;
+                    }
+                    // ServerPlayerGameMode.abortDestroyBlock clears the dig and the crack, and
+                    // sends the guest no block (the ack settles its prediction); the clock
+                    // `destroy_pos` names is left to the next START (arismoko/horizon#4124).
                     host.play.entry(conn).or_default().dig_ended();
-                    host.hub.send_block_correction(conn, &self.world, a.pos);
                     self.guest_crack_progress(conn, a.pos, -1);
                     let Some(host) = self.lan.as_ref() else {
                         return;
