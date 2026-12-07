@@ -1017,10 +1017,12 @@ pub fn adventure_lines(
 /// `MobEffectInstance(BAD_OMEN, 120000, amplifier)`, listed as
 /// `PotionContents.addPotionTooltip` lists it, in the colour of Bad Omen's
 /// category (NEUTRAL, blue). An ominous bottle without the component has the
-/// item's default amplifier, 0.
+/// item's default amplifier, 0. The duration counts at `tick_rate`
+/// (`TooltipContext.tickRate`).
 pub fn ominous_bottle_line(
     stack: &ItemStack,
     display: &TooltipDisplay,
+    tick_rate: f32,
     translate: &dyn Fn(&str) -> Option<String>,
 ) -> Option<(String, u32)> {
     const BAD_OMEN_TICKS: i32 = 120_000;
@@ -1046,7 +1048,7 @@ pub fn ominous_bottle_line(
             &[line, Text::literal(potency)],
         );
     }
-    let duration = Text::literal(crate::brewing::format_duration(BAD_OMEN_TICKS));
+    let duration = Text::literal(crate::brewing::format_tick_duration(BAD_OMEN_TICKS, tick_rate));
     let line = format_translation(&text("potion.withDuration", "%s (%s)"), &[line, duration]);
     Some((line.plain(), rgba(85, 85, 255, 255)))
 }
@@ -1114,11 +1116,13 @@ fn effect_modifier_lines<'a>(
 /// `SuspiciousStewEffects.addToTooltip`: only with the creative tooltip flag,
 /// the stew's effects as `PotionContents.addPotionTooltip` lists them (each in
 /// its `MobEffectCategory` colour, "No Effects" for none), then their
-/// attribute modifiers.
+/// attribute modifiers. The durations count at `tick_rate`
+/// (`TooltipContext.tickRate`).
 pub fn stew_lines(
     stack: &ItemStack,
     creative: bool,
     display: &TooltipDisplay,
+    tick_rate: f32,
     translate: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(String, u32)> {
     let effects = stack.data().map_or(&[][..], |d| &d.stew_effects[..]);
@@ -1135,7 +1139,7 @@ pub fn stew_lines(
     }
     // `Entry.createEffectInstance`: amplifier 0.
     let entries = effects.iter().map(|(id, duration)| (&**id, *duration, 0));
-    let mut lines: Vec<(String, u32)> = crate::brewing::effect_lines(entries, 1.0, translate)
+    let mut lines: Vec<(String, u32)> = crate::brewing::effect_lines(entries, 1.0, tick_rate, translate)
         .into_iter()
         .map(|(line, category)| {
             // MobEffectCategory.getTooltipFormatting: harmful red, else blue.
@@ -1335,6 +1339,9 @@ pub fn detail_lines(
 ) -> Vec<String> {
     let text = |key: &str| translate(key).unwrap_or_else(|| key.to_owned());
     let path = stack.item.trim_start_matches("minecraft:");
+    // `SessionSearchTrees` builds these with `TooltipContext.of(registries)`,
+    // whose tick rate is 20 whatever `/tick rate` says.
+    const SEARCH_TICK_RATE: f32 = 20.0;
     let mut lines = Vec::new();
     lines.extend(
         smithing_template_lines(stack, translate)
@@ -1356,7 +1363,7 @@ pub fn detail_lines(
             _ => 1.0,
         };
         lines.extend(
-            crate::brewing::tooltip(stack, scale, translate)
+            crate::brewing::tooltip(stack, scale, SEARCH_TICK_RATE, translate)
                 .into_iter()
                 .map(|l| l.0),
         );
@@ -1404,7 +1411,7 @@ pub fn detail_lines(
     );
     lines.extend(modifier_lines.into_iter().map(|(line, _)| line));
     lines.extend(added.into_iter().map(|(text, _)| text.plain()));
-    lines.extend(ominous_bottle_line(stack, &display, translate).map(|l| l.0));
+    lines.extend(ominous_bottle_line(stack, &display, SEARCH_TICK_RATE, translate).map(|l| l.0));
     lines
 }
 
@@ -1831,7 +1838,7 @@ mod tests {
         };
         let (blue, red) = (rgba(85, 85, 255, 255), rgba(255, 85, 85, 255));
         let lines = |stack: &ItemStack, creative: bool| {
-            stew_lines(stack, creative, &tooltip_display(stack), &translate)
+            stew_lines(stack, creative, &tooltip_display(stack), 20.0, &translate)
         };
         let mut stew = ItemStack::new("minecraft:suspicious_stew", 1);
         // The item's default, an empty list.
@@ -1901,11 +1908,11 @@ mod tests {
                 .to_owned(),
             )
         };
-        let duration = crate::brewing::format_duration(120_000);
+        let duration = crate::brewing::format_tick_duration(120_000, 20.0);
         let blue = rgba(85, 85, 255, 255);
         // The item's default amplifier, 0: no potency.
         let mut bottle = ItemStack::new("minecraft:ominous_bottle", 1);
-        let line = |s: &ItemStack| ominous_bottle_line(s, &tooltip_display(s), &lang);
+        let line = |s: &ItemStack| ominous_bottle_line(s, &tooltip_display(s), 20.0, &lang);
         assert_eq!(
             line(&bottle),
             Some((format!("Bad Omen ({duration})"), blue))
@@ -1941,7 +1948,7 @@ mod tests {
             other => lang(other),
         };
         assert_eq!(
-            ominous_bottle_line(&bottle, &tooltip_display(&bottle), &numbered).map(|l| l.0),
+            ominous_bottle_line(&bottle, &tooltip_display(&bottle), 20.0, &numbered).map(|l| l.0),
             Some(format!("{duration}: Bad Omen IV"))
         );
         bottle.data_mut().set_other(
