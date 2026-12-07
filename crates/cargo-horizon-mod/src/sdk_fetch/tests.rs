@@ -125,7 +125,9 @@ fn build_data_comes_from_the_signed_sdk_once_and_only_from_it() {
     let project = tempfile::tempdir().unwrap();
     // A build with no SDK release is refused by name.
     let other = "89abcdef0123456789abcdef0123456789abcdef";
-    let error = build_data_from(&base, &trusting(key), project.path(), other).unwrap_err();
+    let error = build_data_from(&base, &trusting(key), project.path(), other)
+        .unwrap_err()
+        .to_string();
     assert!(
         error.starts_with(&format!(
             "game build {other} has no signed SDK (release sdk-{other}): "
@@ -135,7 +137,9 @@ fn build_data_comes_from_the_signed_sdk_once_and_only_from_it() {
     // An archive that is not the one sdk.json lists leaves no build data.
     let archive = fs::read(folder.join(build_data::ARCHIVE)).unwrap();
     fs::write(folder.join(build_data::ARCHIVE), b"not the archive").unwrap();
-    let error = build_data_from(&base, &trusting(key), project.path(), BUILD).unwrap_err();
+    let error = build_data_from(&base, &trusting(key), project.path(), BUILD)
+        .unwrap_err()
+        .to_string();
     assert!(error.starts_with(&format!("sdk-{BUILD}: ")), "{error}");
     let entry = project.path().join(CACHE).join(BUILD);
     assert_eq!(data_folders(&entry).count(), 0);

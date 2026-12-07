@@ -124,7 +124,6 @@ impl Fixture {
             keys: self.keys().to_vec(),
             kept_keys: self.keys().to_vec(),
             listed: Vec::new(),
-            checked: false,
         }
     }
 
@@ -903,7 +902,7 @@ fn kept_entries_follow_todays_roles_without_a_current_list() {
     fs::remove_dir_all(&base_dir).unwrap();
     let read_under = |snapshot| read_in(&kept, Ok(snapshot));
     let (base, commit) = read_under(superseded()).unwrap();
-    assert!(base.checked && base.listed.is_empty() && base.keys.is_empty());
+    assert!(base.listed.is_empty() && base.keys.is_empty());
     assert_eq!(commit, COMMIT);
     // Records that can't be read: nothing to check by, so nothing kept is used.
     assert!(read_in(&kept, Err("roles.json is damaged".into())).is_err());
@@ -914,13 +913,6 @@ fn kept_entries_follow_todays_roles_without_a_current_list() {
     let mut rotated = crate::dist::tests::Keys::new().snapshot(serde_json::json!([]));
     rotated.releases = Some(Record::Superseded { epoch: 0 });
     assert!(read_under(rotated).is_err());
-    // The bare built-in root: no roles to check by, so as it always was.
-    let mut bare = roles.snapshot(serde_json::json!([]));
-    bare.roles = horizon_release_sign::dist::Roles::from_root(roles.root());
-    bare.releases = None;
-    let (base, commit) = read_under(bare).unwrap();
-    assert!(!base.checked);
-    assert_eq!(commit, COMMIT);
 }
 
 /// A Nightly the lists offer is published under its full version only: its index is read there.
@@ -1164,8 +1156,8 @@ fn a_refused_override_sends_no_sdk_request() {
     );
 }
 
-/// With a current list, a kept build id is used only while that list or today's keys still vouch
-/// for the index it was read from; with none, as it is, offline.
+/// A kept build id is used only while the current list or today's keys still vouch for the index
+/// it was read from; with neither, it isn't used.
 #[test]
 fn a_kept_build_id_follows_the_current_list() {
     let fixture = Fixture::new();
@@ -1191,7 +1183,6 @@ fn a_kept_build_id_follows_the_current_list() {
         listed,
         kept_keys: keys.clone(),
         keys,
-        checked: true,
         ..fixture.base()
     };
     let read = |base: &Base| build_of_in(&kept, version, base);
@@ -1206,13 +1197,13 @@ fn a_kept_build_id_follows_the_current_list() {
     assert!(read(&current(other, fixture.keys().to_vec())).is_err());
     let rotated = vec![SigningKey::generate().unwrap().0.public()];
     assert!(read(&current(vec![], rotated)).is_err());
-    // No current list: as it always was.
+    // No list and no keys: nothing vouches for it.
     let none = Base {
         keys: Vec::new(),
         kept_keys: Vec::new(),
         ..fixture.base()
     };
-    assert_eq!(read(&none).unwrap(), COMMIT);
+    assert!(read(&none).is_err());
 }
 
 /// A kept surface whose bytes the index no longer lists is fetched again, even at the same size.
@@ -1263,12 +1254,12 @@ fn unreadable_records_use_nothing_kept() {
         from: fixture.base().from,
         ..reader()
     };
-    assert!(base.checked && base.kept_keys.is_empty());
+    assert!(base.kept_keys.is_empty());
     assert!(fetch(&base).is_err());
 }
 
-/// With a current list, stamped slices are used only while that list and today's keys still
-/// vouch for them; with none, the stamps alone serve, offline.
+/// Stamped slices are used only while the current list and today's keys still vouch for them; with
+/// neither, the stamps alone don't serve.
 #[test]
 fn stamped_slices_follow_the_current_list() {
     let fixture = Fixture::new();
@@ -1292,7 +1283,6 @@ fn stamped_slices_follow_the_current_list() {
         listed,
         kept_keys: keys.clone(),
         keys,
-        checked: true,
         ..fixture.base()
     };
     assert!(fetch(&current(vec![], fixture.keys().to_vec())).is_ok());
@@ -1315,7 +1305,7 @@ fn stamped_slices_follow_the_current_list() {
         kept_keys: Vec::new(),
         ..fixture.base()
     };
-    assert!(fetch(&none).is_ok());
+    assert!(fetch(&none).is_err());
 }
 
 /// A cache miss downloads new bytes, so it needs a current list as any new download does: an index
@@ -1334,7 +1324,6 @@ fn a_cache_miss_needs_a_current_list() {
     // As the reader gives it under a superseded list: today's roles' keys for what is kept only.
     let superseded = Base {
         keys: Vec::new(),
-        checked: true,
         ..fixture.base()
     };
     let index = |base: &Base| index_in(&fixture.kept(), base, COMMIT);

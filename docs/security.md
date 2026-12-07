@@ -135,7 +135,7 @@ and any host only serves the bytes. This section says what is enforced today and
 
 **Enforced today: the mod registry's index only.** `horizon-release-sign` has the verifier
 (`horizon_release_sign::dist`), a client's record store (`dist_store`), the root's public key (`root-keys.txt`, 1 of
-1) and the tools to make, sign and check lists (`make-list`, `sign-list`, `verify-list`), with tests.
+1), the published `roles-1.json` that every client builds in and starts from, and the tools to make, sign and check lists (`make-list`, `sign-list`, `verify-list`), with tests.
 - The launcher reads the registry index only as `registry.json` pins it: no verified list, no index.
 - The game reads the index the launcher verified, by the copy of its pin in `mod-browser/v2/record.json`, and checks
   only the digest. It can't link the verifier (`docs/layers.md`: the game is in the engine layer).

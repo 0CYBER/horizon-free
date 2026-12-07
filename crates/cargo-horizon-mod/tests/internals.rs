@@ -49,6 +49,8 @@ impl Project {
             .current_dir(&self.dir)
             // An SDK base with no releases: nothing is downloaded.
             .env("HORIZON_SDK_BASE", self.dir.join("no-sdk"))
+            .env(kept_sdk::trusted_key().0, kept_sdk::trusted_key().1)
+            .env("HORIZON_HOME", self.dir.join("home"))
             .output()
             .unwrap()
     }
@@ -341,6 +343,169 @@ fn unreadable_new_catalog_does_not_move_either_pin_or_hashes() {
         fs::read_to_string(project.dir.join("Cargo.toml")).unwrap(),
         cargo
     );
+}
+
+/// The old pin's build data that nothing current vouches for, with no release left to fetch it
+/// from, doesn't hold `update` back: the reason is shown once, the new catalog's signatures are
+/// taken, uncompared, and the pin moves.
+#[test]
+#[ignore = "daily"]
+fn update_moves_past_an_old_catalog_nothing_vouches_for() {
+    let project = Project::new(
+        "unvouched-old",
+        "internals = [{ path = 'horizon_client::game::Game', hash = '0000' }]\n",
+    );
+    // Kept from before the signed lists: no signature vouches for it any more.
+    let old = project.dir.join(".horizon/cache").join(OLD);
+    fs::remove_file(old.join("SHA256SUMS.sig")).unwrap();
+    // A base that answers it has no such release.
+    fs::create_dir_all(project.dir.join("no-sdk")).unwrap();
+    let report = success(&project.run(&["update", "--horizon", NEW]));
+    let reason = format!("Not compared with Horizon {OLD}: ");
+    assert_eq!(report.matches(&reason).count(), 1, "{report}");
+    assert!(
+        report.find(&reason) < report.find("not compared: "),
+        "{report}"
+    );
+    // The whole line: the message and the base's answer, with the missing file named.
+    let line = report
+        .lines()
+        .find(|line| line.starts_with(&reason))
+        .unwrap();
+    let missing = project.dir.join("no-sdk").join(format!("sdk-{OLD}"));
+    let missing = missing.join("SHA256SUMS");
+    let prefix = format!(
+        "{reason}its build data can't be used or fetched again (game build {OLD} has no signed SDK \
+         (release sdk-{OLD}): {}: ",
+        missing.display()
+    );
+    assert!(line.starts_with(&prefix), "{line}\n{prefix}");
+    assert!(line.ends_with(')') && !line.contains("  "), "{line}");
+    assert!(
+        report.contains(
+            "not compared: horizon_client::game::Game (the old build's signatures are unavailable)\n  → struct Game<'a> { world: World }\n"
+        ),
+        "{report}"
+    );
+    let manifest = project.manifest();
+    assert_eq!(manifest.native.unwrap().horizon, NEW);
+    assert_eq!(manifest.internals[0].hash.as_deref(), Some("1111"));
+}
+
+/// An old release whose metadata is still served and verifies, while every host lacks its build
+/// data, doesn't hold `update` back either: fetching the metadata again replaces the kept entry,
+/// and nothing can verify the old catalog any more.
+#[test]
+#[ignore = "daily"]
+fn update_moves_past_an_old_release_without_its_build_data() {
+    let project = Project::new(
+        "old-without-data",
+        "internals = [{ path = 'horizon_client::game::Game', hash = '0000' }]\n",
+    );
+    let old = project.dir.join(".horizon/cache").join(OLD);
+    let release = project.dir.join("no-sdk").join(format!("sdk-{OLD}"));
+    fs::create_dir_all(&release).unwrap();
+    for name in ["sdk.json", "surface.json", "SHA256SUMS", "SHA256SUMS.sig"] {
+        fs::copy(old.join(name), release.join(name)).unwrap();
+    }
+    // Nothing vouches for the kept entry any more: its metadata is fetched again.
+    fs::remove_file(old.join("SHA256SUMS.sig")).unwrap();
+    let report = success(&project.run(&["update", "--horizon", NEW]));
+    let reason = format!("Not compared with Horizon {OLD}: ");
+    assert_eq!(report.matches(&reason).count(), 1, "{report}");
+    assert!(report.contains("build-data.tar.xz"), "{report}");
+    assert!(
+        report.contains("not compared: horizon_client::game::Game"),
+        "{report}"
+    );
+    let manifest = project.manifest();
+    assert_eq!(manifest.native.unwrap().horizon, NEW);
+    assert_eq!(manifest.internals[0].hash.as_deref(), Some("1111"));
+}
+
+/// An old release that is still served but fails its checks holds `update` back: only a release
+/// every host lacks lets the mod move past its old catalog. The manifest stays as it was.
+#[test]
+#[ignore = "daily"]
+fn update_stops_on_an_old_archive_that_fails_its_checks() {
+    let project = Project::new(
+        "corrupt-old",
+        "internals = [{ path = 'horizon_client::game::Game', hash = '0000' }]\n",
+    );
+    // The old build data is unstamped, so it is unpacked again from its signed release.
+    let old = project.dir.join(".horizon/cache").join(OLD);
+    let data = fs::read_dir(&old)
+        .unwrap()
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("build-data-")
+        })
+        .unwrap()
+        .path();
+    fs::remove_file(data.join(".archive.sha256")).unwrap();
+    // The host serves that release, its archive altered at the size its `sdk.json` lists.
+    let release = project.dir.join("no-sdk").join(format!("sdk-{OLD}"));
+    fs::create_dir_all(&release).unwrap();
+    fs::write(release.join("build-data.tar.xz"), "build dat!").unwrap();
+    let manifest = fs::read(project.dir.join(MANIFEST)).unwrap();
+    let output = project.run(&["update", "--horizon", NEW]);
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("build-data.tar.xz does not match its checksum"),
+        "{error}"
+    );
+    assert_eq!(fs::read(project.dir.join(MANIFEST)).unwrap(), manifest);
+}
+
+/// Under a `HORIZON_SDK_BASE` override with no releases list stored, a new SDK download is refused
+/// with the way to get the list: one run without the override.
+#[test]
+#[ignore = "daily"]
+fn a_new_download_under_an_override_says_to_run_once_without_it() {
+    const OTHER: &str = "fedcba9876543210fedcba9876543210fedcba98";
+    let project = Project::new("override-no-list", "");
+    // Pinned to a build with nothing kept: its catalog is a new download.
+    fs::write(
+        project.dir.join(MANIFEST),
+        project.text().replace(OLD, OTHER),
+    )
+    .unwrap();
+    let manifest = project.text();
+    // A release the override offers, which only the current list's keys could authorise.
+    let release = project.dir.join("no-sdk").join(format!("sdk-{OTHER}"));
+    fs::create_dir_all(&release).unwrap();
+    for name in ["SHA256SUMS", "SHA256SUMS.sig", "sdk.json"] {
+        fs::write(release.join(name), "").unwrap();
+    }
+    // Without the run's throwaway SDK key: only the built-in roles' release key is trusted.
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-horizon-mod"))
+        .args([
+            "horizon-mod",
+            "internals",
+            "add",
+            "horizon_client::game::Game",
+        ])
+        .current_dir(&project.dir)
+        .env("HORIZON_SDK_BASE", project.dir.join("no-sdk"))
+        .env("HORIZON_HOME", project.dir.join("home"))
+        .env_remove(kept_sdk::trusted_key().0)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("run once without HORIZON_SDK_BASE to fetch the current one"),
+        "{error}"
+    );
+    assert_eq!(project.text(), manifest);
 }
 
 #[cfg(unix)]
