@@ -357,6 +357,68 @@ fn the_server_list_is_the_games_and_says_restarting_while_it_is_down() {
 }
 
 #[test]
+fn a_port_check_or_a_ping_that_hangs_up_logs_nothing() {
+    let dir = temp_dir("hang-up");
+    let secret = super::secret(&dir).unwrap();
+    let game = FakeGame::start(&secret);
+    let mut config = Config::default();
+    config.server.online_mode = false;
+    config.server.bind = "127.0.0.1".into();
+    config.server.port = free_port();
+    config.proxy.game_port = game.port;
+    let port = config.server.port;
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = lines.clone();
+    let proxy = start(&dir, &config, move |_, line| {
+        log.lock().unwrap().push(line.to_owned())
+    })
+    .unwrap();
+    let hello = |intent| {
+        handshake::Serverbound::Intention(handshake::Intention {
+            protocol: wire::PROTOCOL_VERSION,
+            host: "localhost".into(),
+            port,
+            intent,
+        })
+        .encode()
+    };
+    let open = &proxy.inner.admission.open;
+    let settled = || {
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while open.load(Ordering::SeqCst) != 0 && std::time::Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // A hosting panel's port check: connect, then close.
+    drop(TcpStream::connect(("127.0.0.1", port)).unwrap());
+    settled();
+    // A server list that takes the answer and closes without a ping.
+    let mut c = Connection::connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+    c.send(&hello(handshake::STATUS)).unwrap();
+    c.send(&status::Serverbound::StatusRequest(wire::Empty).encode())
+        .unwrap();
+    c.recv().unwrap();
+    drop(c);
+    settled();
+    // A real fault, still logged, marks when the proxy has had its say on the two before.
+    let mut c = Connection::connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+    c.send(&hello(handshake::STATUS)).unwrap();
+    for _ in 0..2 {
+        c.send(&status::Serverbound::StatusRequest(wire::Empty).encode())
+            .unwrap();
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while lines.lock().unwrap().is_empty() && std::time::Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("a second status request"), "{lines:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_proxy_keeps_the_server_list_disabled() {
     let dir = temp_dir("status-disabled");
     let mut config = Config::default();
