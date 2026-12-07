@@ -101,7 +101,7 @@
 //! behaviours.use_without_item(&mut level, &mut ticks, state, block_hit, player_context);
 //! behaviours.player_destroy_block(&mut level, &mut ticks, pos, creative, correct_tool, None);
 //! // Falling-block entity landed:
-//! behaviours.falling_block_landed(&mut level, &mut ticks, landing_pos, carried_state, false);
+//! behaviours.falling_block_landed(&mut level, &mut ticks, landing_pos, carried_state, false, false);
 //! ```
 use crate::{
     dimension_type::DimensionFacts,

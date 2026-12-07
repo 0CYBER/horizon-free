@@ -1447,6 +1447,7 @@ fn sand_falls_and_concrete_solidifies() {
         BlockPos::new(0, 1, 0),
         powder,
         false,
+        false,
     );
     assert_eq!(
         landing,

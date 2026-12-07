@@ -75,7 +75,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
 impl Behaviours {
     /// The landing branch of `FallingBlockEntity.tick`, called by the caller's
     /// falling-block entity once it is on the ground (or stuck in water as
-    /// concrete powder). `state` is the carried block state.
+    /// concrete powder). `state` is the carried block state; `silent` is the
+    /// entity's `Entity.isSilent`, which mutes `AnvilBlock.onLand`.
     pub fn falling_block_landed<L: LevelAccess + ?Sized>(
         &self,
         level: &mut L,
@@ -83,6 +84,7 @@ impl Behaviours {
         pos: BlockPos,
         state: BlockStateId,
         stuck_in_water: bool,
+        silent: bool,
     ) -> Landing {
         let mut sim = self.sim(level, ticks);
         let current = sim.state(pos);
@@ -129,7 +131,8 @@ impl Behaviours {
             {
                 sim.set_block_and_update(pos, self.default_of(solid));
             }
-        } else if self.instance_of(state, Class::Anvil) {
+        } else if self.instance_of(state, Class::Anvil) && !silent {
+            // AnvilBlock.onLand: no sound from a silent entity.
             sim.level_event(1031, pos, 0);
         }
         Landing::Placed(sim.state(pos))
