@@ -104,6 +104,9 @@ pub(super) struct LanHost {
     pub(super) states_next_entity: Option<u32>,
     /// Last tick's states of the idle mobs and items (game/network/lan_idle.rs).
     pub(super) idle_states: super::lan_idle::IdleStates,
+    /// Pearls from the players' files waiting for their chunks
+    /// (game/network/lan_ender_pearls.rs).
+    pub(super) ender_pearls: Vec<super::lan_ender_pearls::WaitingPearl>,
 }
 
 impl Game<'_> {
@@ -1349,6 +1352,7 @@ impl Game<'_> {
             states: Default::default(),
             states_next_entity: None,
             idle_states: Default::default(),
+            ender_pearls: Vec::new(),
         });
         self.audio.capture = Some(Vec::new());
         Ok(())
@@ -1446,6 +1450,8 @@ impl Game<'_> {
             }
             let _logout = host.hub.hold_player_logout(host.hub.guests[i].uuid);
             let mut g = host.hub.guests.take_for_save(i);
+            // PlayerList.remove: their ender pearls go into their file and leave the world.
+            self.take_ender_pearls(&mut g);
             self.take_parent_vehicle(&mut g);
             self.save_guest(&mut g);
             let Some(host) = self.lan.as_mut() else {
@@ -2365,7 +2371,9 @@ impl Game<'_> {
                     if guest.placed {
                         self.award_leave_game(guest.conn, guest.uuid, &guest.name);
                     }
-                    // PlayerList.remove: the vehicle it alone rides goes too.
+                    // PlayerList.remove: their ender pearls go into their file and leave the
+                    // world, and the vehicle it alone rides goes too.
+                    self.take_ender_pearls(&mut guest);
                     self.take_parent_vehicle(&mut guest);
                     self.save_guest(&mut guest);
                     drop(logout);
@@ -3159,6 +3167,8 @@ impl Game<'_> {
         if elsewhere && let Err(e) = self.enter_level(back) {
             log::error!("could not reopen {}: {e}", back.id());
         }
+        // PrepareSpawnTask.Ready.spawn: the ender pearls their file holds, after placeNewPlayer.
+        self.load_and_spawn_ender_pearls(conn);
     }
 
     /// `AsyncPlayerSpawnLocationEvent`: the mods may move a joining player, whose saved place is
@@ -3930,6 +3940,7 @@ mod tests {
             states: Default::default(),
             states_next_entity: None,
             idle_states: Default::default(),
+            ender_pearls: Vec::new(),
         });
         for (block, expected) in [
             ("minecraft:ladder", false),
@@ -6383,6 +6394,7 @@ mod merchant_packet_tests {
                 states: Default::default(),
                 states_next_entity: None,
                 idle_states: Default::default(),
+                ender_pearls: Vec::new(),
             });
 
             use crate::game::trading::MerchantState;
