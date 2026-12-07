@@ -110,6 +110,9 @@ struct Place {
     pitch: f32,
 }
 
+/// Teleports kept waiting for an accept; older ones are folded into the place.
+const MAX_PENDING_TELEPORTS: usize = 64;
+
 /// A `player_position` the server sent.
 #[derive(Clone, Copy, Debug)]
 struct Teleport {
@@ -997,7 +1000,16 @@ impl ClientSession {
             pitch: r.f32()?,
         };
         let relatives = r.i32()?;
-        self.teleports.lock().unwrap().push_back(Teleport {
+        let mut place = self.place.lock().unwrap();
+        let mut teleports = self.teleports.lock().unwrap();
+        // A client that never accepts would grow the queue with every resend: past the cap, the oldest is
+        // taken as applied (an accept of any later one applies it first anyway).
+        while teleports.len() >= MAX_PENDING_TELEPORTS {
+            if let Some(t) = teleports.pop_front() {
+                *place = t.applied(*place);
+            }
+        }
+        teleports.push_back(Teleport {
             id,
             to,
             relatives,
@@ -2003,6 +2015,32 @@ mod tests {
         assert_eq!(accept(2), ([11.0, -58.0, 13.0], 100.0, 30.0));
         // An unknown id: where the client last was.
         assert_eq!(accept(7), ([11.0, -58.0, 13.0], 100.0, 30.0));
+    }
+
+    #[test]
+    fn teleports_never_accepted_stay_capped_and_still_count_toward_the_place() {
+        use play::relative as rel;
+        let s = in_play();
+        for id in 1..=200 {
+            let p = play::Clientbound::PlayerPosition(play::PlayerPosition {
+                teleport: id,
+                position: [1.0, 0.0, 0.0],
+                delta: [0.0; 3],
+                yaw: 0.0,
+                pitch: 0.0,
+                relatives: rel::X | rel::Y | rel::Z | rel::Y_ROT | rel::X_ROT,
+            });
+            s.clientbound(&p.encode()).unwrap().unwrap();
+        }
+        assert_eq!(s.teleports.lock().unwrap().len(), MAX_PENDING_TELEPORTS);
+        // Accepting the last one applies all 200 moves of one block, the dropped ones included.
+        let mut w = Writer::new();
+        w.varint(200);
+        let (pinned, payload) = s.serverbound(0, w.data).unwrap().unwrap();
+        match play::Serverbound::decode(pinned, &payload).unwrap() {
+            play::Serverbound::AcceptTeleportation(p) => assert_eq!(p.x, 200.0),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
