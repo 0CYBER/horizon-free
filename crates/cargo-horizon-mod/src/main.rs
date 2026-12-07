@@ -518,7 +518,7 @@ fn update(dir: &Path, horizon: Option<&str>) -> Result<(), String> {
         // used, doesn't hold the move back: nothing could verify its catalog. The declarations
         // follow the new catalog, uncompared, after the reason is shown once.
         let old = internals::load_old(dir, &native.horizon)?;
-        let new = internals::load(dir, &horizon)?;
+        let new = internals::load_target(dir, &horizon)?;
         if let Err(why) = &old {
             println!(
                 "Not compared with Horizon {}: its build data can't be used or fetched again ({why})",

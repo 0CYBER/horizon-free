@@ -910,9 +910,9 @@ pub(crate) fn build_data(project: &Path, build: &str) -> Result<PathBuf, String>
     })
 }
 
-/// [`build_data`] for the build a mod moves away from: a [`BuildDataError::MovedOn`] holds only
+/// [`build_data`] for the builds `update` moves between: a [`BuildDataError::MovedOn`] holds only
 /// why, with no newer build looked up to name.
-pub(crate) fn old_build_data(project: &Path, build: &str) -> Result<PathBuf, BuildDataError> {
+pub(crate) fn update_build_data(project: &Path, build: &str) -> Result<PathBuf, BuildDataError> {
     let base = Base::from_env();
     build_data_from(&base, &Trust::read(&base, false)?, project, build)
 }
