@@ -154,6 +154,8 @@ fn a_window_crosses_and_keeps_its_velocity_through_the_acceptance() {
         assert_eq!(player.position, Vec3::new(24.75, 65.0, 8.5));
         assert_eq!(player.velocity, Vec3::new(-0.25, -0.0784, 0.0));
         assert_eq!((game.yaw, game.pitch), (90.0, 0.0));
+        // The relative acceptance keeps the place carried through, so the frame still eases.
+        assert_eq!(game.previous_position, Vec3::new(25.0, 65.0, 8.5));
         let r = game.remote.as_ref().unwrap();
         assert!(!r.is_destroying);
         assert_eq!(r.destroying, Some(([3, 64, 3], 1, 0.0)));
