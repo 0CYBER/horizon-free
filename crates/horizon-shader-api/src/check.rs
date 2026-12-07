@@ -1529,7 +1529,8 @@ fn kind_name(kind: &OptionKind) -> &'static str {
     }
 }
 
-fn cost(module: &naga::Module) -> (usize, usize) {
+/// Counts expressions and texture reads across all functions and entry points in `module`.
+pub fn cost(module: &naga::Module) -> (usize, usize) {
     let functions = module
         .functions
         .iter()
@@ -1634,6 +1635,91 @@ fn overridden(module: &naga::Module) -> (naga::Module, ModuleInfo) {
     (module, info)
 }
 
+fn translate_entry_backends(
+    m: &naga::Module,
+    i: &ModuleInfo,
+    stage: naga::ShaderStage,
+    entry_point: &str,
+    metal: (u8, u8),
+) -> [(&'static str, Option<String>); 3] {
+    let spv = naga::back::spv::write_vec(
+        m,
+        i,
+        &naga::back::spv::Options::default(),
+        Some(&naga::back::spv::PipelineOptions {
+            shader_stage: stage,
+            entry_point: entry_point.to_owned(),
+        }),
+    )
+    .err()
+    .map(|e| e.to_string());
+    let msl = naga::back::msl::write_string(
+        m,
+        i,
+        &naga::back::msl::Options {
+            lang_version: metal,
+            ..Default::default()
+        },
+        &naga::back::msl::PipelineOptions {
+            entry_point: Some((stage, entry_point.to_owned())),
+            ..Default::default()
+        },
+    )
+    .err()
+    .map(|e| e.to_string());
+    let mut hlsl_out = String::new();
+    let hlsl = naga::back::hlsl::Writer::new(
+        &mut hlsl_out,
+        &naga::back::hlsl::Options::default(),
+        &naga::back::hlsl::PipelineOptions {
+            entry_point: Some((stage, entry_point.to_owned())),
+        },
+    )
+    .write(m, i, None)
+    .err()
+    .map(|e| e.to_string());
+    [
+        ("Vulkan (SPIR-V)", spv),
+        ("Metal", msl),
+        ("DirectX 12 (HLSL)", hlsl),
+    ]
+}
+
+/// Translates every entry point of a validated `module` for Vulkan (SPIR-V), Metal (MSL 2.2 and
+/// 2.4, matching the shader-pack check), and DirectX 12 (HLSL).
+///
+/// Callers in the game should wrap this in `crash::contain` so any naga backend panic is contained
+/// without triggering the crash hook.
+pub fn translate_backends(module: &naga::Module, info: &ModuleInfo) -> Result<(), String> {
+    for e in &module.entry_points {
+        let mut errors = Vec::new();
+        for (backend, err) in translate_entry_backends(module, info, e.stage, &e.name, (2, 2)) {
+            if let Some(err) = err {
+                errors.push(format!("{backend} refuses it: {err}"));
+            }
+        }
+        // Also check MSL 2.4 (the higher Metal version the shader-pack path checks).
+        if let Err(err) = naga::back::msl::write_string(
+            module,
+            info,
+            &naga::back::msl::Options {
+                lang_version: (2, 4),
+                ..Default::default()
+            },
+            &naga::back::msl::PipelineOptions {
+                entry_point: Some((e.stage, e.name.clone())),
+                ..Default::default()
+            },
+        ) {
+            errors.push(format!("Metal 2.4 refuses it: {err}"));
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("; "));
+        }
+    }
+    Ok(())
+}
+
 /// Translates every entry point for Vulkan (SPIR-V), Metal and DirectX 12
 /// (HLSL) with each option set, as wgpu does when it builds the pipelines; Metal's shading
 /// language at the version `metal`. A stage the game has `joined` to its own shader is taken with
@@ -1690,45 +1776,7 @@ fn translate(
                     return problems;
                 }
             };
-            let spv = naga::back::spv::write_vec(
-                &m,
-                &i,
-                &naga::back::spv::Options::default(),
-                Some(&naga::back::spv::PipelineOptions {
-                    shader_stage: e.stage,
-                    entry_point: e.name.clone(),
-                }),
-            );
-            let msl = naga::back::msl::write_string(
-                &m,
-                &i,
-                &naga::back::msl::Options {
-                    lang_version: metal,
-                    ..Default::default()
-                },
-                &naga::back::msl::PipelineOptions {
-                    entry_point: Some((e.stage, e.name.clone())),
-                    ..Default::default()
-                },
-            );
-            let mut hlsl = String::new();
-            let hlsl_result = naga::back::hlsl::Writer::new(
-                &mut hlsl,
-                &naga::back::hlsl::Options::default(),
-                &naga::back::hlsl::PipelineOptions {
-                    entry_point: Some((e.stage, e.name.clone())),
-                },
-            )
-            .write(&m, &i, None);
-            let errors = [
-                ("Vulkan (SPIR-V)", spv.err().map(|e| e.to_string())),
-                ("Metal", msl.err().map(|e| e.to_string())),
-                (
-                    "DirectX 12 (HLSL)",
-                    hlsl_result.err().map(|e| e.to_string()),
-                ),
-            ];
-            for (backend, err) in errors {
+            for (backend, err) in translate_entry_backends(&m, &i, e.stage, &e.name, metal) {
                 if let Some(err) = err {
                     problems.push(fail(backend, err));
                 }
