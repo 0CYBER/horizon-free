@@ -1,0 +1,1 @@
+horizon-client game::lan::game_rule_sync_tests::reduced_debug_info_gamerule_reaches_a_servers_players lib daily resources
