@@ -154,8 +154,10 @@ impl Modpack {
         })
     }
 
-    /// Writes the overrides of the pack at `path` into the game folder
-    /// `home`, each checked again.
+    /// Writes the overrides of the pack at `path` into the folder `home`,
+    /// each checked again. A file already there is never written over: it
+    /// refuses the pack, and what was written of it goes again, so nothing
+    /// it didn't write is touched.
     pub fn extract_overrides(path: &Path, home: &Path) -> Result<Vec<PathBuf>, String> {
         let pack = Modpack::read(path)?;
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -192,8 +194,11 @@ impl Modpack {
         if let Some(dir) = target.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        let mut out =
-            std::fs::File::create(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|e| format!("{}: {e}", target.display()))?;
         let copied = std::io::copy(&mut (&mut entry).take(MAX_OVERRIDE + 1), &mut out)
             .map_err(|e| format!("{}: {e}", target.display()))?;
         *total += copied;
@@ -300,6 +305,25 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
         assert_eq!(options, "renderDistance:8\n");
         let corner = home.join(format!("horizon-mods/{STORAGE_DIR}/coords_hud/corner.txt"));
         assert!(corner.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file already where an override goes isn't written over, and the
+    /// error that refuses the pack doesn't take it away either.
+    #[test]
+    fn an_override_never_writes_over_a_file_there() {
+        let dir = scratch("there");
+        let path = write_pack(
+            &dir,
+            PACK,
+            &[("overrides/options.txt", b"renderDistance:8\n")],
+        );
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("options.txt"), "the player's").unwrap();
+        assert!(Modpack::extract_overrides(&path, &home).is_err());
+        let options = std::fs::read_to_string(home.join("options.txt")).unwrap();
+        assert_eq!(options, "the player's");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
