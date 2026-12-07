@@ -95,7 +95,9 @@ PROPERTIES = {
     'white-list': 'false',
     'level-seed': str(SEED),
     'view-distance': '4',
-    'simulation-distance': '4',
+    # Below the view distance's floor of 2: vanilla takes the simulation distance as written and the
+    # Login packet carries it (PlayerList.getSimulationDistance).
+    'simulation-distance': '1',
     'spawn-protection': '0',
     'max-players': '5',
     'motd': '\\u00a7aHorizon \\u00a7rparity \\u00e9t\\u00e9',

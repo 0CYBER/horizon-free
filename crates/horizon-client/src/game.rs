@@ -3221,7 +3221,9 @@ impl Game<'_> {
                 .then_some((0, 0)),
                 viewed: self.viewed_tickets(),
                 view_distance: self.settings.render_distance.clamp(2, 32),
-                simulation_distance: self.settings.simulation_distance.max(2),
+                // As written: DistanceManager.getPlayerTicketLevel floors the level, not the
+                // distance (the integrated server raises its window's option to 2 itself).
+                simulation_distance: self.settings.simulation_distance,
             }
         });
         // The levels' changes are kept only for a listener, so that a tick
