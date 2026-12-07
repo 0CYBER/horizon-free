@@ -117,14 +117,20 @@ impl Game<'_> {
         }
         Ok(())
     }
-    /// `WinScreen.respawn` (`onFinished`) and `removed`: the credits music stops.
-    pub(super) fn close_win_screen(&mut self) -> Result<()> {
-        let Some(win) = self.win.take() else {
-            return Ok(());
-        };
+    /// `WinScreen.removed`: the credits music stops. The screen that was
+    /// open, if one was.
+    pub(super) fn win_screen_removed(&mut self) -> Option<Win> {
+        let win = self.win.take()?;
         let credits = mod_api::client::music::Music::credits();
         self.music
             .stop_playing_music(&credits, None, &mut self.audio);
+        Some(win)
+    }
+    /// `WinScreen.respawn` (`onFinished`) and `removed`: the credits music stops.
+    pub(super) fn close_win_screen(&mut self) -> Result<()> {
+        let Some(win) = self.win_screen_removed() else {
+            return Ok(());
+        };
         match win.finish {
             Finish::Options => self.set_screen(Screen::Options),
             Finish::Closed if self.title.is_some() => self.set_screen(Screen::Playing),

@@ -1060,6 +1060,19 @@ impl Game<'_> {
             self.capture(true);
         }
     }
+    /// `ChatScreen.removed` with the INTERRUPTED reason (another screen, or
+    /// none, took the chat's place): the text left in the box stays the draft.
+    pub(super) fn chat_screen_interrupted(&mut self) {
+        let text = self
+            .ui
+            .chat_screen
+            .as_ref()
+            .map_or_else(String::new, |s| s.value().to_owned());
+        self.keep_chat_draft(&text, ChatExit::Interrupted);
+        self.ui.chat_draft_shown = false;
+        self.ui.chat_screen = None;
+        self.ui.chat.reset_scroll();
+    }
     /// `ChatScreen.removed`: the text left in the box becomes the draft unless
     /// `shouldDiscardDraft` (closed on purpose without Save Chat Drafts, or
     /// sent); blank text discards the draft. A draft still shown unchanged
@@ -1095,15 +1108,7 @@ impl Game<'_> {
         // Another screen took over the open chat (death, a container the
         // server opened): `ChatScreen.removed` runs with the INTERRUPTED reason.
         if self.screen != Screen::Chat && self.ui.chat_screen.is_some() {
-            let text = self
-                .ui
-                .chat_screen
-                .as_ref()
-                .map_or_else(String::new, |s| s.value().to_owned());
-            self.keep_chat_draft(&text, ChatExit::Interrupted);
-            self.ui.chat_draft_shown = false;
-            self.ui.chat_screen = None;
-            self.ui.chat.reset_scroll();
+            self.chat_screen_interrupted();
         }
         if self.screen != Screen::Chat {
             self.ui.in_bed_chat = false;

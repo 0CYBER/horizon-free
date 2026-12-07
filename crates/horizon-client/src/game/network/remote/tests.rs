@@ -1818,6 +1818,103 @@ fn client_menu_close_and_button_click_reach_the_server() {
     });
 }
 
+/// `LocalPlayer.clientSideCloseContainer`: a server's container close takes down whatever
+/// screen is open (Paper's `closeInventory` sends window 0), each as its `removed` lets it
+/// go, and a dead player keeps the death screen.
+#[test]
+#[ignore = "daily"]
+fn a_server_container_close_takes_down_any_screen() {
+    use super::super::{Screen, books::BookScreen, native_entity_refs::tests::with_game};
+    use horizon_client::{containers::BlockEntity, signs::SignData};
+    use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
+
+    with_game(|game| {
+        let (mut reader, _writer) = connect_menu_test(game);
+        spawn_menu_test(game);
+        // The server's position packet makes the player.
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 1,
+            position: [0.5, 65.0, 0.5],
+            delta: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relatives: 0,
+        }))
+        .unwrap();
+        assert!(game.player.is_some());
+        reader
+            .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+            .unwrap();
+        let sent = |reader: &mut horizon_protocol::connection::ConnReader| {
+            let mut packets = Vec::new();
+            while let Ok((id, body)) = reader.recv() {
+                packets.extend(S::decode(id, &body).ok());
+            }
+            packets
+        };
+        let close = |game: &mut super::Game<'_>| {
+            game.handle_packet(C::ContainerClose(play::ContainerClose { container: 0 }))
+                .unwrap();
+        };
+        sent(&mut reader);
+        for screen in [
+            Screen::Creative,
+            Screen::Paused,
+            Screen::Stats,
+            Screen::Advancements,
+        ] {
+            game.set_screen(screen);
+            close(game);
+            assert_eq!(game.screen, Screen::Playing, "{screen:?} stays open");
+        }
+        // AdvancementsScreen.removed tells the server the screen closed.
+        assert!(sent(&mut reader).iter().any(|p| matches!(
+            p,
+            S::SeenAdvancements(seen) if seen.action == 1
+        )));
+
+        // A book the server opened (`ClientboundOpenBookPacket`).
+        game.open_book(BookScreen::View {
+            pages: Vec::new(),
+            page: 0,
+            lectern: None,
+        });
+        close(game);
+        assert!(game.book.is_none());
+
+        // AbstractSignEditScreen.removed sends what was written.
+        let pos = (0, 65, 0);
+        game.world
+            .block_entities
+            .insert(pos, BlockEntity::Sign(SignData::default()));
+        game.remote_open_sign_editor(play::OpenSignEditor {
+            pos: [pos.0, pos.1, pos.2],
+            front: true,
+        });
+        assert!(game.sign_edit.is_some());
+        close(game);
+        assert!(game.sign_edit.is_none());
+        assert!(sent(&mut reader).iter().any(|p| matches!(
+            p,
+            S::SignUpdate(update) if update.pos == [pos.0, pos.1, pos.2] && update.front
+        )));
+
+        // ChatScreen.removed, INTERRUPTED: the typed text stays the draft.
+        game.begin_chat_screen("hello", false);
+        assert_eq!(game.screen, Screen::Chat);
+        close(game);
+        assert_eq!(game.screen, Screen::Playing);
+        assert!(game.ui.chat_screen.is_none());
+        let draft = game.ui.chat_draft.as_ref().map(|d| d.text.as_str());
+        assert_eq!(draft, Some("hello"));
+
+        // `setScreen(null)` for a dying player opens a new DeathScreen.
+        game.set_screen(Screen::Dead);
+        close(game);
+        assert_eq!(game.screen, Screen::Dead);
+    });
+}
+
 /// A client names the level it shows by the server's key, even where `Dim` has
 /// no name for it.
 #[test]
