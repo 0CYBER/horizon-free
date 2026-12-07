@@ -1,7 +1,7 @@
 //! `VillageSiege`: at midnight one night in ten, 20 zombies spawn two ticks
 //! apart near a village 32 blocks from a player standing in it.
 use crate::custom_spawner::{CustomSpawnerLevel, section, sections_to_village};
-use horizon_client::mobs::{Species, raider, spawn_rules};
+use horizon_client::mobs::{Species, spawn_rules};
 use horizon_core::{geometry::Vec3, random::RandomSource};
 use std::collections::HashSet;
 
@@ -28,6 +28,11 @@ pub trait SiegeLevel: CustomSpawnerLevel {
     fn try_to_setup_siege(&mut self) -> bool;
     /// `VillageSiege.trySpawn` ([`try_spawn`]).
     fn try_spawn_siege_zombie(&mut self);
+    /// `VillageSiege.trySpawn`'s zombie: `new Zombie(level)` stands at the world origin and
+    /// `finalizeSpawn` (an event) runs there, at the origin's local difficulty; then
+    /// `snapTo(at, level.random.nextFloat() * 360, 0)` and `addFreshEntityWithPassengers`.
+    /// The new zombie's id, or None when no zombie joined.
+    fn spawn_siege_zombie(&mut self, at: [f64; 3]) -> Option<u32>;
     /// `VillageSiege.findRandomSpawnPos` ([`find_spawn_pos`]).
     fn find_siege_spawn_pos(
         &mut self,
@@ -113,22 +118,16 @@ pub fn try_to_setup<L: SiegeLevel + ?Sized>(l: &mut L) -> bool {
     false
 }
 
-/// `VillageSiege.trySpawn`: one zombie, in a random yaw.
+/// `VillageSiege.trySpawn`: one zombie, finalized where `new Zombie` stands
+/// (the world origin), then snapped to its spot in a random yaw
+/// ([`SiegeLevel::spawn_siege_zombie`]).
 pub fn try_spawn<L: SiegeLevel + ?Sized>(l: &mut L) {
     let centers = l.village_centers();
     let spot = l.siege().spot;
     let Some(at) = l.find_siege_spawn_pos(&centers, spot) else {
         return;
     };
-    let Some(id) = l.spawn_event_mob("minecraft:zombie", at, false, raider::Reason::Event) else {
-        return;
-    };
-    let p = l.parts();
-    let yaw = p.world.random.next_float() * 360.0;
-    if let Some(m) = p.mobs.iter_mut().find(|m| m.id == id) {
-        (m.yaw, m.previous_yaw, m.body_yaw, m.previous_body_yaw) = (yaw, yaw, yaw, yaw);
-        (m.head_yaw, m.previous_head_yaw) = (yaw, yaw);
-    }
+    l.spawn_siege_zombie(at);
 }
 
 /// `ServerLevel.isVillage`: within one section of a village.
