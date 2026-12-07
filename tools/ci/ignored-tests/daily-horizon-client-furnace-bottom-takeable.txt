@@ -1,0 +1,3 @@
+# A hopper under a furnace takes fuel by #furnace_fuel_bottom_takeable: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::machines::can_take_tests::furnace_bottom_takes_fuel_by_the_takeable_tag lib daily resources

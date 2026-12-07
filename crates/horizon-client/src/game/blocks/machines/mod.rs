@@ -605,6 +605,10 @@ impl Containers<'_> {
         }
         self.can_take(view, slot, stack, face)
     }
+    /// `canTakeItemThroughFace`: a composter's bone meal, a brewing stand's bottle, a mod
+    /// container's outputs, and `AbstractFurnaceBlockEntity.canTakeItemThroughFace`, which lets
+    /// the bottom take from the fuel slot only what `#minecraft:furnace_fuel_bottom_takeable`
+    /// holds (the buckets), so a data pack's edit to the tag counts.
     fn can_take(&self, view: &View, slot: usize, stack: &ItemStack, face: Direction) -> bool {
         if let Kind::Composter(level) = view.kind {
             // OutputContainer.canTakeItemThroughFace.
@@ -619,7 +623,11 @@ impl Containers<'_> {
         view.kind != Kind::Furnace
             || face != Direction::Down
             || slot != 1
-            || matches!(&*stack.item, "minecraft:water_bucket" | "minecraft:bucket")
+            || self
+                .items
+                .item_tags
+                .get("minecraft:furnace_fuel_bottom_takeable")
+                .is_some_and(|m| m.contains(&*stack.item))
     }
     /// `HopperBlockEntity.isFullContainer`.
     /// `AbstractContainerMenu.getRedstoneSignalFromContainer`.
@@ -3855,6 +3863,56 @@ mod can_take_tests {
                 .can_take_into(&shelf_view, 0, &book, Direction::Down, &empty_hopper),
             "an empty hopper takes the book"
         );
+    }
+
+    /// `AbstractFurnaceBlockEntity.canTakeItemThroughFace`: the bottom face takes from the fuel
+    /// slot what `#minecraft:furnace_fuel_bottom_takeable` holds, as a data pack leaves it.
+    #[test]
+    #[ignore = "daily"]
+    fn furnace_bottom_takes_fuel_by_the_takeable_tag() {
+        let mut resources = None;
+        let game = server_game(&mut resources);
+        let tag = "minecraft:furnace_fuel_bottom_takeable";
+        let furnace = View {
+            parts: vec![((0, 64, 0), 3)],
+            kind: Kind::Furnace,
+            container: None,
+        };
+        let bucket = ItemStack::new("minecraft:bucket", 1);
+        let water = ItemStack::new("minecraft:water_bucket", 1);
+        let coal = ItemStack::new("minecraft:coal", 1);
+        let takes = |items: &Items, stack: &ItemStack, slot: usize, face: Direction| {
+            Containers {
+                world: &game.world,
+                behaviours: game.res.behaviours(),
+                items,
+                registry: game.pack.assets.registry,
+                brewing: None,
+                mobs: &[],
+            }
+            .can_take(&furnace, slot, stack, face)
+        };
+        let vanilla = game.items();
+        assert!(takes(vanilla, &bucket, 1, Direction::Down));
+        assert!(takes(vanilla, &water, 1, Direction::Down));
+        assert!(!takes(vanilla, &coal, 1, Direction::Down));
+        assert!(
+            takes(vanilla, &coal, 1, Direction::North),
+            "a side takes anything"
+        );
+        assert!(
+            takes(vanilla, &coal, 0, Direction::Down),
+            "the input is not the fuel slot"
+        );
+        // A data pack that swaps the buckets for coal.
+        let mut edited = vanilla.clone();
+        edited.item_tags.insert(
+            tag.to_owned(),
+            std::collections::HashSet::from(["minecraft:coal".to_owned()]),
+        );
+        assert!(takes(&edited, &coal, 1, Direction::Down));
+        assert!(!takes(&edited, &bucket, 1, Direction::Down));
+        assert!(!takes(&edited, &water, 1, Direction::Down));
     }
 
     /// A non-container block entity above a hopper (such as a sign holding lava)
