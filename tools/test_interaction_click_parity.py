@@ -62,7 +62,7 @@ def main():
                            HORIZON_INTERACTION_CLICK_TRACE=trace)
         with (build / 'rust.log').open('w') as log:
             subprocess.run(
-                ['cargo', 'test', '--locked', '--profile', 'fast', '-p', 'horizon-client', '--lib',
+                ['cargo', 'test', '--locked', '-p', 'horizon-client', '--lib',
                  TEST, '--', '--ignored', '--exact'],
                 cwd=lab.ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
                 check=True, timeout=3600)

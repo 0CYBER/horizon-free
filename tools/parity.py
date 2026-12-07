@@ -827,7 +827,7 @@ def selected_builds(artifacts, packages=None):
             continue
         kind, name, profile, selection, examples = artifact
         if profile == "release":
-            # Every harness builds in the fast profile now (tests/test_parity_harness_sources.py): a release record is
+            # Every harness builds in the fast profile now (#19600): a release record is
             # from before, and is built as the harness builds it now, so the harness doesn't compile it in its own time.
             # Removable once every runner's harnesses have run since the move to fast (one full parity-main per
             # runner), and no open branch predates it.
@@ -1153,6 +1153,12 @@ def describe_target_sizes(sizes):
     return f"build folder after the prebuild: {gib(sum(sizes.values()))} ({parts})"
 
 
+def describe_free_disk(target):
+    """The free space left beside the build folder: runner-gc.sh's MAX_TARGET_GB can only grow into it (#19465)."""
+    usage = shutil.disk_usage(target)
+    return f"disk after the prebuild: {usage.free / (1 << 30):.1f} GB free of {usage.total / (1 << 30):.1f} GB"
+
+
 class PrebuildTimings:
     """The prebuild's timing reports: cargo-NN.html for run NN and prebuild-calls.txt, nothing else, at most
     PREBUILD_TIMINGS_CAP in all. They are collected in a working folder and renamed to
@@ -1299,12 +1305,14 @@ class PrebuildTimings:
         (self.folder / "prebuild-calls.txt").write_bytes(text)
 
     def measure_target(self):
-        """The build folder's size line, after the turn and only when the prebuild ended normally: a cancelled job
-        does not wait on du. A slow or failed du leaves the line out (TARGET_SIZES_TIMEOUT)."""
+        """The build folder's size line and the disk's free space, after the turn and only when the prebuild ended
+        normally: a cancelled job does not wait on du. A slow or failed du leaves its line out (TARGET_SIZES_TIMEOUT)."""
         if self.on:
-            sizes = report(lambda: describe_target_sizes(target_sizes(Path(self.environment["CARGO_TARGET_DIR"]))))
-            if sizes:
-                self.calls.append(sizes)
+            target = Path(self.environment["CARGO_TARGET_DIR"])
+            for line in (report(lambda: describe_target_sizes(target_sizes(target))),
+                         report(lambda: describe_free_disk(target))):
+                if line:
+                    self.calls.append(line)
 
     def finish(self):
         """Holds the working folder to PREBUILD_TIMINGS_CAP, checks it holds only regular files of the two kinds,

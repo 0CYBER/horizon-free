@@ -590,15 +590,16 @@ class ParityRunnerTests(unittest.TestCase):
         lines = ["cargo 1/3: dev one: Ns, 0 crates compiled", f"cargo 1/3 {cache}",
                  "cargo 2/3: dev none: Ns, 0 crates compiled", f"cargo 2/3 {cache}",
                  "cargo 3/3: dev three: Ns, 0 crates compiled", f"cargo 3/3 {cache}"]
-        self.assertEqual([untimed(line) for line in
-                          (folder / "prebuild-calls.txt").read_text(encoding="utf-8").splitlines()], lines)
+        *calls, disk = (folder / "prebuild-calls.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([untimed(line) for line in calls], lines)
+        self.assertRegex(disk, r"^disk after the prebuild: \d+\.\d GB free of \d+\.\d GB$", "no build folder yet: no size line")
         printed = self.printed(events)
         self.assertEqual([line for line in printed if "--timings" in line], [])
         self.assertEqual([line.strip() for line in printed if line.strip() in lines], lines)
         missing, = [line for line in printed if "prebuild timings" in line]
         self.assertTrue(missing.startswith("  prebuild timings: no report kept for cargo 2/3 ("), missing)
-        # The text file and the cap come after the compile turn.
-        self.assertEqual(events[-2:], [("released",), ("finish",)])
+        # The disk line, the text file and the cap come after the compile turn.
+        self.assertEqual(events[-3:], [("released",), ("print", f"  {disk}"), ("finish",)])
 
     def test_only_a_fresh_regular_report_within_the_cap_is_kept(self):
         def stale(target, state):
@@ -855,6 +856,9 @@ class ParityRunnerTests(unittest.TestCase):
         self.assertEqual(parity.describe_target_sizes({"debug": 1 << 20, "fast": 3 << 20}),
                          "build folder after the prebuild: 4.0 GB (fast 3.0 GB, debug 1.0 GB)")
         self.assertIsNone(parity.report(lambda: parity.describe_target_sizes({})), "no folder yet: no line")
+        usage = mock.patch.object(parity.shutil, "disk_usage", return_value=SimpleNamespace(total=500 << 30, used=0, free=37 << 29))
+        with usage:
+            self.assertEqual(parity.describe_free_disk(Path("target")), "disk after the prebuild: 18.5 GB free of 500.0 GB")
 
     def test_the_build_folder_is_measured_only_after_a_normal_prebuild(self):
         measured = []
@@ -873,15 +877,17 @@ class ParityRunnerTests(unittest.TestCase):
             (built, _), _, _, state, _ = self.prebuild_with_fake_cargo(["one"], prepare=built_folder)
             self.assertTrue(built)
             folder, = state.iterdir()
-            self.assertIn("build folder after the prebuild: 0.0 GB (fast 0.0 GB)",
+            self.assertIn("build folder after the prebuild: 0.0 GB (fast 0.0 GB)\ndisk after the prebuild: ",
                           (folder / "prebuild-calls.txt").read_text(encoding="utf-8"))
-        # A du that times out leaves the line out, and the reports still publish.
+        # A du that times out leaves its line out, and the reports still publish.
         timeout = mock.patch.object(parity, "target_sizes", side_effect=subprocess.TimeoutExpired("du", 30))
         (built, _), _, _, state, _ = self.prebuild_with_fake_cargo(["one"], prepare=built_folder, patches=[timeout])
         self.assertTrue(built)
         folder, = state.iterdir()
         self.assertEqual(sorted(path.name for path in folder.iterdir()), ["cargo-01.html", "prebuild-calls.txt"])
-        self.assertNotIn("build folder", (folder / "prebuild-calls.txt").read_text(encoding="utf-8"))
+        calls = (folder / "prebuild-calls.txt").read_text(encoding="utf-8")
+        self.assertNotIn("build folder", calls)
+        self.assertIn("disk after the prebuild: ", calls)
 
     def test_a_collection_that_cannot_be_finished_publishes_nothing(self):
         failures = {"the cap": ({}, mock.patch.object(parity.PrebuildTimings, "size",

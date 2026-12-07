@@ -55,8 +55,8 @@ def main():
             assert values == expected, 'Vanilla client/server outcomes differ'
         expected = values
     # Parse Cargo's artifact stream instead of guessing its target directory or binary hash.
-    harness.run_logged(['cargo', 'test', '--locked', '-p', 'horizon-client',
-        '--no-default-features', '--lib', '--no-run', '--message-format=json'],
+    harness.run_logged(['cargo', 'test', '--locked', '-p', 'horizon-client', '--lib', '--no-run',
+        '--message-format=json'],
         build, 'compile-rust', timeout=3600)
     artifacts = [json.loads(line) for line in (build / 'compile-rust.log').read_text().splitlines()
                  if line.startswith('{')]
