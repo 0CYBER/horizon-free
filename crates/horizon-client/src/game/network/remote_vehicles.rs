@@ -387,6 +387,19 @@ impl Game<'_> {
         if aboard {
             if self.riding != Some(vehicle_id) {
                 self.riding = Some(vehicle_id);
+                // ClientPacketListener.handleSetEntityPassengersPacket: getting
+                // into a boat (any wood, chest boat or raft) turns the view to
+                // its heading: `yRotO`, `yRot` and `yHeadRot` take its yaw.
+                if let Some(boat) = self.boats.iter().find(|b| b.id == vehicle_id) {
+                    let yaw = boat.yaw;
+                    self.yaw = yaw;
+                    self.rope_rot_old.0 = yaw;
+                    if let Some(m) = self.player_model.as_mut() {
+                        m.previous_yaw = yaw;
+                        m.yaw = yaw;
+                        m.head_yaw = yaw;
+                    }
+                }
                 // ClientPacketListener.handleSetEntityPassengersPacket: boarding says how to get off,
                 // on the overlay and to the narrator.
                 let key = if self.cushions.iter().any(|c| c.id == vehicle_id) {
@@ -912,6 +925,10 @@ fn mount_move(m: &Mob) -> S {
 #[cfg(test)]
 #[path = "remote_vehicles/creative_flight_tests.rs"]
 mod creative_flight_tests;
+
+#[cfg(test)]
+#[path = "remote_vehicles/boat_boarding_tests.rs"]
+mod boat_boarding_tests;
 
 /// Avatar's VEHICLE attachment scales independently of the vehicle's seat.
 fn generic_player_seat(at: glam::DVec3, before: glam::DVec3, scale: f32) -> (Vec3, Vec3) {
