@@ -338,6 +338,10 @@ impl Game<'_> {
             [start, end],
             &mut suggestions,
         );
+        // The packet carries one range: a mod's suggestion for a narrower range (the last word of a
+        // greedy argument) is widened to it as brigadier's Suggestions.create does, or the client
+        // replaced the words in front of it.
+        let (start, end) = merge_suggestion_ranges(command, (start, end), &mut suggestions);
         let reg = self.suggestion_registries();
         reg.permission = level;
         reg.sender = own_sender;
@@ -377,5 +381,55 @@ impl Game<'_> {
                 w.data,
             ),
         );
+    }
+}
+
+/// Brigadier's `Suggestions.create`: one range for all suggestions (the smallest start, the largest
+/// end); each suggestion's text is widened with the typed text between that range and its own.
+fn merge_suggestion_ranges(
+    command: &str,
+    range: (usize, usize),
+    suggestions: &mut [horizon_client_core::suggestion::Suggestion],
+) -> (usize, usize) {
+    let clamp = |i: usize| i.min(command.len());
+    let start = suggestions.iter().map(|s| clamp(s.range.0)).min().unwrap_or(range.0);
+    let end = suggestions.iter().map(|s| clamp(s.range.1)).max().unwrap_or(range.1);
+    for s in suggestions.iter_mut() {
+        let (s0, s1) = (clamp(s.range.0), clamp(s.range.1));
+        if (s0, s1) != (start, end) && command.is_char_boundary(s0) && command.is_char_boundary(s1) {
+            s.text = format!("{}{}{}", &command[start..s0], s.text, &command[s1..end]);
+            s.range = (start, end);
+        }
+    }
+    (start, end)
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::merge_suggestion_ranges;
+    use horizon_client_core::suggestion::Suggestion;
+
+    fn sug(range: (usize, usize), text: &str) -> Suggestion {
+        Suggestion { range, text: text.into(), tooltip: None, int_value: None }
+    }
+
+    #[test]
+    fn a_last_word_suggestion_keeps_the_words_in_front_of_it() {
+        // `mod kit give ` with the greedy argument starting at 8 ("give"); the mod answers for the last word only.
+        let command = "mod kit give ";
+        let mut list = vec![sug((13, 13), "ranger")];
+        let range = merge_suggestion_ranges(command, (8, 13), &mut list);
+        assert_eq!(range, (13, 13));
+        assert_eq!(list[0].apply(command), "mod kit give ranger");
+    }
+
+    #[test]
+    fn mixed_ranges_widen_to_one() {
+        let command = "mod kit give ra";
+        let mut list = vec![sug((8, 15), "give"), sug((13, 15), "ranger")];
+        let range = merge_suggestion_ranges(command, (8, 15), &mut list);
+        assert_eq!(range, (8, 15));
+        assert_eq!(list[1].text, "give ranger");
+        assert_eq!(list[1].apply(command), "mod kit give ranger");
     }
 }
