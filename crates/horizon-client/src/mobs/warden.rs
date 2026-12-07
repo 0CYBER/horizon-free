@@ -351,6 +351,8 @@ pub fn register(m: &mut Mob) {
     };
     m.extra.warden = Some(Box::new(st));
     m.ai.nav.can_float = true;
+    // Warden.createNavigation: its PathFinder's `distance` is `distanceToXZ`.
+    m.ai.nav.horizontal_step_cost = true;
     m.set_malus(PathType::UnpassableRail, 0.0);
     m.set_malus(PathType::Damaging, 8.0);
     m.set_malus(PathType::PowderSnow, 8.0);
