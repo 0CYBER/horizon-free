@@ -60,5 +60,32 @@ class FarBenchWindowTests(unittest.TestCase):
         self.assertTrue(result['complete'])
 
 
+class FarTimingTests(unittest.TestCase):
+    def test_summary_lines_are_averaged_by_the_tiles_they_count(self):
+        # The server's `[far]` lines (lod_net/timing.rs): a busy ten seconds, then one with nothing sampled.
+        lines = (
+            '[INFO] [far] 10s: sent 300 (0 cached, 30.0/s) | queue ms avg 10.0 max 40.0 | sample ms avg 4.0 max 9.0 '
+            '| worker busy 50% | tick wait ms avg 20.0 max 50.0 | queued to sent ms avg 34.0 max 80.0 '
+            '| refused: 2 slots full, 0 other; 0 ignored; 1 held for backlog\n'
+            '[far] 10s: sent 100 (100 cached, 10.0/s) | queue ms avg 30.0 max 60.0 | sample ms - '
+            '| worker busy 10% | tick wait ms avg 40.0 max 55.0 | queued to sent ms avg 70.0 max 90.0 '
+            '| refused: 0 slots full, 3 other; 0 ignored; 0 held for backlog | 3 workers\n'
+            'unrelated line\n')
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'server.log'
+            log.write_text(lines)
+            got = bench.timing(log)
+            self.assertIsNone(bench.timing(Path(directory) / 'missing.log'))
+        self.assertEqual(got['sent'], 400)
+        self.assertEqual(got['cached'], 100)
+        self.assertEqual(got['queue_ms'], {'avg': 15.0, 'max': 60.0})
+        # Only the 300 tiles that were sampled count for the sampling time.
+        self.assertEqual(got['sample_ms'], {'avg': 4.0, 'max': 9.0})
+        self.assertEqual(got['tick_wait_ms'], {'avg': 25.0, 'max': 55.0})
+        self.assertEqual(got['worker_busy_percent'], 30)
+        self.assertEqual(got['workers'], 3)
+        self.assertEqual((got['refused_slots_full'], got['refused_other'], got['held_for_backlog']), (2, 3, 1))
+
+
 if __name__ == '__main__':
     unittest.main()

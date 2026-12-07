@@ -1,12 +1,15 @@
 //! The server side of `horizon:lod`: what each request gets
-//! ([`Service::request`]), the one background thread that samples the tiles
-//! admitted, every player in turn, and the replies it hands back to the game
+//! ([`Service::request`]), the background threads that sample the tiles
+//! admitted, every player in turn, and the replies they hand back to the game
 //! thread ([`Service::deliver`]), which sends them with its own packets. A
-//! tile sampled once answers every player who asks for it next (`cache`).
+//! tile sampled once answers every player who asks for it next (`cache`), and
+//! one being sampled answers the players who ask meanwhile: no two threads
+//! sample a tile at once.
 use super::{
     Bucket, IN_FLIGHT, MAX_DISTANCE, Offer, PER_SECOND, Request, SIDE,
     cache::{self, TileCache},
     encode_tile, refusal, reply,
+    timing::{self, Worked},
 };
 use crate::streaming::{LodSampler, LodSource};
 use std::{
@@ -23,6 +26,28 @@ const SERVER_BURST: f64 = 4.0 * PER_SECOND as f64;
 /// Requests a Horizon client never sends (unreadable, or past the offer's
 /// rate) a player may make before they are disconnected.
 pub const STRIKES: u32 = 64;
+
+/// The most sampling threads. Measured on 12 logical CPUs (6 cores) with 10
+/// players asking at once, the fill time and the ticks' MSPT over a server
+/// asking for no far terrain: 1 thread 240 s, +0.4 ms; 2 threads 123 s,
+/// +0.7 ms; 3 threads 89 to 96 s, +1.0 to +2.1 ms; 4 threads 75 s, +2.5 ms.
+const MAX_WORKERS: usize = 3;
+/// The variable that sets the number of sampling threads (1 to [`MAX_WORKERS`]).
+const WORKERS_VARIABLE: &str = "HORIZON_FAR_WORKERS";
+
+/// How many threads sample: a sixth of the logical CPUs (a thread takes a
+/// core's worth from the ticks, the world's chunks and the connections, and
+/// shares it with its hyperthread), 1 to [`MAX_WORKERS`], or what
+/// [`WORKERS_VARIABLE`] says.
+fn default_workers() -> usize {
+    let asked = std::env::var(WORKERS_VARIABLE)
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok());
+    asked.unwrap_or_else(|| {
+        horizon_threads::available_parallelism().map_or(1, |n| n.get() / 6)
+    })
+    .clamp(1, MAX_WORKERS)
+}
 
 /// One player's limits at the server.
 struct Player {
@@ -56,16 +81,21 @@ pub enum Delivery {
 }
 
 /// The server's far terrain: what each request gets ([`Self::request`]), and
-/// the thread that samples the tiles admitted.
+/// the threads that sample the tiles admitted.
 pub struct Service {
     pub distance: u32,
     players: HashMap<u32, Player>,
     biome_names: Arc<Vec<String>>,
-    worker: Option<Worker>,
-    /// Replies the worker finished, waiting for their connection.
+    pool: Option<Pool>,
+    /// Sampling threads the pool starts with.
+    workers: usize,
+    /// Replies the pool finished, waiting for their connection.
     ready: VecDeque<Completed>,
+    /// Where the time goes, logged while `HORIZON_FAR_TIMING` is set.
+    report: timing::Report,
+    timing: bool,
 }
-/// A tile admitted, waiting for the worker.
+/// A tile admitted, waiting for a sampling thread.
 pub struct Job {
     pub conn: u32,
     /// The level's id: its sampler is kept.
@@ -78,16 +108,26 @@ struct Completed {
     conn: u32,
     level: String,
     data: Vec<u8>,
+    /// When the job was pushed, and when its reply was ready.
+    queued: Instant,
+    finished: Instant,
 }
 
 impl Service {
     pub fn new(distance: u32, biome_names: Vec<String>) -> Self {
+        Self::with_workers(distance, biome_names, default_workers())
+    }
+    /// A service sampling with `workers` threads.
+    pub fn with_workers(distance: u32, biome_names: Vec<String>, workers: usize) -> Self {
         Self {
             distance: distance.min(MAX_DISTANCE),
             players: HashMap::new(),
             biome_names: Arc::new(biome_names),
-            worker: None,
+            pool: None,
+            workers: workers.max(1),
             ready: VecDeque::new(),
+            report: timing::Report::starting_at(Instant::now()),
+            timing: timing::enabled(),
         }
     }
     /// The offer Horizon clients hear.
@@ -117,6 +157,7 @@ impl Service {
         let request = match Request::decode(data) {
             Ok(request) if token => request,
             _ => {
+                self.report.ignored += 1;
                 player.strikes += 1;
                 return if player.strikes >= STRIKES {
                     Verdict::Kick
@@ -125,10 +166,12 @@ impl Service {
                 };
             }
         };
-        if !open
-            || !request.allowed(self.distance, position)
-            || player.in_flight >= IN_FLIGHT as usize
-        {
+        if player.in_flight >= IN_FLIGHT as usize {
+            self.report.full += 1;
+            return Verdict::Refuse(refusal(request.id));
+        }
+        if !open || !request.allowed(self.distance, position) {
+            self.report.refused += 1;
             return Verdict::Refuse(refusal(request.id));
         }
         player.in_flight += 1;
@@ -141,17 +184,14 @@ impl Service {
     pub fn players(&self) -> usize {
         self.players.len()
     }
-    /// Queue a served tile: the worker starts with the first.
+    /// Queue a served tile: the threads start with the first.
     pub fn push(&mut self, job: Job) {
         let names = self.biome_names.clone();
-        let worker = self.worker.get_or_insert_with(|| Worker::start(names));
-        let mut queue = lock(&worker.shared.queue);
-        match queue.players.iter_mut().find(|(conn, _)| *conn == job.conn) {
-            Some((_, jobs)) => jobs.push_back(job),
-            None => queue.players.push_back((job.conn, VecDeque::from([job]))),
-        }
-        drop(queue);
-        worker.shared.wake.notify_one();
+        let workers = self.workers;
+        let pool = self
+            .pool
+            .get_or_insert_with(|| Pool::start(names, workers));
+        pool.shared.push(job, Instant::now());
     }
     /// Hands the finished replies to `send`, on the game thread, so they
     /// keep their place among the game's packets. A reply its connection
@@ -163,22 +203,49 @@ impl Service {
     /// Also supplies the level sampled by the worker, so the game can recheck the
     /// player's current dimension and terrain view before sending the reply.
     pub fn deliver_in_level(&mut self, mut send: impl FnMut(u32, &str, &mut Vec<u8>) -> Delivery) {
-        if let Some(worker) = &self.worker {
-            self.ready.extend(lock(&worker.shared.done).drain(..));
+        if let Some(pool) = &self.pool {
+            self.ready.extend(lock(&pool.shared.done).drain(..));
         }
         let players = &mut self.players;
+        let report = &mut self.report;
+        let now = Instant::now();
         self.ready.retain_mut(
             |reply| match send(reply.conn, &reply.level, &mut reply.data) {
                 Delivery::Sent => {
                     if let Some(p) = players.get_mut(&reply.conn) {
                         p.in_flight = p.in_flight.saturating_sub(1);
                     }
+                    report
+                        .tick
+                        .add(now.saturating_duration_since(reply.finished));
+                    report
+                        .total
+                        .add(now.saturating_duration_since(reply.queued));
                     false
                 }
-                Delivery::Busy => true,
+                Delivery::Busy => {
+                    report.busy += 1;
+                    true
+                }
                 Delivery::Gone => false,
             },
         );
+        if self.timing {
+            let pool = self.pool.as_ref();
+            let workers = self.workers;
+            self.report.log_if_due(now, workers, || {
+                pool.map_or_else(Worked::default, |p| {
+                    std::mem::take(&mut *lock(&p.shared.worked))
+                })
+            });
+        }
+    }
+    /// What the threads did since the timing summary last took it.
+    #[cfg(test)]
+    fn worked(&self) -> Worked {
+        self.pool
+            .as_ref()
+            .map_or_else(Worked::default, |p| *lock(&p.shared.worked))
     }
 }
 
@@ -186,9 +253,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-struct Worker {
+/// The sampling threads: [`Service::push`]ed jobs wait in `shared`, each
+/// thread takes the next player's next one.
+struct Pool {
     shared: Arc<WorkerShared>,
-    thread: Option<thread::JoinHandle<()>>,
+    threads: Vec<thread::JoinHandle<()>>,
 }
 struct WorkerShared {
     queue: Mutex<Queue>,
@@ -196,116 +265,193 @@ struct WorkerShared {
     /// Replies sampled, for [`Service::deliver`].
     done: Mutex<Vec<Completed>>,
     tiles: Mutex<TileCache>,
+    /// Queue and sampling times since the last timing summary.
+    worked: Mutex<Worked>,
 }
 #[derive(Default)]
 struct Queue {
     /// Each player's tiles, players in turn.
-    players: VecDeque<(u32, VecDeque<Job>)>,
+    players: VecDeque<(u32, VecDeque<(Job, Instant)>)>,
+    /// The tiles a thread is sampling now, with the jobs that asked for them
+    /// meanwhile: they are answered by that sample, not sampled again.
+    sampling: HashMap<TileKey, Vec<(Job, Instant)>>,
     stop: bool,
 }
-impl Worker {
-    fn start(biome_names: Arc<Vec<String>>) -> Self {
-        let shared = Arc::new(WorkerShared {
+/// A tile as the cache keeps it: its level under one source, and what the
+/// request asks for. The source is held by the job sampling it, so its
+/// address stands for it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct TileKey {
+    level: String,
+    source: usize,
+    x: i32,
+    z: i32,
+    stride: i32,
+    approximate: bool,
+}
+impl TileKey {
+    fn new(job: &Job) -> Self {
+        Self {
+            level: job.level.clone(),
+            source: Arc::as_ptr(&job.source).cast::<()>() as usize,
+            x: job.request.x,
+            z: job.request.z,
+            stride: job.request.stride,
+            approximate: job.request.approximate,
+        }
+    }
+}
+impl Pool {
+    fn start(biome_names: Arc<Vec<String>>, workers: usize) -> Self {
+        let shared = Arc::new(WorkerShared::new());
+        let threads = (0..workers)
+            .map(|n| {
+                let worker = shared.clone();
+                let biome_names = biome_names.clone();
+                thread::Builder::new()
+                    .name(format!("Far terrain server {n}"))
+                    .spawn(move || worker.run(&biome_names))
+                    .expect("far terrain server thread")
+            })
+            .collect();
+        Self { shared, threads }
+    }
+}
+impl WorkerShared {
+    fn new() -> Self {
+        Self {
             queue: Mutex::default(),
             wake: Condvar::new(),
             done: Mutex::default(),
             tiles: Mutex::new(TileCache::new(cache::MAX_BYTES)),
-        });
-        let worker = shared.clone();
-        let thread = thread::Builder::new()
-            .name("Far terrain server".into())
-            .spawn(move || {
-                // The ticks come first (horizon_threads).
-                horizon_threads::behind_server();
-                // A sampler per level, kept while its level's source is the same.
-                let mut samplers: HashMap<String, (Arc<dyn LodSource>, Box<dyn LodSampler>)> =
-                    HashMap::new();
-                while let Some(job) = worker.next() {
-                    let r = job.request;
-                    let kept = lock(&worker.tiles).get(&job.level, &job.source, &r);
-                    if let Some(reply) = kept {
-                        lock(&worker.done).push(Completed {
-                            conn: job.conn,
-                            level: job.level,
-                            data: reply,
-                        });
-                        continue;
-                    }
-                    // A sampler that panics is dropped, and the tile refused
-                    // (not kept): every job gets a reply, which frees its slot.
-                    let mut sampled = false;
-                    let tile = catch_unwind(AssertUnwindSafe(|| {
-                        let same = samplers
-                            .get(&job.level)
-                            .is_some_and(|(source, _)| same_source(source, &job.source));
-                        if !same {
-                            let main = job.source.clone().sampler();
-                            // A fork leaves out the client's chunk decoration threads.
-                            let sampler = main.fork().unwrap_or(main);
-                            samplers.insert(job.level.clone(), (job.source.clone(), sampler));
-                        }
-                        let (_, sampler) = samplers.get_mut(&job.level).expect("inserted above");
-                        sampler.set_approximate(r.approximate);
-                        let columns = sampler.grid(r.x, r.z, r.stride, SIDE);
-                        let tile = encode_tile(Some(&columns), &biome_names);
-                        // Kept only once encoded: an unwind leaves `sampled` false.
-                        sampled = true;
-                        tile
-                    }));
-                    let tile = tile.unwrap_or_else(|_| {
-                        log::warn!("Far terrain: sampling {} failed; tile refused", job.level);
-                        samplers.remove(&job.level);
-                        encode_tile(None, &[])
-                    });
-                    // The tile, not this request's reply: a refusal kept is
-                    // one every request gets (`encode_tile`).
-                    if sampled {
-                        lock(&worker.tiles).put(&job.level, &job.source, &r, &tile);
-                    }
-                    lock(&worker.done).push(Completed {
-                        conn: job.conn,
-                        level: job.level,
-                        data: reply(r.id, &tile),
-                    });
-                }
-            })
-            .expect("far terrain server thread");
-        Self {
-            shared,
-            thread: Some(thread),
+            worked: Mutex::default(),
         }
     }
-}
-impl WorkerShared {
-    /// The next player's next tile, None once the service stops.
-    fn next(&self) -> Option<Job> {
+
+    /// One sampling thread: the next tile of the next player, until the
+    /// service stops.
+    fn run(&self, biome_names: &[String]) {
+        // The ticks come first (horizon_threads).
+        horizon_threads::behind_server();
+        // A sampler of its own per level, kept while its level's source is
+        // the same.
+        let mut samplers: HashMap<String, (Arc<dyn LodSource>, Box<dyn LodSampler>)> =
+            HashMap::new();
+        while let Some((job, queued, key)) = self.take() {
+            let taken = Instant::now();
+            let r = job.request;
+            if let Some(tile) = lock(&self.tiles).get_tile(&job.level, &job.source, &r) {
+                lock(&self.worked).hits += 1;
+                self.finish(key, &tile, job, queued);
+                continue;
+            }
+            // A sampler that panics is dropped, and the tile refused
+            // (not kept): every job gets a reply, which frees its slot.
+            let mut sampled = false;
+            let tile = catch_unwind(AssertUnwindSafe(|| {
+                let same = samplers
+                    .get(&job.level)
+                    .is_some_and(|(source, _)| same_source(source, &job.source));
+                if !same {
+                    let main = job.source.clone().sampler();
+                    // A fork leaves out the client's chunk decoration threads.
+                    let sampler = main.fork().unwrap_or(main);
+                    samplers.insert(job.level.clone(), (job.source.clone(), sampler));
+                }
+                let (_, sampler) = samplers.get_mut(&job.level).expect("inserted above");
+                sampler.set_approximate(r.approximate);
+                let columns = sampler.grid(r.x, r.z, r.stride, SIDE);
+                let tile = encode_tile(Some(&columns), biome_names);
+                // Kept only once encoded: an unwind leaves `sampled` false.
+                sampled = true;
+                tile
+            }));
+            let tile = tile.unwrap_or_else(|_| {
+                log::warn!("Far terrain: sampling {} failed; tile refused", job.level);
+                samplers.remove(&job.level);
+                encode_tile(None, &[])
+            });
+            // The tile, not this request's reply: a refusal kept is
+            // one every request gets (`encode_tile`).
+            if sampled {
+                lock(&self.tiles).put(&job.level, &job.source, &r, &tile);
+            }
+            lock(&self.worked)
+                .sample
+                .add(Instant::now().saturating_duration_since(taken));
+            self.finish(key, &tile, job, queued);
+        }
+    }
+
+    /// Queue `job` behind its player's other tiles.
+    fn push(&self, job: Job, now: Instant) {
+        let mut queue = lock(&self.queue);
+        match queue.players.iter_mut().find(|(conn, _)| *conn == job.conn) {
+            Some((_, jobs)) => jobs.push_back((job, now)),
+            None => queue
+                .players
+                .push_back((job.conn, VecDeque::from([(job, now)]))),
+        }
+        drop(queue);
+        self.wake.notify_one();
+    }
+
+    /// The next player's next tile that no thread is sampling already (a
+    /// tile being sampled takes the job along, to answer it too), None once
+    /// the service stops. The tile is marked as sampling: [`Self::finish`] it.
+    fn take(&self) -> Option<(Job, Instant, TileKey)> {
         let mut queue = lock(&self.queue);
         loop {
             if queue.stop {
                 return None;
             }
-            if let Some((conn, mut jobs)) = queue.players.pop_front() {
-                let job = jobs.pop_front();
-                if !jobs.is_empty() {
-                    queue.players.push_back((conn, jobs));
-                }
-                if job.is_some() {
-                    return job;
-                }
+            let Some((conn, mut jobs)) = queue.players.pop_front() else {
+                queue = self
+                    .wake
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
                 continue;
+            };
+            let Some((job, queued)) = jobs.pop_front() else {
+                continue;
+            };
+            if !jobs.is_empty() {
+                queue.players.push_back((conn, jobs));
             }
-            queue = self
-                .wake
-                .wait(queue)
-                .unwrap_or_else(PoisonError::into_inner);
+            lock(&self.worked)
+                .queue
+                .add(Instant::now().saturating_duration_since(queued));
+            let key = TileKey::new(&job);
+            match queue.sampling.get_mut(&key) {
+                Some(waiting) => waiting.push((job, queued)),
+                None => {
+                    queue.sampling.insert(key.clone(), Vec::new());
+                    return Some((job, queued, key));
+                }
+            }
         }
     }
+
+    /// `job`'s tile is `tile`: answer it and every job that waited for it.
+    fn finish(&self, key: TileKey, tile: &[u8], job: Job, queued: Instant) {
+        let waiting = lock(&self.queue).sampling.remove(&key).unwrap_or_default();
+        let finished = Instant::now();
+        lock(&self.worked).hits += waiting.len() as u64;
+        let replies = std::iter::once((job, queued)).chain(waiting);
+        lock(&self.done).extend(replies.map(|(job, queued)| Completed {
+            conn: job.conn,
+            level: job.level,
+            data: reply(job.request.id, tile),
+            queued,
+            finished,
+        }));
+    }
 }
-impl Drop for Worker {
+impl Drop for Pool {
     fn drop(&mut self) {
         lock(&self.shared.queue).stop = true;
         self.shared.wake.notify_all();
-        if let Some(thread) = self.thread.take() {
+        for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
     }
@@ -378,6 +524,8 @@ mod tests {
                 conn,
                 level: "minecraft:overworld".into(),
                 data: Vec::new(),
+                queued: now,
+                finished: now,
             });
         }
         service.deliver(|conn, _| {
@@ -470,6 +618,12 @@ mod tests {
         }
         let got = replies(&mut service, 5);
         assert_eq!(got.len(), 5);
+        // Five jobs waited in the queue; one was sampled, four came from the cache.
+        let worked = service.worked();
+        assert_eq!(
+            (worked.queue.count(), worked.sample.count(), worked.hits),
+            (5, 1, 4)
+        );
         assert_eq!(
             columns.load(std::sync::atomic::Ordering::Relaxed),
             SIDE * SIDE
@@ -499,13 +653,13 @@ mod tests {
                 request,
             });
         }
-        assert_eq!(
-            replies(&mut service, 2)
-                .into_iter()
-                .map(|(level, _)| level)
-                .collect::<Vec<_>>(),
-            ["minecraft:the_nether", "minecraft:overworld"]
-        );
+        // Threads finish in either order.
+        let mut levels: Vec<_> = replies(&mut service, 2)
+            .into_iter()
+            .map(|(level, _)| level)
+            .collect();
+        levels.sort();
+        assert_eq!(levels, ["minecraft:overworld", "minecraft:the_nether"]);
         assert_eq!(
             columns.load(std::sync::atomic::Ordering::Relaxed),
             3 * SIDE * SIDE
@@ -538,11 +692,193 @@ mod tests {
             });
             thread::sleep(Duration::from_millis(5));
         }
-        let refused = |data: &Vec<u8>| data[1] == 1;
-        assert_eq!(
-            replies.iter().map(refused).collect::<Vec<_>>(),
-            [true, false]
-        );
+        // By request id, whichever thread finished first.
+        let mut by_id: Vec<(u32, bool)> = replies
+            .iter()
+            .map(|data| (super::super::reply_id(data).unwrap(), data[1] == 1))
+            .collect();
+        by_id.sort();
+        assert_eq!(by_id, [(1, true), (2, false)]);
         assert_eq!(service.players[&1].in_flight, 0);
+    }
+
+    /// What the gated far terrain's threads did at its gate.
+    #[derive(Default)]
+    struct GateState {
+        arrived: usize,
+        open: bool,
+        timed_out: bool,
+    }
+    #[derive(Default)]
+    struct Gate {
+        state: Mutex<GateState>,
+        changed: Condvar,
+    }
+    impl Gate {
+        /// A sampler arrives and waits for the gate to open, or for `until`
+        /// samplers to have arrived (5 seconds at most).
+        fn pass(&self, until: usize) {
+            let mut state = lock(&self.state);
+            state.arrived += 1;
+            self.changed.notify_all();
+            let (mut state, wait) = self
+                .changed
+                .wait_timeout_while(state, Duration::from_secs(5), |s| {
+                    !s.open && s.arrived < until
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+            state.timed_out |= wait.timed_out();
+        }
+        fn open(&self) {
+            lock(&self.state).open = true;
+            self.changed.notify_all();
+        }
+        fn arrived(&self) -> usize {
+            lock(&self.state).arrived
+        }
+    }
+
+    /// [`Counted`] far terrain whose samplers wait at a gate before their first column.
+    struct Gated {
+        gate: Arc<Gate>,
+        until: usize,
+        columns: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    struct GatedSampler {
+        source: Arc<Gated>,
+        inner: Counted,
+        passed: bool,
+    }
+    impl LodSampler for GatedSampler {
+        fn sample(&mut self, x: i32, z: i32) -> Option<crate::lod::Surface> {
+            if !std::mem::replace(&mut self.passed, true) {
+                self.source.gate.pass(self.source.until);
+            }
+            self.inner.sample(x, z)
+        }
+    }
+    impl LodSource for Gated {
+        fn sampler(self: Arc<Self>) -> Box<dyn LodSampler> {
+            Box::new(GatedSampler {
+                inner: Counted(self.columns.clone()),
+                source: self,
+                passed: false,
+            })
+        }
+    }
+
+    fn gated(until: usize) -> (Arc<Gate>, Arc<std::sync::atomic::AtomicUsize>, Arc<dyn LodSource>) {
+        let gate = Arc::new(Gate::default());
+        let columns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let source = Arc::new(Gated {
+            gate: gate.clone(),
+            until,
+            columns: columns.clone(),
+        });
+        (gate, columns, source)
+    }
+
+    fn job(conn: u32, id: u32, x: i32, source: &Arc<dyn LodSource>) -> Job {
+        Job {
+            conn,
+            level: "minecraft:overworld".into(),
+            source: source.clone(),
+            request: Request {
+                id,
+                x,
+                z: 0,
+                stride: 1,
+                approximate: false,
+            },
+        }
+    }
+
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_tile_being_sampled_answers_the_players_who_ask_meanwhile() {
+        let names: Vec<String> = ["minecraft:plains", "minecraft:desert"]
+            .map(String::from)
+            .into();
+        let (gate, columns, source) = gated(usize::MAX);
+        let mut service = Service::with_workers(64, names.clone(), 2);
+        service.push(job(1, 5, -16, &source));
+        wait_for("a thread starts sampling", || gate.arrived() == 1);
+        // The tile is in the middle of being sampled: the other thread takes
+        // these two and leaves them waiting for it.
+        service.push(job(2, 300, -16, &source));
+        service.push(job(3, 7, -16, &source));
+        let pool = service.pool.as_ref().unwrap();
+        wait_for("the other thread takes both jobs", || {
+            let queue = lock(&pool.shared.queue);
+            queue.players.is_empty() && queue.sampling.values().map(Vec::len).sum::<usize>() == 2
+        });
+        gate.open();
+        let mut got = replies(&mut service, 3);
+        got.sort_by_key(|(_, reply)| super::super::reply_id(reply));
+        let mut fresh = Counted(Arc::default());
+        let fresh = fresh.grid(-16, 0, 1, SIDE);
+        for ((_, reply), id) in got.iter().zip([5, 7, 300]) {
+            assert_eq!(*reply, encode_reply(id, Some(&fresh), &names));
+        }
+        assert_eq!(got.len(), 3);
+        // One sample of SIDE * SIDE columns served the three.
+        assert_eq!(
+            columns.load(std::sync::atomic::Ordering::Relaxed),
+            SIDE * SIDE
+        );
+        let worked = service.worked();
+        assert_eq!((worked.sample.count(), worked.hits), (1, 2));
+        assert!(lock(&service.pool.as_ref().unwrap().shared.queue).sampling.is_empty());
+    }
+
+    #[test]
+    fn the_threads_sample_different_tiles_at_once() {
+        // Each sampler waits for the other: a lone thread would time out.
+        let (gate, _, source) = gated(2);
+        let mut service = Service::with_workers(64, Vec::new(), 2);
+        service.push(job(1, 1, -16, &source));
+        service.push(job(1, 2, 16, &source));
+        assert_eq!(replies(&mut service, 2).len(), 2);
+        let state = lock(&gate.state);
+        assert_eq!(state.arrived, 2);
+        assert!(!state.timed_out);
+    }
+
+    #[test]
+    fn each_thread_takes_the_next_players_next_tile() {
+        let source: Arc<dyn LodSource> = Arc::new(Counted(Arc::default()));
+        let shared = WorkerShared::new();
+        let now = Instant::now();
+        // Player 1 queued three tiles before the others queued one each.
+        for (conn, x) in [(1, 0), (1, 16), (1, 32), (2, 48), (3, 64)] {
+            shared.push(job(conn, 0, x, &source), now);
+        }
+        let order: Vec<(u32, i32)> = (0..5)
+            .map(|_| {
+                let (job, _, _) = shared.take().expect("a job");
+                (job.conn, job.request.x)
+            })
+            .collect();
+        assert_eq!(order, [(1, 0), (2, 48), (3, 64), (1, 16), (1, 32)]);
+    }
+
+    #[test]
+    fn stopping_the_service_ends_its_threads_and_drops_what_waits() {
+        let source: Arc<dyn LodSource> = Arc::new(Counted(Arc::default()));
+        {
+            let mut service = Service::with_workers(64, Vec::new(), 3);
+            for x in 0..40 {
+                service.push(job(1 + x as u32 % 2, 0, 16 * x, &source));
+            }
+        }
+        // The threads were joined: none holds the source (or a sampler of it).
+        assert_eq!(Arc::strong_count(&source), 1);
     }
 }

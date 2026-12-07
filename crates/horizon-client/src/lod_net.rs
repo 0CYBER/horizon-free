@@ -28,6 +28,7 @@ use std::{collections::HashMap, time::Instant};
 mod cache;
 mod client;
 mod server;
+mod timing;
 pub use client::{Inbox, RemoteSource};
 pub use server::{Delivery, Job, Service, Verdict};
 
