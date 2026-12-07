@@ -1137,10 +1137,41 @@ fn atomic_replace(from: &Path, to: &Path) -> Result<()> {
     fs::rename(from, to).map_err(|e| problem(to, e))
 }
 
+/// `path`, NUL-terminated, as Rust's own file calls hand it to Win32 (std's `maybe_verbatim`),
+/// so both reach the same file (#19798). Under 248 units with its NUL: as written. Longer: first
+/// resolved by Win32 itself (`absolute` is `GetFullPathNameW`: `/`, `.`, `..`, and the trailing
+/// dots and spaces it drops from a name), then verbatim, which lifts MAX_PATH but is taken
+/// literally.
 #[cfg(windows)]
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    path.as_os_str().encode_wide().chain([0]).collect()
+    let plain: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    if plain.len() < 248 {
+        return plain;
+    }
+    match std::path::absolute(path) {
+        Ok(full) => verbatim(&full.as_os_str().encode_wide().collect::<Vec<_>>()),
+        Err(_) => plain,
+    }
+}
+
+/// A full Win32 path, NUL-terminated, in its verbatim form: `C:\…` as `\\?\C:\…`,
+/// `\\server\share\…` as `\\?\UNC\server\share\…`. Any other form stays as it is.
+#[cfg(any(windows, test))]
+fn verbatim(full: &[u16]) -> Vec<u16> {
+    let unit = |c: char| c as u16;
+    let (prefix, rest) = match full {
+        [a, b, c, ..] if [*a, *b] == [unit('\\'); 2] && ![unit('?'), unit('.')].contains(c) => {
+            (r"\\?\UNC", &full[1..])
+        }
+        [_, colon, ..] if *colon == unit(':') => (r"\\?\", full),
+        _ => ("", full),
+    };
+    prefix
+        .encode_utf16()
+        .chain(rest.iter().copied())
+        .chain([0])
+        .collect()
 }
 
 #[cfg(windows)]
