@@ -1241,8 +1241,11 @@ impl Game<'_> {
                 self.game_rule_changed("minecraft:show_advancement_messages", value, None);
             }
         }
+        // ChunkMap.setServerViewDistance clamps the view distance to 2..32; the simulation
+        // distance goes to PlayerList and the DistanceManager as written, so 0 or 1 tick less
+        // than 2 (the tickets floor their level at 0).
         self.settings.render_distance = props.view_distance.clamp(2, 32);
-        self.settings.simulation_distance = props.simulation_distance.clamp(2, 32);
+        self.settings.simulation_distance = props.simulation_distance;
         // Nothing is kept around the spawn while nobody is on.
         self.streaming.radius = -1;
         self.settle_spawn()?;
@@ -1358,7 +1361,7 @@ impl Game<'_> {
             force_game_mode: props.force_game_mode,
             hardcore: self.level.hardcore,
             view_distance: props.view_distance.clamp(2, 32),
-            simulation_distance: props.simulation_distance.clamp(2, 32),
+            simulation_distance: props.simulation_distance,
             dimension: self.dim.id().to_owned(),
             levels: self.level_shapes,
             level_seeds: self.levels.runtime.seeds(),
@@ -1494,7 +1497,7 @@ impl Game<'_> {
             compression: props.network_compression_threshold,
             view: (
                 props.view_distance.clamp(2, 32) as u32,
-                props.simulation_distance.clamp(2, 32) as u32,
+                props.simulation_distance.max(0) as u32,
             ),
             max_players: props.max_players.max(0) as usize,
         };

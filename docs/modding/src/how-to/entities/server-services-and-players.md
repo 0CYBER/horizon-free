@@ -332,8 +332,8 @@ return `false` for a stale handle, a client, or a value the rule refuses.
 On a server, `host.tick_times()` returns the last 100 tick durations in
 nanoseconds (the tick numbered `n` at index `n % 100`; `tick_stats()` has the
 average). `host.server_view_distance()` and `host.server_simulation_distance()`
-read the distances in chunks; `host.server_set_view_distance(d)` and
-`host.server_set_simulation_distance(d)` change them live for 2 to 32 on a
+read the distances in chunks; `host.server_set_view_distance(d)` (2 to 32) and
+`host.server_set_simulation_distance(d)` (0 to 32) change them live on a
 dedicated server and return `false` otherwise. `server.properties` is not
 written.
 

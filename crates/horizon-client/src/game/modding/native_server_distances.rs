@@ -23,9 +23,9 @@ impl Game<'_> {
         self.settings.render_distance = distance;
         true
     }
-    /// `PlayerList.setSimulationDistance` on a dedicated server.
+    /// `PlayerList.setSimulationDistance` on a dedicated server: no floor of 2, as vanilla's.
     pub(super) fn server_set_simulation_distance(&mut self, distance: i32) -> bool {
-        if !(2..=32).contains(&distance) || self.options.dedicated.is_none() || self.lan.is_none() {
+        if !(0..=32).contains(&distance) || self.options.dedicated.is_none() || self.lan.is_none() {
             return false;
         }
         self.set_simulation_distance(distance);
@@ -39,7 +39,7 @@ mod tests {
     use super::super::native_guest_turn_tests::with_guests;
 
     /// The tick times are the clock's 100; the distances are the hub's, set live on a dedicated
-    /// server only, within 2 to 32.
+    /// server only, the view within 2 to 32 and the simulation within 0 to 32.
     #[test]
     #[ignore = "daily"]
     fn a_mod_reads_and_sets_the_servers_distances() {
@@ -63,6 +63,9 @@ mod tests {
             assert_eq!(game.server_view_distance(), Some(6));
             assert_eq!(game.server_simulation_distance(), Some(5));
             assert_eq!(game.settings.simulation_distance, 5);
+            // Vanilla has no floor of 2 on the simulation distance.
+            assert!(game.server_set_simulation_distance(1));
+            assert_eq!(game.server_simulation_distance(), Some(1));
         });
     }
 }

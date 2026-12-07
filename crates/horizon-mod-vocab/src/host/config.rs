@@ -150,7 +150,7 @@ pub trait ConfigServerHost {
     /// Sets the server's simulation distance live, as `PlayerList.setSimulationDistance`
     /// does: every player is sent `ClientboundSetSimulationDistancePacket`, and the chunks
     /// around the players tick to the new distance from the next tick. `server.properties`
-    /// is not written. False for a distance outside 2 to 32, and off a dedicated server.
+    /// is not written. False for a distance outside 0 to 32, and off a dedicated server.
     #[access(WorldOnly)]
     fn server_set_simulation_distance(&mut self, distance: i32) -> bool;
     /// Side: server.

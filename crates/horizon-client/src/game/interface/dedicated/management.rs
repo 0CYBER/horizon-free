@@ -935,6 +935,22 @@ mod tests {
             (6, 4),
             "the server's tickets follow"
         );
+        // DistanceManager.getPlayerTicketLevel: 31 - 1 at the player, with no floor of 2 on the
+        // distance. Entities tick 1 chunk out, block ticks 2 (#20706).
+        game.management_simulation_distance(1);
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(
+                game.motion,
+                horizon_core::geometry::Vec3::new(8.5, 70.0, 8.5),
+            )
+            .unwrap(),
+        );
+        game.update_chunk_tickets();
+        let tickets = game.tickets.levels();
+        assert!(tickets.in_entity_ticking_range(1, 0));
+        assert!(!tickets.in_entity_ticking_range(2, 0), "a pig 2 chunks out stays still");
+        assert!(tickets.block_ticking(2, 0));
+        assert!(!tickets.block_ticking(3, 0));
     }
 
     #[test]
