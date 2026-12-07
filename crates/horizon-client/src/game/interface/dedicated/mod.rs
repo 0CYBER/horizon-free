@@ -1626,7 +1626,7 @@ impl Game<'_> {
             .get(FAR_PROPERTY)
             .and_then(|v| v.trim().parse::<i32>().ok())
             .unwrap_or(0)
-            .clamp(0, 32);
+            .max(0);
         let (registry, biomes) = (self.pack.assets.registry, self.res.biomes().clone());
         if let Some(host) = self.lan.as_mut() {
             if far > host.hub.config.view_distance {
