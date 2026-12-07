@@ -1500,3 +1500,49 @@ fn respawn_crystals_load_and_save_as_vanilla_uuids() {
     // No respawn: neither key, as vanilla leaves the empty list out.
     assert!(respawn_crystals_to_nbt(&[]).is_empty());
 }
+
+/// `DragonHoldingPatternPhase.findNewTarget` aims the fight's dragon at the
+/// outer ring whenever its fight is set (`aliveCrystals() >= 0`), while
+/// `DragonStrafePlayerPhase.findNewTarget` and any dragon that isn't the
+/// fight's keep to the middle ring once no crystal stands
+/// (`aliveCrystals() > 0`). `findPath` never enters the outer ring then, so
+/// an outer target the dragon's own node is nearest to gives no path.
+#[test]
+#[ignore = "daily"]
+fn the_holding_pattern_aims_at_the_outer_ring_with_no_crystal_left() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.dim = super::super::Dim::End;
+        game.reset_entity_residency();
+        let mut dragon = Dragon::new(Vec3::ZERO, 0.0, 0);
+        dragon.id = 15;
+        game.dragon.replace(dragon);
+        let fight_uuid = game.uuid_for(15);
+        // Node 14 is (0, 40) on the middle ring; one step clockwise is 15,
+        // or 3, the outer node at (0, 60), whose nearest middle node is 14.
+        let node = game.dragon_nodes()[14];
+        // A seed whose first `nextInt(8)` keeps the direction.
+        let seed = (0..)
+            .find(|&s| LegacyRandom::new(s).next_int_bound(8) != Ok(0))
+            .unwrap();
+        let step = |game: &mut Game<'_>, ours: bool, crystals: i32, holding: bool| {
+            game.fight.dragon_uuid = Some(if ours { fight_uuid } else { [1, 2, 3, 4] });
+            game.fight.alive_crystals = crystals;
+            let d = game.dragon.as_mut().unwrap();
+            d.position = Vec3::new(node[0].into(), node[1].into(), node[2].into());
+            d.random = LegacyRandom::new(seed);
+            let mut clockwise = true;
+            game.ring_path(&mut clockwise, holding)
+                .map(|p| p.nodes.last().copied().unwrap())
+        };
+        let nodes = game.dragon_nodes();
+        // Crystals standing: the fight's dragon goes to the outer node.
+        assert_eq!(step(game, true, 3, true), Some(nodes[3]));
+        assert_eq!(step(game, true, 3, false), Some(nodes[3]));
+        // None left: the holding pattern still aims there and finds no path;
+        // a strafe goes round the middle ring.
+        assert_eq!(step(game, true, 0, true), None);
+        assert_eq!(step(game, true, 0, false), Some(nodes[15]));
+        // Not the fight's dragon: the middle ring, whatever the count.
+        assert_eq!(step(game, false, 3, true), Some(nodes[15]));
+    });
+}

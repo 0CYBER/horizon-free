@@ -2279,9 +2279,17 @@ impl Game<'_> {
     fn podium_top(&self) -> Vec3 {
         Vec3::new(0.5, f64::from(self.motion_blocking_no_leaves(0, 0)), 0.5)
     }
+    /// `EnderDragon.getDragonFight().aliveCrystals()`: the fight's crystal
+    /// count for the fight's own dragon, `None` for any other dragon (its
+    /// `dragonFight` is null).
+    fn own_fight_crystals(&mut self) -> Option<i32> {
+        self.is_fight_dragon().then_some(self.fight.alive_crystals)
+    }
+    /// `EnderDragon.findClosestNode(x, y, z)`: only the middle and inner
+    /// rings unless this is the fight's dragon and crystals still stand.
     fn closest_node(&mut self, x: f64, y: f64, z: f64) -> usize {
         let nodes = self.dragon_nodes();
-        let start = if self.fight.alive_crystals == 0 {
+        let start = if self.own_fight_crystals().is_none_or(|c| c == 0) {
             12
         } else {
             0
@@ -2302,7 +2310,7 @@ impl Game<'_> {
         let dist = |a: [i32; 3], b: [i32; 3]| {
             (((a[0] - b[0]).pow(2) + (a[1] - b[1]).pow(2) + (a[2] - b[2]).pow(2)) as f32).sqrt()
         };
-        let min = if self.fight.alive_crystals == 0 {
+        let min = if self.own_fight_crystals().is_none_or(|c| c == 0) {
             12
         } else {
             0
@@ -2377,8 +2385,15 @@ impl Game<'_> {
         };
         Some(Vec3::new(f64::from(c[0]), y, f64::from(c[2])))
     }
-    /// The holding-pattern style path step: around the outer or inner ring.
-    fn ring_path(&mut self, clockwise: &mut bool) -> Option<Path> {
+    /// `DragonHoldingPatternPhase.findNewTarget` (`holding`) and
+    /// `DragonStrafePlayerPhase.findNewTarget`: the next node around a ring.
+    /// The fight's dragon aims at the outer (pillar) ring while crystals
+    /// stand; in the holding pattern it does even with none left (vanilla
+    /// tests `aliveCrystals() >= 0` there, `> 0` in strafe), and then
+    /// `findPath` can't reach the node: it stops at the reachable node
+    /// nearest it, or gives no path when that is where the dragon is. Any
+    /// other dragon keeps to the middle ring.
+    fn ring_path(&mut self, clockwise: &mut bool, holding: bool) -> Option<Path> {
         let d = self.dragon.as_mut()?;
         let flip = d.random.next_int_bound(8).unwrap_or(1) == 0;
         let current = {
@@ -2391,7 +2406,10 @@ impl Game<'_> {
             target += 6;
         }
         target += if *clockwise { 1 } else { -1 };
-        if self.fight.alive_crystals > 0 {
+        let outer = self
+            .own_fight_crystals()
+            .is_some_and(|c| if holding { c >= 0 } else { c > 0 });
+        if outer {
             target = target.rem_euclid(12);
         } else {
             target = ((target - 12) & 7) + 12;
@@ -2479,7 +2497,7 @@ impl Game<'_> {
                     let done = path.as_ref().is_some_and(|p| p.0.done());
                     let mut chosen = false;
                     if done {
-                        let crystals = self.fight.alive_crystals;
+                        let crystals = self.own_fight_crystals().unwrap_or(0);
                         let r = &mut self.dragon.as_mut().expect("dragon").random;
                         if r.next_int_bound(crystals + 3).unwrap_or(1) == 0 {
                             next = Some(Phase::LandingApproach {
@@ -2507,7 +2525,7 @@ impl Game<'_> {
                     }
                     if !chosen {
                         if path.as_ref().is_none_or(|p| p.0.done()) {
-                            *path = self.ring_path(clockwise).map(PathBox);
+                            *path = self.ring_path(clockwise, true).map(PathBox);
                         }
                         if let Some(t) = self.next_target(path) {
                             *target = Some(t);
@@ -2545,7 +2563,7 @@ impl Game<'_> {
                 let dt = far(*target);
                 if dt < 100.0 || dt > 22500.0 {
                     if path.as_ref().is_none_or(|p| p.0.done()) {
-                        *path = self.ring_path(clockwise).map(PathBox);
+                        *path = self.ring_path(clockwise, false).map(PathBox);
                     }
                     if let Some(t) = self.next_target(path) {
                         *target = Some(t);
@@ -2650,7 +2668,8 @@ impl Game<'_> {
                     let current = self.closest_node(pos.x, pos.y, pos.z);
                     let look = self.dragon_look();
                     let mut t = self.closest_node(-look[0] * 40.0, 105.0, -look[2] * 40.0) as i32;
-                    if self.fight.alive_crystals > 0 {
+                    // DragonTakeoffPhase.findNewTarget: `aliveCrystals() > 0`.
+                    if self.own_fight_crystals().is_some_and(|c| c > 0) {
                         t = t.rem_euclid(12);
                     } else {
                         t = ((t - 12) & 7) + 12;
