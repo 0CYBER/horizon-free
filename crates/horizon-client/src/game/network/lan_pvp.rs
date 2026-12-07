@@ -63,6 +63,10 @@ pub(super) struct Strike {
     from: [f64; 3],
     /// `getSecondsToDisableBlocking` of the attacker's weapon.
     disable_blocking: f32,
+    /// `Player.attack`'s damage source: `player_attack`, or `mace_smash` for a mace after a fall
+    /// (the weapon's own `damage_type` component first). It names the death message
+    /// ("was smashed by") and is what the damage hooks see.
+    damage_type: String,
     sweep: Option<[f64; 3]>,
     /// `causeExtraKnockback`: its strength and direction (the attacker's
     /// yaw), and whether the hit is a sprinting knockback attack.
@@ -118,6 +122,7 @@ impl Strike {
             magic: false,
             from: [3.0, 64.0, 5.0],
             disable_blocking: 0.0,
+            damage_type: "minecraft:player_attack".into(),
             sweep: None,
             knockback: (0.5, 1.0, 0.0),
             knockback_attack: false,
@@ -241,6 +246,15 @@ impl Game<'_> {
                 .map_or(0.0, |stack| self.items().weapon_disable_blocking(stack))
         };
         let ignite = self.weapon_ignite_seconds();
+        // The attacker's fall as it was when the blow was struck (read before anything resets it).
+        let damage_type = {
+            let weapon = self.held().map(|held| self.item_combat_stack(held));
+            let motion = self
+                .player
+                .as_ref()
+                .map_or((0.0, false), |p| (p.fall_distance, p.fall_flying));
+            self.stack_melee_damage_type(weapon.as_ref(), motion, true)
+        };
         Some(Strike {
             attacker: self.lan_acting,
             creative: self.creative,
@@ -250,6 +264,7 @@ impl Game<'_> {
             magic,
             from,
             disable_blocking,
+            damage_type,
             sweep,
             knockback: (strength, xd, zd),
             knockback_attack,
@@ -451,15 +466,9 @@ impl Game<'_> {
                 let old_health = health(g);
                 g.combat.player_attacker = Some((s.from, s.disable_blocking));
                 if let Some((id, name)) = attacker_note.clone() {
-                    g.note_player_attacker(
-                        "minecraft:player_attack",
-                        id as u32,
-                        name,
-                        s.item.clone(),
-                    );
+                    g.note_player_attacker(&s.damage_type, id as u32, name, s.item.clone());
                 }
-                let hurt =
-                    g.mob_hits_player_from(s.amount, s.from, "minecraft:player_attack", s.creative);
+                let hurt = g.mob_hits_player_from(s.amount, s.from, &s.damage_type, s.creative);
                 g.combat.player_attacker = None;
                 let (strength, xd, zd) = s.knockback;
                 if hurt && strength > 0.0 {
