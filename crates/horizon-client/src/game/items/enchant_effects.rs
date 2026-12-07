@@ -669,11 +669,21 @@ impl Game<'_> {
                 source: attributed.then_some(wielder),
                 owner: attributed.then_some(wielder),
             };
+            // The wielder the effect is attributed to sets the burst off
+            // (`ExplodeEffect`'s `level.explode(entity, ...)`).
+            let event = crate::game::sculk::BlastEventSource {
+                source: attributed.then_some(horizon_client_core::who::EventSource::Player),
+                owner: None,
+                guest: self.lan_acting.filter(|_| attributed),
+                exploding: false,
+            };
             let _ = self.wind_burst(
                 feet,
                 radius,
                 knockback,
-                super::wind::Source::WIND_BURST.with_cause(cause),
+                super::wind::Source::WIND_BURST
+                    .with_cause(cause)
+                    .with_event(event),
             );
         }
     }

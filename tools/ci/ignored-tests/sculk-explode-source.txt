@@ -1,0 +1,2 @@
+# A player's wind charge blast reaches a shrieker through a sensor with its owner (#20817).
+horizon-client game::sculk::tests::a_players_wind_charge_blast_sets_off_a_shrieker_through_a_sensor lib daily resources

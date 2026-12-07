@@ -109,11 +109,42 @@ impl Game<'_> {
             }
         }
         // Only the source's `isSilent` keeps the blast quiet.
-        let blast =
-            ExplosionSource::default().with_silence(id.is_some_and(|id| self.entity_silent(id)));
+        let event = source.map_or_else(Default::default, |(id, target)| {
+            self.native_blast_event(id, target)
+        });
+        let blast = ExplosionSource::default()
+            .with_silence(id.is_some_and(|id| self.entity_silent(id)))
+            .with_event(event);
         let done = self.server_explode_from(center, radius, interaction, fire, blast);
         self.restore_blast_state(outer);
         done.map_err(|_| ExplodeError::Unavailable)
+    }
+
+    /// The source a mod blast's `minecraft:explode` names: the entity it was
+    /// set off by, with a projectile's owner (`ServerExplosion.explode`).
+    fn native_blast_event(&self, id: u32, target: Target) -> crate::game::sculk::BlastEventSource {
+        use crate::game::sculk::BlastEventSource;
+        use horizon_client_core::who::EventSource;
+        match target {
+            Target::Player => BlastEventSource {
+                guest: self.lan_acting,
+                ..BlastEventSource::of(EventSource::Player)
+            },
+            Target::Guest(conn) => BlastEventSource {
+                guest: Some(conn),
+                ..BlastEventSource::of(EventSource::Player)
+            },
+            Target::Mob(id) => BlastEventSource::of(EventSource::Mob(id)),
+            Target::Projectile(_) => match self.creatures.projectiles.iter().find(|p| p.id == id) {
+                Some(p) => self.projectile_blast_event(id, p.owner, p.guest),
+                None => BlastEventSource::of(EventSource::Entity(id)),
+            },
+            Target::Rocket(_) => match self.rockets.iter().find(|r| r.id == id) {
+                Some(r) => self.projectile_blast_event(id, r.owner, r.guest),
+                None => BlastEventSource::of(EventSource::Entity(id)),
+            },
+            _ => BlastEventSource::of(EventSource::Entity(id)),
+        }
     }
 
     /// `settings` checked against the game's registries and resolved for the

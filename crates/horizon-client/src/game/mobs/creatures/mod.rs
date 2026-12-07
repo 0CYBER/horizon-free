@@ -2712,6 +2712,15 @@ impl Game<'_> {
                     // carries its kind. A sulfur cube's blast is TNT's.
                     let mut source =
                         super::explosion::ExplosionSource::default().with_silence(silent);
+                    // `level.explode(this, ...)`: the mob is the explode event's source.
+                    if let Some(id) = source_mob {
+                        source = source.with_event(crate::game::sculk::BlastEventSource {
+                            exploding: noted,
+                            ..crate::game::sculk::BlastEventSource::of(
+                                horizon_client_core::who::EventSource::Mob(id),
+                            )
+                        });
+                    }
                     if let Some(id) = source_mob
                         && matches!(species, Species::Creeper | Species::Wither)
                     {
@@ -6283,13 +6292,17 @@ impl Game<'_> {
                 // shot it, or the player who sent it back.
                 let fire = self.large_fireball_fire(p.owner, p.guest);
                 self.combat.explosion_direct = Some(p.id);
+                // The ghast that shot it, or the player who sent it back,
+                // hears from the blast's vibration (`VibrationInfo`).
+                let event = self.projectile_blast_event(p.id, p.owner, p.guest);
                 let result = self.explode_mob(
                     atp,
                     *power as f32,
                     fire,
                     super::explosion::ExplosionSource::default()
                         .with_silence(self.entity_silent(p.id))
-                        .with_entity(p.id, "minecraft:fireball"),
+                        .with_entity(p.id, "minecraft:fireball")
+                        .with_event(event),
                 );
                 self.combat.explosion_direct = None;
                 self.set_blast_by_player(false);
