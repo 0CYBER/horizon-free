@@ -1,9 +1,11 @@
 # The daily tests of cargo-horizon-mod: each is #[ignore = "daily"] in its source and runs once a day in the daily run,
 # where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
+cargo-horizon-mod a_new_download_under_an_override_says_to_run_once_without_it test:internals daily child-process
 cargo-horizon-mod bounded_catalog_commands test:bounded_reads daily slow
 cargo-horizon-mod bounded_discovery_reread test:bounded_reads daily child-process
 cargo-horizon-mod bounded_manifest_commands test:bounded_reads daily child-process
 cargo-horizon-mod bounded_special_manifests test:bounded_reads daily child-process
+cargo-horizon-mod bounded_update_old_catalog test:bounded_reads daily child-process
 cargo-horizon-mod compiler_wrapper_preserves_diagnostics_exit_code_and_signal test:wasm_rustc_status daily child-process
 cargo-horizon-mod git_project_build_checks_only_the_files_it_packages test:content_project daily child-process
 cargo-horizon-mod internals_add_refuses_missing_gated_and_shape_only_paths_without_partial_edits test:internals daily child-process
@@ -19,5 +21,8 @@ cargo-horizon-mod run_refuses_code_mods_without_building test:run daily child-pr
 cargo-horizon-mod table_declarations_keep_their_format_when_adding_and_refreshing test:internals daily child-process
 cargo-horizon-mod unreadable_new_catalog_does_not_move_either_pin_or_hashes test:internals daily child-process
 cargo-horizon-mod update_diffs_signatures_refreshes_present_hashes_and_keeps_missing_declarations test:internals daily child-process
+cargo-horizon-mod update_moves_past_an_old_catalog_nothing_vouches_for test:internals daily child-process
+cargo-horizon-mod update_moves_past_an_old_release_without_its_build_data test:internals daily child-process
+cargo-horizon-mod update_stops_on_an_old_archive_that_fails_its_checks test:internals daily child-process
 cargo-horizon-mod use_jar_records_exact_metadata_hash_order_and_stages_jar test:use_jar daily child-process
 cargo-horizon-mod use_jar_take_records_checked_prefixes_and_refuses_one_matching_nothing test:use_jar daily child-process

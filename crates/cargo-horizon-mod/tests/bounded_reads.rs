@@ -24,6 +24,8 @@ impl Fixture {
             .args(args)
             .env("HORIZON_LAUNCHER", launcher)
             .env("HORIZON_SDK_BASE", self.0.join("no-sdk"))
+            .env(kept_sdk::trusted_key().0, kept_sdk::trusted_key().1)
+            .env("HORIZON_HOME", self.0.join("home"))
             .current_dir(&self.0)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

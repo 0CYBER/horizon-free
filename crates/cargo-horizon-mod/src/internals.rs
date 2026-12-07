@@ -342,7 +342,7 @@ fn replace(text: &str, entries: &[ListedInternal]) -> Result<(String, String), S
 pub fn refresh(
     manifest: &Manifest,
     doc: &mut DocumentMut,
-    old: &[ListedInternal],
+    old: Option<&[ListedInternal]>,
     new: &[ListedInternal],
 ) -> Result<String, String> {
     manifest
@@ -358,6 +358,16 @@ pub fn refresh(
                 report.push_str(&format!("missing: {path} ({error})\n"));
                 continue;
             }
+        };
+        let Some(old) = old else {
+            report.push_str(&format!(
+                "not compared: {path} (the old build's signatures are unavailable)\n  → {}\n",
+                entry.signature
+            ));
+            if declared.hash.is_some() {
+                set_fingerprint(doc, index, &entry.hash, declared.kind.as_deref())?;
+            }
+            continue;
         };
         match internals::resolve(old, &manifest.id, path, declared.kind.as_deref()) {
             Ok(previous) if previous.hash == entry.hash => {
@@ -429,7 +439,23 @@ pub fn set_string(value: &mut Value, text: &str) {
 
 /// The internals of the game build `revision`, from its signed SDK's build data.
 pub fn load(dir: &Path, revision: &str) -> Result<Vec<ListedInternal>, String> {
-    let path = crate::sdk_fetch::build_data(dir, revision)?.join(CATALOG);
+    read_catalog(&crate::sdk_fetch::build_data(dir, revision)?)
+}
+
+/// The internals of the build a mod moves away from, or why they aren't compared: its kept build
+/// data can't be used, and every host answered that it is gone. Nothing of that
+/// build data is read, and the move goes on without comparing. Any other refusal, a catalog that
+/// is read and refused among them, still fails.
+pub fn load_old(dir: &Path, revision: &str) -> Result<Result<Vec<ListedInternal>, String>, String> {
+    match crate::sdk_fetch::old_build_data(dir, revision) {
+        Ok(data) => read_catalog(&data).map(Ok),
+        Err(crate::sdk_fetch::BuildDataError::MovedOn(why)) => Ok(Err(why)),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn read_catalog(data: &Path) -> Result<Vec<ListedInternal>, String> {
+    let path = data.join(CATALOG);
     let text = crate::bounded::read(&path, crate::bounded::MAX_CATALOG)?;
     internals::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
 }

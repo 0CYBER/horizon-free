@@ -530,7 +530,8 @@ turns:
 
 1. `tools/ci/new_release_key.sh <the empty name>` makes the next key; add its public key to release-keys.txt,
    to the roles' `releases` keys (a roles file the root signs: upload the lists re-signed for its epoch first and
-   the new `roles-<n>.json` last), to `packaging/server/releases-list-keys.txt` and to the installers' copies
+   the new `roles-<n>.json` last, then build it in as one more line of `BUILT_IN_CHAIN` in
+   `crates/horizon-release-sign/src/dist_store.rs`), to `packaging/server/releases-list-keys.txt` and to the installers' copies
    (`packaging/server/install.sh`, `install.ps1`) beside the old one. From then on
    every release is signed with both keys (one line each).
 2. Wait until launchers and servers built with both keys are in use (a few weeks: launchers update themselves).

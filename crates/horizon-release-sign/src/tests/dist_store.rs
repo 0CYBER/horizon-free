@@ -122,8 +122,47 @@ fn the_built_in_root_is_the_one_root_key() {
     let keys = crate::parse_keys("M552DlGPycMhcT7WEZ9xWhkUE+tAUO1KSNOx1sdQ9lU=").unwrap();
     assert_eq!(root(), Root::new(keys, 1).unwrap());
     // With nothing stored and nothing embedded, the start is the built-in root at epoch 0.
-    let roles = starting_roles(&folder("root"), &Anchor::built_in()).unwrap();
+    let bare = Anchor {
+        root: root(),
+        chain: &[],
+    };
+    let roles = starting_roles(&folder("root"), &bare).unwrap();
     assert_eq!((roles.epoch, roles.root), (0, root()));
+}
+
+/// The embedded `roles-1.json` is the published file to the byte: a line-ending conversion or an
+/// edit fails here, not in a player's client.
+#[test]
+fn the_built_in_roles_are_the_published_bytes() {
+    assert_eq!(BUILT_IN_CHAIN.len(), 1);
+    assert_eq!(
+        crate::sha256_hex(BUILT_IN_CHAIN[0]),
+        "9ea72fc797e40db8e417c37c07b2d896679d3babd90fcb21b76d47f700fe0563"
+    );
+}
+
+/// The built-in chain verifies from the built-in root, and with nothing stored a client starts
+/// from its end: epoch 1, one key per role (a list needs one of its role's keys), the root
+/// unchanged at threshold 1.
+#[test]
+fn the_built_in_chain_verifies_and_names_the_epoch_1_keys() {
+    let roles = starting_roles(&folder("chain"), &Anchor::built_in()).unwrap();
+    let key = |text| crate::parse_keys(text).unwrap();
+    assert_eq!(roles.epoch, 1);
+    assert_eq!(roles.root, root());
+    assert_eq!(
+        roles.releases,
+        key("m++JJAsVOqwwVfOArWR4yvwctB7mxJbeapvFs2ZcUfw=")
+    );
+    assert_eq!(
+        roles.registry,
+        key("3rysFA0MhuU6NaCNrlGIV/0phAkCWUnN+w03OkLxKAU=")
+    );
+    assert_eq!(
+        roles.launcher,
+        key("c8R3Lgnm6KWN7OOYhVljnO4OPzEPIk8UpoRjc5QuPwI=")
+    );
+    assert_eq!(roles.bytes, BUILT_IN_CHAIN[0]);
 }
 
 #[test]

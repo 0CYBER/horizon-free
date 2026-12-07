@@ -227,8 +227,9 @@ fn a_cached_sdk_is_checked_again_before_it_authorizes_a_download() {
     // The cache stays stamped under the old key throughout, as if another call had restored it:
     // each fetch is still checked under the rotated key, and refused.
     for _ in 0..2 {
-        let error =
-            build_data_from(&source, &trusting(rotated), project.path(), BUILD).unwrap_err();
+        let error = build_data_from(&source, &trusting(rotated), project.path(), BUILD)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("signature doesn't match"), "{error}");
         assert_eq!(data_folders(&dir).count(), 0);
         // A failed fetch leaves the cache as it was, for offline reads, and no staging folder.
@@ -305,7 +306,9 @@ fn a_listed_sdk_file_must_be_the_one_the_list_pins() {
         };
         let project = tempfile::tempdir().unwrap();
         let error = if name == build_data::ARCHIVE {
-            build_data_from(&source, &trust, project.path(), BUILD).unwrap_err()
+            build_data_from(&source, &trust, project.path(), BUILD)
+                .unwrap_err()
+                .to_string()
         } else {
             fetch(&source, &trust, BUILD, &project.path().join(DIR), true).unwrap_err()
         };
@@ -361,7 +364,9 @@ fn a_cached_listed_sdk_is_checked_against_todays_list() {
         .find(|f| f.name == sdk::INDEX)
         .unwrap();
     pin.sha256 = "00".repeat(32);
-    let error = build_data_from(&source, &trust(moved), project.path(), BUILD).unwrap_err();
+    let error = build_data_from(&source, &trust(moved), project.path(), BUILD)
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("is not the one Horizon's releases list pins"),
         "{error}"
@@ -383,7 +388,9 @@ fn a_leftover_staging_folder_is_never_taken() {
     fetch(&source, &trusting(key), BUILD, &dir, false).unwrap();
     fs::rename(&made, &leftover).unwrap();
     let rotated = release_in(tempfile::tempdir().unwrap().path(), BUILD, None);
-    let error = build_data_from(&source, &trusting(rotated), project.path(), BUILD).unwrap_err();
+    let error = build_data_from(&source, &trusting(rotated), project.path(), BUILD)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("signature doesn't match"), "{error}");
     assert!(leftover.join(STAMP).is_file());
 }
@@ -617,7 +624,7 @@ fn a_kept_sdk_is_used_only_while_it_still_checks() {
     }
 }
 
-/// Records with roles past the built-in root, or that can't be read, leave no stored roles bare.
+/// Records whose roles can't be read.
 fn damage_records(records: &Path) {
     let state = dist_store::state_dir(records, &Anchor::built_in());
     fs::create_dir_all(&state).unwrap();
@@ -625,10 +632,10 @@ fn damage_records(records: &Path) {
     fs::write(state.join("roles.json"), "damaged").unwrap();
 }
 
-/// The pinned SDK is used as it is, offline, only under the bare built-in root read without
-/// error: records that can't be read check it as roles would, and here refuse it.
+/// Offline, a pinned SDK is used only while today's trust vouches for it: one signed with a key
+/// the built-in roles don't name is refused, and so is every SDK when the records can't be read.
 #[test]
-fn a_pinned_sdk_alone_serves_only_the_bare_root() {
+fn a_pinned_sdk_the_built_in_roles_dont_vouch_for_is_refused() {
     let (base, key) = release(None);
     let project = tempfile::tempdir().unwrap();
     fs::write(
@@ -654,19 +661,15 @@ fn a_pinned_sdk_alone_serves_only_the_bare_root() {
         bases: Vec::new(),
         records: records.clone(),
     };
-    assert!(Trust::bare(&offline));
-    assert_eq!(
-        ensure_sdk_from(&offline, project.path()).unwrap().build,
-        BUILD
-    );
+    assert!(ensure_sdk_from(&offline, project.path()).is_err());
+    assert!(dir.join(sdk::INDEX).is_file());
     damage_records(&records);
-    assert!(!Trust::bare(&offline));
     assert!(ensure_sdk_from(&offline, project.path()).is_err());
 }
 
 /// Unpacked build data is used only when its stamp names the archive the index in use lists:
 /// build data from another archive is unpacked again where that archive can be fetched, and
-/// refused where it can't, under the bare root too.
+/// refused where it can't.
 #[test]
 fn unpacked_build_data_is_bound_to_its_archive() {
     let (base, key) = release(None);
@@ -680,18 +683,13 @@ fn unpacked_build_data_is_bound_to_its_archive() {
         .join(build_data::ARCHIVE);
     let sha = format!("{:x}", Sha256::digest(fs::read(archive).unwrap()));
     assert_eq!(fs::read_to_string(&stamp).unwrap(), sha);
-    let offline = Base::Dist {
-        bases: Vec::new(),
-        records: project.path().join("records"),
-    };
+    let gone = Base::Folder(project.path().join("nowhere"));
     assert_eq!(
-        build_data_with(&offline, project.path(), BUILD).unwrap(),
+        build_data_from(&gone, &trusting(key), project.path(), BUILD).unwrap(),
         into
     );
     fs::write(&stamp, "00".repeat(32)).unwrap();
     fs::write(into.join("stale"), "").unwrap();
-    assert!(build_data_with(&offline, project.path(), BUILD).is_err());
-    let gone = Base::Folder(project.path().join("nowhere"));
     assert!(build_data_from(&gone, &trusting(key), project.path(), BUILD).is_err());
     let again = build_data_from(&source, &trusting(key), project.path(), BUILD).unwrap();
     assert_eq!(again, into);
@@ -699,11 +697,11 @@ fn unpacked_build_data_is_bound_to_its_archive() {
     assert_eq!(fs::read_to_string(&stamp).unwrap(), sha);
 }
 
-/// Build data kept from before its stamp is used as it is only under the bare built-in root. Under
-/// lists that no longer offer its release it is refused, naming the newer build to move to, and
-/// stays on disk.
+/// Build data kept from before its stamp is never used as it is: it is unpacked again where its
+/// release can be fetched. Under lists that no longer offer its release it is refused, naming the
+/// newer build to move to, and stays on disk.
 #[test]
-fn unstamped_build_data_serves_only_the_bare_root() {
+fn unstamped_build_data_is_unpacked_again_or_refused() {
     let (base, key) = release(None);
     let project = tempfile::tempdir().unwrap();
     let source = Base::Folder(base.path().to_owned());
@@ -712,14 +710,9 @@ fn unstamped_build_data_serves_only_the_bare_root() {
     // As build data unpacked before the stamps was kept: `build-data/`, unstamped.
     let into = keyed.with_file_name(BUILD_DATA);
     fs::rename(&keyed, &into).unwrap();
-    let offline = Base::Dist {
-        bases: Vec::new(),
-        records: project.path().join("records"),
-    };
-    assert_eq!(
-        build_data_with(&offline, project.path(), BUILD).unwrap(),
-        into
-    );
+    let gone = Base::Folder(project.path().join("nowhere"));
+    assert!(build_data_from(&gone, &trusting(key), project.path(), BUILD).is_err());
+    assert!(into.join("deps/a.rmeta").is_file());
     // Lists that offer only a newer Nightly: the old release is gone.
     let newer = "89abcdef0123456789abcdef0123456789abcdef";
     let hosts = tempfile::tempdir().unwrap();
@@ -731,7 +724,12 @@ fn unstamped_build_data_serves_only_the_bare_root() {
         list: Some(listing(hosts.path(), &tags)),
     };
     let moved = Base::Folder(hosts.path().to_owned());
-    let error = build_data_from(&moved, &trust, project.path(), BUILD).unwrap_err();
+    let BuildDataError::MovedOn(why) =
+        build_data_from(&moved, &trust, project.path(), BUILD).unwrap_err()
+    else {
+        panic!("the release every host lacks has moved on");
+    };
+    let error = moved_on(&moved, &trust, BUILD, why);
     assert!(
         error.contains(&format!("update --horizon {newer}")),
         "{error}"
@@ -807,7 +805,9 @@ fn a_build_data_miss_needs_a_current_list() {
         names
     };
     let before = entry();
-    let error = build_data_from(&source, &superseded, project.path(), BUILD).unwrap_err();
+    let error = build_data_from(&source, &superseded, project.path(), BUILD)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("isn't current"), "{error}");
     assert_eq!(entry(), before, "nothing was unpacked");
     let into = build_data_from(&source, &trusting(key), project.path(), BUILD).unwrap();
@@ -844,4 +844,134 @@ fn build_data_is_kept_under_its_archives_name() {
     assert!(into.join("deps/a.rmeta").is_file());
     assert!(others.iter().all(|other| other.is_dir()));
     assert!(dir.join(build_data::ARCHIVE).is_file());
+}
+
+/// A stored releases list that newer roles superseded is no list to download by: reading the trust
+/// (as `ensure_sdk` and `build_data` do) asks Horizon's hosts for the current one first.
+#[test]
+fn a_superseded_list_stored_refreshes_on_read() {
+    use horizon_release_sign::dist::{Envelope, Kind};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let asked = std::sync::Arc::new(AtomicBool::new(false));
+    let seen = asked.clone();
+    let empty = tempfile::tempdir().unwrap();
+    let port = serve_then(
+        vec![empty.path().to_owned()],
+        Box::new(move || seen.store(true, Ordering::SeqCst)),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let records = home.path().join("dist");
+    let anchor = Anchor::built_in();
+    dist_store::private_dir(&records, &anchor).unwrap();
+    // A list of epoch 0, below the built-in roles' epoch 1: read back as superseded.
+    let state = dist_store::state_dir(&records, &anchor);
+    let body = br#"{"tags": [], "bases": []}"#;
+    let payload = dist::make_payload(Kind::Releases, 0, 1, "2026-12-07", body).unwrap();
+    fs::write(state.join(".lock"), "").unwrap();
+    fs::write(
+        state.join("releases.json"),
+        Envelope::new(&payload).to_bytes(),
+    )
+    .unwrap();
+    let stored = dist_store::snapshot(&records, &anchor).unwrap();
+    assert_eq!(stored.releases, Some(dist::Record::Superseded { epoch: 0 }));
+    let base = Base::Dist {
+        bases: vec![format!("http://127.0.0.1:{port}/0/{{tag}}/{{file}}")],
+        records: records.clone(),
+    };
+    Trust::read(&base, false).unwrap();
+    assert!(asked.load(Ordering::SeqCst));
+}
+
+/// With no releases list stored, reading the trust asks Horizon's hosts first, even though the
+/// built-in roles already name release keys: a new install starts from the list. Hosts that serve
+/// nothing leave the built-in roles' keys for what is kept, and no list to download by, as offline.
+#[test]
+fn a_first_read_with_no_list_stored_refreshes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let asked = std::sync::Arc::new(AtomicBool::new(false));
+    let seen = asked.clone();
+    let empty = tempfile::tempdir().unwrap();
+    let port = serve_then(
+        vec![empty.path().to_owned()],
+        Box::new(move || seen.store(true, Ordering::SeqCst)),
+    );
+    let records = tempfile::tempdir().unwrap();
+    let base = Base::Dist {
+        bases: vec![format!("http://127.0.0.1:{port}/0/{{tag}}/{{file}}")],
+        records: records.path().join("dist"),
+    };
+    let trust = Trust::read(&base, false).unwrap();
+    assert!(asked.load(Ordering::SeqCst));
+    assert!(trust.list.is_none());
+    let release_key =
+        horizon_release_sign::parse_keys("m++JJAsVOqwwVfOArWR4yvwctB7mxJbeapvFs2ZcUfw=").unwrap();
+    assert!(trust.kept_keys.contains(&release_key[0]));
+    assert!(!trust.keys.contains(&release_key[0]));
+}
+
+/// Build data that can't be used has moved on only when every host answers that its release is
+/// gone: a base folder without it, an HTTP 404. A release that is served but fails its
+/// checks, a host that can't be reached or answers with a server error, and a base folder that
+/// isn't there all stay errors, so a mod is never moved past a release that may still be there.
+#[test]
+fn only_a_release_every_host_lacks_has_moved_on() {
+    use std::io::Write;
+    let (base, key) = release(None);
+    let project = tempfile::tempdir().unwrap();
+    let source = Base::Folder(base.path().to_owned());
+    let into = build_data_from(&source, &trusting(key), project.path(), BUILD).unwrap();
+    // Without its kept signature, nothing vouches for the entry: each read fetches it again.
+    let dir = project.path().join(CACHE).join(BUILD);
+    fs::remove_file(dir.join(horizon_release_sign::SIGNATURE)).unwrap();
+    let read = |base: &Base, trust: &Trust| build_data_from(base, trust, project.path(), BUILD);
+    let http = |ports: &[u16]| Base::Dist {
+        bases: (ports.iter())
+            .map(|port| format!("http://127.0.0.1:{port}/0/{{tag}}/{{file}}"))
+            .collect(),
+        records: PathBuf::new(),
+    };
+    let other =
+        |error: BuildDataError| assert!(matches!(error, BuildDataError::Other(_)), "{error:?}");
+    // Served, but signed with a key that isn't trusted.
+    let rotated = release_in(tempfile::tempdir().unwrap().path(), BUILD, None);
+    other(read(&source, &trusting(rotated)).unwrap_err());
+    let untrusted = tempfile::tempdir().unwrap();
+    release_in(untrusted.path(), BUILD, None);
+    // No connection: port 0 is never listened on.
+    other(read(&http(&[0]), &trusting(key)).unwrap_err());
+    // A server error.
+    let failing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let failing_port = failing.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in failing.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.write_all(
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    other(read(&http(&[failing_port]), &trusting(key)).unwrap_err());
+    // One host lacks it, the other fails: not every host said it is gone.
+    let empty = tempfile::tempdir().unwrap();
+    let lacking = serve(vec![empty.path().to_owned()]);
+    other(read(&http(&[lacking, 0]), &trusting(key)).unwrap_err());
+    other(read(&http(&[lacking, failing_port]), &trusting(key)).unwrap_err());
+    // A wrong copy before a host that lacks it: the wrong copy is what is said.
+    let wrong = serve(vec![untrusted.path().to_owned()]);
+    let error = read(&http(&[wrong, lacking]), &trusting(key)).unwrap_err();
+    assert!(
+        error.to_string().contains("signature doesn't match"),
+        "{error}"
+    );
+    other(error);
+    // A base folder that isn't there says nothing about the release.
+    let nowhere = Base::Folder(project.path().join("nowhere"));
+    other(read(&nowhere, &trusting(key)).unwrap_err());
+    // Every host lacks it: an HTTP 404, a base folder without it.
+    let error = read(&http(&[lacking]), &trusting(key)).unwrap_err();
+    assert!(matches!(error, BuildDataError::MovedOn(_)), "{error:?}");
+    let error = read(&Base::Folder(empty.path().to_owned()), &trusting(key)).unwrap_err();
+    assert!(matches!(error, BuildDataError::MovedOn(_)), "{error:?}");
+    assert!(into.join("deps/a.rmeta").is_file());
 }

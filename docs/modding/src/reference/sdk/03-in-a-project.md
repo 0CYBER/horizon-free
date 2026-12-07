@@ -49,8 +49,9 @@ into `.horizon/sdk/` when the folder is missing or holds another build, after th
 It holds `sdk.json`, `surface.json`, the unpacked API source under `api/`, and `build`, a file naming the build. That
 file is written last, so a fetch that stopped partway is fetched again by the next command. A folder already there is
 used only while it still checks under Horizon's signed lists as they are now: its `sdk.json` as a download's is, and
-its `surface.json` against that `sdk.json`. Otherwise it is fetched again. Before there are roles past the built-in
-root, nothing can check it, and it is used as it is.
+its `surface.json` against that `sdk.json`. Otherwise it is fetched again. Offline, a kept SDK works while the current
+releases list pins it or a release key of the current roles signed it: the roles built into the tool, or newer ones
+fetched since. Any other is fetched again once you are online.
 
 `fits` and `update` fetch no SDK for a mod made for exactly one build: its manifest says so before one is needed. Any of these commands makes a fresh clone of a mod work, `check` included, since it fetches before Cargo
 reads the path. An editor needs that first command too: until it runs, `horizon-mod-api`'s path does not exist.
@@ -69,8 +70,13 @@ launcher or sent to a registry.
 - anything else: a folder holding `sdk-<build id>/` folders, and `nightly/` or `nightly-<date>/` folders with their
   `sdk.json` for Nightly names. The launcher also reads game releases' folders there, for their build ids.
 
-Every SDK base is checked the same way, against Horizon's signature. The launcher's own copies are described in
-[Cache and disk](../../how-to/native-mods/10-cache-and-disk.md).
+Every SDK base is checked the same way, against Horizon's signature. An override reads only the releases list
+already stored, so a new download through it needs one: on a fresh machine, run one command without
+`HORIZON_SDK_BASE` first, and the tool says so when that is what is missing. With the override set, that base is
+the only host: when it answers that an old build's release or build data isn't there (a 404, or a folder without
+it), `update` moves past that build's catalog without comparing, even when the base is a mistyped URL whose server
+answers 404 for everything. The reason it prints names the base's answer. The launcher's own copies are
+described in [Cache and disk](../../how-to/native-mods/10-cache-and-disk.md).
 
 The internals commands (`internals add`, and `update` on a mod with an `internals` list) read `internals.json`
 from the pinned build's signed SDK, through the
@@ -79,6 +85,6 @@ same fetch and `HORIZON_SDK_BASE`: its `build-data.tar.xz` is unpacked once into
 one. Inside it, `.archive.sha256` names that archive too: the folder is downloaded and unpacked under names of the
 command's own, stamped, and then put in place whole. Build data from other archives stays until you delete it. A
 new download needs a current releases list, as for any SDK file. It is used only while that is the archive the
-build's checked `sdk.json` lists; otherwise it is unpacked again. Build data kept from before that stamp is used
-as it is only before there are roles past the built-in root. Otherwise it is unpacked again, and when its release
-can't be fetched any more, the command fails and names a newer build to move to. A build with no SDK release is refused by name.
+build's checked `sdk.json` lists; otherwise it is unpacked again. Build data kept from before that stamp is
+unpacked again too, and when its release can't be fetched any more, the command fails and names a newer build to
+move to. A build with no SDK release is refused by name.

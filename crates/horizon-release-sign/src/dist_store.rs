@@ -26,9 +26,9 @@ use std::path::{Path, PathBuf};
 /// The root built into every client: its keys and how many must sign a roles file.
 const ROOT_KEYS: &str = include_str!("../root-keys.txt");
 
-/// The signed roles files built into every client, `roles-1.json` first. Empty until the first
-/// roles are signed; each later file is one more `include_bytes!` line.
-const BUILT_IN_CHAIN: &[&[u8]] = &[];
+/// The signed roles files built into every client, `roles-1.json` first, byte for byte as
+/// published; each later file is one more `include_bytes!` line.
+const BUILT_IN_CHAIN: &[&[u8]] = &[include_bytes!("../roles-1.json")];
 
 /// The most bases one list is tried from, the built-in ones first.
 pub const MAX_BASES: usize = 4;
