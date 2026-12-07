@@ -4,7 +4,9 @@
 //! splitting into two babies.
 use super::Game;
 use horizon_client::{
+    entities::ItemEntity,
     items::ItemStack,
+    join_seq::JoinList,
     mesher::Vertex,
     mobs::{Mob, Species, Who, sulfur_cube},
     projectiles::Projectile,
@@ -35,6 +37,17 @@ fn block_overlay(fuse_ticks: i32, alpha: f32, hurt: bool) -> u32 {
 fn block_light(light: u32, emission: u8) -> u32 {
     let block = (light >> 8 & 0xFF).max(u32::from(emission) * 16);
     (light & 0xFF) | block << 8
+}
+
+/// `itemStack.split(1)` in `SulfurCube.pickUpItem`: one fewer in the stack of
+/// the item entity `id`, found by id, because a reward function run by
+/// `onItemPickup` may have removed or moved items. Its index and whether that
+/// emptied it; none once it is gone.
+fn split_one(dropped: &mut JoinList<ItemEntity>, id: u32) -> Option<(usize, bool)> {
+    let j = dropped.iter().position(|e| e.id == id)?;
+    let e = &mut dropped[j];
+    e.stack.count -= 1;
+    Some((j, e.stack.count == 0))
 }
 
 impl Game<'_> {
@@ -301,7 +314,10 @@ impl Game<'_> {
             .rules
             .bool_at(horizon_client::gamerules::vanilla::MOB_GRIEFING);
         for i in 0..self.mobs.len() {
-            let m = &self.mobs[i];
+            // A pickup's reward function may take mobs out of the level.
+            let Some(m) = self.mobs.get(i) else {
+                break;
+            };
             if m.species() != Species::SulfurCube || !self.creatures.ticked.contains(&m.id) {
                 continue;
             }
@@ -338,33 +354,32 @@ impl Game<'_> {
             if !griefing || !close {
                 continue;
             }
-            let thrown_by_player = e
-                .thrower
-                .is_some_and(|uuid| Some(uuid) == self.level.player_uuid);
             let mut swallowed = e.stack.clone();
             swallowed.count = 1;
             let (taken_item, id) = (e.clone(), self.mobs[i].id);
-            self.add_pickup(
-                super::pickups::Taken::Item(Box::new(taken_item)),
-                super::pickups::Collector::Mob(id),
-            );
-            let e = &mut self.dropped[j];
-            e.stack.count -= 1;
-            if e.stack.count == 0 {
-                self.remove_dropped(j);
+            // `SulfurCube.pickUpItem` calls `onItemPickup` first: the whole
+            // stack, for whoever threw it, a server's player in their turn.
+            self.mob_item_pickup_trigger(i, &taken_item);
+            // An advancement it finishes runs its reward function at once,
+            // which can remove or move the item and the cube, so both are
+            // found again by id. Vanilla's `take` skips a removed item, but
+            // the cube still swallows a copy of the stack it read first.
+            if let Some((j, emptied)) = split_one(&mut self.dropped, taken_item.id) {
+                self.add_pickup(
+                    super::pickups::Taken::Item(Box::new(taken_item)),
+                    super::pickups::Collector::Mob(id),
+                );
+                if emptied {
+                    self.remove_dropped(j);
+                }
             }
+            let Some(i) = self.mobs.iter().position(|m| m.id == id) else {
+                continue;
+            };
             let m = &mut self.mobs[i];
-            m.extra.set_body_stack(Some(swallowed.clone()));
+            m.extra.set_body_stack(Some(swallowed));
             m.extra.point = None;
             self.sulfur_sound(i, "entity.sulfur_cube.absorb");
-            if thrown_by_player {
-                let target = self.mob_entity(&self.mobs[i]);
-                self.trigger_item_entity(
-                    "minecraft:thrown_item_picked_up_by_entity",
-                    &swallowed,
-                    &target,
-                );
-            }
         }
     }
 }
@@ -409,6 +424,46 @@ mod tests {
         assert_eq!(block_light(0x2050, 1), 0x2050);
         assert_eq!(block_light(0x2050, 7), 0x7050);
         assert_eq!(block_light(0x0070, 0), 0x0070);
+    }
+
+    /// `SulfurCube.pickUpItem` reads the stack, then `onItemPickup` can finish
+    /// an advancement whose reward function runs at once. One that kills
+    /// items moves the rest down the list, or takes the chosen item itself:
+    /// the split takes one from that item wherever it went, no other stack
+    /// loses any, and nothing is split once it is gone.
+    #[test]
+    fn the_split_follows_the_item_a_reward_function_moved_or_removed() {
+        let at = horizon_core::geometry::Vec3::ZERO;
+        let mut dropped: JoinList<ItemEntity> = JoinList::default();
+        for (id, item, count) in [
+            (5, "minecraft:tnt", 2),
+            (6, "minecraft:tnt", 1),
+            (7, "minecraft:sand", 3),
+        ] {
+            dropped.push(ItemEntity::new(
+                id,
+                ItemStack::new(item, count),
+                at,
+                at,
+                0.0,
+            ));
+        }
+        let counts = |dropped: &JoinList<ItemEntity>| {
+            dropped
+                .iter()
+                .map(|e| (e.id, e.stack.count))
+                .collect::<Vec<_>>()
+        };
+        // The function killed item 5: the cube's choice, item 7, went from
+        // third to second, and only it loses one.
+        dropped.remove(0);
+        assert_eq!(split_one(&mut dropped, 7), Some((1, false)));
+        assert_eq!(counts(&dropped), [(6, 1), (7, 2)]);
+        // Had the cube chosen item 5, nothing is split.
+        assert_eq!(split_one(&mut dropped, 5), None);
+        assert_eq!(counts(&dropped), [(6, 1), (7, 2)]);
+        // Splitting an item's last one empties it, for `remove_dropped`.
+        assert_eq!(split_one(&mut dropped, 6), Some((0, true)));
     }
 }
 
@@ -459,6 +514,67 @@ mod off_level_tests {
             game.sulfur_cube_power_priming(&primable);
             assert!(!sulfur_cube::primed(game.mob_object(73).unwrap()));
             assert!(sulfur_cube::primed(game.mob_object(74).unwrap()));
+        });
+    }
+}
+
+#[cfg(test)]
+mod thrower_tests {
+    use horizon_client::{advancements as adv, items::ItemStack, mobs::Mob};
+    use horizon_core::geometry::Vec3;
+    use horizon_world::lazy_json::LazyJson;
+
+    /// `SulfurCube.pickUpItem` calls `onItemPickup`, which fires
+    /// THROWN_ITEM_PICKED_UP_BY_ENTITY for the player who threw the item (how
+    /// "Uh Oh" counts dropped TNT). The cube takes it in its own tick, outside
+    /// any turn, and a server has no player of its own: the thrower is a
+    /// player it serves, who earns it, and no one else does.
+    #[test]
+    #[ignore = "daily"]
+    fn a_sulfur_cube_credits_the_served_player_who_threw_the_item() {
+        const ADV: &str = "horizon:test/sulfur_cube_pickup";
+        const TRIGGER: &str = "minecraft:thrown_item_picked_up_by_entity";
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let mut tree = adv::Tree::default();
+            tree.list.push(adv::Advancement {
+                id: ADV.into(),
+                parent: None,
+                display: None,
+                criteria: vec![adv::Criterion {
+                    name: "pickup".into(),
+                    trigger: TRIGGER.into(),
+                    conditions: LazyJson::new(&serde_json::json!({})),
+                }],
+                requirements: vec![vec!["pickup".into()]],
+                rewards: Default::default(),
+            });
+            tree.by_id.insert(ADV.into(), 0);
+            tree.by_trigger.insert(TRIGGER.into(), vec![(0, 0)]);
+            game.adv.tree = std::sync::Arc::new(tree);
+            game.lan.as_mut().unwrap().hub.guests.update_all(|guest| {
+                guest.loaded = true;
+                guest.advancements_loaded = true;
+            });
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:sulfur_cube")
+                .unwrap()
+                .clone();
+            let item = kind.tempt.first().expect("a swallowable item").to_string();
+            game.next_entity += 1;
+            let id = game.next_entity;
+            game.mobs.push(Mob::new(id, kind, Vec3::ZERO, 0.0));
+            game.creatures.ticked.insert(id);
+            game.spawn_item(ItemStack::new(&item, 1), [0.0; 3], [0.0; 3], 0);
+            // `ItemEntity.getOwner`: guest 13 threw it.
+            game.just_spawned_item().unwrap().thrower = Some([0, 0, 0, 13]);
+            game.sulfur_cube_pickups();
+            let cube = game.mobs.iter().find(|m| m.id == id).unwrap();
+            assert!(cube.extra.body_id().is_some(), "the cube took the item");
+            let hub = &game.lan.as_ref().unwrap().hub;
+            assert!(hub.guest(13).unwrap().advancements.has(ADV, "pickup"));
+            assert!(!hub.guest(12).unwrap().advancements.has(ADV, "pickup"));
         });
     }
 }
