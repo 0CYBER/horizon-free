@@ -669,9 +669,12 @@ impl Game<'_> {
             return Ok(false);
         }
         let at = horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
-        let placed = self
+        let (placed, entities) = self
             .with_level(|b, level, ticks| b.place_feature(level, ticks, feature, at))
             .ok_or(FeatureRefusal::UnknownFeature)?;
+        for entity in entities {
+            self.spawn_entity_from_nbt(horizon_core::nbt::Tag::Compound(entity));
+        }
         let _ = self.process_level_events();
         Ok(placed)
     }

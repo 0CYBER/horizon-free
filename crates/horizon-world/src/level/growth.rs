@@ -293,79 +293,69 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     /// `ConfiguredFeature.place(level, generator, level.random, pos)`. The
     /// feature draws from a copy of the level random that replaces it after.
     pub(crate) fn place_configured_feature(&mut self, name: &str, pos: BlockPos) -> bool {
-        let b = self.b;
-        let Some(features) = b.live_features() else {
-            return false;
-        };
-        let mut random = self.random().clone();
-        let (placed, cells) = {
-            let mut world = LevelFeatureWorld {
-                sim: self,
-                features: &features,
-                entities: Vec::new(),
-                placed: Vec::new(),
-            };
-            let placed =
-                features.place_configured(name, &mut world, &mut random, [pos.x, pos.y, pos.z]);
-            (placed, std::mem::take(&mut world.placed))
-        };
-        *self.random() = random;
-        self.structure_grew(pos, placed, &cells);
-        placed
+        self.place_configured_feature_with_entities(name, pos).0
+    }
+    /// [`Self::place_configured_feature`], with the entities the feature added
+    /// (`addFreshEntity`: End crystals, template entities) as NBT, for the
+    /// caller to spawn.
+    pub(crate) fn place_configured_feature_with_entities(
+        &mut self,
+        name: &str,
+        pos: BlockPos,
+    ) -> (bool, Vec<horizon_core::nbt::Compound>) {
+        self.place_live_feature(pos, |features, world, random, at| {
+            features.place_configured(name, world, random, at)
+        })
     }
     /// `Feature.place(level, generator, level.random, pos)` for an inline
-    /// feature already decoded, with the same level random as a named one.
+    /// feature already decoded, with the same level random as a named one,
+    /// and the entities it added.
     pub(crate) fn place_inline_feature(
         &mut self,
         feature: &crate::worldgen::feature_graph::FeatureDefinition,
         pos: BlockPos,
-    ) -> bool {
-        let b = self.b;
-        let Some(features) = b.live_features() else {
-            return false;
-        };
-        let mut random = self.random().clone();
-        let (placed, cells) = {
-            let mut world = LevelFeatureWorld {
-                sim: self,
-                features: &features,
-                entities: Vec::new(),
-                placed: Vec::new(),
-            };
-            let placed = features.place_definition(
-                feature,
-                "an inline feature",
-                &mut world,
-                &mut random,
-                [pos.x, pos.y, pos.z],
-            );
-            (placed, std::mem::take(&mut world.placed))
-        };
-        *self.random() = random;
-        self.structure_grew(pos, placed, &cells);
-        placed
+    ) -> (bool, Vec<horizon_core::nbt::Compound>) {
+        self.place_live_feature(pos, |features, world, random, at| {
+            features.place_definition(feature, "an inline feature", world, random, at)
+        })
     }
     /// `PlacedFeature.place(level, generator, level.random, pos)`.
     pub(crate) fn place_placed_feature(&mut self, name: &str, pos: BlockPos) -> bool {
+        self.place_live_feature(pos, |features, world, random, at| {
+            features.place_placed(name, world, random, at)
+        })
+        .0
+    }
+    /// One feature on the live level, drawing from a copy of the level random
+    /// that replaces it after; `structure_grow` hears what changed.
+    fn place_live_feature(
+        &mut self,
+        pos: BlockPos,
+        place: impl FnOnce(
+            &LiveFeatures,
+            &mut LevelFeatureWorld<'_, '_, L>,
+            &mut horizon_core::random::LegacyRandom,
+            [i32; 3],
+        ) -> bool,
+    ) -> (bool, Vec<horizon_core::nbt::Compound>) {
         let b = self.b;
         let Some(features) = b.live_features() else {
-            return false;
+            return (false, Vec::new());
         };
         let mut random = self.random().clone();
-        let (placed, cells) = {
+        let (placed, cells, entities) = {
             let mut world = LevelFeatureWorld {
                 sim: self,
                 features: &features,
                 entities: Vec::new(),
                 placed: Vec::new(),
             };
-            let placed =
-                features.place_placed(name, &mut world, &mut random, [pos.x, pos.y, pos.z]);
-            (placed, std::mem::take(&mut world.placed))
+            let placed = place(&features, &mut world, &mut random, [pos.x, pos.y, pos.z]);
+            (placed, world.placed, world.entities)
         };
         *self.random() = random;
         self.structure_grew(pos, placed, &cells);
-        placed
+        (placed, entities)
     }
     pub(crate) fn feature_exists(&self, name: &str) -> bool {
         self.b

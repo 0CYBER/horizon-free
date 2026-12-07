@@ -231,7 +231,7 @@ fn a_tree_with_bees_fills_its_nest() {
         "minecraft:fancy_oak_bees",
         origin,
     );
-    assert_eq!(placed, Some(true));
+    assert_eq!(placed.map(|p| p.0), Some(true));
     assert_eq!(w.count("bee_nest"), 1);
     let [(at, nbt)] = &w.level.block_entities[..] else {
         panic!("one block entity: {:?}", w.level.block_entities);
@@ -721,6 +721,138 @@ fn snowy_biomes_freeze_and_snow() {
         .unwrap();
     assert!(!rain.snows_at_top && !rain.freezes_below);
     assert_eq!(rain.kind, PrecipitationKind::Rain);
+}
+
+/// `/place feature` on a live level reaches the hooks `ServerLevel` gives a
+/// feature: a bonus chest's loot table, an End spike's crystals, an End
+/// gateway's exit and a snowy biome's freezing (#20861).
+#[test]
+fn place_feature_fills_the_bonus_chest() {
+    let Some(f) = fixture() else { return };
+    let mut w = World::new(f, 5);
+    w.floor("grass_block", 16);
+    let (placed, _) = f
+        .behaviours
+        .place_feature(
+            &mut w.level,
+            &mut w.ticks,
+            "minecraft:bonus_chest",
+            BlockPos::new(0, 64, 0),
+        )
+        .expect("bonus_chest is a feature");
+    assert!(placed);
+    let chests: Vec<_> = w
+        .level
+        .block_entities
+        .iter()
+        .filter(|(at, _)| w.name(*at) == "minecraft:chest")
+        .collect();
+    let [(_, nbt)] = &chests[..] else {
+        panic!("one chest: {:?}", w.level.block_entities);
+    };
+    use horizon_core::nbt::Tag;
+    assert_eq!(
+        nbt.get(&"LootTable".into()),
+        Some(&Tag::String("minecraft:chests/spawn_bonus_chest".into()))
+    );
+    assert!(matches!(
+        nbt.get(&"LootTableSeed".into()),
+        Some(Tag::Long(_))
+    ));
+}
+/// `EndSpikeFeature.place` builds the spike whose centre is in the origin's
+/// chunk, and `placeSpike` adds its crystal.
+#[test]
+fn place_feature_puts_a_crystal_on_the_end_spike() {
+    let Some(f) = fixture() else { return };
+    let mut w = World::new(f, 5);
+    // The level's seed is 0; its spikes sit on a circle of radius 42.
+    let spike = crate::worldgen::end_spike::spikes_for_seed(0)[0];
+    let (placed, entities) = f
+        .behaviours
+        .place_feature(
+            &mut w.level,
+            &mut w.ticks,
+            "minecraft:end_spike",
+            BlockPos::new(spike.center_x, 64, spike.center_z),
+        )
+        .expect("end_spike is a feature");
+    assert!(placed);
+    assert_eq!(entities.len(), 1, "the spike's crystal");
+    use horizon_core::nbt::Tag;
+    for crystal in &entities {
+        assert_eq!(
+            crystal.get(&"id".into()),
+            Some(&Tag::String("minecraft:end_crystal".into()))
+        );
+        let Some(Tag::List(p)) = crystal.get(&"Pos".into()) else {
+            panic!("Pos: {crystal:?}");
+        };
+        let [Tag::Double(x), Tag::Double(y), Tag::Double(z)] = p[..] else {
+            panic!("Pos: {p:?}");
+        };
+        let [x, y, z] = [x, y, z].map(f64::from_bits);
+        let at = BlockPos::new(x.floor() as i32, y as i32, z.floor() as i32);
+        assert_eq!(w.name(at), "minecraft:fire", "the crystal stands in fire");
+        assert_eq!(w.name(at.offset(0, -1, 0)), "minecraft:bedrock");
+    }
+}
+#[test]
+fn place_feature_end_gateway_return_leads_to_its_exit() {
+    let Some(f) = fixture() else { return };
+    let mut w = World::new(f, 5);
+    let origin = BlockPos::new(0, 80, 0);
+    let (placed, _) = f
+        .behaviours
+        .place_feature(
+            &mut w.level,
+            &mut w.ticks,
+            "minecraft:end_gateway_return",
+            origin,
+        )
+        .expect("end_gateway_return is a feature");
+    assert!(placed, "vanilla reports success");
+    assert_eq!(w.name(origin), "minecraft:end_gateway");
+    let Some((_, nbt)) = w
+        .level
+        .block_entities
+        .iter()
+        .rev()
+        .find(|(at, _)| *at == origin)
+    else {
+        panic!("a gateway block entity: {:?}", w.level.block_entities);
+    };
+    use horizon_core::nbt::Tag;
+    assert_eq!(
+        nbt.get(&"exit_portal".into()),
+        Some(&Tag::IntArray(vec![100, 50, 0]))
+    );
+    assert_eq!(nbt.get(&"ExactTeleport".into()), Some(&Tag::Byte(1)));
+}
+#[test]
+fn place_feature_freeze_top_layer_freezes_and_snows() {
+    let Some(f) = fixture() else { return };
+    let mut w = World::new(f, 5);
+    w.level.biome = "minecraft:snowy_plains";
+    w.floor("grass_block", 16);
+    let water = w.id("water", &[]);
+    w.put(BlockPos::new(1, 63, 0), water);
+    let (placed, _) = f
+        .behaviours
+        .place_feature(
+            &mut w.level,
+            &mut w.ticks,
+            "minecraft:freeze_top_layer",
+            BlockPos::new(0, 64, 0),
+        )
+        .expect("freeze_top_layer is a feature");
+    assert!(placed);
+    assert_eq!(w.name(BlockPos::new(1, 63, 0)), "minecraft:ice");
+    assert_eq!(w.name(BlockPos::new(0, 64, 0)), "minecraft:snow");
+    assert_eq!(
+        w.level.block_state(BlockPos::new(0, 63, 0)),
+        w.id("grass_block", &[("snowy", "true")])
+    );
 }
 
 #[test]

@@ -122,11 +122,14 @@ impl Game<'_> {
                         .map_err(|_| err("command.failed", &[]))?;
                     let json = horizon_client::scoreboard::tag_to_json(&tag).to_string();
                     let at = horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
-                    let placed = self
+                    let (placed, entities) = self
                         .with_level(|b, level, ticks| {
                             b.place_inline_feature(level, ticks, &json, at)
                         })
                         .ok_or_else(|| err("command.failed", &[]))?;
+                    for entity in entities {
+                        self.spawn_entity_from_nbt(Tag::Compound(entity));
+                    }
                     self.process_level_events()
                         .map_err(|_| err("command.failed", &[]))?;
                     if !placed {
@@ -144,9 +147,13 @@ impl Game<'_> {
                     format!("minecraft:{raw}")
                 };
                 let at = horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
-                let placed = self
+                let (placed, entities) = self
                     .with_level(|b, level, ticks| b.place_feature(level, ticks, &name, at))
                     .ok_or_else(|| err("command.failed", &[]))?;
+                // `level.addFreshEntity` in the feature (an End spike's crystals).
+                for entity in entities {
+                    self.spawn_entity_from_nbt(Tag::Compound(entity));
+                }
                 self.process_level_events()
                     .map_err(|_| err("command.failed", &[]))?;
                 if !placed {
