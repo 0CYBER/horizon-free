@@ -3784,31 +3784,84 @@ fn parse_version_output(out: &str) -> Option<&str> {
 }
 
 /// The version of the launcher binary now at `path`, which is not this process's once another
-/// update (the command line, another window) has replaced the file.
+/// update (the command line, another window) has replaced the file. It waits for the answer
+/// however long it takes: an update that couldn't read a newer launcher in place would put an
+/// older one over it.
 pub(crate) fn installed_launcher_version(path: &Path) -> Option<String> {
     let mut cmd = crate::process::command(path);
-    cmd.arg("--version")
+    crate::update_handoff::without_handoff_env(&mut cmd)
+        .arg("--version")
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let out = cmd.output().ok()?;
     parse_version_output(&String::from_utf8_lossy(&out.stdout)).map(String::from)
 }
 
+/// [`installed_launcher_version`] for a file that must prove it is a launcher (the mirror bridge,
+/// which refuses whatever doesn't answer). Only a run that ends within `limit` and succeeds
+/// answers: one still running then is killed and reaped, and neither it nor a failed run counts,
+/// whatever it printed. The limit covers that process only: a process it started may outlive
+/// this call. A run that succeeded gets at least `grace` to hand its output over.
+pub(crate) fn launcher_version_within(
+    path: &Path,
+    limit: std::time::Duration,
+    grace: std::time::Duration,
+) -> Option<String> {
+    use std::time::{Duration, Instant};
+    let mut cmd = crate::process::command(path);
+    crate::update_handoff::without_handoff_env(&mut cmd)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + limit;
+    let stdout = child.stdout.take()?;
+    // Read beside the wait: output larger than the pipe holds would otherwise keep it running.
+    let (sent, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.take(4096).read_to_end(&mut out);
+        let _ = sent.send(out);
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    // A run that ended just before the limit still gets a moment to hand its output over. A
+    // process it started that holds the output doesn't hold this call any longer than that.
+    let left = deadline.saturating_duration_since(Instant::now());
+    let out = read.recv_timeout(left.max(grace)).ok()?;
+    parse_version_output(&String::from_utf8_lossy(&out)).map(String::from)
+}
+
 /// Puts `new` at `exe`, the path this launcher started from. The running process keeps its
 /// file (unlinked) and works on. Unix only: `self_replace` asks the system where the running
 /// binary is, and Linux answers "<path> (deleted)" once the file has been replaced, so a second
-/// update in the same run failed with "No such file or directory".
+/// update in the same run failed with "No such file or directory". `before_swap` sees the copy
+/// that is about to take `exe`'s place, last thing before it does; an error stops the update there.
 #[cfg(unix)]
-fn replace_binary(new: &Path, exe: &Path) -> std::io::Result<()> {
+fn replace_binary(new: &Path, exe: &Path, before_swap: SwapCheck) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let dir = exe.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "the launcher has no folder")
     })?;
     let name = exe.file_name().unwrap_or_default().to_string_lossy();
-    let temp = dir.join(format!(".{name}.update-{}", std::process::id()));
+    let temp = dir.join(format!(".{}", copy_name(&name)));
     let mode = fs::metadata(exe).map_or(0o755, |m| m.permissions().mode() | 0o111);
-    let result = fs::copy(new, &temp)
-        .and_then(|_| fs::set_permissions(&temp, fs::Permissions::from_mode(mode)))
+    copy_to_new(new, &temp)?;
+    let result = fs::set_permissions(&temp, fs::Permissions::from_mode(mode))
+        .and_then(|_| before_swap(&temp))
         .and_then(|_| fs::rename(&temp, exe));
     if result.is_err() {
         let _ = fs::remove_file(&temp);
@@ -3821,9 +3874,9 @@ fn replace_binary(new: &Path, exe: &Path) -> std::io::Result<()> {
 /// and a later start removes the old file (`remove_replaced_binaries`). The `self_replace` crate
 /// did this by copying the launcher under a random hidden name and starting that copy to delete
 /// the original through a hidden `cmd.exe`, which Microsoft Defender quarantines as
-/// Trojan:Script/Wacatac (#3175).
+/// Trojan:Script/Wacatac (#3175). `before_swap` as on Unix: before the running one steps aside.
 #[cfg(not(unix))]
-fn replace_binary(new: &Path, exe: &Path) -> std::io::Result<()> {
+fn replace_binary(new: &Path, exe: &Path, before_swap: SwapCheck) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU32, Ordering};
     // A second update in the same run moves the first one's binary aside too.
     static MOVED: AtomicU32 = AtomicU32::new(0);
@@ -3832,12 +3885,13 @@ fn replace_binary(new: &Path, exe: &Path) -> std::io::Result<()> {
     })?;
     let name = exe.file_name().unwrap_or_default().to_string_lossy();
     let pid = std::process::id();
-    let temp = dir.join(format!("{name}.update-{pid}"));
+    let temp = dir.join(copy_name(&name));
     let old = dir.join(format!(
         "{name}.old-{pid}-{}",
         MOVED.fetch_add(1, Ordering::Relaxed)
     ));
-    if let Err(e) = fs::copy(new, &temp) {
+    copy_to_new(new, &temp)?;
+    if let Err(e) = before_swap(&temp) {
         let _ = fs::remove_file(&temp);
         return Err(e);
     }
@@ -3849,11 +3903,63 @@ fn replace_binary(new: &Path, exe: &Path) -> std::io::Result<()> {
         _ => {}
     }
     if let Err(e) = fs::rename(&temp, exe) {
-        let _ = fs::rename(&old, exe);
         let _ = fs::remove_file(&temp);
+        return Err(match fs::rename(&old, exe) {
+            Ok(()) => e,
+            Err(restore) => not_put_back(e, &old, exe, &restore),
+        });
+    }
+    Ok(())
+}
+
+/// What [`replace_binary`] does with the copy about to take the launcher's place.
+type SwapCheck<'a> = &'a dyn Fn(&Path) -> std::io::Result<()>;
+
+/// The name of the copy that takes `name`'s place, new for each attempt: this process's id and
+/// the time (`<name>.update-<pid>-<nanoseconds>`), so a copy a killed update left behind never
+/// stands in the way.
+fn copy_name(name: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!("{name}.update-{}-{now}", std::process::id())
+}
+
+/// Copies `new` to `temp`, a new file: anything already at `temp`, a link included, is refused
+/// and left as it is, never followed or written through.
+fn copy_to_new(new: &Path, temp: &Path) -> std::io::Result<()> {
+    let mut from = fs::File::open(new)?;
+    let mut to = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(temp)?;
+    if let Err(e) = std::io::copy(&mut from, &mut to) {
+        drop(to);
+        let _ = fs::remove_file(temp);
         return Err(e);
     }
     Ok(())
+}
+
+/// The new launcher didn't take `exe`'s place, and the old one, moved aside to `old`, couldn't be
+/// put back either: both errors, and where the old launcher is, so a player or support can rename
+/// it back. It stays there: nothing removes it while `exe` is missing.
+#[cfg_attr(unix, allow(dead_code))]
+fn not_put_back(
+    e: std::io::Error,
+    old: &Path,
+    exe: &Path,
+    restore: &std::io::Error,
+) -> std::io::Error {
+    std::io::Error::new(
+        e.kind(),
+        format!(
+            "{e}. Putting the old launcher back also failed ({restore}): it is {}; rename it to \
+             {} to use it again.",
+            old.display(),
+            exe.display()
+        ),
+    )
 }
 
 /// The file every launcher locks to replace the launcher at `target` ([`lock_update`]): beside
@@ -3881,7 +3987,8 @@ pub(crate) fn lock_update(lock: &Path) -> Result<fs::File, String> {
 }
 
 /// Deletes the binaries earlier self-updates moved aside (`replace_binary`), and the copies of an
-/// update that stopped before its new binary took its place (`<name>.update-<pid>`). The one the
+/// update that stopped before its new binary took its place (`<name>.update-<pid>-<nanoseconds>`,
+/// or `<name>.update-<pid>` from older launchers). The one the
 /// launcher just restarted from is still exiting, so this keeps trying for a few seconds in the
 /// background; one that stays in use (another launcher window) goes on a later start.
 #[cfg(windows)]
@@ -3904,7 +4011,7 @@ pub fn remove_replaced_binaries() {
 }
 
 /// One pass of [`remove_replaced_binaries`]: true when nothing is left. Nothing goes while a
-/// launcher holds the update lock, whose `.update-<pid>` copy and the `.old-` file it would put
+/// launcher holds the update lock, whose `.update-` copy and the `.old-` file it would put
 /// back after a failure are in use.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn remove_replaced_once(dir: &Path, name: &str, own_pid: u32, lock: &Path) -> bool {
@@ -3925,11 +4032,16 @@ pub(crate) fn remove_replaced_once(dir: &Path, name: &str, own_pid: u32, lock: &
     let old = format!("{name}.old-");
     let update = format!("{name}.update-");
     let own = format!("{update}{own_pid}");
+    // This process's copies: `<own>` and, one per attempt, `<own>-<nanoseconds>` ([`copy_name`]).
+    let is_own = |file: &str| {
+        file.strip_prefix(&own)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    };
     let mut left = false;
     for entry in entries.flatten() {
         let file = entry.file_name();
         let file = file.to_string_lossy();
-        if file.starts_with(&old) || (file.starts_with(&update) && file != own) {
+        if file.starts_with(&old) || (file.starts_with(&update) && !is_own(&file)) {
             left |= fs::remove_file(entry.path()).is_err();
         }
     }
@@ -4135,7 +4247,7 @@ pub(crate) fn process_alive(pid: u32) -> bool {
     }
 }
 
-fn file_sha256(path: &Path) -> Result<String, String> {
+pub(crate) fn file_sha256(path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hash = horizon_release_sign::Sha256::default();
     let mut buf = vec![0u8; 1 << 16];
@@ -4371,7 +4483,7 @@ fn launcher_in(unpacked: &Path) -> Result<PathBuf, String> {
 pub fn place_staged(staged: &Staged) -> Result<(), String> {
     let new = &staged.payload;
     if let Some(appimage) = appimage_path() {
-        replace_binary(new, &appimage).map_err(|e| {
+        replace_binary(new, &appimage, &|_| Ok(())).map_err(|e| {
             format!(
                 "Could not replace the AppImage at {}: {e}",
                 appimage.display()
@@ -4380,17 +4492,28 @@ pub fn place_staged(staged: &Staged) -> Result<(), String> {
         return Ok(());
     }
     match app_bundle(exe_path()) {
-        Some(app) if new.extension().is_some_and(|e| e == "app") => replace_bundle(new, app)?,
-        _ => replace_binary(new, exe_path()).map_err(|e| {
-            format!(
-                "Could not replace the launcher at {}: {e}",
-                exe_path().display()
-            )
-        })?,
+        Some(app) if new.extension().is_some_and(|e| e == "app") => replace_bundle(new, app),
+        _ => place_staged_at(staged, exe_path(), &|_| Ok(())),
     }
+}
+
+/// Puts a staged launcher binary at `target`: this launcher's own file, or the one a mirror
+/// launcher's window named ([`crate::update_handoff`]'s bridge, which checks the copy and the
+/// file it replaces in `before_swap`).
+pub(crate) fn place_staged_at(
+    staged: &Staged,
+    target: &Path,
+    before_swap: SwapCheck,
+) -> Result<(), String> {
+    replace_binary(&staged.payload, target, before_swap).map_err(|e| {
+        format!(
+            "Could not replace the launcher at {}: {e}",
+            target.display()
+        )
+    })?;
     // An installed launcher's Uninstall entry names the new version (installer.rs).
     #[cfg(windows)]
-    crate::installer::after_update(launcher_version(&staged.tag).unwrap_or(VERSION));
+    crate::installer::after_update(target, launcher_version(&staged.tag).unwrap_or(VERSION));
     Ok(())
 }
 
@@ -4490,7 +4613,7 @@ fn restart_command(
     for_minimum: bool,
 ) -> Command {
     let mut cmd = Command::new(target);
-    cmd.args(args);
+    crate::update_handoff::without_handoff_env(&mut cmd).args(args);
     if for_minimum {
         cmd.env(crate::update_handoff::MIN_RESTARTED_ENV, "1");
     }
@@ -7271,6 +7394,40 @@ pub fn {f}("
         assert!(!marked(&command(false)));
     }
 
+    /// The restart after an update never passes on the handoff's variables this launcher was given.
+    #[test]
+    fn a_restart_drops_the_handoff_variables() {
+        let cmd = restart_command(Path::new("l"), ["play"].map(Into::into), false);
+        for name in [
+            "HORIZON_LAUNCHER_UPDATE_TARGET",
+            "HORIZON_LAUNCHER_UPDATE_SHA256",
+        ] {
+            assert!(cmd
+                .get_envs()
+                .any(|(key, value)| key == name && value.is_none()));
+        }
+    }
+
+    /// When the old launcher can't be put back either, both errors are said, with where it is.
+    #[test]
+    fn a_failed_put_back_says_where_the_old_launcher_is() {
+        let e = not_put_back(
+            std::io::Error::other("rename failed"),
+            Path::new("/l/horizon-launcher.exe.old-7-0"),
+            Path::new("/l/horizon-launcher.exe"),
+            &std::io::Error::other("denied"),
+        )
+        .to_string();
+        for part in [
+            "rename failed",
+            "denied",
+            "horizon-launcher.exe.old-7-0",
+            "rename it to /l/horizon-launcher.exe",
+        ] {
+            assert!(e.contains(part), "{e}");
+        }
+    }
+
     #[test]
     fn links_fall_back_to_the_built_in_ones() {
         let defaults = Links::default();
@@ -8089,7 +8246,7 @@ pub fn {f}("
         fs::set_permissions(dir.join("other"), fs::Permissions::from_mode(0o644)).unwrap();
         fs::rename(dir.join("other"), &exe).unwrap();
         fs::write(dir.join("new"), "new").unwrap();
-        replace_binary(&dir.join("new"), &exe).unwrap();
+        replace_binary(&dir.join("new"), &exe, &|_| Ok(())).unwrap();
         assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
         // The file there keeps its mode, made executable (the swapped-in one was 0644).
         assert_eq!(
@@ -8098,7 +8255,7 @@ pub fn {f}("
         );
         // Gone altogether: it is put back, executable.
         fs::remove_file(&exe).unwrap();
-        replace_binary(&dir.join("new"), &exe).unwrap();
+        replace_binary(&dir.join("new"), &exe, &|_| Ok(())).unwrap();
         assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
         assert_eq!(
             fs::metadata(&exe).unwrap().permissions().mode() & 0o777,
@@ -8112,6 +8269,83 @@ pub fn {f}("
             .collect();
         names.sort();
         assert_eq!(names, ["horizon-launcher", "new"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A link already where the new launcher's copy goes is refused, not followed: the file it
+    /// points to stays as it is, and so does the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_where_the_copy_goes_is_not_followed() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-launcher-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("elsewhere"), "kept").unwrap();
+        let link = dir.join(format!(".{}", copy_name("horizon-launcher")));
+        std::os::unix::fs::symlink(dir.join("elsewhere"), &link).unwrap();
+        fs::write(dir.join("new"), "new").unwrap();
+        let refused = copy_to_new(&dir.join("new"), &link).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(dir.join("elsewhere")).unwrap(), "kept");
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A version run that ends just before its limit still answers, though a process it left
+    /// behind holds its output a moment longer; one holding it for long doesn't hold the call.
+    #[cfg(unix)]
+    #[test]
+    fn a_version_run_that_ends_in_time_is_heard_out() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+        let dir =
+            std::env::temp_dir().join(format!("horizon-launcher-grace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("horizon-launcher");
+        let run = |holds: &str| {
+            let body = format!(
+                "#!/bin/sh\necho 'horizon-launcher 0.2.109-mirror.4'\nsleep {holds} &\nexit 0\n"
+            );
+            fs::write(&script, body).unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            let started = Instant::now();
+            let version = launcher_version_within(
+                &script,
+                Duration::from_millis(500),
+                Duration::from_secs(3),
+            );
+            (version, started.elapsed())
+        };
+        // Ends at once; its output closes 1 s later, after the 0.5 s limit but well within the
+        // 3 s grace.
+        let (version, _) = run("1");
+        assert_eq!(version.as_deref(), Some("0.2.109-mirror.4"));
+        // Its output stays open for 10 s: given up after the grace.
+        let (version, took) = run("10");
+        assert_eq!(version, None);
+        assert!(took < Duration::from_secs(6), "{took:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A copy an earlier update left under its process's name (one that was killed, whose id this
+    /// process now has) doesn't stop the next replacement, and is left as it is.
+    #[test]
+    fn a_left_over_copy_does_not_stop_the_next_update() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-launcher-leftover-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("horizon-launcher");
+        fs::write(&exe, "old").unwrap();
+        let name = format!("horizon-launcher.update-{}", std::process::id());
+        let left = dir.join(if cfg!(unix) { format!(".{name}") } else { name });
+        fs::write(&left, "left over").unwrap();
+        fs::write(dir.join("new"), "new").unwrap();
+        replace_binary(&dir.join("new"), &exe, &|_| Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&left).unwrap(), "left over");
         let _ = fs::remove_dir_all(&dir);
     }
 
