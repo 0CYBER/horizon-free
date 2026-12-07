@@ -2,7 +2,7 @@
 //! guest's collision exclusions (arismoko/horizon#3717): a mod's boxes in which the level's blocks don't stop the
 //! player are the same boxes its client moves it through.
 use super::{Guest, Hub, TickCtx};
-use crate::collisions::SceneCollisions;
+use crate::collisions::{EntityCollisions, SceneCollisions};
 use horizon_core::geometry::{Aabb, ShapeOp, Vec3, VoxelShape};
 use horizon_world::{
     block_collision_scan::{BlockCollisionScan, BlockCollisionWorld},
@@ -29,10 +29,17 @@ impl Hub {
         if g.spectator() || g.sleeping {
             return (false, false, false);
         }
-        let mut scene = SceneCollisions {
-            world: ctx.world,
-            binding,
-            subject: None,
+        // Entity.collide: the level's blocks, the entities that `canBeCollidedWith` the
+        // player and the world border's walls (`CollisionGetter.borderCollision`, at the
+        // player's x and z before the move).
+        let mut scene = EntityCollisions {
+            blocks: SceneCollisions {
+                world: ctx.world,
+                binding,
+                subject: None,
+            },
+            entities: &self.entity_colliders,
+            border: Some((ctx.border.geometry(), [g.position[0], g.position[2]])),
         };
         // A Player-cause move through the move gate (arismoko/horizon#2414); the gate records the movement
         // unchanged and its delta is what the collision resolves.
@@ -73,7 +80,7 @@ impl Hub {
     }
 }
 
-/// [`Hub::collide`] against `world`'s blocks.
+/// [`Hub::collide`] against `world`'s blocks, entity boxes and border.
 fn check_move<W>(
     g: &Guest,
     to: [f64; 3],
@@ -154,13 +161,25 @@ where
             return (true, true, stands);
         }
     }
-    // isEntityCollidingWithAnythingNew: a block the old box did not
-    // already touch.
+    // `ServerGamePacketListenerImpl.isEntityCollidingWithAnythingNew`: an entity or a block
+    // the old box did not already touch (`CollisionGetter.getPreMoveCollisions`: the entity
+    // collisions, then the blocks; the border is not among them).
     let shrink = f64::from(1.0E-5_f32);
     let shrink = Vec3::new(shrink, shrink, shrink);
     let Ok(old_shape) = VoxelShape::from_box(old.deflate(shrink)) else {
         return (fail, false, stands);
     };
+    let Ok(entities) = world.entity_collisions(EntityIdentity(0), new.deflate(shrink)) else {
+        return (fail, false, stands);
+    };
+    for shape in entities {
+        if !shape
+            .join_is_not_empty(&old_shape, ShapeOp::AND)
+            .unwrap_or(true)
+        {
+            return (fail, true, stands);
+        }
+    }
     let Ok(scan) = BlockCollisionScan::new(world, context, new.deflate(shrink), false, 1 << 20)
     else {
         return (fail, false, stands);

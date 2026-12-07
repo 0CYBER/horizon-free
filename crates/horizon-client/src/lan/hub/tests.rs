@@ -14,6 +14,7 @@ mod live_player_limit_tests;
 mod main_hand_tests;
 mod may_fly_float_tests;
 mod menu_sync_tests;
+mod move_obstacle_tests;
 mod ordered_inbox_tests;
 mod pending_move_bound_tests;
 mod pending_move_scope_tests;
