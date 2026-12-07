@@ -1608,6 +1608,9 @@ impl Game<'_> {
             lines.push((name, color));
         }
         let translate = |k: &str| self.pack.names.display_get(k);
+        // `TooltipContext.of(level).tickRate`: the level's `/tick rate`, which
+        // effect durations count at, as the inventory's effect list does.
+        let tick_rate = self.clock.rate();
         let push = |lines: &mut Vec<(horizon_client::text::Text, u32)>, s: String, c: u32| {
             lines.push((horizon_client::text::Text::legacy(&s), c));
         };
@@ -1785,7 +1788,7 @@ impl Game<'_> {
             };
             // PotionContents.getPotionDescription: the effect names are
             // translatable, read in the selected language like every other line.
-            for (text, cat) in brewing::tooltip(stack, scale, &translate) {
+            for (text, cat) in brewing::tooltip(stack, scale, tick_rate, &translate) {
                 let c = match cat {
                     brewing::Category::Beneficial => rgba(85, 85, 255, 255),
                     brewing::Category::Harmful => rgba(255, 85, 85, 255),
@@ -1887,7 +1890,7 @@ impl Game<'_> {
         details.start("minecraft:ominous_bottle_amplifier", lines.len());
         // OminousBottleAmplifier.addToTooltip.
         if let Some((text, c)) =
-            horizon_client::item_tooltip::ominous_bottle_line(stack, &display, &translate)
+            horizon_client::item_tooltip::ominous_bottle_line(stack, &display, tick_rate, &translate)
         {
             push(&mut lines, text, c);
         }
@@ -1895,7 +1898,7 @@ impl Game<'_> {
         // SuspiciousStewEffects.addToTooltip: the creative flag, which vanilla
         // sets for the creative screen's own slots, as `name_visible` above.
         for (text, c) in
-            horizon_client::item_tooltip::stew_lines(stack, creative, &display, &translate)
+            horizon_client::item_tooltip::stew_lines(stack, creative, &display, tick_rate, &translate)
         {
             push(&mut lines, text, c);
         }

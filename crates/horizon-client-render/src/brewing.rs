@@ -17,10 +17,6 @@ pub use horizon_client_core::potions::{
     description_id, effect, is_mod_effect, mod_effects, namespaced, potion, potion_color,
     register_mod_effects, register_mod_effects_owned, set_pack_colors,
 };
-/// `MobEffectUtil.formatDuration` at 20 TPS.
-pub fn format_duration(ticks: i32) -> String {
-    format_tick_duration(ticks, 20.0)
-}
 /// `StringUtil.formatTickDuration`: mm:ss, or hh:mm:ss from an hour up, every
 /// field two digits.
 pub fn format_tick_duration(ticks: i32, tick_rate: f32) -> String {
@@ -151,10 +147,13 @@ pub fn contents_empty(stack: &ItemStack) -> bool {
         })
 }
 /// Roman amplifier suffix (`potion.potency.N`) and duration lines of a potion's
-/// effects and the stack's custom ones (`PotionContents.getAllEffects`).
+/// effects and the stack's custom ones (`PotionContents.getAllEffects`), the
+/// durations counted at `tick_rate` (`TooltipContext.tickRate`: the level's
+/// `/tick rate`, 20 with no level).
 pub fn tooltip(
     stack: &ItemStack,
     scale: f32,
+    tick_rate: f32,
     translate: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(String, Category)> {
     let effects = contents_effects(stack);
@@ -167,13 +166,17 @@ pub fn tooltip(
             Category::Neutral,
         )];
     }
-    effect_lines(effects, scale, translate)
+    effect_lines(effects, scale, tick_rate, translate)
 }
 /// `PotionContents.addPotionTooltip`'s line per effect: its name, potency and
-/// scaled duration, for (effect id, duration, amplifier) entries.
+/// scaled duration, for (effect id, duration, amplifier) entries. The duration
+/// shows unless the unscaled one ends within 20 ticks
+/// (`MobEffectInstance.endsWithin(20)`), instant effects included, and reads
+/// as `MobEffectUtil.formatDuration`: `floor(duration * scale)` at `tick_rate`.
 pub fn effect_lines<'a>(
     effects: impl IntoIterator<Item = (&'a str, i32, i32)>,
     scale: f32,
+    tick_rate: f32,
     translate: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(String, Category)> {
     effects
@@ -188,21 +191,17 @@ pub fn effect_lines<'a>(
                         .unwrap_or_else(|| crate::enchant::level_name(amp as u32 + 1)),
                 );
             }
-            let instant = effect(e).is_some_and(|d| d.instant);
-            if !instant {
-                if duration == -1 {
-                    // MobEffectInstance.isInfiniteDuration: formatDuration says
-                    // the infinite sign, not a time.
-                    line = format!(
-                        "{line} ({})",
-                        translate("effect.duration.infinite").unwrap_or_else(|| "∞".to_owned())
-                    );
+            // MobEffectInstance.isInfiniteDuration: -1.
+            let infinite = duration == -1;
+            if infinite || duration > 20 {
+                let time = if infinite {
+                    // MobEffectUtil.formatDuration says the infinite sign, not a time.
+                    translate("effect.duration.infinite").unwrap_or_else(|| "∞".to_owned())
                 } else {
-                    let scaled = (duration as f32 * scale) as i32;
-                    if scaled > 20 {
-                        line = format!("{line} ({})", format_duration(scaled));
-                    }
-                }
+                    format_tick_duration((duration as f32 * scale).floor() as i32, tick_rate)
+                };
+                let pattern = translate("potion.withDuration").unwrap_or_else(|| "%s (%s)".into());
+                line = horizon_protocol::text::format_java(&pattern, &[line, time]);
             }
             (line, effect(e).map_or(Category::Neutral, |d| d.category))
         })
@@ -833,14 +832,14 @@ mod tests {
             contents_name_key(&ItemStack::new("minecraft:stone", 1)),
             None
         );
-        assert_eq!(format_duration(9600), "08:00");
-        assert_eq!(format_duration(450), "00:22");
-        assert_eq!(format_duration(140), "00:07");
-        assert_eq!(format_duration(1800), "01:30");
-        assert_eq!(format_duration(72000), "01:00:00");
+        assert_eq!(format_tick_duration(9600, 20.0), "08:00");
+        assert_eq!(format_tick_duration(450, 20.0), "00:22");
+        assert_eq!(format_tick_duration(140, 20.0), "00:07");
+        assert_eq!(format_tick_duration(1800, 20.0), "01:30");
+        assert_eq!(format_tick_duration(72000, 20.0), "01:00:00");
         assert_eq!(format_tick_duration(9600, 40.0), "04:00");
         let poison = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:strong_poison");
-        let t = tooltip(&poison, 1.0, &|_| None);
+        let t = tooltip(&poison, 1.0, 20.0, &|_| None);
         assert_eq!(t[0].0, "poison II (00:21)");
         assert_eq!(POTIONS.len(), 46);
     }
@@ -995,7 +994,7 @@ mod tests {
         let translate = |key: &str| ru.get(key).map(str::to_owned);
         let master =
             ItemStack::new("minecraft:tipped_arrow", 1).with_potion("minecraft:turtle_master");
-        let lines = tooltip(&master, 0.125, &translate);
+        let lines = tooltip(&master, 0.125, 20.0, &translate);
         assert_eq!(lines.len(), 2);
         assert!(lines[0].0.starts_with("Замедление IV ("), "{lines:?}");
         assert!(lines[1].0.starts_with("Сопротивление III ("), "{lines:?}");
@@ -1064,10 +1063,35 @@ mod tests {
         // MobEffectInstance.isInfiniteDuration: a -1 duration says the
         // infinite sign, not a time; a short one still says nothing.
         let translate = |key: &str| (key == "effect.duration.infinite").then(|| "∞".to_owned());
-        let lines = effect_lines([("minecraft:resistance", -1, 0)], 1.0, &translate);
+        let lines = effect_lines([("minecraft:resistance", -1, 0)], 1.0, 20.0, &translate);
         assert_eq!(lines[0].0, "resistance (∞)");
-        let lines = effect_lines([("minecraft:resistance", 15, 0)], 1.0, &translate);
+        let lines = effect_lines([("minecraft:resistance", 15, 0)], 1.0, 20.0, &translate);
         assert_eq!(lines[0].0, "resistance");
+    }
+    /// `PotionContents.addPotionTooltip`: the duration counts at the level's
+    /// tick rate, shows unless the *unscaled* duration ends within 20 ticks
+    /// (instant effects too), and is `floor(duration * scale)`.
+    #[test]
+    fn durations_count_at_the_tick_rate_and_test_the_unscaled_duration() {
+        let translate = |_: &str| None;
+        let line = |e: &str, duration: i32, scale: f32, rate: f32| {
+            effect_lines([(e, duration, 0)], scale, rate, &translate)
+                .remove(0)
+                .0
+        };
+        // Swiftness, 3600 ticks: 01:30 at 40 TPS, 03:00 at 20.
+        assert_eq!(line("minecraft:speed", 3600, 1.0, 40.0), "speed (01:30)");
+        assert_eq!(line("minecraft:speed", 3600, 1.0, 20.0), "speed (03:00)");
+        // An instant effect with a duration shows it.
+        assert_eq!(
+            line("minecraft:instant_health", 200, 1.0, 20.0),
+            "instant_health (00:10)"
+        );
+        // A tipped arrow's 100-tick effect: 12 ticks once scaled, still shown.
+        assert_eq!(line("minecraft:speed", 100, 0.125, 20.0), "speed (00:00)");
+        // 21 ticks shows, 20 doesn't (`endsWithin` is `duration <= 20`).
+        assert_eq!(line("minecraft:speed", 21, 1.0, 20.0), "speed (00:01)");
+        assert_eq!(line("minecraft:speed", 20, 1.0, 20.0), "speed");
     }
     /// `PotionContents.addPotionTooltip` lists `getAllEffects`: the potion's
     /// effects, then the custom ones, and a potion with only custom effects
@@ -1083,12 +1107,12 @@ mod tests {
             ])
         };
         let mut stack = ItemStack::new("minecraft:potion", 1);
-        assert!(tooltip(&stack, 1.0, &|_| None).is_empty());
+        assert!(tooltip(&stack, 1.0, 20.0, &|_| None).is_empty());
         stack.data_mut().potion_extra = vec![(
             "custom_effects".into(),
             Tag::List(vec![custom("minecraft:speed", 600, 1)]),
         )];
-        let lines: Vec<_> = tooltip(&stack, 1.0, &|_| None)
+        let lines: Vec<_> = tooltip(&stack, 1.0, 20.0, &|_| None)
             .into_iter()
             .map(|l| l.0)
             .collect();
@@ -1099,7 +1123,7 @@ mod tests {
             "custom_effects".into(),
             Tag::List(vec![custom("minecraft:glowing", 200, 0)]),
         )];
-        let lines: Vec<_> = tooltip(&mixed, 1.0, &|_| None)
+        let lines: Vec<_> = tooltip(&mixed, 1.0, 20.0, &|_| None)
             .into_iter()
             .map(|l| l.0)
             .collect();
