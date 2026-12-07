@@ -1351,9 +1351,9 @@ fn features_enabled(pack: &DataPack, enabled_features: &[String]) -> bool {
 /// features the world enables is forced on however the world's selection
 /// feels about it (`MinecraftServer.enableForcedFeaturePacks`).
 pub fn enabled_ids(world: &Path, packs: &[DataPack], enabled_features: &[String]) -> Vec<String> {
-    let saved: Option<serde_json::Value> = std::fs::read(world.join("datapacks.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok());
+    let file = std::fs::read(world.join("datapacks.json")).ok();
+    let saved: Option<serde_json::Value> =
+        file.as_deref().and_then(|b| serde_json::from_slice(b).ok());
     let list = |key: &str| -> Vec<String> {
         saved
             .as_ref()
@@ -1365,8 +1365,14 @@ pub fn enabled_ids(world: &Path, packs: &[DataPack], enabled_features: &[String]
             })
             .unwrap_or_default()
     };
-    let disabled = list("disabled");
-    let mut enabled: Vec<String> = list("enabled")
+    // A world that has no `datapacks.json` yet (one another server saved) keeps the
+    // selection of its level.dat: a pack listed as disabled there is not a new pack.
+    let (listed, disabled) = if file.is_some() {
+        (list("enabled"), list("disabled"))
+    } else {
+        level_selection(world)
+    };
+    let mut enabled: Vec<String> = listed
         .into_iter()
         .filter(|id| packs.iter().any(|p| &p.id == id))
         .filter(|id| {
@@ -1448,6 +1454,29 @@ pub fn save_safe_mode_selection(world: &Path, enabled: &[String]) -> std::io::Re
             .to_string()
             .as_bytes(),
     )
+}
+
+/// The `DataPacks` of level.dat (`WorldDataConfiguration.dataPacks`): its `Enabled` and
+/// `Disabled` ids. Both empty when the world has no level.dat or no such lists.
+fn level_selection(world: &Path) -> (Vec<String>, Vec<String>) {
+    let root = horizon_world::datafix::files::read_dat(&world.join("level.dat"))
+        .ok()
+        .flatten();
+    let packs = root
+        .as_ref()
+        .and_then(|root| root.get("Data"))
+        .and_then(|data| data.get("DataPacks"));
+    let ids = |key: &str| match packs.and_then(|packs| packs.get(key)) {
+        Some(Tag::List(ids)) => ids
+            .iter()
+            .filter_map(|id| match id {
+                Tag::String(id) => id.to_string().ok(),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    (ids("Enabled"), ids("Disabled"))
 }
 
 /// Rebuild a data-pack selection, preserving its order and inserting required packs.
@@ -2136,6 +2165,45 @@ mod tests {
             o.level_height("minecraft:overworld").map(|h| h.height),
             Some(2096)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A world as a vanilla server saved it: the selection is in level.dat, and the world
+    /// has no `datapacks.json`.
+    #[test]
+    fn a_world_without_a_selection_file_keeps_the_selection_of_its_level_dat() {
+        let dir =
+            std::env::temp_dir().join(format!("hz-datapack-level-dat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for pack in ["new", "off", "on"] {
+            let path = dir.join("datapacks").join(pack);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(
+                path.join("pack.mcmeta"),
+                r#"{"pack":{"description":"fixture"}}"#,
+            )
+            .unwrap();
+        }
+        let ids =
+            |ids: &[&str]| Tag::List(ids.iter().map(|id| Tag::String((*id).into())).collect());
+        let packs = Tag::compound([
+            ("Enabled", ids(&["vanilla", "file/on", "file/gone"])),
+            ("Disabled", ids(&["file/off", "trade_rebalance"])),
+        ]);
+        horizon_world::datafix::files::write_dat(
+            &dir.join("level.dat"),
+            &Tag::compound([("Data", Tag::compound([("DataPacks", packs)]))]),
+        )
+        .unwrap();
+        let packs = discover(&dir);
+        // The enabled pack, then the one neither list names; the disabled one stays off.
+        assert_eq!(enabled_ids(&dir, &packs, &[]), ["file/on", "file/new"]);
+        // Horizon's own selection file, once written, is the selection.
+        std::fs::write(
+            dir.join("datapacks.json"),
+            r#"{"enabled":["file/off"],"disabled":["file/on","file/new"]}"#,
+        )
+        .unwrap();
+        assert_eq!(enabled_ids(&dir, &packs, &[]), ["file/off"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
     use horizon_core::nbt::parse_snbt;
