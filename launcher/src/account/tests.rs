@@ -333,11 +333,12 @@ fn secrets(token: &str, owns: bool) -> Secrets {
 
 /// Nothing listens there: every request fails as with no network.
 fn offline() -> Endpoints {
+    let port = refused_port();
     Endpoints {
-        microsoft: "http://127.0.0.1:9/ms".into(),
-        xbox_user: "http://127.0.0.1:9/xbl".into(),
-        xsts: "http://127.0.0.1:9/xsts".into(),
-        minecraft: "http://127.0.0.1:9/mc".into(),
+        microsoft: format!("http://127.0.0.1:{port}/ms"),
+        xbox_user: format!("http://127.0.0.1:{port}/xbl"),
+        xsts: format!("http://127.0.0.1:{port}/xsts"),
+        minecraft: format!("http://127.0.0.1:{port}/mc"),
     }
 }
 
@@ -787,7 +788,7 @@ fn refusals_have_messages() {
         "Sign-in was declined in the browser."
     );
     // Nothing listening: a message with the kind of failure, not a URL.
-    let (refused, _held, _peer) = refused_port();
+    let refused = refused_port();
     let closed = Endpoints {
         microsoft: format!("http://127.0.0.1:{refused}/ms"),
         ..offline()
@@ -2589,14 +2590,13 @@ fn a_launch_saving_late_keeps_sign_ins_and_outs_made_meanwhile() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A listener that answers every connection with `reply` and then stops writing, held open until
-/// the launcher hangs up. Its port.
+/// A listener that answers its one connection with `reply`, stops writing and waits for the
+/// launcher to hang up; then it and its thread end. Its port.
 fn answering(reply: &'static [u8]) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { continue };
+        if let Ok((mut stream, _)) = listener.accept() {
             let _ = stream.write_all(reply);
             let _ = stream.shutdown(std::net::Shutdown::Write);
             let _ = stream.read_to_end(&mut Vec::new());
@@ -2611,13 +2611,16 @@ fn not_tls() -> u16 {
     answering(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
 }
 
-/// A loopback port the test owns that nothing listens on: the local end of a connection it holds
-/// open (no other program can take the port meanwhile). Connecting to it is refused.
-fn refused_port() -> (u16, std::net::TcpStream, std::net::TcpStream) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (server, _) = listener.accept().unwrap();
-    (client.local_addr().unwrap().port(), client, server)
+/// A loopback port the tests own that nothing listens on: the local end of a connection held open
+/// for the whole run, so no other program can take the port. Connecting to it is refused.
+fn refused_port() -> u16 {
+    static HELD: OnceLock<(std::net::TcpStream, std::net::TcpStream)> = OnceLock::new();
+    let (client, _) = HELD.get_or_init(|| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (client, listener.accept().unwrap().0)
+    });
+    client.local_addr().unwrap().port()
 }
 
 /// What a secret looks like in the log: as text, or as the decimal bytes ureq prints a cut-off
@@ -2642,13 +2645,13 @@ fn a_failed_handshake_says_the_secure_connection_failed() {
 
 #[test]
 fn the_card_and_the_log_never_have_the_url() {
-    let (refused, _held, _peer) = refused_port();
+    let refused = refused_port();
     let urls = [
         format!("https://127.0.0.1:{}/xsts?code=SECRET", not_tls()),
         format!("http://127.0.0.1:{refused}/ms/token?code=SECRET"),
     ];
     for url in urls {
-        let Err(ureq::Error::Transport(e)) = request_to("GET", &url).call() else {
+        let Err(ureq::Error::Transport(e)) = request_to("GET", &url).inner.call() else {
             panic!("{url} answered");
         };
         let (shown, logged) = transport_failure("Xbox Live", &e);
@@ -2873,10 +2876,162 @@ fn a_closed_stderr_still_gives_the_card() {
             Err(std::io::ErrorKind::BrokenPipe.into())
         }
     }
-    let (refused, _held, _peer) = refused_port();
+    let refused = refused_port();
     let url = format!("http://127.0.0.1:{refused}/ms/token");
     assert_eq!(
         send_logging_to(&mut Closed, request_to("POST", &url), None, "Microsoft").unwrap_err(),
         "Could not reach Microsoft: the connection was refused. Check your internet connection."
+    );
+}
+
+#[test]
+fn an_unknown_oauth_code_is_never_shown() {
+    let unknown = json!({"error": "SECRET_code", "error_description": "SECRET"});
+    assert_eq!(oauth_error(&unknown), "Microsoft sign-in failed.");
+    // The known codes keep their own messages.
+    assert_eq!(
+        oauth_error(&json!({"error": "expired_token"})),
+        "The sign-in code expired. Start again."
+    );
+}
+
+#[test]
+fn a_service_host_on_this_computer_points_at_the_hosts_file() {
+    // `localhost` resolves to this computer only, as a service host the hosts file sends here.
+    // The system's answer, its IPv4 addresses only: the port is held on 127.0.0.1, and on `::1`
+    // another program may listen on the same number.
+    let url = format!("http://localhost:{}/ms/token", refused_port());
+    let ipv4 = |netloc: &str| -> std::io::Result<Vec<SocketAddr>> {
+        let addrs = ureq::Resolver::resolve(&System, netloc)?;
+        Ok(addrs.into_iter().filter(SocketAddr::is_ipv4).collect())
+    };
+    let file = if cfg!(windows) {
+        r"C:\Windows\System32\drivers\etc\hosts"
+    } else {
+        "/etc/hosts"
+    };
+    assert_eq!(
+        send(request_through(ipv4, None, "POST", &url), None, "Microsoft").unwrap_err(),
+        format!(
+            "Could not reach Microsoft: localhost resolves to this computer. Check the hosts file \
+             ({file}) and any DNS blocker or VPN."
+        )
+    );
+}
+
+/// A resolver that answers every name with `addr` and counts how often it is asked.
+fn counting(addr: SocketAddr) -> (impl ureq::Resolver, Arc<std::sync::atomic::AtomicUsize>) {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = calls.clone();
+    let resolver = move |_: &str| -> std::io::Result<Vec<SocketAddr>> {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(vec![addr])
+    };
+    (resolver, calls)
+}
+
+#[test]
+fn the_hint_comes_from_the_addresses_the_request_tried() {
+    let here = SocketAddr::from(([127, 0, 0, 1], refused_port()));
+    let (resolver, calls) = counting(here);
+    let request = request_through(resolver, None, "POST", "http://xsts.test/xsts/authorize");
+    assert_eq!(
+        send(request, None, "XSTS").unwrap_err(),
+        format!(
+            "Could not reach XSTS: xsts.test resolves to this computer. Check the hosts file \
+             ({}) and any DNS blocker or VPN.",
+            if cfg!(windows) {
+                r"C:\Windows\System32\drivers\etc\hosts"
+            } else {
+                "/etc/hosts"
+            }
+        )
+    );
+    // The request's own lookup, and none after the failure.
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_request_through_a_proxy_gets_no_hosts_file_hint() {
+    // The proxy is refused; its address is loopback, but the service's name was never looked up.
+    let port = refused_port();
+    let (resolver, _) = counting(SocketAddr::from(([127, 0, 0, 1], port)));
+    let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{port}")).unwrap();
+    let request = request_through(
+        resolver,
+        Some(proxy),
+        "POST",
+        "http://xsts.test/xsts/authorize",
+    );
+    assert_eq!(
+        send(request, None, "XSTS").unwrap_err(),
+        "Could not reach XSTS: the connection was refused. Check your internet connection."
+    );
+}
+
+#[test]
+fn only_a_host_name_resolving_here_alone_blames_the_hosts_file() {
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+    for here in [
+        ["127.0.0.1"],
+        ["127.5.6.7"],
+        ["::1"],
+        ["0.0.0.0"],
+        ["::"],
+        ["::ffff:127.0.0.1"],
+        ["::ffff:0.0.0.0"],
+    ] {
+        assert!(points_here(&here.map(ip)), "{here:?}");
+    }
+    assert!(points_here(&[ip("127.0.0.1"), ip("::1")]));
+    // A routable address keeps the usual wording, even next to a loopback one.
+    assert!(!points_here(&[ip("20.190.160.1")]));
+    assert!(!points_here(&[ip("127.0.0.1"), ip("20.190.160.1")]));
+    assert!(!points_here(&[]));
+    // An address is used as it is: the hosts file isn't involved.
+    let refused = format!("http://127.0.0.1:{}/ms/token", refused_port());
+    assert_eq!(
+        send(request_to("POST", &refused), None, "Microsoft").unwrap_err(),
+        "Could not reach Microsoft: the connection was refused. Check your internet connection."
+    );
+}
+
+/// A request to `first.test`, whose server redirects to `other.test`; `other` is what the
+/// resolver does with that name.
+fn redirected(
+    other: impl Fn() -> std::io::Result<Vec<SocketAddr>> + Send + Sync + 'static,
+) -> Request {
+    let server = SocketAddr::from((
+        [127, 0, 0, 1],
+        answering(
+            b"HTTP/1.1 302 Found\r\nLocation: http://other.test/x\r\nContent-Length: 0\r\n\r\n",
+        ),
+    ));
+    let resolver = move |netloc: &str| -> std::io::Result<Vec<SocketAddr>> {
+        if netloc.starts_with("first.test:") {
+            Ok(vec![server])
+        } else {
+            other()
+        }
+    };
+    request_through(resolver, None, "GET", "http://first.test/start")
+}
+
+#[test]
+fn a_redirect_to_a_local_host_gives_no_hint_for_the_first() {
+    let refused = SocketAddr::from(([127, 0, 0, 1], refused_port()));
+    assert_eq!(
+        send(redirected(move || Ok(vec![refused])), None, "XSTS").unwrap_err(),
+        "Could not reach XSTS: the connection was refused. Check your internet connection."
+    );
+}
+
+#[test]
+fn a_redirect_that_fails_its_lookup_leaves_no_earlier_one() {
+    let missing = || Err(std::io::ErrorKind::NotFound.into());
+    assert_eq!(
+        send(redirected(missing), None, "XSTS").unwrap_err(),
+        "Could not reach XSTS: the server's address could not be found (DNS). Check your internet \
+         connection."
     );
 }
