@@ -362,8 +362,33 @@ pub fn download(
     progress: &impl Fn(f32),
     stop: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), String> {
+    match fetch(bases, tag, pin, to, progress, stop)? {
+        Got::Saved => Ok(()),
+        Got::Nowhere => Err(format!(
+            "{tag}/{} is on none of Horizon's download hosts.",
+            pin.0
+        )),
+    }
+}
+
+/// What [`fetch`] got.
+pub enum Got {
+    Saved,
+    /// Every base answered that it has no such file.
+    Nowhere,
+}
+
+/// [`download`], telling a file no base has from a failure: when any base failed, that failure.
+pub fn fetch(
+    bases: &[String],
+    tag: &str,
+    pin: (&str, &str, Option<u64>),
+    to: &Path,
+    progress: &impl Fn(f32),
+    stop: &dyn Fn() -> Result<(), String>,
+) -> Result<Got, String> {
     let (name, sha256, size) = pin;
-    let mut failed = nowhere(tag, name);
+    let mut failed = None;
     for base in bases {
         let url = dist::fill(base, tag, name);
         let saved = open(&url).and_then(|r| {
@@ -387,20 +412,15 @@ pub fn download(
             .map(|()| true)
         });
         match saved {
-            Ok(true) => return Ok(()),
+            Ok(true) => return Ok(Got::Saved),
             Ok(false) => {}
             Err(e) => {
                 stop()?;
-                failed = e;
+                failed = Some(e);
             }
         }
     }
-    Err(failed)
-}
-
-/// [`download`]'s error when every base answered that it has no `(tag, name)`, and only then.
-pub fn nowhere(tag: &str, name: &str) -> String {
-    format!("{tag}/{name} is on none of Horizon's download hosts.")
+    failed.map_or(Ok(Got::Nowhere), Err)
 }
 
 #[cfg(test)]

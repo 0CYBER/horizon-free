@@ -316,10 +316,7 @@ impl Trust {
     /// are stored yet. A `HORIZON_SDK_BASE` override reads only what is stored. A damaged releases
     /// record refuses every download until it is repaired.
     pub(crate) fn read(base: &Base, refresh: bool) -> Result<Self, String> {
-        let records = match base {
-            Base::Dist { records, .. } => records.clone(),
-            _ => records(),
-        };
+        let records = records_of(base);
         let anchor = Anchor::built_in();
         dist_store::private_dir(&records, &anchor)?;
         let mut snapshot = dist_store::snapshot(&records, &anchor)?;
@@ -340,6 +337,22 @@ impl Trust {
             keys,
             list: snapshot.releases().ok().cloned(),
         })
+    }
+}
+
+impl Trust {
+    /// Whether the stored roles are the built-in root's alone, read with no network.
+    fn bare(base: &Base) -> bool {
+        dist_store::snapshot(&records_of(base), &Anchor::built_in())
+            .is_ok_and(|snapshot| snapshot.roles.epoch == 0)
+    }
+}
+
+/// Where `base`'s records are kept.
+fn records_of(base: &Base) -> PathBuf {
+    match base {
+        Base::Dist { records, .. } => records.clone(),
+        _ => records(),
     }
 }
 
@@ -782,10 +795,14 @@ pub(crate) fn fetch_build(project: &Path, text: &str) -> Result<PinnedSdk, Strin
 /// nothing else is read. Each build's folder stays after a repin, so an update can still show the
 /// old pin's signatures once its release is gone.
 pub(crate) fn build_data(project: &Path, build: &str) -> Result<PathBuf, String> {
-    if let Some(into) = unpacked(project, build) {
+    let base = Base::from_env();
+    // Before there are roles past the built-in root nothing can check it: unpacked build data is
+    // used as it is, offline, as before. With roles, only while they or the list vouch for it.
+    if Trust::bare(&base)
+        && let Some(into) = unpacked(project, build)
+    {
         return Ok(into);
     }
-    let base = Base::from_env();
     build_data_from(&base, &Trust::read(&base, false)?, project, build)
 }
 
@@ -805,9 +822,6 @@ fn build_data_from(
     project: &Path,
     build: &str,
 ) -> Result<PathBuf, String> {
-    if let Some(into) = unpacked(project, build) {
-        return Ok(into);
-    }
     let dir = project.join(CACHE).join(build);
     // A cached `sdk.json` authorizes no new download by itself: the bytes read are used only once
     // they check under today's roles or releases list. Otherwise the SDK is fetched again, as any
@@ -829,6 +843,11 @@ fn build_data_from(
         &index,
         build_data::ARCHIVE,
     )?;
+    // Unpacked from the archive this index lists: used while the index still checks, as above. A
+    // fetch swaps the whole entry in, so after one there is nothing unpacked yet.
+    if let Some(into) = unpacked(project, build) {
+        return Ok(into);
+    }
     unpack(
         &base.hosts(trust),
         &index,

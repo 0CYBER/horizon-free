@@ -243,6 +243,42 @@ fn a_cached_sdk_is_checked_again_before_it_authorizes_a_download() {
     assert_eq!(fs::read_dir(dir.parent().unwrap()).unwrap().count(), 1);
 }
 
+/// Unpacked build data is used only while the `sdk.json` it came from still checks: not once the
+/// roles no longer hold its key, nor while the list pins another archive. It stays for a later check.
+#[test]
+fn unpacked_build_data_is_checked_again_before_use() {
+    let (base, key) = release(None);
+    let source = Base::Folder(base.path().to_owned());
+    let project = tempfile::tempdir().unwrap();
+    let into = build_data_from(&source, &trusting(key), project.path(), BUILD).unwrap();
+    let gone = Base::Folder(project.path().join("nowhere"));
+    assert_eq!(
+        build_data_from(&gone, &trusting(key), project.path(), BUILD).unwrap(),
+        into
+    );
+    let rotated = release_in(tempfile::tempdir().unwrap().path(), BUILD, None);
+    assert!(build_data_from(&gone, &trusting(rotated), project.path(), BUILD).is_err());
+    let tag = format!("sdk-{BUILD}");
+    let listed = || listing(base.path(), &[&tag]);
+    let trust = |list| Trust {
+        keys: Vec::new(),
+        list: Some(list),
+    };
+    assert_eq!(
+        build_data_from(&gone, &trust(listed()), project.path(), BUILD).unwrap(),
+        into
+    );
+    let mut other = listed();
+    let pin = other.tags[0]
+        .files
+        .iter_mut()
+        .find(|f| f.name == build_data::ARCHIVE)
+        .unwrap();
+    pin.sha256 = "00".repeat(32);
+    assert!(build_data_from(&gone, &trust(other), project.path(), BUILD).is_err());
+    assert!(into.join("deps/a.rmeta").is_file());
+}
+
 /// A listed SDK's surface, API source and build data must be the files the releases list pins,
 /// not only the ones its `sdk.json` pins.
 #[test]
