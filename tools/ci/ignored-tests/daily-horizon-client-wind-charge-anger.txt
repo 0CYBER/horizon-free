@@ -1,0 +1,3 @@
+# A wind charge and #no_anger_from_wind_charge: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client-lib mobs::hurt_by::tests::a_wind_charge_angers_no_mob_in_no_anger_from_wind_charge lib daily resources

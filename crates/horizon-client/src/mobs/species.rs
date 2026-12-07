@@ -1541,6 +1541,7 @@ impl Def {
             climber: matches!(s, S::Spider | S::CaveSpider),
             lava_walker: s == S::Strider,
             powder_snow_walkable: false,
+            no_anger_from_wind_charge: false,
             omnidirectional: matches!(s, S::Bee | S::Parrot),
             fire_immune: fire_immune
                 || matches!(
