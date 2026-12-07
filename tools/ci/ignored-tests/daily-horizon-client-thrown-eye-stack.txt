@@ -1,0 +1,2 @@
+# A thrown eye of ender drops back the stack it was thrown from (#20685), using prepared vanilla resources.
+horizon-client game::end::tests::a_thrown_eye_drops_back_the_stack_it_was_thrown_from lib daily resources
