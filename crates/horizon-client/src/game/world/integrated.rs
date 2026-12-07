@@ -922,8 +922,12 @@ impl Game<'_> {
                 }
                 was_paused = paused;
                 if paused {
-                    // Only the connections run.
+                    // IntegratedServer.tickPaused: only the connections run,
+                    // then every player counts Time with World Open.
                     self.tick_server_measured(true)?;
+                    if !export_clock {
+                        self.award_paused_world_time();
+                    }
                 } else {
                     self.follow_distances(flags);
                     let cpu = horizon_client::spans::thread_cpu();
