@@ -3812,9 +3812,12 @@ impl Game<'_> {
                     state,
                     kind: "spawn_ghastling",
                 } => self.spawn_ghastling([pos.x, pos.y, pos.z], state),
-                LevelEvent::GameEvent { pos, event, state } => {
-                    self.sculk_level_event(pos, event, state)
-                }
+                LevelEvent::GameEvent {
+                    pos,
+                    event,
+                    state,
+                    sourceless,
+                } => self.sculk_level_event(pos, event, state, sourceless),
                 LevelEvent::BlockEvent {
                     pos,
                     state,

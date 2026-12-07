@@ -324,6 +324,7 @@ impl Game<'_> {
                     pos: at,
                     event: "minecraft:block_destroy",
                     state: None,
+                    sourceless: true,
                 });
             }
             return;

@@ -52,6 +52,11 @@ pub struct Ticks {
     /// Worldgen shape updates collect the ticks they schedule here, for the
     /// proto chunks of their region, instead of scheduling them.
     pub(crate) capture: Option<Vec<CapturedTick>>,
+    /// How deep the level is in code vanilla runs with no entity (`onPlace`,
+    /// `affectNeighborsAfterRemoval`, `Level.destroyBlock(pos, drop)`,
+    /// `TntBlock.prime(level, pos)`): a game event posted there has no source
+    /// (`Sim::game_event`).
+    pub(crate) sourceless: u32,
 }
 /// A tick scheduled while `Ticks::capture` is set.
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +92,7 @@ impl Ticks {
             block_event_keys: Default::default(),
             handling_tick: 0,
             capture: None,
+            sourceless: 0,
         }
     }
     /// `MinecraftServer.getMaxChainedNeighborUpdates`, the limit of this level's

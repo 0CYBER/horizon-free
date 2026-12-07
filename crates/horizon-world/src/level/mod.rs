@@ -446,6 +446,15 @@ pub enum LevelEvent {
         pos: BlockPos,
         event: &'static str,
         state: Option<BlockStateId>,
+        /// Vanilla posts it with no source entity even while a player acts: a
+        /// neighbour or shape update (`NoteBlock.neighborChanged`'s
+        /// `playNote(null, …)`, `DoorBlock.neighborChanged`'s
+        /// `gameEvent(null, …)`), `onPlace`, `Level.destroyBlock` without an
+        /// entity, `TntBlock.prime` without one. The caller then names no
+        /// actor, so a shrieker or warden blames nobody. False: the method
+        /// that acts for the entity posts it (`LeverBlock.pull`'s
+        /// `gameEvent(player, …)`), and the caller names its actor.
+        sourceless: bool,
     },
     /// `Level.sendParticles` of one `TrailParticleOption` from the block's
     /// centre (`Vec3.atCenterOf(pos)`) towards `target`, drawn for `duration`

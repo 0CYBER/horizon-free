@@ -947,14 +947,18 @@ impl Game<'_> {
         };
         self.post_game_event(event, at, ctx);
     }
-    /// `LevelEvent::GameEvent` from the block behaviour library.
+    /// `LevelEvent::GameEvent` from the block behaviour library. The acting player is its
+    /// source unless vanilla posts it with none: a lever-powered note block's
+    /// `NoteBlock.neighborChanged` plays `playNote(null, …)`, so a shrieker doesn't
+    /// shriek and a warden gains no anger (#20789).
     pub(super) fn sculk_level_event(
         &mut self,
         pos: BlockPos,
         event: &'static str,
         state: Option<BlockStateId>,
+        sourceless: bool,
     ) {
-        let who = self.sculk.actor;
+        let who = if sourceless { None } else { self.sculk.actor };
         self.post_block_game_event(event, [pos.x, pos.y, pos.z], who, state);
     }
 

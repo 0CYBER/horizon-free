@@ -2327,6 +2327,101 @@ fn levers_power_wire_through_interaction() {
     assert_eq!(w.prop(BlockPos::new(5, 1, 0), "powered"), "false");
 }
 
+/// The game events a player's lever flip and block break posted, by event and
+/// position, with whether vanilla gives them no source entity.
+fn game_event_sources(w: &World) -> Vec<(&'static str, BlockPos, bool)> {
+    w.level
+        .events
+        .iter()
+        .filter_map(|e| match *e {
+            LevelEvent::GameEvent {
+                pos,
+                event,
+                sourceless,
+                ..
+            } => Some((event, pos, sourceless)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn neighbour_updates_post_game_events_without_a_source() {
+    // #20789: `LeverBlock.pull` posts `gameEvent(player, BLOCK_ACTIVATE)`, but the note
+    // block its wire powers plays `playNote(null, …)` from `NoteBlock.neighborChanged`, and
+    // a torch that loses its support goes through `Level.destroyBlock(pos, true, null)`.
+    let mut w = world!();
+    w.floor(0, 8, "stone");
+    let note = BlockPos::new(3, 1, 0);
+    let harp = w.id(
+        "note_block",
+        &[("instrument", "harp"), ("note", "0"), ("powered", "false")],
+    );
+    w.put(note, harp);
+    w.place(
+        "lever",
+        BlockPos::new(0, 0, 0),
+        Direction::Up,
+        0.0,
+        60.0,
+        0.0,
+    );
+    for x in 1..=2 {
+        w.place(
+            "redstone",
+            BlockPos::new(x, 0, 0),
+            Direction::Up,
+            0.0,
+            60.0,
+            0.0,
+        );
+    }
+    let support = BlockPos::new(6, 1, 0);
+    let torch = BlockPos::new(6, 2, 0);
+    let stone = w.id("stone", &[]);
+    w.put(support, stone);
+    let torch_state = w.id("torch", &[]);
+    w.put(torch, torch_state);
+
+    w.level.events.clear();
+    let lever = BlockPos::new(0, 1, 0);
+    assert_eq!(w.use_block(lever), InteractionResult::Success);
+    assert_eq!(
+        w.prop(note, "powered"),
+        "true",
+        "the wire powers the note block"
+    );
+    let events = game_event_sources(&w);
+    assert!(
+        events.contains(&("minecraft:block_activate", lever, false)),
+        "the lever's own event names the player: {events:?}"
+    );
+    assert!(
+        events.contains(&("minecraft:note_block_play", note, true)),
+        "the powered note block's event has no source: {events:?}"
+    );
+
+    w.level.events.clear();
+    assert!(w.f.behaviours.player_destroy_block(
+        &mut w.level,
+        &mut w.ticks,
+        support,
+        false,
+        true,
+        None
+    ));
+    assert_eq!(w.get(torch), w.id("air", &[]), "the torch lost its support");
+    let events = game_event_sources(&w);
+    assert!(
+        events.contains(&("minecraft:block_destroy", support, false)),
+        "the broken block's event names the player: {events:?}"
+    );
+    assert!(
+        events.contains(&("minecraft:block_destroy", torch, true)),
+        "the dropped torch's event has no source: {events:?}"
+    );
+}
+
 #[test]
 fn pistons_push_and_sticky_pistons_pull() {
     let mut w = world!();
