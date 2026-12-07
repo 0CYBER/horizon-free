@@ -1344,6 +1344,23 @@ pub trait LevelsBackendMut {
     #[access(WorldOnly)]
     fn chunk_resend(&mut self, chunk: ChunkRef) -> Result<(), ChunkRefusal>;
     /// Side: server.
+    /// Generate the terrain of each loaded chunk of `chunks` again from the level's own generator
+    /// and seed, as a fresh world would (noise, surface, carvers, structures, then the features,
+    /// which may spill into the eight chunks around), and put it in place of what stands there:
+    /// blocks, biomes and block entities are the new ones, light is queued to be worked out again,
+    /// and the chunk goes whole to its watchers at the end of the tick. Entities and players stay.
+    /// The ring around each chunk is generated for the features but not written. Returns how many
+    /// chunks were replaced. Refusals are whole, checked before any chunk changes, and named by
+    /// `RegenRefusal`: `Stale`, `Client`, `NotInPlace`, `NotLoaded` (a chunk is not loaded),
+    /// `NoGenerator` (the level has no generator of the engine's own) and `TooManyChunks` (over 64
+    /// a call; the generation runs on the server thread).
+    #[access(WorldOnly)]
+    fn level_regenerate_chunks(
+        &mut self,
+        level: LevelRef,
+        chunks: &[[i32; 2]],
+    ) -> Result<u32, RegenRefusal>;
+    /// Side: server.
     /// Plays sound event `sound` at `at` for the players in this level
     /// within range (16 blocks, times the volume above 1), as
     /// `ServerLevel.playSound(null, ...)` does, under `source`'s volume
