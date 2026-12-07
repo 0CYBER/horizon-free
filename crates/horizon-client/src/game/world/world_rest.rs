@@ -174,6 +174,17 @@ pub(super) fn load_world_rest(
     let load_transformers = || -> Result<_> {
         let _step = startup::step("rest.transformers_models");
         let transformers = horizon_client::block_transform::Transformers::load(root, registry)?;
+        // A dedicated server draws no player, arm or riptide model: without the
+        // client's parsed document each of them read `entity-models.json` anew.
+        if !draws {
+            let models = (
+                Some(perspective::server_player_type()),
+                [None, None],
+                [None, None],
+                None,
+            );
+            return Ok((transformers, models));
+        }
         let player_type = match entity_models {
             Some(document) => perspective::player_type_with_document(root, document),
             None => perspective::player_type(root),

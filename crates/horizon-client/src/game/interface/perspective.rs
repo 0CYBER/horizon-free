@@ -193,63 +193,84 @@ pub(super) fn player_type_with_document(
 /// `player_type` from the document: the model and its layers from one parse.
 fn load_player_type(models: &horizon_client::mobs::EntityModelDocument) -> Option<Arc<MobType>> {
     models.model("minecraft:player#main").map(|model| {
-        Arc::new(MobType {
-            shadow: None,
-            id: "minecraft:player".into(),
-            // Players render as a humanoid; the species only drives local AI.
-            species: horizon_client::mobs::Species::Zombie,
-            width: 0.6,
-            height: 1.8,
-            eye_height: 1.62,
-            category: "misc".into(),
-            max_health: 20.0,
-            speed: 0.1,
-            flying_speed: 0.02,
-            attack_damage: 1.0,
-            attack_knockback: 0.0,
-            follow_range: 0.0,
-            step_height: 0.6,
-            armor: 0.0,
-            armor_toughness: 0.0,
-            knockback_resistance: 0.0,
-            jump_strength: 0.42,
-            attributes: Default::default(),
-            item_stack_limits: Default::default(),
-            attribute_bounds: Default::default(),
-            gravity: 0.08,
-            safe_fall_distance: 3.0,
-            fall_damage_multiplier: 1.0,
-            water_efficiency: 0.0,
-            water_slowdown: 0.8,
-            air_speed: 0.02,
-            baby_scale: 0.5,
-            head_rot_speed: 10.0,
-            max_head_x_rot: 40.0,
-            max_head_y_rot: 75.0,
-            ambient_interval: 80,
-            flags: Default::default(),
-            model: Arc::new(model),
-            // PlayerModel's slim arms, for slim skins, and PlayerCapeModel.
-            layers: ["player_slim#main", "player#cape"]
-                .into_iter()
-                .filter_map(|key| {
-                    let model = models.model(&format!("minecraft:{key}"))?;
-                    Some((key.to_owned(), Arc::new(model)))
-                })
-                .collect(),
-            texture: "entity/player/wide/steve".into(),
-            brain: Brain::Passive,
-            anim: Anim::Humanoid { zombie_arms: false },
-            sounds: [
-                "entity.player.hurt",
-                "entity.player.hurt",
-                "entity.player.death",
-            ],
-            sound_overrides: Default::default(),
-            food: Arc::from([]),
-            tempt: Arc::from([]),
-            passenger_attachments: Vec::new(),
-        })
+        // PlayerModel's slim arms, for slim skins, and PlayerCapeModel.
+        let layers = ["player_slim#main", "player#cape"]
+            .into_iter()
+            .filter_map(|key| {
+                let model = models.model(&format!("minecraft:{key}"))?;
+                Some((key.to_owned(), Arc::new(model)))
+            })
+            .collect();
+        player_mob_type(model, layers)
+    })
+}
+/// The player's type on a dedicated server, which draws nothing: the same
+/// facts with an empty model and no layers, as `MobTypes::load_for_server`
+/// gives every other mob, so a start parses no `entity-models.json` for it.
+pub(super) fn server_player_type() -> Arc<MobType> {
+    player_mob_type(
+        horizon_client::mobs::Part {
+            name: "root".into(),
+            pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            polygons: Vec::new(),
+            children: Vec::new(),
+        },
+        Default::default(),
+    )
+}
+fn player_mob_type(
+    model: horizon_client::mobs::Part,
+    layers: horizon_client::fast_hash::FxHashMap<String, Arc<horizon_client::mobs::Part>>,
+) -> Arc<MobType> {
+    Arc::new(MobType {
+        shadow: None,
+        id: "minecraft:player".into(),
+        // Players render as a humanoid; the species only drives local AI.
+        species: horizon_client::mobs::Species::Zombie,
+        width: 0.6,
+        height: 1.8,
+        eye_height: 1.62,
+        category: "misc".into(),
+        max_health: 20.0,
+        speed: 0.1,
+        flying_speed: 0.02,
+        attack_damage: 1.0,
+        attack_knockback: 0.0,
+        follow_range: 0.0,
+        step_height: 0.6,
+        armor: 0.0,
+        armor_toughness: 0.0,
+        knockback_resistance: 0.0,
+        jump_strength: 0.42,
+        attributes: Default::default(),
+        item_stack_limits: Default::default(),
+        attribute_bounds: Default::default(),
+        gravity: 0.08,
+        safe_fall_distance: 3.0,
+        fall_damage_multiplier: 1.0,
+        water_efficiency: 0.0,
+        water_slowdown: 0.8,
+        air_speed: 0.02,
+        baby_scale: 0.5,
+        head_rot_speed: 10.0,
+        max_head_x_rot: 40.0,
+        max_head_y_rot: 75.0,
+        ambient_interval: 80,
+        flags: Default::default(),
+        model: Arc::new(model),
+        layers,
+        texture: "entity/player/wide/steve".into(),
+        brain: Brain::Passive,
+        anim: Anim::Humanoid { zombie_arms: false },
+        sounds: [
+            "entity.player.hurt",
+            "entity.player.hurt",
+            "entity.player.death",
+        ],
+        sound_overrides: Default::default(),
+        food: Arc::from([]),
+        tempt: Arc::from([]),
+        passenger_attachments: Vec::new(),
     })
 }
 /// What sets the body's yaw of a player riding something (`Game::ridden_body`).
