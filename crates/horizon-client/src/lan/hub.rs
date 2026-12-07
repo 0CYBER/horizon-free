@@ -4760,12 +4760,18 @@ impl Hub {
     /// `handleMovePlayer` while a teleport awaits its accept (`updateAwaitingTeleport`): the move's
     /// position is ignored, its turn is not: `absSnapRotationTo(Mth.wrapDegrees(yRot),
     /// Mth.wrapDegrees(xRot))`, which clamps the pitch to 90 degrees either way. A move without a
-    /// turn carries the player's own, so it changes nothing.
-    fn snap_rotation(&mut self, i: usize, rot: Option<(f32, f32)>) {
+    /// turn carries the player's own, so it changes nothing. `handleUseItem` turns the player the
+    /// same way. A value that isn't finite is dropped and the old one kept, as
+    /// `Entity.setYRot`/`setXRot` do.
+    pub fn snap_rotation(&mut self, i: usize, rot: Option<(f32, f32)>) {
         if let Some((yaw, pitch)) = rot {
             self.guests.update(i, |g| {
-                g.yaw = wrap_degrees(yaw);
-                g.pitch = wrap_degrees(pitch).clamp(-90.0, 90.0);
+                if yaw.is_finite() {
+                    g.yaw = wrap_degrees(yaw);
+                }
+                if pitch.is_finite() {
+                    g.pitch = wrap_degrees(pitch).clamp(-90.0, 90.0);
+                }
             });
         }
     }
