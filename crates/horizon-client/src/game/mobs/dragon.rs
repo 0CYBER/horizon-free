@@ -537,6 +537,10 @@ pub(in crate::game) struct Dragon {
     strafe_request: Option<FightWho>,
     /// `Mob.isNoAi` (`NoAI`): it flaps in place, with no phase or flight.
     pub(super) no_ai: bool,
+    /// `Entity.isSilent` as a server sent it (`Entity.DATA_SILENT`): the
+    /// client copy's, which keeps its flaps and growls quiet. The server's
+    /// dragon reads its saved `Silent` instead (`Game::dragon_silent`).
+    pub(super) silent: bool,
     random: LegacyRandom,
 }
 /// A player in the fight: the window's own player, or a guest by
@@ -775,6 +779,7 @@ impl Dragon {
             nearest_crystal: None,
             strafe_request: None,
             no_ai: false,
+            silent: false,
             random: LegacyRandom::new(seed),
         }
     }
@@ -2137,6 +2142,7 @@ impl Game<'_> {
             self.fight.last_blow = Some((kind, by.is_some()));
             self.credit_dragon_kill();
         }
+        let silent = self.dragon_silent();
         let Some(d) = self.dragon.as_mut() else {
             return hurt;
         };
@@ -2145,8 +2151,11 @@ impl Game<'_> {
             d.ambient_time = -AMBIENT_INTERVAL;
             let at = [d.position.x, d.position.y, d.position.z];
             let pitch = 0.8 + self.world.random.next_float() * 0.3;
-            self.audio
-                .play("minecraft:entity.ender_dragon.hurt", Some(at), 5.0, pitch);
+            // Entity.playSound: a silent dragon's hurt sound is never heard.
+            if !silent {
+                self.audio
+                    .play("minecraft:entity.ender_dragon.hurt", Some(at), 5.0, pitch);
+            }
             if kind == DamageKind::Thorns {
                 self.audio
                     .play("minecraft:enchant.thorns.hit", Some(at), 1.0, 1.0);
@@ -2903,6 +2912,8 @@ impl Game<'_> {
             self.tick_dragon_death();
             return;
         }
+        let silent = self.dragon_silent();
+        let d = self.dragon.as_mut().expect("dragon");
         // Mob.baseTick: the ambient sound, rarer right after one.
         let roll = d.random.next_int_bound(1000).unwrap_or(999);
         let waited = d.ambient_time;
@@ -2910,18 +2921,24 @@ impl Game<'_> {
         if roll < waited {
             d.ambient_time = -AMBIENT_INTERVAL;
             let at = [d.position.x, d.position.y, d.position.z];
-            // LivingEntity.getVoicePitch, from the dragon's own random.
+            // LivingEntity.makeSound draws getVoicePitch from the dragon's own
+            // random, then Entity.playSound plays nothing for a silent dragon.
             let r = &mut d.random;
             let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
-            self.audio.play(
-                "minecraft:entity.ender_dragon.ambient",
-                Some(at),
-                5.0,
-                pitch,
-            );
+            if !silent {
+                self.audio.play(
+                    "minecraft:entity.ender_dragon.ambient",
+                    Some(at),
+                    5.0,
+                    pitch,
+                );
+            }
         }
         let d = self.dragon.as_mut().expect("dragon");
-        // Flapping, growls and the flap sound.
+        // processFlappingMovement: the wing beats. Their sound (`onFlap`,
+        // `SoundEvents.ENDER_DRAGON_FLAP`) and the growl (`ENDER_DRAGON_GROWL`)
+        // are the client's (`level().isClientSide()`): each player's copy
+        // plays them (`tick_remote_dragon`), so the server sends neither.
         // flapSpeed's `(float) Math.pow(2.0, movement.y)`.
         let v = d.velocity;
         let mut flap_speed = 0.2 / (((v.x * v.x + v.z * v.z).sqrt() as f32) * 10.0 + 1.0);
@@ -2933,22 +2950,6 @@ impl Game<'_> {
         } else {
             flap_speed
         };
-        let at = [d.position.x, d.position.y, d.position.z];
-        if d.flapping() {
-            let pitch = 0.8 + self.world.random.next_float() * 0.3;
-            self.audio
-                .play("minecraft:entity.ender_dragon.flap", Some(at), 5.0, pitch);
-        }
-        let d = self.dragon.as_mut().expect("dragon");
-        if !d.phase.sitting() {
-            d.growl -= 1;
-            if d.growl < 0 {
-                d.growl = 200 + d.random.next_int_bound(200).unwrap_or(0);
-                let pitch = 0.8 + self.world.random.next_float() * 0.3;
-                self.audio
-                    .play("minecraft:entity.ender_dragon.growl", Some(at), 2.5, pitch);
-            }
-        }
         // checkCrystals: heal 1 every 10 ticks from the nearest crystal, found
         // among those touching the dragon's box grown by 32.
         let d = self.dragon.as_mut().expect("dragon");
@@ -4341,6 +4342,10 @@ impl Game<'_> {
         if d.no_ai {
             meta.push((15, serializer::BYTE, Value::Byte(1)));
         }
+        // Entity.DATA_SILENT: each client's copy keeps its flaps and growls quiet.
+        if self.dragon_silent() {
+            meta.push((4, serializer::BOOLEAN, Value::Bool(true)));
+        }
         Some(horizon_client::lan::entity::EntityState {
             id: d.id as i32,
             uuid: super::lan::entity_uuid(d.id),
@@ -4359,6 +4364,7 @@ impl Game<'_> {
             // Back at their defaults the values leave `meta`, and the clients
             // still hold the old ones.
             defaults: vec![
+                (4, serializer::BOOLEAN, Value::Bool(false)),
                 (9, serializer::FLOAT, Value::Float(1.0)),
                 (15, serializer::BYTE, Value::Byte(0)),
                 (16, serializer::INT, Value::Int(10)),
@@ -5068,14 +5074,16 @@ impl Game<'_> {
             .as_mut()
             .filter(|d| d.id == uid || (d.id != 0 && (d.id + 1..=d.id + 8).contains(&uid)))
     }
-    /// `handleSetEntityData`: LivingEntity.DATA_HEALTH_ID and
-    /// EnderDragon.DATA_PHASE (`onSyncedDataUpdated` sets the phase).
+    /// `ClientPacketListener.handleSetEntityData`: Entity.DATA_SILENT,
+    /// LivingEntity.DATA_HEALTH_ID and EnderDragon.DATA_PHASE
+    /// (`onSyncedDataUpdated` sets the phase).
     pub(super) fn remote_dragon_data(&mut self, id: i32, values: &[(u8, i32, Value)]) {
         let Some(d) = self.remote_dragon_mut(id) else {
             return;
         };
         for (index, _, value) in values {
             match (index, value) {
+                (4, Value::Bool(silent)) => d.silent = *silent,
                 (9, Value::Float(health)) => d.health = *health,
                 (16, Value::Int(phase)) => d.set_phase(Phase::from_id(*phase)),
                 // Mob.DATA_MOB_FLAGS_ID: isNoAi.
@@ -5173,8 +5181,11 @@ impl Game<'_> {
             // `EnderDragon.aiStep` after `tickDeath`: the client growl is
             // before the `isDeadOrDying` branch, then a dead dragon adds
             // `ParticleTypes.EXPLOSION` every tick. Both use the risen spot.
+            // `!isSilent() && !isSitting() && --growlTime < 0`: a silent
+            // dragon doesn't count down.
             let mut growl = None;
             if let Some(d) = self.dragon.as_mut()
+                && !d.silent
                 && !sitting
             {
                 d.growl -= 1;
@@ -5206,7 +5217,8 @@ impl Game<'_> {
             );
             return;
         }
-        // processFlappingMovement and onFlap: its wing beats, and their sound.
+        // processFlappingMovement and onFlap: its wing beats, and their sound
+        // (`!isSilent()`, before the pitch's draw).
         // Mth.cos(flapTime * 6.2831855F); flapSpeed's `(float) Math.pow(2.0, movement.y)`.
         let flap_was = trig::cos(f64::from(d.old_flap * std::f32::consts::TAU));
         let v = d.velocity;
@@ -5215,13 +5227,14 @@ impl Game<'_> {
         d.flap += if d.phase.sitting() { 0.1 } else { flap_speed };
         let flap_now = trig::cos(f64::from(d.flap * std::f32::consts::TAU));
         let at = [d.position.x, d.position.y, d.position.z];
-        if flap_was <= -0.3 && flap_now >= -0.3 {
+        if !d.silent && flap_was <= -0.3 && flap_now >= -0.3 {
             let pitch = 0.8 + self.world.random.next_float() * 0.3;
             self.audio
                 .play("minecraft:entity.ender_dragon.flap", Some(at), 5.0, pitch);
         }
         let d = self.dragon.as_mut().expect("dragon");
-        if !d.phase.sitting() {
+        // aiStep: `!isSilent() && !isSitting() && --growlTime < 0`.
+        if !d.silent && !d.phase.sitting() {
             d.growl -= 1;
             if d.growl < 0 {
                 d.growl = 200 + d.random.next_int_bound(200).unwrap_or(0);
