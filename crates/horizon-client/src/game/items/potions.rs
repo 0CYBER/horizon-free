@@ -623,6 +623,21 @@ pub(super) fn thrown_projectile(stack: ItemStack, position: Vec3, by_player: boo
     };
     Projectile::new(kind, position, by_player.then_some(Who::Player))
 }
+/// Whether armor protects as the armor its protection was last worked out for: the same
+/// items, counts and components. The damage (wear) is left out: `getDamageProtection`
+/// reads only the enchantments, and every hit wears the armor.
+pub(super) fn same_protection_armor(
+    cached: &[Option<ItemStack>],
+    now: &[Option<ItemStack>],
+) -> bool {
+    cached.len() == now.len()
+        && cached.iter().zip(now).all(|(a, b)| match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.item == b.item && a.count == b.count && a.extra == b.extra,
+            _ => false,
+        })
+}
+
 /// What a player's body was last given for its effects and enchantments:
 /// a guest keeps their own while the host's are in `PotionState`.
 #[derive(Default)]
@@ -1673,16 +1688,18 @@ impl Game<'_> {
     /// `EnchantmentHelper.getDamageProtection` after equipment changes. This
     /// does not tick effects or clear absorption while a hit is in progress.
     pub(in crate::game) fn refresh_armor_protection(&mut self) {
-        // EnchantmentHelper.getDamageProtection per damage type, recomputed on armor change.
-        let armor: Vec<Option<ItemStack>> = self.armor.to_vec();
+        // EnchantmentHelper.getDamageProtection per damage type, recomputed on armor change: a
+        // change of the enchantments, not the wear every hit puts on the armor.
         if !self
             .potions
             .protection_for
             .as_ref()
             .is_some_and(|(generation, cached)| {
-                *generation == self.damage_tag_generation && cached == &armor
+                *generation == self.damage_tag_generation
+                    && same_protection_armor(cached, &self.armor)
             })
         {
+            let armor: Vec<Option<ItemStack>> = self.armor.to_vec();
             let mut table = Vec::new();
             let e = &self.stations().enchantments;
             let mut random = horizon_core::random::LegacyRandom::new(0);
