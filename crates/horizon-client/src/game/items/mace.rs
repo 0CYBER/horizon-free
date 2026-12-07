@@ -21,6 +21,10 @@ use horizon_core::{
 #[path = "tests/player_armor_weapon_tests.rs"]
 mod player_armor_weapon_tests;
 
+#[cfg(test)]
+#[path = "tests/mace_player_smash_tests.rs"]
+mod mace_player_smash_tests;
+
 /// `MaceItem.SMASH_ATTACK_FALL_THRESHOLD`.
 const FALL_THRESHOLD: f64 = 1.5;
 /// `MaceItem.SMASH_ATTACK_HEAVY_THRESHOLD`.
@@ -34,6 +38,11 @@ const KNOCKBACK_POWER: f32 = 0.7;
 /// without teams: `TamableAnimal.considersEntityAsAlly` (a pet it tamed) and
 /// `Allay.considersEntityAsAlly` (an allay that likes it).
 pub(super) fn ally_of_player(m: &Mob, player: Option<[i32; 4]>) -> bool {
+    tamed_by(m, player) || m.species() == Species::Allay && m.extra.tame
+}
+
+/// A `TamableAnimal` that `isTame()` and `isOwnedBy` the player `owner` (its UUID).
+fn tamed_by(m: &Mob, owner: Option<[i32; 4]>) -> bool {
     let tamable = matches!(
         m.species(),
         Species::Wolf
@@ -42,8 +51,16 @@ pub(super) fn ally_of_player(m: &Mob, player: Option<[i32; 4]>) -> bool {
             | Species::Nautilus
             | Species::ZombieNautilus
     );
-    tamable && m.extra.tame && m.extra.owner.is_some() && m.extra.owner == player
-        || m.species() == Species::Allay && m.extra.tame
+    tamable && m.extra.tame && m.extra.owner.is_some() && m.extra.owner == owner
+}
+
+/// The player a server player's blow landed on, as `MaceItem.hurtEnemy` reads it for a smash.
+#[derive(Clone, Copy)]
+pub(in crate::game) struct PlayerTarget {
+    pub(in crate::game) entity_id: i32,
+    pub(in crate::game) uuid: [i32; 4],
+    pub(in crate::game) position: Vec3,
+    pub(in crate::game) on_ground: bool,
 }
 
 /// The entity a sweep leaves out: the one the attack hit (`target` of
@@ -68,6 +85,8 @@ pub(super) struct SmashPush {
     center: Vec3,
     heavy: f64,
     attacker: Option<u32>,
+    /// The target, which `knockbackPredicate` spares: a player one by entity id.
+    target: Spared,
     team: Option<horizon_client::scoreboard::Team>,
 }
 /// `MaceItem.getKnockbackPower` and the push of one entity at `at`, `heavy`
@@ -461,7 +480,7 @@ impl Game<'_> {
         let target_on_ground = self.mobs[index].on_ground;
         if let Some(fall) = self.mace_smash_self(target_on_ground) {
             let target = &self.mobs[index];
-            self.smash_knockback(target.position, Spared::Mob(target.id), fall);
+            self.smash_knockback(target.position, Spared::Mob(target.id), None, fall);
         }
     }
     /// The attacker's side of `MaceItem.hurtEnemy` for a smash: the fall
@@ -506,13 +525,13 @@ impl Game<'_> {
     pub(in crate::game) fn pvp_hit_after(
         &mut self,
         dealt: &super::lan_pvp::Dealt,
-        victim_on_ground: bool,
+        victim: Option<PlayerTarget>,
         stops_sprint: bool,
     ) -> Option<Vec3> {
         let p = self.player.as_mut()?;
         let marked = std::mem::take(&mut p.health.sync_velocity);
         self.combat.last_hurt_mob = Some((dealt.id as u32, self.world.game_time));
-        self.weapon_hit_player(victim_on_ground);
+        self.weapon_hit_player(victim);
         let p = self.player.as_mut()?;
         let sent = std::mem::replace(&mut p.health.sync_velocity, marked).then_some(p.velocity);
         self.damage_stats_and_hearts(dealt.actual, dealt.feet, dealt.height);
@@ -524,15 +543,25 @@ impl Game<'_> {
     }
     /// `Player.itemAttackInteraction` after the player's hit hurt another
     /// player: the weapon's side of it, as `weapon_hit` does for a mob. A
-    /// smash stops the fall and its Wind Burst (a `post_attack` explosion on
-    /// the attacker) launches the attacker.
-    pub(super) fn weapon_hit_player(&mut self, victim_on_ground: bool) {
+    /// smash stops the fall, knocks the creatures and players around the
+    /// victim away (`MaceItem.knockback`), and its Wind Burst (a
+    /// `post_attack` explosion on the attacker) launches the attacker.
+    pub(super) fn weapon_hit_player(&mut self, victim: Option<PlayerTarget>) {
         let Some(stack) = self.held().cloned() else {
             return;
         };
         let smash = self.smash_attack();
-        if smash {
-            self.mace_smash_self(victim_on_ground);
+        let on_ground = victim.is_some_and(|v| v.on_ground);
+        if smash
+            && let Some(fall) = self.mace_smash_self(on_ground)
+            && let Some(victim) = victim
+        {
+            self.smash_knockback(
+                victim.position,
+                Spared::Player(victim.entity_id),
+                Some(victim.uuid),
+                fall,
+            );
         }
         if self.res.items().weapon_damage(&stack).is_some() {
             self.award_stat("used", &stack.item, 1);
@@ -556,7 +585,7 @@ impl Game<'_> {
         if self.smash_attack()
             && let Some(fall) = self.mace_smash_self(on_ground)
         {
-            self.smash_knockback(center, Spared::Stand(id), fall);
+            self.smash_knockback(center, Spared::Stand(id), None, fall);
         }
         if self.res.items().weapon_damage(&stack).is_some() {
             self.award_stat("used", &stack.item, 1);
@@ -575,9 +604,16 @@ impl Game<'_> {
     /// player and the target pushed away and up, harder after a fall of more
     /// than five blocks. Spectators, the player's allies (`isAlliedTo`: its
     /// pets and the allays that like it), marker armor stands and creative
-    /// flyers are spared; the predicate's own tamed-animal test asks whether
-    /// the target owns the animal, which a mob never does.
-    fn smash_knockback(&mut self, center: Vec3, target: Spared, fall: f64) {
+    /// flyers are spared, and so are the tamed animals the target owns
+    /// (`animal.isOwnedBy(entity)`): only a player target, by `target_uuid`,
+    /// can own one.
+    fn smash_knockback(
+        &mut self,
+        center: Vec3,
+        target: Spared,
+        target_uuid: Option<[i32; 4]>,
+        fall: f64,
+    ) {
         // Entity.getOnPos without a supporting block.
         let on_pos = [
             center.x.floor() as i32,
@@ -588,7 +624,11 @@ impl Game<'_> {
         let heavy = if fall > HEAVY_THRESHOLD { 2.0 } else { 1.0 };
         let player = Some(self.acting_uuid());
         for m in self.mobs.iter_mut().filter(|m| {
-            target != Spared::Mob(m.id) && m.alive() && !m.removed && !ally_of_player(m, player)
+            target != Spared::Mob(m.id)
+                && m.alive()
+                && !m.removed
+                && !ally_of_player(m, player)
+                && !(target_uuid.is_some() && tamed_by(m, target_uuid))
         }) {
             let resistance = m.knockback_resistance();
             smash_push(center, heavy, m.position, &mut m.velocity, resistance);
@@ -606,6 +646,7 @@ impl Game<'_> {
             center,
             heavy,
             attacker: self.lan_acting,
+            target,
             team: self.player_team().cloned(),
         };
         if self.lan_acting.is_some() {
@@ -614,8 +655,8 @@ impl Game<'_> {
             self.smash_push_players(&push);
         }
     }
-    /// `MaceItem.knockback` on the players but the attacker: the host unless
-    /// it attacked, and every guest but the attacker.
+    /// `MaceItem.knockback` on the players but the attacker and the target:
+    /// the host unless it attacked, and every guest but the attacker.
     fn smash_push_players(&mut self, push: &SmashPush) {
         if push.attacker.is_some() {
             self.smash_push_player(push);
@@ -629,10 +670,12 @@ impl Game<'_> {
         }
     }
     /// `MaceItem.knockback` on the player here (the host, or the guest swapped
-    /// in): not a spectator, an ally of the attacker (`isAlliedTo`: the same
-    /// team) or a creative player flying.
+    /// in): not the target, a spectator, an ally of the attacker (`isAlliedTo`:
+    /// the same team) or a creative player flying.
     fn smash_push_player(&mut self, push: &SmashPush) {
-        if self.spectator()
+        let id = self.player.as_ref().map(|p| p.entity_id);
+        if id.is_some_and(|id| push.target == Spared::Player(id))
+            || self.spectator()
             || horizon_client::scoreboard::teams_allied(push.team.as_ref(), self.player_team())
         {
             return;

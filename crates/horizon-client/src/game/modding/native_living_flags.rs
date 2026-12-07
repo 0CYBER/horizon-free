@@ -354,6 +354,7 @@ impl Game<'_> {
         }
         let mut world = FlagClimbing {
             world: &self.world,
+            cached_shapes: self.collision.cached_shapes(),
             context: &self.loop_context,
             entity: self.native_acting_entity(),
             position: BlockPos::containing(p.position),

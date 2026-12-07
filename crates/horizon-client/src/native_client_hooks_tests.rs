@@ -23,11 +23,6 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The server-side jumps this thread's installed `living_jump` heard.
-pub(crate) fn jumps() -> usize {
-    JUMPS.get()
-}
-
 /// The last velocity passed to `living_jump_velocity` on this thread's server side.
 pub(crate) fn last_jump_velocity() -> Option<[f64; 3]> {
     LAST_JUMP_VELOCITY.get()

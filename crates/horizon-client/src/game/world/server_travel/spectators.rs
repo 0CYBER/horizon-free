@@ -170,6 +170,9 @@ impl Game<'_> {
             hold: portal.is_none(),
             left: Some(source),
             with: portal.map(|p| p.leader),
+            origin,
+            // Taken along by the entity it watched: it used no portal itself.
+            cause: None,
         });
         // setCamera(null): the view back to the spectator, where it now is.
         self.guest_set_camera(gi, None);
