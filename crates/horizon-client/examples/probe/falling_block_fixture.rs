@@ -110,7 +110,8 @@ fn main_landing(case: &Value, b: &Behaviours, air: BlockStateId, out: &mut Vec<S
         FluidKind::Water | FluidKind::FlowingWater
     );
     let mut ticks = Ticks::new(0);
-    let landing = b.falling_block_landed(&mut level, &mut ticks, at, state, stuck);
+    let silent = case["silent"].as_bool().unwrap_or(false);
+    let landing = b.falling_block_landed(&mut level, &mut ticks, at, state, stuck, silent);
     match landing {
         Landing::Placed(placed) => {
             out.push(format!("decision placed {}", placed.0));

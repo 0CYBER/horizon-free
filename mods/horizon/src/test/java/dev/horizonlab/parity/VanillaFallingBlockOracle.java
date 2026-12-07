@@ -83,6 +83,9 @@ public final class VanillaFallingBlockOracle {
                     if (f.has("hurt")) {
                         entity.setHurtsEntities(f.get("hurt").getAsFloat(), f.get("hurt_max").getAsInt());
                     }
+                    if (f.has("silent") && f.get("silent").getAsBoolean()) {
+                        entity.setSilent(true);
+                    }
                     if (!f.get("drop").getAsBoolean()) {
                         entity.disableDrop();
                     }

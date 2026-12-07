@@ -1,0 +1,2 @@
+# A silent falling anvil or dripstone sends no land or break level event (AnvilBlock.onLand, Fallable.onBrokenAfterFall) using prepared vanilla resources.
+horizon-client game::falling_damage::tests::a_silent_falling_anvil_or_dripstone_lands_and_breaks_without_a_sound lib daily resources

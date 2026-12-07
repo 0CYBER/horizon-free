@@ -86,6 +86,11 @@ def contact_cases(facts):
             yield dict(seed=seed, cells=world, state=states.get(name), pos=[8, 64, 8],
                        time=0, drop=True)
             seed += 1
+    # AnvilBlock.onLand: a silent falling anvil (Entity.isSilent) lands without its 1031 event.
+    for name in ('anvil', 'chipped_anvil', 'damaged_anvil'):
+        yield dict(seed=seed, cells=[list(c) for c in cells], state=states.get(name), pos=[8, 64, 8],
+                   time=0, drop=True, silent=True)
+        seed += 1
 
 
 def main():
