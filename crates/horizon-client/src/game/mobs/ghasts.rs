@@ -65,6 +65,22 @@ impl Game<'_> {
             .chain(self.boats.iter().map(super::boats::Boat::bounds))
             .collect()
     }
+    /// Server `EntityGetter.getEntityCollisions` for a guest's move
+    /// (`ServerGamePacketListenerImpl.handlePlayerPositionChange`), written into the hub
+    /// before it drains the guests' packets. On the server `HappyGhast.canBeCollidedWith`
+    /// is the still timeout for a player too, so a guest collides with what an item does
+    /// ([`Self::item_entity_collisions`]). A passenger's move replays no collision, so no
+    /// vehicle is left out (`isPassengerOfSameVehicle`).
+    pub(in crate::game) fn guest_entity_collisions(&self, into: &mut Vec<Aabb>) {
+        into.clear();
+        into.extend(
+            self.mobs
+                .iter()
+                .filter(|m| stops_movers(m))
+                .map(|m| m.bounds())
+                .chain(self.boats.iter().map(super::boats::Boat::bounds)),
+        );
+    }
     /// [`Self::item_entity_collisions`] for an armor stand, which mobs can ride
     /// (`/ride`): each mob's box comes with the vehicle at the bottom of what it rides,
     /// so the stand leaves its own riders out (`isPassengerOfSameVehicle`, through the

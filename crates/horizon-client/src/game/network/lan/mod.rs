@@ -2517,6 +2517,8 @@ impl Game<'_> {
         // Last tick's tracked entities: enough for place collision and joins
         // before this tick moves anyone.
         let entities = std::mem::take(&mut host.states);
+        // What the guests' moves collide with, as last tick left it.
+        self.guest_entity_collisions(&mut host.hub.entity_colliders);
         let spawn = self.world_spawn_position();
         let events = {
             let clock_rate = self.network_clock_rate();
@@ -2853,12 +2855,16 @@ impl Game<'_> {
                 host.hub.entity_event(id, event);
             }
             host.hub.far_level(&self.save);
+            // What the guests' moves collide with (a paused tick drains here).
+            let mut colliders = std::mem::take(&mut host.hub.entity_colliders);
+            self.guest_entity_collisions(&mut colliders);
             let spawn = self.world_spawn_position();
             let events = {
                 let clock_rate = self.network_clock_rate();
                 let Some(host) = self.lan.as_mut() else {
                     return;
                 };
+                host.hub.entity_colliders = colliders;
                 let mut ctx = TickCtx {
                     sea_level: self.end.locator().map_or(63, |terrain| terrain.sea_level()),
                     world: &mut self.world,
