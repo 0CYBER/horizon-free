@@ -141,19 +141,13 @@ fn armor_stand_cart_shove(
         stand_z: za / 4.0,
     })
 }
-/// `EquipmentLayerRenderer.getColorForLayer`: a dyeable layer (one with a
-/// colour when undyed) takes the stack's `minecraft:dyed_color`, else that
-/// colour; any other layer stays white, dyed or not. The result is in the
+/// `EquipmentLayerRenderer.getColorForLayer`
+/// ([`horizon_client::mobs::render::armor_tint`]): a dyeable layer takes the
+/// stack's `minecraft:dyed_color`, else its colour when undyed; any other layer
+/// stays white, dyed or not. 0: the layer is not drawn. The result is in the
 /// renderer's byte order (R and B swapped).
 fn layer_color(undyed: Option<u32>, stack: Option<&ItemStack>) -> u32 {
-    let dyed = stack
-        .and_then(|s| s.data())
-        .and_then(|d| d.dyed_color)
-        .map(|c| c as u32 & 0xFF_FFFF);
-    undyed.map_or(0xFFFF_FFFF, |undyed| {
-        let c = dyed.unwrap_or(undyed);
-        0xFF00_0000 | (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16) & 0xFF
-    })
+    horizon_client::mobs::render::armor_tint(undyed, stack)
 }
 
 /// Armor stand models and the humanoid layers of every equipment asset.
@@ -165,7 +159,8 @@ pub(super) struct ArmorStandAssets {
     pub layers: HashMap<(&'static str, bool), Arc<Part>>,
     /// The player's armour models by slot (helmet, chestplate, leggings, boots).
     pub player: HashMap<&'static str, Part>,
-    /// asset id -> layer kind (humanoid / humanoid_leggings) -> each layer's (texture, undyed colour), in order.
+    /// asset id -> layer kind (humanoid / humanoid_leggings / wolf_body / horse_body...) -> each
+    /// layer's (texture, colour when undyed: `None` when it isn't dyeable), in order.
     pub equipment: HashMap<String, HashMap<String, Vec<(String, Option<u32>)>>>,
     /// asset id -> `trim_overrides`.
     pub trim_overrides: HashMap<String, Vec<TrimOverride>>,
@@ -220,7 +215,14 @@ impl ArmorStandAssets {
                 let Ok(v) = v else { continue };
                 let id = format!("{namespace}:{name}");
                 let mut kinds = HashMap::new();
-                for kind in ["humanoid", "humanoid_leggings", "humanoid_baby", "wings"] {
+                for kind in [
+                    "humanoid",
+                    "humanoid_leggings",
+                    "humanoid_baby",
+                    "wings",
+                    "wolf_body",
+                    "horse_body",
+                ] {
                     // Every layer of the kind: leather's overlay is layer 1.
                     let layers: Vec<(String, Option<u32>)> = v["layers"][kind]
                         .as_array()
@@ -234,9 +236,13 @@ impl ArmorStandAssets {
                                 "minecraft" => format!("entity/equipment/{kind}/{tex}"),
                                 other => format!("{other}:entity/equipment/{kind}/{tex}"),
                             };
-                            let undyed = layer["dyeable"]["color_when_undyed"]
-                                .as_i64()
-                                .map(|c| c as u32 & 0xFF_FFFF);
+                            // `Layer.dyeable`: `color_when_undyed` made opaque,
+                            // 0 (drawn only when dyed) when it has none.
+                            let undyed = layer.get("dyeable").filter(|d| !d.is_null()).map(|d| {
+                                d["color_when_undyed"]
+                                    .as_i64()
+                                    .map_or(0, |c| c as u32 | 0xFF00_0000)
+                            });
                             (sprite, undyed)
                         })
                         .collect();
@@ -283,14 +289,28 @@ impl ArmorStandAssets {
 /// asset, in vanilla's layer type for that slot (a baby's `humanoid_baby` for
 /// every slot, leggings' `humanoid_leggings`, else `humanoid`). A stack with no
 /// asset, or worn in another slot, has none: `carved_pumpkin` and a stick in
-/// the chest slot draw no layer (`shouldRender`).
+/// the chest slot draw no layer (`shouldRender`). The body slot's stack
+/// draws its asset's `wolf_body` layers on a wolf (`WolfArmorLayer`) and
+/// `horse_body` on a horse (`SimpleEquipmentLayer`), whatever slot the asset
+/// names.
 pub(super) fn worn_equipment_layers<'a>(
     m: &Mob,
     items: &horizon_client::items::Items,
     assets: &'a ArmorStandAssets,
 ) -> horizon_client::mobs::render::WornArmor<'a> {
-    use horizon_items::equipment::{ARMOR, LEGS, SLOT_NAMES};
-    ARMOR.map(|slot| {
+    use horizon_client::mobs::Species;
+    use horizon_items::equipment::{ARMOR, BODY, LEGS, SLOT_NAMES};
+    let body_kind = match m.species() {
+        Species::Wolf => Some("wolf_body"),
+        Species::Horse | Species::ZombieHorse | Species::SkeletonHorse => Some("horse_body"),
+        _ => None,
+    };
+    let body = body_kind.and_then(|kind| {
+        let stack = m.extra.slot_stack(BODY)?;
+        let asset = horizon_client::item_sync::equippable(stack, items)?.asset_id?;
+        assets.equipment.get(&asset)?.get(kind).map(Vec::as_slice)
+    });
+    let armor = ARMOR.map(|slot| {
         let stack = m.extra.slot_stack(slot)?;
         let asset = horizon_client::item_sync::equippable(stack, items)
             .filter(|e| e.slot == SLOT_NAMES[slot])
@@ -303,7 +323,8 @@ pub(super) fn worn_equipment_layers<'a>(
             "humanoid"
         };
         assets.equipment.get(&asset)?.get(kind).map(Vec::as_slice)
-    })
+    });
+    horizon_client::mobs::render::WornArmor { armor, body }
 }
 impl Game<'_> {
     /// OptiFine CIT: the winning armour or elytra rule (`kind`) of the worn `stack`. No lookup
@@ -440,11 +461,15 @@ impl Game<'_> {
                     continue;
                 };
                 let first = if i == 0 { overlay } else { 0 };
+                let color = layer_color(*undyed, stack);
+                if color == 0 {
+                    continue;
+                }
                 let shown_layer = horizon_client::mobs::render::shown_draw(
                     &shown,
                     worn_slot,
                     Drawn::Base,
-                    layer_color(*undyed, stack),
+                    color,
                     first,
                 );
                 let Some((color, first)) = shown_layer else {
@@ -2098,6 +2123,9 @@ impl Game<'_> {
                     continue;
                 };
                 let color = layer_color(*undyed, Some(stack));
+                if color == 0 {
+                    continue;
+                }
                 put(
                     &mut skin,
                     part,
@@ -2854,7 +2882,20 @@ mod worn_equipment_tests {
                             r#"{"humanoid_baby":[
                                 {"texture":"minecraft:leather",
                                  "dyeable":{"color_when_undyed":10511680}},
+                                {"texture":"minecraft:leather_overlay"}],
+                                "horse_body":[
+                                {"texture":"minecraft:leather",
+                                 "dyeable":{"color_when_undyed":-6265536}},
                                 {"texture":"minecraft:leather_overlay"}]}"#,
+                        ),
+                    ),
+                    (
+                        "assets/minecraft/equipment/armadillo_scute.json".into(),
+                        json(
+                            r#"{"wolf_body":[
+                                {"texture":"minecraft:armadillo_scute"},
+                                {"texture":"minecraft:armadillo_scute_overlay",
+                                 "dyeable":{}}]}"#,
                         ),
                     ),
                 ]),
@@ -3027,6 +3068,73 @@ mod worn_equipment_tests {
         assert_eq!(
             textures(&m, &assets)[1],
             "entity/equipment/humanoid_leggings/iron"
+        );
+    }
+    /// `WolfArmorLayer` and `SimpleEquipmentLayer(HORSE_BODY)` draw every layer of
+    /// the body stack's asset (`EquipmentLayerRenderer.renderLayers`): wolf armour's
+    /// dyeable overlay has no colour when undyed, so only a dyed stack draws it, in
+    /// the dye's colour; leather horse armour's base takes the dye over its brown,
+    /// and its overlay is drawn untinted over it.
+    #[test]
+    fn body_armour_draws_its_assets_layers_in_the_dye_colour() {
+        let assets = assets();
+        let items = Items::for_tests(Default::default());
+        let body = |m: &Mob| -> Vec<(String, u32)> {
+            let worn = worn_equipment_layers(m, &items, &assets);
+            horizon_client::mobs::render::layers(m, 0.0, &worn)
+                .into_iter()
+                .filter(|l| l.worn == Some(mod_api::EquipmentRenderSlot::Body))
+                .map(|l| (l.texture.to_string(), l.color))
+                .collect()
+        };
+        let of = |species: Species, stack: ItemStack| {
+            let mut m = husk();
+            Arc::make_mut(&mut m.kind).species = species;
+            m.extra.tame = true;
+            m.extra.set_body_stack(Some(stack));
+            m
+        };
+        let scute = "entity/equipment/wolf_body/armadillo_scute";
+        let armour = worn(
+            "minecraft:wolf_armor",
+            "body",
+            Some("minecraft:armadillo_scute"),
+        );
+        let mut wolf = of(Species::Wolf, armour.clone());
+        assert_eq!(body(&wolf), [(scute.to_owned(), 0xFFFF_FFFF)]);
+        let mut red = armour;
+        red.data_mut().dyed_color = Some(0xFF_0000);
+        wolf.extra.set_body_stack(Some(red));
+        assert_eq!(
+            body(&wolf),
+            [
+                (scute.to_owned(), 0xFFFF_FFFF),
+                (format!("{scute}_overlay"), 0xFF00_00FF),
+            ]
+        );
+        let leather = "entity/equipment/horse_body/leather";
+        let armour = worn(
+            "minecraft:leather_horse_armor",
+            "body",
+            Some("minecraft:leather"),
+        );
+        let mut horse = of(Species::Horse, armour.clone());
+        assert_eq!(
+            body(&horse),
+            [
+                (leather.to_owned(), 0xFF40_65A0),
+                (format!("{leather}_overlay"), 0xFFFF_FFFF),
+            ]
+        );
+        let mut blue = armour;
+        blue.data_mut().dyed_color = Some(0x00_00FF);
+        horse.extra.set_body_stack(Some(blue));
+        assert_eq!(
+            body(&horse),
+            [
+                (leather.to_owned(), 0xFFFF_0000),
+                (format!("{leather}_overlay"), 0xFFFF_FFFF),
+            ]
         );
     }
 }

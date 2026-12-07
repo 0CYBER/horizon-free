@@ -1419,6 +1419,16 @@ mod tests {
         sprites: &[&str],
         custom: bool,
     ) -> Vec<usize> {
+        sprite_counts_worn(mob, models, sprites, custom, &Default::default())
+    }
+    /// [`sprite_counts`] for a mob wearing the equipment layers `worn`.
+    fn sprite_counts_worn(
+        mob: &super::super::Mob,
+        models: &Arc<CemModels>,
+        sprites: &[&str],
+        custom: bool,
+        worn: &super::super::render::WornArmor,
+    ) -> Vec<usize> {
         let data = super::super::MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -1443,13 +1453,15 @@ mod tests {
             (custom || i != 0).then_some([lo, lo, lo + 0.1, lo + 0.1])
         };
         let mut vertices = Vec::new();
-        super::super::render::render(
+        super::super::render::render_with(
             mob,
             0.0,
             glam::DVec3::ZERO,
             &atlas,
             0xf0f0,
             &data,
+            worn,
+            &[],
             &mut vertices,
         );
         let mut counts = vec![0; sprites.len()];
@@ -1589,10 +1601,22 @@ mod tests {
             "entity/wolf/wolf_armor_crackiness_high",
             "entity/wolf/wolf_collar",
         ];
+        // The armour's `wolf_body` layer, as the game resolves it from the stack's asset.
+        let scute = [("entity/equipment/wolf_body/armadillo_scute".to_owned(), None)];
+        let worn = super::super::render::WornArmor {
+            body: Some(&scute),
+            ..Default::default()
+        };
         // The armour's custom box in the `.jem`'s texture, the cracks' over the same box in
         // theirs, and the collar on the vanilla body (whose own texture isn't in the atlas).
-        assert_eq!(sprite_counts(&mob, &cem, &sprites, true), [24, 0, 24, 4]);
-        assert_eq!(sprite_counts(&mob, &cem, &sprites, false), [0, 24, 24, 4]);
+        assert_eq!(
+            sprite_counts_worn(&mob, &cem, &sprites, true, &worn),
+            [24, 0, 24, 4]
+        );
+        assert_eq!(
+            sprite_counts_worn(&mob, &cem, &sprites, false, &worn),
+            [0, 24, 24, 4]
+        );
     }
 
     /// Every layer of [`LAYERS`] and [`FALLBACKS`] is in Horizon's own models, every baby layer
