@@ -341,6 +341,9 @@ pub struct Guest {
     /// `ServerGamePacketListenerImpl.lastSupportedBlocksSend`: the connection
     /// tick the blocks under the player were last force-sent.
     pub support_blocks_sent: u64,
+    /// What it was told of the blocks under its ground claims the server didn't believe
+    /// (`Hub::send_blocks_under_claim`).
+    pub(in crate::lan) claim_blocks: super::hub::ghost_blocks::ClaimBlocks,
     /// A position move arrived since the client's last ClientTickEnd
     /// (receivedPositionThisTick): a second one is a protocol error.
     pub position_this_tick: bool,
@@ -865,6 +868,7 @@ impl Guest {
             vehicle_rests: false,
             rests_on_ground: false,
             support_blocks_sent: 0,
+            claim_blocks: Default::default(),
             position_this_tick: false,
             movement_this_tick: false,
             anticheat: Default::default(),
