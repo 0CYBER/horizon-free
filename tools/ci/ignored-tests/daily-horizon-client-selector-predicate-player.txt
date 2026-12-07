@@ -1,0 +1,1 @@
+horizon-client game::scoreboard::selector_option_tests::predicate_reads_the_players_food_and_level lib daily resources
