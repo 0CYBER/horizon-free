@@ -1158,11 +1158,13 @@ packet!(
     /// ServerboundClientCommandPacket.Action: 0 respawn, 1 request stats, 2 request game rules.
     ClientCommand { action: i32 => VarInt }
 );
+/// The most changed slots a container click may carry, as vanilla decodes it.
+pub const MAX_CHANGED_SLOTS: usize = 128;
 /// Changed slots: (slot, hashed stack) pairs.
 pub struct ChangedSlots;
 impl Codec<Vec<(i16, Option<Hashed>)>> for ChangedSlots {
     fn read(r: &mut Reader) -> Result<Vec<(i16, Option<Hashed>)>> {
-        let n = r.count(128)?;
+        let n = r.count(MAX_CHANGED_SLOTS)?;
         (0..n)
             .map(|_| Ok((r.i16()?, HashedSlot::read(r)?)))
             .collect()
