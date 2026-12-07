@@ -242,7 +242,7 @@ server sends anything it would misread. 26.3 clients are served exactly as befor
 ### Seeing further: `max_view_distance`
 
 Off by default (0), a Horizon setting with no vanilla equivalent. Past `view_distance`, up to
-`max_view_distance` (at most 32), each player is also sent the chunks the world has already saved, as far
+`max_view_distance` (no upper bound: the server owner decides), each player is also sent the chunks the world has already saved, as far
 as their own render distance goes. Those chunks are only read and sent: the server never generates them,
 keeps them loaded or ticks them, so what lies out there stands still (no mobs, no growing crops, no
 redstone) until a player comes within `view_distance`. A chunk the world hasn't saved yet stays empty on
