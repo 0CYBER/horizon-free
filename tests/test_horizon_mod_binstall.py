@@ -33,14 +33,15 @@ class PlaceholderTests(unittest.TestCase):
             self.assertEqual(raised.exception.args[0], "target_os")
 
     def test_other_identifier_like_unknown_placeholders_also_raise(self):
-        for placeholder in ("{TargetOS}", "{arch2}", "{binary_ext}"):
+        for placeholder, name in (("{TargetOS}", "TargetOS"), ("{arch2}", "arch2"),
+                                  ("{binary_ext}", "binary_ext"), ("{ arch }", "arch")):
             with self.subTest(placeholder=placeholder), tempfile.TemporaryDirectory() as directory:
                 manifest = _manifest_with_pkg_url(
                     directory, f"https://example.invalid/{placeholder}/{{name}}.tar.gz"
                 )
                 with self.assertRaises(KeyError) as raised:
                     binstall.url("x86_64-unknown-linux-gnu", manifest)
-                self.assertEqual(raised.exception.args[0], placeholder.strip("{}"))
+                self.assertEqual(raised.exception.args[0], name)
 
     def test_known_placeholders_still_fill_in_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:

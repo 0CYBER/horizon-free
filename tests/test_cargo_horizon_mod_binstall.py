@@ -18,16 +18,6 @@ class BinstallTests(unittest.TestCase):
                 self.assertIn(f"/releases/download/{binstall.tag()}/", url)
                 self.assertTrue(url.endswith("/" + binstall.asset(platform["target"])))
 
-    def test_a_placeholder_binstall_cannot_fill_fails_here(self):
-        with tempfile.TemporaryDirectory() as directory:
-            manifest = Path(directory, "Cargo.toml")
-            manifest.write_text(
-                '[package]\nname = "cargo-horizon-mod"\nversion = "1.2.3"\n'
-                '[package.metadata.binstall]\npkg-url = "https://example.invalid/{ name }-{ arch }.tar.gz"\n'
-            )
-            with self.assertRaises(KeyError):
-                binstall.asset("x86_64-unknown-linux-gnu", manifest)
-
     def test_a_release_missing_an_archive_or_held_by_another_tag_is_reported(self):
         names = [binstall.asset(platform["target"]) for platform in binstall.PLATFORMS]
         self.assertEqual(len(names), len(set(names)), "two targets would overwrite one asset")

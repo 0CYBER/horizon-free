@@ -1,8 +1,8 @@
 import re
-import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import velocity_forwarding_probe as probe
 
@@ -20,22 +20,17 @@ class ProtocolVersionTests(unittest.TestCase):
     def test_it_fails_when_the_constant_is_gone(self):
         with self.assertRaises(SystemExit):
             probe.parse_protocol("pub const PROTOCOL_VERSION: i32 = ;")
+
     def test_the_default_is_the_pinned_protocol(self):
         """`--protocol` defaults to the game's, so a version bump reaches the probe."""
-        result = subprocess.run([sys.executable, str(ROOT / "tools/velocity_forwarding_probe.py"),
-                                 "join", "--help"], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("--protocol", result.stdout)
-        self.assertIn(str(probe.protocol_version()), result.stdout)
-
-
-class NoProtocolLiteralTests(unittest.TestCase):
-    def test_no_protocol_number_is_written_by_hand(self):
-        """The probe names no protocol of its own; it reads the pinned one."""
-        source = (ROOT / "tools/velocity_forwarding_probe.py").read_text()
-        declaration = re.search(r'add_argument\("--protocol".*?\)\n', source, re.S).group(0)
-        self.assertIn("default=protocol_version()", declaration)
-        self.assertNotRegex(declaration, r"default=\d")
+        for pinned, options, expected in ((123, [], 123), (456, [], 456),
+                                         (123, ["--protocol", "789"], 789)):
+            with self.subTest(pinned=pinned, options=options), \
+                    mock.patch.object(probe, "protocol_version", return_value=pinned), \
+                    mock.patch.object(sys, "argv", ["probe", "join", *options]), \
+                    mock.patch.object(probe, "join") as join:
+                probe.main()
+                self.assertEqual(join.call_args.args[0].protocol, expected)
 
 
 class VarintTests(unittest.TestCase):
