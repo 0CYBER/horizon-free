@@ -47,6 +47,26 @@ impl Gear {
     }
 }
 
+/// What the worn enchantments' location-based effects (`minecraft:location_changed`:
+/// Frost Walker, Soul Speed) remember of a mob that wears one: `LivingEntity.lastPos`,
+/// the equipment they last saw (`lastEquipmentItems`, by `EquipmentSlot` ordinal) and
+/// Soul Speed's attribute modifiers while they are active
+/// (`activeLocationDependentEnchantments`). None of it is saved, as in vanilla: a
+/// loaded mob runs its effects again on its first tick.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LocationEffects {
+    pub block: Option<[i32; 3]>,
+    pub seen: [Option<crate::items::ItemStack>; 8],
+    /// `checkFallDamage` on the ground with a fall behind it: the mob landed
+    /// since the effects last ran.
+    pub landed: bool,
+    /// Soul Speed's level while its attributes apply, 0 when they don't.
+    pub soul_speed: u32,
+    /// Its `add_value` modifiers of `movement_speed` and `movement_efficiency`.
+    pub speed: f64,
+    pub efficiency: f64,
+}
+
 pub fn gear(m: &Mob) -> Option<&Gear> {
     m.extra.gear.as_deref()
 }

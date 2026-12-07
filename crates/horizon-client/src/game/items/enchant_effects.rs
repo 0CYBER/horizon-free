@@ -978,7 +978,7 @@ impl Game<'_> {
     /// `slot`: Unbreaking takes its share from the level's random, and a
     /// piece worn out leaves the slot with its break event
     /// (`LivingEntity.onEquippedItemBroken`).
-    fn wear_mob_piece(&mut self, id: u32, slot: usize, amount: u32) {
+    pub(super) fn wear_mob_piece(&mut self, id: u32, slot: usize, amount: u32) {
         use horizon_client::mobs::finalize as f;
         let Some(m) = self.mobs.iter().find(|m| m.id == id) else {
             return;
@@ -1235,6 +1235,7 @@ impl Game<'_> {
             [moved.x, moved.y, moved.z],
             width,
             tick_effects,
+            false,
             &mut self.world.random,
             &mut random_source::entity(),
         );
@@ -1349,25 +1350,7 @@ impl Game<'_> {
             .enumerate()
             .filter(|(i, _)| moved || landed || changed[*i])
             .filter(|(_, (stack, _))| {
-                moved
-                    || landed
-                    || !stack.as_ref().is_some_and(|stack| {
-                        let data = stack.data();
-                        let component = |id| data.and_then(|data| data.other(id));
-                        let max_damage = match component("minecraft:max_damage") {
-                            Some(horizon_core::nbt::Tag::Int(value)) => *value as u32,
-                            _ => self
-                                .res
-                                .items()
-                                .get(&stack.item)
-                                .map_or(0, |i| i.max_damage),
-                        };
-                        max_damage > 0
-                            && component("minecraft:unbreakable").is_none()
-                            && component("!minecraft:max_damage").is_none()
-                            && component("!minecraft:damage").is_none()
-                            && stack.damage >= max_damage
-                    })
+                moved || landed || !stack.as_ref().is_some_and(|stack| self.stack_broken(stack))
             })
             .map(|(_, item)| item);
         let disks = location_disks(
@@ -1380,9 +1363,28 @@ impl Game<'_> {
             self.replace_disk(&effect, level, at, who);
         }
     }
+    /// `ItemStack.isBroken`: damageable and worn to its last point, which
+    /// `collectEquipmentChanges` runs no location effects for.
+    pub(super) fn stack_broken(&self, stack: &ItemStack) -> bool {
+        let data = stack.data();
+        let component = |id| data.and_then(|data| data.other(id));
+        let max_damage = match component("minecraft:max_damage") {
+            Some(horizon_core::nbt::Tag::Int(value)) => *value as u32,
+            _ => self
+                .res
+                .items()
+                .get(&stack.item)
+                .map_or(0, |i| i.max_damage),
+        };
+        max_damage > 0
+            && component("minecraft:unbreakable").is_none()
+            && component("!minecraft:max_damage").is_none()
+            && component("!minecraft:damage").is_none()
+            && stack.damage >= max_damage
+    }
     /// `ReplaceDisk.apply`: the blocks of the disk around `at` that pass the
     /// predicate become the effect's state, and each placement is a game event.
-    fn replace_disk(&mut self, effect: &Value, level: u32, at: [f64; 3], who: Who) {
+    pub(super) fn replace_disk(&mut self, effect: &Value, level: u32, at: [f64; 3], who: Who) {
         let registry = self.pack.assets.registry;
         let spec = &effect["block_state"];
         let Some(default) = spec["id"].as_str().and_then(|n| registry.default_state(n)) else {
@@ -1545,7 +1547,7 @@ impl Game<'_> {
 
 /// `EnchantmentHelper.runLocationChangedEffects`: the replace-disk effects of
 /// active equipment slots, with the wearer's ground/passenger requirements.
-fn location_disks<'a>(
+pub(super) fn location_disks<'a>(
     enchantments: &Enchantments,
     equipment: impl IntoIterator<Item = (&'a Option<ItemStack>, &'static str)>,
     on_ground: bool,
@@ -1558,7 +1560,8 @@ fn location_disks<'a>(
             let Some(def) = enchantments.get(id) else {
                 continue;
             };
-            let armor = matches!(slot, "head" | "chest" | "legs" | "feet");
+            // `EquipmentSlot.isArmor`: the humanoid pieces and an animal's body.
+            let armor = matches!(slot, "head" | "chest" | "legs" | "feet" | "body");
             let hand = matches!(slot, "mainhand" | "offhand");
             if !def.slots.iter().any(|s| {
                 s == slot || s == "any" || (s == "armor" && armor) || (s == "hand" && hand)
@@ -1583,7 +1586,7 @@ fn location_disks<'a>(
 
 /// Soul Speed's `attribute` effects at `level` (attribute, id, amount, operation),
 /// the id taking the boots slot like `EnchantmentAttributeEffect.idForSlot`.
-fn soul_speed_modifiers(
+pub(super) fn soul_speed_modifiers(
     enchantments: &Enchantments,
     level: u32,
 ) -> Vec<(String, String, f64, String)> {
@@ -1744,11 +1747,12 @@ fn pick_mending_slot(
 /// `minecraft:tick` effects: the sound's `random_chance` (35%) draws from
 /// `level_random` (`Enchantment.entityContext`), while the particle coordinates
 /// and sound pitch draw from `wearer_random` (`entity.getRandom()`).
-fn soul_speed_tick(
+pub(super) fn soul_speed_tick(
     position: [f64; 3],
     moved: [f64; 3],
     width: f32,
     tick_effects: bool,
+    silent: bool,
     level_random: &mut impl RandomSource,
     wearer_random: &mut impl RandomSource,
 ) -> (Option<([f64; 3], [f64; 3])>, Option<f32>) {
@@ -1765,7 +1769,8 @@ fn soul_speed_tick(
     // `play_sound`: its `random_chance` (35%) comes first in its `all_of`,
     // so the level random is drawn every tick the boots are worn; volume
     // 0.6, pitch 0.6 to 1.0 from the wearer's random.
-    let pitch = if level_random.next_float() < 0.35 && tick_effects {
+    // A silent wearer plays nothing and draws no pitch (`PlaySoundEffect.apply`).
+    let pitch = if level_random.next_float() < 0.35 && tick_effects && !silent {
         Some(wearer_random.next_float() * 0.4 + 0.6)
     } else {
         None
@@ -2063,7 +2068,7 @@ mod tests {
             let mut w_rng = LegacyRandom::new(seed + 1_000);
             let mut expected_wearer = LegacyRandom::new(seed + 1_000);
 
-            let out = soul_speed_tick(pos, moved, width, true, &mut l_rng, &mut w_rng);
+            let out = soul_speed_tick(pos, moved, width, true, false, &mut l_rng, &mut w_rng);
             let want_x = pos[0] + (expected_wearer.next_double() - 0.5) * f64::from(width);
             let want_z = pos[2] + (expected_wearer.next_double() - 0.5) * f64::from(width);
             let want_pos = [want_x, pos[1] + 0.1, want_z];
@@ -2085,7 +2090,7 @@ mod tests {
         let mut expected_level = LegacyRandom::new(77);
         let mut w_rng = LegacyRandom::new(88);
         let mut expected_wearer = LegacyRandom::new(88);
-        let out = soul_speed_tick(pos, moved, width, false, &mut l_rng, &mut w_rng);
+        let out = soul_speed_tick(pos, moved, width, false, false, &mut l_rng, &mut w_rng);
         let _ = expected_level.next_float();
         assert_eq!(out, (None, None));
         assert_eq!(l_rng.next_long(), expected_level.next_long());

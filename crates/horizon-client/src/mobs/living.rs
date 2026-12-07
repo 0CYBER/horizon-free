@@ -905,14 +905,31 @@ impl Mob {
             );
         }
     }
-    /// `Entity.getBlockSpeedFactor` at the mob's feet.
+    /// `LivingEntity.getBlockSpeedFactor`: `Entity.getBlockSpeedFactor` at the mob's
+    /// feet, lerped toward 1 by its `movement_efficiency` (Soul Speed's modifier).
     fn block_speed_factor(&self, w: &MobWorld) -> f32 {
-        crate::motion::block_speed_factor_at(
+        let factor = crate::motion::block_speed_factor_at(
             w.world,
             w.movement,
             w.loop_context,
             self.position,
             self.supporting.map(|[x, y, z]| BlockPos::new(x, y, z)),
+        );
+        let efficiency = self
+            .extra
+            .location_effects
+            .as_ref()
+            .map_or(0.0, |l| l.efficiency.clamp(0.0, 1.0) as f32);
+        // Mth.lerp(efficiency, factor, 1.0F)
+        factor + efficiency * (1.0 - factor)
+    }
+    /// `Entity.getBlockPosBelowThatAffectsMyMovement`: `getOnPos(0.500001F)`, the block a
+    /// `movement_affected_by` predicate reads (Soul Speed's soul sand).
+    pub fn movement_affecting_pos(&self, w: &MobWorld) -> [i32; 3] {
+        self.supported_on_pos(
+            w,
+            self.supporting,
+            horizon_world::movement_support::MOVEMENT_SUPPORT_OFFSET,
         )
     }
     /// `Entity.applyEffectsFromBlocks` as `LivingEntity.aiStep` runs it, after
@@ -1025,10 +1042,18 @@ impl Mob {
             self.fall_distance = 0.0;
             return;
         }
+        let fallen = self.fall_distance;
         if !self.fluids.in_water && moved.y < 0.0 {
             self.fall_distance -= f64::from(moved.y as f32);
         }
         if self.on_ground {
+            // LivingEntity.checkFallDamage: landing runs the worn enchantments'
+            // location effects (`onChangedBlock`), which the game does for the mob.
+            if fallen > 0.0
+                && let Some(location) = self.extra.location_effects.as_mut()
+            {
+                location.landed = true;
+            }
             if self.fall_distance > 0.0 {
                 self.landing_dust(w, events);
                 self.fall_on_block(w, level, events);

@@ -1,0 +1,309 @@
+//! The location-based enchantment effects of what a mob wears (#20827): `LivingEntity`
+//! runs them for every living entity, not only players and armor stands. Frost Walker
+//! freezes the water around a mob's feet (`minecraft:replace_disk`), and Soul Speed gives
+//! it its speed on soul sand and soil, wears its boots there and throws up soul particles.
+use super::Game;
+use super::enchant_effects::{location_disks, soul_speed_modifiers, soul_speed_tick};
+use horizon_client::items::ItemStack;
+use horizon_client::mobs::{MobEvent, Who, finalize, gear::LocationEffects};
+use horizon_core::position::BlockPos;
+use horizon_core::random::RandomSource;
+use horizon_items::equipment::{FEET, HEAD, SLOT_NAMES};
+
+const SOUL_SPEED: &str = "minecraft:soul_speed";
+
+/// What one mob wears and where it stands, read before its effects run.
+struct Wearer {
+    id: u32,
+    stacks: [Option<ItemStack>; 8],
+    on_soul: bool,
+}
+
+impl Game<'_> {
+    /// `LivingEntity.baseTick`'s `EnchantmentHelper.tickEffects` and `onChangedBlock`, the
+    /// `onChangedBlock` of the landing in `checkFallDamage`, and `collectEquipmentChanges`'
+    /// `runLocationChangedEffects` and `stopLocationBasedEffects`, for the mobs about to tick
+    /// that wear an enchantment with such effects. Run on the server before the mobs tick:
+    /// that is where `baseTick` runs them, from where the last tick's move left the mob, and
+    /// its landing in that move comes first. A mob whose tick an `EntityTickEvent.Pre`
+    /// canceled in `round` has none.
+    pub(in crate::game) fn mob_location_effects(
+        &mut self,
+        round: &crate::game::native_ticks::TickRound,
+    ) {
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return;
+        }
+        let ticking = self.entity_ticking_area();
+        let wearers: Vec<Wearer> = {
+            let enchantments = &self.stations().enchantments;
+            let mut wearers = Vec::new();
+            let mut world = None;
+            for m in self
+                .mobs
+                .iter()
+                .filter(|m| !m.removed && !round.canceled(m.id))
+            {
+                let (x, z) = (m.position.x.floor() as i32, m.position.z.floor() as i32);
+                if !(m.extra.location_effects.is_some() || wears_location_effects(enchantments, m))
+                    || !self.world.loaded(x, z)
+                    || !ticking(x, z)
+                {
+                    continue;
+                }
+                let w = world.get_or_insert_with(|| self.mob_world_base(&[]));
+                let [bx, by, bz] = m.movement_affecting_pos(w);
+                let name = &w.facts.get(w.world.block(bx, by, bz)).name;
+                wearers.push(Wearer {
+                    id: m.id,
+                    stacks: worn_stacks(m),
+                    on_soul: w.has_tag("minecraft:soul_speed_blocks", name),
+                });
+            }
+            wearers
+        };
+        for mut wearer in wearers {
+            self.mob_wearer_effects(&mut wearer);
+        }
+    }
+
+    fn mob_wearer_effects(&mut self, wearer: &mut Wearer) {
+        let Some(index) = self.mob_index.find(&self.mobs, wearer.id) else {
+            return;
+        };
+        let m = &mut self.mobs[index];
+        let fresh = m.extra.location_effects.is_none();
+        let mut state = m.extra.location_effects.take().unwrap_or_default();
+        let block = BlockPos::containing(m.position);
+        let block = [block.x, block.y, block.z];
+        // `lastPos` starts out null, and is kept for every mob: one that has just put
+        // on its first such piece compares with where its last tick began.
+        let moved = if fresh {
+            let was = BlockPos::containing(m.previous);
+            m.first_tick || [was.x, was.y, was.z] != block
+        } else {
+            state.block != Some(block)
+        };
+        state.block = Some(block);
+        let landed = std::mem::take(&mut state.landed);
+        let alive = m.alive();
+        let all = [true; 8];
+        if landed {
+            self.mob_location_changed(wearer, &mut state, all);
+        }
+        self.mob_tick_effects(wearer, index);
+        if moved && alive {
+            self.mob_location_changed(wearer, &mut state, all);
+        }
+        // collectEquipmentChanges, after baseTick: a slot whose stack changed (boots
+        // Soul Speed has just worn too) stops the effects of what it held, then runs
+        // those of what it holds, unless that is broken.
+        let Some(index) = self.mob_index.find(&self.mobs, wearer.id) else {
+            return;
+        };
+        wearer.stacks = worn_stacks(&self.mobs[index]);
+        let changed: [bool; 8] = std::array::from_fn(|i| wearer.stacks[i] != state.seen[i]);
+        if changed.iter().any(|c| *c) {
+            if changed[FEET] && state.seen[FEET].is_some() {
+                self.stop_mob_soul_speed(&mut state);
+            }
+            let run = std::array::from_fn(|i| {
+                changed[i]
+                    && wearer.stacks[i]
+                        .as_ref()
+                        .is_some_and(|stack| !self.stack_broken(stack))
+            });
+            self.mob_location_changed(wearer, &mut state, run);
+            state.seen.clone_from(&wearer.stacks);
+        }
+        let Some(index) = self.mob_index.find(&self.mobs, wearer.id) else {
+            return;
+        };
+        // Nothing left to remember once it wears no such piece and Soul Speed is off.
+        let keep = state.soul_speed > 0
+            || wears_location_effects(&self.stations().enchantments, &self.mobs[index]);
+        self.mobs[index].extra.location_effects = keep.then_some(state);
+    }
+
+    /// `EnchantmentHelper.runLocationChangedEffects` over the slots in `run`: Frost
+    /// Walker's disk and Soul Speed's attributes and boot wear.
+    fn mob_location_changed(
+        &mut self,
+        wearer: &Wearer,
+        state: &mut LocationEffects,
+        run: [bool; 8],
+    ) {
+        let Some(index) = self.mob_index.find(&self.mobs, wearer.id) else {
+            return;
+        };
+        let m = &self.mobs[index];
+        let at = [m.position.x, m.position.y, m.position.z];
+        let (on_ground, riding, flying) =
+            (m.on_ground, m.extra.mount.is_some(), m.extra.fall_flying);
+        let enchantments = &self.stations().enchantments;
+        let worn = wearer
+            .stacks
+            .iter()
+            .zip(SLOT_NAMES)
+            .enumerate()
+            .filter(|(i, _)| run[*i])
+            .map(|(_, piece)| piece);
+        let disks = location_disks(enchantments, worn, on_ground, riding);
+        let level = soul_speed_level(enchantments, wearer, run);
+        for (effect, level) in disks {
+            self.replace_disk(&effect, level, at, Who::Mob(wearer.id));
+        }
+        if level == 0 {
+            return;
+        }
+        // Soul Speed's attribute effect: on a soul speed block, or still in the air
+        // once active, and never riding or gliding.
+        let active = state.soul_speed > 0;
+        let wanted = !riding && !flying && (wearer.on_soul || (active && !on_ground));
+        if wanted && !active {
+            let modifiers = soul_speed_modifiers(&self.stations().enchantments, level);
+            let sum = |attribute: &str| {
+                modifiers
+                    .iter()
+                    .filter(|(a, _, _, op)| a == attribute && op == "add_value")
+                    .map(|(_, _, amount, _)| amount)
+                    .sum()
+            };
+            state.soul_speed = level;
+            state.speed = sum("minecraft:movement_speed");
+            state.efficiency = sum("minecraft:movement_efficiency");
+        } else if !wanted && active {
+            self.stop_mob_soul_speed(state);
+        }
+        // The wear's `random_chance` comes first in its `all_of`: the level random is
+        // drawn before the ground and the block are looked at.
+        let roll = self.world.random.next_float() < 0.04;
+        if roll && on_ground && wearer.on_soul {
+            self.wear_mob_piece(wearer.id, FEET, 1);
+            // LivingEntity.onEquippedItemBroken stops the effects of boots that broke.
+            let broke = self
+                .mob_index
+                .find(&self.mobs, wearer.id)
+                .is_none_or(|i| self.mobs[i].extra.slot_stack(FEET).is_none());
+            if broke {
+                self.stop_mob_soul_speed(state);
+            }
+        }
+    }
+
+    /// `EnchantmentAttributeEffect.onDeactivated`: Soul Speed's modifiers come off.
+    fn stop_mob_soul_speed(&mut self, state: &mut LocationEffects) {
+        state.soul_speed = 0;
+        state.speed = 0.0;
+        state.efficiency = 0.0;
+    }
+
+    /// `EnchantmentHelper.tickEffects`: Soul Speed's `minecraft:tick` effects, a soul
+    /// particle every fifth tick the mob walks on a soul speed block, and sometimes a
+    /// sound. The sound's 35% chance draws from the level random every tick.
+    fn mob_tick_effects(&mut self, wearer: &Wearer, index: usize) {
+        let level = soul_speed_level(&self.stations().enchantments, wearer, [true; 8]);
+        if level == 0 {
+            return;
+        }
+        let m = &mut self.mobs[index];
+        let position = [m.position.x, m.position.y, m.position.z];
+        // A mob's `getKnownMovement` is its delta movement; `periodic_tick` reads
+        // `tickCount`, which the level counts up before the tick.
+        let moved = [m.velocity.x, m.velocity.y, m.velocity.z];
+        let walking = moved[0] * moved[0] + moved[2] * moved[2] >= 1.0e-10;
+        let due = m.age.wrapping_add(1).is_multiple_of(5);
+        let tick_effects = !m.extra.fall_flying && m.on_ground && walking && wearer.on_soul && due;
+        let (particle, pitch) = soul_speed_tick(
+            position,
+            moved,
+            m.width(),
+            tick_effects,
+            m.silent,
+            &mut self.world.random,
+            &mut m.random,
+        );
+        if let Some((at, velocity)) = particle {
+            self.soul_particle(at, velocity);
+        }
+        if let Some(pitch) = pitch {
+            let _ = self.handle_mob_events(vec![MobEvent::Sound(
+                "particle.soul_escape",
+                position,
+                0.6,
+                pitch,
+            )]);
+        }
+    }
+
+    /// Soul Speed's `sendParticles`: one soul particle moving at `velocity`, to the
+    /// players around (the window's own player is one of them).
+    fn soul_particle(&mut self, at: [f64; 3], velocity: [f64; 3]) {
+        if let Some(host) = self.lan.as_ref() {
+            crate::game::lan_particles::send_soul_particle(host, at, velocity);
+            return;
+        }
+        let kind = "soul";
+        let _ = self.handle_mob_events(vec![MobEvent::ParticleAt { kind, at, velocity }]);
+    }
+}
+
+/// `getItemBySlot` for each `EquipmentSlot`: the hands and armour with the enchantments
+/// and trims of the gear table, the body and the saddle as kept.
+fn worn_stacks(m: &horizon_client::mobs::Mob) -> [Option<ItemStack>; 8] {
+    std::array::from_fn(|slot| {
+        if slot <= HEAD {
+            finalize::item_stack(m, slot)
+        } else {
+            m.extra.slot_stack(slot).cloned()
+        }
+    })
+}
+
+/// Soul Speed's level on the pieces in `run` that it works in (`Enchantment.matchingSlot`).
+fn soul_speed_level(
+    enchantments: &horizon_client::enchant::Enchantments,
+    wearer: &Wearer,
+    run: [bool; 8],
+) -> u32 {
+    let Some(def) = enchantments.get(SOUL_SPEED) else {
+        return 0;
+    };
+    (0..8)
+        .filter(|&i| run[i] && slot_matches(&def.slots, SLOT_NAMES[i]))
+        .filter_map(|i| wearer.stacks[i].as_ref())
+        .map(|stack| stack.enchantment_level(SOUL_SPEED))
+        .max()
+        .unwrap_or(0)
+}
+
+/// `EquipmentSlotGroup.test` for an enchantment's slot groups.
+fn slot_matches(groups: &[String], slot: &str) -> bool {
+    let armor = matches!(slot, "head" | "chest" | "legs" | "feet" | "body");
+    let hand = matches!(slot, "mainhand" | "offhand");
+    groups
+        .iter()
+        .any(|g| g == slot || g == "any" || (g == "armor" && armor) || (g == "hand" && hand))
+}
+
+/// Whether the mob wears or holds an enchantment with `location_changed` or `tick`
+/// effects, read from its gear table and its body and saddle stacks without a copy.
+fn wears_location_effects(
+    enchantments: &horizon_client::enchant::Enchantments,
+    m: &horizon_client::mobs::Mob,
+) -> bool {
+    let has = |levels: &[(std::sync::Arc<str>, u32)]| {
+        levels.iter().any(|(id, _)| {
+            enchantments.get(id).is_some_and(|def| {
+                def.effects.get("minecraft:location_changed").is_some()
+                    || def.effects.get("minecraft:tick").is_some()
+            })
+        })
+    };
+    horizon_client::mobs::gear::gear(m).is_some_and(|g| g.slots.iter().any(|l| has(l)))
+        || (0..8).any(|slot| {
+            m.extra
+                .slot_stack(slot)
+                .is_some_and(|s| has(s.enchantments()))
+        })
+}

@@ -1,0 +1,3 @@
+# A mob's worn Frost Walker and Soul Speed run their location effects (#20827), with prepared vanilla resources.
+horizon-client game::mob_location_effects_tests::frost_walker_boots_freeze_the_water_under_a_zombie lib daily resources
+horizon-client game::mob_location_effects_tests::soul_speed_boots_speed_a_zombie_on_soul_sand_until_they_come_off lib daily resources
