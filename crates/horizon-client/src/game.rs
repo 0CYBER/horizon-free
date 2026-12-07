@@ -1993,6 +1993,9 @@ struct Game<'a> {
     lan_acting_entity: Option<u32>,
     /// Whether the player currently swapped into the game is connectionless.
     lan_acting_fake: bool,
+    /// The acting guest has a delayed destroy standing: `ServerPlayerGameMode.tick` runs that
+    /// branch instead of the dig's, so its dig sends no level event 2019 or 2020 this tick.
+    lan_dig_events_held: bool,
     /// A fake player's `perform_action` in progress, and what it refused.
     fake_action: std::sync::Arc<native_server::FakeAction>,
     /// Command feedback to forward to a guest.
@@ -11718,6 +11721,7 @@ impl<'a> Game<'a> {
             lan_acting_spawn_protection: None,
             lan_acting_entity: None,
             lan_acting_fake: false,
+            lan_dig_events_held: false,
             fake_action: Default::default(),
             chat_capture: None,
             admin_feedback: Vec::new(),

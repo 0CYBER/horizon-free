@@ -353,3 +353,228 @@ fn a_dig_cracks_off_the_face_the_client_turned_to() {
         },
     );
 }
+
+/// The packets a guest was sent. A crack packet must decode; other packets that don't are
+/// skipped.
+fn received(rx: &mpsc::Receiver<Out>) -> Vec<C> {
+    let mut result = Vec::new();
+    for out in rx.try_iter() {
+        let bodies = match out {
+            Out::Packet(body) => vec![body],
+            Out::Packets(bodies) => bodies,
+            Out::Disconnect(_) => panic!("unexpected disconnect"),
+        };
+        for body in bodies {
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            let id = reader.varint().unwrap();
+            if id == horizon_protocol::ids::play::clientbound::BLOCK_DESTRUCTION {
+                result.push(C::decode(id, reader.rest()).unwrap());
+            } else if let Ok(packet) = C::decode(id, reader.rest()) {
+                result.push(packet);
+            }
+        }
+    }
+    result
+}
+
+/// The positions of the digging's level events (2019, 2020) the guests' ticks queued for the
+/// players around, taken from the queue.
+fn dig_events(game: &mut Game<'_>) -> Vec<[i32; 3]> {
+    std::mem::take(&mut game.lan_events)
+        .into_iter()
+        .filter(|e| matches!(e.kind, 2019 | 2020))
+        .map(|e| e.pos)
+        .collect()
+}
+
+/// A host whose world holds one empty chunk at 0, 0, with `guests` (placed, loaded, on the
+/// ground) at these positions and dimensions, as connections 1, 2, ...; `f` gets it, the
+/// guests' packets and stone. The scratch world folder goes afterwards.
+fn with_crack_host(
+    name: &str,
+    guests: &[([f64; 3], &str)],
+    f: impl FnOnce(&mut Game<'_>, &[mpsc::Receiver<Out>], BlockStateId),
+) {
+    let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    let settings = Settings::default();
+    let loaded = load_resources(
+        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+        Vec::new(),
+        None,
+        &root,
+        &settings,
+        std::time::Instant::now(),
+        false,
+        crate::game::execution_role::ExecutionRole::IntegratedServer,
+        &Progress::new(),
+        &mut |_, _| unreachable!(),
+    )
+    .unwrap();
+    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+    options.resources = root.clone();
+    options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
+    let mut game = Game::new(
+        &loaded.resources,
+        loaded.pack,
+        loaded.gui.unwrap(),
+        options,
+        settings,
+        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+            root.clone(),
+        )),
+        None,
+    )
+    .unwrap();
+    let scratch = std::env::temp_dir().join(format!("horizon-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    game.world_root = scratch.clone();
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    let stone = BlockStateId(
+        game.res
+            .facts()
+            .states
+            .iter()
+            .position(|f| &*f.name == "minecraft:stone")
+            .unwrap() as u32,
+    );
+    game.lan_host(
+        super::super::lan::LanSettings {
+            port: 0,
+            guest_commands: true,
+            force_game_mode: false,
+        },
+        NetConfig {
+            listen: false,
+            announce: false,
+            ..NetConfig::loopback(0, "crack-test".into(), 6)
+        },
+        HubConfig {
+            default_game_mode: 0,
+            guest_commands: true,
+            force_game_mode: false,
+            hardcore: false,
+            view_distance: 2,
+            simulation_distance: 2,
+            dimension: "minecraft:overworld".into(),
+            allow_flight: false,
+            seed: 0,
+            max_players: 6,
+            integrated: false,
+            levels: Default::default(),
+            level_seeds: Default::default(),
+        },
+    )
+    .unwrap();
+    let mut receivers = Vec::new();
+    for (index, &(position, dimension)) in guests.iter().enumerate() {
+        let (guest, rx) = observer(index as u32 + 1, position, dimension);
+        game.lan.as_mut().unwrap().hub.guests.push(guest);
+        receivers.push(rx);
+    }
+    f(&mut game, &receivers, stone);
+    drop(game);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// horizon-rust/horizon#20790: 26.3's delayed destroy (`ServerPlayerGameMode.tick`) measures its
+/// progress from the dig's start tick itself, `getDestroyProgress × (delayedTickStart + 1)`, not
+/// from the ticks since. Stone by hand is 1/150 a tick, so a dig started on the player's game
+/// tick 99 stands at stage 6 for good, while one started on tick 1000 breaks the next tick, its
+/// stage (66) the last crack sent. While a delay stands, the tick runs it in place of the dig's
+/// branch: another dig sends no level event 2019 or 2020 and no stage until the block is gone.
+#[test]
+#[ignore = "daily"]
+fn a_delayed_destroy_counts_from_its_start_tick_and_holds_the_digs_events() {
+    with_crack_host(
+        "delayed-destroy",
+        &[
+            ([4.5, 100.0, 4.5], "minecraft:overworld"),
+            ([8.5, 100.0, 4.5], "minecraft:overworld"),
+        ],
+        |game, receivers, stone| {
+            for x in 0..=10 {
+                for z in 0..=10 {
+                    game.world.set(x, 99, z, stone).unwrap();
+                }
+            }
+            let (standing, other, quick) = ([6, 100, 4], [2, 100, 4], [4, 100, 6]);
+            for pos in [standing, other, quick] {
+                game.world.set(pos[0], pos[1], pos[2], stone).unwrap();
+            }
+            let action = |action, pos| {
+                S::PlayerAction(play::PlayerAction {
+                    action,
+                    pos,
+                    direction: 1,
+                    sequence: 1,
+                })
+            };
+            let set_game_ticks = |game: &mut Game<'_>, ticks| {
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .play
+                    .entry(1)
+                    .or_default()
+                    .game_ticks = ticks;
+            };
+            let air = |game: &Game<'_>, pos: [i32; 3]| {
+                game.res
+                    .facts()
+                    .is_air(game.world.block(pos[0], pos[1], pos[2]))
+            };
+            // A START and its STOP on the same tick: 1/150 of the dig, short of 70 %.
+            set_game_ticks(game, 99);
+            game.lan_guest_packet(1, action(0, standing));
+            game.lan_guest_packet(1, action(3, standing));
+            assert_eq!(cracks(&receivers[1]), [(1, standing, 0)]);
+            // Tick 100: 100/150 is stage 6, under 1: the block stays, then and later.
+            game.tick_guests();
+            assert_eq!(cracks(&receivers[1]), [(1, standing, 6)]);
+            for _ in 0..3 {
+                game.tick_guests();
+            }
+            assert!(!air(game, standing), "a product under 1 never breaks");
+            assert!(cracks(&receivers[1]).is_empty());
+            // Another dig while the delay stands: its START's stage goes, its ticks send nothing.
+            // The START's stage is `lastSentState` now, which both share, so the delay's stage 6
+            // goes once more.
+            let _ = dig_events(game);
+            game.lan_guest_packet(1, action(0, other));
+            for _ in 0..4 {
+                game.tick_guests();
+            }
+            assert_eq!(cracks(&receivers[1]), [(1, other, 0), (1, standing, 6)]);
+            assert!(dig_events(game).is_empty());
+            // The delayed block gone, its tick ends the delay; the dig's events come back after.
+            let air_state = BlockStateId(
+                game.res
+                    .facts()
+                    .states
+                    .iter()
+                    .position(|f| &*f.name == "minecraft:air")
+                    .unwrap() as u32,
+            );
+            game.world
+                .set(standing[0], standing[1], standing[2], air_state)
+                .unwrap();
+            game.tick_guests();
+            assert!(dig_events(game).is_empty());
+            game.tick_guests();
+            assert_eq!(dig_events(game), [other]);
+            game.lan_guest_packet(1, action(2, other));
+            let _ = cracks(&receivers[1]);
+            // Started on tick 1000: 1001/150 is past 1, the next tick breaks the block.
+            set_game_ticks(game, 1000);
+            game.lan_guest_packet(1, action(0, quick));
+            game.lan_guest_packet(1, action(3, quick));
+            assert_eq!(cracks(&receivers[1]), [(1, quick, 0)]);
+            assert!(!air(game, quick));
+            game.tick_guests();
+            assert!(air(game, quick), "the first delayed tick breaks it");
+            assert_eq!(cracks(&receivers[1]), [(1, quick, 66)]);
+        },
+    );
+}
