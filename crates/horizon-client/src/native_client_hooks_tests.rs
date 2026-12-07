@@ -15,10 +15,22 @@ thread_local! {
     static JUMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The asks the installed `menu_still_valid` heard on this thread.
     static STILL_VALID_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The last velocity passed to `living_jump_velocity` on this thread's server side.
+    static LAST_JUMP_VELOCITY: std::cell::Cell<Option<[f64; 3]>> = const { std::cell::Cell::new(None) };
     /// The item hooks this thread asked: the hook, the stack's item, and the answer it arrived
     /// with.
     static ITEM_ASKS: std::cell::RefCell<Vec<(&'static str, String, bool)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The server-side jumps this thread's installed `living_jump` heard.
+pub(crate) fn jumps() -> usize {
+    JUMPS.get()
+}
+
+/// The last velocity passed to `living_jump_velocity` on this thread's server side.
+pub(crate) fn last_jump_velocity() -> Option<[f64; 3]> {
+    LAST_JUMP_VELOCITY.get()
 }
 
 /// The item hooks this thread asked since the last call, oldest first: the hook, the stack's
@@ -143,6 +155,11 @@ pub(crate) fn install() {
             },
             living_jump: |context, _, _| {
                 JUMPS.set(JUMPS.get() + usize::from(context.side() == LoopSide::Server));
+            },
+            living_jump_velocity: |context, _, _, velocity| {
+                if context.side() == LoopSide::Server {
+                    LAST_JUMP_VELOCITY.set(Some(velocity));
+                }
             },
             living_jump_power: |context, _, _, power| {
                 *power += context.setting("rules_mod", "stack").map_or(0.0, |_| 1.0);

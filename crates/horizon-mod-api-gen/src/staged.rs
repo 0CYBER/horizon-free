@@ -72,7 +72,7 @@ const MOB_TURN: &[&str] = &[
 ];
 /// The hooks a mob's turn calls without waiting: a trait mod hears them after the loop, but a
 /// mixin into them still runs in the turn.
-const MOB_TURN_QUEUED: &[&str] = &["living_jump", "living_damage_post"];
+const MOB_TURN_QUEUED: &[&str] = &["living_jump", "living_jump_velocity", "living_damage_post"];
 
 /// The path prefixes of the modules a mob's turn never runs, so that a mixin into one of them
 /// leaves the parallel tick on. A target is outside the turn when it names a module inside one of

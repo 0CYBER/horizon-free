@@ -58,6 +58,23 @@ pub fn native_living_jump(context: &LoopContext, entity: u32, kind: &str) {
     crate::native_client_hooks::living_jump(context, entity, kind);
 }
 
+/// A living entity jumped (`LivingEvent.LivingJumpEvent`), with its post-write jump velocity.
+#[inline(never)]
+pub fn native_living_jump_velocity(
+    context: &LoopContext,
+    entity: u32,
+    kind: &str,
+    velocity: [f64; 3],
+) {
+    crate::native_client_hooks::living_jump_velocity(context, entity, kind, velocity);
+}
+
+/// Notify both `living_jump` and `living_jump_velocity` after a living entity writes its jump velocity.
+pub(crate) fn fire_living_jump(context: &LoopContext, entity: u32, kind: &str, velocity: Vec3) {
+    native_living_jump(context, entity, kind);
+    native_living_jump_velocity(context, entity, kind, [velocity.x, velocity.y, velocity.z]);
+}
+
 /// A living entity's jump power is about to be used (beyond NeoForge: there is no counterpart).
 /// Mods may change it. Fires on replayed ticks too, so a listener must be a pure function of its inputs.
 #[inline(never)]
@@ -2423,10 +2440,11 @@ impl MotionWorld<'_, '_, '_> {
     pub fn jump_from_ground(&mut self) -> Result<()> {
         living_motion::jump_from_ground(self)?;
         if !self.player.replaying {
-            native_living_jump(
+            fire_living_jump(
                 self.loop_context,
                 self.player.entity_id as u32,
                 "minecraft:player",
+                self.player.velocity,
             );
         }
         self.player

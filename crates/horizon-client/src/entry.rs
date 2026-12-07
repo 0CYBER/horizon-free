@@ -389,6 +389,14 @@ pub(crate) fn install_client_hooks() {
             let context = reader.context();
             mod_api::dispatch_living_jump(&context, entity, kind);
         },
+        living_jump_velocity: |context, entity, kind, velocity| {
+            if !mod_api::__private::listened(mod_api::HookId::LivingJumpVelocity) {
+                return;
+            }
+            let reader = horizon_client_render::api_context::LoopReader(context);
+            let context = reader.context();
+            mod_api::dispatch_living_jump_velocity(&context, entity, kind, velocity);
+        },
         living_jump_power: |context, entity, kind, power| {
             if !mod_api::__private::listened(mod_api::HookId::LivingJumpPower) {
                 return;
