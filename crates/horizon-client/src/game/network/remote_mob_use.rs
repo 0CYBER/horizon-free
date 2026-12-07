@@ -210,7 +210,11 @@ impl Game<'_> {
         if m.species() == Species::WanderingTrader && item == "minecraft:name_tag" {
             return stack.is_some_and(|s| s.custom_name().is_some());
         }
-        mob_swings(m, item)
+        let dist_sq = self
+            .player
+            .as_ref()
+            .map_or(f64::INFINITY, |p| p.position.distance_squared(m.position));
+        mob_swings(m, item, dist_sq)
     }
     /// `AbstractHorse.handleEating` (`Llama`'s and `Camel`'s too) on this
     /// client's copy: a baby fed something that ages it draws one happy
@@ -296,8 +300,9 @@ pub(super) fn ages_on_food(m: &Mob, item: &str) -> bool {
     }
 }
 
-/// [`Game::remote_mob_swings`] for mob `m` and the held `item`.
-fn mob_swings(m: &Mob, item: &str) -> bool {
+/// [`Game::remote_mob_swings`] for mob `m` and the held `item`, the player's
+/// feet `dist_sq` (squared) from the mob's.
+fn mob_swings(m: &Mob, item: &str, dist_sq: f64) -> bool {
     let food = m.kind.food.iter().any(|f| f.as_str() == item);
     let hurt = m.health < m.attrs.max_health;
     match m.species() {
@@ -327,6 +332,18 @@ fn mob_swings(m: &Mob, item: &str) -> bool {
         // Parrot.mobInteract: a wild parrot fed #parrot_food returns SUCCESS
         // on the client too, so the arm swings before the server answers.
         Species::Parrot if food && !m.extra.tame => return true,
+        // Ocelot.mobInteract: `temptGoal` is made in registerGoals, which a
+        // client's Mob never runs, so its null passes the tempt check. Food
+        // for an ocelot that doesn't trust yet, from closer than 3 blocks, is
+        // SUCCESS; farther, or once trusting, Animal.mobInteract.
+        Species::Ocelot if food && !m.extra.trusting && dist_sq < 9.0 => return true,
+        // Bee.mobInteract: a flower with a getBeeInteractionEffect (a wither
+        // rose, an open eyeblossom) is SUCCESS on both sides.
+        Species::Bee
+            if food && matches!(item, "minecraft:wither_rose" | "minecraft:open_eyeblossom") =>
+        {
+            return true;
+        }
         _ => {}
     }
     // Animal.mobInteract: a baby's food is SUCCESS, since it ages up; an
@@ -380,38 +397,66 @@ mod tests {
         };
         wolf.extra.tame = true;
         assert!(
-            mob_swings(&wolf, ""),
+            mob_swings(&wolf, "", 0.0),
             "a tame wolf sits: SUCCESS.withoutItem"
         );
         assert!(
-            !mob_swings(&wolf, "minecraft:beef"),
+            !mob_swings(&wolf, "minecraft:beef", 0.0),
             "full health: Animal's CONSUME"
         );
         wolf.health = wolf.attrs.max_health - 1.0;
         assert!(
-            mob_swings(&wolf, "minecraft:beef"),
+            mob_swings(&wolf, "minecraft:beef", 0.0),
             "hurt: Wolf.feed is SUCCESS"
         );
         let mut cat = mob("minecraft:cat").unwrap();
-        assert!(mob_swings(&cat, "minecraft:cod"), "taming: SUCCESS");
+        assert!(mob_swings(&cat, "minecraft:cod", 0.0), "taming: SUCCESS");
         cat.extra.tame = true;
         assert!(
-            !mob_swings(&cat, "minecraft:cod"),
+            !mob_swings(&cat, "minecraft:cod", 0.0),
             "tame, full health: CONSUME"
         );
-        assert!(mob_swings(&cat, ""), "a tame cat sits: SUCCESS");
+        assert!(mob_swings(&cat, "", 0.0), "a tame cat sits: SUCCESS");
         let mut parrot = mob("minecraft:parrot").unwrap();
         parrot.extra.tame = true;
-        assert!(mob_swings(&parrot, ""), "a tame parrot sits: SUCCESS");
+        assert!(mob_swings(&parrot, "", 0.0), "a tame parrot sits: SUCCESS");
         let horse = mob("minecraft:horse").unwrap();
         assert!(
-            !mob_swings(&horse, "minecraft:apple"),
+            !mob_swings(&horse, "minecraft:apple", 0.0),
             "AbstractHorse.fedFood: SUCCESS_SERVER"
         );
         let cow = mob("minecraft:cow").unwrap();
-        assert!(!mob_swings(&cow, "minecraft:wheat"), "adult: CONSUME");
+        assert!(!mob_swings(&cow, "minecraft:wheat", 0.0), "adult: CONSUME");
         let sheep = mob("minecraft:sheep").unwrap();
-        assert!(!mob_swings(&sheep, "minecraft:shears"), "Sheep: CONSUME");
+        assert!(!mob_swings(&sheep, "minecraft:shears", 0.0), "Sheep: CONSUME");
+    }
+
+    /// `Ocelot.mobInteract` and `Bee.mobInteract` answer SUCCESS on a client
+    /// before `Animal.mobInteract`'s CONSUME (#20741): an ocelot's fish while it
+    /// doesn't trust and the player is within 3 blocks, a bee's wither rose or
+    /// open eyeblossom.
+    #[test]
+    fn feeding_an_ocelot_or_a_bee_its_effect_flower_swings() {
+        let Some(mut ocelot) = mob("minecraft:ocelot") else {
+            return;
+        };
+        assert!(mob_swings(&ocelot, "minecraft:cod", 4.0), "near: SUCCESS");
+        assert!(
+            !mob_swings(&ocelot, "minecraft:cod", 9.0),
+            "3 blocks away: Animal's CONSUME"
+        );
+        ocelot.extra.trusting = true;
+        assert!(
+            !mob_swings(&ocelot, "minecraft:salmon", 4.0),
+            "trusting: CONSUME"
+        );
+        let bee = mob("minecraft:bee").unwrap();
+        assert!(mob_swings(&bee, "minecraft:wither_rose", 0.0));
+        assert!(mob_swings(&bee, "minecraft:open_eyeblossom", 0.0));
+        assert!(
+            !mob_swings(&bee, "minecraft:dandelion", 0.0),
+            "no effect: Animal's CONSUME"
+        );
     }
 
     /// `AbstractNautilus.mobInteract` (#8595): an untamed adult takes its taming
