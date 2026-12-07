@@ -169,6 +169,20 @@ pub fn snapshot() -> Result<Snapshot, String> {
     snapshot_in(&record_dir())
 }
 
+/// [`snapshot`], with `then` run on it under the records' shared lock
+/// ([`dist_store::with_snapshot`]): no refresh commits until `then` returns.
+pub fn with_snapshot<T>(then: impl FnOnce(Result<Snapshot, String>) -> T) -> T {
+    let dir = record_dir();
+    let ready = built_in_bases().and_then(|_| match dir.exists() {
+        true => private_dir(&dir),
+        false => Ok(()),
+    });
+    match ready {
+        Ok(()) => dist_store::with_snapshot(&dir, &Anchor::built_in(), then),
+        Err(e) => then(Err(e)),
+    }
+}
+
 /// The records in `dir`, read only: a missing `dir` is the empty state ([`refresh`] makes it).
 fn snapshot_in(dir: &Path) -> Result<Snapshot, String> {
     if dir.exists() {
@@ -222,36 +236,10 @@ fn store() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Creates `dir` if missing, on Unix private to this account (mode 0700). An existing `dir` that
-/// another account could write (group- or world-writable, or another user's) is refused: whoever
-/// can write it can replace the roles checkpoint.
+/// `dir` and the built-in anchor's state folder in it, made ready and private to this account
+/// ([`dist_store::private_dir`]).
 fn private_dir(dir: &Path) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-        if let Some(parent) = dir.parent() {
-            std::fs::create_dir_all(parent).map_err(failed)?;
-        }
-        match std::fs::DirBuilder::new().mode(0o700).create(dir) {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(failed(e)),
-            _ => {}
-        }
-        let meta = std::fs::symlink_metadata(dir).map_err(failed)?;
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let me = unsafe { libc::geteuid() };
-        if !meta.is_dir() || meta.uid() != me || meta.permissions().mode() & 0o022 != 0 {
-            return Err(crate::i18n::trf(
-                "{dir} could be changed by another account, so Horizon's signed lists can't be \
-                 kept there: make it a folder of your own that only you can write \
-                 (`chmod 700 {dir}`).",
-                &[("dir", &dir.display().to_string())],
-            ));
-        }
-    }
-    #[cfg(not(unix))]
-    std::fs::create_dir_all(dir).map_err(failed)?;
-    Ok(())
+    dist_store::private_dir(dir, &Anchor::built_in())
 }
 
 /// The notice a list signed at `issued_at` shows when it is more than [`STALE_DAYS`] old at `now`

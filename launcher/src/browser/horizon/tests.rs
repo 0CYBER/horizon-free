@@ -35,9 +35,9 @@ fn hud(index: &Index) -> Project {
 }
 
 /// Installs the sample's checked content mod, as a modpack does.
-fn put(index: &Index, local: bool, home: &Path) -> Result<Vec<installed::Entry>, String> {
+fn put(index: &Index, files: &Files, home: &Path) -> Result<Vec<installed::Entry>, String> {
     let p = index.project("coords_hud").unwrap();
-    install_version(index, local, p, &p.versions[0], home, &|_, _| {}).map(|e| vec![e])
+    install_version(index, files, p, &p.versions[0], home, &|_, _| {}).map(|e| vec![e])
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn searches_by_kind_and_words() {
 fn update_rejects_a_changed_kind_without_removing_the_installed_file() {
     let mut index = sample();
     let home = scratch("changed-kind");
-    put(&index, true, &home).unwrap();
+    put(&index, &Files::LOCAL, &home).unwrap();
     let project = index
         .projects
         .iter_mut()
@@ -166,7 +166,8 @@ fn update_rejects_a_changed_kind_without_removing_the_installed_file() {
     let before = fs::read(&path).unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     let p = index.project("coords_hud").unwrap();
-    let error = install_version(&index, true, p, &p.versions[0], &home, &|_, _| {}).unwrap_err();
+    let error =
+        install_version(&index, &Files::LOCAL, p, &p.versions[0], &home, &|_, _| {}).unwrap_err();
     assert!(error.contains("different installed kind"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
@@ -182,7 +183,7 @@ fn installed_kind_comes_from_the_archive_not_its_folder() {
         } else {
             "content-in-native"
         });
-        put(&index, true, &home).unwrap();
+        put(&index, &Files::LOCAL, &home).unwrap();
         let mut list = installed::Installed::load(&home);
         let old = home.join(&list.entries[0].file);
         let folder = if native {
@@ -221,7 +222,7 @@ fn installed_kind_comes_from_the_archive_not_its_folder() {
         list.entries[0].file = file;
         list.save(&home).unwrap();
         let p = index.project("coords_hud").unwrap();
-        let result = install_version(&index, true, p, &p.versions[0], &home, &|_, _| {});
+        let result = install_version(&index, &Files::LOCAL, p, &p.versions[0], &home, &|_, _| {});
         assert!(result.is_ok(), "{result:?}");
         assert!(path.is_file());
         fs::remove_dir_all(home).unwrap();
@@ -232,13 +233,14 @@ fn installed_kind_comes_from_the_archive_not_its_folder() {
 fn corrupt_installed_archive_is_not_treated_as_content() {
     let index = sample();
     let home = scratch("corrupt-installed");
-    put(&index, true, &home).unwrap();
+    put(&index, &Files::LOCAL, &home).unwrap();
     let path = home.join("horizon-mods/coords_hud.hmod");
     fs::write(&path, b"not a zip").unwrap();
     let before = fs::read(&path).unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     let p = index.project("coords_hud").unwrap();
-    let error = install_version(&index, true, p, &p.versions[0], &home, &|_, _| {}).unwrap_err();
+    let error =
+        install_version(&index, &Files::LOCAL, p, &p.versions[0], &home, &|_, _| {}).unwrap_err();
     assert!(error.contains("Cannot inspect installed"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
@@ -249,7 +251,7 @@ fn corrupt_installed_archive_is_not_treated_as_content() {
 fn removing_native_mod_does_not_remove_a_separate_content_file() {
     let index = sample();
     let home = scratch("native-remove");
-    put(&index, true, &home).unwrap();
+    put(&index, &Files::LOCAL, &home).unwrap();
     let mut list = installed::Installed::load(&home);
     list.entries[0].file = "horizon-native-mods/coords_hud.hmod".into();
     list.save(&home).unwrap();
@@ -377,8 +379,9 @@ fn a_registry_data_pack_is_checked_then_goes_into_a_world() {
         .collect();
     assert_eq!(found, ["lanterns"]);
     // Not into the game folder: into a world.
-    assert!(install_from(&index, true, &p, &dir.join("home"), &|_, _| {}).is_err());
-    let (zip, number) = fetch_datapack_from(&index, true, &p, &dir.join("dl"), &|_| {}).unwrap();
+    assert!(install_from(&index, &Files::LOCAL, &p, &dir.join("home"), &|_, _| {}).is_err());
+    let (zip, number) =
+        fetch_datapack_from(&index, &Files::LOCAL, &p, &dir.join("dl"), &|_| {}).unwrap();
     assert_eq!(number, "1.0.0");
     let world = dir.join("world");
     let pack = crate::datapacks::add(&world, &zip).unwrap();
@@ -388,7 +391,8 @@ fn a_registry_data_pack_is_checked_then_goes_into_a_world() {
     let mut changed = index.clone();
     let at = changed.projects.len() - 1;
     changed.projects[at].versions[0].file.sha256 = "0".repeat(64);
-    let e = fetch_datapack_from(&changed, true, &p, &dir.join("dl2"), &|_| {}).unwrap_err();
+    let e =
+        fetch_datapack_from(&changed, &Files::LOCAL, &p, &dir.join("dl2"), &|_| {}).unwrap_err();
     assert!(e.contains("checksum") || e.contains("SHA-256"), "{e}");
     // Nor one taken down.
     index.revoked.push(index::Revoked {
@@ -397,7 +401,7 @@ fn a_registry_data_pack_is_checked_then_goes_into_a_world() {
         reason: "Test.".into(),
         date: String::new(),
     });
-    let e = fetch_datapack_from(&index, true, &p, &dir.join("dl3"), &|_| {}).unwrap_err();
+    let e = fetch_datapack_from(&index, &Files::LOCAL, &p, &dir.join("dl3"), &|_| {}).unwrap_err();
     assert_eq!(e, "Lanterns was taken down: Test.");
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -452,7 +456,8 @@ fn installs_combined_native_content_as_one_hmod() {
     v.file.sha256 = index::sha256(&bytes);
     v.file.signature = None;
     let p = &index.projects[0];
-    let entry = install_version(&index, true, p, &p.versions[0], &home, &|_, _| {}).unwrap();
+    let entry =
+        install_version(&index, &Files::LOCAL, p, &p.versions[0], &home, &|_, _| {}).unwrap();
     assert_eq!(entry.file, "horizon-native-mods/coords_hud.hmod");
     assert_eq!(mod_id(&entry), Some("coords_hud"));
     let bundle = index::native::Bundle::read(&home.join(&entry.file)).unwrap();
@@ -468,7 +473,7 @@ fn installs_checked_turns_on_and_removes() {
     let index = sample();
     let home = scratch("install");
     let p = hud(&index);
-    let done = install_from(&index, true, &p, &home, &|_, _| {}).unwrap();
+    let done = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap();
     assert_eq!(done[0].file, "horizon-mods/coords_hud.hmod");
     assert!(done[0].skipped.is_empty());
     assert_eq!(done[0].verdict.as_deref(), Some("Verified"));
@@ -486,7 +491,7 @@ fn installs_checked_turns_on_and_removes() {
         0
     );
     // Installed already: nothing to do.
-    let again = put(&index, true, &home).unwrap();
+    let again = put(&index, &Files::LOCAL, &home).unwrap();
     assert_eq!(again, done);
 
     let mut revoked = index.clone();
@@ -533,7 +538,7 @@ fn executable_content_is_refused_without_installing_or_skipping_code() {
     v.file.size = fs::metadata(&path).unwrap().len();
     v.file.sha256 = index::sha256_file(&path).unwrap();
     v.file.signature = None;
-    let e = put(&index, true, &home).unwrap_err();
+    let e = put(&index, &Files::LOCAL, &home).unwrap_err();
     assert_eq!(e, "mod.wasm needs a [wasm] section");
     assert!(!home.join("horizon-mods/coords_hud.hmod").exists());
     assert!(installed::Installed::load(&home).entries.is_empty());
@@ -546,7 +551,7 @@ fn installs_a_shader_pack_into_shaderpacks() {
     let home = scratch("shader");
     let p = project_of(&index, index.project("glow").unwrap()).unwrap();
     assert_eq!(p.support(), super::super::Support::Works);
-    let done = install_from(&index, true, &p, &home, &|_, _| {}).unwrap();
+    let done = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap();
     assert_eq!(done[0].file, "shaderpacks/glow-1.0.0.hshader");
     assert_eq!(done[0].kind, Kind::Shader);
     assert!(home.join("shaderpacks/glow-1.0.0.hshader").is_file());
@@ -567,7 +572,7 @@ fn installs_a_shader_pack_into_shaderpacks() {
     assert!(!home.join("shaderpacks/glow-1.0.0.hshader").exists());
     // A file of the same name the registry didn't put there is left alone.
     fs::write(home.join("shaderpacks/glow-1.0.0.hshader"), b"mine").unwrap();
-    let e = install_from(&index, true, &p, &home, &|_, _| {}).unwrap_err();
+    let e = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap_err();
     assert_eq!(
         e,
         "shaderpacks/glow-1.0.0.hshader is already there: move it away first."
@@ -624,7 +629,7 @@ fn marked_and_not_installed() {
         blocked(&index, p),
         Some(Blocked::OtherShaderApi(_))
     ));
-    let e = install_from(&index, true, &project, &home, &|_, _| {}).unwrap_err();
+    let e = install_from(&index, &Files::LOCAL, &project, &home, &|_, _| {}).unwrap_err();
     assert_eq!(
         e,
         "Soft Glow needs shader API 0.1; this Horizon serves 0.2."
@@ -656,7 +661,7 @@ fn install_passes_over_a_newer_version_this_horizon_cant_load() {
     assert_eq!(installable(&index, p).unwrap().version, loadable);
     assert_eq!(newest(&index, p).unwrap().version, loadable);
     let home = scratch("unknown-capability");
-    let done = install_from(&index, true, &hud(&index), &home, &|_, _| {}).unwrap();
+    let done = install_from(&index, &Files::LOCAL, &hud(&index), &home, &|_, _| {}).unwrap();
     assert_eq!(done[0].version, loadable);
     fs::remove_dir_all(&home).unwrap();
     let mut only = index.clone();
@@ -694,7 +699,7 @@ fn offers_its_newest_version_for_the_games_shader_api() {
     let home = scratch("shader-api-mixed");
     let project = project_of(&index, p).unwrap();
     assert_eq!(project.support(), super::super::Support::Works);
-    let done = install_from(&index, true, &project, &home, &|_, _| {}).unwrap();
+    let done = install_from(&index, &Files::LOCAL, &project, &home, &|_, _| {}).unwrap();
     assert_eq!(done[0].version, "1.0.0");
     fs::remove_dir_all(&home).unwrap();
 }
@@ -744,7 +749,7 @@ fn glow_taken(index: &Index, name: &str) -> Result<String, String> {
     let p = index.project("glow").unwrap();
     let project = project_of(index, p).unwrap();
     let home = scratch(name);
-    let installed = install_from(index, true, &project, &home, &|_, _| {});
+    let installed = install_from(index, &Files::LOCAL, &project, &home, &|_, _| {});
     let versions = versions_of(index, "glow");
     let picked = super::super::pick(Kind::Shader, &versions, true);
     let listed = search(index, &Query::new("", Kind::Shader)).len() == 1;
@@ -858,7 +863,7 @@ fn a_shader_pack_goes_by_the_game_of_the_instance_it_is_for() {
     glow_for_0_1(&mut for_0_1, &root, true);
     let install = |index: &Index, home: &Path| {
         let project = project_of(index, index.project("glow").unwrap()).unwrap();
-        let done = install_from(index, true, &project, home, &|_, _| {});
+        let done = install_from(index, &Files::LOCAL, &project, home, &|_, _| {});
         done.map(|done| done[0].version.clone())
     };
     assert_eq!(
@@ -920,7 +925,7 @@ fn a_shader_pack_goes_by_the_game_of_the_instance_it_is_for() {
         .versions
         .swap(0, 1);
     let play = auto::Context { in_pack: false };
-    let report = auto::run_with(&newer, true, &kept.home, &play, &|_, _| {});
+    let report = auto::run_with(&newer, &Files::LOCAL, &kept.home, &play, &|_, _| {});
     assert_eq!(report, auto::Report::default());
     assert!(kept.home.join("shaderpacks/glow-0.9.0.hshader").is_file());
     // Its pack list doesn't mark the pack its game runs.
@@ -957,15 +962,15 @@ fn refuses_a_changed_file_a_taken_id_and_local_files_from_the_real_registry() {
     let mut tampered = index.clone();
     let cozy = tampered.projects[1].versions[0].file.url.clone();
     tampered.projects[0].versions[0].file.url = cozy;
-    let e = put(&tampered, true, &home).unwrap_err();
+    let e = put(&tampered, &Files::LOCAL, &home).unwrap_err();
     assert!(e.contains("larger than its source says"), "{e}");
     assert!(!home.join("horizon-mods").exists());
 
-    let e = put(&index, false, &home).unwrap_err();
+    let e = put(&index, &Files::default(), &home).unwrap_err();
     assert!(e.contains("file servers"), "{e}");
 
     fs::create_dir_all(home.join("horizon-mods/coords_hud")).unwrap();
-    let e = put(&index, true, &home).unwrap_err();
+    let e = put(&index, &Files::LOCAL, &home).unwrap_err();
     assert!(e.contains("already in horizon-mods"), "{e}");
 
     let mut taken_down = index.clone();
@@ -975,7 +980,7 @@ fn refuses_a_changed_file_a_taken_id_and_local_files_from_the_real_registry() {
         reason: "Test.".into(),
         date: String::new(),
     });
-    let e = put(&taken_down, true, &home).unwrap_err();
+    let e = put(&taken_down, &Files::LOCAL, &home).unwrap_err();
     assert_eq!(e, "Coordinates HUD was taken down: Test.");
     fs::remove_dir_all(&home).unwrap();
 }
@@ -1204,7 +1209,7 @@ fn a_stale_native_entry_is_replaced_by_the_mod_the_id_became() {
         }
         old_entry(&home, old, version);
 
-        let done = install_from(&index, true, &p, &home, &|_, _| {}).unwrap();
+        let done = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap();
         assert_eq!(done[0].file, "horizon-mods/coords_hud.hmod");
         let list = installed::Installed::load(&home).entries;
         assert_eq!(list, done);
@@ -1270,7 +1275,7 @@ fn an_outdated_mod_file_is_replaced_by_the_new_version() {
     let before = outdated(&old, "horizon-mod.toml", EARLIER);
     old_entry_checked(&home);
 
-    let done = install_from(&index, true, &p, &home, &|_, _| {}).unwrap();
+    let done = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap();
     assert_eq!(done[0].file, HUD);
     assert_eq!(installed::Installed::load(&home).entries, done);
     let package = horizon_platform::mod_package::Package::read(&old).unwrap();
@@ -1286,7 +1291,7 @@ fn an_outdated_mod_file_is_replaced_by_the_new_version() {
     fs::create_dir_all(old.parent().unwrap()).unwrap();
     fs::write(&old, "not an archive").unwrap();
     let list = old_entry(&home, HUD, "0.0.1");
-    let e = install_from(&index, true, &p, &home, &|_, _| {}).unwrap_err();
+    let e = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap_err();
     assert!(e.contains("Cannot inspect installed"), "{e}");
     assert_eq!(fs::read(&old).unwrap(), b"not an archive");
     assert_eq!(installed::Installed::load(&home).entries, list);
@@ -1303,7 +1308,7 @@ fn an_unrelated_archive_where_the_mod_goes_is_kept_beside_it() {
     let before = outdated(&home.join(HUD), "notes.txt", "mine");
     old_entry(&home, HUD, "0.0.1");
 
-    let done = install_from(&index, true, &p, &home, &|_, _| {}).unwrap();
+    let done = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap();
     assert_eq!(installed::Installed::load(&home).entries, done);
     assert!(horizon_platform::mod_package::Package::read(&home.join(HUD)).is_ok());
     let kept = backups(&home);
@@ -1347,7 +1352,7 @@ fn a_failed_save_puts_the_outdated_file_back() {
             return;
         }
     }
-    let e = install_from(&index, true, &p, &home, &|_, _| {}).unwrap_err();
+    let e = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap_err();
     #[cfg(windows)]
     drop(held);
     #[cfg(unix)]
@@ -1392,7 +1397,7 @@ fn an_outdated_file_behind_a_linked_mod_folder_is_left_alone() {
     }
     let list = old_entry_checked(&home);
 
-    let e = install_from(&index, true, &p, &home, &|_, _| {}).unwrap_err();
+    let e = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap_err();
     assert!(e.contains("leads outside the game folder"), "{e}");
     assert_eq!(fs::read(outside.join("coords_hud.hmod")).unwrap(), before);
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
@@ -1458,7 +1463,7 @@ fn an_old_native_file_that_cannot_be_read_is_left_alone() {
             return;
         }
     }
-    let e = install_from(&index, true, &p, &home, &|_, _| {}).unwrap_err();
+    let e = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap_err();
     #[cfg(windows)]
     drop(held);
     #[cfg(unix)]
@@ -1496,7 +1501,7 @@ fn a_linked_old_native_file_is_left_alone() {
     }
     let list = old_entry(&home, "horizon-native-mods/coords_hud.hmod", "0.0.1");
 
-    let e = install_from(&index, true, &p, &home, &|_, _| {}).unwrap_err();
+    let e = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap_err();
     assert!(e.contains("Cannot inspect installed"), "{e}");
     assert_eq!(fs::read(&real).unwrap(), before);
     assert!(fs::symlink_metadata(&link)
@@ -1522,10 +1527,667 @@ fn an_old_native_path_that_is_not_a_file_is_left_alone() {
     fs::write(old.join("horizon-native.json"), b"{}").unwrap();
     let list = old_entry(&home, "horizon-native-mods/coords_hud.hmod", "0.0.1");
 
-    let e = install_from(&index, true, &p, &home, &|_, _| {}).unwrap_err();
+    let e = install_from(&index, &Files::LOCAL, &p, &home, &|_, _| {}).unwrap_err();
     assert!(e.contains("Cannot inspect installed"), "{e}");
     assert_eq!(fs::read(old.join("horizon-native.json")).unwrap(), b"{}");
     assert_eq!(installed::Installed::load(&home).entries, list);
     assert!(!home.join("horizon-mods/coords_hud.hmod").exists());
     fs::remove_dir_all(&home).unwrap();
+}
+
+/// The registry list's bases in these tests.
+const BASES: [&str; 2] = [
+    "https://dl.playhorizon.dev/{tag}/{file}",
+    "https://second.example.org/r/{tag}/{file}",
+];
+
+fn registry_list(seq: u64, text: &str) -> horizon_release_sign::dist::List {
+    use horizon_release_sign::dist;
+    dist::List {
+        epoch: 1,
+        seq,
+        digest: String::new(),
+        issued_at: None,
+        body: dist::Body::Registry(dist::Registry {
+            index: dist::Pin {
+                sha256: horizon_release_sign::sha256_hex(text.as_bytes()),
+                size: text.len() as u64,
+            },
+            bases: BASES.iter().map(|b| b.to_string()).collect(),
+        }),
+        bytes: Vec::new(),
+    }
+}
+
+fn verified_list(seq: u64, text: &str) -> list::Verified {
+    list::Verified::of(&registry_list(seq, text)).unwrap()
+}
+
+/// The launcher's read of the index `list` pins, into `home`.
+fn index_from(
+    home: &Path,
+    list: &horizon_release_sign::dist::List,
+    get: &list::Get<'_>,
+) -> Result<String, String> {
+    let list = list::Verified::of(list)?;
+    let now = holds(|| Ok(list.clone()));
+    list::text(home, &list, get, &now)
+}
+
+/// An operation's read after a refresh, into `home`.
+fn index_in(
+    records: &Path,
+    anchor: &horizon_release_sign::dist_store::Anchor,
+    built_in: &[String],
+    home: &Path,
+    get: &list::Get<'_>,
+) -> Result<String, String> {
+    let fresh = std::time::Duration::ZERO;
+    let refresh = || {
+        horizon_release_sign::dist_store::refresh(records, anchor, built_in, |url, cap| {
+            get(url, cap as u64)
+        })
+        .map(drop)
+    };
+    let now = store(records, anchor);
+    list::current_in(&refresh, &now, home, fresh).and_then(|v| list::text(home, &v, get, &now))
+}
+
+/// The registry list the store in `records` holds, given under its shared lock, as the launcher's own store gives it.
+fn store<'a>(
+    records: &'a Path,
+    anchor: &'a horizon_release_sign::dist_store::Anchor,
+) -> impl Fn(&mut dyn FnMut(Result<list::Verified, String>)) + 'a {
+    move |then| {
+        horizon_release_sign::dist_store::with_snapshot(records, anchor, |snapshot| {
+            then(list::Verified::in_snapshot(snapshot))
+        })
+    }
+}
+
+/// A store that holds what `read` gives, each time it is read.
+fn holds(
+    read: impl Fn() -> Result<list::Verified, String>,
+) -> impl Fn(&mut dyn FnMut(Result<list::Verified, String>)) {
+    move |then| then(read())
+}
+
+/// What `before_play` reads for `home`, without the network.
+fn kept_in(
+    records: &Path,
+    anchor: &horizon_release_sign::dist_store::Anchor,
+    home: &Path,
+) -> Result<String, String> {
+    list::sync_in(&store(records, anchor), home, home).map(|(_, text)| text)
+}
+
+fn object_url(base: &str, text: &str) -> String {
+    horizon_release_sign::dist::fill(
+        base,
+        "objects",
+        &horizon_release_sign::sha256_hex(text.as_bytes()),
+    )
+}
+
+#[test]
+fn the_index_comes_by_the_lists_pin_and_is_kept_by_digest() {
+    let home = tempfile::tempdir().unwrap();
+    let text = fs::read_to_string(fixtures().join("index-v1.json")).unwrap();
+    let list = registry_list(4, &text);
+    let asked = Mutex::new(Vec::new());
+    let get = |url: &str, max: u64| {
+        asked.lock().unwrap().push((url.to_owned(), max));
+        Ok(text.clone().into_bytes())
+    };
+    assert_eq!(index_from(home.path(), &list, &get).unwrap(), text);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [(object_url(BASES[0], &text), text.len() as u64)]
+    );
+    // The game's read, and the old path written for older games.
+    assert_eq!(index::record::read(home.path(), None).unwrap(), text);
+    assert_eq!(fs::read_to_string(home.path().join(CACHE)).unwrap(), text);
+    // A copy whose index file went is written again, not only read past.
+    let sha = horizon_release_sign::sha256_hex(text.as_bytes());
+    fs::remove_file(index::record::index_path(home.path(), &sha)).unwrap();
+    assert_eq!(index_from(home.path(), &list, &get).unwrap(), text);
+    assert_eq!(index::record::read(home.path(), None).unwrap(), text);
+    // Kept: no second fetch.
+    let offline = |_: &str, _: u64| -> Result<Vec<u8>, String> { panic!("fetched again") };
+    assert_eq!(index_from(home.path(), &list, &offline).unwrap(), text);
+}
+
+#[test]
+fn other_bytes_from_a_base_are_refused_and_the_next_base_tried() {
+    let home = tempfile::tempdir().unwrap();
+    let text = String::from("{\"projects\": []}");
+    let list = registry_list(1, &text);
+    let second = object_url(BASES[1], &text);
+    let get = |url: &str, _: u64| match url == second {
+        true => Ok(text.clone().into_bytes()),
+        false => Ok(text.replace('[', "(").into_bytes()),
+    };
+    assert_eq!(index_from(home.path(), &list, &get).unwrap(), text);
+    let bad = tempfile::tempdir().unwrap();
+    let wrong = |_: &str, _: u64| Ok(b"{\"projects\": [1]}".to_vec());
+    let e = index_from(bad.path(), &list, &wrong).unwrap_err();
+    assert!(e.contains("serves another file"), "{e}");
+    assert!(index::record::read(bad.path(), None).is_err());
+    assert!(!bad.path().join(CACHE).exists());
+}
+
+#[test]
+fn the_old_cache_is_never_read() {
+    let home = tempfile::tempdir().unwrap();
+    let text = String::from("{\"projects\": []}");
+    fs::create_dir_all(home.path().join("mod-browser")).unwrap();
+    fs::write(home.path().join(CACHE), &text).unwrap();
+    let down = |url: &str, _: u64| -> Result<Vec<u8>, String> { Err(format!("{url} is down")) };
+    let e = index_from(home.path(), &registry_list(1, &text), &down).unwrap_err();
+    assert!(e.contains("is down"), "{e}");
+}
+
+#[test]
+fn an_index_larger_than_the_cap_is_never_fetched() {
+    let home = tempfile::tempdir().unwrap();
+    let mut list = registry_list(1, "{}");
+    if let horizon_release_sign::dist::Body::Registry(r) = &mut list.body {
+        r.index.size = index::record::MAX_INDEX + 1;
+    }
+    let never = |_: &str, _: u64| -> Result<Vec<u8>, String> { panic!("fetched") };
+    assert!(index_from(home.path(), &list, &never)
+        .unwrap_err()
+        .contains("larger"));
+}
+
+/// A file or an image passes the list's bases only under them, and only for the registry's own downloads and images.
+#[test]
+fn files_and_images_may_come_from_the_lists_bases_only() {
+    let v = verified_list(1, "{}");
+    let listed = |url: &str| v.allows(url);
+    let file = |url: &str| FileRef {
+        url: url.into(),
+        name: "a.hmod".into(),
+        size: 3,
+        sha512: None,
+        sha256: Some("ab".into()),
+        sha1: None,
+        primary: true,
+    };
+    for good in [
+        "https://dl.playhorizon.dev/mods/releases/a/a.hmod",
+        "https://second.example.org/r/objects/a.hmod",
+    ] {
+        assert_eq!(download::refuse_from(&file(good), &listed), None, "{good}");
+        // A Modrinth or CurseForge download gains nothing from the list.
+        assert!(download::refuse(&file(good)).is_some(), "{good}");
+    }
+    for bad in [
+        "https://second.example.org/x/a.hmod",
+        "https://second.example.org/rr/a.hmod",
+        "https://second.example.org/r/../x/a.hmod",
+        "https://second.example.org/r/%2E%2E/x/a.hmod",
+        "https://second.example.org/r/..%2Fx/a.hmod",
+        "https://second.example.org/r/..%5cx/a.hmod",
+        "https://second.example.org/r/.\\../x/a.hmod",
+        "https://dl.playhorizon.dev.evil.example/a.hmod",
+        "http://dl.playhorizon.dev/mods/a.hmod",
+        "https://playhorizon.dev/a.hmod",
+    ] {
+        assert!(
+            download::refuse_from(&file(bad), &listed).is_some(),
+            "{bad}"
+        );
+    }
+    let icon = "https://second.example.org/r/icons/coords_hud.png";
+    let text = fs::read_to_string(fixtures().join("index-v1.json"))
+        .unwrap()
+        .replace(
+            "https://horizon-rust.github.io/horizon-mods/icons/coords_hud.png?v=565b7c33f72f",
+            icon,
+        );
+    let loaded = Loaded {
+        index: Arc::new(Index::parse(&text).unwrap()),
+        files: Files {
+            local: false,
+            list: Some(v.clone()),
+        },
+        at: Instant::now(),
+    };
+    assert!(names_image(&loaded, icon));
+    // Under a base but not the index's, or the index's but not under a base.
+    assert!(!names_image(
+        &loaded,
+        "https://second.example.org/r/icons/other.png"
+    ));
+    assert!(!names_image(
+        &loaded,
+        "https://horizon-rust.github.io/horizon-mods/icons/cozy.png?v=565b7c33f72f"
+    ));
+    let unlisted = Loaded {
+        files: Files::default(),
+        ..loaded
+    };
+    assert!(!names_image(&unlisted, icon));
+    assert!(super::super::images::refuse(icon).is_some());
+    assert!(super::super::images::refuse(
+        "https://horizon-rust.github.io/horizon-mods/icons/a.png"
+    )
+    .is_none());
+    assert!(
+        super::super::images::refuse("https://ludovic111.github.io/horizon-mods/icons/a.png")
+            .is_some()
+    );
+}
+
+/// A test root and its registry key, and the signed files a base serves for them: `roles-1.json` and a registry list
+/// pinning `text` (the index), by URL.
+struct Served {
+    anchor: horizon_release_sign::dist_store::Anchor<'static>,
+    files: HashMap<String, Vec<u8>>,
+}
+
+/// A test root and registry key.
+fn keys() -> (
+    horizon_release_sign::SigningKey,
+    horizon_release_sign::SigningKey,
+) {
+    let key = || horizon_release_sign::SigningKey::generate().unwrap().0;
+    (key(), key())
+}
+
+fn served(text: &str) -> Served {
+    served_by(&keys(), 1, text)
+}
+
+/// [`served`] by these keys, the registry list at `seq`.
+fn served_by(
+    (root, registry): &(
+        horizon_release_sign::SigningKey,
+        horizon_release_sign::SigningKey,
+    ),
+    seq: u64,
+    text: &str,
+) -> Served {
+    use horizon_release_sign::{dist, dist_store, SigningKey};
+    let roles = serde_json::json!({
+        "root": {"keys": [root.public_base64()], "threshold": 1},
+        "releases": [], "launcher": [], "registry": [registry.public_base64()],
+        "floors": {"releases": 0, "registry": 0},
+    });
+    let list = serde_json::json!({
+        "index": {"sha256": horizon_release_sign::sha256_hex(text.as_bytes()), "size": text.len()},
+        "bases": BASES,
+    });
+    let envelope = |kind: dist::Kind, seq: u64, body: serde_json::Value, key: &SigningKey| {
+        let payload =
+            dist::make_payload(kind, 1, seq, "2026-12-07", body.to_string().as_bytes()).unwrap();
+        let mut envelope = dist::Envelope::new(&payload);
+        envelope.sign(kind, key).unwrap();
+        envelope.to_bytes()
+    };
+    let at = |file: &str| dist::fill(BASES[0], "dist", file);
+    let files = HashMap::from([
+        (
+            at("roles-1.json"),
+            envelope(dist::Kind::Roles, 1, roles, root),
+        ),
+        (
+            at("registry.json"),
+            envelope(dist::Kind::Registry, seq, list, registry),
+        ),
+        (object_url(BASES[0], text), text.as_bytes().to_vec()),
+    ]);
+    let anchor = dist_store::Anchor {
+        root: dist::Root::new(vec![root.public()], 1).unwrap(),
+        chain: &[],
+    };
+    Served { anchor, files }
+}
+
+impl Served {
+    /// The bases' answer to `url`, within its cap, and whether an index was asked for.
+    fn get<'a>(
+        &'a self,
+        objects: &'a Mutex<usize>,
+    ) -> impl Fn(&str, u64) -> Result<Vec<u8>, String> + 'a {
+        move |url, cap| {
+            if url.contains("/objects/") {
+                *objects.lock().unwrap() += 1;
+            }
+            match self.files.get(url) {
+                Some(bytes) if bytes.len() as u64 <= cap => Ok(bytes.clone()),
+                Some(_) => Err(format!("{url} is over its cap")),
+                None => Err(format!("{url} answered 404")),
+            }
+        }
+    }
+}
+
+fn built_in() -> Vec<String> {
+    vec![BASES[0].to_owned()]
+}
+
+#[test]
+fn the_index_comes_through_the_refreshed_store() {
+    let (records, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let text = String::from("{\"projects\": []}");
+    let s = served(&text);
+    let objects = Mutex::new(0);
+    let got = index_in(
+        records.path(),
+        &s.anchor,
+        &built_in(),
+        home.path(),
+        &s.get(&objects),
+    );
+    assert_eq!(got.unwrap(), text);
+    assert_eq!(*objects.lock().unwrap(), 1);
+    assert_eq!(
+        kept_in(records.path(), &s.anchor, home.path()).unwrap(),
+        text
+    );
+    assert_eq!(index::record::read(home.path(), None).unwrap(), text);
+}
+
+/// No verified list: nothing is fetched or read, whatever the game folder holds (a copy, the old cache).
+#[test]
+fn without_a_verified_list_nothing_is_read_or_fetched() {
+    let (records, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let text = String::from("{\"projects\": []}");
+    let mut s = served(&text);
+    s.files.retain(|url, _| url.contains("/objects/"));
+    let copy = index::record::Record {
+        epoch: 1,
+        seq: 1,
+        index: index::record::Pin {
+            sha256: horizon_release_sign::sha256_hex(text.as_bytes()),
+            size: text.len() as u64,
+        },
+    };
+    index::record::store(home.path(), &copy, text.as_bytes()).unwrap();
+    fs::write(home.path().join(CACHE), &text).unwrap();
+    let objects = Mutex::new(0);
+    assert!(index_in(
+        records.path(),
+        &s.anchor,
+        &built_in(),
+        home.path(),
+        &s.get(&objects)
+    )
+    .is_err());
+    assert!(kept_in(records.path(), &s.anchor, home.path()).is_err());
+    assert_eq!(*objects.lock().unwrap(), 0);
+}
+
+/// A registry record that verified once and is damaged now blocks the index, offline and after a refresh.
+#[test]
+fn a_damaged_registry_record_fails_closed() {
+    let (records, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let text = String::from("{\"projects\": []}");
+    let s = served(&text);
+    let objects = Mutex::new(0);
+    index_in(
+        records.path(),
+        &s.anchor,
+        &built_in(),
+        home.path(),
+        &s.get(&objects),
+    )
+    .unwrap();
+    let state = horizon_release_sign::dist_store::state_dir(records.path(), &s.anchor);
+    fs::write(
+        state.join("registry.json"),
+        "{\"payload\": \"\", \"signatures\": []}",
+    )
+    .unwrap();
+    let e = kept_in(records.path(), &s.anchor, home.path()).unwrap_err();
+    assert!(e.contains("registry"), "{e}");
+    // The game stops reading the copy too.
+    let e = index::record::read(home.path(), None).unwrap_err();
+    assert!(e.contains("open the launcher"), "{e}");
+    assert!(index_in(
+        records.path(),
+        &s.anchor,
+        &built_in(),
+        home.path(),
+        &s.get(&objects)
+    )
+    .is_err());
+    assert_eq!(*objects.lock().unwrap(), 1);
+}
+
+/// A warm launcher reads the local snapshot at each operation: when another writer moved the store on, the next
+/// operation goes by the new pin; when the store fails closed, nothing is kept.
+#[test]
+fn a_warm_index_follows_the_store_at_the_next_operation() {
+    let (records, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (records, home) = (records.path(), home.path());
+    let keys = keys();
+    let empty = String::from("{\"schema\": 1, \"projects\": []}");
+    let fixture = fs::read_to_string(fixtures().join("index-v1.json")).unwrap();
+    let (one, two) = (served_by(&keys, 1, &empty), served_by(&keys, 2, &fixture));
+    let objects = Mutex::new(0);
+    let slot = Mutex::new(None);
+    let operation = |s: &Served| {
+        from_list(
+            &slot,
+            list::verified(home, &store(records, &s.anchor)),
+            |l| list::text(home, l, &s.get(&objects), &store(records, &s.anchor)),
+        )
+    };
+    let refresh = |s: &Served| {
+        horizon_release_sign::dist_store::refresh(records, &s.anchor, &built_in(), |url, cap| {
+            s.get(&objects)(url, cap as u64)
+        })
+    };
+    refresh(&one).unwrap();
+    let first = operation(&one).unwrap();
+    assert!(first.index.projects.is_empty());
+    assert!(Arc::ptr_eq(&first.index, &operation(&one).unwrap().index));
+    // Another launcher refreshes the store meanwhile.
+    refresh(&two).unwrap();
+    let next = operation(&two).unwrap();
+    let pin = &next.files.list.as_ref().unwrap().pin;
+    assert_eq!(
+        pin.sha256,
+        horizon_release_sign::sha256_hex(fixture.as_bytes())
+    );
+    assert!(next.index.project("coords_hud").is_some());
+    assert_eq!(index::record::read(home, None).unwrap(), fixture);
+    let state = horizon_release_sign::dist_store::state_dir(records, &two.anchor);
+    fs::write(
+        state.join("registry.json"),
+        "{\"payload\": \"\", \"signatures\": []}",
+    )
+    .unwrap();
+    assert!(operation(&two).is_err());
+    assert!(slot.lock().unwrap().is_none());
+    assert!(index::record::read(home, None).is_err());
+}
+
+/// `before_play`'s copy: every game folder the launcher starts gets the verified pin and index, from the launcher's
+/// own game folder when it has none, replacing an older copy.
+#[test]
+fn every_game_folder_gets_the_verified_copy() {
+    let (records, main) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let text = String::from("{\"projects\": []}");
+    let s = served(&text);
+    let objects = Mutex::new(0);
+    index_in(
+        records.path(),
+        &s.anchor,
+        &built_in(),
+        main.path(),
+        &s.get(&objects),
+    )
+    .unwrap();
+    let (fresh, old) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let before = String::from("{\"projects\": [], \"left_out\": []}");
+    let pin = verified_list(0, &before).pin;
+    let copy = index::record::Record {
+        epoch: 1,
+        seq: 0,
+        index: pin,
+    };
+    index::record::store(old.path(), &copy, before.as_bytes()).unwrap();
+    for home in [fresh.path(), old.path()] {
+        let verify = store(records.path(), &s.anchor);
+        let (_, got) = list::sync_in(&verify, main.path(), home).unwrap();
+        assert_eq!(got, text);
+        assert_eq!(index::record::read(home, None).unwrap(), text);
+    }
+    assert_eq!(*objects.lock().unwrap(), 1);
+}
+
+/// A pin whose index went between the snapshot and the read is tried once more on a fresh snapshot; gone again, the
+/// folder's copy is cleared. Never the old cache.
+#[test]
+fn a_pruned_pin_is_tried_once_more_on_a_fresh_snapshot() {
+    let (main, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (old, new) = (
+        String::from("{\"projects\": []}"),
+        String::from("{\"projects\":[]}"),
+    );
+    let newer = verified_list(2, &new);
+    let record = index::record::Record {
+        epoch: 1,
+        seq: 2,
+        index: newer.pin.clone(),
+    };
+    index::record::store(main.path(), &record, new.as_bytes()).unwrap();
+    let reads = std::cell::Cell::new(0);
+    let verify = holds(|| {
+        reads.set(reads.get() + 1);
+        Ok(match reads.get() {
+            1 => verified_list(1, &old),
+            _ => newer.clone(),
+        })
+    });
+    let (got, text) = list::sync_in(&verify, main.path(), home.path()).unwrap();
+    // The second read, and the store read again before the copy is written.
+    assert_eq!((got, text, reads.get()), (newer.clone(), new.clone(), 3));
+    fs::write(home.path().join(CACHE), &old).unwrap();
+    let gone = holds(|| Ok(verified_list(1, &old)));
+    assert!(list::sync_in(&gone, main.path(), home.path()).is_err());
+    assert!(index::record::read(home.path(), None).is_err());
+    let none = holds(|| Err("no list".to_string()));
+    assert!(list::sync_in(&none, main.path(), home.path()).is_err());
+}
+
+/// `before_play` makes the copy first, in a folder with no registry installs too.
+#[test]
+fn before_play_syncs_a_folder_without_registry_installs() {
+    let home = tempfile::tempdir().unwrap();
+    let synced = std::cell::Cell::new(false);
+    before_play_with(home.path(), |h| {
+        synced.set(h == home.path());
+        None
+    });
+    assert!(synced.get());
+}
+
+/// An operation that read its list before the store moved on never writes that list into a game folder: the copy is
+/// the store's record then, or none.
+#[test]
+fn an_older_operation_never_writes_its_list_back() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let (old, new) = (
+        String::from("{\"projects\": []}"),
+        String::from("{\"projects\":[]}"),
+    );
+    let (older, newer) = (verified_list(1, &old), verified_list(2, &new));
+    let serve = |text: &String| {
+        let bytes = text.clone().into_bytes();
+        move |_: &str, _: u64| Ok(bytes.clone())
+    };
+    let store_holds_newer = holds(|| Ok(newer.clone()));
+    // Another launcher stored the newer list, and its copy.
+    list::text(home, &newer, &serve(&new), &store_holds_newer).unwrap();
+    // This operation still holds the older list: it reads it, and leaves the copy at the store's record.
+    let got = list::text(home, &older, &serve(&old), &store_holds_newer).unwrap();
+    assert_eq!(got, old);
+    assert_eq!(index::record::read(home, None).unwrap(), new);
+    // The store holds nothing now (superseded, or taken down): the copy goes, and the older list isn't written.
+    let refused = holds(|| Err("superseded".to_string()));
+    list::text(home, &older, &serve(&old), &refused).unwrap();
+    assert!(index::record::read(home, None).is_err());
+    // Over no copy, the older list still isn't written.
+    list::text(home, &older, &serve(&old), &store_holds_newer).unwrap();
+    assert!(index::record::read(home, None).is_err());
+    // An older operation that can't fetch its index leaves the store's record in place: a clear goes by the same check.
+    list::text(home, &newer, &serve(&new), &store_holds_newer).unwrap();
+    let offline = |_: &str, _: u64| Err("offline".to_string());
+    assert!(list::text(home, &older, &offline, &store_holds_newer).is_err());
+    assert_eq!(index::record::read(home, None).unwrap(), new);
+}
+
+/// The store's shared lock is held from the read under the game folder's lock until the copy is written: a refresh
+/// meanwhile commits only after it, and the next operation moves the copy on.
+#[test]
+fn a_refresh_commits_only_after_the_copy_is_written() {
+    let (records, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (records, home) = (records.path(), home.path());
+    let keys = keys();
+    let (old, new) = (
+        String::from("{\"projects\": []}"),
+        String::from("{\"projects\":[]}"),
+    );
+    let (one, two) = (served_by(&keys, 1, &old), served_by(&keys, 2, &new));
+    let objects = Mutex::new(0);
+    let refresh = |s: &Served| {
+        horizon_release_sign::dist_store::refresh(records, &s.anchor, &built_in(), |url, cap| {
+            s.get(&objects)(url, cap as u64)
+        })
+        .map(drop)
+    };
+    refresh(&one).unwrap();
+    let first = list::verified(home, &store(records, &one.anchor)).unwrap();
+    let (landed, waited) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let (started, held, two) = (
+            std::cell::Cell::new(false),
+            store(records, &one.anchor),
+            &two,
+        );
+        let writing = |then: &mut dyn FnMut(Result<list::Verified, String>)| {
+            held(&mut |list| {
+                let first = !started.replace(true);
+                if first {
+                    let landed = landed.clone();
+                    scope.spawn(move || landed.send(refresh(two)).unwrap());
+                    let early = waited.recv_timeout(Duration::from_millis(500));
+                    assert!(
+                        early.is_err(),
+                        "a refresh committed while the copy was written"
+                    );
+                }
+                then(list);
+                if first {
+                    // Written before the store's lock is let go, with the refresh still waiting.
+                    assert_eq!(index::record::read(home, None).unwrap(), old);
+                    assert!(
+                        waited.try_recv().is_err(),
+                        "a refresh committed before the write"
+                    );
+                }
+            })
+        };
+        list::text(home, &first, &one.get(&objects), &writing).unwrap();
+        assert!(started.get());
+        assert_eq!(index::record::read(home, None).unwrap(), old);
+        waited
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+    });
+    let now = store(records, &two.anchor);
+    let second = list::verified(home, &now).unwrap();
+    assert_ne!(second, first);
+    assert_eq!(
+        list::text(home, &second, &two.get(&objects), &now).unwrap(),
+        new
+    );
+    assert_eq!(index::record::read(home, None).unwrap(), new);
 }

@@ -447,6 +447,30 @@ fn a_refresh_fetches_unlocked_and_commits_under_the_lock() {
 }
 
 #[test]
+fn a_snapshot_held_keeps_the_lock_until_its_callback_returns() {
+    let chain = Chain::new();
+    let dir = folder("held");
+    let anchor = chain.anchor(&[chain.roles(1, 0)]);
+    let mut hosts = Hosts::default();
+    hosts.put(
+        PRIMARY,
+        "releases.json",
+        chain.releases(1, 5, "five", &[PRIMARY]),
+    );
+    refresh(&dir, &anchor, &built_in(&[PRIMARY]), hosts.fetch()).unwrap();
+    let other = fs::File::open(chain.state(&dir).join(LOCK_FILE)).unwrap();
+    let seen = with_snapshot(&dir, &anchor, |held| {
+        assert!(
+            other.try_lock().is_err(),
+            "a writer took the lock inside the callback"
+        );
+        title(&held.unwrap())
+    });
+    assert_eq!(seen, "five");
+    other.try_lock().unwrap();
+}
+
+#[test]
 fn a_snapshot_during_a_slow_fetch_returns_at_once() {
     let chain = Chain::new();
     let dir = folder("slow-fetch");

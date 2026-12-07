@@ -187,9 +187,13 @@ horizon-launcher mods remove faithful-32x
 
 **Horizon's registry.** Content mods (`.hmod`), native mods (`.hmod`), modpacks (`.hpack`), resource packs and shader packs (`.hshader`) made for Horizon, reviewed as merge requests in
 [horizon-rust/horizon-mods](https://gitlab.com/horizon-rust/horizon-mods) ([modding/src/reference/registry-index.md](modding/src/reference/registry-index.md)). The
-launcher reads its `index.json` (`browser/horizon.rs`; `HORIZON_MOD_INDEX=<file or https address>` reads a test
-registry instead, whose files may then be on disk) at most every ten minutes, and keeps the last copy in
-`mod-browser/horizon-index.json`. Before a result is installed it shows whether its files are signed and, for a mod,
+launcher reads its `index.json` as Horizon's signed registry list (`dist/registry.json`) pins it by SHA-256 and
+size: the list is refreshed from the network at most every ten minutes and read from the verified local copy at
+every browse, install and start. The index is fetched as `objects/<sha256>` from the list's bases and kept in
+`mod-browser/v2/index-<sha256>.json`, which `mod-browser/v2/record.json` names for the game (`browser/horizon/list.rs`).
+With no verified list it lists nothing. It still writes `mod-browser/horizon-index.json` for older games and never
+reads it. `HORIZON_MOD_INDEX=<file or https address>` reads a test registry instead, whose files may then be on
+disk. Before a result is installed it shows whether its files are signed and, for a mod,
 what it may do, in the words of the game's Options > Mods. A download goes to `mod-browser/downloads/` and is moved
 into place only after `horizon_mod_package::index::check_file` passes (size, SHA-256, the author's signature when the project
 has a key, the file's own manifest against the index). A content mod becomes `horizon-mods/<id>.hmod`, turned on; a native mod becomes

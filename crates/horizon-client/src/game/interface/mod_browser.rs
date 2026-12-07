@@ -21,7 +21,7 @@ use std::sync::{
 /// outcome with the listings after it.
 enum Finished {
     Index(Result<(Arc<Index>, Vec<Listing>), String>),
-    Installed(Result<Done, String>, Vec<Listing>),
+    Installed(Result<Done, String>, Option<Arc<Index>>, Vec<Listing>),
 }
 
 /// One job at a time, and the index read last.
@@ -32,8 +32,8 @@ pub(super) struct Jobs {
 }
 
 impl Jobs {
-    /// Browse mods opened: the index, read again from the registry (the
-    /// launcher's copy when it can't be reached).
+    /// Browse mods opened: the index, read again (the copy the launcher
+    /// verified, or a test registry).
     pub(super) fn browse(&mut self, ui: &mut ModBrowser, home: PathBuf) {
         if self.running.is_some() {
             return;
@@ -44,15 +44,16 @@ impl Jobs {
         let (send, receive) = channel();
         self.running = Some(receive);
         spawn("mod-browser-index", move || {
-            let read = mod_registry::load_index(&home, &mod_registry::location()).map(|index| {
-                let listings = mod_registry::listings(&index, &home);
-                (Arc::new(index), listings)
-            });
+            let read =
+                mod_registry::load_index(&home, mod_registry::location().as_deref()).map(|index| {
+                    let listings = mod_registry::listings(&index, &home);
+                    (Arc::new(index), listings)
+                });
             let _ = send.send(Finished::Index(read));
         });
     }
 
-    /// Install or update `id` from the index read last.
+    /// Install or update `id`, from the index as the launcher verified it now.
     pub(super) fn install(&mut self, ui: &mut ModBrowser, home: PathBuf, id: String) {
         let Some(index) = self.index.clone() else {
             return;
@@ -65,9 +66,12 @@ impl Jobs {
         let (send, receive) = channel();
         self.running = Some(receive);
         spawn("mod-browser-install", move || {
-            let done = mod_registry::install(&index, &home, &id, &mod_registry::download);
-            let listings = mod_registry::listings(&index, &home);
-            let _ = send.send(Finished::Installed(done, listings));
+            let (done, index) =
+                mod_registry::install_current(index, &home, &id, &mod_registry::download);
+            let listings = index
+                .as_ref()
+                .map_or_else(Vec::new, |index| mod_registry::listings(index, &home));
+            let _ = send.send(Finished::Installed(done, index, listings));
         });
     }
 
@@ -115,14 +119,16 @@ impl Jobs {
                 ui.status = Status::Ready;
                 false
             }
+            // The launcher may have withdrawn the index: what it listed goes.
             Finished::Index(Err(why)) => {
                 log::warn!("Horizon: the mod registry wasn't read: {why}");
-                if ui.status != Status::Ready {
-                    ui.status = Status::Failed(why);
-                }
+                self.index = None;
+                ui.listings.clear();
+                ui.status = Status::Failed(why);
                 false
             }
-            Finished::Installed(done, listings) => {
+            Finished::Installed(done, index, listings) => {
+                self.index = index;
                 ui.installing = None;
                 ui.listings = listings;
                 match done {
@@ -239,12 +245,35 @@ mod tests {
         let (send, receive) = channel();
         jobs.running = Some(receive);
         ui.installing = Some("ruby".into());
-        send.send(Finished::Installed(Err("offline".into()), Vec::new()))
+        send.send(Finished::Installed(Err("offline".into()), None, Vec::new()))
             .unwrap();
         assert_eq!(jobs.poll(&mut ui, &mut mods, false), (false, true));
         assert!(ui.installing.is_none());
         assert!(matches!(ui.message, Some((_, false))));
         assert!(mods.enabled.is_empty());
+        assert!(jobs.index.is_none());
+    }
+
+    /// A reload that fails after one that worked (the launcher withdrew the
+    /// index) leaves nothing of the old listings.
+    #[test]
+    fn a_failed_reload_clears_what_was_listed() {
+        let index = Arc::new(Index::parse(r#"{"schema": 1, "projects": []}"#).unwrap());
+        let (send, receive) = channel();
+        let mut jobs = Jobs {
+            running: Some(receive),
+            index: Some(index),
+        };
+        let mut ui = ModBrowser {
+            status: Status::Ready,
+            listings: vec![Listing::default()],
+            ..ModBrowser::default()
+        };
+        let mut mods = ModList::default();
+        send.send(Finished::Index(Err("withdrawn".into()))).unwrap();
+        assert_eq!(jobs.poll(&mut ui, &mut mods, false), (false, true));
+        assert!(ui.listings.is_empty() && jobs.index.is_none());
+        assert_eq!(ui.status, Status::Failed("withdrawn".into()));
     }
 
     #[test]
@@ -263,6 +292,7 @@ mod tests {
                 version: "1.0".into(),
                 verified: false,
             }),
+            None,
             Vec::new(),
         ))
         .unwrap();

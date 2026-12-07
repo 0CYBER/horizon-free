@@ -1072,6 +1072,7 @@ fn names(caps: &[Capability]) -> String {
 
 pub mod native;
 pub mod page;
+pub mod record;
 pub mod registry;
 #[cfg(test)]
 mod tests;
