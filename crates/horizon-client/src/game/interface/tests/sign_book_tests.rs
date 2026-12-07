@@ -52,3 +52,31 @@ fn signing_a_book_keeps_its_other_components() {
         "signBook's WrittenBookContent(..., true) is resolved"
     );
 }
+
+/// The Sign button only opens `BookSignScreen`, whose `saveChanges` sends the
+/// editor's pages untouched (no `eraseEmptyTrailingPages`): two pages added
+/// by paging forward stay in the written book.
+#[test]
+#[ignore = "daily"]
+fn signing_keeps_the_empty_pages_paged_forward() {
+    use horizon_client::items::ItemStack;
+    use winit::keyboard::KeyCode;
+
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    *game.held_mut() = Some(ItemStack::new("minecraft:writable_book", 1));
+    let stack = game.held().expect("a book in hand").clone();
+    assert!(game.remote_use_book(&stack), "the editor opened");
+    game.book_input(None, Some("hello"));
+    game.book_input(Some(KeyCode::PageDown), None);
+    game.book_input(Some(KeyCode::PageDown), None);
+    game.book_control(Some("sign")).expect("the Sign button");
+    game.book_input(None, Some("Notes"));
+    game.book_control(Some("sign")).expect("Sign and Close");
+
+    let held = game.held().expect("a book in hand");
+    assert_eq!(&*held.item, "minecraft:written_book");
+    let written = held.data().and_then(|data| data.written.as_ref());
+    let pages = written.map(|book| book.pages.clone()).unwrap_or_default();
+    assert_eq!(pages, ["hello", "", ""]);
+}

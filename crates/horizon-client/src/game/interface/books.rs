@@ -485,9 +485,11 @@ impl Game<'_> {
         self.book = None;
         self.capture(self.screen == super::Screen::Playing && !self.screen_over_playing());
     }
-    /// `BookEditScreen.saveChanges` and `BookSignScreen`'s Sign and Close:
-    /// trailing empty pages dropped, the book in hand updated here and, on a
-    /// server's client, sent (ServerboundEditBookPacket).
+    /// `BookEditScreen.saveChanges` (Done) and `BookSignScreen.saveChanges`
+    /// (Sign and Close): the book in hand updated here and, on a server's
+    /// client, sent (ServerboundEditBookPacket). Only Done erases the trailing
+    /// empty pages; the Sign button just opens the sign screen, which sends
+    /// the editor's pages as they are.
     fn save_book(&mut self, sign: bool) {
         let Some(BookScreen::Edit {
             slot, pages, title, ..
@@ -496,8 +498,8 @@ impl Game<'_> {
             return;
         };
         let mut pages = pages;
-        while pages.len() > 1 && pages.last().is_some_and(String::is_empty) {
-            pages.pop();
+        if !sign {
+            erase_empty_trailing_pages(&mut pages);
         }
         // BookSignScreen sends `getValue().trim()`: Java's trim, not Unicode's.
         let title = sign.then(|| horizon_core::java_character::trim(&title).to_owned());
@@ -1897,6 +1899,37 @@ pub(super) fn lectern_signal(
             (f * 14.0).floor() as i32 + i32::from(has_book)
         })),
         _ => None,
+    }
+}
+
+/// `BookEditScreen.eraseEmptyTrailingPages`: every empty page at the end
+/// goes, the last one too, so a blank book saves with no pages.
+fn erase_empty_trailing_pages(pages: &mut Vec<String>) {
+    while pages.last().is_some_and(String::is_empty) {
+        pages.pop();
+    }
+}
+
+#[cfg(test)]
+mod erase_trailing_pages_tests {
+    use super::erase_empty_trailing_pages;
+
+    /// Done keeps the empty pages between written ones and erases the rest,
+    /// down to no pages at all for a blank book.
+    #[test]
+    fn done_erases_every_trailing_empty_page() {
+        let mut pages = vec![
+            "a".to_owned(),
+            String::new(),
+            "b".into(),
+            String::new(),
+            String::new(),
+        ];
+        erase_empty_trailing_pages(&mut pages);
+        assert_eq!(pages, ["a", "", "b"]);
+        let mut blank = vec![String::new(), String::new()];
+        erase_empty_trailing_pages(&mut blank);
+        assert!(blank.is_empty(), "a blank book kept {blank:?}");
     }
 }
 
