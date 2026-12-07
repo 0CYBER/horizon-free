@@ -1346,6 +1346,9 @@ pub struct SpecialPart {
     /// ARGB per tint index, as an item model's `tints`; a quad whose index is past them draws
     /// white.
     pub tints: Vec<i32>,
+    /// Optional per-layer item display transform; when `None`, inherits the base model's display
+    /// transform.
+    pub item_transform: Option<crate::model::ItemTransform>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {

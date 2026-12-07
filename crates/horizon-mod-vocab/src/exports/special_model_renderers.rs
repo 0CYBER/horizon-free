@@ -1,4 +1,5 @@
 pub use client::special_model_renderers::{
-    MAX_SPECIAL_MODEL_PARTS, ReplacedSpecialModelRenderer, SpecialModelPart, SpecialModelRenderer,
-    SpecialModelRendererRegistry, SpecialModelRenderers,
+    ItemModelLayer, ItemModelTransform, MAX_SPECIAL_MODEL_PARTS, ReplacedSpecialModelRenderer,
+    SpecialModelContext, SpecialModelPart, SpecialModelRenderer, SpecialModelRendererRegistry,
+    SpecialModelRenderers,
 };

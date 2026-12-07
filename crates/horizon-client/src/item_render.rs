@@ -1368,13 +1368,14 @@ impl ItemRenderer {
         base: &str,
         parts: &[horizon_assets::item_model::SpecialPart],
     ) -> PreparedParts {
-        let part = |model: &str, tints, pose| {
+        let part = |model: &str, tints, pose, item_transform| {
             let entry = self.bake_entry(model);
             PreparedPart {
                 extents: entry.extents,
                 geometry: entry.model,
                 tints,
                 pose,
+                item_transform,
             }
         };
         let parts = match parts.iter().find(|p| !self.library.resolves(&p.model)) {
@@ -1384,18 +1385,20 @@ impl ItemRenderer {
                     MISSING_MODEL,
                     Vec::new(),
                     horizon_assets::math::Mat4::IDENTITY,
+                    None,
                 )]
             }
             None => parts
                 .iter()
-                .map(|p| part(&p.model, p.tints.clone(), p.pose))
+                .map(|p| part(&p.model, p.tints.clone(), p.pose, p.item_transform.clone()))
                 .collect(),
         };
         let base = self.bake(base);
         PreparedParts(Arc::new(PreparedSpecial { base, parts }))
     }
     /// The layers of a prepared answer (`LayerContent::Parts`), one for each part: the part's own
-    /// model's quads, posed under the layer's transform, with the base model's display transform,
+    /// model's quads, posed under the layer's transform, with the part's own item display
+    /// transform when set or the base model's display transform otherwise, and the base model's
     /// particle and GUI light.
     fn push_parts(
         &self,
@@ -1412,11 +1415,20 @@ impl ItemRenderer {
         for part in &prepared.parts {
             // Under `applyTransform`'s half-block offset, so a part's pose is about the model's
             // corner, as its elements are.
+            let local = transform.mul(&part.pose);
+            let matrix = match part.item_transform.as_ref() {
+                Some(item_transform) => horizon_assets::item_bake::item_transform_matrix(
+                    Some(item_transform),
+                    display.left_hand(),
+                )
+                .mul(&local),
+                None => base.layer_matrix(display, &local),
+            };
             layers.push(LayerRender {
                 geometry: LayerGeometry::Quads(part.geometry.clone()),
                 tints: part.tints.clone(),
                 foil,
-                matrix: glam_matrix(&base.layer_matrix(display, &transform.mul(&part.pose))),
+                matrix: glam_matrix(&matrix),
                 uses_block_light: base.uses_block_light,
                 particle: sprite_name(&base.particle.sprite).to_owned(),
                 extents: part.extents.clone(),
@@ -1616,6 +1628,7 @@ struct PreparedPart {
     extents: Arc<Vec<Vec3>>,
     tints: Vec<i32>,
     pose: horizon_assets::math::Mat4,
+    item_transform: Option<horizon_assets::model::ItemTransform>,
 }
 /// Says once per model id that a mod's special model renderer drew a model the packs don't have.
 fn warn_unknown_part_once(model: &str) {
