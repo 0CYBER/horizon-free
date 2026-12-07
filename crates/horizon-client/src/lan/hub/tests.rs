@@ -794,6 +794,19 @@ fn add_alice(hub: &mut Hub) -> std::sync::mpsc::Receiver<crate::lan::Out> {
     rx
 }
 
+/// handleUseItem's turn: the yaw is wrapped, the pitch wrapped and clamped to 90 degrees, and a
+/// value that isn't finite leaves the old one (Entity.setYRot/setXRot).
+#[test]
+fn a_use_item_turn_is_wrapped_and_drops_values_that_are_not_finite() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.snap_rotation(0, Some((540.0, 135.0)));
+    assert_eq!((hub.guests[0].yaw, hub.guests[0].pitch), (-180.0, 90.0));
+    hub.snap_rotation(0, Some((f32::NAN, -100.0)));
+    assert_eq!((hub.guests[0].yaw, hub.guests[0].pitch), (-180.0, -90.0));
+    hub.snap_rotation(0, Some((30.0, f32::INFINITY)));
+    assert_eq!((hub.guests[0].yaw, hub.guests[0].pitch), (30.0, -90.0));
+}
+
 /// A mod's list name is kept by UUID and goes to every client that has the player's Tab entry, and
 /// None takes it away again; it is kept for the next Tab list entry too. The decoded packets hold the
 /// exact names (the test format hook leaves the name alone without its setting), and a viewer the
