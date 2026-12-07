@@ -21,6 +21,7 @@ use crate::{
     adapter::translate::v1_21_11::AGEABLE,
     buf::{Codec, LpVec3, Reader, Writer},
     chunk::{self, Paletted, Strategy},
+    entity_data::serializer,
     ids as packet_ids,
     packets::play,
 };
@@ -94,16 +95,45 @@ fn chunk(payload: &[u8]) -> Result<Vec<u8>> {
     Ok(w.data)
 }
 
-/// Entity data of an AgeableMob, 26.1's layout to 1.21.11's (translate's `entity_data`, reversed): the boolean
-/// 26.1 added after the baby flag goes (index 17), and the entries past it move back down one. `kind` is the
-/// entity's type in the pinned ids, `None` when the caller doesn't know it, which leaves the data as it is.
+/// Entity data in 26.3's layout to 1.21.11's (translate's `entity_data`, reversed), checked with javap on both
+/// jars (the static `defineId` calls of each entity class). `kind` is the entity's type in the pinned ids, `None`
+/// when the caller doesn't know it, which leaves the data as it is.
+/// - Fields 1.21.11 lacks go: the sound variants of a cat, cow, pig and chicken (the last field of each), the
+///   tadpole's age lock (17), the villager's (20) and zombie villager's (21) "finalized" flag.
+/// - Slime and magma cube became AgeableMobs (baby 16, age lock 17), their size moved from 16 to 18.
+/// - The boolean 26.1 added after the baby flag of an AgeableMob goes (index 17) and later entries move down one.
 pub(super) fn entity_data(kind: Option<i32>, data: &mut play::SetEntityData) {
-    if !kind.is_some_and(|k| AGEABLE.contains(&k)) {
+    use crate::adapter::pinned_ids::entity_type as et;
+    let Some(kind) = kind else {
+        return;
+    };
+    data.values.retain(|(index, ser, _)| {
+        !matches!(
+            *ser,
+            serializer::CAT_SOUND_VARIANT
+                | serializer::COW_SOUND_VARIANT
+                | serializer::PIG_SOUND_VARIANT
+                | serializer::CHICKEN_SOUND_VARIANT
+        ) && !matches!(
+            (kind, *index),
+            (et::TADPOLE, 17) | (et::VILLAGER, 20) | (et::ZOMBIE_VILLAGER, 21)
+        )
+    });
+    if matches!(kind, et::SLIME | et::MAGMA_CUBE) {
+        data.values.retain(|(index, _, _)| !matches!(*index, 16 | 17));
+        for (index, _, _) in &mut data.values {
+            if *index == 18 {
+                *index = 16;
+            }
+        }
+        return;
+    }
+    if !AGEABLE.contains(&kind) {
         return;
     }
     data.values.retain(|(index, _, _)| *index != 17);
     for (index, _, _) in &mut data.values {
-        if *index >= 18 {
+        if (18..0xFE).contains(index) {
             *index -= 1;
         }
     }
@@ -297,6 +327,64 @@ mod tests {
         entity_data(None, &mut e);
         entity_data(Some(1), &mut e);
         assert_eq!(e.values[0].0, 17);
+    }
+
+    /// 26.3 entity data against 1.21.11's client: a slime's size is index 18 (it is an AgeableMob now: baby 16,
+    /// age lock 17), which 1.21.11 keeps at 16 in an array of 17 (javap of both jars; this was the
+    /// "Index 18 out of bounds for length 17" kick).
+    #[test]
+    fn a_cube_mob_s_size_goes_back_to_index_16() {
+        use crate::adapter::pinned_ids::entity_type as et;
+        for kind in [et::SLIME, et::MAGMA_CUBE] {
+            let mut d = play::SetEntityData {
+                id: 1,
+                values: vec![
+                    (16, serializer::BOOLEAN, Value::Bool(false)),
+                    (17, serializer::BOOLEAN, Value::Bool(false)),
+                    (18, serializer::INT, Value::Int(3)),
+                ],
+            };
+            entity_data(Some(kind), &mut d);
+            assert_eq!(d.values, vec![(16, serializer::INT, Value::Int(3))]);
+        }
+    }
+
+    /// Entries 1.21.11 has no field for go, whatever the serializer: the tadpole's age lock (17), the
+    /// finalized flag of a villager (20) and zombie villager (21), the sound variants (the last field of a
+    /// cat, cow, pig, chicken).
+    #[test]
+    fn fields_26_3_added_to_older_entities_are_dropped() {
+        use crate::adapter::pinned_ids::entity_type as et;
+        let case = |kind: i32, values: Vec<(u8, i32, Value)>, want: Vec<(u8, i32, Value)>| {
+            let mut d = play::SetEntityData { id: 1, values };
+            entity_data(Some(kind), &mut d);
+            assert_eq!(d.values, want, "kind {kind}");
+        };
+        let b = |i: u8| (i, serializer::BOOLEAN, Value::Bool(true));
+        case(et::TADPOLE, vec![b(16), b(17)], vec![b(16)]);
+        case(et::ZOMBIE_VILLAGER, vec![b(19), b(21)], vec![b(19)]);
+        case(et::VILLAGER, vec![b(18), b(20)], vec![b(17)]);
+        let s = |i: u8, ser: i32| (i, ser, Value::Id(1));
+        case(
+            et::CHICKEN,
+            vec![s(18, serializer::CHICKEN_VARIANT), s(19, serializer::CHICKEN_SOUND_VARIANT)],
+            vec![s(17, serializer::CHICKEN_VARIANT)],
+        );
+        case(
+            et::COW,
+            vec![s(18, serializer::COW_VARIANT), s(19, serializer::COW_SOUND_VARIANT)],
+            vec![s(17, serializer::COW_VARIANT)],
+        );
+        case(
+            et::PIG,
+            vec![s(19, serializer::PIG_VARIANT), s(20, serializer::PIG_SOUND_VARIANT)],
+            vec![s(18, serializer::PIG_VARIANT)],
+        );
+        case(
+            et::CAT,
+            vec![s(24, serializer::CAT_SOUND_VARIANT)],
+            vec![],
+        );
     }
 
     #[test]
