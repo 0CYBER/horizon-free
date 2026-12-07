@@ -121,6 +121,8 @@ impl TryIntoEngine<()> for mod_api::Block {
             }),
             id: self.id.clone(),
             template: self.template.clone(),
+            // A native mod opens a container through `block_entity_container`, not a menu file.
+            menu: None,
             growing_plant: None,
             pick_item: self.pick_item.clone(),
             properties: self.properties.try_into_engine(&())?,

@@ -105,6 +105,38 @@ pub fn mod_menu_type(id: &str) -> Option<&'static ModMenuType> {
     mod_menu_types().iter().find(|m| m.id == id)
 }
 
+static MOD_BLOCK_MENUS: std::sync::OnceLock<HashMap<&'static str, &'static str>> =
+    std::sync::OnceLock::new();
+
+/// registers which menu type a content mod's block opens (`block/<name>.json`'s
+/// `menu`), a map set once per process (false when it already was).
+pub fn register_mod_block_menus(blocks: impl IntoIterator<Item = (String, String)>) -> bool {
+    if MOD_BLOCK_MENUS.get().is_some() {
+        return false;
+    }
+    MOD_BLOCK_MENUS
+        .set(
+            blocks
+                .into_iter()
+                .map(|(block, menu)| {
+                    (
+                        &*Box::leak(block.into_boxed_str()),
+                        &*Box::leak(menu.into_boxed_str()),
+                    )
+                })
+                .collect(),
+        )
+        .is_ok()
+}
+
+/// the menu a content mod's block `block` opens, kept out of line: a vanilla
+/// menu never looks one up.
+#[cold]
+#[inline(never)]
+pub fn mod_block_menu(block: &str) -> Option<&'static str> {
+    MOD_BLOCK_MENUS.get()?.get(block).copied()
+}
+
 /// whether a client of `brand` can be sent menu type `menu`: a vanilla
 /// client reads the type through `ByteBufCodecs.registry(Registries.MENU)`,
 /// and an id it lacks (`IdMap.byIdOrThrow`) disconnects it, so it is sent

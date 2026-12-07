@@ -2998,6 +2998,11 @@ impl Game<'_> {
             let container = by_block.entry(state.name.clone()).or_insert_with(|| {
                 let mut container = None;
                 self.native_block_entity_container(&state.name, &mut container);
+                // A content mod's block names its menu in `block/<name>.json`;
+                // no native hook answers for it.
+                if container.is_none() {
+                    container = content_container(&state.name);
+                }
                 container.map(|mut c| {
                     c.slots = c.slots.min(256);
                     let n = c.slots;
@@ -3094,8 +3099,24 @@ impl Game<'_> {
             return false;
         };
         let slots = c.slots;
-        if c.menu.is_none() {
+        let Some(menu) = c.menu.clone() else {
             return false;
+        };
+        // A content mod's block keeps no block entity until its menu is first opened.
+        if !matches!(
+            self.world.block_entities.get(&key),
+            Some(BlockEntity::Mod(_))
+        ) {
+            self.world.block_entities.insert(
+                key,
+                BlockEntity::Mod(Box::new(crate::containers::ModBlockEntity::new(
+                    menu,
+                    crate::containers::ModBlockEntityFields {
+                        items: vec![None; slots],
+                        ..Default::default()
+                    },
+                ))),
+            );
         }
         let Some(BlockEntity::Mod(m)) = self.world.block_entities.get_mut(&key) else {
             return false;
@@ -3624,6 +3645,19 @@ fn mod_menu(name: &str) -> Option<(&'static str, usize)> {
         .or_else(|| horizon_client::containers::mod_menu_type(name).map(|m| (m.id, m.slots)))
 }
 
+/// The container a content mod's block names in `block/<name>.json`; a vanilla
+/// block has none.
+fn content_container(block: &str) -> Option<ModContainer> {
+    let (id, size) = mod_menu(horizon_client::containers::mod_block_menu(block)?)?;
+    Some(ModContainer {
+        slots: size,
+        faces: [const { Vec::new() }; 6],
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        menu: Some(id.to_owned()),
+    })
+}
+
 /// `state` with its property `key` set to `value`; none when the block has
 /// no such property or value.
 pub(super) fn with_property(
@@ -3806,6 +3840,19 @@ fn packet_view(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_content_blocks_named_menu_becomes_a_container() {
+        assert!(horizon_client::containers::register_mod_block_menus([(
+            "ruby:press".to_owned(),
+            "minecraft:generic_9x3".to_owned(),
+        )]));
+        let container = super::content_container("ruby:press").unwrap();
+        assert_eq!(container.slots, 27);
+        assert_eq!(container.menu.as_deref(), Some("minecraft:generic_9x3"));
+        assert_eq!(super::content_container("minecraft:chest"), None);
+        assert_eq!(super::content_container("ruby:unknown"), None);
+    }
+
     #[test]
     fn client_packet_view_exposes_the_type_and_custom_payload_only() {
         use horizon_protocol::packets::{
@@ -4711,7 +4758,14 @@ mod tests {
         assert_eq!(posed_roll(-382.5), -22.5);
         assert_eq!(posed_roll(1_000_000_000.0), 1_000_000_000.0 % 360.0);
         assert!(posed_roll(1_000_000_000.0).abs() < 360.0);
-        for roll in [720.0, -720.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for roll in [
+            720.0,
+            -720.0,
+            -0.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
             assert_eq!(posed_roll(roll).to_bits(), 0.0f32.to_bits(), "{roll}");
         }
     }
