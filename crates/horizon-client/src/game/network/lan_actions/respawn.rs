@@ -546,36 +546,33 @@ impl Game<'_> {
         }
     }
 
-    /// `SculkCatalystBlockEntity.CatalystListener`'s trigger on a player's
-    /// death: for the player the dying guest's combat record credits
-    /// (`LivingEntity.getKillCredit`), with the death's `killing_blow`.
+    /// `SculkCatalystBlockEntity.CatalystListener.tryAwardItSpreadsAdvancement`
+    /// on a player's death: for the dying guest's `getLastHurtByMob` when that
+    /// is a player, with the death's `killing_blow`. A tame wolf's last bite
+    /// names the wolf there, so its owner, who holds the player credit
+    /// (`lastHurtByPlayer`), gets nothing.
     pub(super) fn guest_catalyst_trigger(&mut self, gi: usize, conn: u32, at: [f64; 3]) {
         let Some(host) = self.lan.as_ref() else {
             return;
         };
         let now = self.world.game_time;
         let combat = self.guest_combat.get(&conn);
-        let player_credit = combat.and_then(|c| c.player_credit(now));
-        let who = if let Some(credit) = player_credit {
-            self.resolve_player_credit(credit)
-        } else {
-            combat.and_then(|c| c.kill_credit(now)).and_then(|id| {
-                if self.lan_acting.is_none()
-                    && self
-                        .player
-                        .as_ref()
-                        .is_some_and(|p| p.entity_id as u32 == id)
-                {
-                    Some(None)
-                } else {
-                    host.hub
-                        .guests
-                        .iter()
-                        .find(|g| g.entity_id as u32 == id)
-                        .map(|g| Some(g.conn))
-                }
-            })
-        };
+        let who = combat.and_then(|c| c.kill_credit(now)).and_then(|id| {
+            if self.lan_acting.is_none()
+                && self
+                    .player
+                    .as_ref()
+                    .is_some_and(|p| p.entity_id as u32 == id)
+            {
+                Some(None)
+            } else {
+                host.hub
+                    .guests
+                    .iter()
+                    .find(|g| g.entity_id as u32 == id)
+                    .map(|g| Some(g.conn))
+            }
+        });
         let Some(who) = who else { return };
         let (damage, attacker) = combat
             .and_then(|c| c.killing_blow())
