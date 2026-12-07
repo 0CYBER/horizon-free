@@ -2122,7 +2122,10 @@ pub fn ai_step(
                     super::conversion::Params::KEEP_ALL,
                 ),
             };
-            events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
+            // `Piglin`/`PiglinBrute.playConvertedSound` and
+            // `Hoglin.customServerAiStep` are `Mob.makeSound`: the voice pitch
+            // (1.5 for a baby), nothing for a silent mob, at its feet.
+            m.voice(sound, events);
             // `Hoglin.finishConversion` is `ConversionParams.single(this, true,
             // false)`, `AbstractPiglin.finishConversion` `(this, true, true)`;
             // both leave the new mob nauseous.
@@ -2956,6 +2959,51 @@ mod conversion_tests {
                 None,
                 "the new mob carries nothing"
             );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `Mob.makeSound` for the converted sound: a baby piglin's is pitched at
+    /// 1.5 ± 0.2 and plays at its feet, and a silent hoglin converts without
+    /// one, where Horizon played a fixed 1.0 at the box centre for both.
+    #[test]
+    #[ignore = "daily"]
+    fn the_converted_sound_is_the_mobs_voice() {
+        let ran = with_test_world(&[], |w, types| {
+            let convert = |id: &str, baby: bool, silent: bool| {
+                let mut m = Mob::new(
+                    1,
+                    std::sync::Arc::new(types.types[id].clone()),
+                    Vec3::new(0.5, 64.0, 0.5),
+                    0.0,
+                );
+                if baby {
+                    m.extra.age = -24000;
+                }
+                m.silent = silent;
+                m.extra.counter2 = CONVERSION + 1;
+                let mut events = Vec::new();
+                ai_step(&mut m, w, &mut level_random(0), &mut events);
+                assert!(
+                    events.iter().any(|e| matches!(e, MobEvent::Convert { .. })),
+                    "{id} converts"
+                );
+                events
+                    .into_iter()
+                    .filter_map(|e| match e {
+                        MobEvent::Sound(sound, at, _, pitch) if sound.ends_with("converted_to_zombified") => {
+                            Some((at, pitch))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let baby = convert("minecraft:piglin", true, false);
+            assert!(
+                matches!(baby.as_slice(), [(at, pitch)] if *at == [0.5, 64.0, 0.5] && (1.3..=1.7).contains(pitch)),
+                "{baby:?}"
+            );
+            assert!(convert("minecraft:hoglin", false, true).is_empty());
         });
         assert!(ran, "vanilla data is missing");
     }
