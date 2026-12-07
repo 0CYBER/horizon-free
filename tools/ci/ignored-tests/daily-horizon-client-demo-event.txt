@@ -1,0 +1,2 @@
+# A demo server's game event (5) opens the intro popup and adds the help lines, using prepared vanilla resources.
+horizon-client game::remote::tests::a_demo_server_opens_the_intro_and_adds_its_help_lines lib daily resources

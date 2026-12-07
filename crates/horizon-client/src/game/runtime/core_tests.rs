@@ -498,6 +498,7 @@ fn screen_ids_are_distinct_and_stable() {
         Screen::ServerLinks,
         Screen::ConfirmLink,
         Screen::DialogWarning,
+        Screen::DemoIntro,
         Screen::Win,
         Screen::Mod,
         Screen::HudEditor,

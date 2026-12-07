@@ -38,7 +38,7 @@ PlayerFaceWidget.extractWidgetRenderState	skip:service		head in the friends list
 PlayerSkinWidget.extractWidgetRenderState	skip:service		skin preview on the chat report screen (SkinReportScreen)
 PlayerSkinWidget.onDrag	skip:service		drag-to-rotate of the chat report skin preview
 PlayerTabOverlay.extractTablistScore	inline	crates/horizon-client-render/src/tab_list.rs::TabList::layout	the score column is drawn in layout; hearts go through TabList::hearts
-PopupScreen.init	port	crates/horizon-client/src/game/network/lan_screen.rs::Popup::new	gap: minor: only the lock question (title, message, Yes and No); images and extra buttons are not ported
+PopupScreen.init	port	crates/horizon-client/src/game/network/lan_screen.rs::Popup::new	the title and any messages with two buttons (the lock question, the demo intro); gap: minor: images and other button counts are not ported
 PopupScreen.buildButtonRow	inline	crates/horizon-client/src/game/network/lan_screen.rs::Popup::new	two buttons min((214 - 6) / 2, 150) wide, 6 apart
 PopupScreen.repositionElements	inline	crates/horizon-client/src/game/network/lan_screen.rs::Popup::new	centres the popup on the screen
 PopupScreen.extractBackground	port	crates/horizon-client/src/game/network/lan_screen.rs::Game::draw_lock_question	dimmed gradient, then the popup background sprite

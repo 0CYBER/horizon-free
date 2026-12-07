@@ -85,8 +85,9 @@ impl Game<'_> {
                 Screen::ServerLinks => self.set_screen(Screen::Paused),
                 // ConfirmScreen.keyPressed: Escape answers no; both return to
                 // the Server Links screen they came from.
-                Screen::ConfirmLink => self.set_screen(self.confirm_link_back()),
+                Screen::ConfirmLink => self.close_confirm_link(),
                 Screen::DialogWarning => self.set_screen(Screen::ServerLinks),
+                Screen::DemoIntro => self.close_demo_intro(),
                 Screen::Advancements => self.close_advancements(),
                 Screen::WorldOptions => self.world_options_escape(),
                 Screen::CommandBlock => self.close_command_block(),

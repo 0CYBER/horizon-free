@@ -82,6 +82,7 @@ impl Screen {
             | Self::ServerLinks
             | Self::ConfirmLink
             | Self::DialogWarning
+            | Self::DemoIntro
             | Self::CommandBlock
             | Self::BlockEditor
             | Self::DebugOptions
@@ -109,6 +110,7 @@ impl Screen {
             | Self::ServerLinks
             | Self::ConfirmLink
             | Self::DialogWarning
+            | Self::DemoIntro
             | Self::DebugOptions => true,
             Self::Playing
             | Self::GameModeSwitcher
@@ -1177,6 +1179,7 @@ mod tests {
             Screen::ServerLinks,
             Screen::ConfirmLink,
             Screen::DialogWarning,
+            Screen::DemoIntro,
             Screen::CommandBlock,
             Screen::BlockEditor,
             Screen::DebugOptions,
