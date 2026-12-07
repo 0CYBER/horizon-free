@@ -292,7 +292,9 @@ fn input(font: &Font, i: usize, control: &Control) -> Element {
 /// `DialogScreen.packControlsIntoColumns`: full rows in a grid 2 apart, what
 /// is left in a centred row under them.
 fn columns(widths: &[f32], columns: usize, first: usize) -> Element {
-    let columns = columns.max(1);
+    // More columns than buttons lay out as one row of them: a server's huge count
+    // allocates nothing.
+    let columns = columns.clamp(1, widths.len().max(1));
     let full = widths.len() / columns * columns;
     let row_width = |ws: &[f32]| ws.iter().sum::<f32>() + 2.0 * (ws.len().max(1) - 1) as f32;
     let mut col = vec![0.0f32; columns];
@@ -840,6 +842,9 @@ mod tests {
         // One in two columns spreads over both.
         let one = columns(&[100.0], 2, 0);
         assert_eq!(one.w, 100.0);
+        // A server's i32::MAX columns: the buttons' one row, nothing allocated per column.
+        let many = columns(&[150.0, 150.0], i32::MAX as usize, 0);
+        assert_eq!((many.w, many.h), (302.0, 20.0));
     }
 
     #[test]

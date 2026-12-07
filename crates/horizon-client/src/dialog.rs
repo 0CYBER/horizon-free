@@ -186,6 +186,11 @@ fn number(t: Option<&Tag>) -> Option<f64> {
 fn int(t: &Tag, key: &str, default: i32) -> i32 {
     number(t.get(key)).map_or(default, |v| v as i32)
 }
+/// `ExtraCodecs.POSITIVE_INT.optionalFieldOf(key, default)`: `None` for a value
+/// below 1, which fails the dialog.
+fn positive(t: &Tag, key: &str, default: i32) -> Option<i32> {
+    Some(int(t, key, default)).filter(|n| *n > 0)
+}
 fn boolean(t: &Tag, key: &str, default: bool) -> bool {
     number(t.get(key)).map_or(default, |v| v != 0.0)
 }
@@ -585,18 +590,18 @@ impl Dialog {
                     .collect::<Option<Vec<_>>>()
                     .filter(|a| !a.is_empty())?,
                 exit: button("exit_action"),
-                columns: int(t, "columns", 2),
+                columns: positive(t, "columns", 2)?,
             },
             "server_links" => Kind::ServerLinks {
                 exit: button("exit_action"),
-                columns: int(t, "columns", 2),
+                columns: positive(t, "columns", 2)?,
                 button_width: int(t, "button_width", 150),
             },
             "dialog_list" => Kind::DialogList {
                 dialogs: t.get("dialogs")?.clone(),
                 entries: Vec::new(),
                 exit: button("exit_action"),
-                columns: int(t, "columns", 2),
+                columns: positive(t, "columns", 2)?,
                 button_width: int(t, "button_width", 150),
             },
             _ => return None,
@@ -807,6 +812,25 @@ mod tests {
                 ]),
             ),
         ])
+    }
+
+    #[test]
+    fn columns_below_one_fail_the_dialog() {
+        // ExtraCodecs.POSITIVE_INT, as MultiActionDialog, ServerLinksDialog and
+        // DialogListDialog read it.
+        let links = |columns: i32| {
+            Dialog::parse(&Tag::compound([
+                ("type", s("minecraft:server_links")),
+                ("title", s("Links")),
+                ("columns", Tag::Int(columns)),
+            ]))
+        };
+        assert!(links(0).is_none());
+        assert!(links(-1).is_none());
+        assert!(matches!(
+            links(3).map(|d| d.kind),
+            Some(Kind::ServerLinks { columns: 3, .. })
+        ));
     }
 
     #[test]
