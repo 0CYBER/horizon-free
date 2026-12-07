@@ -1295,6 +1295,10 @@ impl Game<'_> {
                 i += 1;
             }
         }
+        // LivingEntity.baseTick's enchantment effects (Frost Walker, Soul Speed) of
+        // what the mobs wear, from where their last move left them: not for a mob whose
+        // tick a mod canceled.
+        self.mob_location_effects(&round);
         self.init_sulfur_attribute_maps();
         let uuid = self.level.player_uuid;
         // LivingEntity.isPushable reads onClimbable live; a mob's cached one

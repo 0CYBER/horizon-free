@@ -1259,6 +1259,9 @@ pub struct Extra {
     pub trap_time: i32,
     /// Enchantments on the equipment.
     pub gear: Option<Box<gear::Gear>>,
+    /// The location-based enchantment effects of what it wears (Frost Walker,
+    /// Soul Speed), kept only while it wears one.
+    pub location_effects: Option<Box<gear::LocationEffects>>,
     /// `Mob.dropChances` by `EquipmentSlot` (`drops::SLOTS` order) when set
     /// explicitly; None uses the defaults of `drops::drop_chance`.
     pub drop_chances: Option<Box<[f32; 8]>>,
@@ -4503,7 +4506,13 @@ impl Mob {
     /// Movement speed attribute bonus (baby zombies, sprinting modifiers).
     /// MOVEMENT_SPEED including effects (speed +20%/level, slowness -15%/level).
     pub fn movement_speed(&self) -> f64 {
-        let mut v = strider::movement_speed(self, witch::speed(self, self.attrs.speed))
+        // Soul Speed's `add_value` modifier adds to the base before the multipliers.
+        let soul = self
+            .extra
+            .location_effects
+            .as_ref()
+            .map_or(0.0, |l| l.speed);
+        let mut v = strider::movement_speed(self, witch::speed(self, self.attrs.speed + soul))
             * self.speed_bonus();
         // LivingEntity.SPEED_MODIFIER_SPRINTING: 0.3F, ADD_MULTIPLIED_TOTAL.
         if self.extra.sprinting {
