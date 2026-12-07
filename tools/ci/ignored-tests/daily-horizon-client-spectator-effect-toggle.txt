@@ -1,0 +1,1 @@
+horizon-client game::spectator_effect_toggle_tests::f4_turns_a_spectated_mobs_view_shader_off_and_on lib daily resources

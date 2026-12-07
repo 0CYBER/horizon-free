@@ -329,6 +329,7 @@ impl Game<'_> {
             | Screen::ServerLinks
             | Screen::ConfirmLink
             | Screen::DialogWarning
+            | Screen::DemoIntro
             | Screen::Studio => {}
         }
         if self.screen == Screen::Playing {

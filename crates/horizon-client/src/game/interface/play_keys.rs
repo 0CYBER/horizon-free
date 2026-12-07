@@ -198,6 +198,12 @@ impl Game<'_> {
             // With the debug modifier down, vanilla's handleGlobalKeyPress returns before
             // keyFullscreen, so F3+F11 does nothing.
             KeyCode::F11 if !self.debug_keys.modifier_down => self.toggle_fullscreen(),
+            // key.toggleSpectatorShaderEffects (Minecraft.handleKeybinds): a spectated
+            // creeper's, spider's or enderman's view shader off and on. F3+F4 never gets here
+            // (`debug_key` takes it for the game mode switcher).
+            KeyCode::F4 if self.screen == Screen::Playing && !self.replay.playing() => {
+                self.toggle_spectator_post_effect()
+            }
             KeyCode::F5 if self.screen == Screen::Playing && !self.replay.playing() => {
                 self.cycle_camera()
             }

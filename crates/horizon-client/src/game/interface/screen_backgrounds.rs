@@ -97,7 +97,7 @@ impl Game<'_> {
         }
         std::iter::once("minecraft:end_of_frame".to_owned())
             .chain(self.post_effects.iter().cloned())
-            .chain(self.spectated_post_effect.map(str::to_owned))
+            .chain(self.active_spectated_post_effect().map(str::to_owned))
             .collect()
     }
     /// `Screen.extractBlurredBackground` over the panorama or the world and
