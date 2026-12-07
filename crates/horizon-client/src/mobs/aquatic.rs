@@ -1016,7 +1016,11 @@ impl Goal for PufferfishPuff {
         });
         // An armor stand is a LivingEntity outside `#not_scary_for_pufferfish`: its
         // `canBeSeenByAnyone` (visible, not a marker) is all the conditions ask of it.
-        let stand = || cx.w.armor_stands.iter().any(|(_, s)| area.intersects(s.bounds));
+        let stand = || {
+            cx.w.armor_stands
+                .iter()
+                .any(|(_, s)| area.intersects(s.bounds))
+        };
         player || mob || stand()
     }
     fn start(&mut self, m: &mut Mob, _: &mut Cx) {

@@ -19,7 +19,10 @@ fn a_spawners_trident_is_thrown_down_not_dropped() {
         assert!(
             game.dropped.is_empty(),
             "no item entity: {:?}",
-            game.dropped.iter().map(|e| &e.stack.item).collect::<Vec<_>>()
+            game.dropped
+                .iter()
+                .map(|e| &e.stack.item)
+                .collect::<Vec<_>>()
         );
         assert_eq!(game.tridents.len(), 1);
         let t = &game.tridents[0];

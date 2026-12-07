@@ -2895,7 +2895,10 @@ mod tests {
             &stack("minecraft:pig_spawn_egg"),
             "minecraft:cow"
         ));
-        assert!(!spawn_egg_is_for(&stack("minecraft:stick"), "minecraft:cow"));
+        assert!(!spawn_egg_is_for(
+            &stack("minecraft:stick"),
+            "minecraft:cow"
+        ));
     }
     /// #7877: `/attribute <mob> <attr> modifier add` hands `add_modifier` an
     /// id typed at run time; it lands in the value, reads back, and goes.

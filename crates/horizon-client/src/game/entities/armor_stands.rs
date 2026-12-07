@@ -2841,7 +2841,9 @@ impl Game<'_> {
     /// The armor stands a mob's `getEntitiesOfClass(LivingEntity.class)` can pick
     /// ([`horizon_client::mobs::MobWorld::armor_stands`]): `canBeSeenByAnyone` leaves out an
     /// invisible stand and a marker, and `canBeSeenAsEnemy` an invulnerable one.
-    pub(in crate::game) fn armor_stand_targets(&self) -> Vec<(u32, horizon_client::mobs::TargetInfo)> {
+    pub(in crate::game) fn armor_stand_targets(
+        &self,
+    ) -> Vec<(u32, horizon_client::mobs::TargetInfo)> {
         self.armor_stands
             .iter()
             .filter(|a| !a.invisible && !a.marker && a.health > 0.0)
@@ -2872,7 +2874,11 @@ impl Game<'_> {
     /// The end of `LivingEntity.knockback` for armor stand `id`, with what the native hook
     /// left of the push: its `knockback_resistance` (netherite it wears) scales the strength,
     /// then the stand keeps half its motion and takes the push, upward too when on the ground.
-    pub(in crate::game) fn knock_armor_stand(&mut self, id: u32, knock: horizon_client::health::Knock) {
+    pub(in crate::game) fn knock_armor_stand(
+        &mut self,
+        id: u32,
+        knock: horizon_client::health::Knock,
+    ) {
         let catalog = self.motion.attributes.clone();
         let Some(a) = self.armor_stands.iter().find(|a| a.id == id) else {
             return;

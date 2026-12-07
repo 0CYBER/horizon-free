@@ -69,8 +69,9 @@ impl Game<'_> {
     /// block outside the world border, is refused), then `player.mayUseItemAt`
     /// (adventure mode's `can_place_on`).
     pub(super) fn bucket_use_refused(&self, pos: [i32; 3]) -> bool {
-        !self.may_interact_at(horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]))
-            || (!self.may_build() && !self.can_place_on_in_adventure(pos))
+        !self.may_interact_at(horizon_core::position::BlockPos::new(
+            pos[0], pos[1], pos[2],
+        )) || (!self.may_build() && !self.can_place_on_in_adventure(pos))
     }
 }
 

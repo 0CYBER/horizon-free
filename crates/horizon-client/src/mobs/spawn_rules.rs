@@ -841,8 +841,7 @@ mod light_draw_tests {
                         .map(|_| seeds.next_long())
                         .filter(|&seed| {
                             let roll = LegacyRandom::new(seed).next_int_bound(32).unwrap();
-                            let dark =
-                                is_dark_enough(&end, &mut LegacyRandom::new(seed), 0, 70, 0);
+                            let dark = is_dark_enough(&end, &mut LegacyRandom::new(seed), 0, 70, 0);
                             assert_eq!(dark, roll >= 15, "seed {seed}");
                             dark
                         })

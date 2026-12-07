@@ -1105,8 +1105,7 @@ impl Game<'_> {
             Who::Player => {
                 for e in effects {
                     if brewing::effect(e.id).is_some_and(|d| d.instant) {
-                        if let Some(a) = horizon_client::effects::instant(e.id, e.amplifier, 1.0)
-                        {
+                        if let Some(a) = horizon_client::effects::instant(e.id, e.amplifier, 1.0) {
                             self.apply_effect_action(a);
                         }
                     } else {
@@ -1126,7 +1125,8 @@ impl Game<'_> {
                     .get("minecraft:inverted_healing_and_harm")
                     .is_some_and(|t| t.contains(&self.mobs[i].kind.id));
                 for instance in effects {
-                    let (effect, amp, duration) = (instance.id, instance.amplifier, instance.duration);
+                    let (effect, amp, duration) =
+                        (instance.id, instance.amplifier, instance.duration);
                     // A mod's `onEffectAdded` may have changed the mobs.
                     let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) else {
                         return;

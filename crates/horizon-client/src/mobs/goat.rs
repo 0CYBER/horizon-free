@@ -465,14 +465,15 @@ fn ram_tick(m: &mut Mob, cx: &mut Cx) {
         // hurtServer by `noAggroMobAttack`, then the knockback.
         let amount = m.attrs.attack_damage;
         match target {
-            Target::Living(Who::Player) => cx
-                .events
-                .push(cx.w.route_player_event(MobEvent::DamagePlayer {
-                    amount,
-                    from,
-                    kind: "minecraft:mob_attack_no_aggro",
-                    attack: true,
-                })),
+            Target::Living(Who::Player) => {
+                cx.events
+                    .push(cx.w.route_player_event(MobEvent::DamagePlayer {
+                        amount,
+                        from,
+                        kind: "minecraft:mob_attack_no_aggro",
+                        attack: true,
+                    }))
+            }
             Target::Living(Who::Mob(id)) => cx.events.push(MobEvent::AttackMob {
                 target: id,
                 amount,
@@ -955,7 +956,9 @@ mod ram_tests {
             };
             let events = charge(&mut goat, &scene);
             assert!(
-                !events.iter().any(|e| matches!(e, MobEvent::KnockbackArmorStand { .. })),
+                !events
+                    .iter()
+                    .any(|e| matches!(e, MobEvent::KnockbackArmorStand { .. })),
                 "no stand is rammed with mobGriefing off: {events:?}"
             );
             scene.mob_griefing = true;

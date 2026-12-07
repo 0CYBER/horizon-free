@@ -1196,14 +1196,13 @@ mod destroyed_contents_tests {
             .unwrap(),
         );
         game.update_chunk_tickets();
-        game.spawn_item_own(
-            ItemStack::new("minecraft:stone", 0),
-            [8.5, 70.0, 8.5],
-            0,
-        );
+        game.spawn_item_own(ItemStack::new("minecraft:stone", 0), [8.5, 70.0, 8.5], 0);
         game.ticked_entities_through = u32::MAX;
         game.tick_items();
-        assert!(game.dropped.is_empty(), "the empty stack left before its tick");
+        assert!(
+            game.dropped.is_empty(),
+            "the empty stack left before its tick"
+        );
     }
 
     /// The damage command is one of those callers: killing a shulker box item

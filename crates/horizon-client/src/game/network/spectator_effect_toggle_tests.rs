@@ -61,7 +61,10 @@ fn f4_turns_a_spectated_mobs_view_shader_off_and_on() {
         press_f4(game);
         assert!(!shows(game, "minecraft:creeper"), "F4 turns it off");
         press_f4(game);
-        assert!(shows(game, "minecraft:creeper"), "F4 again turns it back on");
+        assert!(
+            shows(game, "minecraft:creeper"),
+            "F4 again turns it back on"
+        );
 
         // Off, then the camera moves to an enderman: setSpectatedEntityPostEffect turns it on.
         press_f4(game);

@@ -25,7 +25,8 @@ fn blow(landed: bool) -> (i32, [f64; 2], [f64; 2]) {
     // Facing south (yaw 0) from the east: the Knockback push goes along +z,
     // while `hurtServer`'s own push goes along -x, away from the zombie.
     let mut m = Mob::new(41, type_, Vec3::new(2.5, 64.0, 0.5), 0.0);
-    m.extra.set_main_hand(Some(Arc::from("minecraft:iron_sword")));
+    m.extra
+        .set_main_hand(Some(Arc::from("minecraft:iron_sword")));
     gear::set(
         &mut m,
         gear::MAIN,
@@ -70,7 +71,10 @@ fn blow(landed: bool) -> (i32, [f64; 2], [f64; 2]) {
 fn a_mobs_fire_aspect_and_knockback_follow_only_a_blow_that_landed() {
     let (fire, player, zombie) = blow(true);
     assert_eq!(fire, 160, "Fire Aspect II lights a blow that landed");
-    assert_eq!(player[1], 1.0, "Knockback II pushes along the zombie's facing");
+    assert_eq!(
+        player[1], 1.0,
+        "Knockback II pushes along the zombie's facing"
+    );
     assert_eq!(zombie, [0.5 * 0.6, 0.5 * 0.6], "the attacker slows");
     assert_eq!(
         blow(false),

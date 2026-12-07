@@ -4674,7 +4674,15 @@ pub(crate) mod tests {
                 &mut 8,
                 &mut cancel_drown,
             );
-            (amount, cancel, can_breathe, consume, drowning, damage, refill)
+            (
+                amount,
+                cancel,
+                can_breathe,
+                consume,
+                drowning,
+                damage,
+                refill,
+            )
         };
         assert_eq!(health(&before), (2.0, false, true, 1, false, 2.0, 4));
         assert_eq!(health(&after), (3.0, true, false, 5, true, 3.0, 420));

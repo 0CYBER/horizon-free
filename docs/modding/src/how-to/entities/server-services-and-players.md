@@ -474,3 +474,12 @@ gets `NoServer`, and a file that cannot be written gets `Write`; nothing is chan
 something to edit: empty inventory and ender chest, full health and food, the world's default game mode, the Overworld at
 the world spawn and `bukkit.lastKnownName` set to `name`. It refuses with `OfflinePlayerDataRefusal::Exists` when a file
 (or its backup) is already there, and otherwise like `set_offline_player_data`.
+
+`host.translate("death.attack.lava")` gives the language template the server
+has for a key, placeholders left in (`None` for an unknown key). A dedicated
+server reads `en_us` plus any resource pack on top, so every player gets the
+same text. `text.render(host)` flattens a `Text` to plain text through it, with
+`%s`, `%1$s` and `%%` filled from the arguments; an unknown key falls back to
+the component's `fallback`, then to the key. Styles are dropped, and a score,
+NBT value or inline object renders as nothing. Use it to log a death or
+advancement message as text without bundling any game file.

@@ -145,7 +145,8 @@ pub fn spawn_egg_entity_data<'a>(
     op: bool,
 ) -> Option<&'a Tag> {
     let data = stack.data()?.other("minecraft:entity_data")?;
-    if matches!(data.get("id"), Some(Tag::String(id)) if namespaced(&id.to_string_lossy()) != spawned) {
+    if matches!(data.get("id"), Some(Tag::String(id)) if namespaced(&id.to_string_lossy()) != spawned)
+    {
         return None;
     }
     if egg_op_only(spawned) && !op {

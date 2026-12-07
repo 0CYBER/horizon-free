@@ -35,7 +35,11 @@ impl EquipmentCache {
     /// `(wire slot, stack)` for each equipment slot that holds an item.
     pub fn equipment(&self) -> Vec<(u8, Option<Stack>)> {
         // Asked for every player every tick: one allocation of the right size.
-        let held = self.slots.iter().filter(|slot| slot.source.is_some()).count();
+        let held = self
+            .slots
+            .iter()
+            .filter(|slot| slot.source.is_some())
+            .count();
         let mut out = Vec::with_capacity(held);
         out.extend(
             WIRE_SLOTS

@@ -54,7 +54,10 @@ mod player_turn_tests {
             let (yaw, pitch) = (game.yaw, game.pitch);
             game.turn_player(10.0, 5.0);
             assert!((game.yaw - yaw - 1.5).abs() < 1e-6, "vanilla yaw turn");
-            assert!((game.pitch - pitch - 0.75).abs() < 1e-6, "vanilla pitch turn");
+            assert!(
+                (game.pitch - pitch - 0.75).abs() < 1e-6,
+                "vanilla pitch turn"
+            );
         });
         let heard = Arc::new(Mutex::new(Vec::new()));
         let mods: mod_api::Mods = vec![ModEntry::new(
@@ -70,14 +73,16 @@ mod player_turn_tests {
             });
         });
         assert_eq!(*heard.lock().unwrap(), [(10.0, 5.0)]);
-        let mods: mod_api::Mods =
-            vec![ModEntry::new("halve", Box::new(Halve))].into();
+        let mods: mod_api::Mods = vec![ModEntry::new("halve", Box::new(Halve))].into();
         with_mods(mods, || {
             crate::game::native_entity_refs::tests::with_client_game(|game| {
                 let (yaw, pitch) = (game.yaw, game.pitch);
                 game.turn_player(10.0, 5.0);
                 assert!((game.yaw - yaw - 0.75).abs() < 1e-6, "halved yaw turn");
-                assert!((game.pitch - pitch - 0.375).abs() < 1e-6, "halved pitch turn");
+                assert!(
+                    (game.pitch - pitch - 0.375).abs() < 1e-6,
+                    "halved pitch turn"
+                );
             });
         });
     }

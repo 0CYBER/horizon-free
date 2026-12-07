@@ -56,7 +56,9 @@ impl Game<'_> {
     /// `EnderDragon.getName`: its CustomName, else "Ender Dragon".
     fn dragon_name(&self, id: u32) -> Text {
         match self.persist_raw(id).and_then(|r| r.get("CustomName")) {
-            Some(c) => horizon_client::scoreboard::comp_text(&horizon_client::scoreboard::tag_to_json(c)),
+            Some(c) => {
+                horizon_client::scoreboard::comp_text(&horizon_client::scoreboard::tag_to_json(c))
+            }
             None => Text::translate("entity.minecraft.ender_dragon", &[]),
         }
     }

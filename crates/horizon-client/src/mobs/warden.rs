@@ -1273,8 +1273,11 @@ mod tests {
             register(&mut m);
             m.indirect_blast = indirect_blast;
             // Every hit here that isn't direct and isn't a blast comes through a projectile.
+            // A creeper's own blast names the creeper as its direct entity too
+            // (`damageSources().explosion(this, this)`).
             let attack = Attack {
                 projectile: (!direct && !indirect_blast).then_some(3),
+                direct: (direct && source.kind == DamageKind::Explosion).then_some(2),
                 ..Default::default()
             };
             hurt(&mut m, &source, &attack);

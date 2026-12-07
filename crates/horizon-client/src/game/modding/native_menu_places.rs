@@ -94,7 +94,12 @@ fn held_in<'a>(
 
 /// [`held_in`] of `guest`'s record.
 fn held_by(guest: &Guest, hand: Hand) -> (usize, Option<&ItemStack>) {
-    held_in(&guest.inventory, guest.offhand.as_ref(), guest.selected, hand)
+    held_in(
+        &guest.inventory,
+        guest.offhand.as_ref(),
+        guest.selected,
+        hand,
+    )
 }
 
 /// Puts `new` in `entry`, a connection's backing, and says whether to queue a change notice for
@@ -143,7 +148,11 @@ impl Game<'_> {
                 held[usize::from(hand == Hand::Off)] = stack.map(|s| (index, held_identity(s)));
             }
         }
-        let selected = if acting { self.selected } else { guest.selected };
+        let selected = if acting {
+            self.selected
+        } else {
+            guest.selected
+        };
         let conn = self
             .native_conn(uuid)
             .ok_or(MenuSlotBackRefusal::NoPlayerOrWindow)?;
@@ -909,7 +918,10 @@ mod tests {
             // And the menu's clicks go through the box: the 64 stone fill slot 4 up, the rest slot 0.
             assert!(game.place_menu_click(123, window, 27, 0, 1));
             let host: &mut dyn ServerHost = game;
-            assert_eq!((held_slot(4).amount(host), held_slot(0).amount(host)), (64, 5));
+            assert_eq!(
+                (held_slot(4).amount(host), held_slot(0).amount(host)),
+                (64, 5)
+            );
         });
     }
 

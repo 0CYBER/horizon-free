@@ -1787,10 +1787,22 @@ mod conditional_feedback_key_tests {
         assert!(game.run_command("fill 0 99 0 3 99 3 stone"));
         assert!(game.run_command("summon minecraft:pig 1 100 1"));
         for (command, want) in [
-            ("execute if block 1 99 1 stone", "commands.execute.conditional.pass"),
-            ("execute unless block 1 98 1 stone", "commands.execute.conditional.pass"),
-            ("execute if entity @e[type=pig]", "commands.execute.conditional.pass_count"),
-            ("execute unless entity @e[type=cow]", "commands.execute.conditional.pass"),
+            (
+                "execute if block 1 99 1 stone",
+                "commands.execute.conditional.pass",
+            ),
+            (
+                "execute unless block 1 98 1 stone",
+                "commands.execute.conditional.pass",
+            ),
+            (
+                "execute if entity @e[type=pig]",
+                "commands.execute.conditional.pass_count",
+            ),
+            (
+                "execute unless entity @e[type=cow]",
+                "commands.execute.conditional.pass",
+            ),
         ] {
             let (ok, said) = key(&mut game, command);
             assert!(ok, "{command}: {said:?}");

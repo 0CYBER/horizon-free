@@ -874,7 +874,7 @@ impl Game<'_> {
         let profile = match t {
             // The player in place: a guest's own login profile while their
             // command runs.
-            Target::Player => match self.lan_acting.and_then(&guest_profile) {
+            Target::Player => match self.lan_acting.and_then(guest_profile) {
                 Some(profile) => profile,
                 None => ResolvedProfile {
                     id: horizon_client::lan::playerdata::ints_uuid(self.acting_uuid()),

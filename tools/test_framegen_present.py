@@ -60,7 +60,7 @@ def main() -> int:
     if not binary.is_file():
         print(f"missing binary: {binary}", file=sys.stderr)
         return 2
-    resources = ROOT / ".local/horizon-client/26.3"
+    resources = lab.RESOURCES
     if not resources.is_dir():
         print(f"missing prepared resources: {resources}", file=sys.stderr)
         return 2

@@ -44,7 +44,9 @@ fn a_spawned_wandering_trader_is_not_persistent() {
     let trader = trader.expect("a trader spawned");
     let mob = game.mobs.iter().find(|m| m.id == trader).unwrap();
     assert!(!mob.persistent, "the trader is not persistent");
-    assert!(game.run_command(
-        "execute if entity @e[type=wandering_trader,nbt={PersistenceRequired:0b}]"
-    ));
+    assert!(
+        game.run_command(
+            "execute if entity @e[type=wandering_trader,nbt={PersistenceRequired:0b}]"
+        )
+    );
 }

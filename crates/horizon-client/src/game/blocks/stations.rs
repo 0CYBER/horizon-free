@@ -1959,17 +1959,17 @@ impl Game<'_> {
         }
         details.start("minecraft:ominous_bottle_amplifier", lines.len());
         // OminousBottleAmplifier.addToTooltip.
-        if let Some((text, c)) =
-            horizon_client::item_tooltip::ominous_bottle_line(stack, &display, tick_rate, &translate)
-        {
+        if let Some((text, c)) = horizon_client::item_tooltip::ominous_bottle_line(
+            stack, &display, tick_rate, &translate,
+        ) {
             push(&mut lines, text, c);
         }
         details.start("minecraft:suspicious_stew_effects", lines.len());
         // SuspiciousStewEffects.addToTooltip: the creative flag, which vanilla
         // sets for the creative screen's own slots, as `name_visible` above.
-        for (text, c) in
-            horizon_client::item_tooltip::stew_lines(stack, creative, &display, tick_rate, &translate)
-        {
+        for (text, c) in horizon_client::item_tooltip::stew_lines(
+            stack, creative, &display, tick_rate, &translate,
+        ) {
             push(&mut lines, text, c);
         }
         details.start("minecraft:block_state", lines.len());

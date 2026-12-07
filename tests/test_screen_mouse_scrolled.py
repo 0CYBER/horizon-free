@@ -42,6 +42,7 @@ struct Game { modifiers: u32, synthetic: bool, target: Option<&'static str>,
     calls: RefCell<Vec<&'static str>>, scrolled: usize }
 impl Game {
     fn pad_synthetic_input(&self) -> bool { self.synthetic }
+    fn pad_mod_screen_input(&self) -> bool { false }
     fn active_editor_overlay(&self) -> Option<()> { (self.target == Some("sign_edit")).then_some(()) }
     fn pad_keyboard_captures(&self) -> bool { self.captured }
     GATE

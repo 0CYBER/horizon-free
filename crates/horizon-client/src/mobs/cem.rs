@@ -1815,7 +1815,10 @@ mod tests {
             "entity/wolf/wolf_collar",
         ];
         // The armour's `wolf_body` layer, as the game resolves it from the stack's asset.
-        let scute = [("entity/equipment/wolf_body/armadillo_scute".to_owned(), None)];
+        let scute = [(
+            "entity/equipment/wolf_body/armadillo_scute".to_owned(),
+            None,
+        )];
         let worn = super::super::render::WornArmor {
             body: Some(&scute),
             ..Default::default()

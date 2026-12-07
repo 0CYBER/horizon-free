@@ -998,14 +998,7 @@ impl Screen {
                     ));
                     btn += 24.0;
                 }
-                v.push(b(
-                    half(w) - 100.0,
-                    btn,
-                    200.0,
-                    &back.label(),
-                    true,
-                    54,
-                ));
+                v.push(b(half(w) - 100.0, btn, 200.0, &back.label(), true, 54));
                 if retry.is_some() {
                     v.push(b(
                         half(w) - 100.0,
@@ -1949,10 +1942,9 @@ impl Screen {
                 Some(57),
             ) => return Outcome::Back,
             (Self::Disconnected { back, .. }, Some(54)) => return back.outcome(saves),
-            (
-                Self::Edit { .. } | Self::Direct { .. } | Self::Friend { .. },
-                Some(51 | 53 | 57),
-            ) => return Outcome::Open(Box::new(Self::list(saves))),
+            (Self::Edit { .. } | Self::Direct { .. } | Self::Friend { .. }, Some(51 | 53 | 57)) => {
+                return Outcome::Open(Box::new(Self::list(saves)));
+            }
             (Self::Disconnected { retry, .. }, Some(55)) => *retry = None,
             // ConfirmLinkScreen.confirmLink(this, bugReportLink, false).
             (

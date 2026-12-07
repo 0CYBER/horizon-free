@@ -603,8 +603,16 @@ mod tests {
         }
         let errors = install_parts(&[ModEntry::new("test", Box::new(Bad))]).unwrap_err();
         assert_eq!(errors.len(), 2, "{errors:?}");
-        assert!(errors.iter().any(|e| e.contains("test replaced the generator of \"test:pocket\"")));
-        assert!(errors.iter().any(|e| e.contains("unknown generator \"test:missing\"")));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("test replaced the generator of \"test:pocket\""))
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("unknown generator \"test:missing\""))
+        );
 
         struct First;
         #[mod_api::__subscriptions]
@@ -628,7 +636,9 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("second replaced the generator of minecraft:overworld, which first already replaced"));
+        assert!(errors[0].contains(
+            "second replaced the generator of minecraft:overworld, which first already replaced"
+        ));
     }
 }
 

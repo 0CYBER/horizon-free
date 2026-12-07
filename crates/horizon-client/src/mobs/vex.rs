@@ -79,7 +79,8 @@ impl Goal for Charge {
             set_wanted(m, [t.position.x, t.eye_y, t.position.z], 1.0);
         }
         m.extra.flag = true;
-        cx.events.extend(m.play_sound("entity.vex.charge", 1.0, 1.0));
+        cx.events
+            .extend(m.play_sound("entity.vex.charge", 1.0, 1.0));
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         m.extra.flag = false;

@@ -2013,7 +2013,12 @@ impl Game<'_> {
             return;
         };
         // `getOwner() != null`: the angler must be in this client's level.
-        let Some(owner) = self.mobs.iter().find(|m| m.id == h.owner).map(|m| m.position) else {
+        let Some(owner) = self
+            .mobs
+            .iter()
+            .find(|m| m.id == h.owner)
+            .map(|m| m.position)
+        else {
             return;
         };
         let hook = h.position;

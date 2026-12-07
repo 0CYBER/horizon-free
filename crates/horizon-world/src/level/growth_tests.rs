@@ -1112,9 +1112,10 @@ fn a_data_pack_s_hatch_boost_tag_picks_the_ground_that_hatches_sooner() {
         let egg = w.id("sniffer_egg", &[]);
         f.behaviours
             .set_block(&mut w.level, &mut w.ticks, pos, egg, flags::UPDATE_ALL);
-        let particles = w.level.events.iter().any(|e| {
-            matches!(e, LevelEvent::LevelEvent { id: 3009, pos: at, .. } if *at == pos)
-        });
+        let particles =
+            w.level.events.iter().any(
+                |e| matches!(e, LevelEvent::LevelEvent { id: 3009, pos: at, .. } if *at == pos),
+            );
         assert_eq!(particles, boosted, "{ground}");
     }
 }

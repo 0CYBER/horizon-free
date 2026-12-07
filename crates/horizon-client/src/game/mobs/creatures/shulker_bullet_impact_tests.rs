@@ -57,9 +57,7 @@ fn a_bullet_hitting_a_block_sends_two_explosion_puffs_and_posts_entity_damage() 
             !game.creatures.projectiles.iter().any(|p| p.id == id),
             "the bullet is gone"
         );
-        let struck = |at: [f64; 3]| {
-            (0..3).all(|k| (at[k] - [0.5, 64.0, 0.5][k]).abs() < 1e-9)
-        };
+        let struck = |at: [f64; 3]| (0..3).all(|k| (at[k] - [0.5, 64.0, 0.5][k]).abs() < 1e-9);
         let puffs: Vec<_> = game
             .creatures
             .lan_particles

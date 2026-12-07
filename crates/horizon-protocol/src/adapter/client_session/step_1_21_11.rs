@@ -120,7 +120,8 @@ pub(super) fn entity_data(kind: Option<i32>, data: &mut play::SetEntityData) {
         )
     });
     if matches!(kind, et::SLIME | et::MAGMA_CUBE) {
-        data.values.retain(|(index, _, _)| !matches!(*index, 16 | 17));
+        data.values
+            .retain(|(index, _, _)| !matches!(*index, 16 | 17));
         for (index, _, _) in &mut data.values {
             if *index == 18 {
                 *index = 16;
@@ -367,24 +368,29 @@ mod tests {
         let s = |i: u8, ser: i32| (i, ser, Value::Id(1));
         case(
             et::CHICKEN,
-            vec![s(18, serializer::CHICKEN_VARIANT), s(19, serializer::CHICKEN_SOUND_VARIANT)],
+            vec![
+                s(18, serializer::CHICKEN_VARIANT),
+                s(19, serializer::CHICKEN_SOUND_VARIANT),
+            ],
             vec![s(17, serializer::CHICKEN_VARIANT)],
         );
         case(
             et::COW,
-            vec![s(18, serializer::COW_VARIANT), s(19, serializer::COW_SOUND_VARIANT)],
+            vec![
+                s(18, serializer::COW_VARIANT),
+                s(19, serializer::COW_SOUND_VARIANT),
+            ],
             vec![s(17, serializer::COW_VARIANT)],
         );
         case(
             et::PIG,
-            vec![s(19, serializer::PIG_VARIANT), s(20, serializer::PIG_SOUND_VARIANT)],
+            vec![
+                s(19, serializer::PIG_VARIANT),
+                s(20, serializer::PIG_SOUND_VARIANT),
+            ],
             vec![s(18, serializer::PIG_VARIANT)],
         );
-        case(
-            et::CAT,
-            vec![s(24, serializer::CAT_SOUND_VARIANT)],
-            vec![],
-        );
+        case(et::CAT, vec![s(24, serializer::CAT_SOUND_VARIANT)], vec![]);
     }
 
     #[test]

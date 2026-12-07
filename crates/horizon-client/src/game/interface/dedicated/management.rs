@@ -948,7 +948,10 @@ mod tests {
         game.update_chunk_tickets();
         let tickets = game.tickets.levels();
         assert!(tickets.in_entity_ticking_range(1, 0));
-        assert!(!tickets.in_entity_ticking_range(2, 0), "a pig 2 chunks out stays still");
+        assert!(
+            !tickets.in_entity_ticking_range(2, 0),
+            "a pig 2 chunks out stays still"
+        );
         assert!(tickets.block_ticking(2, 0));
         assert!(!tickets.block_ticking(3, 0));
     }

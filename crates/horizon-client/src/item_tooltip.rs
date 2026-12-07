@@ -1048,7 +1048,10 @@ pub fn ominous_bottle_line(
             &[line, Text::literal(potency)],
         );
     }
-    let duration = Text::literal(crate::brewing::format_tick_duration(BAD_OMEN_TICKS, tick_rate));
+    let duration = Text::literal(crate::brewing::format_tick_duration(
+        BAD_OMEN_TICKS,
+        tick_rate,
+    ));
     let line = format_translation(&text("potion.withDuration", "%s (%s)"), &[line, duration]);
     Some((line.plain(), rgba(85, 85, 255, 255)))
 }
@@ -1139,17 +1142,18 @@ pub fn stew_lines(
     }
     // `Entry.createEffectInstance`: amplifier 0.
     let entries = effects.iter().map(|(id, duration)| (&**id, *duration, 0));
-    let mut lines: Vec<(String, u32)> = crate::brewing::effect_lines(entries, 1.0, tick_rate, translate)
-        .into_iter()
-        .map(|(line, category)| {
-            // MobEffectCategory.getTooltipFormatting: harmful red, else blue.
-            let color = match category {
-                crate::brewing::Category::Harmful => rgba(255, 85, 85, 255),
-                _ => rgba(85, 85, 255, 255),
-            };
-            (line, color)
-        })
-        .collect();
+    let mut lines: Vec<(String, u32)> =
+        crate::brewing::effect_lines(entries, 1.0, tick_rate, translate)
+            .into_iter()
+            .map(|(line, category)| {
+                // MobEffectCategory.getTooltipFormatting: harmful red, else blue.
+                let color = match category {
+                    crate::brewing::Category::Harmful => rgba(255, 85, 85, 255),
+                    _ => rgba(85, 85, 255, 255),
+                };
+                (line, color)
+            })
+            .collect();
     lines.extend(effect_modifier_lines(
         effects.iter().map(|(id, _)| (&**id, 0)),
         translate,

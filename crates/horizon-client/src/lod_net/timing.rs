@@ -94,8 +94,8 @@ impl Report {
             return;
         }
         let worked = worked();
-        let busy = worked.sample.total.as_secs_f64() / (elapsed.as_secs_f64() * workers as f64)
-            * 100.0;
+        let busy =
+            worked.sample.total.as_secs_f64() / (elapsed.as_secs_f64() * workers as f64) * 100.0;
         if self.total.count + worked.hits + self.full + self.refused + self.ignored > 0 {
             log::info!(
                 "[far] {:.0}s: sent {} ({} cached, {:.1}/s) | queue ms {} | sample ms {} | \

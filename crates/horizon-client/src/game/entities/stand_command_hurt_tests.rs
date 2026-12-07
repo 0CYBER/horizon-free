@@ -468,7 +468,10 @@ fn an_adventure_player_cannot_punch_the_stand_to_pieces() {
         let last_hit = game.armor_stands[0].last_hit;
         assert_eq!(game.punch_armor_stand(0), hurts, "{mode}");
         if hurts {
-            assert_eq!(game.armor_stands[0].last_hit, game.world.game_time, "{mode}");
+            assert_eq!(
+                game.armor_stands[0].last_hit, game.world.game_time,
+                "{mode}"
+            );
             continue;
         }
         assert!(!game.punch_armor_stand(0), "{mode}");

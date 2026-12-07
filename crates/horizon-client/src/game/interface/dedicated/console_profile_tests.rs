@@ -88,11 +88,18 @@ fn console_profile_commands_take_selectors_and_refuse_extra_arguments() {
     assert_eq!(ban.map(|b| b.source), Some("Rcon".to_owned()), "{said:?}");
 
     // Input left over is refused, and the command does nothing: the error's context line quotes it.
-    for line in ["stop now", "save-all now", "banlist foo", "list foo", "op Alice Bob"] {
+    for line in [
+        "stop now",
+        "save-all now",
+        "banlist foo",
+        "list foo",
+        "op Alice Bob",
+    ] {
         let said = capture_log(|| game.console_line(&mut state, line));
         let refused = line.rsplit(' ').next().unwrap();
         assert!(
-            said.iter().any(|l| l.contains(refused) && l.contains(&line[..2])),
+            said.iter()
+                .any(|l| l.contains(refused) && l.contains(&line[..2])),
             "{line}: {said:?}"
         );
     }

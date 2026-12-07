@@ -3470,3 +3470,6 @@ mod tests {
         });
     }
 }
+#[cfg(test)]
+#[path = "dispenser/decision_tests.rs"]
+mod decision_tests;

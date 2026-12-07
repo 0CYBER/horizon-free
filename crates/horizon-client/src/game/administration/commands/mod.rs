@@ -5049,8 +5049,7 @@ mod forced_respawn_tests {
                     .map(Text::literal)
                     .to_vec();
                 args.push(name);
-                let expected =
-                    Text::translate("commands.spawnpoint.success.single", &args);
+                let expected = Text::translate("commands.spawnpoint.success.single", &args);
                 let lines = game.chat_capture.take().unwrap();
                 assert_eq!(lines.len(), 1, "{yaw}");
                 assert_eq!(lines[0].plain(), expected.plain(), "{yaw}");

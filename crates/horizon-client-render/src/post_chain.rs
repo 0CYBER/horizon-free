@@ -763,14 +763,8 @@ impl PostEffects {
             let ids = ids.clone();
             move || {
                 for id in ids {
-                    let chain = Self::load_checked(
-                        &root,
-                        &device,
-                        &queue,
-                        &id,
-                        &Extras::default(),
-                        format,
-                    );
+                    let chain =
+                        Self::load_checked(&root, &device, &queue, &id, &Extras::default(), format);
                     if tx.send((id, chain)).is_err() {
                         return;
                     }

@@ -512,6 +512,168 @@ impl crate::NoBackend for TextFormError {
 }
 
 impl Text {
+    /// The component as plain text on a server, styles dropped: a translation takes its
+    /// template from [`ServerHost::translate`](crate::ServerHost) (else its `fallback`, else
+    /// its key) and fills `%s`, `%1$s` and `%%` from the arguments, as Java's
+    /// `TranslatableContents` does; children follow. A keybind renders as its name and a
+    /// selector as its pattern. A score, NBT value or inline object has nothing to show
+    /// without the game's component context and renders as nothing. The result stops at
+    /// 1 MiB and the walk at 32 levels.
+    pub fn render(&self, host: &dyn crate::ServerHost) -> String {
+        let mut out = String::new();
+        render_into(self, host, &mut out, 0);
+        out
+    }
+}
+
+const RENDER_MAX_BYTES: usize = 1 << 20;
+const RENDER_MAX_DEPTH: usize = 32;
+
+fn render_push(out: &mut String, s: &str) {
+    let room = RENDER_MAX_BYTES.saturating_sub(out.len());
+    let mut end = s.len().min(room);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    out.push_str(&s[..end]);
+}
+
+fn render_into(text: &Text, host: &dyn crate::ServerHost, out: &mut String, depth: usize) {
+    if depth > RENDER_MAX_DEPTH || out.len() >= RENDER_MAX_BYTES {
+        return;
+    }
+    match &text.content {
+        TextContent::Literal(value) => render_push(out, value),
+        TextContent::Translatable {
+            key,
+            fallback,
+            arguments,
+        } => {
+            let template = host
+                .translate(key)
+                .or_else(|| fallback.clone())
+                .unwrap_or_else(|| key.clone());
+            let args: Vec<String> = arguments
+                .iter()
+                .map(|argument| {
+                    let mut rendered = String::new();
+                    render_into(argument, host, &mut rendered, depth + 1);
+                    rendered
+                })
+                .collect();
+            render_template(&template, &args, out);
+        }
+        TextContent::Keybind(name) => render_push(out, name),
+        TextContent::Selector { pattern, .. } => render_push(out, pattern),
+        TextContent::Score { .. } | TextContent::Nbt { .. } | TextContent::Object(_) => {}
+    }
+    for child in &text.children {
+        render_into(child, host, out, depth + 1);
+    }
+}
+
+/// `TranslatableContents.decomposeTemplate`: `%s`, `%n$s` and `%%`; any other `%` stays.
+fn render_template(template: &str, args: &[String], out: &mut String) {
+    let mut next = 0usize;
+    let mut chars = template.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            let mut buf = [0u8; 4];
+            render_push(out, c.encode_utf8(&mut buf));
+            continue;
+        }
+        let mut digits = String::new();
+        while let Some(d) = chars.peek().copied().filter(char::is_ascii_digit) {
+            digits.push(d);
+            chars.next();
+        }
+        match chars.next() {
+            Some('%') if digits.is_empty() => render_push(out, "%"),
+            Some('$') if !digits.is_empty() => {
+                if chars.next() == Some('s') {
+                    let index = digits.parse::<usize>().unwrap_or(1).saturating_sub(1);
+                    render_push(out, args.get(index).map_or("", String::as_str));
+                }
+            }
+            Some('s') if digits.is_empty() => {
+                render_push(out, args.get(next).map_or("", String::as_str));
+                next += 1;
+            }
+            Some(other) => {
+                render_push(out, "%");
+                render_push(out, &digits);
+                let mut buf = [0u8; 4];
+                render_push(out, other.encode_utf8(&mut buf));
+            }
+            None => render_push(out, "%"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+    use crate::ServerHost;
+    use crate::prelude::ConfigServerHost;
+
+    struct Lang;
+    impl crate::Host for Lang {}
+    mod_api::impl_host_areas!(Lang);
+    impl ServerHost for Lang {}
+    mod_api::impl_server_host_areas!(Lang, except(config));
+    impl ConfigServerHost for Lang {
+        fn translate(&self, key: &str) -> Option<String> {
+            match key {
+                "t.death" => Some("%1$s fell from %2$s".into()),
+                "t.plain" => Some("%s and %s, 100%%".into()),
+                _ => None,
+            }
+        }
+    }
+
+    fn render(text: &Text) -> String {
+        text.render(&Lang)
+    }
+
+    #[test]
+    fn positional_and_sequential_arguments_fill_in() {
+        let death = Text::translate("t.death", vec![Text::literal("A"), Text::literal("B")]);
+        assert_eq!(render(&death), "A fell from B");
+        let plain = Text::translate("t.plain", vec![Text::literal("x"), Text::literal("y")]);
+        assert_eq!(render(&plain), "x and y, 100%");
+    }
+
+    #[test]
+    fn unknown_key_uses_the_fallback_then_the_key() {
+        let mut with_fallback = Text::translate("t.missing", vec![Text::literal("A")]);
+        if let TextContent::Translatable { fallback, .. } = &mut with_fallback.content {
+            *fallback = Some("fb %s".into());
+        }
+        assert_eq!(render(&with_fallback), "fb A");
+        assert_eq!(render(&Text::translate("t.missing", vec![])), "t.missing");
+    }
+
+    #[test]
+    fn nested_translations_and_children_render_in_order() {
+        let inner = Text::translate("t.death", vec![Text::literal("1"), Text::literal("2")]);
+        let outer =
+            Text::translate("t.plain", vec![inner, Text::literal("z")]).append(Text::literal("!"));
+        assert_eq!(render(&outer), "1 fell from 2 and z, 100%!");
+    }
+
+    #[test]
+    fn missing_argument_is_empty_and_stray_percent_stays() {
+        let short = Text::translate("t.death", vec![Text::literal("A")]);
+        assert_eq!(render(&short), "A fell from ");
+        let mut stray = Text::translate("t.none", vec![]);
+        if let TextContent::Translatable { fallback, .. } = &mut stray.content {
+            *fallback = Some("50% done %d".into());
+        }
+        assert_eq!(render(&stray), "50% done %d");
+    }
+}
+
+impl Text {
     /// Validate component paths, opaque NBT containers and typed profile fields
     /// before constructing owned conversion payloads. This does not impose JSON
     /// representation restrictions on NBT data; engine emission may refuse those.
