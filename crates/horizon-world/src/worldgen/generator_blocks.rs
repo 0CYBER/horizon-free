@@ -18,6 +18,8 @@ use std::{
     sync::Arc,
 };
 
+mod snapshot;
+
 pub(super) struct BlockBehavior {
     pub(super) properties: BlockPropertiesRegistry<'static>,
     pub(super) support: Arc<BlockSupportRegistry<'static>>,
@@ -112,6 +114,36 @@ fn rule(value: &Value) -> Option<SurvivalRule> {
         _ => return None,
     })
 }
+/// The three block tables from their files: the support table on a thread of
+/// its own while the collision and property tables (which need the
+/// collisions) read on this one.
+fn read_tables(
+    dir: &Path,
+    registry: &'static BlockRegistry,
+) -> Result<snapshot::Tables, GeneratorError> {
+    let read = |name: &str| -> Result<BlockTableFile<'static>, GeneratorError> {
+        BlockTableFile::open(&dir.join(name), registry)
+            .map_err(|e| resource(format!("{name}: {e}")))
+    };
+    std::thread::scope(|scope| {
+        let support = scope.spawn(|| -> Result<_, GeneratorError> {
+            Ok(BlockSupportRegistry::from_table(
+                read("cached-support.nbt")?.table("support")?,
+            )?)
+        });
+        let collisions =
+            CachedCollisionRegistry::from_table(read("cached-collision.nbt")?.table("collision")?)?;
+        let properties = BlockPropertiesRegistry::from_table(
+            read("block-properties.nbt")?.table("block property")?,
+            &collisions,
+        )?;
+        let support = support
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        Ok((collisions, properties, Arc::new(support)))
+    })
+}
+
 impl BlockBehavior {
     /// Files: `block-properties.nbt`, `cached-collision.nbt`,
     /// `cached-support.nbt`, `survival-rules.json`,
@@ -128,33 +160,17 @@ impl BlockBehavior {
         if !dir.join("block-properties.nbt").exists() {
             return Ok(None);
         }
-        let read = |name: &str| -> Result<BlockTableFile<'static>, GeneratorError> {
-            BlockTableFile::open(&dir.join(name), registry)
-                .map_err(|e| resource(format!("{name}: {e}")))
-        };
         let json = |name: &str| -> Result<Value, GeneratorError> {
             Ok(serde_json::from_str(&fs::read_to_string(dir.join(name))?)?)
         };
-        // The support table reads on its own thread while the collision and
-        // property tables (which need the collisions) read on this one.
-        let (collisions, properties, support) = std::thread::scope(|scope| {
-            let support = scope.spawn(|| -> Result<_, GeneratorError> {
-                Ok(BlockSupportRegistry::from_table(
-                    read("cached-support.nbt")?.table("support")?,
-                )?)
-            });
-            let collisions = CachedCollisionRegistry::from_table(
-                read("cached-collision.nbt")?.table("collision")?,
-            )?;
-            let properties = BlockPropertiesRegistry::from_table(
-                read("block-properties.nbt")?.table("block property")?,
-                &collisions,
-            )?;
-            let support = support
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-            Ok::<_, GeneratorError>((collisions, properties, Arc::new(support)))
-        })?;
+        let (collisions, properties, support) = match snapshot::read(dir, registry) {
+            Some(tables) => tables,
+            None => {
+                let tables = read_tables(dir, registry)?;
+                snapshot::store(dir, registry, &tables);
+                tables
+            }
+        };
         let collision = Arc::new(BlockCollisionRegistry::new(Arc::new(collisions))?);
         let rules = json("survival-rules.json")?
             .as_object()

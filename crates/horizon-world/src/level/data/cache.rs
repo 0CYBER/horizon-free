@@ -71,7 +71,7 @@ struct Fact {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Shape {
+pub(crate) struct Shape {
     coords: [Vec<f64>; 3],
     occupied: Vec<bool>,
     cube: bool,
@@ -427,6 +427,66 @@ impl From<SoundsSnapshot> for Sounds {
     }
 }
 
+/// A shape as a snapshot keeps it: its grid, bounds and singleton identity.
+pub(crate) fn shape_wire(shape: &VoxelShape) -> Shape {
+    let sizes = shape.sizes();
+    let mut occupied = Vec::with_capacity(sizes.iter().product());
+    for x in 0..sizes[0] {
+        for y in 0..sizes[1] {
+            for z in 0..sizes[2] {
+                occupied.push(shape.is_full(x as i32, y as i32, z as i32));
+            }
+        }
+    }
+    let (min, max) = shape.discrete_bounds();
+    Shape {
+        coords: std::array::from_fn(|axis| {
+            shape
+                .coordinates(
+                    [
+                        horizon_core::geometry::Axis::X,
+                        horizon_core::geometry::Axis::Y,
+                        horizon_core::geometry::Axis::Z,
+                    ][axis],
+                )
+                .to_vec()
+        }),
+        occupied,
+        cube: shape.is_cube(),
+        coordinate_cubes: shape.cube_coordinate_axes(),
+        min,
+        max,
+        singleton: if shape.same_identity(&VoxelShape::block()) {
+            1
+        } else if shape.same_identity(&VoxelShape::empty()) {
+            2
+        } else {
+            0
+        },
+    }
+}
+
+/// The shape [`shape_wire`] kept.
+pub(crate) fn shape_from_wire(wire: Shape) -> io::Result<VoxelShape> {
+    let shape = match wire.singleton {
+        1 => VoxelShape::block(),
+        2 => VoxelShape::empty(),
+        0 => {
+            if wire.cube {
+                let sizes = std::array::from_fn(|axis| wire.coords[axis].len().saturating_sub(1));
+                VoxelShape::from_cube(sizes, &wire.occupied).map_err(|e| invalid(e.to_string()))?
+            } else {
+                VoxelShape::from_mixed_grid(wire.coords, &wire.occupied, wire.coordinate_cubes)
+                    .map_err(|e| invalid(e.to_string()))?
+            }
+        }
+        _ => return Err(invalid("invalid cached shape identity")),
+    };
+    shape
+        .with_discrete_bounds(wire.min, wire.max)
+        .map_err(|e| invalid(e.to_string()))
+}
+
 impl Snapshot {
     fn capture(behaviours: &Behaviours) -> Self {
         let tags = behaviours
@@ -454,47 +514,7 @@ impl Snapshot {
                 shape: fact.shape,
             })
             .collect();
-        let shapes = behaviours
-            .shapes
-            .iter()
-            .map(|shape| {
-                let sizes = shape.sizes();
-                let mut occupied = Vec::with_capacity(sizes.iter().product());
-                for x in 0..sizes[0] {
-                    for y in 0..sizes[1] {
-                        for z in 0..sizes[2] {
-                            occupied.push(shape.is_full(x as i32, y as i32, z as i32));
-                        }
-                    }
-                }
-                let (min, max) = shape.discrete_bounds();
-                Shape {
-                    coords: std::array::from_fn(|axis| {
-                        shape
-                            .coordinates(
-                                [
-                                    horizon_core::geometry::Axis::X,
-                                    horizon_core::geometry::Axis::Y,
-                                    horizon_core::geometry::Axis::Z,
-                                ][axis],
-                            )
-                            .to_vec()
-                    }),
-                    occupied,
-                    cube: shape.is_cube(),
-                    coordinate_cubes: shape.cube_coordinate_axes(),
-                    min,
-                    max,
-                    singleton: if shape.same_identity(&VoxelShape::block()) {
-                        1
-                    } else if shape.same_identity(&VoxelShape::empty()) {
-                        2
-                    } else {
-                        0
-                    },
-                }
-            })
-            .collect();
+        let shapes = behaviours.shapes.iter().map(shape_wire).collect();
         let shape_info = behaviours
             .shape_info
             .iter()
@@ -592,32 +612,7 @@ impl Snapshot {
         let shapes = self
             .shapes
             .into_iter()
-            .map(|wire| {
-                let shape = match wire.singleton {
-                    1 => VoxelShape::block(),
-                    2 => VoxelShape::empty(),
-                    0 => {
-                        if wire.cube {
-                            let sizes = std::array::from_fn(|axis| {
-                                wire.coords[axis].len().saturating_sub(1)
-                            });
-                            VoxelShape::from_cube(sizes, &wire.occupied)
-                                .map_err(|e| invalid(e.to_string()))?
-                        } else {
-                            VoxelShape::from_mixed_grid(
-                                wire.coords,
-                                &wire.occupied,
-                                wire.coordinate_cubes,
-                            )
-                            .map_err(|e| invalid(e.to_string()))?
-                        }
-                    }
-                    _ => return Err(invalid("invalid cached shape identity")),
-                };
-                shape
-                    .with_discrete_bounds(wire.min, wire.max)
-                    .map_err(|e| invalid(e.to_string()))
-            })
+            .map(shape_from_wire)
             .collect::<io::Result<Vec<_>>>()?;
         let shape_info = self
             .shape_info
@@ -852,6 +847,73 @@ fn write_snapshot(
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// Snapshots of other tables this crate resolves from the prepared resources
+/// (the world generator's block tables, `worldgen::generator_blocks`): the
+/// same folder ([`set_dir`]), format, checks and build hash as the behaviour
+/// snapshot. Every miss or error is `None` or a skipped write.
+pub(crate) mod keyed {
+    use super::*;
+    pub(crate) use super::{Shape, shape_from_wire, shape_wire};
+
+    /// What tells two shapes' grids apart (coordinates, cells, bounds), not
+    /// their identity.
+    pub(crate) fn grid_key(shape: &VoxelShape) -> Vec<u8> {
+        let wire = Shape {
+            singleton: 0,
+            ..shape_wire(shape)
+        };
+        postcard::to_allocvec(&wire).unwrap_or_default()
+    }
+
+    /// The cache folder, if the game set one.
+    pub(crate) fn dir() -> Option<&'static Path> {
+        DIR.get().map(PathBuf::as_path)
+    }
+
+    /// The key of a snapshot resolved from `registry` and the `files` under
+    /// `root` (the resource root): `label` (the table and its layout), this
+    /// build and the behaviour key ([`fingerprint`]: the block sources and
+    /// every registry state), and the files' contents.
+    pub(crate) fn key(
+        label: &str,
+        registry: &BlockRegistry,
+        root: &Path,
+        files: &[PathBuf],
+    ) -> io::Result<[u8; 32]> {
+        let mut hasher = Sha256::new();
+        hash_str(&mut hasher, label);
+        hasher.update(fingerprint(registry, root)?);
+        hasher.update(paths_digest(root, files)?);
+        Ok(hasher.finalize().into())
+    }
+
+    /// The payload of `dir/file_name` when it is a `magic`/`version`
+    /// snapshot made for the key `key` returns, computed only when the file
+    /// exists.
+    pub(crate) fn read(
+        dir: &Path,
+        file_name: &str,
+        magic: &[u8; 8],
+        version: u32,
+        key: impl FnOnce() -> io::Result<[u8; 32]>,
+    ) -> Option<Vec<u8>> {
+        let bytes = fs::read(dir.join(file_name)).ok()?;
+        decode_snapshot(&bytes, magic, version, &key().ok()?)
+    }
+
+    /// Replace `dir/file_name`, atomically, with a snapshot of `serialized`.
+    pub(crate) fn write(
+        dir: &Path,
+        file_name: &str,
+        magic: &[u8; 8],
+        version: u32,
+        key: &[u8; 32],
+        serialized: &[u8],
+    ) -> io::Result<()> {
+        write_snapshot(dir, file_name, magic, version, key, serialized)
+    }
 }
 
 pub(super) fn load(registry: &BlockRegistry, root: &Path) -> Option<Behaviours> {

@@ -541,6 +541,7 @@ pub(super) fn preload_world_data(
                     ) {
                         // The Overworld's feature decoration, which every
                         // seed shares: about 140 ms off opening the world.
+                        let _step = startup::step("worldgen.decoration");
                         let _ = data.prepare_decoration("minecraft:normal", "minecraft:overworld");
                     }
                     // The loot data's item tables and the server's data both
@@ -628,6 +629,7 @@ pub(super) fn preload_launch_world(
                 &data_source,
             ) {
                 let preset = horizon_client::save::WorldGen::preset(&world_root);
+                let _step = startup::step("worldgen.decoration");
                 let _ = data.prepare_decoration(preset, "minecraft:overworld");
             }
             // As in `preload_world_data`: the loot data and the server's

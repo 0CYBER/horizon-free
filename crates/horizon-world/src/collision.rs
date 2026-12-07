@@ -59,14 +59,14 @@ struct GridKey {
 }
 
 pub struct CachedCollisionRegistry<'r> {
-    registry: &'r BlockRegistry,
-    shapes: Vec<VoxelShape>,
-    state_shapes: Vec<i32>,
-    grid_count: usize,
-    canonical_identities: bool,
-    contexts: HashMap<BlockStateId, [Option<usize>; 9]>,
-    outline_edges: HashMap<usize, Vec<[f64; 6]>>,
-    scaffolding_collision: std::collections::HashSet<BlockStateId>,
+    pub(crate) registry: &'r BlockRegistry,
+    pub(crate) shapes: Vec<VoxelShape>,
+    pub(crate) state_shapes: Vec<i32>,
+    pub(crate) grid_count: usize,
+    pub(crate) canonical_identities: bool,
+    pub(crate) contexts: HashMap<BlockStateId, [Option<usize>; 9]>,
+    pub(crate) outline_edges: HashMap<usize, Vec<[f64; 6]>>,
+    pub(crate) scaffolding_collision: std::collections::HashSet<BlockStateId>,
 }
 impl<'r> CachedCollisionRegistry<'r> {
     pub fn registry(&self) -> &'r BlockRegistry {
