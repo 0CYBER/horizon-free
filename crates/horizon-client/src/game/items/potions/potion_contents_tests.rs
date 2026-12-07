@@ -307,3 +307,111 @@ fn a_lingering_cloud_skips_a_spectator() {
         before + shrink * 5.0 - 0.5
     );
 }
+
+/// A stack whose `custom_effects` carry `MobEffectInstance.Details`' flags:
+/// `(effect, duration, [(flag, value)])`, each flag a byte as `/give` writes it.
+fn with_flagged_effects(mut stack: ItemStack, effects: &[(&str, i32, &[(&str, i8)])]) -> ItemStack {
+    let list = effects
+        .iter()
+        .map(|(id, duration, flags)| {
+            let mut tag = Tag::compound([
+                ("id", Tag::String(format!("minecraft:{id}").as_str().into())),
+                ("duration", Tag::Int(*duration)),
+            ]);
+            if let Tag::Compound(map) = &mut tag {
+                for (flag, value) in *flags {
+                    map.insert((*flag).into(), Tag::Byte(*value));
+                }
+            }
+            tag
+        })
+        .collect();
+    stack
+        .data_mut()
+        .potion_extra
+        .push(("custom_effects".into(), Tag::List(list)));
+    stack
+}
+
+/// The player's `(ambient, show_particles, show_icon, duration)` for an effect.
+fn flags(game: &Game<'_>, id: &str) -> Option<(bool, bool, bool, i32)> {
+    game.potions
+        .effects
+        .get(id)
+        .map(|e| (e.ambient, e.visible, e.show_icon, e.duration))
+}
+
+/// `PotionContents.onConsume` adds each custom effect as `withScaledDuration`'s copy, so a
+/// drunk potion keeps the flags `MobEffectInstance.Details.MAP_CODEC` read: `show_icon`
+/// follows `show_particles` when absent, and an explicit one stands apart from it (#20816).
+#[test]
+#[ignore = "daily"]
+fn a_drunk_potion_keeps_its_custom_effects_flags() {
+    let mut resources = None;
+    let mut game = player_game(&mut resources);
+    let stack = with_flagged_effects(
+        ItemStack::new("minecraft:potion", 1),
+        &[
+            ("speed", 600, &[("show_particles", 0)]),
+            ("haste", 600, &[("ambient", 1), ("show_icon", 0)]),
+            ("jump_boost", 600, &[]),
+        ],
+    );
+    assert!(game.finish_drinking(0, &stack));
+    assert_eq!(flags(&game, "speed"), Some((false, false, false, 600)));
+    assert_eq!(flags(&game, "haste"), Some((true, true, false, 600)));
+    assert_eq!(flags(&game, "jump_boost"), Some((false, true, true, 600)));
+}
+
+/// `Arrow.doPostHurtEffects` gives `PotionContents.forEachEffect`'s scaled copies: a tipped
+/// arrow's custom effect lasts an eighth and keeps its ambient, particle and icon flags.
+#[test]
+#[ignore = "daily"]
+fn a_tipped_arrow_keeps_its_custom_effects_flags() {
+    let mut resources = None;
+    let mut game = player_game(&mut resources);
+    let mut arrow = Projectile::new(
+        ProjectileKind::Arrow {
+            base_damage: 2.0,
+            critical: false,
+            effect: None,
+        },
+        Vec3::new(0.5, 65.0, 0.5),
+        None,
+    );
+    arrow.arrow.as_mut().unwrap().pickup_item = with_flagged_effects(
+        ItemStack::new("minecraft:tipped_arrow", 1),
+        &[("speed", 800, &[("ambient", 1), ("show_particles", 0)])],
+    );
+    game.arrow_post_hurt_effects(&arrow, Who::Player);
+    assert_eq!(flags(&game, "speed"), Some((true, false, false, 100)));
+}
+
+/// `ThrownSplashPotion.onHitAsPotion` builds `new MobEffectInstance(effect, duration,
+/// amplifier, ambient, visible)`: ambient and particles are kept, and the icon shows exactly
+/// when the particles do, whatever `show_icon` the stack says.
+#[test]
+#[ignore = "daily"]
+fn a_splash_potion_keeps_ambient_and_particles_and_ties_the_icon_to_them() {
+    let mut resources = None;
+    let mut game = player_game(&mut resources);
+    let stack = with_flagged_effects(
+        ItemStack::new("minecraft:splash_potion", 1),
+        &[
+            ("speed", 900, &[("show_particles", 0), ("show_icon", 1)]),
+            ("haste", 900, &[("ambient", 1), ("show_icon", 0)]),
+        ],
+    );
+    game.splash(
+        &stack,
+        Vec3::new(0.5, 64.0, 0.5),
+        None,
+        None,
+        0,
+        &PotionOwner::default(),
+        true,
+        Vec3::ZERO,
+    );
+    assert_eq!(flags(&game, "speed"), Some((false, false, false, 900)));
+    assert_eq!(flags(&game, "haste"), Some((true, true, true, 900)));
+}

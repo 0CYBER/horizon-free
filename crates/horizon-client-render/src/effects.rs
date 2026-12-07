@@ -64,6 +64,14 @@ impl EffectInstance {
         self.show_icon = visible;
         self
     }
+    /// `MobEffectInstance.withScaledDuration`: a copy (`setDetailsFrom`: duration,
+    /// amplifier and the three flags, not the hidden chain) lasting
+    /// [`scaled_duration`].
+    pub fn with_scaled_duration(mut self, scale: f32) -> Self {
+        self.duration = scaled_duration(self.duration, scale);
+        self.hidden = None;
+        self
+    }
     fn infinite(&self) -> bool {
         self.duration == -1
     }
@@ -529,25 +537,27 @@ impl PlayerEffects {
         let effects = potion
             .and_then(potions::potion)
             .map_or(&[][..], |d| d.effects);
-        Self::contents_effects(effects, scale)
+        Self::contents_effects(
+            effects
+                .iter()
+                .map(|(id, duration, amp)| EffectInstance::new(id, *duration, *amp)),
+            scale,
+        )
     }
-    /// `PotionContents.forEachEffect`'s effects, as `potion_effects`.
+    /// `PotionContents.forEachEffect`: an instant effect acts at once, every
+    /// other one is added as `MobEffectInstance.withScaledDuration`'s copy, with
+    /// the instance's ambient, particle and icon flags.
     pub fn contents_effects(
-        effects: &[(&'static str, i32, i32)],
+        effects: impl IntoIterator<Item = EffectInstance>,
         scale: f32,
     ) -> (Vec<EffectInstance>, Vec<EffectAction>) {
         let mut lasting = Vec::new();
         let mut now = Vec::new();
-        for (id, duration, amp) in effects {
-            let id = potions::effect(id).map_or("speed", |e| e.id);
-            if potions::effect(id).is_some_and(|e| e.instant) {
-                now.extend(instant(id, *amp, 1.0));
+        for effect in effects {
+            if potions::effect(effect.id).is_some_and(|e| e.instant) {
+                now.extend(instant(effect.id, effect.amplifier, 1.0));
             } else {
-                lasting.push(EffectInstance::new(
-                    id,
-                    scaled_duration(*duration, scale),
-                    *amp,
-                ));
+                lasting.push(effect.with_scaled_duration(scale));
             }
         }
         (lasting, now)

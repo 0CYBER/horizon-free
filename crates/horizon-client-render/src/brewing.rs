@@ -81,7 +81,9 @@ pub fn contents_effects(stack: &ItemStack) -> Vec<(&'static str, i32, i32)> {
         )
         .collect()
 }
-/// `PotionContents.getAllEffects`, retaining each custom instance's flags.
+/// `PotionContents.getAllEffects`, retaining each custom instance's flags as
+/// `MobEffectInstance.Details.MAP_CODEC` reads them: `ambient` false,
+/// `show_particles` true and `show_icon` following `show_particles` when absent.
 pub fn contents_instances(stack: &ItemStack) -> Vec<crate::effects::EffectInstance> {
     use horizon_client_core::nbt_value::{number, text};
     use horizon_core::nbt::Tag;
@@ -100,13 +102,14 @@ pub fn contents_instances(stack: &ItemStack) -> Vec<crate::effects::EffectInstan
             let Some(def) = text(e.get("id")).and_then(|id| effect(&id)) else {
                 continue;
             };
-            let mut instance = crate::effects::EffectInstance::new(
-                def.id,
+            let mut instance = crate::effects::EffectInstance::from_def(
+                def,
                 number(e.get("duration")).unwrap_or(0) as i32,
                 number(e.get("amplifier")).unwrap_or(0).clamp(0, 255) as i32,
             );
             instance.ambient = number(e.get("ambient")).unwrap_or(0) != 0;
             instance.visible = number(e.get("show_particles")) != Some(0);
+            instance.show_icon = number(e.get("show_icon")).map_or(instance.visible, |v| v != 0);
             effects.push(instance);
         }
     }

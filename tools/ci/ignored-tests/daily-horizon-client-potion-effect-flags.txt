@@ -1,0 +1,3 @@
+horizon-client game::potions::potion_contents_tests::a_drunk_potion_keeps_its_custom_effects_flags lib daily resources
+horizon-client game::potions::potion_contents_tests::a_splash_potion_keeps_ambient_and_particles_and_ties_the_icon_to_them lib daily resources
+horizon-client game::potions::potion_contents_tests::a_tipped_arrow_keeps_its_custom_effects_flags lib daily resources
