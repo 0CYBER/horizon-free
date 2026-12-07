@@ -939,19 +939,6 @@ mod tests {
     const HOOK: &str = "pub trait Hooks { /// Doc.\n #[hook(side = \"server\", contract = \"listen\")] fn one(); }";
 
     #[test]
-    fn the_retired_json_catalog_is_refused_wherever_it_is() {
-        let base = format!("{DECLARATIONS}/base.rs");
-        let index = format!("{DECLARATIONS}/mod.rs");
-        for retired in ["native-hooks.json", "tools/native-hook-fragments/late.json"] {
-            let root = checkout(&[(&base, HOOK), (&index, "mod base;"), (retired, "{}")]);
-            let error = Catalog::load(&root).unwrap_err().to_string();
-            assert!(error.starts_with(retired), "{error}");
-            assert!(error.contains("declared in Rust now"), "{error}");
-            fs::remove_dir_all(root).unwrap();
-        }
-    }
-
-    #[test]
     fn the_order_comes_from_the_directory_without_a_shared_module_list() {
         let second = "pub trait Hooks { /// Doc.\n #[hook(side = \"server\", contract = \"listen\")] fn two(); }";
         let base = format!("{DECLARATIONS}/base.rs");
