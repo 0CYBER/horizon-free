@@ -238,6 +238,7 @@ impl PackResources {
             item_renderer,
             biomes,
             light,
+            true,
         ))
     }
     /// The workers' context over `biomes`: this pack's own when `biomes` is
@@ -258,7 +259,10 @@ impl PackResources {
         })
     }
     /// The pack tables over their parts, which `load_resources` builds on
-    /// separate workers.
+    /// separate workers. Without `draws` (a dedicated server) the packs'
+    /// Polytone particles and post effects, which only a client's frames and
+    /// particle spawns read, are left unread.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn assemble(
         root: &horizon_assets::resource_source::ResourceRoot,
         assets: Arc<Assets>,
@@ -267,6 +271,7 @@ impl PackResources {
         item_renderer: horizon_client::item_render::ItemRenderer,
         biomes: Arc<Biomes>,
         light: Arc<LightTables>,
+        draws: bool,
     ) -> Self {
         // These pack-local resources do not depend on one another. Decode the
         // images and language map together so a custom-sky pack cannot put all
@@ -282,8 +287,10 @@ impl PackResources {
                 });
                 let environments =
                     named_scope(scope, "pack.environments", || pack_environments(root));
-                let particles = named_scope(scope, "pack.particles", || {
-                    pack_particles(root, assets.registry)
+                let particles = draws.then(|| {
+                    named_scope(scope, "pack.particles", || {
+                        pack_particles(root, assets.registry)
+                    })
                 });
                 (
                     names.join().unwrap(),
@@ -291,16 +298,20 @@ impl PackResources {
                     forcefield.join().unwrap(),
                     custom_sky.join().unwrap(),
                     environments.join().unwrap(),
-                    particles.join().unwrap(),
+                    particles.and_then(|particles| particles.join().unwrap()),
                 )
             });
-        let polytone_post = horizon_client::polytone_post::PolytonePost::read(
-            root.source(),
-            horizon_client::packs::polytone_configs(&horizon_client::packs::Source::Opened(
-                root.source().clone(),
-            )),
-        )
-        .map(Arc::new);
+        let polytone_post = draws
+            .then(|| {
+                horizon_client::polytone_post::PolytonePost::read(
+                    root.source(),
+                    horizon_client::packs::polytone_configs(
+                        &horizon_client::packs::Source::Opened(root.source().clone()),
+                    ),
+                )
+            })
+            .flatten()
+            .map(Arc::new);
         Self {
             layer_names: Arc::new(horizon_client::block_sprites::texture_names(
                 &render.sprite_layers,
