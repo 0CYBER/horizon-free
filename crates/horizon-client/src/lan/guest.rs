@@ -311,6 +311,14 @@ pub struct Guest {
     pub teleport_counter: i32,
     /// `ServerPlayer.getCamera() != this`.
     pub watching: bool,
+    /// A mod's weather for this player alone (`Player#setPlayerWeather`): the rain and thunder
+    /// levels its client is sent, in place of the level's own, until a mod clears it or the
+    /// player changes level.
+    pub weather_override: Option<(f32, f32)>,
+    /// A mod's time for this player alone (`Player#setPlayerTime`): the ticks its client's day
+    /// clock is set to and whether they are an offset to the level's clock (`true`) or a fixed
+    /// time (`false`, the clock stands still).
+    pub time_override: Option<(i64, bool)>,
     /// The hub tick the pending teleport was (re)sent on (awaitingTeleportTime).
     pub teleport_tick: u64,
     /// Where the player was when this tick's packets began (firstGoodX/Y/Z),
@@ -855,6 +863,8 @@ impl Guest {
             tp_held: false,
             teleport_counter: 0,
             watching: false,
+            weather_override: None,
+            time_override: None,
             teleport_tick: 0,
             first_good: position,
             received_moves: 0,

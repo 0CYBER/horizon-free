@@ -25,6 +25,14 @@ pub trait ScoreboardServerHost {
     #[access(WorldOnly)]
     fn team_set_color(&mut self, team: TeamRef, color: Option<TeamColor>) -> bool;
     /// Side: server.
+    /// Side: server.
+    /// `PlayerTeam.setSeeFriendlyInvisibles`, as `/team modify <team> seeFriendlyInvisibles`:
+    /// whether members of the team see their invisible teammates (a new team does). Clients
+    /// get it with the next tick's scoreboard sync. True when it changed; false for a stale
+    /// team, on a client and when the team has that value.
+    #[access(WorldOnly)]
+    fn team_set_see_friendly_invisibles(&mut self, team: TeamRef, on: bool) -> bool;
+    /// Side: server.
     /// `Scoreboard.addPlayerToTeam`, as `/team join`: `holder` leaves the team it is on and
     /// joins `team`, in every client from the next tick's sync. Ok(false) when it is on that
     /// team already. `Stale` for a team that is gone, `UnknownHolder` for a holder the

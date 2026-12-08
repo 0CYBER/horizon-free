@@ -54,6 +54,15 @@ impl Game<'_> {
         host.hub.set_terrain_view(conn, dimension, owner, view)
     }
 
+    /// Whether a mod's terrain view (`player_set_terrain_view`) hides blocks from this player in
+    /// the level they are in: the case the anti-xray mods build on `server_define_terrain_view`.
+    /// None for a stale, offline or fake player and on a client.
+    pub(super) fn player_anti_xray_active(&self, player: PlayerRef) -> Option<bool> {
+        let guest = self.listed_guest(player).ok()?;
+        let host = self.lan.as_ref()?;
+        Some(host.hub.terrain_protected(guest.conn, &guest.dimension))
+    }
+
     /// The server's record of a player in its list, by handle.
     fn listed_guest(&self, player: PlayerRef) -> Result<&Guest, Refusal> {
         if self.native_lifecycle.epoch() != Some(player.entity().epoch()) {

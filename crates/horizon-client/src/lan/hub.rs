@@ -1169,6 +1169,80 @@ impl Hub {
                 .send(body.get_or_insert_with(|| packet.encode()).clone());
         }
     }
+    /// [`Self::broadcast_level`] of a weather change, except to the players a mod gave a weather
+    /// of their own (`Guest::weather_override`), whose client keeps it.
+    fn broadcast_weather(&self, packet: &C) {
+        let mut body = None;
+        for g in self
+            .guests
+            .simulation_iter()
+            .filter(|g| self.watches(g) && g.weather_override.is_none())
+        {
+            g.sender
+                .send(body.get_or_insert_with(|| packet.encode()).clone());
+        }
+    }
+    /// [`Self::broadcast_level`] of a clock change (`packet`, a jump or a new `rate` of the level's
+    /// clock). A player a mod gave a time of their own (`Guest::time_override`) is sent their own
+    /// clock again when it is an offset to the level's, and nothing when it is a fixed time.
+    fn broadcast_clock(&self, world: &World, rate: f32, packet: &C) {
+        let mut body = None;
+        for g in self.guests.simulation_iter().filter(|g| self.watches(g)) {
+            match g.time_override {
+                None => g
+                    .sender
+                    .send(body.get_or_insert_with(|| packet.encode()).clone()),
+                Some((_, true)) => g
+                    .sender
+                    .send(self.time_packet_for(world, rate, g.time_override).encode()),
+                Some((_, false)) => {}
+            }
+        }
+    }
+    /// `Player#setPlayerWeather` / `resetPlayerWeather`: gives the guest at `i` the rain and
+    /// thunder levels `weather` (rain above 0 is raining), or with None the level's own
+    /// (`level`: raining, rain level, thunder level) again, and sends them at once. The level's
+    /// weather changes no longer reach the guest while it has one.
+    pub fn set_guest_weather(
+        &mut self,
+        i: usize,
+        weather: Option<(f32, f32)>,
+        level: (bool, f32, f32),
+    ) {
+        self.guests.update(i, |g| g.weather_override = weather);
+        let (raining, rain, thunder) = match weather {
+            Some((rain, thunder)) => (rain > 0.0, rain, thunder),
+            None => level,
+        };
+        let g = &self.guests[i];
+        for (event, param) in [
+            (
+                if raining {
+                    game_event::START_RAINING
+                } else {
+                    game_event::STOP_RAINING
+                },
+                0.0,
+            ),
+            (game_event::RAIN_LEVEL, rain),
+            (game_event::THUNDER_LEVEL, thunder),
+        ] {
+            g.send(&C::GameEvent(play::GameEvent { event, param }));
+        }
+    }
+    /// `Player#setPlayerTime` / `resetPlayerTime`: gives the guest at `i` the day time `time`
+    /// (ticks and whether they are an offset to the level's clock), or with None the level's own,
+    /// and sends its clocks at once.
+    pub fn set_guest_time(
+        &mut self,
+        i: usize,
+        time: Option<(i64, bool)>,
+        world: &World,
+        rate: f32,
+    ) {
+        self.guests.update(i, |g| g.time_override = time);
+        self.guests[i].send(&self.time_packet_for(world, rate, time));
+    }
     /// `DedicatedServer.sendLowDiskSpaceWarning`: the players with
     /// `PermissionLevel.ADMINS` (3) or more get `ClientboundLowDiskSpaceWarningPacket`.
     pub fn send_low_disk_space_warning(&self) {
@@ -2328,21 +2402,33 @@ impl Hub {
             );
         }
         g.send(&C::InitializeBorder(super::border::initialize(ctx.border)));
-        g.send(&self.time_packet(ctx.world, ctx.clock_rate));
+        // A mod's time and weather for the player (`Player#setPlayerTime`, `setPlayerWeather`)
+        // are theirs here too, as the level's updates leave them out.
+        g.send(&self.time_packet_for(ctx.world, ctx.clock_rate, g.time_override));
         g.send(&self.default_spawn(ctx.spawn_dimension, spawn, ctx.spawn_angle));
         let w = &ctx.world.weather;
-        if w.raining {
+        let weather = match g.weather_override {
+            Some((rain, thunder)) => Some((rain > 0.0, rain, thunder)),
+            None => w
+                .raining
+                .then_some((true, w.rain_level.1, w.thunder_level.1)),
+        };
+        if let Some((raining, rain, thunder)) = weather {
             g.send(&C::GameEvent(play::GameEvent {
-                event: game_event::START_RAINING,
+                event: if raining {
+                    game_event::START_RAINING
+                } else {
+                    game_event::STOP_RAINING
+                },
                 param: 0.0,
             }));
             g.send(&C::GameEvent(play::GameEvent {
                 event: game_event::RAIN_LEVEL,
-                param: w.rain_level.1,
+                param: rain,
             }));
             g.send(&C::GameEvent(play::GameEvent {
                 event: game_event::THUNDER_LEVEL,
-                param: w.thunder_level.1,
+                param: thunder,
             }));
         }
         if load_start {
@@ -2362,6 +2448,17 @@ impl Hub {
     /// overworld clock (the day time); the End's clock runs with the game
     /// time. Clocks do not advance without the advance_time rule.
     pub(in crate::lan) fn time_packet(&self, world: &World, rate: f32) -> C {
+        self.time_packet_for(world, rate, None)
+    }
+    /// [`Self::time_packet`] for a player a mod gave a time of their own (`Guest::time_override`):
+    /// the clock their level follows reads `ticks` more than the level's (`relative`) or stands
+    /// at `ticks` with no rate.
+    pub(in crate::lan) fn time_packet_for(
+        &self,
+        world: &World,
+        rate: f32,
+        time: Option<(i64, bool)>,
+    ) -> C {
         let overworld = self
             .sync
             .id("minecraft:world_clock", "minecraft:overworld")
@@ -2370,38 +2467,50 @@ impl Hub {
             .level_clock
             .as_ref()
             .and_then(|(name, rate)| Some((self.sync.id("minecraft:world_clock", name)?, *rate)));
+        let mut clocks: Vec<_> = self
+            .clock_ids
+            .iter()
+            .map(|&id| {
+                if id == overworld {
+                    play::ClockState {
+                        clock: id,
+                        total_ticks: self.overworld_day.unwrap_or(world.day_time),
+                        partial_tick: 0.0,
+                        rate,
+                    }
+                } else if let Some((_, level_rate)) = level_clock.filter(|(clock, _)| *clock == id)
+                {
+                    play::ClockState {
+                        clock: id,
+                        total_ticks: world.day_time,
+                        partial_tick: 0.0,
+                        rate: level_rate,
+                    }
+                } else {
+                    play::ClockState {
+                        clock: id,
+                        total_ticks: world.end_clock,
+                        partial_tick: 0.0,
+                        rate: if rate > 0.0 { 1.0 } else { 0.0 },
+                    }
+                }
+            })
+            .collect();
+        // `Player#setPlayerTime`: the clock this player's level follows is the mod's.
+        if let Some((ticks, relative)) = time {
+            let visible = level_clock.map_or(overworld, |(clock, _)| clock);
+            if let Some(clock) = clocks.iter_mut().find(|c| c.clock == visible) {
+                if relative {
+                    clock.total_ticks = clock.total_ticks.wrapping_add(ticks);
+                } else {
+                    clock.total_ticks = ticks;
+                    clock.rate = 0.0;
+                }
+            }
+        }
         C::SetTime(play::SetTime {
             game_time: world.game_time,
-            clocks: self
-                .clock_ids
-                .iter()
-                .map(|&id| {
-                    if id == overworld {
-                        play::ClockState {
-                            clock: id,
-                            total_ticks: self.overworld_day.unwrap_or(world.day_time),
-                            partial_tick: 0.0,
-                            rate,
-                        }
-                    } else if let Some((_, level_rate)) =
-                        level_clock.filter(|(clock, _)| *clock == id)
-                    {
-                        play::ClockState {
-                            clock: id,
-                            total_ticks: world.day_time,
-                            partial_tick: 0.0,
-                            rate: level_rate,
-                        }
-                    } else {
-                        play::ClockState {
-                            clock: id,
-                            total_ticks: world.end_clock,
-                            partial_tick: 0.0,
-                            rate: if rate > 0.0 { 1.0 } else { 0.0 },
-                        }
-                    }
-                })
-                .collect(),
+            clocks,
         })
     }
 
@@ -2884,15 +2993,19 @@ impl Hub {
                 .sync
                 .id("minecraft:world_clock", "minecraft:overworld")
                 .unwrap_or(0);
-            self.broadcast_level(&C::SetTime(play::SetTime {
-                game_time: world.game_time,
-                clocks: vec![play::ClockState {
-                    clock: overworld,
-                    total_ticks: day,
-                    partial_tick: 0.0,
-                    rate,
-                }],
-            }));
+            self.broadcast_clock(
+                world,
+                rate,
+                &C::SetTime(play::SetTime {
+                    game_time: world.game_time,
+                    clocks: vec![play::ClockState {
+                        clock: overworld,
+                        total_ticks: day,
+                        partial_tick: 0.0,
+                        rate,
+                    }],
+                }),
+            );
         }
         self.last_clock = day;
         self.last_rate = rate;
@@ -2907,15 +3020,19 @@ impl Hub {
                     && ((total - last_total).abs() > step || level_rate != last_rate)
                     && let Some(clock) = self.sync.id("minecraft:world_clock", &name)
                 {
-                    self.broadcast_level(&C::SetTime(play::SetTime {
-                        game_time: world.game_time,
-                        clocks: vec![play::ClockState {
-                            clock,
-                            total_ticks: total,
-                            partial_tick: 0.0,
-                            rate: level_rate,
-                        }],
-                    }));
+                    self.broadcast_clock(
+                        world,
+                        rate,
+                        &C::SetTime(play::SetTime {
+                            game_time: world.game_time,
+                            clocks: vec![play::ClockState {
+                                clock,
+                                total_ticks: total,
+                                partial_tick: 0.0,
+                                rate: level_rate,
+                            }],
+                        }),
+                    );
                 }
                 self.last_level_clock = (total, level_rate);
             }
@@ -2925,7 +3042,7 @@ impl Hub {
         let w = &world.weather;
         let (raining, rain, thunder) = self.weather;
         if w.raining != raining {
-            self.broadcast_level(&C::GameEvent(play::GameEvent {
+            self.broadcast_weather(&C::GameEvent(play::GameEvent {
                 event: if w.raining {
                     game_event::START_RAINING
                 } else {
@@ -2935,13 +3052,13 @@ impl Hub {
             }));
         }
         if (w.rain_level.1 - rain).abs() > f32::EPSILON {
-            self.broadcast_level(&C::GameEvent(play::GameEvent {
+            self.broadcast_weather(&C::GameEvent(play::GameEvent {
                 event: game_event::RAIN_LEVEL,
                 param: w.rain_level.1,
             }));
         }
         if (w.thunder_level.1 - thunder).abs() > f32::EPSILON {
-            self.broadcast_level(&C::GameEvent(play::GameEvent {
+            self.broadcast_weather(&C::GameEvent(play::GameEvent {
                 event: game_event::THUNDER_LEVEL,
                 param: w.thunder_level.1,
             }));
@@ -4846,6 +4963,7 @@ impl Hub {
         events: &mut Vec<HostEvent>,
     ) {
         let (frozen, (check, elytra_check)) = (self.ticking.1, self.movement_checks);
+        let loop_context = &self.loop_context;
         let to = [
             to[0].clamp(-3.0E7, 3.0E7),
             to[1].clamp(-2.0E7, 2.0E7),
@@ -4887,7 +5005,17 @@ impl Hub {
                         let v = m.velocity;
                         v.x * v.x + v.y * v.y + v.z * v.z
                     });
-                    if moved - expected > limit * f64::from(packets) {
+                    // `player_move_check` is not asked for a spectator, whom the collision
+                    // checks never refuse either.
+                    if moved - expected > limit * f64::from(packets)
+                        && (g.spectator()
+                            || !crate::move_gate::move_check_allowed(
+                                loop_context,
+                                g.uuid,
+                                &g.name,
+                                mod_api::MoveFail::TooQuickly,
+                            ))
+                    {
                         events.push(HostEvent::Warn(format!(
                             "{} moved too quickly! {},{},{}",
                             g.name,
@@ -5346,6 +5474,12 @@ impl Hub {
         let id = self.guests.update(i, |g| {
             // The old player leaves its level with its chunks (ChunkMap.removeEntity).
             super::chunk_watch::unwatch_all(&mut self.chunk_watches, g);
+            // A mod's weather and time for the player were the old level's (as `change_level`);
+            // a respawn in the same level keeps them.
+            if g.dimension != self.config.dimension {
+                g.weather_override = None;
+                g.time_override = None;
+            }
             // PlayerList.respawn: into the level in place (the respawn level).
             g.dimension = self.config.dimension.clone();
             // A new player: a mod's collision exclusions were the dead one's (arismoko/horizon#3717),
@@ -5525,6 +5659,9 @@ impl Hub {
             g.level_entered = self.ticks;
             // A mod's collision exclusions were the old level's (arismoko/horizon#3717).
             g.collision_exclusions.clear();
+            // A mod's weather and time for the player were the old level's.
+            g.weather_override = None;
+            g.time_override = None;
             // So were the blocks told under its ground claims, and their repair.
             g.claim_blocks = ghost_blocks::ClaimBlocks::entered(&g.dimension);
             // The load timer is not restarted: vanilla resets the client's loaded state on death and
