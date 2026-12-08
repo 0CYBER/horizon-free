@@ -88,8 +88,8 @@ fn download_with(
     let v = &pins.version;
     let versions = dir.join("versions").join(v);
     let manifest = versions.join(format!("{v}.json"));
-    fetch_manifest(pins, &manifest, fetch, log)?;
-    let manifest = read_json(&manifest)?;
+    let manifest: Value = serde_json::from_slice(&fetch_manifest(pins, &manifest, fetch, log)?)
+        .map_err(|e| format!("{}: {e}", manifest.display()))?;
     let client = &manifest["downloads"]["client"];
     // A version Horizon doesn't pin takes its client's sha1 from its version file, itself
     // checked against the sha1 Mojang's version list gives (`Pins::for_version`).
@@ -446,7 +446,7 @@ fn fetch_file(fetch: Fetch, file: &File) -> Result<Vec<u8>, String> {
 
 /// Downloads the files not already there, `jobs` at a time, with a line every second; stops at
 /// the first error, or between files once `cancel` is set.
-fn fetch_all(
+pub(crate) fn fetch_all(
     files: &[File],
     jobs: usize,
     fetch: Fetch,
