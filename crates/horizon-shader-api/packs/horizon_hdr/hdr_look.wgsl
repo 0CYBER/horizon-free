@@ -40,13 +40,14 @@ fn brightness(c: vec3<f32>) -> f32 {
 // How much a light source's pixel lifts, 0 to 1: its own brightness `y` before lighting through
 // its tier's window (1 low .. 4 very bright).
 fn hdr_lift(tier: u32, y: f32) -> f32 {
-    let t = clamp(tier, 1u, 4u) - 1u;
-    return smoothstep(HDR_LIFT_START[t], HDR_LIFT_FULL[t], y);
+    let start = select(HDR_LIFT_START.y, HDR_LIFT_START.x, tier <= 1u);
+    let full = select(HDR_LIFT_FULL.y, HDR_LIFT_FULL.x, tier <= 1u);
+    return smoothstep(start, full, y);
 }
 
 // Whether brightness `y` is past its tier's window: all of its lift.
 fn hdr_lifts_fully(tier: u32, y: f32) -> bool {
-    return y >= HDR_LIFT_FULL[clamp(tier, 1u, 4u) - 1u];
+    return y >= select(HDR_LIFT_FULL.y, HDR_LIFT_FULL.x, tier <= 1u);
 }
 
 // A pixel's mark, which carries its lift to `hdr_lit`: below 0.75, a band of 0.175 per tier

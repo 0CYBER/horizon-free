@@ -104,24 +104,28 @@ struct CitSlots {
     return vec4(c.rgb, 1.0);
 }
 // rendertype_end_portal.fsh (entity.wgsl has the same for portal blocks).
-const PORTAL_COLORS = array<vec3<f32>, 16>(
-    vec3(0.022087, 0.098399, 0.110818),
-    vec3(0.011892, 0.095924, 0.089485),
-    vec3(0.027636, 0.101689, 0.100326),
-    vec3(0.046564, 0.109883, 0.114838),
-    vec3(0.064901, 0.117696, 0.097189),
-    vec3(0.063761, 0.086895, 0.123646),
-    vec3(0.084817, 0.111994, 0.166380),
-    vec3(0.097489, 0.154120, 0.091064),
-    vec3(0.106152, 0.131144, 0.195191),
-    vec3(0.097721, 0.110188, 0.187229),
-    vec3(0.133516, 0.138278, 0.148582),
-    vec3(0.070006, 0.243332, 0.235792),
-    vec3(0.196766, 0.142899, 0.214696),
-    vec3(0.047281, 0.315338, 0.321970),
-    vec3(0.204675, 0.390010, 0.302066),
-    vec3(0.080955, 0.314821, 0.661491),
-);
+// Switch instead of a dynamically indexed constant array: older OpenGL drivers
+// (e.g. Intel HD 4000 ig7icd64.dll) crash in the GLSL compiler on dynamic array indexing.
+fn portal_color(i: i32) -> vec3<f32> {
+    switch i {
+        case 0: { return vec3(0.022087, 0.098399, 0.110818); }
+        case 1: { return vec3(0.011892, 0.095924, 0.089485); }
+        case 2: { return vec3(0.027636, 0.101689, 0.100326); }
+        case 3: { return vec3(0.046564, 0.109883, 0.114838); }
+        case 4: { return vec3(0.064901, 0.117696, 0.097189); }
+        case 5: { return vec3(0.063761, 0.086895, 0.123646); }
+        case 6: { return vec3(0.084817, 0.111994, 0.166380); }
+        case 7: { return vec3(0.097489, 0.154120, 0.091064); }
+        case 8: { return vec3(0.106152, 0.131144, 0.195191); }
+        case 9: { return vec3(0.097721, 0.110188, 0.187229); }
+        case 10: { return vec3(0.133516, 0.138278, 0.148582); }
+        case 11: { return vec3(0.070006, 0.243332, 0.235792); }
+        case 12: { return vec3(0.196766, 0.142899, 0.214696); }
+        case 13: { return vec3(0.047281, 0.315338, 0.321970); }
+        case 14: { return vec3(0.204675, 0.390010, 0.302066); }
+        default: { return vec3(0.080955, 0.314821, 0.661491); }
+    }
+}
 fn portal_sample(rect: vec4<f32>, p: vec4<f32>) -> vec3<f32> {
     let st = fract(p.xy / p.w);
     return textureSampleLevel(atlas, atlas_sampler, rect.xy + st * rect.zw, 0.0).rgb;
@@ -138,9 +142,9 @@ fn portal_layer(p: vec4<f32>, layer: f32) -> vec4<f32> {
 // RenderPipelines.END_PORTAL (WinScreen's poem background): end_sky and 15
 // layers of end_portal.png.
 @fragment fn fs_end_portal(in: Out) -> @location(0) vec4<f32> {
-    var c = portal_sample(hud.end_portal[0], in.proj) * PORTAL_COLORS[0];
+    var c = portal_sample(hud.end_portal[0], in.proj) * portal_color(0);
     for (var i = 0; i < 15; i++) {
-        c += portal_sample(hud.end_portal[1], portal_layer(in.proj, f32(i + 1))) * PORTAL_COLORS[i];
+        c += portal_sample(hud.end_portal[1], portal_layer(in.proj, f32(i + 1))) * portal_color(i);
     }
     return vec4(c, 1.0);
 }
