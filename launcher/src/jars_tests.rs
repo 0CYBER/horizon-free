@@ -515,3 +515,47 @@ fn a_dedicated_server_never_fetches_a_jar_that_takes_no_data_while_play_does() {
     assert_eq!(missing.len(), 1);
     assert_eq!(missing[0].jar, jar);
 }
+
+/// A native build made before an OVERWRITE mixin had to pin its target's fingerprint (#20554)
+/// still starts: the mod it compiled is not refused by the newer rule at launch (#21360). A new
+/// build reads the same package under every rule and refuses it.
+#[test]
+fn an_older_builds_unpinned_overwrite_mixin_does_not_stop_its_launch() {
+    use horizon_platform::mod_package::mod_list::NATIVE_DIR;
+    let root = Scratch::new();
+    let game = root.0.join("game");
+    let bin = root.0.join("bin");
+    fs::create_dir_all(&game).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("horizon-client");
+    fs::write(&program, b"synthetic executable placeholder: never run").unwrap();
+    let built = package(&bin.join(NATIVE_DIR), "aerobatica", Vec::new(), true);
+    let manifest = built.join("horizon-mod.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str(
+        "[[native.mixin]]
+id='turn-handler'
+target='game::Game::tick'
+kind='OVERWRITE'
+helper='src/lib.rs'
+",
+    );
+    fs::write(&manifest, text).unwrap();
+    let mut command = std::process::Command::new(&program);
+    command
+        .current_dir(&game)
+        .env("HORIZON_HOME", root.0.join("cache"));
+    prepare_launch(
+        &mut command,
+        &Default::default(),
+        Permission::headless(false),
+    )
+    .unwrap();
+    let error = horizon_platform::mod_package::Package::read(&built)
+        .err()
+        .unwrap();
+    assert!(
+        error.contains("E_MIXIN_INVALID: aerobatica:turn-handler: invalid fingerprint"),
+        "{error}"
+    );
+}

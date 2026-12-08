@@ -138,16 +138,19 @@ pub fn horizon_label(version: &str) -> String {
     }
 }
 
-/// The native mods turned on in game folder `home`, read from their `.hmod`s. One that can't be
-/// read always counts, with its file name and no version, so it needs a build (which says why):
-/// the on/off list is keyed by the manifest id, which an unreadable file can't give. One that
+/// The native mods turned on in game folder `home`, read from their `.hmod`s as a build that
+/// holds them reads them ([`Rules::Built`](horizon_platform::mod_package::manifest::Rules::Built)):
+/// a mod an older build compiled still matches that build; a new build checks it under every
+/// rule. One that can't be read always counts, with its file name and no version, so it needs a
+/// build (which says why): the on/off list is keyed by the manifest id, which an unreadable file can't give. One that
 /// declares the removed `[[inject]]` gives its id ([`retired_inject`]) and counts only when on. One
 /// in the format from before the SDK never counts: no build can take it
 /// (`native_mods::stage_installed`).
 pub fn enabled(home: &Path) -> Vec<Mod> {
     let mut out = Vec::new();
     for path in hmods(home) {
-        match horizon_platform::mod_package::index::native::Bundle::read(&path) {
+        use horizon_platform::mod_package::{index::native::Bundle, manifest::Rules};
+        match Bundle::read_with(&path, Rules::Built) {
             Ok(b) => {
                 if java::is_enabled(home, &b.manifest.id) {
                     let digest =
@@ -878,17 +881,23 @@ capabilities = ['registries']
     /// `<file>.hmod` in `home`'s native folder: a package whose id is the TOML value `id`, with
     /// `[[inject]]` when `inject`.
     fn write_hmod(home: &Path, file: &str, id: &str, inject: bool) {
+        let rows = if inject {
+            "[[inject]]\nid = 'tick'\nat = 'game::tick'\nkind = 'head'\nwith = 'tick'\n"
+        } else {
+            ""
+        };
+        write_hmod_rows(home, file, id, rows);
+    }
+
+    /// [`write_hmod`] with `rows` after the `[native]` table.
+    fn write_hmod_rows(home: &Path, file: &str, id: &str, rows: &str) {
         use std::io::Write;
         let folder = home.join(native_mods::INSTALLED);
         fs::create_dir_all(&folder).unwrap();
         let pin = "a".repeat(40);
-        let mut manifest = format!(
-            "id = {id}\nname = 'Tick'\nversion = '1.0'\napi = '0.2'\ncapabilities = ['registries']\n[native]\ngame = '26.3'\nhorizon = '{pin}'\nmixins = '{pin}'\n"
+        let manifest = format!(
+            "id = {id}\nname = 'Tick'\nversion = '1.0'\napi = '0.2'\ncapabilities = ['registries']\n[native]\ngame = '26.3'\nhorizon = '{pin}'\nmixins = '{pin}'\n{rows}"
         );
-        if inject {
-            manifest +=
-                "[[inject]]\nid = 'tick'\nat = 'game::tick'\nkind = 'head'\nwith = 'tick'\n";
-        }
         let mut zip =
             zip::ZipWriter::new(fs::File::create(folder.join(format!("{file}.hmod"))).unwrap());
         for (name, bytes) in [
@@ -904,6 +913,40 @@ capabilities = ['registries']
             zip.write_all(bytes.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    /// A mod an older build compiled with an OVERWRITE mixin that pins no fingerprint (before
+    /// #20554) still matches that build, so Play starts the build instead of making a new one
+    /// that would refuse the mod (#21360).
+    #[test]
+    fn an_older_builds_unpinned_overwrite_mod_matches_its_build() {
+        let home = tempfile::tempdir().unwrap();
+        write_hmod_rows(
+            home.path(),
+            "aerobatica",
+            "'aerobatica'",
+            "[[native.mixin]]\nid = 'turn-handler'\ntarget = 'game::Game::tick'\nkind = 'OVERWRITE'\nhelper = 'src/lib.rs'\n",
+        );
+        java::set_enabled(home.path(), "aerobatica", true).unwrap();
+        let on = enabled(home.path());
+        let digest = on.first().and_then(|m| m.2.clone());
+        assert!(digest.is_some(), "{on:?}");
+        let built = [("aerobatica".to_owned(), "1.0".to_owned(), digest)];
+        assert_eq!(state(&on, Some(built.as_slice())), State::UpToDate);
+        let undigested = [("aerobatica".to_owned(), "1.0".to_owned(), None)];
+        assert_eq!(state(&on, Some(undigested.as_slice())), State::UpToDate);
+
+        // Other files at the same version are another mod than the one built.
+        write_hmod_rows(
+            home.path(),
+            "aerobatica",
+            "'aerobatica'",
+            "[[native.mixin]]\nid = 'turn-handler-2'\ntarget = 'game::Game::tick'\nkind = 'OVERWRITE'\nhelper = 'src/lib.rs'\n",
+        );
+        assert_eq!(
+            state(&enabled(home.path()), Some(built.as_slice())),
+            State::Outdated
+        );
     }
 
     #[test]

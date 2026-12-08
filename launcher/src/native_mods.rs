@@ -569,7 +569,15 @@ pub(crate) fn stage_installed(home: &Path, out: PathBuf) -> Result<Option<PathBu
                         &[("id", &id), ("file", &path.display().to_string())],
                     ));
                 }
-                None => return Err(format!("{}: {e}", path.display())),
+                // Not left out: the build's left-out record and its world guard (`guard_worlds`)
+                // are keyed by the manifest id, which this file can't give. The Mods page lists
+                // the file, with this error, so it can be removed.
+                None => {
+                    return Err(crate::i18n::trf(
+                        "{file}: {error}\nRemove it on the Mods page, or install a version of it that fixes this, then build again.",
+                        &[("file", &path.display().to_string()), ("error", &e)],
+                    ));
+                }
             },
         };
         if !crate::browser::java::is_enabled(home, &bundle.manifest.id) {

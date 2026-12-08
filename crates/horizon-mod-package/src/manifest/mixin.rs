@@ -128,7 +128,11 @@ impl fmt::Display for MixinError {
 impl std::error::Error for MixinError {}
 
 impl Mixin {
-    pub(super) fn check_all(entries: &[Self], mod_id: &str) -> Result<(), MixinError> {
+    pub(super) fn check_all(
+        entries: &[Self],
+        mod_id: &str,
+        rules: super::Rules,
+    ) -> Result<(), MixinError> {
         for entry in entries {
             let id = format!("{mod_id}:{}", entry.id);
             let invalid = |field, fix| MixinError::Invalid {
@@ -158,6 +162,8 @@ impl Mixin {
                 (Kind::Overwrite, Some(fp))
                     if fp.len() == 64
                         && fp.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => {}
+                // A build made before the pin was required compiled this row without one.
+                (Kind::Overwrite, None) if rules == super::Rules::Built => {}
                 (Kind::Overwrite, _) => {
                     return Err(invalid(
                         "fingerprint",
@@ -430,5 +436,16 @@ mod tests {
             error.contains("E_MIXIN_INVALID: sample:autosave: invalid fingerprint;"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_built_mod_keeps_an_overwrite_mixin_from_before_the_pin_was_required() {
+        let overwrite = ROW.replace("kind='MODIFY_EXPRESSION_VALUE'", "kind='OVERWRITE'");
+        let text = format!("{HEADER}{}{overwrite}", native());
+        let built = Manifest::parse_with(&text, crate::manifest::Rules::Built).unwrap();
+        assert_eq!(built.native.unwrap().mixin[0].fingerprint, None);
+        // A pin it does carry is still checked.
+        let malformed = format!("{text}fingerprint='{}'\n", "A".repeat(64));
+        assert!(Manifest::parse_with(&malformed, crate::manifest::Rules::Built).is_err());
     }
 }

@@ -273,9 +273,14 @@ pub struct Bundle {
 
 impl Bundle {
     pub fn read(path: &Path) -> Result<Self, String> {
+        Self::read_with(path, crate::manifest::Rules::Current)
+    }
+
+    /// [`Self::read`] under `rules`.
+    pub fn read_with(path: &Path, rules: crate::manifest::Rules) -> Result<Self, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let package = crate::Package::read_zip(&mut zip)?;
+        let package = crate::Package::read_zip_with(&mut zip, rules)?;
         if !package.is_native() {
             return Err("not a native package".into());
         }
