@@ -33,8 +33,23 @@ impl Dab {
     /// player is `distance_squared`: 1 within the start distance, else `d² >> mod` between 1 and
     /// the maximum (Pufferfish's formula, on whole squared distances).
     pub fn interval(&self, distance_squared: f64) -> i64 {
+        self.interval_from(distance_squared, self.start_squared)
+    }
+
+    /// [`Self::interval`] for a mob a mod gave its own start distance (`BehaviourFlags::activation_range`,
+    /// in blocks; a non-finite or negative one counts as 0).
+    pub fn interval_within(&self, distance_squared: f64, start: f64) -> i64 {
+        let start = if start.is_finite() {
+            start.max(0.0)
+        } else {
+            0.0
+        };
+        self.interval_from(distance_squared, (start * start) as i64)
+    }
+
+    fn interval_from(&self, distance_squared: f64, start_squared: i64) -> i64 {
         let d2 = distance_squared as i64; // saturates for huge and NaN values
-        if d2 <= self.start_squared {
+        if d2 <= start_squared {
             return 1;
         }
         (d2 >> self.dist_mod).clamp(1, self.max_tick_freq)
@@ -126,6 +141,13 @@ pub(super) fn step(
         super::happy_ghast::ensure_setup(m, Some(w));
     }
     // Then the rest of `serverAiStep`: the navigation follows its path, the controls carry it out.
+    navigation_and_controls(m, w, events);
+}
+
+/// What `Mob.serverAiStep` does after the decisions: the navigation follows its path and the
+/// move, look and jump controls carry it out. A far mob under DAB runs only this, and so does a
+/// `NoAI` mob whose navigation ticks (`BehaviourFlags::navigation_ticks`).
+pub(super) fn navigation_and_controls(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     let frozen = super::creaking::is_creaking(m) && !super::creaking::can_move(m);
     if !frozen && !super::bee::pollinating(m) {
         m.nav_tick(w);
@@ -161,7 +183,10 @@ fn count_turn(m: &mut Mob) {
 
 fn runs_ai_with(dab: &Dab, m: &Mob, nearest: Option<Vec3>) -> bool {
     let distance_squared = nearest.map_or(f64::INFINITY, |p| p.distance_squared(m.position));
-    let interval = dab.interval(distance_squared);
+    let interval = match m.behaviour.activation_range {
+        Some(start) => dab.interval_within(distance_squared, start),
+        None => dab.interval(distance_squared),
+    };
     // The exemptions are looked up only for a mob that would skip.
     interval == 1 || i64::from(m.age) % interval == 0 || exempt(m)
 }
@@ -237,6 +262,30 @@ mod tests {
         let turns = full_selector_turns(&mut m, 60.0);
         assert_eq!(turns.len(), 20);
         assert_eq!(turns.iter().filter(|full| **full).count(), 10);
+    }
+
+    #[test]
+    fn a_start_distance_of_a_mods_own_replaces_the_settings_for_one_mob() {
+        let d = |blocks: f64, start: f64| DEFAULTS.interval_within(blocks * blocks, start);
+        assert_eq!(d(60.0, 100.0), 1, "inside its own range");
+        assert_eq!(d(60.0, 60.0), 1, "at it");
+        assert_eq!(d(60.0, 59.0), 14, "past it");
+        assert_eq!(d(60.0, 0.0), 14);
+        assert_eq!(d(60.0, -5.0), 14, "a negative range counts as 0");
+        assert_eq!(d(60.0, f64::NAN), 14, "so does one that is no number");
+        assert_eq!(d(5.0, 0.0), 1, "the formula still raises 1");
+    }
+
+    #[test]
+    fn a_mob_with_an_activation_range_runs_its_ai_by_that_range() {
+        let mut m = evoker();
+        assert_eq!(deciding(&mut m, 60.0), 20, "the setting's 12 blocks");
+        m.behaviour.activation_range = Some(100.0);
+        assert_eq!(deciding(&mut m, 60.0), 280, "inside its own range");
+        m.behaviour.activation_range = Some(10.0);
+        assert_eq!(deciding(&mut m, 60.0), 20);
+        m.behaviour.activation_range = None;
+        assert_eq!(deciding(&mut m, 60.0), 20, "the setting's again");
     }
 
     #[test]

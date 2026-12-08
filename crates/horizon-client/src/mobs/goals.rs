@@ -860,9 +860,13 @@ impl Mob {
         }
         match who {
             Who::Player => self.spares_players(w),
-            Who::Mob(id) => w
-                .seen(id)
-                .is_some_and(|s| refuses_attack_type(self.species(), s.species)),
+            Who::Mob(id) => {
+                // `Mob.canAttack` refuses a Ghast for every mob (`refuses_attack_type`), and a mod can
+                // switch a mob out of every selector (`BehaviourFlags::untargetable`).
+                w.seen(id).is_some_and(|s| {
+                    !s.targetable || refuses_attack_type(self.species(), s.species)
+                })
+            }
         }
     }
     /// The setter's own refusal (arismoko/horizon#1175), one rule both the write handle and
@@ -1782,6 +1786,7 @@ impl Goal for NearestTarget {
                 let w = cx.w;
                 let accepts = move |s: &Seen| {
                     s.id != id
+                        && s.targetable
                         && !s.playing_dead
                         && !illager_spares(attacker, s)
                         && !refuses_attack_type(attacker, s.species)

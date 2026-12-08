@@ -1224,7 +1224,14 @@ fn ai_and_finish_tick(
         // tick's move) and pushEntities still runs, so a NoAI mob pushes what
         // it overlaps (and is pushed back by its own push).
         drop_tiny_motion(m);
-        m.apply_effects_from_blocks(w, events);
+        // A mod asked this mob's navigation and move control to run on (`BehaviourFlags::
+        // navigation_ticks`): what `serverAiStep` does after the decisions, then the jump and
+        // `travel` of `aiStep`, as an AI mob's tick has them, and the same order.
+        if m.behaviour.navigation_ticks && m.alive() && !m.ai.ai_paused {
+            no_ai_navigation_step(m, w, level, events);
+        } else {
+            m.apply_effects_from_blocks(w, events);
+        }
         push_entities(m, w, level, events);
         ageable_step(m, w, level, events);
         animal_step(m, events);
@@ -2537,6 +2544,29 @@ fn witch_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
             .is_some_and(|t| t.position.distance_squared(m.position) > 121.0);
         super::witch::ai_step(m, w.loop_context, events, far);
     }
+}
+
+/// A `NoAI` mob whose navigation ticks: `PathNavigation.tick`, the move, look and jump controls,
+/// and the travel they drive. Neither the goals nor the brains run, so only a path or move a mod
+/// issued is followed.
+fn no_ai_navigation_step(
+    m: &mut Mob,
+    w: &MobWorld,
+    level: &mut DamageLevel<'_>,
+    events: &mut Vec<MobEvent>,
+) {
+    m.ai.xxa *= 0.98;
+    m.ai.zza *= 0.98;
+    super::dab::navigation_and_controls(m, w, events);
+    m.handle_jumping(w);
+    let input = Vec3::new(
+        f64::from(m.ai.xxa),
+        f64::from(m.ai.yya),
+        f64::from(m.ai.zza),
+    );
+    m.travel(w, level, input, events);
+    hurt_teleports(m, w, events);
+    m.apply_effects_from_blocks(w, events);
 }
 
 /// LivingEntity.aiStep (and Mob/AgeableMob/Animal additions).

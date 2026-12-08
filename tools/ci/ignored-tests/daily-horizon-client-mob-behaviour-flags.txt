@@ -1,0 +1,7 @@
+# A mob's behaviour switches for mods (targetable, leashable, navigation ticks, ranges).
+horizon-client game::native_behaviour_flags::tests::a_no_ai_mob_walks_a_mods_path_only_while_its_navigation_ticks lib daily resources
+horizon-client game::native_behaviour_flags::tests::a_refused_lead_is_refused_to_players_but_not_to_a_mods_leash_to lib daily resources
+horizon-client game::native_behaviour_flags::tests::an_untargetable_mob_is_not_a_valid_target lib daily resources
+horizon-client game::native_behaviour_flags::tests::the_switches_read_back_and_refuse_what_is_no_mob lib daily resources
+horizon-client-lib mobs::behaviour_flags::tests::a_lead_a_mod_refused_is_refused_and_allowing_it_restores_the_species_rule lib daily resources
+horizon-client-lib mobs::behaviour_flags::tests::an_untargetable_mob_is_spared_as_a_target lib daily resources

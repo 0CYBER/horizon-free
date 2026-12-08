@@ -567,6 +567,28 @@ pub trait EntitiesBackend {
     #[access(WorldOnly)]
     fn entity_is_silent(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.
+    /// Whether other mobs' target selection may pick the mob (Horizon's own switch, set with
+    /// `set_targetable`; a mob is targetable until a mod says otherwise). None for anything
+    /// but a mob.
+    #[access(WorldOnly)]
+    fn entity_targetable(&self, entity: EntityRef) -> Option<bool>;
+    /// Side: server.
+    /// Whether a mod left a player's lead allowed on the mob (`set_leashable`; true until a mod
+    /// says otherwise). It is the switch only: a species that takes no lead in vanilla stays
+    /// refused whatever it reads. None for anything but a mob.
+    #[access(WorldOnly)]
+    fn entity_leashable(&self, entity: EntityRef) -> Option<bool>;
+    /// Side: server.
+    /// The tracking range, in blocks, a mod gave the mob with `set_tracking_range`. None for a
+    /// mob that has the type's, and for anything but a mob.
+    #[access(WorldOnly)]
+    fn entity_tracking_range(&self, entity: EntityRef) -> Option<f64>;
+    /// Side: server.
+    /// The activation range, in blocks, a mod gave the mob with `set_activation_range`. None for
+    /// a mob that has the setting's, and for anything but a mob.
+    #[access(WorldOnly)]
+    fn entity_activation_range(&self, entity: EntityRef) -> Option<f64>;
+    /// Side: server.
     /// Returns the mob's persistent glowing tag (`Entity.hasGlowingTag`).
     #[access(WorldOnly)]
     fn entity_glowing(&self, entity: EntityRef) -> Option<bool>;
@@ -1041,6 +1063,39 @@ pub trait EntitiesBackendMut {
     /// False for the other kinds.
     #[access(WorldOnly)]
     fn entity_set_silent(&mut self, entity: EntityRef, silent: bool) -> bool;
+    /// Side: server.
+    /// Takes the mob out of (`false`) or back into every other mob's target selection: the
+    /// nearest-attackable and hurt-by target goals skip it, a target another mob holds on it
+    /// is dropped at its next check, and `mob_set_target` on it is refused as for any invalid
+    /// target. Horizon's own switch, not vanilla's; transient, never saved with the mob.
+    /// Brain-backed species pick targets through their sensors, which this does not reach.
+    /// False for anything but a mob.
+    #[access(WorldOnly)]
+    fn entity_set_targetable(&mut self, entity: EntityRef, targetable: bool) -> bool;
+    /// Side: server.
+    /// Refuses (`false`) or allows again a player's lead on the mob (`Mob.canBeLeashed`'s
+    /// answer to a lead put on by a player). `entity_leash_to` skips `canBeLeashed`, as in
+    /// vanilla, so a mod can still put a lead on a mob it refuses; a lead the mob already
+    /// holds is kept. Allowing it again restores vanilla's rule for the species, it does not
+    /// let a species lead that vanilla refuses. Transient, never saved. False for anything
+    /// but a mob.
+    #[access(WorldOnly)]
+    fn entity_set_leashable(&mut self, entity: EntityRef, leashable: bool) -> bool;
+    /// Side: server.
+    /// Gives the mob its own tracking range in blocks (`None`: the type's again): the
+    /// distance within which a client is sent the mob, still capped by the client's view
+    /// distance and scaled by `entity-broadcast-range-percentage`. Transient, never saved.
+    /// False for a range that is not finite or is negative, and for anything but a mob.
+    #[access(WorldOnly)]
+    fn entity_set_tracking_range(&mut self, entity: EntityRef, blocks: Option<f64>) -> bool;
+    /// Side: server.
+    /// Gives the mob its own activation range in blocks (`None`: the setting's again): the
+    /// distance to the nearest player within which it runs its full AI every tick under
+    /// dynamic activation of brain (`[entities] dab`; with it off every mob runs its AI at any
+    /// distance and the range changes nothing). Transient, never saved. False for a range that
+    /// is not finite or is negative, and for anything but a mob.
+    #[access(WorldOnly)]
+    fn entity_set_activation_range(&mut self, entity: EntityRef, blocks: Option<f64>) -> bool;
     /// Side: server.
     /// Sets the mob's persistent glowing tag (`Entity.setGlowingTag`). Returns false for players and guests.
     #[access(WorldOnly)]

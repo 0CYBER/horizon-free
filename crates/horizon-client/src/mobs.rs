@@ -15,6 +15,7 @@ pub mod armor;
 pub mod axolotl;
 pub mod bat;
 pub mod bee;
+pub mod behaviour_flags;
 pub mod body_anim;
 pub mod brain;
 pub mod breeze;
@@ -1613,6 +1614,8 @@ pub struct Mob {
     pub standing_on: Option<String>,
     /// `NoAI`: no goals and no movement.
     pub no_ai: bool,
+    /// What a mod switched on this mob; not saved (`behaviour_flags`).
+    pub behaviour: behaviour_flags::BehaviourFlags,
     /// `Silent`.
     pub silent: bool,
     /// `Invulnerable`: immune to damage (but not to `/kill`).
@@ -2965,6 +2968,7 @@ impl Mob {
             owner: m.extra.owner,
             invisible: m.invisible || m.has_effect("minecraft:invisibility"),
             hostile: m.is_enemy(),
+            targetable: !m.behaviour.untargetable,
             target: m.ai.target,
             health: m.health,
             variant: m.extra.variant,
@@ -3874,6 +3878,7 @@ impl Mob {
             supporting: None,
             standing_on: None,
             no_ai: false,
+            behaviour: Default::default(),
             silent: false,
             invulnerable_flag: false,
             attacker_aim: None,
