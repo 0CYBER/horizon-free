@@ -18,7 +18,7 @@ pub trait HttpServerHost {
     /// 1024, at most 8192) bounds the body. `timeout_seconds` (default 10, at most 30) is one deadline for the whole
     /// request, resolving, connecting, TLS and the body: the request is over by then, as a `Timeout` failure at
     /// worst. The deadline is the request's, not the hook's: the answer is handed over at a later tick, so
-    /// `http_response` can run after it, while the server is paused or when the answer waits for a later tick.
+    /// `http_response` can run after it, when a pause or the tick budget holds the answer for a later tick.
     ///
     /// Refused with `NotInMod` outside a mod's hook, `NotPermitted` without the package's declaration (also on a
     /// client and for an unidentified caller), `InvalidUrl` for anything but an absolute `http` or `https` URL

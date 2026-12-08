@@ -3,7 +3,6 @@
 //! server admin's `[mod_http]` table in `server.toml` (`horizon_server_files::mod_http`) together with the `[native]
 //! http` of the mod's own loaded package; both must say yes, and by default neither does.
 use super::Game;
-use horizon_mod_package::manifest::Manifest;
 use horizon_server_files::mod_http::{Allowed, ModHttp, ModHttpRule, Target, UrlRefusal};
 use mod_api::{HttpFailure, HttpOutcome, HttpRefusal, HttpTicket, MAX_PENDING_HTTP};
 use std::collections::{HashMap, VecDeque};
@@ -42,15 +41,6 @@ pub(super) fn rule_for(owner: &str) -> Option<ModHttpRule> {
         .unwrap_or_else(|e| e.into_inner())
         .rule(owner)
         .cloned()
-}
-
-/// Whether `caller` may use `http_get`: the package loaded for it, among `loaded` (the native packages checked
-/// against the compiled mods when the game started), declares `[native] http`. Another file with the same id, a
-/// package that is not running and another mod's declaration never count.
-fn http_granted<'a>(caller: &str, mut loaded: impl Iterator<Item = &'a Manifest>) -> bool {
-    loaded.any(|manifest| {
-        manifest.id == caller && manifest.native.as_ref().is_some_and(|native| native.http)
-    })
 }
 
 /// The process-wide count of active requests, in all and per mod.
@@ -397,11 +387,8 @@ impl Game<'_> {
         token: u64,
     ) -> Result<HttpTicket, HttpRefusal> {
         let owner = mod_api::content::crash::current_native_mod().ok_or(HttpRefusal::NotInMod)?;
-        let loaded = self.mods.native.packages().iter().map(|package| &package.manifest);
-        let granted =
-            http_granted(owner, loaded) && !self.settings.mods.disabled.contains(owner);
-        // Only a server makes requests for its mods.
-        if self.remote.is_some() || !granted {
+        // The caller's own loaded package grants it (`native_grant`); only a server makes requests for its mods.
+        if self.remote.is_some() || self.native_grant(|native| native.http).is_none() {
             log::warn!("mod {owner}: http_get: refused (no `[native] http` in its loaded package)");
             return Err(HttpRefusal::NotPermitted);
         }
@@ -488,8 +475,8 @@ mod tests {
         fetch("test", &allowed, max_body, Instant::now() + timeout, system_resolve, &slot)
     }
 
-    fn manifest(text: &str) -> Manifest {
-        Manifest::parse(text).unwrap()
+    fn manifest(text: &str) -> horizon_mod_package::Manifest {
+        horizon_mod_package::Manifest::parse(text).unwrap()
     }
 
     /// The grant is the caller's own loaded package: another loaded mod's declaration, or a package without it,
@@ -506,10 +493,12 @@ mod tests {
         let with = manifest(&format!("{}{native}http=true\n", head("asker")));
         let without = manifest(&format!("{}{native}", head("asker")));
         let other = manifest(&format!("{}{native}http=true\n", head("other")));
-        assert!(http_granted("asker", [&other, &with].into_iter()));
-        assert!(!http_granted("asker", [&other, &without].into_iter()));
-        assert!(!http_granted("asker", [&other].into_iter()));
-        assert!(!http_granted("asker", std::iter::empty()));
+        let http = |native: &horizon_mod_package::manifest::Native| native.http;
+        use crate::game::native_world_request::grant_from;
+        assert!(grant_from(Some("asker"), [&other, &with], |_| false, http).is_some());
+        assert!(grant_from(Some("asker"), [&other, &without], |_| false, http).is_none());
+        assert!(grant_from(Some("asker"), [&other], |_| false, http).is_none());
+        assert!(grant_from(Some("asker"), std::iter::empty(), |_| false, http).is_none());
     }
 
     /// A request is answered later, with its ticket and token, the status and the whole body; a 404 is a response.
