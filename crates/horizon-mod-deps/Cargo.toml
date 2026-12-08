@@ -34,6 +34,15 @@ yaml-rust2 = { version = "0.13", default-features = false, optional = true }
 gif = { version = "0.14", optional = true }
 # Snappy compression (raw and framed), no dependencies.
 snap = { version = "1", optional = true }
+# PostgreSQL client, blocking (a Bukkit plugin's postgresql storage). `with-chrono-0_4` maps timestamps to the
+# chrono already in the lock. No TLS: a mod that needs it brings a rustls connector through the lock.
+postgres = { version = "0.19", default-features = false, features = ["with-chrono-0_4"], optional = true }
+# Official MongoDB driver, blocking `sync` API, TLS through the rustls + ring in the lock. `bson` is the document
+# type it takes and returns (the driver's `bson-3` feature selects the same major).
+mongodb = { version = "3", default-features = false, features = ["sync", "rustls-tls", "bson-3", "compat-3-3-0"], optional = true }
+bson = { version = "3", default-features = false, optional = true }
+# AMQP 0-9-1 client (RabbitMQ) on the tokio already in the lock, TLS through rustls + ring.
+lapin = { version = "4", default-features = false, features = ["tokio", "rustls--ring"], optional = true }
 
 [features]
 mysql = ["dep:mysql"]
@@ -45,7 +54,10 @@ sqlite = ["dep:rusqlite"]
 yaml = ["dep:yaml-rust2"]
 gif = ["dep:gif"]
 snappy = ["dep:snap"]
-all = ["mysql", "redis", "websocket", "opus", "quic", "sqlite", "yaml", "gif", "snappy"]
+postgres = ["dep:postgres"]
+mongodb = ["dep:mongodb", "dep:bson"]
+amqp = ["dep:lapin"]
+all = ["mysql", "redis", "websocket", "opus", "quic", "sqlite", "yaml", "gif", "snappy", "postgres", "mongodb", "amqp"]
 
 [lints]
 workspace = true
