@@ -11,8 +11,15 @@ else (videos, Discord and other community material) lives elsewhere.
 
 **Where to start: [playhorizon.dev/hub](https://playhorizon.dev/hub).** It shows what is being done now and next
 ([ROADMAP.md](ROADMAP.md) in the repository), the work board, good first tasks, and the forms to report a bug or
-suggest something. A merge request for a roadmap item carries its `roadmap:<id>` label; ideas go to the suggestion
-queue (the hub, or `/suggest` on Discord) rather than to issues, which are for bugs.
+suggest something. A merge request for a roadmap item carries its `roadmap:<id>` label.
+
+Where to report and suggest:
+
+- **A bug:** a GitLab issue.
+- **A hook or call your mod needs that the mod API lacks:** a GitLab issue titled `mod API: ...`, naming the call or
+  hook and what your mod does with it.
+- **Any other idea:** the suggestion queue (the hub, or `/suggest` and #suggestions on Discord), where others can vote
+  on it. A GitLab issue labelled `suggestion` works too.
 
 **Mod-related merge requests are opened here, like every other.** That covers the mod API, native hooks and events
 for mods, native mods, content mods (`.hmod`), mixins, wasm mods, `cargo horizon-mod`, `horizon-mods`, mod builds and
@@ -231,6 +238,6 @@ new pushes, we add it again.
 ## Talk to us
 
 [Discord](https://discord.gg/playhorizon) for questions and ideas, [issues](https://gitlab.com/horizon-rust/horizon/-/issues)
-for bugs. To take something on, `/claim` its issue ([above](#claim-before-you-start)).
+for bugs, mod API gaps and suggestions. To take something on, `/claim` its issue ([above](#claim-before-you-start)).
 
 How Horizon is run, and how people join the Team or lead a group: [GOVERNANCE.md](GOVERNANCE.md).
