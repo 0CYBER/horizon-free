@@ -25,7 +25,23 @@ impl fmt::Display for LaunchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Command { program, source } => write!(f, "{}: {source}", program.display()),
-            Self::Packages(error) => fmt::Display::fmt(error, f),
+            // The mod is compiled into the build, which can't start without its package: it
+            // can't be left out here, so the player is told which one and how to drop it.
+            Self::Packages(error) => {
+                let id = match error {
+                    packages::ReadError::Package { path, .. }
+                    | packages::ReadError::NotNative { path, .. } => path.file_name(),
+                    _ => None,
+                };
+                match id {
+                    Some(id) => f.write_str(&trf(
+                        "{error}
+The native mod {id} in this build can't be read. Turn it off or remove it on the Mods page and build again, or pick another version for this instance.",
+                        &[("error", &error.to_string()), ("id", &id.to_string_lossy())],
+                    )),
+                    None => fmt::Display::fmt(error, f),
+                }
+            }
             Self::Conflict(error) => f.write_str(&trf("SHA-512 {hash} names both {first_id} {first_version} and {second_id} {second_version}.", &[
                 ("hash", error.first.sha512()), ("first_id", error.first.id()), ("first_version", error.first.version()),
                 ("second_id", error.second.id()), ("second_version", error.second.version()),

@@ -1,5 +1,5 @@
 //! Canonical native package files shared by data preparation and engine validation.
-use crate::{Manifest, Package, mod_list::NATIVE_DIR};
+use crate::{Manifest, Package, manifest::Rules, mod_list::NATIVE_DIR};
 use std::{
     fmt,
     path::{Path, PathBuf},
@@ -34,17 +34,23 @@ impl std::error::Error for ReadError {}
 /// Read data candidates beneath `executable`'s adjacent `horizon-native-mods/` directory.
 /// This does not read the build record or establish compiled membership or identity. An empty
 /// result is not proof of a vanilla program: the engine must validate its own embedded inventory.
+/// The packages are read as [`Rules::Built`]: an older build's mods are not refused by a rule
+/// that came after it was made, which its program applies for itself.
 pub fn adjacent_manifests(executable: &Path) -> Result<Vec<AdjacentManifest>, ReadError> {
     crate::find(&executable.with_file_name(NATIVE_DIR))
         .into_iter()
         .filter(|path| path.is_dir())
-        .map(|path| read_native(&path))
+        .map(|path| read_as(&path, Rules::Built))
         .collect()
 }
 
 /// The same package boundary for a known canonical path. The caller owns compiled-identity checks.
 pub fn read_native(path: &Path) -> Result<AdjacentManifest, ReadError> {
-    let package = Package::read(path).map_err(|reason| ReadError::Package {
+    read_as(path, Rules::Current)
+}
+
+fn read_as(path: &Path, rules: Rules) -> Result<AdjacentManifest, ReadError> {
+    let package = Package::read_with(path, rules).map_err(|reason| ReadError::Package {
         path: path.to_owned(),
         reason,
     })?;
