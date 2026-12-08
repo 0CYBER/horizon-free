@@ -689,3 +689,250 @@ fn a_folder_missing_a_library_is_passed_over() {
     assert_eq!(pick(&[], true), Resolved::Folder(partial.clone()));
     assert!(mojang.urls.lock().unwrap().is_empty());
 }
+
+const FREETYPE: &[u8] = b"lwjgl-freetype 3.4.3";
+const FREETYPE_PATH: &str = "org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3.jar";
+
+/// A made-up 26.3 version file listing the fixtures' `org/lib/1/lib-1.jar` and lwjgl-freetype,
+/// each with its URL, and the pins for it.
+fn freetype_manifest() -> (Vec<u8>, Pins) {
+    let manifest = format!(
+        r#"{{"id": "26.3", "libraries": [
+        {{"name": "org.lib:lib:1", "downloads": {{"artifact": {{"path": "org/lib/1/lib-1.jar",
+            "sha1": "{}", "size": 3, "url": "https://libraries.minecraft.net/org/lib/1/lib-1.jar"}}}}}},
+        {{"name": "org.lwjgl:lwjgl-freetype:3.4.3", "downloads": {{"artifact": {{"path": "{FREETYPE_PATH}",
+            "sha1": "{}", "size": {}, "url": "{}"}}}}}}]}}"#,
+        sha1_hex(b"lib"),
+        sha1_hex(FREETYPE),
+        FREETYPE.len(),
+        freetype_url()
+    );
+    let pins = Pins::read(&serde_json::json!({ "minecraft": {
+        "version": "26.3",
+        "client_sha1": sha1_hex(CLIENT),
+        "manifest_sha1": sha1_hex(manifest.as_bytes()),
+    }}))
+    .unwrap();
+    (manifest.into_bytes(), pins)
+}
+
+fn freetype_url() -> String {
+    format!("https://libraries.minecraft.net/{FREETYPE_PATH}")
+}
+
+/// A Prism Launcher root with the client jar, the fixtures' library and the Mojang-patched
+/// lwjgl-freetype (`3.4.3-mojang-2.15.0.3`) Prism keeps instead of 26.3's.
+fn prism_with_patched_freetype(s: &Scratch) -> PathBuf {
+    let jar = "libraries/com/mojang/minecraft/26.3/minecraft-26.3-client.jar";
+    let dir = s.launcher("PrismLauncher", "", jar);
+    s.write(
+        "PrismLauncher/meta/net.minecraft/26.3.json",
+        br#"{"mainJar": {"name": "com.mojang:minecraft:26.3:client"}}"#,
+    );
+    s.write(
+        "PrismLauncher/libraries/org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0.3/lwjgl-freetype-3.4.3-mojang-2.15.0.3.jar",
+        b"patched",
+    );
+    dir
+}
+
+/// Prepare's own library import over the linked folder, as it runs after `resolve`.
+fn import_libraries(
+    linked: &Path,
+    manifest: &[u8],
+    imported: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    use horizon_platform::prepare::{artifacts, pyjson};
+    let manifest = pyjson::loads(std::str::from_utf8(manifest).unwrap())?;
+    artifacts::import_client_libraries(&linked.join("libraries"), &manifest, imported, "", &|_| {})
+}
+
+/// Prism Launcher keeps a Mojang-patched lwjgl-freetype (`3.4.3-mojang-2.15.0.3`), never the jar
+/// 26.3's version file lists (#21403). Preparing from it fetches just that library from the
+/// version file's URL, checked against its sha1, into the version's import, whether Prism lacks
+/// it or has other bytes at its path, and leaves Prism's folder as it was; Prepare's import then
+/// takes it. Offline, the folder is still linked and nothing is written: Prepare then names the
+/// missing library.
+#[test]
+fn a_library_a_linked_folder_lacks_or_patched_is_downloaded() {
+    let official = FREETYPE_PATH;
+    let url = freetype_url();
+    let (manifest, pins) = freetype_manifest();
+    let manifest = manifest.as_slice();
+    let version_file = format!(
+        "https://piston-meta.mojang.com/v1/packages/{}/26.3.json",
+        sha1_hex(manifest)
+    );
+    for (name, at_its_path, online) in [
+        ("lacks", false, true),
+        ("patched", true, true),
+        ("offline", false, false),
+    ] {
+        let s = Scratch::new(&format!("linked-library-{name}"));
+        let dir = prism_with_patched_freetype(&s);
+        if at_its_path {
+            s.write(&format!("PrismLauncher/libraries/{official}"), b"patched");
+        }
+        let linked = s.0.join("linked");
+        let imported = s.0.join("version/.local/minecraft/26.3");
+        let urls = Mutex::new(Vec::new());
+        let fetch = |u: &str| -> Result<Vec<u8>, String> {
+            urls.lock().unwrap().push(u.to_string());
+            if u == version_file {
+                Ok(manifest.to_vec())
+            } else if u == url && online {
+                Ok(FREETYPE.to_vec())
+            } else {
+                Err("offline".into())
+            }
+        };
+        let resolved =
+            resolve(&dir, &pins, &[], &linked, Some(&imported), &fetch, &|_| {}).unwrap();
+        assert_eq!(resolved, Resolved::Folder(linked.clone()), "{name}");
+        assert_eq!(
+            *urls.lock().unwrap(),
+            [version_file.clone(), url.clone()],
+            "{name}"
+        );
+        let copy = imported.join("libraries/client").join(official);
+        let missing = horizon_platform::prepare::artifacts::missing_library(
+            &linked.join("libraries"),
+            &linked.join("versions/26.3/26.3.json"),
+            Some(&imported),
+        );
+        if online {
+            assert_eq!(fs::read(&copy).unwrap(), FREETYPE, "{name}");
+            assert_eq!(missing, None, "{name}");
+        } else {
+            assert!(!copy.exists(), "{name}");
+            assert!(missing.is_some(), "{name}");
+        }
+        // Prism's own folder is the player's: nothing is written into it.
+        let theirs = dir.join("libraries").join(official);
+        if at_its_path {
+            assert_eq!(fs::read(&theirs).unwrap(), b"patched", "{name}");
+        } else {
+            assert!(!theirs.exists(), "{name}");
+        }
+        assert!(
+            !imported.join("libraries/client/org/lib").exists(),
+            "{name}"
+        );
+        // Prepare's import takes the downloaded copy, even past Prism's corrupt jar at its path.
+        let import = import_libraries(&linked, manifest, &imported);
+        if online {
+            assert!(import.unwrap().contains(&copy), "{name}");
+            assert_eq!(fs::read(&copy).unwrap(), FREETYPE, "{name}");
+        } else {
+            assert!(import.unwrap_err().starts_with("Missing "), "{name}");
+        }
+    }
+}
+
+/// A Prism Launcher root that keeps the pinned version file itself but lacks a library it lists
+/// is no complete folder, so one that is wins; with none, it is still linked and the library
+/// downloaded, never passed over for a download of the whole game (#21403).
+#[test]
+fn a_pinned_linked_folder_missing_a_library_is_the_fallback() {
+    let (manifest, pins) = freetype_manifest();
+    let s = Scratch::new("linked-fallback");
+    let dir = prism_with_patched_freetype(&s);
+    s.write("PrismLauncher/versions/26.3/26.3.json", &manifest);
+    let complete = s.launcher("minecraft", "", "versions/26.3/26.3.jar");
+    s.write("minecraft/versions/26.3/26.3.json", &manifest);
+    s.write(&format!("minecraft/libraries/{FREETYPE_PATH}"), FREETYPE);
+    let linked = s.0.join("linked");
+    let imported = s.0.join("version/.local/minecraft/26.3");
+    let urls = Mutex::new(Vec::new());
+    let fetch = |u: &str| -> Result<Vec<u8>, String> {
+        urls.lock().unwrap().push(u.to_string());
+        if u == freetype_url() {
+            Ok(FREETYPE.to_vec())
+        } else {
+            Err("offline".into())
+        }
+    };
+    let resolve_with = |known: &[(&'static str, PathBuf)]| {
+        resolve(
+            &dir,
+            &pins,
+            known,
+            &linked,
+            Some(&imported),
+            &fetch,
+            &|_| {},
+        )
+        .unwrap()
+    };
+    let known = [("Horizon's own download", complete.clone())];
+    assert_eq!(resolve_with(&known), Resolved::Folder(complete));
+    assert!(urls.lock().unwrap().is_empty());
+    assert_eq!(resolve_with(&[]), Resolved::Folder(linked.clone()));
+    assert_eq!(*urls.lock().unwrap(), [freetype_url()]);
+    let copy = imported.join("libraries/client").join(FREETYPE_PATH);
+    assert!(import_libraries(&linked, &manifest, &imported)
+        .unwrap()
+        .contains(&copy));
+}
+
+/// The download plan comes only from a version file that is the pinned one: a file swapped in
+/// the linked folder after it was checked names URLs and checksums Horizon never fetches.
+#[test]
+fn libraries_are_downloaded_only_for_the_pinned_version_file() {
+    let (manifest, pins) = freetype_manifest();
+    let swapped = String::from_utf8(manifest)
+        .unwrap()
+        .replace("\"id\": \"26.3\"", "\"id\": \"swapped\"");
+    let s = Scratch::new("linked-swapped");
+    let linked = s.0.join("linked");
+    s.write("linked/versions/26.3/26.3.json", swapped.as_bytes());
+    s.write("linked/libraries/org/lib/1/lib-1.jar", b"lib");
+    let imported = s.0.join("imported");
+    let urls = Mutex::new(Vec::new());
+    let fetch = |u: &str| -> Result<Vec<u8>, String> {
+        urls.lock().unwrap().push(u.to_string());
+        Ok(FREETYPE.to_vec())
+    };
+    download_libraries(&linked, &pins, &imported, &fetch, &|_| {});
+    assert!(urls.lock().unwrap().is_empty());
+    assert!(!imported.exists());
+}
+
+/// Two preparations of one version can download the same file at once: neither truncates nor
+/// renames the other's unfinished file.
+#[test]
+fn a_download_never_takes_over_another_ones_partial_file() {
+    let s = Scratch::new("partial");
+    let other = s.write("lib.jar.partial", b"another download");
+    write_file(&s.0.join("lib.jar"), b"jar").unwrap();
+    assert_eq!(fs::read(s.0.join("lib.jar")).unwrap(), b"jar");
+    assert_eq!(fs::read(&other).unwrap(), b"another download");
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 2);
+}
+
+/// A partial file already at a write's own name (another preparation's, or one a killed write
+/// left) is skipped, never truncated; a write whose rename fails leaves the target as it was and
+/// no partial file behind.
+#[test]
+fn a_partial_name_in_use_is_skipped_and_a_failed_rename_cleans_up() {
+    let s = Scratch::new("partial-names");
+    let pid = std::process::id();
+    let taken: Vec<PathBuf> = (0..2)
+        .map(|n| s.write(&format!(".lib.jar.partial-{pid}-{n}"), b"in use"))
+        .collect();
+    let writes = std::sync::atomic::AtomicUsize::new(0);
+    write_file_with(&s.0.join("lib.jar"), b"jar", &writes).unwrap();
+    assert_eq!(fs::read(s.0.join("lib.jar")).unwrap(), b"jar");
+    for file in &taken {
+        assert_eq!(fs::read(file).unwrap(), b"in use");
+    }
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+
+    // A folder where the file goes: the rename fails.
+    let target = s.0.join("dir.jar");
+    s.write("dir.jar/kept", b"kept");
+    assert!(write_file(&target, b"jar").is_err());
+    assert_eq!(fs::read(target.join("kept")).unwrap(), b"kept");
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 4);
+}

@@ -2511,10 +2511,10 @@ pub fn preparer(
     let reused = prepare::artifacts::reuse_imported(&dir, &|line| log(line.to_string()))?;
     let chosen = minecraft.to_path_buf();
     // Resolved even when the game files are reused: the assets still come from the install.
+    let pins = read_json(&dir.join("research-lock.json"))
+        .and_then(|lock| sources::Pins::read(&lock))
+        .ok_or("The version's research-lock.json doesn't pin the Minecraft files")?;
     let minecraft = {
-        let pins = read_json(&dir.join("research-lock.json"))
-            .and_then(|lock| sources::Pins::read(&lock))
-            .ok_or("The version's research-lock.json doesn't pin the Minecraft files")?;
         let own = data_dir().join("minecraft");
         let mut known = vec![("Horizon's own download", own.clone())];
         known.extend(
@@ -2598,7 +2598,17 @@ pub fn preparer(
         .join("server-jars")
         .join(format!("{version}.jar"));
     if !reused {
-        let json = crate::java_launch::read(&manifest)?;
+        // The server's URL and sha1 come from the version file's bytes read once and checked
+        // against the pins, not from a later read of the path.
+        let bytes = fs::read(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+        if !pins.manifests.contains(&sources::sha1_hex(&bytes)) {
+            return Err(format!(
+                "{} is not the pinned {version} version file",
+                manifest.display()
+            ));
+        }
+        let json: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", manifest.display()))?;
         let server = &json["downloads"]["server"];
         let artifact = crate::downloads::Artifact {
             url: server["url"]
