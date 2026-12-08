@@ -300,3 +300,16 @@ fn a_client_cannot_ack_show_or_ask_who_sees() {
         assert_eq!(ghost.sees(game, ghost), Err(Refusal::Client));
     });
 }
+/// `player.anti_xray_active` is false while no terrain view applies, and reads nothing for a
+/// stale handle and a fake player. The view's own selection is tested with the hub.
+#[test]
+#[ignore = "daily"]
+fn anti_xray_is_inactive_without_a_terrain_view() {
+    with_guests(|game| {
+        let a = game.player(12).unwrap();
+        assert_eq!(game.player_anti_xray_active(a), Some(false));
+        assert_eq!(game.player_anti_xray_active(stale(a)), None);
+        let machine = fake(game);
+        assert_eq!(game.player_anti_xray_active(machine), None);
+    });
+}

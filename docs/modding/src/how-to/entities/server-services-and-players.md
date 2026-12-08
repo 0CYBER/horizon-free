@@ -432,6 +432,26 @@ deletes a team and leaves its members with none. Teams are kept in the world's s
 members take the color in every client from the next tick's sync. A team handle resolves again on each call and goes
 stale when its team is removed or the world is opened again. Server only: a refused call changes nothing.
 
+`host.team_set_see_friendly_invisibles(team, false)` is `/team modify <team> seeFriendlyInvisibles`: whether members see their invisible teammates (a new team does). It returns whether the value changed, so the same value again, a stale team and a client all read `false`.
+
+## Spectator target
+
+`player.spectator_target(host)` is the entity a spectating player's view is on (`ServerPlayer.getCamera`, Paper's `Player#getSpectatorTarget`): `Some(Some(entity))` while they watch one, `Some(None)` through their own eyes (or through a camera that has no entity handle: a dragon part, primed TNT, a falling block), and `None` for a stale, offline or fake player and on a client. A voice-chat mod uses it to let a spectator hear as the player they watch. The `player_start_spectating_entity` and `player_stop_spectating_entity` hooks tell the changes.
+
+`player.anti_xray_active(host)` says whether a terrain view a mod selected for the player (`player_set_terrain_view`) applies to the level they are in now, so a mod that copies blocks the client holds can warn that the client's terrain is not the world. It reads `None` for a stale, offline or fake player and on a client. Horizon has no built-in anti-xray: the rules come from a mod's terrain view.
+
+## Letting a refused move stand
+
+The server refuses a player's move that covers too much ground in one packet (`MoveFail::TooQuickly`), that the blocks stop short of where the client claims to be (`Wrongly`) or that puts the player into a block they did not already touch (`ClippedIntoBlock`), and sends the client back. The `player_move_check` hook (Paper's `PlayerFailMoveEvent`) is asked once for each check a move fails; return `Flow::Cancel` and that check is skipped, so the move stands with no correction and no log line. It is asked only while a mod listens, never for a move a mod's own `entity_move` decision refused, and not for the single-player owner or a spectator, sleeper or passenger. It takes no `Host`: a mod that exempts players by permission keeps its own set, filled at `player_login`. A creative-flight or camera mod uses it for speeds and for noclip.
+
+## A player's own weather and time
+
+`player.set_weather(host, rain, thunder)` (`Player#setPlayerWeather`) makes that player's client show rain and thunder of those strengths (0 to 1, rain above 0 is raining) whatever the level's weather does, and `player.set_time(host, ticks, relative)` (`Player#setPlayerTime`) sets their day clock: `ticks` more than the level's when `relative`, or fixed at `ticks` with the clock stopped. Each is sent at once and kept: the level's weather changes no longer reach that player, and a level's time jump (`/time set`) reaches a relative one with their offset and a fixed one not at all. `player.reset_weather(host)` and `player.reset_time(host)` send the level's own again. A change of level and the player leaving also end them. All four return `false` for a value that is not finite, a stale, offline or fake player, a player in another level than the one in place, and on a client. A region mod uses them for a weather or time lock inside a region.
+
+## Compass target
+
+`player.set_compass_target(host, [x, y, z])` points that player's compasses at a block of the level they are in (`Player#setCompassTarget`), by sending them the spawn position. Recovery and lodestone compasses keep their own targets. The game sends the world's spawn again on a respawn, a change of level and `/setworldspawn`, which replaces the target; a mod that wants it to stay sends it again then. It returns `false` for a stale or offline player and on a client. A ray cast for `/locate`-style commands is `entity.pick(host, distance)`.
+
 ## Advancement progress
 
 For mods that carry a player's advancements between servers. Server only. `player.advancements(host)` returns

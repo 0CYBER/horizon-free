@@ -119,6 +119,20 @@ impl Game<'_> {
         self.score.board.add_team(&name).color = color;
         true
     }
+    /// `PlayerTeam.setSeeFriendlyInvisibles`: true when it changed.
+    pub(super) fn team_set_see_friendly_invisibles(&mut self, team: TeamRef, on: bool) -> bool {
+        let Some(name) = self.live_team(&team) else {
+            return false;
+        };
+        let Some(existing) = self.score.board.team(&name) else {
+            return false;
+        };
+        if existing.see_friendly_invisibles == on {
+            return false;
+        }
+        self.score.board.add_team(&name).see_friendly_invisibles = on;
+        true
+    }
     /// `Scoreboard.addPlayerToTeam`: `holder` leaves its team and joins `team`; Ok(false) when it
     /// is on that team already.
     pub(super) fn team_join(
@@ -175,6 +189,39 @@ mod tests {
     use super::super::native_guest_turn_tests::with_guests;
     use mod_api::{ScoreHolder, TeamColor, TeamError};
 
+    /// A team's see-friendly-invisibles option is set in the world's scoreboard; the same value
+    /// again, and a removed team, change nothing.
+    #[test]
+    #[ignore = "daily"]
+    fn see_friendly_invisibles_is_kept_in_the_worlds_scoreboard() {
+        with_guests(|game| {
+            game.load_scoreboard();
+            let team = game.add_team("ghosts").unwrap();
+            assert!(
+                game.score
+                    .board
+                    .team("ghosts")
+                    .unwrap()
+                    .see_friendly_invisibles
+            );
+            assert!(!game.team_set_see_friendly_invisibles(team.clone(), true));
+            assert!(game.team_set_see_friendly_invisibles(team.clone(), false));
+            assert!(!game.team_set_see_friendly_invisibles(team.clone(), false));
+            assert!(
+                !game
+                    .score
+                    .board
+                    .team("ghosts")
+                    .unwrap()
+                    .see_friendly_invisibles
+            );
+            assert!(game.team_remove(team.clone()));
+            assert!(
+                !game.team_set_see_friendly_invisibles(team, true),
+                "a removed team is stale"
+            );
+        });
+    }
     /// Teams are made, coloured, joined, left and removed in the world's scoreboard, which
     /// the next tick's sync sends to the players; refused input changes nothing.
     #[test]

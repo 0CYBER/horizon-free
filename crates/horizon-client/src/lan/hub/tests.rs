@@ -21,6 +21,7 @@ mod ordered_inbox_tests;
 mod pending_move_bound_tests;
 mod pending_move_scope_tests;
 mod pending_move_tests;
+mod player_override_respawn_tests;
 mod pong_tests;
 mod skin_outer_layer_tests;
 mod sound_tests;
