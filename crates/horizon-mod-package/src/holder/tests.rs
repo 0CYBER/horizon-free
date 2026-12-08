@@ -630,6 +630,46 @@ fn eof_wrong_commit_and_postcommit_replacement_refuse_even_wrappers() {
         assert!(!scene.ready().exists());
     }
 }
+/// A program the holder can't start after Commit (a wrapper that isn't installed, a typo in
+/// one) ended the run with 78 and nothing on stderr: the launcher's crash card then showed
+/// only "Exited with exit status: 78" and the last step it had said itself.
+#[cfg(unix)]
+#[test]
+#[ignore = "daily"]
+fn a_program_that_cannot_start_is_named_on_stderr() {
+    let mut scene = Scene::new(false);
+    let missing = scene.request.program.directory.join("missing-wrapper");
+    scene.request.program.executable = missing.into_os_string();
+    let image = scene.request.entry.trees[0]
+        .path
+        .join(actor().file_name().unwrap());
+    let mut endpoint = Endpoint::bind(&scene.marker).unwrap();
+    let child = Command::new(image)
+        .env(ENV, serde_json::to_string(&scene.marker).unwrap())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let channel = endpoint
+        .accept(deadline())
+        .and_then(|stream| Channel::authenticate(stream, &scene.marker, true, deadline()))
+        .and_then(|channel| channel.send(&scene.request))
+        .and_then(|channel| {
+            let (channel, reply) = channel.receive::<Reply>()?;
+            assert!(matches!(reply, Reply::Acquired));
+            Ok(channel)
+        })
+        .unwrap();
+    drop(channel.send(&Reply::Commit).unwrap());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(78));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.starts_with("Horizon: ") && stderr.contains("missing-wrapper"),
+        "{stderr}"
+    );
+}
 #[test]
 #[ignore = "daily"]
 fn native_paths_arguments_and_scrubbed_metadata_survive_committed_launch() {
