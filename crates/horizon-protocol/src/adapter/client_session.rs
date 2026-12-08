@@ -16,7 +16,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicI32, AtomicU8, Ordering},
     },
 };
 
@@ -100,7 +100,13 @@ pub struct ClientSession {
     orb: Mutex<Option<play::AddEntity>>,
     /// A packet to pass on after the one just translated ([`Self::next_serverbound`]).
     pending: Mutex<Option<(i32, Vec<u8>)>>,
+    /// The container id of the open brewing stand menu, or -1: 26.3's menu has four data slots (brew time,
+    /// fuel, total brew time, total fuel), every older release's two; the client fails on the other two.
+    brewing: AtomicI32,
 }
+
+/// `minecraft:brewing_stand` in the pinned `minecraft:menu` registry.
+const BREWING_STAND_MENU: i32 = 11;
 
 /// A position, yaw and pitch.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -196,7 +202,38 @@ impl ClientSession {
             accepted: Mutex::new(None),
             orb: Mutex::new(None),
             pending: Mutex::new(None),
+            brewing: AtomicI32::new(-1),
         }
+    }
+
+    /// Follows the open menu and leaves out the brewing stand's data slots 2 and 3 (its totals, new in 26.3):
+    /// an older client's `BrewingStandMenu` has two (`SimpleContainerData(2)`) and drops the connection on a
+    /// third. `false` when the packet is not sent.
+    fn menu_data_fits(&self, id: i32, payload: &[u8]) -> Result<bool> {
+        use packet_ids::play::clientbound as cb;
+        match id {
+            cb::OPEN_SCREEN => {
+                let mut r = Reader::new(payload);
+                let container = r.varint()?;
+                let menu = r.varint()?;
+                let open = if menu == BREWING_STAND_MENU {
+                    container
+                } else {
+                    -1
+                };
+                self.brewing.store(open, Ordering::Release);
+            }
+            cb::CONTAINER_SET_DATA => {
+                let mut r = Reader::new(payload);
+                let container = r.varint()?;
+                let slot = r.i16()?;
+                if container == self.brewing.load(Ordering::Acquire) && slot >= 2 {
+                    return Ok(false);
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
     }
 
     /// A client before 1.21.2 has no `client_tick_end`; it sends at most one movement per tick, so the end of
@@ -517,6 +554,12 @@ impl ClientSession {
             _ => state,
         };
         self.writing.store(to_u8(next), Ordering::Release);
+        if state == State::Play
+            && self.version != ServerVersion::Current
+            && !self.menu_data_fits(id, payload)?
+        {
+            return Ok(None);
+        }
         let rebiomed;
         // Items and entity data written below take the client's synchronised registry ids.
         let maps: Arc<synced::IdMaps> = self
@@ -1557,6 +1600,45 @@ mod tests {
         s.clientbound(&body(3, &[])).unwrap();
         s.serverbound(3, Vec::new()).unwrap();
         assert_eq!((s.reading(), s.writing()), (State::Play, State::Play));
+    }
+
+    #[test]
+    fn an_older_client_gets_only_the_brewing_stands_first_two_data_slots() {
+        use packet_ids::play::clientbound as cb;
+        let open = |s: &ClientSession, container: i32, menu: i32| {
+            let screen = play::Clientbound::OpenScreen(play::OpenScreen {
+                container,
+                menu,
+                title: horizon_core::nbt::Tag::String("Brewing Stand".into()),
+            });
+            s.clientbound(&screen.encode()).unwrap()
+        };
+        let data = |s: &ClientSession, container: i32, slot: i16| {
+            let mut w = Writer::new();
+            w.varint(container);
+            w.i16(slot);
+            w.i16(400);
+            s.clientbound(&body(cb::CONTAINER_SET_DATA, &w.data))
+                .unwrap()
+        };
+        let s = in_play();
+        assert!(open(&s, 3, BREWING_STAND_MENU).is_some());
+        // Brew time and fuel go; 26.3's total brew time and total fuel are left out.
+        assert!(data(&s, 3, 0).is_some());
+        assert!(data(&s, 3, 1).is_some());
+        assert_eq!(data(&s, 3, 2), None);
+        assert_eq!(data(&s, 3, 3), None);
+        // A furnace (14) has four slots in every release: all of them go.
+        assert!(open(&s, 4, 14).is_some());
+        assert!(data(&s, 4, 3).is_some());
+        // So do those of a container that is no longer the brewing stand.
+        assert!(data(&s, 3, 2).is_some());
+        // A 1.21.1 client (a byte window id) is cut the same way.
+        let old = ClientSession::new(ServerVersion::V1_21_1);
+        old.writing.store(to_u8(State::Play), Ordering::Release);
+        assert!(open(&old, 5, BREWING_STAND_MENU).is_some());
+        assert!(data(&old, 5, 1).is_some());
+        assert_eq!(data(&old, 5, 3), None);
     }
 
     #[test]
