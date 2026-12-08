@@ -86,11 +86,13 @@ impl SkinJob {
     /// axis rides in the part's first 6 normal words ([`SkinPart::item`]), shaded on
     /// the CPU, and the normal is `mesher::CULL_BACK`.
     pub const ITEM: u32 = 1;
-    /// A model's polygons with no normal at all (all four bytes 0): the eyes render
-    /// type's layers, which entity.wgsl leaves unshaded.
+    /// Polygons with no normal at all (all four bytes 0) and no source rect in
+    /// `glint_uv`: an item's glowing outline.
     pub const FLAT: u32 = 2;
-    // A flattened model outline still copies the model texture identity.
-    const FLAT_MODEL_OUTLINE: u32 = 3;
+    /// A model's polygons with no normal at all, keeping the source rect in `glint_uv`
+    /// as [`SkinJob::MODEL`] does: the eyes render type's layers, which entity.wgsl
+    /// leaves unshaded, and a model's glowing outline.
+    pub const FLAT_MODEL: u32 = 3;
 }
 
 const _: () = assert!(std::mem::size_of::<Vertex>() == 44);
@@ -141,8 +143,8 @@ impl SkinFrame {
             self.outline_jobs.push(SkinJob {
                 dst: self.outline_vertices,
                 color,
-                mode: if job.mode == SkinJob::MODEL {
-                    SkinJob::FLAT_MODEL_OUTLINE
+                mode: if matches!(job.mode, SkinJob::MODEL | SkinJob::FLAT_MODEL) {
+                    SkinJob::FLAT_MODEL
                 } else {
                     SkinJob::FLAT
                 },
@@ -502,9 +504,11 @@ fn expand_jobs(
     let mut out = vec![bytemuck::Zeroable::zeroed(); vertices as usize];
     for job in jobs {
         let r = job.rect;
-        let core = matches!(job.mode, SkinJob::MODEL | SkinJob::FLAT_MODEL_OUTLINE)
+        let core = matches!(job.mode, SkinJob::MODEL | SkinJob::FLAT_MODEL)
             && job.scroll == 0.0
-            && matches!(job.overlay, 0 | 1 | 5 | 16..=31)
+            // The overlay is the layer's low 16 bits: the HDR tier and `OIT_ENTITY` ride above it,
+            // added after the CPU walk tags the vertex.
+            && matches!(job.overlay & 0xffff, 0 | 1 | 5 | 16..=31)
             && r[0] < r[2]
             && r[1] < r[3];
         for k in 0..job.count {
@@ -524,7 +528,7 @@ fn expand_jobs(
             let (color, normal) = if job.mode == SkinJob::ITEM {
                 let color = part.normal[v.axis as usize].to_bits();
                 (color, crate::mesher::CULL_BACK)
-            } else if matches!(job.mode, SkinJob::FLAT | SkinJob::FLAT_MODEL_OUTLINE) {
+            } else if matches!(job.mode, SkinJob::FLAT | SkinJob::FLAT_MODEL) {
                 (job.color, [0; 4])
             } else {
                 let w = if job.cull != 0 {

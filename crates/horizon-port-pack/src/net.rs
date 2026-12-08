@@ -629,6 +629,7 @@ mod tests {
     pub(super) const CHILD: &str = "HORIZON_NET_REJECTED_PROXY_CHILD";
 
     #[test]
+    #[ignore = "daily"]
     fn a_rejected_proxy_setting_is_never_printed() {
         if std::env::var_os(CHILD).is_some() {
             // `ureq` takes these; the warning is for the percent-encoded host and the query.
@@ -641,6 +642,7 @@ mod tests {
             .args([
                 "--exact",
                 "net::tests::a_rejected_proxy_setting_is_never_printed",
+                "--include-ignored",
                 "--nocapture",
             ])
             .env(CHILD, "1")
