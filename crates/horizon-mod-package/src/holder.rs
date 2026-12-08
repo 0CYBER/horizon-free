@@ -276,7 +276,10 @@ fn run(encoded: OsString, claims: &mut Option<Acquired>) -> io::Result<ExitStatu
     drop(channel);
     let mut command = request.program.command()?;
     command.env(ENTRY, request.record.encode()?);
-    command.status()
+    command.status().map_err(|error| {
+        let program = Path::new(&request.program.executable).display();
+        io::Error::new(error.kind(), format!("cannot start {program}: {error}"))
+    })
 }
 /// Retain the contiguous capability marker without entering private holder mode.
 #[inline(never)]
@@ -294,6 +297,12 @@ pub fn enter() {
     };
     let mut claims = None;
     let result = run(encoded, &mut claims);
+    // The launcher shows the run's last line beside the exit code: without this one, a refusal
+    // here, such as a wrapper that can't start, left only "exit status: 78".
+    if let Err(error) = &result {
+        use io::Write;
+        let _ = writeln!(io::stderr(), "Horizon: {error}");
+    }
     // These claims are deliberately still owned when ExitProcess/exit closes the process.
     std::process::exit(result.map_or(78, |status| status.code().unwrap_or(1)));
 }

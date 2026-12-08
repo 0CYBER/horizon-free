@@ -14,6 +14,7 @@ horizon-mod-package holder::record::gc::tests::either_malformed_root_retains_ent
 horizon-mod-package holder::record::gc::tests::final_process_exit_authorizes_collection lib daily child-process
 horizon-mod-package holder::record::gc::tests::links_are_not_followed_or_unlinked lib daily child-process
 horizon-mod-package holder::record::gc::tests::malformed_unknown_and_wrong_identity_retain_entire_group lib daily child-process
+horizon-mod-package holder::tests::a_program_that_cannot_start_is_named_on_stderr lib daily child-process
 horizon-mod-package holder::tests::committed_game_retains_independent_record_after_gui_process_exit lib daily child-process
 horizon-mod-package holder::tests::controller_checks_capability_before_spawn_and_refuses_stale_or_wrong_ack lib daily child-process
 horizon-mod-package holder::tests::direct_game_owns_install_resources_and_home_until_process_exit lib daily child-process
