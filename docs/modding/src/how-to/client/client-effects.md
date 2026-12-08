@@ -157,6 +157,10 @@ fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, _: &mut mod_api::
 The call returns `None` and plays nothing for an empty clip, a `start` past its end, a rate or channel count
 out of range, or more than 28 800 000 samples (ten minutes of mono at 48 kHz). Server code cannot call it.
 
+## A 360-degree capture of the world
+
+`ClientHost::panorama(PanoramaRequest::equirect("night/view.png", 1024))` looks all the way round from the player's eye and writes the result to `screenshots/panorama/night/view.png` in the game folder. The renderer draws six 90-degree cube faces as world views, one on each of six frames, into a target that is never shown, so the player sees no change and no frame stalls. The picture holds the world only: no HUD, hand, open screen, chat or overlay, and no mod GUI draw. `PanoramaFormat::Cube` writes six files instead, `view_south.png` to `view_down.png`. The call returns a ticket; poll `panorama_status(ticket)` for `Pending`, `Done(files)` or `Failed(reason)` (the last eight finished tickets are kept). It runs only while Agent Control is on and refuses, naming why, with `PanoramaRefusal::AgentControlOff`, `NoRenderer` (`--headless`), `NoWorld` (the title screen), `Busy` (one capture at a time), `Size` (16 to 4096 pixels a face) or `Path` (not a plain relative name).
+
 ## Showing another time or weather
 
 `sky_environment` lets a client mod show the local player another time of day or weather, for example noon

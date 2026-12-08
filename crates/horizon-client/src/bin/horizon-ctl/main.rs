@@ -615,7 +615,7 @@ fn usage(name: &str) -> String {
 }
 
 /// Paths are written by the game process: make them absolute here.
-fn absolute_paths(words: &mut [String]) {
+fn absolute_paths(words: &mut Vec<String>) {
     let Ok(cwd) = std::env::current_dir() else {
         return;
     };
@@ -624,6 +624,13 @@ fn absolute_paths(words: &mut [String]) {
             if let Some(path) = words.get_mut(1) {
                 *path = cwd.join(&*path).display().to_string();
             }
+        }
+        // The flags go first, then `--` and the path: the game reads the rest of the line after
+        // `--` as the path, whatever it holds (` --size` in a folder's name too).
+        Some("panorama") if words.len() > 1 => {
+            let path = cwd.join(words.remove(1)).display().to_string();
+            words.push("--".to_owned());
+            words.push(path);
         }
         Some("screenshot-sequence") => {
             if let Some(path) = words.get_mut(3) {
@@ -1247,9 +1254,21 @@ mod tests {
         let mut words = vec!["screenshot".to_owned(), "a.png".to_owned()];
         absolute_paths(&mut words);
         assert!(Path::new(&words[1]).is_absolute());
-        let mut words = ["screenshot-sequence", "64", "50", "a.png"].map(str::to_owned);
+        let mut words = ["screenshot-sequence", "64", "50", "a.png"]
+            .map(str::to_owned)
+            .to_vec();
         absolute_paths(&mut words);
         assert!(Path::new(&words[3]).is_absolute());
         assert_eq!(words[1..3], ["64", "50"]);
+        let mut words = ["panorama", "a.png", "--size", "64"]
+            .map(str::to_owned)
+            .to_vec();
+        absolute_paths(&mut words);
+        assert_eq!(words[1..4], ["--size", "64", "--"]);
+        assert!(Path::new(&words[4]).is_absolute());
+        let mut words = ["panorama", "a --b.png"].map(str::to_owned).to_vec();
+        absolute_paths(&mut words);
+        assert_eq!(words[1], "--");
+        assert!(words[2].ends_with("a --b.png"));
     }
 }

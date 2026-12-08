@@ -204,7 +204,7 @@ fn write_png(image: &mod_api::ScreenshotImage, path: &Path) -> Result<()> {
 /// it as `path` only if no file has that name. A hard link never replaces its target,
 /// unlike a rename on Windows, so the publish is atomic and an existing file is kept.
 /// The temporary file is removed in every case: nothing partial is left behind.
-fn publish_new(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+pub(super) fn publish_new(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = path.parent().ok_or("screenshot path has no folder")?;
     let temp = loop {
@@ -241,7 +241,7 @@ fn publish_new(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<(
 
 /// A relative, portable path. Refuse Windows separators/prefixes on every OS,
 /// not just on Windows, and inspect every component including the output file.
-fn screenshot_destination(root: &Path, file_name: &str) -> Result<PathBuf> {
+pub(super) fn screenshot_destination(root: &Path, file_name: &str) -> Result<PathBuf> {
     if file_name.is_empty()
         || file_name.contains(['\\', ':', '\0'])
         || file_name.split('/').any(|part| {
