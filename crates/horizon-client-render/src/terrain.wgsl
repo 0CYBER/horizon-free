@@ -852,7 +852,11 @@ fn solid_finish_at(in: TerrainOut, texel: vec4<f32>, color: vec4<f32>, du: vec2<
         if (in.emissive_layer & 0x80000000u) != 0u {
             mask.a = select(0.0, 1.0, mask.a >= 0.1);
         }
-        return apply_fog(vec4(mix(lit, mask.rgb, mask.a), mix(emissive, hdr_mark(3u, 1.0), mask.a)), in.spherical, in.cylindrical);
+        var emissive_mark = 1.0;
+        if HDR_WRITE_LIGHT {
+            emissive_mark = hdr_mark(3u, 1.0);
+        }
+        return apply_fog(vec4(mix(lit, mask.rgb, mask.a), mix(emissive, emissive_mark, mask.a)), in.spherical, in.cylindrical);
     }
     return apply_fog(vec4(lit, emissive), in.spherical, in.cylindrical);
 }
