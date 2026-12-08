@@ -31,6 +31,7 @@ pub(crate) mod structure_refusal;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]
 pub mod ground;
+pub(crate) mod http;
 pub(crate) mod inside_write;
 pub(crate) mod landing_write;
 pub(crate) mod level_write_error;

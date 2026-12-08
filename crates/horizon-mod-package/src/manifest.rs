@@ -276,6 +276,10 @@ pub struct Native {
     /// Whether the mod may regenerate the vanilla levels with `RuntimeLevels::reset_vanilla`; default off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub level_reset: bool,
+    /// Whether the mod may start HTTP GETs with `http_get`; default off. It is only half of the permission: the
+    /// server admin's `[mod_http.<mod id>] hosts` in `server.toml` must also name each host, and by default none does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub http: bool,
 }
 
 /// One declared game internal, as listed in the pinned game's `internals.json`.

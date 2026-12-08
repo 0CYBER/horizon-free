@@ -469,6 +469,46 @@ fn load_combat() -> bool {
     }
 }
 
+/// `server.toml`'s `[mod_http]` (docs/modding/src/how-to/world/http-requests.md): the hosts each mod may reach with
+/// `http_get`. None without the file or the section, and (with an error logged) when it is wrong: then no mod
+/// reaches anything.
+fn load_mod_http() -> horizon_server_files::mod_http::ModHttp {
+    use horizon_server_files::mod_http::ModHttp;
+    let Ok(text) = std::fs::read_to_string("server.toml") else {
+        return ModHttp::default();
+    };
+    let section = toml::from_str::<toml::Table>(&text)
+        .map_err(|e| e.to_string())
+        .and_then(|mut t| match t.remove("mod_http") {
+            Some(section) => section
+                .try_into::<ModHttp>()
+                .map_err(|e| format!("[mod_http]: {e}"))
+                .and_then(|rules| rules.check().map(|()| rules)),
+            None => Ok(ModHttp::default()),
+        });
+    match section {
+        Ok(rules) => {
+            for (id, rule) in &rules.0 {
+                log(
+                    "INFO",
+                    &format!(
+                        "mod {id} may reach {} host(s) with http_get (server.toml [mod_http.{id}])",
+                        rule.hosts.len()
+                    ),
+                );
+            }
+            rules
+        }
+        Err(e) => {
+            log(
+                "ERROR",
+                &format!("server.toml: {e}; no mod reaches the network"),
+            );
+            ModHttp::default()
+        }
+    }
+}
+
 /// `server.toml`'s `[entities]` (docs/server.md): `villager_lobotomize` and its check interval. Off without
 /// the file or the section, and (with an error logged) when the section is wrong.
 fn load_entities() {
@@ -1620,6 +1660,7 @@ impl Game<'_> {
         self.set_pvp_legacy_rules(load_combat());
         self.read_runtime_level_cap(|key| props.raw.get(key));
         load_entities();
+        self.set_mod_http(load_mod_http());
         // Horizon's far ring (docs/hosting.md): server.toml's `max_view_distance`.
         let far = props
             .raw

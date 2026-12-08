@@ -65,6 +65,11 @@ pub(crate) fn native_only_hook(name: &str) -> Option<&'static str> {
         "general_entity_tick" => Some(
             "general_entity_tick: general entity ticks are not yet available to wasm mods (the wasm adapter is #792's stage 4b)",
         ),
+        // `http_get` is granted by a loaded native package's `[native] http`, which a wasm
+        // package cannot declare: a wasm mod is refused the call and never answered.
+        "http_response" => Some(
+            "http_response: HTTP requests are native-only (`http_get` needs a native package's `[native] http`)",
+        ),
         _ => None,
     }
 }
@@ -883,6 +888,14 @@ mod tests {
         assert!(reason.contains("stage 4b"));
         assert_eq!(native_only_hook("entity_tick_pre"), None);
         assert_eq!(native_only_hook("alter_ground"), None);
+    }
+
+    #[test]
+    fn a_wasm_mod_answering_http_responses_is_refused_by_name() {
+        // `http_get`'s grant is a compiled native package's `[native] http`, which no wasm
+        // package has: its answer hook is native-only too.
+        let reason = native_only_hook("http_response").unwrap();
+        assert!(reason.starts_with("http_response:"));
     }
 
     #[test]

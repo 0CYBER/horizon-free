@@ -8,6 +8,7 @@ use horizon_platform::java_properties::{Properties, date_string, now_millis};
 use horizon_platform::server_files::biome_regions::BiomeRegions;
 #[cfg(test)]
 use horizon_platform::server_files::biome_regions::MissingRegions;
+use horizon_platform::server_files::mod_http::ModHttp;
 use horizon_platform::server_files::properties::{
     DIFFICULTIES, GAME_MODES, ServerProperties, SystemEntropy,
 };
@@ -135,6 +136,14 @@ enabled = true               # false pauses it and keeps the webhook
 # villager_lobotomize = true
 # villager_lobotomize_check_interval = 100   # ticks between rechecks of whether a villager can move
 # max_collisions = 8
+
+# A mod may fetch a URL (`http_get`) only when its own manifest asks for it AND its table here lists the host.
+# Nothing is allowed by default. One table per mod id; a host is `name` (port 80 or 443) or `name:port`:
+# [mod_http.some_mod]
+# hosts = ["api.example.com", "status.example.com:8443"]
+# local_hosts = ["nas.lan:8080"]   # names that may resolve to a local address (a name in hosts may not)
+# max_body_kib = 1024        # the longest response body, 1 to 8192
+# timeout_seconds = 10       # the longest a request may take, 1 to 30
 "##;
 
 /// Each typed setting: its section, its name, and the vanilla key it writes.
@@ -244,6 +253,10 @@ pub struct Config {
     /// `[entities]` (docs/server.md): mob settings passed to the game; written only when it isn't the default.
     #[serde(default, skip_serializing_if = "Entities::is_default")]
     pub entities: Entities,
+    /// `[mod_http.<mod id>]` (docs/modding/src/how-to/world/http-requests.md): the hosts a mod may reach with
+    /// `http_get`; the game enforces it. Written only when a mod has a table.
+    #[serde(default, skip_serializing_if = "ModHttp::is_default")]
+    pub mod_http: ModHttp,
     /// `[proxy]` (docs/hosting.md): the supervisor owns the public port and the game listens behind it;
     /// written only when it isn't the default.
     #[serde(default, skip_serializing_if = "Proxy::is_default")]
@@ -851,6 +864,7 @@ impl Config {
         self.chat_filter.check()?;
         self.prune_chunks.check()?;
         self.entities.check()?;
+        self.mod_http.check()?;
         if !(1..=3600).contains(&self.proxy.hold_seconds) {
             return Err("proxy.hold_seconds must be from 1 to 3600".into());
         }
@@ -1110,6 +1124,7 @@ pub fn render(config: &Config) -> String {
         "combat",
         "biome_regions",
         "entities",
+        "mod_http",
         "proxy",
     ] {
         if let Some(settings) = table.get(section) {
@@ -1812,6 +1827,32 @@ level-type = "minecraft:amplified"
         assert_eq!(Config::parse(&render(&c)).unwrap(), c);
         assert!(Config::parse("[anticheat]\nenable = true\n").is_err());
         assert!(Config::parse("[anticheat.timer]\nalert = -1\n").is_err());
+    }
+
+    #[test]
+    fn mod_http_allows_nothing_unless_a_mod_has_a_table() {
+        assert!(Config::default().mod_http.is_default());
+        assert!(!TEMPLATE.lines().any(|l| l.starts_with("[mod_http")));
+        let on = Config::parse(&format!(
+            "{TEMPLATE}\n[mod_http.audit]\nhosts = [\"api.example.com\", \"[::1]:8080\"]\nlocal_hosts = [\"nas.lan\"]\ntimeout_seconds = 5\n"
+        ))
+        .unwrap();
+        let rule = on.mod_http.rule("audit").unwrap();
+        assert_eq!(rule.hosts.len(), 2);
+        assert_eq!(rule.local_hosts, ["nas.lan"]);
+        assert_eq!(rule.timeout_seconds, 5);
+        assert_eq!(Config::parse(&render(&on)).unwrap(), on);
+        let off = render(&Config::default());
+        assert!(!off.lines().any(|l| l.starts_with("[mod_http")), "{off}");
+        for bad in [
+            "[mod_http.audit]\nhost = []\n",
+            "[mod_http.audit]\nhosts = [\"*.example.com\"]\n",
+            "[mod_http.audit]\nlocal_hosts = [\"http://nas.lan\"]\n",
+            "[mod_http.audit]\nmax_body_kib = 9000\n",
+            "[mod_http.Audit]\nhosts = []\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
