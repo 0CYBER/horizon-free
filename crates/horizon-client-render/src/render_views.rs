@@ -4,6 +4,9 @@ use std::fmt;
 
 /// The most world views ([`crate::render_slots::world_views`]) one frame draws.
 pub const MAX_WORLD_VIEWS: usize = 8;
+/// The views one frame draws: the mods' [`MAX_WORLD_VIEWS`] and Horizon's own panorama face
+/// ([`WorldViews::push_capture`]), which takes none of their room.
+pub(crate) const MAX_DRAWN_WORLD_VIEWS: usize = MAX_WORLD_VIEWS + 1;
 /// The largest side of a world view's target, in pixels.
 pub const MAX_WORLD_VIEW_SIDE: u32 = 4096;
 /// How deep views go in views ([`WorldView::with_parent`]): a view with no parent is at depth 1,
@@ -309,7 +312,9 @@ impl Logged {
 pub struct WorldViews {
     views: Vec<WorldView>,
     /// Each view's depth, as `views`.
-    depths: [u32; MAX_WORLD_VIEWS],
+    depths: [u32; MAX_DRAWN_WORLD_VIEWS],
+    /// The last view is Horizon's panorama face ([`WorldViews::push_capture`]).
+    capture: bool,
     /// The pixels `views` take together.
     pixels: u64,
     /// The device's largest texture side (`max_texture_dimension_2d`).
@@ -333,6 +338,7 @@ impl WorldViews {
     pub fn begin(&mut self, max_side: u32) {
         self.views.clear();
         self.pixels = 0;
+        self.capture = false;
         self.max_side = max_side;
     }
 
@@ -387,7 +393,7 @@ impl WorldViews {
         let left = WORLD_VIEW_PIXEL_BUDGET - self.pixels;
         if depth > MAX_WORLD_VIEW_DEPTH {
             Err(R::TooDeep)
-        } else if self.views.len() == MAX_WORLD_VIEWS {
+        } else if self.capture || self.views.len() == MAX_WORLD_VIEWS {
             Err(R::TooMany)
         } else if pixels(view) > left {
             Err(R::PixelBudget {
@@ -432,6 +438,41 @@ impl WorldViews {
             });
         }
         self.pixels = 0;
+        self.capture = false;
+    }
+
+    /// Horizon's own view, a panorama face (`gfx::cube_capture`), after the mods' views and
+    /// [`WorldViews::order`]: drawn last (its depth is 1), outside the mods' count and pixel
+    /// budget, and told apart by its place, whatever id a mod's view has. One a frame; refused
+    /// and logged when its values are out of range.
+    pub(crate) fn push_capture(&mut self, view: WorldView) -> Result<(), WorldViewRefusal> {
+        let refused = if self.capture {
+            Some(WorldViewRefusalReason::DuplicateId)
+        } else {
+            view.out_of_range(self.max_side)
+        };
+        if let Some(reason) = refused {
+            let refusal = WorldViewRefusal {
+                id: view.id,
+                reason,
+            };
+            self.logged.log(refusal);
+            return Err(refusal);
+        }
+        self.depths[self.views.len()] = 1;
+        self.views.push(view);
+        self.capture = true;
+        Ok(())
+    }
+
+    /// Whether `views()[k]` is the view [`WorldViews::push_capture`] took.
+    pub(crate) fn is_capture(&self, k: usize) -> bool {
+        self.capture && k + 1 == self.views.len()
+    }
+
+    /// Whether a panorama face is among this frame's views.
+    pub(crate) fn has_capture(&self) -> bool {
+        self.capture
     }
 
     /// How many refusals were logged so far.
@@ -451,6 +492,31 @@ mod tests {
     use super::*;
     use WorldViewRefusalReason as R;
     use mod_api::{DimensionKey, WorldEpoch};
+
+    /// Horizon's panorama face is drawn besides the mods' views: mods keep all eight and their
+    /// pixel budget, may use any id, and the face goes last, told apart by its place.
+    #[test]
+    fn a_capture_takes_no_room_from_the_mods_views() {
+        let mut views = WorldViews::new(MAX_WORLD_VIEW_SIDE);
+        for id in 0..MAX_WORLD_VIEWS as u64 {
+            views.push(view(id, 70.0, [16, 16])).unwrap();
+        }
+        views.order();
+        views.push_capture(view(3, 90.0, [16, 16])).unwrap();
+        assert_eq!(views.views().len(), MAX_WORLD_VIEWS + 1);
+        assert!((0..MAX_WORLD_VIEWS).all(|k| !views.is_capture(k)));
+        assert!(views.is_capture(MAX_WORLD_VIEWS));
+        let side = MAX_WORLD_VIEW_SIDE;
+        views.begin(side);
+        for id in 0..4 {
+            views.push(view(id, 70.0, [side, side])).unwrap();
+        }
+        views.push_capture(view(9, 90.0, [side, side])).unwrap();
+        assert!(views.is_capture(4));
+        views.begin(side);
+        views.push(view(3, 70.0, [16, 16])).unwrap();
+        assert!(!views.is_capture(0), "a mod's view is never the capture");
+    }
 
     fn view(id: u64, fov: f32, size: [u32; 2]) -> WorldView {
         WorldView::new(id, DVec3::new(1.0, 70.0, -3.0), 30.0, 10.0, fov, size)

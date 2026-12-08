@@ -65,7 +65,7 @@ const QUADS: u32 = u32::MAX;
 /// The draws `prepare` gives calls of their own from, past the camera's (`usize::MAX`: none):
 /// the shadow camera's solid and translucent ones, then each world view's
 /// (`view_sections::Sections::marks`).
-pub const MARKS: usize = 2 + 2 * crate::render_views::MAX_WORLD_VIEWS;
+pub const MARKS: usize = 2 + 2 * crate::render_views::MAX_DRAWN_WORLD_VIEWS;
 const GROUP_LIMIT: u32 = 65535;
 /// The page keys of the translucent arena (`Renderer::translucent_arena`, Translucent
 /// Batching): its page plus this. The section arena's pages are their own keys, all far
@@ -1551,7 +1551,7 @@ mod tests {
         // the views not asked for start at the end
         assert_eq!(
             plan.marks,
-            [4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8]
+            [4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8]
         );
         let call = |page, first, count| Call { page, first, count };
         assert_eq!(
