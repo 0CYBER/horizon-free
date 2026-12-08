@@ -19,15 +19,18 @@ struct Scene {
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(60)
 }
+/// The `holder_actor` example, in the profile's `examples` folder. The test executable sits in `deps/` below that
+/// folder's parent with older cargo, and in `build/<package>/<hash>/out/` with cargo 1.100, so look upward.
 pub(super) fn actor() -> PathBuf {
-    std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples")
-        .join(format!("holder_actor{}", std::env::consts::EXE_SUFFIX))
+    let exe = std::env::current_exe().unwrap();
+    let name = format!("holder_actor{}", std::env::consts::EXE_SUFFIX);
+    // Without a built example, keep the older layout's path, so the spawn error names it as before.
+    let fallback = exe.ancestors().nth(2).unwrap().join("examples").join(&name);
+    exe.ancestors()
+        .skip(1)
+        .map(|folder| folder.join("examples").join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or(fallback)
 }
 impl Scene {
     fn new(native: bool) -> Self {
