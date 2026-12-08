@@ -13,7 +13,7 @@
 //! `finish_configuration` to play, and `configuration_acknowledged` / `start_configuration` back.
 use std::{
     cell::Cell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicI32, AtomicU8, Ordering},
@@ -100,6 +100,8 @@ pub struct ClientSession {
     orb: Mutex<Option<play::AddEntity>>,
     /// A packet to pass on after the one just translated ([`Self::next_serverbound`]).
     pending: Mutex<Option<(i32, Vec<u8>)>>,
+    /// The item tags that hold no item the client has, as of the last `update_tags`.
+    empty_item_tags: Mutex<HashSet<String>>,
     /// The container id of the open brewing stand menu, or -1: 26.3's menu has four data slots (brew time,
     /// fuel, total brew time, total fuel), every older release's two; the client fails on the other two.
     brewing: AtomicI32,
@@ -205,8 +207,81 @@ impl ClientSession {
             accepted: Mutex::new(None),
             orb: Mutex::new(None),
             pending: Mutex::new(None),
+            empty_item_tags: Mutex::new(HashSet::new()),
             brewing: AtomicI32::new(-1),
         }
+    }
+
+    /// Notes the item tags the client's release leaves empty (`update_tags`, pinned ids).
+    fn note_item_tags(&self, state: State, id: i32, payload: &[u8]) -> Result<()> {
+        use packet_ids::{configuration::clientbound as cfg, play::clientbound as cb};
+        let Some(ids) = self.version.ids() else {
+            return Ok(());
+        };
+        let registries = match (state, id) {
+            (State::Configuration, cfg::UPDATE_TAGS) => {
+                match configuration::Clientbound::decode(id, payload)? {
+                    configuration::Clientbound::UpdateTags(t) => t.registries,
+                    _ => return Ok(()),
+                }
+            }
+            (State::Play, cb::UPDATE_TAGS) => match play::Clientbound::decode(id, payload)? {
+                play::Clientbound::UpdateTags(t) => t.registries,
+                _ => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let remap = ids.by_registry("minecraft:item");
+        *self
+            .empty_item_tags
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = registries
+            .iter()
+            .filter(|r| r.registry == "minecraft:item")
+            .flat_map(|r| &r.tags)
+            .filter(|t| !t.ids.iter().any(|&i| remap.down(i).is_some()))
+            .map(|t| t.name.clone())
+            .collect();
+        Ok(())
+    }
+
+    /// A recipe book packet without the entries whose craftable-filter ingredient is a tag the client has
+    /// nothing in (1.21.2 and 1.21.3 crash on an empty ingredient): `Some(None)` when nothing is left to send,
+    /// `None` when the packet goes as it is.
+    fn book_without_empty_tags(
+        &self,
+        state: State,
+        id: i32,
+        payload: &[u8],
+    ) -> Result<Option<Option<Vec<u8>>>> {
+        use crate::packets::recipes::HolderSet;
+        if state != State::Play || id != packet_ids::play::clientbound::RECIPE_BOOK_ADD {
+            return Ok(None);
+        }
+        let empty = self
+            .empty_item_tags
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if empty.is_empty() {
+            return Ok(None);
+        }
+        let mut p = play::Clientbound::decode(id, payload)?;
+        let play::Clientbound::RecipeBookAdd(a) = &mut p else {
+            return Ok(None);
+        };
+        let before = a.entries.len();
+        a.entries.retain(|e| {
+            !e.requirements
+                .iter()
+                .flatten()
+                .any(|s| matches!(s, HolderSet::Tag(name) if empty.contains(name)))
+        });
+        if a.entries.len() == before {
+            return Ok(None);
+        }
+        Ok(Some(
+            (a.replace || !a.entries.is_empty()).then(|| strip_id(p.encode())),
+        ))
     }
 
     /// Follows the open menu and leaves out the brewing stand's data slots 2 and 3 (its totals, new in 26.3):
@@ -618,6 +693,17 @@ impl ClientSession {
             }
             None => payload,
         };
+        // Only a note for the recipe book below: a packet it can't read is no reason to drop the connection.
+        let _ = self.note_item_tags(state, id, payload);
+        let booked;
+        let payload = match self.book_without_empty_tags(state, id, payload)? {
+            Some(Some(p)) => {
+                booked = p;
+                &booked[..]
+            }
+            Some(None) => return Ok(None),
+            None => payload,
+        };
         let Some(mapped) = self.version.clientbound_id_down(state, id) else {
             return Ok(None);
         };
@@ -938,6 +1024,21 @@ fn layout_then_ids(
             ids, absent, payload,
         )?));
     }
+    // update_recipes carries 26.3 item ids in its property sets and stonecutter recipes (1.21.2 and later).
+    if state == State::Play
+        && id == packet_ids::play::clientbound::UPDATE_RECIPES
+        && version.at_most(ServerVersion::V26_2)
+        && !version.at_most(ServerVersion::V1_21_1)
+    {
+        return Ok(Sent::Rewritten(update_recipes(ids, payload)?));
+    }
+    // An advancement's icon is an item id in the client's numbering, whatever `enabled` says.
+    if state == State::Play
+        && id == packet_ids::play::clientbound::UPDATE_ADVANCEMENTS
+        && version.at_most(ServerVersion::V26_2)
+    {
+        return Ok(Sent::Rewritten(layout_26_2::advancements(ids, payload)?));
+    }
     if version.at_most(ServerVersion::V26_2) && layout_26_2::enabled() {
         match layout_26_2::clientbound(ids, state, id, payload)? {
             layout_26_2::Out::Untouched => {}
@@ -1167,6 +1268,61 @@ fn encode_down(ids: &'static Ids, p: &play::Clientbound) -> Vec<u8> {
     strip_id(p.encode())
 }
 
+/// 26.3's update_recipes in the item ids of an older client (1.21.2 to 26.2 lay it out as 26.3 does): the items
+/// of each recipe property set (an item the client lacks is left out, a stand-in would be a wrong answer to
+/// "may this go in the slot"), and each stonecutter recipe's input and result display. A recipe whose input
+/// has no item left, or whose result the client has nothing to show for, is not sent.
+fn update_recipes(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>> {
+    use crate::packets::recipes::{HolderSet, SlotDisplay};
+    let mut r = Reader::new(payload);
+    let mut w = Writer::new();
+    let sets = r.count(r.remaining())?;
+    w.varint(sets as i32);
+    for _ in 0..sets {
+        w.string(&r.string(32767)?);
+        let n = r.count(r.remaining())?;
+        let mut items = Vec::with_capacity(n.min(4096));
+        for _ in 0..n {
+            items.extend(ids.item.down(r.varint()?));
+        }
+        w.varint(items.len() as i32);
+        items.iter().for_each(|&id| w.varint(id));
+    }
+    let n = r.count(r.remaining())?;
+    let mut kept = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        let mut input = HolderSet::read(&mut r)?;
+        let result = SlotDisplay::read(&mut r)?;
+        if let HolderSet::Items(items) = &mut input {
+            items.retain(|&id| ids.item.down(id).is_some());
+            if items.is_empty() {
+                continue;
+            }
+        }
+        // A result that shows an item the client lacks, however deep (a composite's, a trim's), is sent as an
+        // empty display and not dropped: the client sends the position of the recipe it picked among those
+        // matching its input, and the server applies it to the full list, so a shorter list would shift
+        // the choice onto another recipe.
+        let has = |id| down_or_substitute(ids.item, ids.substitutes.item, id).is_some();
+        let result = if result.lacks_item(&has) {
+            SlotDisplay::Empty
+        } else {
+            result
+        };
+        kept.push((input, result));
+    }
+    w.varint(kept.len() as i32);
+    {
+        // The input's items are already the ones the client has; the display takes stand-ins.
+        let _down = ids::renumbering(ids, Way::Down);
+        for (input, result) in &kept {
+            input.write(&mut w);
+            result.write(&mut w);
+        }
+    }
+    Ok(w.data)
+}
+
 /// The registry ids in a pinned clientbound packet, renumbered for the older client.
 fn down(ids: &'static Ids, state: State, id: i32, payload: &[u8]) -> Result<Sent> {
     use packet_ids::play::clientbound as cb;
@@ -1300,6 +1456,39 @@ fn renumber(ids: &Ids, p: &mut play::Clientbound) -> Option<()> {
                 .retain_mut(|(_, kind, value)| entity_value(ids, *kind, value));
             Some(())
         }
+        // A recipe showing an item the client lacks (and has no stand-in for) is left out: written, it would
+        // be an empty stack or an id -1, which the client refuses.
+        play::Clientbound::RecipeBookAdd(a) => {
+            let has = |id| down_or_substitute(ids.item, ids.substitutes.item, id).is_some();
+            // The "craftable" filter's ingredients are written without the items the client lacks: one left with
+            // no item is an empty ingredient, which 1.21.2 and 1.21.3 refuse (they crash drawing the book).
+            use crate::packets::recipes::HolderSet;
+            let empty = |set: &HolderSet| match set {
+                HolderSet::Items(items) => {
+                    !items.is_empty() && !items.iter().any(|&id| ids.item.down(id).is_some())
+                }
+                HolderSet::Tag(_) => false,
+            };
+            a.entries.retain(|e| {
+                !e.display.lacks_item(&has) && !e.requirements.iter().flatten().any(empty)
+            });
+            // An ingredient names the items the client has as they are: a stand-in (written by the shared
+            // `HolderSet::write`) would count an item the server's recipe does not take.
+            for set in a
+                .entries
+                .iter_mut()
+                .flat_map(|e| e.requirements.iter_mut().flatten())
+            {
+                if let HolderSet::Items(items) = set {
+                    items.retain(|&id| ids.item.down(id).is_some());
+                }
+            }
+            (a.replace || !a.entries.is_empty()).then_some(())
+        }
+        play::Clientbound::PlaceGhostRecipe(g) => {
+            let has = |id| down_or_substitute(ids.item, ids.substitutes.item, id).is_some();
+            (!g.display.lacks_item(&has)).then_some(())
+        }
         // Item stacks and recipe displays: their writers renumber items and components (encode_down).
         _ => Some(()),
     }
@@ -1428,6 +1617,265 @@ mod tests {
     // Expected ids are read off the 26.2 and 26.3 packets and registries reports by hand, not from the
     // generated tables.
 
+    /// 1.21.4 has no item 26.3's ids reach (pinned 72 is one with a stand-in): update_recipes names only items
+    /// it has. Expected bytes by hand from 1.21.4's ClientboundUpdateRecipesPacket (a map of item lists, then
+    /// stonecutter entries of a HolderSet and a SlotDisplay).
+    #[test]
+    fn update_recipes_names_the_items_of_a_1_21_4_client() {
+        use crate::packets::recipes::{HolderSet, SlotDisplay};
+        let mut w = Writer::new();
+        w.varint(1);
+        w.string("minecraft:furnace_input");
+        w.varint(2);
+        w.varint(1012); // diamond; 836 in 1.21.4
+        w.varint(72); // 1.21.4 lacks it
+        w.varint(4);
+        HolderSet::Items(vec![1012, 72]).write(&mut w);
+        SlotDisplay::ItemStack(crate::item::Stack::new(1012, 2)).write(&mut w);
+        HolderSet::Tag("minecraft:planks".into()).write(&mut w);
+        SlotDisplay::Item(72).write(&mut w);
+        HolderSet::Items(vec![72]).write(&mut w); // nothing left to input
+        SlotDisplay::Item(1012).write(&mut w);
+        // a result the client has no item for: kept, shown empty, so the positions stay aligned
+        HolderSet::Items(vec![1012]).write(&mut w);
+        SlotDisplay::Item(5000).write(&mut w);
+        let s = ClientSession::new(ServerVersion::V1_21_4);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        let id = packet_ids::play::clientbound::UPDATE_RECIPES;
+        let sent = s.clientbound(&body(id, &w.data)).unwrap().unwrap();
+        let mut r = Reader::new(&sent);
+        r.varint().unwrap();
+        let mut expected = vec![1, 23];
+        expected.extend(b"minecraft:furnace_input");
+        expected.extend([1, 0xc4, 0x06]);
+        expected.push(3); // stonecutter recipes
+        expected.extend([2, 0xc4, 0x06]); // input: the diamond
+        expected.extend([3, 2, 0xc4, 0x06, 0, 0]); // item_stack display (1.21.4's type 3): two diamonds
+        expected.push(0);
+        expected.push(16);
+        expected.extend(b"minecraft:planks");
+        expected.extend([2, 38]); // item display (1.21.4's type 2): pinned 72's stand-in
+        expected.extend([2, 0xc4, 0x06]); // input: the diamond again
+        expected.push(0); // empty display: its result has no item here
+        assert_eq!(r.rest(), &expected[..]);
+    }
+
+    /// A recipe book entry written for a client: the stonecutter recipe `input` -> `result` (pinned item ids),
+    /// no group, no requirements, and the flags `0`.
+    fn book_add(entries: &[(i32, i32, i32)]) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.varint(entries.len() as i32);
+        for &(id, input, result) in entries {
+            w.varint(id);
+            w.varint(3);
+            w.varint(4);
+            w.varint(input);
+            w.varint(4);
+            w.varint(result);
+            w.varint(0);
+            w.varint(0);
+            w.varint(0);
+            w.bool(false);
+            w.i8(0);
+        }
+        w.bool(false);
+        w.data
+    }
+
+    /// `book_add`'s one stonecutter entry (id 1, planks to planks) with the requirements `requirements` writes
+    /// (the list's length first).
+    fn book_add_with(requirements: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.varint(1);
+        w.varint(1);
+        w.varint(3);
+        w.varint(4);
+        w.varint(63);
+        w.varint(4);
+        w.varint(63);
+        w.varint(0);
+        w.varint(0);
+        w.varint(0);
+        w.bool(true);
+        requirements(&mut w);
+        w.i8(0);
+        w.bool(false);
+        w.data
+    }
+
+    /// The same entry with requirements that are lists of items.
+    fn book_add_requirements(requirements: &[&[i32]]) -> Vec<u8> {
+        book_add_with(|w| {
+            w.varint(requirements.len() as i32);
+            for items in requirements {
+                w.varint(items.len() as i32 + 1);
+                items.iter().for_each(|&i| w.varint(i));
+            }
+        })
+    }
+
+    fn book_down(version: ServerVersion, payload: &[u8]) -> Option<Vec<u8>> {
+        match down(
+            version.ids().unwrap(),
+            State::Play,
+            packet_ids::play::clientbound::RECIPE_BOOK_ADD,
+            payload,
+        )
+        .unwrap()
+        {
+            Sent::Rewritten(b) => Some(b),
+            Sent::Dropped => None,
+            Sent::AsIs => panic!("untouched"),
+        }
+    }
+
+    /// 1.21.8 (item display type 2): the recipe showing cinnabar (pinned 40, no counterpart and no stand-in) is
+    /// left out and the count follows; the planks recipe keeps its own number (pinned 63, 36 there).
+    #[test]
+    fn a_recipe_with_an_item_1_21_8_lacks_is_left_out_of_the_book() {
+        let sent = book_down(ServerVersion::V1_21_8, &book_add(&[(1, 1, 40), (2, 1, 63)])).unwrap();
+        // one entry: id 2, stonecutter, item 1, item 36, no group, category 0, no requirements, flags 0, no replace
+        assert_eq!(sent, [1, 2, 3, 2, 1, 2, 36, 0, 0, 0, 0, 0, 0]);
+        // Only entries with a missing item and no replacement: nothing to send.
+        assert_eq!(
+            book_down(ServerVersion::V1_21_8, &book_add(&[(1, 40, 1)])),
+            None
+        );
+    }
+
+    /// An ingredient of the "craftable" filter whose items the client all lacks (pinned 40, cinnabar) would be
+    /// written as an empty list, and 1.21.2 / 1.21.3 crash on it (tested on 1.21.8's ids): the entry is left out. One with an item left
+    /// keeps only that item.
+    #[test]
+    fn an_entry_with_an_ingredient_no_item_of_which_the_client_has_is_left_out() {
+        let version = ServerVersion::V1_21_8;
+        assert_eq!(
+            book_down(version, &book_add_requirements(&[&[63], &[40]])),
+            None
+        );
+        let sent = book_down(version, &book_add_requirements(&[&[40, 63]])).unwrap();
+        // ... has requirements (1), one ingredient (1) of one item (2), its id, flags 0, no replace (0)
+        let tail = &sent[sent.len() - 6..];
+        assert_eq!(tail, [1, 1, 2, 36, 0, 0], "{sent:?}");
+    }
+
+    /// An explicit "craftable" ingredient names only the items the client has as they are. A stand-in (pinned
+    /// poplar planks, 72, shown as birch planks) would let the client count birch planks the server's recipe does
+    /// not take, and show the recipe as craftable.
+    #[test]
+    fn a_recipe_book_ingredient_names_no_stand_in() {
+        let sent = book_down(ServerVersion::V1_21_8, &book_add_requirements(&[&[63, 72]])).unwrap();
+        // ... has requirements (1), one ingredient (1) of one item (2), planks (36), flags 0, no replace (0)
+        let tail = &sent[sent.len() - 6..];
+        assert_eq!(tail, [1, 1, 2, 36, 0, 0], "{sent:?}");
+    }
+
+    /// 1.21.8 is shown pinned oak planks (63) as themselves and poplar planks (72) as a stand-in; the pinned
+    /// version is shown every item as itself.
+    #[test]
+    fn an_older_client_is_shown_an_item_as_itself_or_not() {
+        assert!(ServerVersion::V1_21_8.shows_item(63));
+        assert!(!ServerVersion::V1_21_8.shows_item(72));
+        assert!(ServerVersion::Current.shows_item(72));
+    }
+
+    /// A tag ingredient of the "craftable" filter that holds no item the client has (the session saw the item tags
+    /// of `update_tags`) is the same empty ingredient: the entry is left out; a tag with an item stays.
+    #[test]
+    fn an_entry_with_a_tag_ingredient_the_client_has_nothing_in_is_left_out() {
+        let s = ClientSession::new(ServerVersion::V1_21_8);
+        s.writing
+            .store(to_u8(State::Configuration), Ordering::Release);
+        let tags = configuration::Clientbound::UpdateTags(configuration::UpdateTags {
+            registries: vec![configuration::RegistryTags {
+                registry: "minecraft:item".into(),
+                tags: vec![
+                    configuration::TagEntry {
+                        name: "minecraft:poplar_logs".into(),
+                        ids: vec![40],
+                    },
+                    configuration::TagEntry {
+                        name: "minecraft:planks".into(),
+                        ids: vec![63],
+                    },
+                ],
+            }],
+        })
+        .encode();
+        s.clientbound(&tags).unwrap().unwrap();
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        let book = |name: &str| {
+            let payload = book_add_with(|w| {
+                w.varint(1);
+                w.varint(0);
+                w.string(name);
+            });
+            s.clientbound(&body(
+                packet_ids::play::clientbound::RECIPE_BOOK_ADD,
+                &payload,
+            ))
+            .unwrap()
+        };
+        assert_eq!(book("minecraft:poplar_logs"), None);
+        assert!(book("minecraft:planks").is_some());
+    }
+
+    /// A tag-less list of items in a display reaches 1.21.2 to 26.1 as a composite of item displays; the
+    /// item it lacks (pinned 40, cinnabar) went out as the id -1, which the client refuses ("No value with id -1").
+    #[test]
+    fn an_item_list_display_leaves_out_the_items_an_older_client_lacks() {
+        let list = |items: &[i32]| {
+            let mut w = Writer::new();
+            w.varint(1);
+            w.varint(7);
+            // stonecutter: the input is a list of items (type 6), the result planks, no station
+            w.varint(3);
+            w.varint(6);
+            w.varint(items.len() as i32 + 1);
+            items.iter().for_each(|&i| w.varint(i));
+            w.varint(4);
+            w.varint(63);
+            w.varint(0);
+            w.varint(0);
+            w.varint(0);
+            w.bool(false);
+            w.i8(0);
+            w.bool(false);
+            w.data
+        };
+        // 1.21.8: composite 7 of one item display (2): planks 36 stays, the missing item is not listed
+        let sent = book_down(ServerVersion::V1_21_8, &list(&[63, 40])).unwrap();
+        assert_eq!(sent, [1, 7, 3, 7, 1, 2, 36, 2, 36, 0, 0, 0, 0, 0, 0]);
+        // 26.1.2 (composite 9, item 4)
+        let sent = book_down(ServerVersion::V26_1, &list(&[40, 63])).unwrap();
+        assert_eq!(sent, [1, 7, 3, 10, 1, 4, 36, 4, 36, 0, 0, 0, 0, 0, 0]);
+    }
+
+    /// 26.1.2 (item display type 4) numbers items as in the registry report of 26.1.2: planks 36, cinnabar absent.
+    /// The ghost recipe of a missing item is not sent.
+    #[test]
+    fn a_recipe_with_an_item_26_1_lacks_is_left_out_of_book_and_ghost() {
+        let sent = book_down(ServerVersion::V26_1, &book_add(&[(1, 40, 63), (2, 1, 63)])).unwrap();
+        assert_eq!(sent, [1, 2, 3, 4, 1, 4, 36, 0, 0, 0, 0, 0, 0]);
+        let ghost = |result: i32| {
+            let mut w = Writer::new();
+            w.varint(7);
+            w.varint(3);
+            w.varint(0);
+            w.varint(4);
+            w.varint(result);
+            w.varint(0);
+            down(
+                ServerVersion::V26_1.ids().unwrap(),
+                State::Play,
+                packet_ids::play::clientbound::PLACE_GHOST_RECIPE,
+                &w.data,
+            )
+            .unwrap()
+        };
+        assert!(matches!(ghost(40), Sent::Dropped));
+        assert!(matches!(ghost(63), Sent::Rewritten(_)));
+    }
     /// #15138: a 26.2 client is offered `minecraft:core` 26.2 (so it loads its own registry data), its
     /// answer reaches the server as the pinned pack, and its biome registry loses `dappled_forest`.
     #[test]
@@ -1507,6 +1955,51 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["minecraft:badlands", "minecraft:the_void"]
         );
+    }
+
+    /// An old client's advancements reach the icon renumbering through the session, with the layout switch off.
+    #[test]
+    fn an_old_clients_advancement_icon_is_renumbered_through_the_session() {
+        assert!(!layout_26_2::enabled());
+        let s = ClientSession::new(ServerVersion::V1_21_1);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        let mut w = Writer::new();
+        w.bool(true);
+        w.varint(1);
+        w.string("minecraft:a");
+        w.bool(false);
+        w.bool(true);
+        w.nbt(&horizon_core::nbt::Tag::String("T".into()));
+        w.nbt(&horizon_core::nbt::Tag::String("D".into()));
+        // Cinnabar (pinned 40) has no 1.21.1 counterpart: a barrier.
+        crate::item::Template::write(&crate::item::Stack::new(40, 1), &mut w);
+        w.varint(0);
+        w.i32(0);
+        w.varint(0);
+        w.bool(false);
+        w.f32(0.0);
+        w.f32(0.0);
+        w.varint(0);
+        w.varint(0);
+        w.bool(true);
+        let out = s
+            .clientbound(&body(
+                packet_ids::play::clientbound::UPDATE_ADVANCEMENTS,
+                &w.data,
+            ))
+            .unwrap()
+            .unwrap();
+        let mut r = Reader::new(&out);
+        r.varint().unwrap();
+        r.bool().unwrap();
+        r.varint().unwrap();
+        r.string(64).unwrap();
+        r.bool().unwrap();
+        r.bool().unwrap();
+        r.nbt().unwrap();
+        r.nbt().unwrap();
+        let icon = [(); 2].map(|_| r.varint().unwrap());
+        assert_eq!(icon, [1, 443]);
     }
 
     #[test]
