@@ -1,0 +1,23 @@
+# GitLab reads CODEOWNERS only from /, docs/ or .gitlab/, never from .github/. This file carries the rules of
+# .github/CODEOWNERS (council poll P35, 2026-11-10; keep the two in step) plus GitLab's CI files. MRs show these
+# owners as approvers; their approval becomes required once "code owner approval" is switched on for `main`.
+/.gitlab/                                @horizon-rust/council
+/.gitlab-ci.yml                          @horizon-rust/council
+/.github/                                @horizon-rust/council
+/tools/ci/                               @horizon-rust/council
+/tools/ci/ignored-tests/                 @horizon-rust/horizon-team
+/tools/release_train.py                  @horizon-rust/council
+/crates/horizon-release-sign/            @horizon-rust/council
+/crates/horizon-server/src/update.rs     @horizon-rust/council
+/crates/horizon-server/Cargo.toml        @horizon-rust/council
+/launcher/src/dist.rs                    @horizon-rust/council
+/launcher/src/backend.rs                 @horizon-rust/council
+/launcher/links.json                     @horizon-rust/council
+/launcher/src/backend/release_selection.rs @horizon-rust/council
+/launcher/src/update_handoff.rs          @horizon-rust/council
+/launcher/src/native_mods/sdk_cache.rs   @horizon-rust/council
+/crates/cargo-horizon-mod/src/sdk_fetch.rs @horizon-rust/council
+/xtask/                                  @horizon-rust/council
+/.cargo/                                 @horizon-rust/council
+/launcher/Cargo.toml                     @horizon-rust/council
+/packaging/                              @horizon-rust/council
