@@ -34,6 +34,7 @@ fn entity(id: i32, kind: &str, at: [f64; 2]) -> EntityState {
         spectator: false,
         watching: false,
         hidden: None,
+        tracking_range: None,
     }
 }
 

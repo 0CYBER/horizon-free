@@ -314,9 +314,13 @@ pub(super) fn check_fall_distance(m: &mut Mob) {
         m.fall_distance = 1.0;
     }
 }
-/// Whether a mob can be put on a lead (`Mob.canBeLeashed` and overrides).
+/// Whether a mob can be put on a lead (`Mob.canBeLeashed` and overrides), unless a mod switched
+/// the lead off for it (`BehaviourFlags::unleashable`).
 pub fn can_be_leashed(m: &Mob) -> bool {
     use Species as S;
+    if m.behaviour.unleashable {
+        return false;
+    }
     match m.species() {
         S::Hoglin | S::Zoglin => true,
         S::Villager

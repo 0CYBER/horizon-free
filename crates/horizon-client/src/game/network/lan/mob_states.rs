@@ -102,6 +102,7 @@ impl Later {
             );
         }
         game.mob_attributes(m, &mut self.speeds, &mut e.attributes);
+        e.tracking_range = m.behaviour.tracking_range;
     }
 
     /// The waiting metadata, built serially on the owning server thread and put in place.
