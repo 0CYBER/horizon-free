@@ -49,7 +49,7 @@ pub struct SkinModels {
     vertices: u32,
     /// Whether the layers improved transparency would draw in its stages are
     /// posed here too (`gfx::Renderer::skins_tagged`; set each frame): the eyes
-    /// render type's (spiders', endermen's...) as [`SkinJob::FLAT`] draws, and
+    /// render type's (spiders', endermen's...) as [`SkinJob::FLAT_MODEL`] draws, and
     /// `entityTranslucent` layers (a horse's markings, a slime's outer cube).
     pub tagged: bool,
 }

@@ -16,7 +16,7 @@ const PART_WORDS: u32 = 25u;
 // A job (16 words): first model vertex, vertex count, first part, first output
 // vertex, the texture rect (4 floats), scroll, colour, light, overlay,
 // whether the overlay is the armour glint (its model UV in `glint_uv`), the mode
-// (`SkinJob::mode`: 0 a model, 1 an item's quads, 2 flat, 3 flat model outline),
+// (`SkinJob::mode`: 0 a model, 1 an item's quads, 2 flat, 3 a flat model),
 // whether its quads cull back faces (`SkinJob::cull`), 1 spare (0: `keep`'s).
 const JOB_WORDS: u32 = 16u;
 // `mesher::Vertex` (11 words): pos (3), uv (2), layer, color, light, normal
@@ -91,8 +91,10 @@ fn skin(
     let mode = jobs[j + 13u];
     let cull = jobs[j + 14u] != 0u;
     // Match the CPU model walk: signed V identifies the source rect for core/entity.
-    let ordinary = overlay == 0u || overlay == 1u || overlay == 5u
-        || (overlay >= 16u && overlay <= 31u);
+    // The overlay is the layer's low 16 bits: the HDR tier and `OIT_ENTITY` ride above it.
+    let base = overlay & 0xffffu;
+    let ordinary = base == 0u || base == 1u || base == 5u
+        || (base >= 16u && base <= 31u);
     let core = (mode == 0u || mode == 3u) && scroll == 0.0
         && ordinary && rect.x < rect.z && rect.y < rect.w;
     keep = jobs[j + 15u];

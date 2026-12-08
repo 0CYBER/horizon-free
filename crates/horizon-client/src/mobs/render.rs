@@ -2780,7 +2780,7 @@ fn render_visible(
                 }
                 if eyes {
                     job.overlay |= u32::from(EYES_TIER) << 16;
-                    job.mode = crate::gfx::entity_skin::SkinJob::FLAT;
+                    job.mode = crate::gfx::entity_skin::SkinJob::FLAT_MODEL;
                 }
             }
         }
