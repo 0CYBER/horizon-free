@@ -653,14 +653,22 @@ impl Hub {
 mod tests {
     use super::*;
 
+    /// No check bans by default (`ban_after = 0`), so the strikes tests give Ground a second-kick
+    /// ban to see the count reset when it bans.
+    fn ground_bans_at_two(strikes: &std::path::Path) -> Config {
+        let mut config = Config {
+            strikes: strikes.to_str().unwrap().to_owned(),
+            ..Config::default()
+        };
+        config.ground.ban_after = 2;
+        config
+    }
+
     #[test]
     fn a_failed_strike_save_keeps_the_last_complete_history() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("strikes.json");
-        let config = Config {
-            strikes: path.to_str().unwrap().to_owned(),
-            ..Config::default()
-        };
+        let config = ground_bans_at_two(&path);
 
         let mut first = Anticheat::new(config.clone());
         assert_eq!(first.strike(1, Check::Ground), (1, false));
@@ -670,10 +678,7 @@ mod tests {
         // and the existing path is left intact rather than overwritten.
         let unreadable_dir = dir.path().join("unreadable-strikes");
         std::fs::create_dir(&unreadable_dir).unwrap();
-        let mut unreadable = Anticheat::new(Config {
-            strikes: unreadable_dir.to_str().unwrap().to_owned(),
-            ..Config::default()
-        });
+        let mut unreadable = Anticheat::new(ground_bans_at_two(&unreadable_dir));
         assert_eq!(unreadable.strike(1, Check::Ground), (1, false));
         assert_eq!(unreadable.strike(1, Check::Ground), (2, true));
         assert!(unreadable_dir.is_dir());
@@ -681,10 +686,7 @@ mod tests {
         // Invalid JSON also stays intact on disk while counts continue in memory.
         let corrupt = dir.path().join("corrupt.json");
         std::fs::write(&corrupt, b"{not json").unwrap();
-        let mut invalid = Anticheat::new(Config {
-            strikes: corrupt.to_str().unwrap().to_owned(),
-            ..Config::default()
-        });
+        let mut invalid = Anticheat::new(ground_bans_at_two(&corrupt));
         assert_eq!(invalid.strike(1, Check::Ground), (1, false));
         assert_eq!(invalid.strike(1, Check::Ground), (2, true));
         assert_eq!(std::fs::read(&corrupt).unwrap(), b"{not json");
@@ -698,10 +700,7 @@ mod tests {
             std::fs::create_dir(&locked_dir).unwrap();
             let locked_path = locked_dir.join("strikes.json");
             std::fs::write(&locked_path, &before).unwrap();
-            let locked_config = Config {
-                strikes: locked_path.to_str().unwrap().to_owned(),
-                ..Config::default()
-            };
+            let locked_config = ground_bans_at_two(&locked_path);
             let mut restarted = Anticheat::new(locked_config.clone());
             std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
             // Skip the read-only directory assertion only if the process bypasses mode bits (e.g. root).
@@ -727,10 +726,7 @@ mod tests {
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
             let link = dir.path().join("link-strikes.json");
             std::os::unix::fs::symlink(&target, &link).unwrap();
-            let mut linked = Anticheat::new(Config {
-                strikes: link.to_str().unwrap().to_owned(),
-                ..Config::default()
-            });
+            let mut linked = Anticheat::new(ground_bans_at_two(&link));
             assert_eq!(linked.strike(1, Check::Ground), (2, true));
             assert!(
                 std::fs::symlink_metadata(&link)
