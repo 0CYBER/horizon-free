@@ -94,7 +94,7 @@ delayed, when the world closes. A request still running then keeps its place amo
 limit is one deadline for the whole request: resolving the name, connecting, the TLS handshake and reading the body.
 By then the request is over, as a `Timeout` failure at worst; a transfer still running at the deadline keeps its place
 among the server's 32 until it ends. The deadline is the request's, not the hook's: the answer is handed over at a later
-tick (see **Timing**), so `http_response` can run after it, while the server is paused or when the answer waits for a
+tick (see **Timing**), so `http_response` can run after it, when a pause or the tick budget holds the answer for a
 later tick. A longer body fails the request as `TooLarge` and none of it is given. Any status is a response: a 404 or a 500 comes back as
 `Response`. Redirects are not followed (a 3xx comes back as it is, so a redirect cannot leave the list), only `GET` is
 sent, and the mod cannot set headers.
