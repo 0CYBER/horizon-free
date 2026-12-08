@@ -79,6 +79,12 @@ pub enum ServerVersion {
 }
 
 impl ServerVersion {
+    /// Whether a client of this version is shown the pinned item `item` as itself, not as a stand-in or as
+    /// nothing. The pinned version shows every item.
+    pub fn shows_item(self, item: i32) -> bool {
+        self.ids().is_none_or(|ids| ids.item.down(item).is_some())
+    }
+
     /// Newest first.
     pub const ALL: [Self; 14] = [
         Self::Current,
