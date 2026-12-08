@@ -95,6 +95,15 @@ level_reset = true
 
 Without it, `reset_vanilla` is refused with `NotPermitted`, whatever other mods declare.
 
+Set `http` in the `[native]` section (default off) to let the mod fetch URLs with `host.http_get`. It is half of the
+permission: the server admin's `[mod_http.<mod id>] hosts` in `server.toml` must also list each host, and by default none
+does. See [HTTP requests](../how-to/world/http-requests.md).
+
+```toml
+[native]
+http = true
+```
+
 A wasm mod adds `[wasm]` instead, written by `cargo horizon-mod build --wasm`
 ([Building to `mod.wasm`](../how-to/wasm-mods.md)):
 

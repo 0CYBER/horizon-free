@@ -174,6 +174,7 @@ pub fn changes_game(
             r#loop,
             world_control: _,
             level_reset: _,
+            http: _,
         } = native;
         for (empty, table) in [
             (mixin.is_empty(), "[[native.mixin]]"),
