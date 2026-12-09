@@ -1,3 +1,4 @@
 # Prepared-resource tests for #20707 (a goat horn's `durability_damage` wear, through the game fixture).
 # Rows: PACKAGE TEST TARGET daily REASON, sorted.
 horizon-client game::using_item::tests::a_horn_wears_by_its_instruments_durability_damage lib daily resources
+horizon-client game::using_item::tests::a_use_ticked_with_the_item_data_borrowed_ends_as_one_with_a_copy_does lib daily resources
