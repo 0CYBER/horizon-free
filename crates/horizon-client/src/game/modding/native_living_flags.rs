@@ -342,7 +342,7 @@ impl Game<'_> {
             spectator,
             gliding,
         };
-        Some(climbing::on_climbable(&mut world, &self.motion.climbing).unwrap_or(false))
+        Some(climbing::on_climbable(&mut world, self.world_climbing()).unwrap_or(false))
     }
     /// `Player.onClimbable` at the current player's feet (never while flying).
     pub(super) fn player_on_climbable(&self) -> bool {
@@ -374,7 +374,7 @@ impl Game<'_> {
             spectator: false,
             gliding: mob.extra.fall_flying,
         };
-        climbing::on_climbable(&mut world, &self.motion.climbing).unwrap_or(false)
+        climbing::on_climbable(&mut world, self.world_climbing()).unwrap_or(false)
     }
 
     /// Whether the entity is a baby (`LivingEntity.isBaby`): a mob answers
