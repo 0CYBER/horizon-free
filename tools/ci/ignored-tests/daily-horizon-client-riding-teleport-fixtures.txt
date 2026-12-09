@@ -1,2 +1,3 @@
 horizon-client game::commands::teleport_level_tests::a_mod_sends_an_armor_stand_to_another_level lib daily resources
 horizon-client game::minecarts::lifetime_tests::a_bound_tnt_cart_passes_interaction_without_priming lib daily resources
+horizon-client game::minecarts::push_walk_tests::the_prefiltered_push_of_the_carts_is_the_walk_over_every_player lib daily resources
