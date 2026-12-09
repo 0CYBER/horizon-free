@@ -167,3 +167,75 @@ fn datapack_damage_uses_custom_identity_armor_fire_and_reloaded_tags() {
         "another snapshot remains unchanged"
     );
 }
+
+/// A hit that borrows the victim's `StatusFlags` (its armor
+/// protection table, its effects) for the steps of the hit lands exactly as one that owns a copy: the same health,
+/// the same recorded hurt and the same flags afterwards, for a table that thins the damage, an empty one, a hit by a
+/// type the table does not name, and a victim with Resistance.
+#[test]
+#[ignore = "daily"]
+fn a_hit_borrowing_the_status_flags_lands_as_one_owning_them() {
+    use crate::health::OWN_STATUS;
+    use horizon_world::loot::PackOverlay;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.local/horizon-client")
+        .join(horizon_core::VANILLA_VERSION);
+    let assets = crate::assets::Assets::load(&root).unwrap();
+    let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+    let health = resources
+        .health
+        .with_packs(&root, &PackOverlay::NONE, false)
+        .unwrap();
+    let generic = health.damage.id("minecraft:generic").unwrap();
+    let fall = health.damage.id("minecraft:fall").unwrap();
+    let rules = HealthRules::default();
+    // One fresh victim for each hit, so the invulnerability window of the one before cannot refuse the next.
+    let run = |own: bool, protection: &[(&str, f32)], resistance: Option<i32>, id| {
+        OWN_STATUS.set(own);
+        let result = {
+            [6.0, 3.0, 11.0].map(|amount| {
+                let mut p =
+                    PlayerMotion::new(&resources, horizon_core::geometry::Vec3::ZERO).unwrap();
+                p.entity_id = 9702;
+                p.status.protection = protection.iter().map(|&(t, v)| (t.to_owned(), v)).collect();
+                p.status.resistance = resistance;
+                let mut level = TestLevel::new(0);
+                let hurt = p
+                    .hurt(&mut level.level(), &health, rules, id, amount)
+                    .unwrap();
+                (
+                    hurt,
+                    p.health.health().to_bits(),
+                    p.hurt_log.last().map(|entry| entry.source.clone()),
+                    p.status.protection.clone(),
+                    p.status.resistance,
+                )
+            })
+        };
+        OWN_STATUS.set(false);
+        result
+    };
+    let table: &[(&str, f32)] = &[("minecraft:generic", 8.0), ("minecraft:fall", 4.0)];
+    for (protection, resistance, id) in [
+        (table, None, generic),
+        (table, Some(1), generic),
+        (&[][..], None, generic),
+        (table, Some(0), fall),
+        (&[("minecraft:fall", 4.0)][..], None, generic),
+    ] {
+        assert_eq!(
+            run(false, protection, resistance, id),
+            run(true, protection, resistance, id),
+            "protection {protection:?}, resistance {resistance:?}"
+        );
+    }
+    // The table does thin the damage (the test would pass for a table nothing reads otherwise).
+    let (thin, bare) = (
+        run(false, table, None, generic),
+        run(false, &[], None, generic),
+    );
+    assert!(
+        f32::from_bits(thin[0].1) > f32::from_bits(bare[0].1),
+        "a protection of 8 takes less than none"
+    );
+}

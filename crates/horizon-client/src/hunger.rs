@@ -234,7 +234,7 @@ impl FoodWorld for TickWorld<'_> {
             dead: self.dead,
             sync_velocity: self.sync_velocity,
             game_time: self.game_time,
-            status: self.status.clone(),
+            status: std::borrow::Cow::Owned(self.status.clone()),
             helmet: false,
             blocking: None,
             blocked: 0.0,

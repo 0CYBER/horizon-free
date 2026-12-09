@@ -23,6 +23,7 @@ horizon-client-lib crafting::repair_item::tests::repair_takes_the_larger_maximum
 horizon-client-lib entities::destroyed_bundle_environment_tests::lava_that_destroys_a_bundle_spills_its_contents lib daily resources
 horizon-client-lib entities::fire_environment_tests::ordinary_items_burn_but_native_netherite_resists_lava lib daily resources
 horizon-client-lib falling_block::tests::impact_hurts_only_living_intersecting_noninvulnerable_mobs lib daily resources
+horizon-client-lib health::datapack_tests::a_hit_borrowing_the_status_flags_lands_as_one_owning_them lib daily resources
 horizon-client-lib health::datapack_tests::datapack_damage_initial_snapshot_uses_the_prepared_worlds_features lib daily resources
 horizon-client-lib health::datapack_tests::datapack_damage_new_world_drops_a_removed_resource_root_definition lib daily resources
 horizon-client-lib health::datapack_tests::datapack_damage_uses_custom_identity_armor_fire_and_reloaded_tags lib daily resources
