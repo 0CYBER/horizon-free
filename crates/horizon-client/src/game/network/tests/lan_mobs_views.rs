@@ -15,7 +15,7 @@ use std::sync::{Arc, atomic::AtomicI32, mpsc, mpsc::Receiver};
 
 /// A game with a guest for each `(connection, name, x)`, standing on a stone floor, and what
 /// each one is sent.
-fn game_of<'a>(
+pub(crate) fn game_of<'a>(
     resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
     guests: &[(u32, &str, f64)],
 ) -> (Game<'a>, Vec<(u32, mpsc::Receiver<Out>)>) {
@@ -251,7 +251,7 @@ fn seeded(game: &mut Game<'_>) {
 }
 
 /// Sets a guest's record through the list, as a packet or a command would.
-fn rec(game: &mut Game<'_>, conn: u32, f: impl FnOnce(&mut Guest)) {
+pub(crate) fn rec(game: &mut Game<'_>, conn: u32, f: impl FnOnce(&mut Guest)) {
     let host = game.lan.as_mut().unwrap();
     let i = host.hub.guests.connection_index(conn).unwrap();
     host.hub.guests.update(i, f);
@@ -267,7 +267,7 @@ use horizon_client::motion::MotionEvent;
 
 fn nothing(_: &mut Game<'_>) {}
 
-fn cmd(game: &mut Game<'_>, command: &str) {
+pub(crate) fn cmd(game: &mut Game<'_>, command: &str) {
     if !game.run_command(command) {
         eprintln!("  (the game answered failure to: {command})");
     }

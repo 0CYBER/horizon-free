@@ -10,6 +10,9 @@ mod dismount_tests;
 #[cfg(test)]
 #[path = "minecarts/lifetime_tests.rs"]
 mod lifetime_tests;
+#[cfg(test)]
+#[path = "minecarts/push_walk_tests.rs"]
+mod push_walk_tests;
 #[path = "minecarts/save_lending.rs"]
 mod save_lending;
 #[path = "minecarts/section_steps.rs"]
@@ -36,6 +39,34 @@ use horizon_core::{
     random::RandomSource,
 };
 use horizon_world::registry::BlockStateId;
+
+/// With more carts than this the players are not prefiltered (`player_may_meet_a_cart` asks each cart):
+/// the walk over every player is the way it was.
+const CART_PREFILTER_MAX: usize = 32;
+
+#[cfg(test)]
+thread_local! {
+    /// A test sets this to push the carts without the prefilter, the reference it is compared with.
+    static CART_PREFILTER_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a player standing at `at` could have a cart among the candidates of its box
+/// (`SeenGrid::candidates`): a box as wide as the widest a player can have (0.6 blocks at the largest scale
+/// of 16 is under 10, so under 5 each side) round the place stands for it, and a cart is a candidate of a box
+/// when its column is among those that box's columns hold, which the bigger box's columns include. True when
+/// the grid cannot say (a place that is no number, a box over more columns than the grid indexes).
+fn player_may_meet_a_cart(cells: &SeenGrid, carts: u32, at: [f64; 3]) -> bool {
+    const REACH: f64 = 5.0;
+    let wide = Aabb::new(
+        Vec3::new(at[0] - REACH, at[1], at[2] - REACH),
+        Vec3::new(at[0] + REACH, at[1] + 2.0, at[2] + REACH),
+    );
+    match cells.admission(wide) {
+        None => true,
+        Some(columns) => (0..carts).any(|cart| cells.in_columns(cart, columns)),
+    }
+}
+
 #[path = "minecarts/fire.rs"]
 mod fire;
 #[cfg(test)]
@@ -1128,6 +1159,8 @@ impl Game<'_> {
         if self.carts.is_empty() {
             return;
         }
+        let cells =
+            horizon_client::mobs::seen_grid::SeenGrid::new(self.carts.iter().map(Minecart::bounds));
         // (feet, box)
         let mut pushers: Vec<(Vec3, Aabb)> = Vec::new();
         if self.riding.is_none()
@@ -1136,15 +1169,33 @@ impl Game<'_> {
             pushers.push((p.position, p.bounds()));
         }
         if let Some(host) = self.lan.as_ref() {
+            // A player no cart is near is not looked at: its box is worked out only for a place a cart's
+            // column could meet. The players left out would have found no candidate, so no cart was
+            // written for them either.
+            #[cfg(test)]
+            let prefilter_off = CART_PREFILTER_OFF.get();
+            #[cfg(not(test))]
+            let prefilter_off = false;
+            let carts = self.carts.len();
+            let prefilter = !prefilter_off && carts <= CART_PREFILTER_MAX;
             for g in host.hub.guests.iter().filter(|g| {
                 host.hub.here(g) && g.loaded && !g.dead && !g.spectator() && g.vehicle.is_none()
             }) {
+                if prefilter && !player_may_meet_a_cart(&cells, carts as u32, g.position) {
+                    #[cfg(debug_assertions)]
+                    {
+                        let mut left_out = Vec::new();
+                        debug_assert!(
+                            cells.candidates(g.bounds(), &mut left_out) && left_out.is_empty(),
+                            "a player the prefilter left out has a cart in its columns"
+                        );
+                    }
+                    continue;
+                }
                 let [x, y, z] = g.position;
                 pushers.push((Vec3::new(x, y, z), g.bounds()));
             }
         }
-        let cells =
-            horizon_client::mobs::seen_grid::SeenGrid::new(self.carts.iter().map(Minecart::bounds));
         let mut near = Vec::new();
         for (feet, bb) in pushers {
             if !cells.candidates(bb, &mut near) {
@@ -1453,7 +1504,12 @@ impl Game<'_> {
         let ticking = self.entity_ticking_area();
         let mut round = self.native_tick_round();
         // A server player's minecart moves with its rider (lan_vehicles.rs).
-        let ridden = self.guest_vehicles();
+        // Only the loop over the carts asks who rides one: with no cart, nobody.
+        let ridden = if self.carts.is_empty() {
+            Vec::new()
+        } else {
+            self.guest_vehicles()
+        };
         // By id: an exploding cart can destroy or prime others mid-loop.
         let ids: Vec<u32> = self.carts.iter().map(|c| c.id).collect();
         let mut index = CartIndex {
