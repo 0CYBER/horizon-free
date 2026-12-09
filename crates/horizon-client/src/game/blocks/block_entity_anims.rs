@@ -702,7 +702,8 @@ impl Game<'_> {
         if self.remote.is_some() {
             return self.raining_at(p) || self.raining_at(up);
         }
-        self.with_level(|b, level, _| b.is_raining_at(level, p) || b.is_raining_at(level, up))
+        // The rain at a block is the level's (weather, biome, height map): no guest list is needed.
+        self.with_level_alone(|b, level, _| b.is_raining_at(level, p) || b.is_raining_at(level, up))
     }
     /// `ConduitBlockEntity.updateAndAttackTarget`: while the conduit hunts
     /// (42 frame blocks) its target stays until it dies or leaves the 8
