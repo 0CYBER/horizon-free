@@ -5103,8 +5103,12 @@ impl Game<'_> {
             return;
         };
         let block = BlockPos::new(pos[0], pos[1], pos[2]);
-        let rang = self
-            .with_level(|b, level, ticks| b.bell_projectile_hit(level, ticks, block, face, at.y));
+        // The level is built only for a bell.
+        let rang = self.with_level_at_class(
+            pos,
+            horizon_world::level::classes::Class::Bell,
+            |b, level, ticks| b.bell_projectile_hit(level, ticks, block, face, at.y),
+        );
         if rang {
             let _ = self.process_level_events();
             if p.owner == Some(Who::Player) {

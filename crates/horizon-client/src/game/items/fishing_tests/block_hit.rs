@@ -180,3 +180,81 @@ fn a_bobber_chimes_on_every_amethyst_block() {
         "stone draws nothing"
     );
 }
+
+/// A projectile's impact builds the level only at a bell, a big dripleaf or a target block
+/// (`with_level_at_class`). Against the same impacts with the level built every time, the blocks
+/// that result, the sounds, the level's random draws and the pending level events are the same,
+/// for those three blocks, an amethyst block (which rings through the level's event queue) and
+/// stone.
+#[test]
+#[ignore = "daily"]
+fn an_impact_without_building_the_level_gives_what_the_level_gave() {
+    use crate::game::creatures::ProjectileHitter;
+    use horizon_core::random::RandomSource;
+    const BLOCKS: [(&str, [i32; 3]); 5] = [
+        ("minecraft:stone", [3, 64, 3]),
+        ("minecraft:bell[attachment=floor,facing=north]", [4, 64, 3]),
+        ("minecraft:big_dripleaf", [5, 64, 3]),
+        ("minecraft:target", [6, 64, 3]),
+        ("minecraft:amethyst_block", [7, 64, 3]),
+    ];
+    let run = |game: &mut Game<'_>, build_always: bool| -> String {
+        crate::game::BUILD_LEVEL_AT_ANY_BLOCK.set(build_always);
+        game.audio.capture = Some(Vec::new());
+        for (block, pos) in BLOCKS {
+            assert!(
+                game.run_command(&format!(
+                    "setblock {} {} {} {block}",
+                    pos[0], pos[1], pos[2]
+                )),
+                "{block}"
+            );
+        }
+        let mut text = String::new();
+        for (_, pos) in BLOCKS {
+            let at = Vec3::new(
+                f64::from(pos[0]) + 0.5,
+                f64::from(pos[1]) + 0.6,
+                f64::from(pos[2]) + 0.5,
+            );
+            let hitter = ProjectileHitter {
+                owner: None,
+                guest: None,
+                arrow: true,
+                kind: "minecraft:arrow",
+                position: at,
+            };
+            for face in [[0, 1, 0], [0, 0, -1]] {
+                game.projectile_block_impact(&hitter, pos, at, face)
+                    .unwrap();
+                game.target_block_hit(&hitter, pos, at, face);
+            }
+            let state = game.world.block(pos[0], pos[1], pos[2]);
+            let played: Vec<String> = game
+                .audio
+                .capture
+                .as_mut()
+                .unwrap()
+                .drain(..)
+                .map(|s| format!("{} {:?} {} {}", s.event, s.position, s.volume, s.pitch))
+                .collect();
+            text.push_str(&format!("{pos:?} {state:?} {played:?}\n"));
+        }
+        text.push_str(&format!(
+            "draws {} {} events {}",
+            game.world.random.next_int(),
+            game.world.random.next_int(),
+            game.level_events.len()
+        ));
+        crate::game::BUILD_LEVEL_AT_ANY_BLOCK.set(false);
+        text
+    };
+    let mut shortcut_resources = None;
+    let mut shortcut = game(&mut shortcut_resources);
+    let mut plain_resources = None;
+    let mut plain = game(&mut plain_resources);
+    plain.world.random = shortcut.world.random.clone();
+    let with_shortcut = run(&mut shortcut, false);
+    let with_plain_level = run(&mut plain, true);
+    assert_eq!(with_shortcut, with_plain_level);
+}
