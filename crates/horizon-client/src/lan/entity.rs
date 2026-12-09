@@ -874,16 +874,40 @@ pub struct Tracker {
     /// Entities (by UUID) a native mod hid from this client alone
     /// (`entity_set_visible_to`): never paired with it, whatever the other rules say.
     hidden: crate::fast_hash::FxHashSet<u128>,
+    /// The entities (by UUID) hidden from this client since its last sweep: the cells that hold one are
+    /// dropped from `verified` at the start of the next sweep (`cells::drop_hidden`).
+    hide_added: Vec<u128>,
 }
+
+/// The most entities hidden from one client between two of its sweeps that drop only their own cells
+/// (`Tracker::hide_added`); past it every cell is dropped.
+const HIDE_ADDED_MAX: usize = 1024;
 
 impl Tracker {
     /// Hides the entity `uuid` from this client (`false`: it already was), or shows it
     /// again (`false`: it was not hidden). The next sweep pairs or unpairs it.
     pub fn set_entity_hidden(&mut self, uuid: u128, hidden: bool) -> bool {
         if hidden {
-            self.hidden.insert(uuid)
+            let added = self.hidden.insert(uuid);
+            if added {
+                self.note_hidden(uuid);
+            }
+            added
         } else {
             self.hidden.remove(&uuid)
+        }
+    }
+    /// Notes `uuid` as hidden since the last sweep; past [`HIDE_ADDED_MAX`] of them
+    /// (a cap that hides thousands at once, a client that is not swept) every cell is dropped instead.
+    fn note_hidden(&mut self, uuid: u128) {
+        if self.verified.is_empty() {
+            return;
+        }
+        if self.hide_added.len() >= HIDE_ADDED_MAX {
+            self.verified.clear();
+            self.hide_added.clear();
+        } else {
+            self.hide_added.push(uuid);
         }
     }
     /// Whether a native mod hid the entity `uuid` from this client.
@@ -906,6 +930,7 @@ impl Tracker {
     /// from the client.
     pub fn clear(&mut self) {
         self.verified.clear();
+        self.hide_added.clear();
         let events = &mut self.events;
         events.extend(self.seen.drain().map(|(entity, tracked)| TrackEvent {
             start: false,
@@ -1407,6 +1432,11 @@ impl Entities {
             crate::parallel::par_chunks_mut(&mut players, 16, |players| {
                 for (v, flags, starts) in players {
                     flags.clear();
+                    // A cell that holds an entity hidden from it since its last
+                    // sweep is no longer one this client tracks whole.
+                    if !v.tracker.hide_added.is_empty() {
+                        cells::drop_hidden(v, probes, chunks);
+                    }
                     let mut held = vec![0; chunks.len()];
                     let (chunks, held) = (&**chunks, &mut held);
                     let mut kept = 0;
