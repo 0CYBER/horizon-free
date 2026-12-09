@@ -18,6 +18,13 @@ impl UseStart {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test sets this to copy the item's data at the start of every tick of a use, the reference the
+    /// in-place read is compared with.
+    static USE_EAGER_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Game<'_> {
     /// `Consumable.startConsuming` for a held consumable: food needs
     /// `Player.canEat` (`Consumable.canConsume`), anything else is always
@@ -122,10 +129,21 @@ impl Game<'_> {
         }
         // ServerPlayer.updateUsingItem: USING_ITEM every tick of the use.
         self.trigger_using_item(&stack);
-        let Some(info) = self.items().get(&stack.item).cloned() else {
+        // The item's data is read in place here and copied only where a use finishes or a bundle ticks
+        // (`use_info`): a bow, a shield or a meal's tick copied all of it (every string and list of it) each tick.
+        let Some(is_bundle) = self.items().get(&stack.item).map(|info| info.bundle) else {
             self.using = None;
             return;
         };
+        // A test makes the copy here, as it was made before, to compare the two.
+        #[cfg(test)]
+        let eager = if USE_EAGER_COPY.get() {
+            self.items().get(&stack.item).cloned()
+        } else {
+            None
+        };
+        #[cfg(not(test))]
+        let eager: Option<horizon_client::items::ItemInfo> = None;
         let going_on = self.use_item_ticked(&stack, ticks);
         // A mod's tick released it: nothing of this use is left to run.
         if self.using != Some((slot, ticks)) {
@@ -135,6 +153,10 @@ impl Game<'_> {
         // for an item used on release (CrossbowItem.useOnRelease).
         if !going_on {
             if &*stack.item != "minecraft:crossbow" {
+                let Some(info) = self.use_info(&stack, &eager) else {
+                    self.using = None;
+                    return;
+                };
                 self.complete_using_item(slot, &stack, &info);
             }
             return;
@@ -174,7 +196,10 @@ impl Game<'_> {
             // completeUsingItem: finishUsingItem lowers it, and the finish hook.
             match item_use::count_down(ticks, self.use_duration) {
                 Some(ticks) => self.using = Some((slot, ticks)),
-                None => self.complete_using_item(slot, &stack, &info),
+                None => match self.use_info(&stack, &eager) {
+                    Some(info) => self.complete_using_item(slot, &stack, &info),
+                    None => self.using = None,
+                },
             }
             return;
         }
@@ -198,7 +223,11 @@ impl Game<'_> {
             self.tick_brush(&stack, slot, ticks);
             return;
         }
-        if info.bundle {
+        if is_bundle {
+            let Some(info) = self.use_info(&stack, &eager) else {
+                self.using = None;
+                return;
+            };
             self.tick_bundle(slot, ticks, &stack, &info);
             return;
         }
@@ -223,7 +252,26 @@ impl Game<'_> {
         }
         match item_use::count_down(ticks, self.use_duration) {
             Some(ticks) => self.using = Some((slot, ticks)),
-            None => self.complete_using_item(slot, &stack, &info),
+            None => match self.use_info(&stack, &eager) {
+                Some(info) => self.complete_using_item(slot, &stack, &info),
+                None => self.using = None,
+            },
+        }
+    }
+    /// The data of `stack`'s item for a use's finish or a bundle's tick: the copy `tick_used_item` took at its
+    /// start (`eager`, only in a test), else one made now (the item table does not change inside a tick).
+    fn use_info<'a>(
+        &self,
+        stack: &ItemStack,
+        eager: &'a Option<horizon_client::items::ItemInfo>,
+    ) -> Option<std::borrow::Cow<'a, horizon_client::items::ItemInfo>> {
+        match eager {
+            Some(info) => Some(std::borrow::Cow::Borrowed(info)),
+            None => self
+                .items()
+                .get(&stack.item)
+                .cloned()
+                .map(std::borrow::Cow::Owned),
         }
     }
     /// `BundleItem.onUseTick` and `getUseDuration` (200): the first tick and
@@ -421,5 +469,53 @@ mod tests {
             );
         })
         .expect("prepared resources");
+    }
+
+    /// A use ticked with the item's data read in place ends tick by tick exactly as one
+    /// that copied it every tick: a drawn bow, a raised shield, a meal and a drink that finish, a bundle that ticks
+    /// and finishes, a spyglass and an item with no use at all.
+    #[test]
+    #[ignore = "daily"]
+    fn a_use_ticked_with_the_item_data_borrowed_ends_as_one_with_a_copy_does() {
+        let run = |item: &str, ticks: usize, eager: bool| {
+            USE_EAGER_COPY.set(eager);
+            let mut seen = String::new();
+            with_game(item, |game| {
+                game.screen = Screen::Playing;
+                game.right = true;
+                game.lan_acting = Some(1);
+                game.creative = false;
+                if let Some(p) = game.player.as_mut() {
+                    p.health.food.food = 6;
+                }
+                let _ = game.start_using_item();
+                for tick in 0..ticks {
+                    game.tick_using();
+                    let food = game.player.as_ref().map(|p| p.health.food.food);
+                    seen.push_str(&format!(
+                        "{tick}: {:?} {:?} {food:?} {:?}\n",
+                        game.using,
+                        game.held(),
+                        game.guest_entity_events
+                    ));
+                }
+            })
+            .expect("prepared resources required");
+            USE_EAGER_COPY.set(false);
+            seen
+        };
+        for (item, ticks) in [
+            ("minecraft:bow", 30),
+            ("minecraft:shield", 30),
+            ("minecraft:cooked_beef", 40),
+            ("minecraft:potion", 40),
+            ("minecraft:bundle", 210),
+            ("minecraft:spyglass", 10),
+            ("minecraft:stone", 3),
+        ] {
+            let copy = run(item, ticks, true);
+            let borrowed = run(item, ticks, false);
+            assert_eq!(borrowed, copy, "{item}");
+        }
     }
 }
