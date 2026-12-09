@@ -417,8 +417,7 @@ impl Game<'_> {
             .as_ref()?
             .hub
             .guests
-            .iter()
-            .find(|g| g.entity_id as u32 == id)
+            .find_entity(id as i32, |_| true)
             .map(|g| g.conn)
     }
     /// `ThrownTrident.onHitEntity` on the guest `conn`: the hurt runs as them and

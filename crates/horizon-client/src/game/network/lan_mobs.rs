@@ -490,8 +490,7 @@ impl Game<'_> {
         let conn = host
             .hub
             .guests
-            .iter()
-            .find(|g| g.entity_id as u32 == id)
+            .find_entity(id as i32, |_| true)
             .map(|g| g.conn);
         if let Some(conn) = conn {
             self.guest_hit_by(conn, |g| {

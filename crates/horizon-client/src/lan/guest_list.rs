@@ -38,6 +38,9 @@ pub struct GuestList {
     rows: Vec<Guest>,
     simulation: Vec<usize>,
     connections: FxHashMap<u32, usize>,
+    /// The rows by entity id: the first row with the id and how many rows have it (two rows can share an id,
+    /// e.g. a fake player). See [`GuestList::entity_row`].
+    entities: FxHashMap<i32, (usize, u32)>,
     identities: FxHashMap<(u128, u32), usize>,
     uuids: FxHashMap<u128, usize>,
     residency: Option<(
@@ -54,6 +57,7 @@ impl Default for GuestList {
             rows: Vec::new(),
             simulation: Vec::new(),
             connections: FxHashMap::default(),
+            entities: FxHashMap::default(),
             identities: FxHashMap::default(),
             uuids: FxHashMap::default(),
             residency: None,
@@ -353,6 +357,28 @@ impl GuestList {
     pub fn connection_index(&self, conn: u32) -> Option<usize> {
         self.connections.get(&conn).copied()
     }
+    /// The first row, in row order, whose entity id is `id` and for which `keep` holds: what
+    /// `iter().position(|g| g.entity_id == id && keep(g))` finds, without a visit to every row (a hit on a
+    /// player, a projectile landing, a use of an entity: each walked every row). The id's first row answers when
+    /// it is the only row with the id; when several rows share it the walk answers. `keep` must have no effect.
+    pub fn entity_row(&self, id: i32, keep: impl Fn(&Guest) -> bool) -> Option<usize> {
+        let walked = || self.rows.iter().position(|g| g.entity_id == id && keep(g));
+        let found = match self.entities.get(&id) {
+            None => None,
+            Some(&(first, 1)) => Some(first).filter(|&row| keep(&self.rows[row])),
+            Some(_) => return walked(),
+        };
+        debug_assert_eq!(
+            found,
+            walked(),
+            "the entity index disagrees with a walk for entity {id}"
+        );
+        found
+    }
+    /// [`Self::entity_row`]'s guest.
+    pub fn find_entity(&self, id: i32, keep: impl Fn(&Guest) -> bool) -> Option<&Guest> {
+        self.entity_row(id, keep).map(|row| &self.rows[row])
+    }
     pub fn identity_index(&self, uuid: u128, entity: u32) -> Option<usize> {
         self.identities.get(&(uuid, entity)).copied()
     }
@@ -375,6 +401,7 @@ impl GuestList {
     pub fn push(&mut self, guest: Guest) {
         let index = self.rows.len();
         self.connections.entry(guest.conn).or_insert(index);
+        self.entities.entry(guest.entity_id).or_insert((index, 0)).1 += 1;
         self.identities
             .entry((guest.uuid, guest.entity_id as u32))
             .or_insert(index);
@@ -437,6 +464,7 @@ impl GuestList {
         self.rows.clear();
         self.simulation.clear();
         self.connections.clear();
+        self.entities.clear();
         self.identities.clear();
         self.uuids.clear();
         self.reset_written();
@@ -449,6 +477,7 @@ impl GuestList {
         self.reset_written();
         self.simulation.clear();
         self.connections.clear();
+        self.entities.clear();
         self.identities.clear();
         self.uuids.clear();
         for (index, guest) in self.rows.iter().enumerate() {
@@ -456,6 +485,7 @@ impl GuestList {
                 self.simulation.push(index);
             }
             self.connections.entry(guest.conn).or_insert(index);
+            self.entities.entry(guest.entity_id).or_insert((index, 0)).1 += 1;
             self.identities
                 .entry((guest.uuid, guest.entity_id as u32))
                 .or_insert(index);
@@ -1065,6 +1095,61 @@ mod tests {
                 .collect::<Vec<_>>(),
             [3, 2]
         );
+    }
+
+    /// Every entity id any row has (and a few nobody has), asked with and without a condition, gets the walk's
+    /// answer.
+    fn check_entities(list: &GuestList) {
+        let mut ids: Vec<i32> = list.iter().map(|g| g.entity_id).collect();
+        ids.extend([-7, 0, 1_000_000]);
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            let first = list.iter().position(|g| g.entity_id == id);
+            assert_eq!(list.entity_row(id, |_| true), first, "entity {id}");
+            let odd = |g: &Guest| g.conn % 2 == 1;
+            let wanted = list.iter().position(|g| g.entity_id == id && odd(g));
+            assert_eq!(list.entity_row(id, odd), wanted, "odd conn of entity {id}");
+            assert_eq!(
+                list.find_entity(id, |_| true).map(|g| g.conn),
+                first.map(|row| list[row].conn)
+            );
+        }
+    }
+
+    #[test]
+    fn the_entity_index_finds_the_rows_a_walk_finds() {
+        let mut list = GuestList::default();
+        for conn in 0..40_u32 {
+            list.push(guest(conn));
+        }
+        check_entities(&list);
+        // Rows sharing one id: the walk answers, also with a condition that skips the first.
+        list.update(5, |g| g.entity_id = 0);
+        list.update(9, |g| g.entity_id = 0);
+        list.update(12, |g| g.entity_id = 0);
+        check_entities(&list);
+        list.update(5, |g| g.entity_id = 77);
+        check_entities(&list);
+        list.insert(3, guest(100));
+        check_entities(&list);
+        let _ = list.replace(10, guest(101));
+        check_entities(&list);
+        let _ = list.remove(20);
+        check_entities(&list);
+        let _ = list.remove(list.len() - 1);
+        check_entities(&list);
+        let last = list.take_for_save(list.len() - 1);
+        check_entities(&list);
+        list.push(last);
+        check_entities(&list);
+        list.reverse();
+        check_entities(&list);
+        list.retain(|g| g.conn % 3 != 0);
+        check_entities(&list);
+        list.clear();
+        check_entities(&list);
+        assert_eq!(list.entity_row(10, |_| true), None);
     }
 
     #[test]
