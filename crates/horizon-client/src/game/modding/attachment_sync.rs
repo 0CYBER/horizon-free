@@ -12,7 +12,7 @@ use crate::lan::{
     guest::Guest,
     hub::{AttachmentSnapshot, Hub},
 };
-use horizon_client::raw_payloads::Endpoint;
+use horizon_client::{fast_hash::FxHashMap, raw_payloads::Endpoint};
 use horizon_mod_runtime::attachments::{Attachments, Holder};
 use horizon_protocol::attachment_sync::{self, Message};
 use mod_api::{PayloadBytes, PayloadId, PayloadSendError};
@@ -23,14 +23,11 @@ fn reads_attachment_sync(guest: &Guest) -> bool {
     guest.placed && guest.negotiated_attachment_sync()
 }
 
-/// The guests `holder`'s changes go to: those in the level in place who see it,
-/// and a player's own wherever they are.
-fn recipients(hub: &Hub, holder: Holder) -> impl Iterator<Item = &Guest> {
-    let owner = match holder {
-        Holder::Player(uuid) => hub.holder_guest(uuid, &hub.config.dimension),
-        _ => None,
-    };
-    let sees = move |g: &Guest| match holder {
+/// Whether `g` is sent `holder`'s changes: in the level in place and seeing it,
+/// or the connection of `owner` (a player holder's own guest) wherever it is;
+/// and reading attachment sync.
+fn receives(hub: &Hub, holder: Holder, owner: Option<&Guest>, g: &Guest) -> bool {
+    let sees = |g: &Guest| match holder {
         Holder::Level => true,
         Holder::Chunk([x, z]) => g.sent_chunks.contains(&(x, z)),
         Holder::BlockEntity([x, _, z]) => g.sent_chunks.contains(&(x >> 4, z >> 4)),
@@ -38,16 +35,146 @@ fn recipients(hub: &Hub, holder: Holder) -> impl Iterator<Item = &Guest> {
         Holder::Player(_) => owner.is_some_and(|o| g.tracker.is_tracking(o.entity_id)),
         _ => false,
     };
-    hub.guests.iter().filter(move |g| {
-        (owner.is_some_and(|o| g.conn == o.conn && g.participates_online())
-            || (hub.here(g) && sees(g)))
-            && reads_attachment_sync(g)
-    })
+    (owner.is_some_and(|o| g.conn == o.conn && g.participates_online()) || (hub.here(g) && sees(g)))
+        && reads_attachment_sync(g)
+}
+
+/// The guests `holder`'s changes go to: those in the level in place who see it,
+/// and a player's own wherever they are.
+fn recipients(hub: &Hub, holder: Holder) -> impl Iterator<Item = &Guest> {
+    let owner = match holder {
+        Holder::Player(uuid) => hub.holder_guest(uuid, &hub.config.dimension),
+        _ => None,
+    };
+    hub.guests
+        .iter()
+        .filter(move |g| receives(hub, holder, owner, g))
 }
 
 /// The senders of `holder`'s recipients, taken out of the hub so a send may journal.
 fn recipient_senders(hub: &Hub, holder: Holder) -> Vec<PlayerSender> {
     recipients(hub, holder).map(|g| g.sender.clone()).collect()
+}
+
+/// [`recipients`] for many holders in one pass, gathered once instead of per holder.
+/// Players whose client does not read attachment sync are most of the guests of a big server, and each of
+/// them is a holder: walking every guest per holder (and [`Hub::holder_guest`] per player holder) made a pass
+/// quadratic in the guests (22 ms a tick at 6700 players). Only the readers are walked, and owners resolve
+/// through one map; the recipients and their order are those of [`recipients`].
+struct RecipientIndex<'a> {
+    hub: &'a Hub,
+    /// The guests that read attachment sync, in `hub.guests` order.
+    readers: Vec<&'a Guest>,
+    /// [`Hub::holder_guest`] in the level in place, for every uuid it resolves.
+    owners: FxHashMap<u128, &'a Guest>,
+}
+
+impl<'a> RecipientIndex<'a> {
+    fn new(hub: &'a Hub) -> Self {
+        let readers: Vec<&Guest> = hub
+            .guests
+            .iter()
+            .filter(|g| reads_attachment_sync(g))
+            .collect();
+        // `holder_guest`: the first placed network guest of the uuid, else the first
+        // placed connectionless one in the level in place.
+        let mut owners: FxHashMap<u128, &Guest> = FxHashMap::default();
+        let mut connectionless: FxHashMap<u128, &Guest> = FxHashMap::default();
+        for g in hub.guests.iter().filter(|g| g.placed) {
+            if g.participates_online() {
+                owners.entry(g.uuid).or_insert(g);
+            } else if g.dimension == hub.config.dimension {
+                connectionless.entry(g.uuid).or_insert(g);
+            }
+        }
+        for (uuid, g) in connectionless {
+            owners.entry(uuid).or_insert(g);
+        }
+        Self {
+            hub,
+            readers,
+            owners,
+        }
+    }
+
+    fn senders(&self, holder: Holder) -> Vec<PlayerSender> {
+        if self.readers.is_empty() {
+            return Vec::new();
+        }
+        let owner = match holder {
+            Holder::Player(uuid) => self.owners.get(&uuid).copied(),
+            _ => None,
+        };
+        self.readers
+            .iter()
+            .filter(|g| receives(self.hub, holder, owner, g))
+            .map(|g| g.sender.clone())
+            .collect()
+    }
+}
+
+/// What a pass does with the queued snapshots, resolved against the hub once: the
+/// holders to send whole, each with its player's sender; the snapshots of players in
+/// another level go back to the queue. Every player that starts tracking another queues
+/// a snapshot; each used to look its player up (and a tracked guest by entity id) with a walk over every guest.
+fn plan_snapshots(
+    hub: &mut Hub,
+    snapshots: Vec<AttachmentSnapshot>,
+) -> Vec<(Holder, PlayerSender)> {
+    if snapshots.is_empty() {
+        return Vec::new();
+    }
+    let mut planned = Vec::new();
+    let mut requeue = Vec::new();
+    {
+        let hub: &Hub = hub;
+        // `online_players().find`: the first placed network guest of the uuid.
+        let mut online: FxHashMap<u128, &Guest> = FxHashMap::default();
+        for g in hub.online_players() {
+            online.entry(g.uuid).or_insert(g);
+        }
+        // `guests.iter().find` by entity id and by uuid: the first of each.
+        let mut by_entity: Option<FxHashMap<i32, u128>> = None;
+        let mut by_uuid: Option<FxHashMap<u128, &Guest>> = None;
+        for snapshot in snapshots {
+            let Some(guest) = online.get(&snapshot.player).copied() else {
+                continue;
+            };
+            if !reads_attachment_sync(guest) {
+                continue;
+            }
+            if guest.dimension != hub.config.dimension {
+                requeue.push(snapshot);
+                continue;
+            }
+            // A guest is a player holder, whose entity another player tracks.
+            let holder = match snapshot.holder {
+                Holder::Entity(id) => by_entity
+                    .get_or_insert_with(|| {
+                        let mut map: FxHashMap<i32, u128> = FxHashMap::default();
+                        for g in hub.guests.iter() {
+                            map.entry(g.entity_id).or_insert(g.uuid);
+                        }
+                        map
+                    })
+                    .get(&(id as i32))
+                    .map_or(snapshot.holder, |&uuid| Holder::Player(uuid)),
+                holder => holder,
+            };
+            let first = by_uuid.get_or_insert_with(|| {
+                let mut map: FxHashMap<u128, &Guest> = FxHashMap::default();
+                for g in hub.guests.iter() {
+                    map.entry(g.uuid).or_insert(g);
+                }
+                map
+            });
+            if let Some(g) = first.get(&snapshot.player) {
+                planned.push((holder, g.sender.clone()));
+            }
+        }
+    }
+    hub.attachment_snapshots.extend(requeue);
+    planned
 }
 
 impl Game<'_> {
@@ -103,41 +230,10 @@ impl Game<'_> {
             return;
         };
         let snapshots = std::mem::take(&mut host.hub.attachment_snapshots);
-        for snapshot in snapshots {
-            let AttachmentSnapshot { player, holder } = snapshot;
-            let Some(host) = self.lan.as_mut() else {
-                return;
-            };
-            let hub = &mut host.hub;
-            let Some(guest) = hub.online_players().find(|g| g.uuid == player) else {
-                continue;
-            };
-            if !reads_attachment_sync(guest) {
-                continue;
-            }
-            if guest.dimension != hub.config.dimension {
-                hub.attachment_snapshots.push(snapshot);
-                continue;
-            }
-            // A guest is a player holder, whose entity another player tracks.
-            let holder = match holder {
-                Holder::Entity(id) => hub
-                    .guests
-                    .iter()
-                    .find(|g| g.entity_id == id as i32)
-                    .map_or(holder, |g| Holder::Player(g.uuid)),
-                _ => holder,
-            };
+        for (holder, sender) in plan_snapshots(&mut host.hub, snapshots) {
             let messages = self.attachment_snapshot(holder);
-            let sender = self
-                .lan
-                .as_ref()
-                .and_then(|host| host.hub.guests.iter().find(|g| g.uuid == player))
-                .map(|guest| guest.sender.clone());
-            if let Some(sender) = sender {
-                for message in &messages {
-                    self.send_attachment_sync(std::slice::from_ref(&sender), message);
-                }
+            for message in &messages {
+                self.send_attachment_sync(std::slice::from_ref(&sender), message);
             }
         }
         // A landed block entity is a new holder: what its clients held of it
@@ -152,6 +248,7 @@ impl Game<'_> {
                 self.send_attachment_sync(&senders, message);
             }
         }
+        let mut messages = Vec::new();
         for holder in std::mem::take(&mut self.world.attachment_syncs) {
             let Ok(map) = self.attachment_map_quiet(holder, mod_api::AttachmentAccess::Existing)
             else {
@@ -161,16 +258,27 @@ impl Game<'_> {
             if changes.is_empty() {
                 continue;
             }
-            let message = Message {
+            messages.push(Message {
                 holder,
                 replace: false,
                 changes,
-            };
-            let senders = self
-                .lan
-                .as_ref()
-                .map_or_else(Vec::new, |host| recipient_senders(&host.hub, holder));
-            self.send_attachment_sync(&senders, &message);
+            });
+        }
+        if messages.is_empty() {
+            return;
+        }
+        let batches: Vec<(Vec<PlayerSender>, Message)> = match self.lan.as_ref() {
+            Some(host) => {
+                let index = RecipientIndex::new(&host.hub);
+                messages
+                    .into_iter()
+                    .map(|message| (index.senders(message.holder), message))
+                    .collect()
+            }
+            None => return,
+        };
+        for (senders, message) in &batches {
+            self.send_attachment_sync(senders, message);
         }
     }
 
