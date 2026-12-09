@@ -43,9 +43,61 @@ fn corners(b: Aabb) -> [[f64; 3]; 2] {
 
 impl Game<'_> {
     /// The simulated entity (one of the shared entity walk's lists) with `id`.
+    /// The resident table already knows which list holds the id and the entity's join number, so the
+    /// list is searched by that number (a binary search) instead of every list being walked: a mod
+    /// that asks `velocity()` of each of 300 projectiles walked every entity 300 times a tick. An id
+    /// the table does not place in a list of the walk (another level, a kind the walk does not hold,
+    /// a lifted or extracted list, a table that is busy) takes the walk, so the answer is the same.
     pub(super) fn native_walk_entity(&self, id: u32) -> Option<EntityHandle> {
+        if let Some(h) = self.indexed_walk_entity(id) {
+            debug_assert_eq!(Some(h), self.linear_walk_entity(id));
+            return Some(h);
+        }
+        self.linear_walk_entity(id)
+    }
+    /// [`Self::native_walk_entity`] the long way: a walk over every list.
+    pub(super) fn linear_walk_entity(&self, id: u32) -> Option<EntityHandle> {
         self.entity_handles()
             .find(|h| with_entity!(self, *h, e => e.id() == id))
+    }
+    /// The handle of the entity `id` through the resident table, or None when the table cannot say (the walk
+    /// then decides). Only the list the table names is searched, and the id found there must be `id`. The table is
+    /// only read (`EntityTable::peek_location`): a place that does not hold sends the caller to the walk and retires
+    /// nothing, so a read through a mod's `EntityRef` changes no row of the table (the walk it replaces changed none).
+    pub(super) fn indexed_walk_entity(&self, id: u32) -> Option<EntityHandle> {
+        use horizon_client::join_seq::residency::Kind;
+        let at = self
+            .resident_entities
+            .table
+            .try_borrow_mut()
+            .ok()?
+            .peek_location(id)?;
+        // Another level's entity, or a kind the walk does not hold: the walk answers.
+        if at.owner.dimension != self.dim.key() {
+            return None;
+        }
+        let join = at.join;
+        macro_rules! in_list {
+            ($list:expr, $kind:ident) => {{
+                let i = $list.locate(join)?;
+                ($list[i].id == id).then_some(EntityHandle::$kind(i))
+            }};
+        }
+        match at.owner.kind {
+            Kind::Mob => in_list!(self.mobs, Mob),
+            Kind::Item => in_list!(self.dropped, Item),
+            Kind::Boat => in_list!(self.boats, Boat),
+            Kind::Cart => in_list!(self.carts, Cart),
+            Kind::Stand => in_list!(self.armor_stands, ArmorStand),
+            Kind::Tnt => in_list!(self.tnts, Tnt),
+            Kind::Falling => in_list!(self.falling, Falling),
+            Kind::Orb => in_list!(self.orbs, Orb),
+            Kind::Projectile => in_list!(self.creatures.projectiles, Projectile),
+            Kind::Rocket => in_list!(self.rockets, Rocket),
+            Kind::Trident => in_list!(self.tridents, Trident),
+            Kind::General => in_list!(self.resident_entities.general.rows, General),
+            _ => None,
+        }
     }
     /// This window's own player, when a client's target names it.
     fn native_client_player(&self, t: Target) -> Option<&horizon_client::motion::PlayerMotion> {
