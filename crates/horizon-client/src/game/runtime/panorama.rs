@@ -61,8 +61,7 @@ impl Tickets {
     fn issue(&mut self) -> u64 {
         self.next += 1;
         let ticket = self.next;
-        self.states
-            .push((ticket, mod_api::PanoramaStatus::Pending));
+        self.states.push((ticket, mod_api::PanoramaStatus::Pending));
         if self.states.len() > KEPT {
             // the oldest finished one goes
             if let Some(at) = self
@@ -97,7 +96,11 @@ pub(super) fn parse(args: &str) -> Result<(String, u32, Format)> {
     let (mut size, mut format) = (DEFAULT_SIZE, Format::Equirect);
     let mut flag = |flag: &str, value: &str| -> Result<()> {
         match flag {
-            "--size" => size = value.parse().map_err(|_| format!("--size {value}: {usage}"))?,
+            "--size" => {
+                size = value
+                    .parse()
+                    .map_err(|_| format!("--size {value}: {usage}"))?
+            }
             "--format" => {
                 format = match value {
                     "cube" => Format::Cube,
@@ -313,11 +316,7 @@ impl Game<'_> {
     ) {
         match origin {
             Origin::Control(reply) => {
-                let _ = reply.send(
-                    result
-                        .unwrap_or_else(|e| json!({ "error": e }))
-                        .to_string(),
-                );
+                let _ = reply.send(result.unwrap_or_else(|e| json!({ "error": e })).to_string());
             }
             Origin::Mod(ticket) => self.panorama_tickets.set(
                 ticket,
@@ -345,9 +344,15 @@ mod tests {
     #[test]
     fn the_command_line_names_a_path_a_size_and_a_format() {
         let (path, size, format) = parse("/shots/my view.png").unwrap();
-        assert_eq!((path.as_str(), size, format), ("/shots/my view.png", 1024, Format::Equirect));
+        assert_eq!(
+            (path.as_str(), size, format),
+            ("/shots/my view.png", 1024, Format::Equirect)
+        );
         let (path, size, format) = parse("/s/a.png --size 2048 --format cube").unwrap();
-        assert_eq!((path.as_str(), size, format), ("/s/a.png", 2048, Format::Cube));
+        assert_eq!(
+            (path.as_str(), size, format),
+            ("/s/a.png", 2048, Format::Cube)
+        );
         assert!(parse("").is_err());
         assert!(parse("/s/a.png --size").is_err());
         assert!(parse("/s/a.png --size big").is_err());
@@ -355,11 +360,17 @@ mod tests {
         assert!(parse("/s/a.png --wide 1").is_err());
         // flags first, as horizon-ctl sends them: the rest is the path, ` --` and all
         let (path, size, format) = parse("--size 64 --format cube /a --size 2/b.png").unwrap();
-        assert_eq!((path.as_str(), size, format), ("/a --size 2/b.png", 64, Format::Cube));
+        assert_eq!(
+            (path.as_str(), size, format),
+            ("/a --size 2/b.png", 64, Format::Cube)
+        );
         assert!(parse("--size 64").is_err());
         // horizon-ctl ends the flags with `--`: the rest is the path, whatever it holds
         let (path, size, format) = parse("-- /a --size 2/b.png").unwrap();
-        assert_eq!((path.as_str(), size, format), ("/a --size 2/b.png", 1024, Format::Equirect));
+        assert_eq!(
+            (path.as_str(), size, format),
+            ("/a --size 2/b.png", 1024, Format::Equirect)
+        );
         let (path, size, _) = parse("--size 64 -- /a --b.png").unwrap();
         assert_eq!((path.as_str(), size), ("/a --b.png", 64));
     }

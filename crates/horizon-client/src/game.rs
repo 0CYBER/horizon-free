@@ -2979,8 +2979,8 @@ impl Game<'_> {
         } else {
             Default::default()
         };
-        let building_player_boxes = (players && self.lan_acting.is_some())
-            .then(|| self.lan_building_boxes.boxes(self.dim));
+        let building_player_boxes =
+            (players && self.lan_acting.is_some()).then(|| self.lan_building_boxes.boxes(self.dim));
         let dimension = self.dim.level();
         let rules = self.level_rules();
         let fire_players: Vec<[f64; 3]> = self

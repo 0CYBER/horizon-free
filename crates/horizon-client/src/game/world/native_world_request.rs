@@ -132,7 +132,11 @@ impl Game<'_> {
     ) -> Option<String> {
         grant_from(
             mod_api::content::crash::current_native_mod(),
-            self.mods.native.packages().iter().map(|package| &package.manifest),
+            self.mods
+                .native
+                .packages()
+                .iter()
+                .map(|package| &package.manifest),
             |id| self.settings.mods.disabled.contains(id),
             grants,
         )
@@ -251,32 +255,56 @@ mod tests {
         let mods = root.join(mod_list::DIR);
         std::fs::create_dir_all(&mods).unwrap();
         let files: &[(&str, &[u8])] = &[
-            ("Cargo.toml", b"[package]
+            (
+                "Cargo.toml",
+                b"[package]
 name='clock'
 version='1.0.0'
-"),
+",
+            ),
             ("src/lib.rs", b"pub fn hooks() {}"),
         ];
         let bundle = horizon_mod_package::Package::write_files(&grant_manifest(), files).unwrap();
         std::fs::write(mods.join("clock.hmod"), bundle).unwrap();
         let declaring = horizon_mod_package::Manifest::parse(&grant_manifest()).unwrap();
-        let plain = horizon_mod_package::Manifest::parse(
-            &grant_manifest().replace("world_control = true
+        let plain = horizon_mod_package::Manifest::parse(&grant_manifest().replace(
+            "world_control = true
 level_reset = true
-", ""),
-        )
+",
+            "",
+        ))
         .unwrap();
         for (name, grants) in GRANTS {
-            assert_eq!(grant_from(Some("clock"), [&plain], |_| false, grants), None, "{name}");
-            assert_eq!(grant_from(Some("clock"), std::iter::empty(), |_| false, grants), None, "{name}");
+            assert_eq!(
+                grant_from(Some("clock"), [&plain], |_| false, grants),
+                None,
+                "{name}"
+            );
+            assert_eq!(
+                grant_from(Some("clock"), std::iter::empty(), |_| false, grants),
+                None,
+                "{name}"
+            );
             assert_eq!(
                 grant_from(Some("clock"), [&declaring], |_| false, grants).as_deref(),
                 Some("Clock Mod"),
                 "{name}"
             );
-            assert_eq!(grant_from(Some("other"), [&declaring], |_| false, grants), None, "{name}");
-            assert_eq!(grant_from(Some("clock"), [&declaring], |_| true, grants), None, "{name}");
-            assert_eq!(grant_from(None, [&declaring], |_| false, grants), None, "{name}");
+            assert_eq!(
+                grant_from(Some("other"), [&declaring], |_| false, grants),
+                None,
+                "{name}"
+            );
+            assert_eq!(
+                grant_from(Some("clock"), [&declaring], |_| true, grants),
+                None,
+                "{name}"
+            );
+            assert_eq!(
+                grant_from(None, [&declaring], |_| false, grants),
+                None,
+                "{name}"
+            );
         }
         let _ = std::fs::remove_dir_all(&root);
     }
