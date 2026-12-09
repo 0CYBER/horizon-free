@@ -1,0 +1,4 @@
+# Prepared-resource tests for the cramming check that reads the players near a box from an index of their boxes.
+# Rows: PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::creatures::player_cramming::grid_tests::a_dense_crowd_is_hurt_alike_with_the_indexes_and_the_walk lib daily resources
+horizon-client game::creatures::player_cramming::grid_tests::the_indexes_count_what_the_walk_counts lib daily resources

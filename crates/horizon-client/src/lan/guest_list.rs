@@ -5,6 +5,10 @@ use std::ops::Deref;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+// The rows by where their boxes stand (`GuestList::each_meeting`).
+#[path = "guest_boxes.rs"]
+mod boxes;
+
 /// Layout stamps are unique across lists, so a reader never takes one list's stamp for another's.
 static LAYOUTS: AtomicU64 = AtomicU64::new(1);
 
@@ -47,6 +51,9 @@ pub struct GuestList {
     layout: AtomicU64,
     has_written: AtomicBool,
     written: Mutex<Written>,
+    /// The rows by their boxes, built by the first [`GuestList::each_meeting`] and told of every row lent
+    /// out for writing since.
+    boxes: Mutex<boxes::GuestBoxes>,
 }
 impl Default for GuestList {
     fn default() -> Self {
@@ -60,16 +67,77 @@ impl Default for GuestList {
             layout: AtomicU64::new(LAYOUTS.fetch_add(1, Ordering::Relaxed)),
             has_written: AtomicBool::new(false),
             written: Mutex::default(),
+            boxes: Mutex::default(),
         }
     }
 }
 impl GuestList {
     fn mark_written(&mut self, index: usize) {
+        // The row's box may change.
+        self.note_box(index);
         self.written
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .mark(index);
         self.has_written.store(true, Ordering::Release);
+    }
+    /// Row `index` is lent out for writing: the index of the boxes files it again at its next query.
+    #[inline]
+    fn note_box(&mut self, index: usize) {
+        self.boxes
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .note(index);
+    }
+    /// Hands `f` every row (its index and the guest) whose box (`Guest::bounds`) meets `area`
+    /// (`Aabb::intersects`), each once and in no set order: the rows a walk over every row testing
+    /// `bounds().intersects(area)` finds, read from an index of the rows' boxes that the first query builds and
+    /// every write lent out for a row since brings up to date (see `guest_boxes.rs`). Queries from several
+    /// threads take turns; a query made from inside another (from `f`) walks the rows.
+    pub fn each_meeting(
+        &self,
+        area: horizon_core::geometry::Aabb,
+        mut f: impl FnMut(usize, &Guest),
+    ) {
+        let indexed = self.rows.len() > boxes::FEW
+            && self
+                .with_boxes(|index| index.each_meeting(&self.rows, self.layout(), area, &mut f))
+                .is_some();
+        if !indexed {
+            boxes::walk(&self.rows, area, &mut f);
+        }
+    }
+    /// At least as many rows as [`Self::each_meeting`] hands over for `area`, read from the index without a
+    /// visit to a row (a quick no for a box no crowd can fill); the number of rows when the index does not
+    /// answer.
+    pub fn meeting_at_most(&self, area: horizon_core::geometry::Aabb) -> usize {
+        if self.rows.len() <= boxes::FEW {
+            return self.rows.len();
+        }
+        self.with_boxes(|index| index.at_most(&self.rows, self.layout(), area))
+            .unwrap_or(self.rows.len())
+    }
+    /// `f` with the index of the boxes; None from inside another query whose index is held (the caller
+    /// walks), so a query never waits for a lock its own thread holds.
+    fn with_boxes<R>(&self, f: impl FnOnce(&mut boxes::GuestBoxes) -> R) -> Option<R> {
+        let held = if boxes::querying() {
+            self.boxes.try_lock()
+        } else {
+            self.boxes.lock().map_err(std::sync::TryLockError::Poisoned)
+        };
+        let mut index = match held {
+            Ok(index) => index,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                // A query panicked in its `f`, or while it filed rows: the index may be half done.
+                self.boxes.clear_poison();
+                let mut index = poisoned.into_inner();
+                index.forget();
+                index
+            }
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        let _querying = boxes::Querying::enter();
+        Some(f(&mut index))
     }
     fn reset_written(&mut self) {
         self.layout
