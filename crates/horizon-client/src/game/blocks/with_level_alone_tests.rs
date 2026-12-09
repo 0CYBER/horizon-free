@@ -1,0 +1,80 @@
+//! `Game::with_level_alone` (the level without its guests listed) answers a question about the level alone
+//! as `Game::with_level` does: here the rain at a block, in the open, under a roof and far away, with and
+//! without rain. Needs prepared resources, like the other game tests.
+use crate::game::*;
+use horizon_client::chunk::Chunk;
+use horizon_core::position::ChunkPos;
+
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
+    let root = PathBuf::from(
+        std::env::var_os("HORIZON_TEST_RESOURCES")
+            .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
+    );
+    let settings = Settings::default();
+    let loaded = load_resources(
+        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+        Vec::new(),
+        None,
+        &root,
+        &settings,
+        Instant::now(),
+        false,
+        crate::game::execution_role::ExecutionRole::IntegratedServer,
+        &Progress::new(),
+        &mut |_, _| unreachable!(),
+    )
+    .unwrap();
+    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+    options.resources = root.clone();
+    options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
+    let res = resources.insert(loaded.resources);
+    let mut game = Game::new(
+        res,
+        loaded.pack,
+        loaded.gui.unwrap(),
+        options,
+        settings,
+        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+            root.clone(),
+        )),
+        None,
+    )
+    .unwrap();
+    game.build_registries();
+    game.set_allow_commands(true);
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    game.block_ticks
+        .add_empty_chunk(ChunkPos::new(0, 0))
+        .unwrap();
+    for command in ["forceload add 0 0", "fill 0 63 0 15 63 15 stone"] {
+        assert!(game.run_command(command), "{command}");
+    }
+    game
+}
+
+#[test]
+#[ignore = "daily"]
+fn the_rain_at_a_block_is_the_same_with_the_level_alone_or_with_its_guests() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    for weather in ["clear", "rain", "thunder"] {
+        for command in [
+            format!("weather {weather}"),
+            "setblock 8 66 4 minecraft:stone".to_owned(),
+        ] {
+            assert!(game.run_command(&command), "{command}");
+        }
+        for at in [[4, 64, 4], [8, 64, 4], [12, 70, 12]] {
+            let p = horizon_core::position::BlockPos::new(at[0], at[1], at[2]);
+            let up = p.offset(0, 1, 0);
+            let alone = game.with_level_alone(|b, level, _| {
+                b.is_raining_at(level, p) || b.is_raining_at(level, up)
+            });
+            let with_guests = game
+                .with_level(|b, level, _| b.is_raining_at(level, p) || b.is_raining_at(level, up));
+            assert_eq!(alone, with_guests, "{weather} at {at:?}");
+        }
+    }
+}
