@@ -1394,6 +1394,11 @@ impl Game<'_> {
             .flatten()
             .filter_map(|s| Some((map_id(s)?, static_decorations(s))))
             .collect();
+        // No map carried or held: nothing below has anything to do, and the tag lookup for the map
+        // invisibility (a hash of its name) is for the carried maps alone.
+        if carried.is_empty() && held.is_empty() {
+            return;
+        }
         let (yaw, dim) = (self.yaw, self.dimension_id());
         let game_time = self.world.game_time;
         let invisible = self.map_invisibility_worn(&self.armor);
