@@ -4727,8 +4727,13 @@ impl Game<'_> {
                             })
                         }
                     };
-                    if (p.is_thrown() && !matches!(p.kind, ProjectileKind::LlamaSpit))
-                        || p.is_arrow() && p.arrow.as_ref().is_none_or(|a| !a.no_physics)
+                    // A contact of a projectile without horizontal motion makes nothing (`powder_snow_particle`:
+                    // `particle_velocity` refuses it before any draw), so its sweep is skipped: every arrow stuck in
+                    // the ground swept its cells each tick.
+                    let snow_moot = p.velocity.x == 0.0 && p.velocity.z == 0.0;
+                    if !snow_moot
+                        && ((p.is_thrown() && !matches!(p.kind, ProjectileKind::LlamaSpit))
+                            || p.is_arrow() && p.arrow.as_ref().is_none_or(|a| !a.no_physics))
                     {
                         for block in horizon_client::powder_snow::contacts(
                             p.previous,
