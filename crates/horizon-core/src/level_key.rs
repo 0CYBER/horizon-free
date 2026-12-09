@@ -17,6 +17,14 @@ impl LevelKey {
 
     /// Validates as `Identifier.parse` does; a missing namespace is `minecraft`.
     pub fn parse(id: &str) -> Result<Self, String> {
+        // The three built-in levels are what nearly every ask names, and they are already
+        // `'static`: answer before splitting, validating, formatting and interning a copy.
+        match id {
+            "minecraft:overworld" => return Ok(Self::OVERWORLD),
+            "minecraft:the_nether" => return Ok(Self::NETHER),
+            "minecraft:the_end" => return Ok(Self::END),
+            _ => {}
+        }
         let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
         let namespace = if namespace.is_empty() {
             "minecraft"
@@ -30,17 +38,25 @@ impl LevelKey {
         if !path.chars().all(|c| namespace_ok(c) || c == '/') {
             return Err(format!("invalid path in level id {id:?}"));
         }
-        let full = format!("{namespace}:{path}");
+        // An id that already names its namespace is the full id: only one that borrows `minecraft`
+        // needs to be built.
+        let owned;
+        let full: &str = if id.split_once(':').is_some_and(|(ns, _)| !ns.is_empty()) {
+            id
+        } else {
+            owned = format!("{namespace}:{path}");
+            &owned
+        };
         for builtin in [Self::OVERWORLD, Self::NETHER, Self::END] {
             if builtin.0 == full {
                 return Ok(builtin);
             }
         }
         let mut interned = INTERNED.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(known) = interned.get(full.as_str()) {
+        if let Some(known) = interned.get(full) {
             return Ok(Self(known));
         }
-        let leaked: &'static str = Box::leak(full.into_boxed_str());
+        let leaked: &'static str = Box::leak(full.to_owned().into_boxed_str());
         interned.insert(leaked);
         Ok(Self(leaked))
     }
