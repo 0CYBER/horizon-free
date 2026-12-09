@@ -2773,15 +2773,19 @@ impl Hub {
 
     /// After every level: `PlayerList.tick`.
     pub fn end_tick(&mut self) {
+        // PlayerList.tick: UPDATE_LATENCY once `++sendAllPlayerInfoIn > 600`,
+        // so on the 601st tick, then every 601. On every other tick the list of latencies is not
+        // gathered (a read of every guest's row, for a list that would be dropped unread).
+        if !self.ticks.is_multiple_of(601) {
+            return;
+        }
         let latencies: Vec<_> = self
             .guests
             .iter()
             .filter(|g| g.participates_online())
             .map(|g| (g.uuid, g.latency.load(Ordering::Relaxed)))
             .collect();
-        // PlayerList.tick: UPDATE_LATENCY once `++sendAllPlayerInfoIn > 600`,
-        // so on the 601st tick, then every 601.
-        if self.ticks.is_multiple_of(601) && !latencies.is_empty() {
+        if !latencies.is_empty() {
             let entries = latencies
                 .iter()
                 .map(|(uuid, latency)| play::PlayerInfo {
