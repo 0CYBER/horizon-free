@@ -427,8 +427,7 @@ impl Game<'_> {
                 let uuid = self.lan.as_ref().and_then(|host| {
                     host.hub
                         .guests
-                        .iter()
-                        .find(|g| g.entity_id as u32 == id)
+                        .find_entity(id as i32, |_| true)
                         .map(|g| g.uuid)
                 });
                 if let Some(uuid) = uuid {
