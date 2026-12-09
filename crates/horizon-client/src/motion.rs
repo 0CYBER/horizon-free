@@ -1049,6 +1049,13 @@ enum TickInput {
     Living([f32; 3]),
     PreparedLocal { direction: [f32; 2], jumping: bool },
 }
+#[cfg(test)]
+thread_local! {
+    /// A test sets this to make the server's two block passes sweep the cells each, the reference the
+    /// shared pass is compared with.
+    static SHARE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl MotionWorld<'_, '_, '_> {
     fn context(&self) -> CollisionContext<'static> {
         CollisionContext::for_entity(
@@ -2097,19 +2104,69 @@ impl MotionWorld<'_, '_, '_> {
         }
         visited.clear();
         let _ = effects.take_planned();
+        // The server's early pass keeps the cells its sweep found; the damage pass over
+        // the same moves takes them while the box, the moves and the blocks are the same (`block_contact::Share`).
+        thread_local! {
+            static KEPT_WALKS: std::cell::RefCell<Vec<crate::block_contact::KeptWalk>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+        }
+        #[cfg(test)]
+        let shared = !SHARE_OFF.get();
+        #[cfg(not(test))]
+        let shared = true;
+        let share_on = pass != BlockPass::Client && shared;
+        let mut kept = if share_on && pass == BlockPass::ServerDamage {
+            KEPT_WALKS.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
+        } else {
+            Vec::new()
+        };
+        // The early pass records into the buffer the last damage pass handed back (its allocation is kept from tick
+        // to tick: a body that finds nothing would otherwise pay an allocation for the cells it keeps).
+        let mut recorded = if share_on && pass == BlockPass::ServerStuck {
+            KEPT_WALKS.with(|cell| {
+                let mut walks = std::mem::take(&mut *cell.borrow_mut());
+                walks.clear();
+                walks
+            })
+        } else {
+            Vec::new()
+        };
         let sweep_result = {
             let mut inside = PlayerInside {
                 m: self,
                 pass,
                 melt_step: None,
             };
-            crate::block_contact::sweep_movements(
+            let mut share = match pass {
+                BlockPass::ServerStuck if share_on => {
+                    crate::block_contact::Share::Record(&mut recorded)
+                }
+                BlockPass::ServerDamage if share_on => crate::block_contact::Share::Replay {
+                    kept: &mut kept,
+                    next: 0,
+                },
+                _ => crate::block_contact::Share::Off,
+            };
+            crate::block_contact::sweep_movements_shared(
                 &mut inside,
                 &movements,
                 &mut visited,
                 &mut effects,
+                &mut share,
             )
         };
+        if share_on && pass == BlockPass::ServerStuck {
+            KEPT_WALKS.with(|cell| *cell.borrow_mut() = recorded);
+        } else if share_on && pass == BlockPass::ServerDamage {
+            // Taken (or never kept): what is left is dropped, the buffer goes back empty for the next early pass.
+            kept.clear();
+            KEPT_WALKS.with(|cell| {
+                let mut walks = cell.borrow_mut();
+                if walks.capacity() < kept.capacity() {
+                    *walks = std::mem::take(&mut kept);
+                }
+            });
+        }
         let planned_list = effects.take_planned();
         drop(Restore(movements, visited, effects));
         sweep_result?;
@@ -3423,6 +3480,14 @@ impl crate::block_contact::InsideWalk for PlayerInside<'_, '_, '_, '_> {
     }
     fn is_alive(&self) -> bool {
         !self.m.player.health.dead_or_dying()
+    }
+    /// The block table and the chunk map's write cursor: the blocks the walk reads
+    /// are the same while both are.
+    fn world_stamp(&self) -> Option<(usize, (u64, u64))> {
+        Some((
+            std::ptr::from_ref(self.m.assets.registry) as usize,
+            self.m.scene.chunks.touch_cursor(),
+        ))
     }
     fn block(&self, at: BlockPos) -> BlockStateId {
         self.m.scene.block(at.x, at.y, at.z)

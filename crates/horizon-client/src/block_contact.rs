@@ -85,29 +85,64 @@ pub trait InsideWalk {
     ) -> Result<(), Self::Error> {
         Ok(())
     }
+    /// What the blocks this walk reads (`block`, `is_air`) are made of right now: the
+    /// identity of the block table and the chunk map's `touch_cursor` (no column handed out mutably, inserted or
+    /// removed while it is the same). Two looks with the same stamp read the same blocks. None: the walk keeps and
+    /// shares nothing (the default).
+    fn world_stamp(&self) -> Option<(usize, (u64, u64))> {
+        None
+    }
 }
 
-/// `Entity.checkInsideBlocks(from, to, …)`: the blocks the box at `to` sweeps through
-/// from `from`, in the walk's order, each visited once, stopping when the entity dies
-/// or the iteration budget runs out. Returns the iterations used plus one. Air is
-/// passed over; a block is inside when its shape is the whole block, the move sweeps
-/// its boxes, or its fluid collides, and the step advances before the block's
-/// `entityInside` and again before the fluid's, as vanilla does.
-pub fn sweep_inside_blocks<W: InsideWalk>(
-    walk: &mut W,
+/// The cells one [`sweep_inside_blocks`] call found: the non-air blocks the box swept
+/// through, each with the iteration it was reached at, and the iterations used. Working them out reads the blocks
+/// and whether the entity is alive and nothing else, and changes nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Collected {
+    pub iterations: i32,
+    pub hits: Vec<(i32, BlockPos, BlockStateId)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The sweep calls of this thread that took cells an earlier sweep kept.
+    pub static REPLAYED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// One [`Collected`] kept with everything it was worked out from: the call's own
+/// arguments, the box swept, whether the entity was alive, and what the world was made of ([`InsideWalk::world_stamp`]).
+#[derive(Clone, Debug)]
+pub struct KeptWalk {
     from: horizon_core::geometry::Vec3,
     to: horizon_core::geometry::Vec3,
-    visited: &mut crate::fast_hash::FxHashSet<i64>,
-    effects: &mut mod_api::InsideEffects,
     max_iterations: i32,
-) -> Result<i32, W::Error> {
-    let deflated = walk
-        .bounds_at(to)
-        .deflate(horizon_core::geometry::Vec3::new(1.0e-5, 1.0e-5, 1.0e-5));
-    // Mth.square(0.9999900000002526): a long move counts every block it crosses as
-    // precise.
-    let far = 0.999_990_000_000_252_6_f64;
-    let moved_far = from.distance_squared(to) > far * far;
+    deflated: horizon_core::geometry::Aabb,
+    stamp: (usize, (u64, u64)),
+    alive: bool,
+    found: Collected,
+}
+
+/// What a sweep does with the cells it finds: nothing special (`Off`, the walk as it
+/// was), keeps each call's cells (`Record`), or takes them from the calls an earlier sweep of the same moves kept
+/// (`Replay`) while what they were worked out from is the same. The server's player sweeps the same moves twice in
+/// a tick (`server_stuck_in_blocks`, `server_block_damage`).
+pub enum Share<'a> {
+    Off,
+    Record(&'a mut Vec<KeptWalk>),
+    Replay {
+        kept: &'a mut Vec<KeptWalk>,
+        next: usize,
+    },
+}
+
+/// The cells of the box `deflated` swept from `from` to `to` (the collecting half of `Entity.checkInsideBlocks`).
+fn collect_inside_blocks<W: InsideWalk>(
+    walk: &W,
+    from: horizon_core::geometry::Vec3,
+    to: horizon_core::geometry::Vec3,
+    deflated: horizon_core::geometry::Aabb,
+    max_iterations: i32,
+) -> Collected {
     let mut iterations = 0;
     let mut hits: Vec<(i32, BlockPos, BlockStateId)> = Vec::new();
     let _ = horizon_core::geometry::sweep_intersected_blocks(
@@ -127,7 +162,116 @@ pub fn sweep_inside_blocks<W: InsideWalk>(
             true
         },
     );
-    for (step, p, state) in hits {
+    Collected { iterations, hits }
+}
+
+/// `Entity.checkInsideBlocks(from, to, …)`: the blocks the box at `to` sweeps through
+/// from `from`, in the walk's order, each visited once, stopping when the entity dies
+/// or the iteration budget runs out. Returns the iterations used plus one. Air is
+/// passed over; a block is inside when its shape is the whole block, the move sweeps
+/// its boxes, or its fluid collides, and the step advances before the block's
+/// `entityInside` and again before the fluid's, as vanilla does.
+pub fn sweep_inside_blocks<W: InsideWalk>(
+    walk: &mut W,
+    from: horizon_core::geometry::Vec3,
+    to: horizon_core::geometry::Vec3,
+    visited: &mut crate::fast_hash::FxHashSet<i64>,
+    effects: &mut mod_api::InsideEffects,
+    max_iterations: i32,
+) -> Result<i32, W::Error> {
+    sweep_inside_blocks_shared(
+        walk,
+        from,
+        to,
+        visited,
+        effects,
+        max_iterations,
+        &mut Share::Off,
+    )
+}
+
+/// [`sweep_inside_blocks`] with its cells kept or taken from an earlier sweep (`share`).
+pub fn sweep_inside_blocks_shared<W: InsideWalk>(
+    walk: &mut W,
+    from: horizon_core::geometry::Vec3,
+    to: horizon_core::geometry::Vec3,
+    visited: &mut crate::fast_hash::FxHashSet<i64>,
+    effects: &mut mod_api::InsideEffects,
+    max_iterations: i32,
+    share: &mut Share<'_>,
+) -> Result<i32, W::Error> {
+    let deflated = walk
+        .bounds_at(to)
+        .deflate(horizon_core::geometry::Vec3::new(1.0e-5, 1.0e-5, 1.0e-5));
+    // Mth.square(0.9999900000002526): a long move counts every block it crosses as
+    // precise.
+    let far = 0.999_990_000_000_252_6_f64;
+    let moved_far = from.distance_squared(to) > far * far;
+    let found = match share {
+        Share::Off => collect_inside_blocks(&*walk, from, to, deflated, max_iterations),
+        Share::Record(kept) => {
+            let found = collect_inside_blocks(&*walk, from, to, deflated, max_iterations);
+            if let Some(stamp) = walk.world_stamp() {
+                kept.push(KeptWalk {
+                    from,
+                    to,
+                    max_iterations,
+                    deflated,
+                    stamp,
+                    alive: walk.is_alive(),
+                    found: found.clone(),
+                });
+            }
+            found
+        }
+        Share::Replay { kept, next } => {
+            let at = *next;
+            *next += 1;
+            let alive = walk.is_alive();
+            // Only a call kept with the same arguments, box and world is taken: a walk that was alive then and
+            // is dead now finds nothing (the first cell stops it), one that was dead then is worked out again.
+            let stamp = walk.world_stamp();
+            let same = match stamp {
+                Some(stamp) => kept.get_mut(at).filter(|k| {
+                    k.stamp == stamp
+                        && k.max_iterations == max_iterations
+                        && k.from == from
+                        && k.to == to
+                        && k.deflated == deflated
+                        && k.alive
+                }),
+                None => None,
+            };
+            match same {
+                Some(k) => {
+                    #[cfg(test)]
+                    REPLAYED.set(REPLAYED.get() + 1);
+                    let found = if alive {
+                        Collected {
+                            iterations: k.found.iterations,
+                            hits: std::mem::take(&mut k.found.hits),
+                        }
+                    } else {
+                        Collected {
+                            iterations: 0,
+                            hits: Vec::new(),
+                        }
+                    };
+                    // The old way works the same cells out again: a debug build checks both agree.
+                    #[cfg(debug_assertions)]
+                    debug_assert_eq!(
+                        found,
+                        collect_inside_blocks(&*walk, from, to, deflated, max_iterations),
+                        "the shared inside walk disagrees with a new one"
+                    );
+                    found
+                }
+                None => collect_inside_blocks(&*walk, from, to, deflated, max_iterations),
+            }
+        }
+    };
+    let iterations = found.iterations;
+    for (step, p, state) in found.hits {
         let shape = walk.inside_shape(state, p);
         let inside_block = match shape {
             InsideShape::Full => true,
@@ -164,9 +308,21 @@ pub fn sweep_movements<W: InsideWalk>(
     visited: &mut crate::fast_hash::FxHashSet<i64>,
     effects: &mut mod_api::InsideEffects,
 ) -> Result<(), W::Error> {
+    sweep_movements_shared(walk, movements, visited, effects, &mut Share::Off)
+}
+
+/// [`sweep_movements`] with each call's cells kept or taken from an earlier sweep
+/// (`share`; `Share::Off` is the plain sweep).
+pub fn sweep_movements_shared<W: InsideWalk>(
+    walk: &mut W,
+    movements: &[horizon_world::entity_move::MovementRecord],
+    visited: &mut crate::fast_hash::FxHashSet<i64>,
+    effects: &mut mod_api::InsideEffects,
+    share: &mut Share<'_>,
+) -> Result<(), W::Error> {
     for movement in movements {
         sweep_movement_segments(*movement, |from, to, budget| {
-            sweep_inside_blocks(walk, from, to, visited, effects, budget)
+            sweep_inside_blocks_shared(walk, from, to, visited, effects, budget, share)
         })?;
     }
     Ok(())
@@ -543,10 +699,13 @@ mod tests {
         fluid: std::collections::HashSet<[i32; 3]>,
         alive: bool,
         visits: Vec<(i32, [i32; 3], &'static str)>,
+        /// How many blocks were written: the grid's `world_stamp`.
+        writes: u64,
     }
     const STONE: BlockStateId = BlockStateId(1);
     impl Grid {
         fn cell(&mut self, at: [i32; 3], shape: InsideShape, fluid: bool) -> &mut Self {
+            self.writes += 1;
             self.blocks.insert(at, (STONE, shape, fluid));
             if fluid {
                 self.fluid.insert(at);
@@ -564,6 +723,9 @@ mod tests {
         }
         fn is_alive(&self) -> bool {
             self.alive
+        }
+        fn world_stamp(&self) -> Option<(usize, (u64, u64))> {
+            Some((1, (7, self.writes)))
         }
         fn block(&self, at: BlockPos) -> BlockStateId {
             self.blocks
@@ -786,5 +948,149 @@ mod tests {
                 .any(|&(_, p, _)| (16..20).contains(&p[0])),
             "nothing between the budget and the target is visited"
         );
+    }
+
+    fn walk_shared(
+        grid: &mut Grid,
+        movements: &[horizon_world::entity_move::MovementRecord],
+        share: &mut super::Share<'_>,
+    ) {
+        let mut visited = crate::fast_hash::FxHashSet::default();
+        super::sweep_movements_shared(
+            grid,
+            movements,
+            &mut visited,
+            &mut Default::default(),
+            share,
+        )
+        .unwrap();
+    }
+
+    /// A grid with stone, a slab-like shape, a fluid and a column of blocks the walk crosses on a straight move, and
+    /// the moves over it: an axis original and a plain one.
+    fn shared_fixture() -> (Grid, Vec<horizon_world::entity_move::MovementRecord>) {
+        let mut grid = Grid {
+            alive: true,
+            ..Grid::default()
+        };
+        for x in 1..=3 {
+            grid.cell([x, 64, 1], InsideShape::Full, false);
+        }
+        grid.cell([2, 65, 1], InsideShape::Full, true);
+        grid.cell([1, 66, 2], InsideShape::Empty, false);
+        let moves = vec![
+            horizon_world::entity_move::MovementRecord {
+                from: horizon_core::geometry::Vec3::new(1.5, 64.5, 1.5),
+                to: horizon_core::geometry::Vec3::new(1.5, 66.5, 2.5),
+                original: Some(horizon_core::geometry::Vec3::new(0.0, 2.0, 1.0)),
+            },
+            horizon_world::entity_move::MovementRecord {
+                from: horizon_core::geometry::Vec3::new(0.5, 64.0, 1.5),
+                to: horizon_core::geometry::Vec3::new(3.5, 64.0, 1.5),
+                original: None,
+            },
+        ];
+        (grid, moves)
+    }
+
+    /// A sweep that takes the cells an earlier sweep of the same moves kept visits
+    /// exactly what a new sweep visits, in the same order with the same steps.
+    #[test]
+    fn a_replayed_sweep_visits_what_a_new_one_visits() {
+        let (mut plain, moves) = shared_fixture();
+        walk(&mut plain, &moves);
+        assert!(!plain.visits.is_empty());
+        let (mut shared, moves) = shared_fixture();
+        let mut kept = Vec::new();
+        walk_shared(&mut shared, &moves, &mut super::Share::Record(&mut kept));
+        assert_eq!(shared.visits, plain.visits, "recording changes nothing");
+        assert_eq!(
+            kept.len(),
+            3,
+            "one kept call for each of the two axis steps and for the plain move"
+        );
+        shared.visits.clear();
+        walk_shared(
+            &mut shared,
+            &moves,
+            &mut super::Share::Replay {
+                kept: &mut kept,
+                next: 0,
+            },
+        );
+        assert_eq!(shared.visits, plain.visits, "replaying visits the same");
+    }
+
+    /// Whatever the replayed cells were worked out from changing means they are not
+    /// taken: a block written between the sweeps, moves that are not the kept ones, an entity that died.
+    #[test]
+    fn a_replay_works_the_cells_out_again_when_what_they_came_from_changed() {
+        // A block written (the grid's stamp moved): the new block is visited.
+        let (mut grid, moves) = shared_fixture();
+        let mut kept = Vec::new();
+        walk_shared(&mut grid, &moves, &mut super::Share::Record(&mut kept));
+        grid.cell([3, 65, 1], InsideShape::Full, false);
+        grid.visits.clear();
+        walk_shared(
+            &mut grid,
+            &moves,
+            &mut super::Share::Replay {
+                kept: &mut kept,
+                next: 0,
+            },
+        );
+        let (mut reference, _) = shared_fixture();
+        reference.cell([3, 65, 1], InsideShape::Full, false);
+        walk(&mut reference, &moves);
+        assert_eq!(grid.visits, reference.visits, "a write is seen");
+        // Other moves than the kept ones.
+        let (mut grid, moves) = shared_fixture();
+        let mut kept = Vec::new();
+        walk_shared(&mut grid, &moves, &mut super::Share::Record(&mut kept));
+        let other = &moves[1..];
+        grid.visits.clear();
+        walk_shared(
+            &mut grid,
+            other,
+            &mut super::Share::Replay {
+                kept: &mut kept,
+                next: 0,
+            },
+        );
+        let (mut reference, _) = shared_fixture();
+        walk(&mut reference, other);
+        assert_eq!(grid.visits, reference.visits, "other moves are swept anew");
+        // Alive when kept, dead at the replay: nothing is visited, as a new sweep finds.
+        let (mut grid, moves) = shared_fixture();
+        let mut kept = Vec::new();
+        walk_shared(&mut grid, &moves, &mut super::Share::Record(&mut kept));
+        grid.alive = false;
+        grid.visits.clear();
+        walk_shared(
+            &mut grid,
+            &moves,
+            &mut super::Share::Replay {
+                kept: &mut kept,
+                next: 0,
+            },
+        );
+        assert!(grid.visits.is_empty(), "a dead entity is not walked");
+        // Dead when kept, alive at the replay: the cells are worked out (nothing was kept as found).
+        let (mut grid, moves) = shared_fixture();
+        grid.alive = false;
+        let mut kept = Vec::new();
+        walk_shared(&mut grid, &moves, &mut super::Share::Record(&mut kept));
+        grid.alive = true;
+        walk_shared(
+            &mut grid,
+            &moves,
+            &mut super::Share::Replay {
+                kept: &mut kept,
+                next: 0,
+            },
+        );
+        let (mut reference, moves) = shared_fixture();
+        walk(&mut reference, &moves);
+        assert_eq!(grid.visits, reference.visits);
     }
 }
