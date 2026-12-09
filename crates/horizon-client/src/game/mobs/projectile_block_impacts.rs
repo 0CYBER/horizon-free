@@ -2,6 +2,7 @@
 use super::{Game, creatures::ProjectileHitter};
 use horizon_client::{Result, mobs::Who};
 use horizon_core::{geometry::Vec3, position::BlockPos};
+use horizon_world::level::classes::Class;
 
 impl Game<'_> {
     /// The common block-state callbacks before projectile-specific breaking.
@@ -14,7 +15,8 @@ impl Game<'_> {
     ) -> Result<()> {
         self.bell_projectile_hit(projectile, pos, at, face);
         self.amethyst_projectile_hit(pos);
-        if self.with_level(|blocks, level, ticks| {
+        // The level is built only for a big dripleaf.
+        if self.with_level_at_class(pos, Class::BigDripleaf, |blocks, level, ticks| {
             blocks.big_dripleaf_projectile_hit(level, ticks, BlockPos::new(pos[0], pos[1], pos[2]))
         }) {
             self.process_level_events()?;
@@ -35,7 +37,8 @@ impl Game<'_> {
         let block = BlockPos::new(pos[0], pos[1], pos[2]);
         let arrow = p.arrow;
         let location = [at.x, at.y, at.z];
-        let hit = self.with_level(|b, level, ticks| {
+        // The level is built only for a target block.
+        let hit = self.with_level_at_class(pos, Class::Target, |b, level, ticks| {
             b.target_projectile_hit(level, ticks, block, location, face, arrow)
         });
         if let Some(strength) = hit {
