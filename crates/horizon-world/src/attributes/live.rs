@@ -9,7 +9,20 @@ use crate::{
     object_open_set::{ObjectKey, ObjectOpenSet},
     stored_effect_attributes::{self as stored, AttributeAccess},
 };
-use std::{convert::Infallible, sync::Arc};
+use std::{
+    convert::Infallible,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+/// The revision the next write of any map takes.
+static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+
+fn next_revision() -> u64 {
+    NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
+}
 
 #[derive(Clone)]
 pub struct Key {
@@ -98,6 +111,8 @@ struct Data<G> {
     owner: Arc<()>,
     nodes: Vec<Node>,
     next_identity: G,
+    /// Names the state of the instances (see [`LiveAttributes::revision`]): taken anew by every write.
+    revision: u64,
 }
 impl<G: FnMut() -> i32> Data<G> {
     fn base(&self, key: &Key) -> Option<f64> {
@@ -147,6 +162,8 @@ impl<G: FnMut() -> i32> Data<G> {
         if !Arc::ptr_eq(&self.owner, &h.owner) {
             return Err(Error::ForeignInstance);
         }
+        // The only way to a node's instance for writing: whatever the caller does with it is a new state.
+        self.revision = next_revision();
         self.nodes.get_mut(h.index).ok_or(Error::ForeignInstance)
     }
     fn create(
@@ -181,6 +198,7 @@ impl<G: FnMut() -> i32> Data<G> {
             .replace_from(&source, &mut observer)
             .map_err(convert_error)?;
         let id_index = key.id.index();
+        self.revision = next_revision();
         self.nodes.push(Node {
             key,
             handle: handle.clone(),
@@ -353,11 +371,20 @@ impl<G: FnMut() -> i32> LiveAttributes<G> {
                 owner: Arc::new(()),
                 nodes: Vec::new(),
                 next_identity,
+                revision: next_revision(),
             },
         })
     }
     pub fn catalog(&self) -> &Arc<Catalog> {
         &self.data.catalog
+    }
+    /// Names the state of the instances: the same number twice means no instance was made, edited or
+    /// reset in between (every write takes a number from one counter for all maps, so no two states of
+    /// any maps share one, a copy excepted, which is the same state as what it was copied from). What
+    /// is computed from the instances alone (their values, what they sync) can be kept with it and
+    /// used again while it holds. The pending queues (`updates`, `sync`) are not part of it.
+    pub fn revision(&self) -> u64 {
+        self.data.revision
     }
     pub fn key(&self, name: &str) -> Option<Key> {
         self.data
@@ -618,6 +645,83 @@ mod tests {
             attrs
                 .value_of("minecraft:missing", ValueKind::Computed)
                 .is_err()
+        );
+    }
+    fn player_attributes() -> LiveAttributes<impl FnMut() -> i32 + Clone> {
+        let names = ["minecraft:max_health", "minecraft:movement_speed"];
+        let mut next = 10;
+        LiveAttributes::new(
+            make_catalog(&names),
+            "minecraft:player",
+            &[1, 2],
+            move || {
+                next += 1;
+                next
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_revision_changes_with_every_write_and_with_no_read() {
+        let mut attrs = player_attributes();
+        let fresh = attrs.revision();
+        let key = attrs.key("minecraft:max_health").unwrap();
+        // Reads leave it alone.
+        let _ = attrs.value(Some(key.clone()), ValueKind::Computed).unwrap();
+        let _ = attrs
+            .value_of("minecraft:max_health", ValueKind::Base)
+            .unwrap();
+        let _ = attrs.cached_value_of("minecraft:max_health").unwrap();
+        let _ = attrs.computed_value_of("minecraft:max_health").unwrap();
+        let _ = attrs.instances().count();
+        assert_eq!(attrs.revision(), fresh);
+        // An instance made, a modifier added, a base set, an instance reset: each is a new revision.
+        let handle = attrs.get_instance(Some(key.clone())).unwrap().unwrap();
+        let created = attrs.revision();
+        assert_ne!(created, fresh);
+        attrs
+            .edit(&handle, |inst, obs| {
+                inst.add_permanent(
+                    Modifier::new("test:bonus", 4.0, Operation::AddValue).unwrap(),
+                    obs,
+                )
+            })
+            .unwrap();
+        let modified = attrs.revision();
+        assert_ne!(modified, created);
+        attrs
+            .edit(&handle, |inst, obs| inst.set_base_value(7.0, obs))
+            .unwrap();
+        let based = attrs.revision();
+        assert_ne!(based, modified);
+        attrs.reset_base(Some(key)).unwrap();
+        assert_ne!(attrs.revision(), based);
+    }
+
+    #[test]
+    fn a_copy_keeps_the_revision_until_either_is_written_and_then_they_differ() {
+        let mut attrs = player_attributes();
+        let key = attrs.key("minecraft:movement_speed").unwrap();
+        let handle = attrs.get_instance(Some(key)).unwrap().unwrap();
+        let mut copy = attrs.clone();
+        assert_eq!(copy.revision(), attrs.revision());
+        let edit = |map: &mut LiveAttributes<_>, handle: &Handle| {
+            map.edit(handle, |inst, obs| inst.set_base_value(3.0, obs))
+                .unwrap()
+        };
+        edit(&mut copy, &handle);
+        assert_ne!(copy.revision(), attrs.revision());
+        // The same write to each leaves them different: a revision names a state, not a count.
+        edit(&mut attrs, &handle);
+        assert_ne!(copy.revision(), attrs.revision());
+    }
+
+    #[test]
+    fn two_maps_never_share_a_revision() {
+        assert_ne!(
+            player_attributes().revision(),
+            player_attributes().revision()
         );
     }
 }

@@ -766,6 +766,11 @@ impl PlayerMotion {
     pub fn bounds(&self) -> Aabb {
         self.dimensions.bounds(self.position)
     }
+    /// [`Self::attribute`] without the error and without `&mut`: the computed value, None when the
+    /// body has no such attribute.
+    pub fn attribute_value(&self, name: &str) -> Option<f64> {
+        self.attributes.value_of(name, ValueKind::Computed).ok()
+    }
     pub fn attribute(&mut self, name: &str) -> Result<f64> {
         let key = self
             .attributes
