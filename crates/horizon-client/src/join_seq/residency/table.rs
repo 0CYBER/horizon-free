@@ -84,6 +84,15 @@ impl EntityTable {
     ) -> EntityLookup<T> {
         self.lookup(Some(dimension), id, locate)
     }
+    /// Where the table files `id` now (any level), for a read that checks the place itself and walks
+    /// the lists when it does not hold. Unlike the lookups above it never retires a row: a mod's
+    /// `EntityRef` read (`Game::native_walk_entity`) leaves the table as it found it, as the walk it
+    /// stands for did.
+    pub fn peek_location(&mut self, id: u32) -> Option<Location> {
+        let id = NonZeroU32::new(id)?;
+        self.drain();
+        self.rows.get(&id).map(|row| row.location)
+    }
     /// Resolve an id across all loaded dimensions. The resolver still validates
     /// exactly the named owner; it must not swap levels or search other owners.
     pub fn server_entity_lookup<T>(
@@ -452,6 +461,30 @@ mod tests {
                 .server_entity_lookup::<()>(0, |_| panic!("zero reached storage")),
             EntityLookup::Missing
         );
+    }
+
+    #[test]
+    fn peek_location_names_the_row_and_retires_nothing() {
+        let mut f = Fixture::new();
+        let home = f.admit(7, HOME);
+        let nether = f.admit(
+            9,
+            Owner {
+                dimension: DimensionKey::NETHER,
+                kind: Kind::Boat,
+            },
+        );
+        assert_eq!(f.table.peek_location(0), None);
+        assert_eq!(f.table.peek_location(8), None);
+        assert_eq!(f.table.peek_location(7), Some(home));
+        // Another level too: the caller compares the level itself.
+        assert_eq!(f.table.peek_location(9), Some(nether));
+        // The source lost the entity: the checking lookup retires the row, the peek leaves it for the walk to judge.
+        f.source.remove(&home);
+        assert_eq!(f.table.peek_location(7), Some(home));
+        assert_eq!(f.table.peek_location(7), Some(home));
+        assert_eq!(f.entity_lookup(7), EntityLookup::Missing);
+        assert_eq!(f.table.peek_location(7), None);
     }
 
     struct Stored(u32, JoinSeq);
