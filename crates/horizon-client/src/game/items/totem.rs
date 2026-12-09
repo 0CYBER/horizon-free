@@ -60,12 +60,10 @@ impl Game<'_> {
     /// the window's player once a tick, a server's player for each of its
     /// turns.
     pub(super) fn update_totem_ready(&mut self) {
-        let ready = self.held().is_some_and(|s| self.has_death_protection(s))
-            || self
-                .offhand
-                .as_ref()
-                .is_some_and(|s| self.has_death_protection(s));
-        let off = !self.held().is_some_and(|s| self.has_death_protection(s));
+        // Each hand is looked at once: this runs for every guest turn.
+        let (ready, off) = totem_flags(self.held(), self.offhand.as_ref(), |s| {
+            self.has_death_protection(s)
+        });
         if let Some(p) = self.player.as_mut() {
             p.health.totem_ready = ready;
             p.health.totem_off_hand = off;
@@ -241,6 +239,18 @@ impl Game<'_> {
         let pose = pose * glam::Mat4::from_scale(glam::Vec3::splat(size));
         self.submit_item_lit(&state, to_world * pose, vertex_light(0xFF), lights, out);
     }
+}
+
+/// `(totem_ready, totem_off_hand)` for the stacks in the acting hand and the off hand: whether either carries
+/// death protection (`protects`), and whether the acting hand does not. The acting hand's answer is asked once and
+/// the off hand's only when it matters.
+fn totem_flags(
+    held: Option<&ItemStack>,
+    offhand: Option<&ItemStack>,
+    protects: impl Fn(&ItemStack) -> bool,
+) -> (bool, bool) {
+    let main = held.is_some_and(&protects);
+    (main || offhand.is_some_and(&protects), !main)
 }
 
 /// The `minecraft:death_protection` component of `item` (of `stack`, when
@@ -427,4 +437,45 @@ mod death_protection_tests {
 pub(super) struct Body {
     pub bounds: TrackingBody,
     protector: Option<ItemStack>,
+}
+
+#[cfg(test)]
+mod totem_flags_tests {
+    use super::totem_flags;
+    use horizon_client::items::ItemStack;
+    use std::cell::Cell;
+
+    /// The flags `update_totem_ready` computed before the hands were asked once each.
+    fn reference(
+        held: Option<&ItemStack>,
+        offhand: Option<&ItemStack>,
+        protects: impl Fn(&ItemStack) -> bool,
+    ) -> (bool, bool) {
+        let ready = held.is_some_and(&protects) || offhand.is_some_and(&protects);
+        let off = !held.is_some_and(&protects);
+        (ready, off)
+    }
+
+    #[test]
+    fn the_flags_are_the_old_ones_for_every_pair_of_hands_with_fewer_questions() {
+        let stacks = [
+            None,
+            Some(ItemStack::new("minecraft:totem_of_undying", 1)),
+            Some(ItemStack::new("minecraft:stick", 1)),
+        ];
+        let protects = |s: &ItemStack| &*s.item == "minecraft:totem_of_undying";
+        for held in &stacks {
+            for offhand in &stacks {
+                let asked = Cell::new(0u32);
+                let counted = |s: &ItemStack| {
+                    asked.set(asked.get() + 1);
+                    protects(s)
+                };
+                let new = totem_flags(held.as_ref(), offhand.as_ref(), counted);
+                assert_eq!(new, reference(held.as_ref(), offhand.as_ref(), protects));
+                let hands = u32::from(held.is_some()) + u32::from(offhand.is_some());
+                assert!(asked.get() <= hands, "each hand is asked at most once");
+            }
+        }
+    }
 }
