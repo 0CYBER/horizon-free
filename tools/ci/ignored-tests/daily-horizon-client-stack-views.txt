@@ -1,0 +1,3 @@
+# Prepared-resource test for the kept API form of an item stack (mod hook hand-over).
+# Rows: PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::stack_views_tests::a_kept_api_stack_is_the_stack_made_now lib daily resources
