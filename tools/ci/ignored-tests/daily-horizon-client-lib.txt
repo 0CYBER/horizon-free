@@ -446,6 +446,7 @@ horizon-client-lib motion::tests::server_forced_flight_survives_without_permissi
 horizon-client-lib motion::tests::server_travel_moves_only_the_velocity lib daily resources
 horizon-client-lib motion::tests::slow_falling_clears_the_fall_distance_so_landing_does_not_hurt lib daily resources
 horizon-client-lib motion::tests::spectator_scroll_speed_controls_horizontal_and_vertical_flight lib daily resources
+horizon-client-lib motion::tests::the_damage_pass_taking_the_early_passes_cells_ends_as_two_sweeps_do lib daily resources
 horizon-client-lib motion::tests::standing_in_a_wither_rose_asks_for_its_effect lib daily resources
 horizon-client-lib motion::tests::sword_sweep_requires_charge_ground_and_slow_horizontal_movement lib daily resources
 horizon-client-lib motion::tests::the_flight_speed_follows_the_sprint_state_not_the_sprint_key lib daily resources

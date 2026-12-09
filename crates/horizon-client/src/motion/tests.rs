@@ -681,6 +681,102 @@ fn a_server_player_sinking_in_powder_snow_takes_no_fall_damage() {
     assert_eq!(sink(&mut scene, 24.5).0.health.health(), 12.0, "bare stone");
 }
 
+/// A server's player ends its two block passes (the early one, then the damage one,
+/// over the same moves) exactly as with a new sweep for each when the damage pass takes the cells the early pass
+/// kept: through a web, powder snow, a cactus, a berry bush, a campfire, magma and plain air, with a fall between
+/// them. The shared pass is really taken (`block_contact::REPLAYED`) and the long way takes none.
+#[test]
+#[ignore = "daily"]
+fn the_damage_pass_taking_the_early_passes_cells_ends_as_two_sweeps_do() {
+    use super::SHARE_OFF;
+    let Some(v) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let (assets, render, binding, resources) = (&v.assets, &v.render, &v.collision, &v.motion);
+    let mut scene = World::test_scene(assets, render, 1).unwrap();
+    let state = |name: &str| assets.registry.default_state(name).unwrap();
+    let stone = state("minecraft:stone");
+    for (x, name) in [
+        (20, "minecraft:cobweb"),
+        (22, "minecraft:powder_snow"),
+        (24, "minecraft:cactus"),
+        (26, "minecraft:sweet_berry_bush"),
+        (28, "minecraft:campfire"),
+        (30, "minecraft:magma_block"),
+    ] {
+        scene.set(x, 2, 20, stone).unwrap();
+        scene.set(x, 3, 20, state(name)).unwrap();
+        scene.set(x, 4, 20, state(name)).unwrap();
+    }
+    scene.set(32, 2, 20, stone).unwrap();
+    let run = |scene: &mut World, x: f64, off: bool| {
+        SHARE_OFF.set(off);
+        let result = {
+            scene.random.set_seed(7);
+            let at = Vec3::new(x, 4.0, 20.5);
+            let mut player = PlayerMotion::new(resources, at).unwrap();
+            player.fall_distance = 10.0;
+            let from = at.add_vector(Vec3::new(0.0, 1.5, 0.0));
+            let delta = at.subtract(from);
+            player
+                .history
+                .add(horizon_world::entity_move::MovementRecord {
+                    from,
+                    to: at,
+                    original: Some(delta),
+                });
+            let mut w = MotionWorld {
+                tag_items: None,
+                block_registries: None,
+                loop_context: crate::test_resources::server_loop_context(),
+                damage_hooks: &crate::health::DamageHooks::NONE,
+                entities: &[],
+                player: &mut player,
+                scene,
+                assets,
+                collision_binding: binding,
+                resources,
+                health: &resources.health,
+            };
+            // The order of the server's tick: the early pass, the landing, the damage pass.
+            w.server_stuck_in_blocks(from).unwrap();
+            let pos = BlockPos::new(x.floor() as i32, 3, 20);
+            let below = w.block(pos);
+            w.check_fall_damage(delta.y, true, below, pos).unwrap();
+            w.server_block_damage(from).unwrap();
+            format!(
+                "hp {} velocity {:?} fall {} frozen {} fire {} moves {} events {:?}",
+                player.health.health(),
+                player.velocity,
+                player.fall_distance,
+                player.ticks_frozen,
+                player.fire_ticks,
+                player.history.records().len(),
+                player.events,
+            )
+        };
+        SHARE_OFF.set(false);
+        result
+    };
+    let mut shared_total = 0;
+    for x in [20.5, 22.5, 24.5, 26.5, 28.5, 30.5, 32.5] {
+        crate::block_contact::REPLAYED.set(0);
+        let long = run(&mut scene, x, true);
+        assert_eq!(
+            crate::block_contact::REPLAYED.get(),
+            0,
+            "x {x}: the long way takes no cells"
+        );
+        let short = run(&mut scene, x, false);
+        shared_total += crate::block_contact::REPLAYED.get();
+        assert_eq!(short, long, "x {x}");
+    }
+    assert!(
+        shared_total > 0,
+        "the damage pass took the early pass's cells"
+    );
+}
+
 #[test]
 #[ignore = "daily"]
 fn standing_in_a_wither_rose_asks_for_its_effect() {
