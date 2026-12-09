@@ -142,21 +142,71 @@ pub(super) fn can_spawn_entities_in_chunk(
 /// the union of every player's 17×17 chunk square, in player then dx/dz
 /// order, each chunk once. `candidates` is one pass's working list (spawning
 /// shuffles and drains it); the rest is the union for the players' last chunk
-/// positions, kept between ticks. A chunk crossing rebuilds only the squares
-/// it can change, and proximity to players is checked live on every pass.
+/// positions, kept between ticks and rebuilt only when a player changes chunk
+/// or the player list changes length. Proximity to players is checked live on
+/// every pass. Players on the same chunk share one square, so the union costs
+/// one lookup per chunk of each distinct chunk's square and the proximity one
+/// distance check per player and undecided chunk of its square: no work grows
+/// with pairs of players.
 #[derive(Default)]
 pub(super) struct SpawnScratch {
     pub(super) candidates: Vec<(i32, i32)>,
     /// Each player's chunk at the last pass.
     chunks: Vec<(i32, i32)>,
-    /// For each player, the others whose squares overlap its own, in order.
-    neighbours: Vec<Vec<usize>>,
-    /// The chunks each player adds to the union: those of its square, in
-    /// dx/dz order, that no earlier player's square holds.
-    segments: Vec<Vec<(i32, i32)>>,
-    stale: Vec<bool>,
+    /// The distinct chunks of `chunks`, in order of their first player.
+    groups: Vec<(i32, i32)>,
+    /// Each player's index in `groups`.
+    group_of: Vec<u32>,
+    /// The union: each chunk once, ordered by the first player whose square
+    /// holds it, then dx/dz.
+    union: Vec<(i32, i32)>,
+    /// For each group, the index in `union` of each chunk of its square, in
+    /// dx/dz order (`SQUARE` per group).
+    group_slots: Vec<u32>,
+    /// One pass's answers: whether a player is close enough to each union
+    /// chunk, and whether a group's sure chunks are marked already.
+    close: Vec<bool>,
+    marked: Vec<bool>,
+    /// The rebuild's lookups: chunk to group, and chunk to union index (a
+    /// dense grid over the squares' bounding box, a map when that is sparse).
+    /// The maps take the Fx hash: a spread-out crowd fills them with millions
+    /// of chunk keys per rebuild, and only lookups use them, never iteration.
+    group_index: horizon_client::fast_hash::FxHashMap<(i32, i32), u32>,
+    grid: Vec<u32>,
+    slot_index: horizon_client::fast_hash::FxHashMap<(i32, i32), u32>,
     /// The spawn state's allocations, reused across passes.
     spawn_buffers: SpawnBuffers,
+}
+/// The chunks of a player's 17×17 square.
+const SQUARE: usize = 289;
+/// The most cells the dense union grid may take (16 MiB of `u32`).
+const DENSE_CELLS: i64 = 1 << 22;
+/// The square's indices (`(dx + 8) * 17 + dz + 8`) whose chunk middle is
+/// within 128 blocks of every position in the centre chunk, and those within
+/// 128 blocks of only some: the others are beyond it from all of them.
+///
+/// For `px` in `[16 * pcx, 16 * pcx + 16)` and `cx = pcx + dx`, the exact
+/// `16 * cx + 8 - px` lies in `(16 * dx - 8, 16 * dx + 8]`; rounding is
+/// monotone and those bounds are representable, so the rounded difference,
+/// its square and the rounded sum of squares stay between the bounds' (exact,
+/// small integer) values. `close_enough_for_spawning` therefore answers the
+/// same as the bounds do whenever both bounds agree.
+fn square_reach() -> &'static (Vec<u16>, Vec<u16>) {
+    static REACH: std::sync::LazyLock<(Vec<u16>, Vec<u16>)> = std::sync::LazyLock::new(|| {
+        let (mut sure, mut maybe) = (Vec::new(), Vec::new());
+        for k in 0..SQUARE as u16 {
+            let (ax, az) = ((i64::from(k / 17) - 8).abs(), (i64::from(k % 17) - 8).abs());
+            let far = (16 * ax + 8).pow(2) + (16 * az + 8).pow(2);
+            let near = (16 * ax - 8).max(0).pow(2) + (16 * az - 8).max(0).pow(2);
+            if far < 16384 {
+                sure.push(k);
+            } else if near < 16384 {
+                maybe.push(k);
+            }
+        }
+        (sure, maybe)
+    });
+    &REACH
 }
 impl SpawnScratch {
     fn chunk(p: &LevelPlayer) -> (i32, i32) {
@@ -165,72 +215,90 @@ impl SpawnScratch {
             p.position.z.floor() as i32 >> 4,
         )
     }
-    /// Whether the square around chunk `centre` holds chunk `c`.
-    fn holds(centre: (i32, i32), c: (i32, i32)) -> bool {
-        centre.0.abs_diff(c.0) <= 8 && centre.1.abs_diff(c.1) <= 8
+    /// Whether `p` stands inside chunk `c` (a NaN or saturated position does
+    /// not) and its whole square's middles fit `close_enough_for_spawning`'s
+    /// `i32` maths, so `square_reach` holds for it.
+    fn inside(p: &LevelPlayer, c: (i32, i32)) -> bool {
+        let within = |v: f64, c: i32| {
+            let lo = i64::from(c) * 16;
+            lo - 128 >= i64::from(i32::MIN)
+                && lo + 136 <= i64::from(i32::MAX)
+                && v >= lo as f64
+                && v < (lo + 16) as f64
+        };
+        within(p.position.x, c.0) && within(p.position.z, c.1)
     }
-    fn overlap(a: (i32, i32), b: (i32, i32)) -> bool {
-        a.0.abs_diff(b.0) <= 16 && a.1.abs_diff(b.1) <= 16
-    }
-    /// Bring the segments up to date with the players' chunks. A segment
-    /// depends only on its player's chunk and those of the earlier players
-    /// whose squares overlap it, so a move rebuilds the mover's segment and
-    /// the later ones its old or new square overlaps.
+    /// Bring the union up to date with the players' chunks: nothing to do
+    /// while every player stays in its chunk, else one pass over the distinct
+    /// chunks' squares in player order.
     fn prepare(&mut self, players: &[LevelPlayer]) {
-        let n = players.len();
-        let all = n != self.chunks.len();
-        self.stale.clear();
-        self.stale.resize(n, all);
-        if !all {
-            let mut moved = false;
-            for m in 0..n {
-                let (old, new) = (self.chunks[m], Self::chunk(&players[m]));
-                if old == new {
-                    continue;
-                }
-                moved = true;
-                self.stale[m] = true;
-                for (i, p) in players.iter().enumerate().skip(m + 1) {
-                    let c = Self::chunk(p);
-                    self.stale[i] |= Self::overlap(old, c) || Self::overlap(new, c);
-                }
-            }
-            if !moved {
-                return;
-            }
+        if players.len() == self.chunks.len()
+            && players
+                .iter()
+                .zip(&self.chunks)
+                .all(|(p, &c)| Self::chunk(p) == c)
+        {
+            return;
         }
         self.chunks.clear();
         self.chunks.extend(players.iter().map(Self::chunk));
-        self.neighbours.resize_with(n, Vec::new);
-        self.neighbours.truncate(n);
-        self.segments.resize_with(n, Vec::new);
-        self.segments.truncate(n);
-        let chunks = &self.chunks;
-        for (i, near) in self.neighbours.iter_mut().enumerate() {
-            near.clear();
-            near.extend((0..n).filter(|&j| j != i && Self::overlap(chunks[i], chunks[j])));
-        }
-        for (i, segment) in self.segments.iter_mut().enumerate() {
-            if !self.stale[i] {
-                continue;
+        self.groups.clear();
+        self.group_of.clear();
+        self.group_index.clear();
+        for &c in &self.chunks {
+            let next = self.groups.len() as u32;
+            let g = *self.group_index.entry(c).or_insert(next);
+            if g == next {
+                self.groups.push(c);
             }
-            let near = &self.neighbours[i];
-            let earlier = &near[..near.partition_point(|&j| j < i)];
-            let (pcx, pcz) = chunks[i];
-            segment.clear();
+            self.group_of.push(g);
+        }
+        self.union.clear();
+        self.group_slots.clear();
+        let Some(&(fx, fz)) = self.groups.first() else {
+            return;
+        };
+        let (mut x0, mut z0, mut x1, mut z1) = (fx, fz, fx, fz);
+        for &(x, z) in &self.groups {
+            (x0, x1) = (x0.min(x), x1.max(x));
+            (z0, z1) = (z0.min(z), z1.max(z));
+        }
+        let (x0, z0) = (i64::from(x0) - 8, i64::from(z0) - 8);
+        let (w, h) = (i64::from(x1) + 8 - x0 + 1, i64::from(z1) + 8 - z0 + 1);
+        let limit = DENSE_CELLS.min(16 * SQUARE as i64 * self.groups.len() as i64);
+        // w and h are below 2^29 each, so the product fits an i64.
+        let dense = w * h <= limit;
+        if dense {
+            self.grid.clear();
+            self.grid.resize((w * h) as usize, u32::MAX);
+        } else {
+            self.slot_index.clear();
+        }
+        for &(gx, gz) in &self.groups {
             for dx in -8..=8 {
                 for dz in -8..=8 {
-                    let c = (pcx + dx, pcz + dz);
-                    if !earlier.iter().any(|&j| Self::holds(chunks[j], c)) {
-                        segment.push(c);
+                    let c = (gx + dx, gz + dz);
+                    let next = self.union.len() as u32;
+                    let slot = if dense {
+                        let i = ((i64::from(c.0) - x0) * h + (i64::from(c.1) - z0)) as usize;
+                        if self.grid[i] == u32::MAX {
+                            self.grid[i] = next;
+                        }
+                        self.grid[i]
+                    } else {
+                        *self.slot_index.entry(c).or_insert(next)
+                    };
+                    if slot == next {
+                        self.union.push(c);
                     }
+                    self.group_slots.push(slot);
                 }
             }
         }
     }
     /// Fill `candidates` with the union's chunks, in order, that are within
-    /// 128 blocks of a non-spectator holding them in its square and that
-    /// `keep` accepts. Returns the union's size.
+    /// 128 blocks of a non-spectator holding them in its square (or that
+    /// `forced` accepts) and that `keep` accepts. Returns the union's size.
     fn collect(
         &mut self,
         players: &[LevelPlayer],
@@ -238,23 +306,60 @@ impl SpawnScratch {
         mut keep: impl FnMut((i32, i32)) -> bool,
     ) -> i32 {
         self.prepare(players);
-        self.candidates.clear();
-        let mut count = 0;
-        for (i, segment) in self.segments.iter().enumerate() {
-            count += segment.len();
-            let near = &self.neighbours[i];
-            for &c in segment {
-                let close = close_enough_for_spawning(&players[i], c)
-                    || near.iter().any(|&j| {
-                        Self::holds(self.chunks[j], c) && close_enough_for_spawning(&players[j], c)
-                    })
-                    || forced(c);
-                if close && keep(c) {
-                    self.candidates.push(c);
+        let Self {
+            candidates,
+            groups,
+            group_of,
+            union,
+            group_slots,
+            close,
+            marked,
+            ..
+        } = self;
+        let (sure, maybe) = square_reach();
+        candidates.clear();
+        close.clear();
+        close.resize(union.len(), false);
+        marked.clear();
+        marked.resize(groups.len(), false);
+        for (p, &g) in players.iter().zip(group_of.iter()) {
+            // close_enough_for_spawning is false for a spectator.
+            if p.spectator {
+                continue;
+            }
+            let g = g as usize;
+            let (gx, gz) = groups[g];
+            let slots = &group_slots[g * SQUARE..(g + 1) * SQUARE];
+            let inside = Self::inside(p, (gx, gz));
+            if inside && !marked[g] {
+                marked[g] = true;
+                for &k in sure {
+                    close[slots[usize::from(k)] as usize] = true;
+                }
+            }
+            let mut check = |k: usize| {
+                let slot = slots[k] as usize;
+                let c = (gx + k as i32 / 17 - 8, gz + k as i32 % 17 - 8);
+                if !close[slot] && close_enough_for_spawning(p, c) {
+                    close[slot] = true;
+                }
+            };
+            if inside {
+                for &k in maybe {
+                    check(usize::from(k));
+                }
+            } else {
+                for k in 0..SQUARE {
+                    check(k);
                 }
             }
         }
-        count as i32
+        for (&c, &near) in union.iter().zip(close.iter()) {
+            if (near || forced(c)) && keep(c) {
+                candidates.push(c);
+            }
+        }
+        union.len() as i32
     }
 }
 
@@ -2083,6 +2188,344 @@ mod tests {
             );
             assert_eq!(scratch.candidates, expected, "step {step}");
         }
+    }
+
+    /// The previous implementation of `SpawnScratch`, kept as the reference: each player's
+    /// overlapping neighbours from all pairs, each player's segment tested
+    /// against every earlier overlapping player, rebuilt incrementally.
+    #[derive(Default)]
+    struct ReferenceScratch {
+        candidates: Vec<(i32, i32)>,
+        chunks: Vec<(i32, i32)>,
+        neighbours: Vec<Vec<usize>>,
+        segments: Vec<Vec<(i32, i32)>>,
+        stale: Vec<bool>,
+    }
+    impl ReferenceScratch {
+        fn holds(centre: (i32, i32), c: (i32, i32)) -> bool {
+            centre.0.abs_diff(c.0) <= 8 && centre.1.abs_diff(c.1) <= 8
+        }
+        fn overlap(a: (i32, i32), b: (i32, i32)) -> bool {
+            a.0.abs_diff(b.0) <= 16 && a.1.abs_diff(b.1) <= 16
+        }
+        fn prepare(&mut self, players: &[LevelPlayer]) {
+            let n = players.len();
+            let all = n != self.chunks.len();
+            self.stale.clear();
+            self.stale.resize(n, all);
+            if !all {
+                let mut moved = false;
+                for m in 0..n {
+                    let (old, new) = (self.chunks[m], SpawnScratch::chunk(&players[m]));
+                    if old == new {
+                        continue;
+                    }
+                    moved = true;
+                    self.stale[m] = true;
+                    for (i, p) in players.iter().enumerate().skip(m + 1) {
+                        let c = SpawnScratch::chunk(p);
+                        self.stale[i] |= Self::overlap(old, c) || Self::overlap(new, c);
+                    }
+                }
+                if !moved {
+                    return;
+                }
+            }
+            self.chunks.clear();
+            self.chunks.extend(players.iter().map(SpawnScratch::chunk));
+            self.neighbours.resize_with(n, Vec::new);
+            self.neighbours.truncate(n);
+            self.segments.resize_with(n, Vec::new);
+            self.segments.truncate(n);
+            let chunks = &self.chunks;
+            for (i, near) in self.neighbours.iter_mut().enumerate() {
+                near.clear();
+                near.extend((0..n).filter(|&j| j != i && Self::overlap(chunks[i], chunks[j])));
+            }
+            for (i, segment) in self.segments.iter_mut().enumerate() {
+                if !self.stale[i] {
+                    continue;
+                }
+                let near = &self.neighbours[i];
+                let earlier = &near[..near.partition_point(|&j| j < i)];
+                let (pcx, pcz) = chunks[i];
+                segment.clear();
+                for dx in -8..=8 {
+                    for dz in -8..=8 {
+                        let c = (pcx + dx, pcz + dz);
+                        if !earlier.iter().any(|&j| Self::holds(chunks[j], c)) {
+                            segment.push(c);
+                        }
+                    }
+                }
+            }
+        }
+        fn collect(
+            &mut self,
+            players: &[LevelPlayer],
+            mut forced: impl FnMut((i32, i32)) -> bool,
+            mut keep: impl FnMut((i32, i32)) -> bool,
+        ) -> i32 {
+            self.prepare(players);
+            self.candidates.clear();
+            let mut count = 0;
+            for (i, segment) in self.segments.iter().enumerate() {
+                count += segment.len();
+                let near = &self.neighbours[i];
+                for &c in segment {
+                    let close = close_enough_for_spawning(&players[i], c)
+                        || near.iter().any(|&j| {
+                            Self::holds(self.chunks[j], c)
+                                && close_enough_for_spawning(&players[j], c)
+                        })
+                        || forced(c);
+                    if close && keep(c) {
+                        self.candidates.push(c);
+                    }
+                }
+            }
+            count as i32
+        }
+    }
+
+    /// A small deterministic generator for the spawning-chunk comparisons.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self, bound: u64) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) % bound.max(1)
+        }
+        /// Uniform in `[lo, hi)`.
+        fn range(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + (hi - lo) * (self.next(1 << 30) as f64 / f64::from(1u32 << 30))
+        }
+    }
+
+    /// `n` players of one layout: packed, wide, two clusters 2000 chunks
+    /// apart, on chunk edges, negative, mixed; some spectators, some sharing a
+    /// chunk or a position, now and then a NaN position.
+    fn spawn_layout(rng: &mut Lcg, n: usize, layout: u64) -> Vec<LevelPlayer> {
+        let mut players: Vec<LevelPlayer> = (0..n)
+            .map(|_| {
+                let (x, z) = match layout {
+                    0 => (rng.range(-40.0, 40.0), rng.range(-40.0, 40.0)),
+                    1 => (rng.range(-3000.0, 3000.0), rng.range(-3000.0, 3000.0)),
+                    2 => {
+                        let off = if rng.next(2) == 0 { 32000.0 } else { 0.0 };
+                        (
+                            rng.range(-100.0, 100.0) + off,
+                            rng.range(-100.0, 100.0) - off,
+                        )
+                    }
+                    3 => {
+                        let edge = [
+                            0.0,
+                            -1e-9,
+                            1e-9,
+                            15.999_999_999,
+                            -0.0,
+                            16.0 - 2f64.powi(-40),
+                        ];
+                        (
+                            16.0 * (rng.next(41) as f64 - 20.0) + edge[rng.next(6) as usize],
+                            16.0 * (rng.next(41) as f64 - 20.0) + edge[rng.next(5) as usize],
+                        )
+                    }
+                    4 => (rng.range(-900.0, -1.0), rng.range(-900.0, -1.0)),
+                    _ => (rng.range(-400.0, 400.0), rng.range(-400.0, 400.0)),
+                };
+                player(x, 64.0, z, rng.next(100) < 15)
+            })
+            .collect();
+        if n > 0 && rng.next(10) < 3 {
+            for _ in 0..=rng.next(4) {
+                let (a, b) = (rng.next(n as u64) as usize, rng.next(n as u64) as usize);
+                let (x, z) = (players[b].position.x, players[b].position.z);
+                players[a].position.x = x + rng.range(-2.0, 2.0);
+                players[a].position.z = z + rng.range(-2.0, 2.0);
+            }
+        }
+        if n > 0 && rng.next(20) == 0 {
+            players[rng.next(n as u64) as usize].position.x = f64::NAN;
+        }
+        players
+    }
+
+    /// A `forced` of one of four kinds, by `kind`.
+    fn spawn_forced(kind: u64) -> impl Fn((i32, i32)) -> bool + Copy {
+        let (f, salt) = (kind % 4, (kind / 16 % 1000) as i32);
+        move |(x, z): (i32, i32)| match f {
+            0 => false,
+            1 => (x * 31 + z * 17 + salt).rem_euclid(7) == 0,
+            2 => x.abs() + z.abs() > 10,
+            _ => true,
+        }
+    }
+    /// A `keep` of one of four kinds, by `kind`.
+    fn spawn_keep(kind: u64) -> impl Fn((i32, i32)) -> bool + Copy {
+        let (k, salt) = (kind / 4 % 4, (kind / 16 % 1000) as i32);
+        move |(x, z): (i32, i32)| match k {
+            0 => true,
+            1 => (x ^ z ^ salt) & 3 != 0,
+            2 => x > z,
+            _ => false,
+        }
+    }
+
+    fn assert_same_spawning_chunks(
+        scratch: &mut SpawnScratch,
+        reference: &mut ReferenceScratch,
+        players: &[LevelPlayer],
+        kind: u64,
+        what: &str,
+    ) {
+        let (forced, keep) = (spawn_forced(kind), spawn_keep(kind));
+        let expected = reference.collect(players, forced, keep);
+        assert_eq!(scratch.collect(players, forced, keep), expected, "{what}");
+        assert_eq!(scratch.candidates, reference.candidates, "{what}");
+    }
+
+    /// The grid pass answers what the all-pairs version answered: the same
+    /// union size and the same candidates in the same order, for empty, lone,
+    /// packed, far apart, stacked, negative and edge players, spectators,
+    /// forced chunks and a `keep` that rejects some.
+    #[test]
+    fn spawning_chunks_match_the_all_pairs_version_on_generated_players() {
+        let mut rng = Lcg(0x2545_F491_4F6C_DD1D);
+        for case in 0..400 {
+            let n = [0, 1, 2, 3, 8, 50, 300][rng.next(7) as usize];
+            let n = if n == 300 && case % 4 != 0 { 13 } else { n };
+            let layout = rng.next(6);
+            let players = spawn_layout(&mut rng, n, layout);
+            let kind = rng.next(1 << 20);
+            let (mut scratch, mut reference) =
+                (SpawnScratch::default(), ReferenceScratch::default());
+            let what = format!("case {case}: {n} players, layout {layout}, filters {kind}");
+            assert_same_spawning_chunks(&mut scratch, &mut reference, &players, kind, &what);
+            // The cached union on a second pass with other filters.
+            assert_same_spawning_chunks(&mut scratch, &mut reference, &players, kind / 3, &what);
+        }
+    }
+
+    /// Passes over players who walk, cross chunk borders, jump far, stack on
+    /// one another, turn spectator, join, leave and swap order: the cached
+    /// union follows them exactly as the incremental all-pairs version did.
+    #[test]
+    fn spawning_chunks_match_the_all_pairs_version_while_players_move() {
+        let mut rng = Lcg(0x9E37_79B9_7F4A_7C15);
+        for run in 0..40 {
+            let layout = rng.next(6);
+            let n = rng.next(13) as usize;
+            let mut players = spawn_layout(&mut rng, n, layout);
+            let (mut scratch, mut reference) =
+                (SpawnScratch::default(), ReferenceScratch::default());
+            for step in 0..120 {
+                let len = players.len() as u64;
+                match rng.next(40) {
+                    0 if len < 30 => {
+                        let joining = spawn_layout(&mut rng, 1, layout);
+                        players.insert(rng.next(len + 1) as usize, joining[0].clone());
+                    }
+                    1 if len > 0 => {
+                        players.remove(rng.next(len) as usize);
+                    }
+                    2 if len > 1 => {
+                        let i = rng.next(len - 1) as usize;
+                        players.swap(i, i + 1);
+                    }
+                    3 if len > 0 => {
+                        let i = rng.next(len) as usize;
+                        players[i].spectator = !players[i].spectator;
+                    }
+                    4 if len > 0 => {
+                        let (a, b) = (rng.next(len) as usize, rng.next(len) as usize);
+                        players[a].position = players[b].position;
+                    }
+                    5 if len > 0 => {
+                        let i = rng.next(len) as usize;
+                        players[i].position.x += if rng.next(2) == 0 { 40000.0 } else { -40000.0 };
+                    }
+                    _ => {
+                        for p in &mut players {
+                            p.position.x += rng.next(13) as f64 - 6.0 + 0.37;
+                            p.position.z += rng.next(13) as f64 - 6.0 - 0.21;
+                        }
+                    }
+                }
+                let kind = rng.next(1 << 20);
+                let what = format!("run {run}, step {step}, {} players", players.len());
+                assert_same_spawning_chunks(&mut scratch, &mut reference, &players, kind, &what);
+            }
+        }
+    }
+
+    /// A crowd of 300 packed players, then a third of them stepping a chunk
+    /// east, then seven leaving: one union, rebuilt twice, still the same.
+    #[test]
+    fn spawning_chunks_match_the_all_pairs_version_for_a_packed_crowd() {
+        let mut rng = Lcg(7);
+        for layout in [0, 2] {
+            let mut players = spawn_layout(&mut rng, 300, layout);
+            let (mut scratch, mut reference) =
+                (SpawnScratch::default(), ReferenceScratch::default());
+            assert_same_spawning_chunks(&mut scratch, &mut reference, &players, 0, "crowd");
+            for p in &mut players[..100] {
+                p.position.x += 9.0;
+            }
+            assert_same_spawning_chunks(&mut scratch, &mut reference, &players, 5, "moved");
+            players.truncate(293);
+            assert_same_spawning_chunks(&mut scratch, &mut reference, &players, 0, "left");
+        }
+    }
+
+    /// The square's sure and unsure offsets agree with the distance test for
+    /// every position on a lattice of the centre chunk, its corners and the
+    /// last positions before its far edges included.
+    #[test]
+    fn square_reach_agrees_with_the_distance_test() {
+        let (sure, maybe) = square_reach();
+        assert_eq!((sure.len(), maybe.len()), (177, 64));
+        // 0 sure, 1 unsure, 2 never.
+        let mut reach = [2u8; SQUARE];
+        for &k in sure {
+            reach[usize::from(k)] = 0;
+        }
+        for &k in maybe {
+            reach[usize::from(k)] = 1;
+        }
+        let lattice = |base: f64| {
+            (0..=32).map(move |i| {
+                if i == 32 {
+                    (base + 16.0).next_down()
+                } else {
+                    base + f64::from(i) * 0.5
+                }
+            })
+        };
+        for (pcx, pcz) in [(0, 0), (-1, 5), (1000, -3000), (-134_217_000, 134_217_000)] {
+            let (bx, bz) = (f64::from(pcx) * 16.0, f64::from(pcz) * 16.0);
+            for x in lattice(bx) {
+                for z in lattice(bz) {
+                    let p = player(x, 64.0, z, false);
+                    assert_eq!(SpawnScratch::chunk(&p), (pcx, pcz));
+                    assert!(SpawnScratch::inside(&p, (pcx, pcz)));
+                    for (k, &r) in reach.iter().enumerate() {
+                        let c = (pcx + k as i32 / 17 - 8, pcz + k as i32 % 17 - 8);
+                        let near = close_enough_for_spawning(&p, c);
+                        assert!(r == 1 || near == (r == 0), "{k} from ({x}, {z})");
+                    }
+                }
+            }
+        }
+        assert!(!SpawnScratch::inside(
+            &player(f64::NAN, 64.0, 0.0, false),
+            (0, 0)
+        ));
+        let far = player(2_147_483_600.0, 64.0, 0.0, false);
+        assert!(!SpawnScratch::inside(&far, SpawnScratch::chunk(&far)));
     }
 
     /// The grid finds the same player a look at every one finds, the first of
