@@ -24,19 +24,27 @@ fn transmit_range(
     }
 }
 
-/// A player's computed `waypoint_transmit_range` and `waypoint_receive_range`
+/// A guest's computed `waypoint_transmit_range` and `waypoint_receive_range`
 /// (`LivingEntity.getAttributeValue`), `None` each without a body or the
-/// attribute.
-fn waypoint_attributes(
-    motion: Option<&mut horizon_client::motion::PlayerMotion>,
-) -> [Option<f64>; 2] {
-    let Some(m) = motion else {
+/// attribute. The values are a function of the body's attributes alone, so they are kept
+/// with the attributes' revision (it changes with every write to them) and read again only
+/// when it differs: this ran for every player every tick, two lookups each.
+fn guest_waypoint_attributes(g: &horizon_client::lan::guest::Guest) -> [Option<f64>; 2] {
+    let Some(m) = g.motion.as_deref() else {
         return [None, None];
     };
-    [
-        m.attribute("minecraft:waypoint_transmit_range").ok(),
-        m.attribute("minecraft:waypoint_receive_range").ok(),
-    ]
+    let revision = m.attributes.revision();
+    if let Some((at, ranges)) = g.waypoint_ranges.get()
+        && at == revision
+    {
+        return ranges;
+    }
+    let ranges = [
+        m.attribute_value("minecraft:waypoint_transmit_range"),
+        m.attribute_value("minecraft:waypoint_receive_range"),
+    ];
+    g.waypoint_ranges.set(Some((revision, ranges)));
+    ranges
 }
 
 impl Game<'_> {
@@ -50,26 +58,13 @@ impl Game<'_> {
         };
         let mut players: Vec<(&str, waypoints::Player)> = Vec::new();
         let mut respawned = Vec::new();
-        // `PlayerMotion::attribute` needs `&mut`, which `GuestList` only hands
-        // out per connection: read both ranges first, in the same row order.
-        let conns: Vec<u32> = host
+        for g in host
             .hub
             .guests
             .iter()
             .filter(|g| g.placed && g.participates_online())
-            .map(|g| g.conn)
-            .collect();
-        let ranges: Vec<[Option<f64>; 2]> = conns
-            .iter()
-            .map(|c| waypoint_attributes(host.hub.guests.motion_mut(*c)))
-            .collect();
-        for (g, [transmit, receive]) in host
-            .hub
-            .guests
-            .iter()
-            .filter(|g| g.placed && g.participates_online())
-            .zip(ranges)
         {
+            let [transmit, receive] = guest_waypoint_attributes(g);
             // PlayerList.respawn makes a new ServerPlayer.
             if g.dead {
                 host.waypoint_dead.insert(g.uuid);
@@ -102,12 +97,15 @@ impl Game<'_> {
                         )
                     }),
                     // `/waypoint modify` and a mod's writes, kept by connection.
-                    icon: self
-                        .cmds
-                        .waypoint_icons
-                        .get(&Target::Guest(g.conn))
-                        .cloned()
-                        .unwrap_or_default(),
+                    icon: if self.cmds.waypoint_icons.is_empty() {
+                        waypoints::Icon::default()
+                    } else {
+                        self.cmds
+                            .waypoint_icons
+                            .get(&Target::Guest(g.conn))
+                            .cloned()
+                            .unwrap_or_default()
+                    },
                 },
             ));
         }
@@ -124,18 +122,30 @@ impl Game<'_> {
             }
         }
         levels.sort();
+        // One level (the usual): every player is in it, so they are handed over as they are, not
+        // copied (each copy is an allocation for the icon, for every player, every tick).
+        let only_level = levels.len() == 1;
         let mut out = Vec::new();
         for level in levels {
-            let here: Vec<waypoints::Player> = players
-                .iter()
-                .filter(|(l, _)| *l == level)
-                .map(|(_, p)| p.clone())
-                .collect();
-            let away: Vec<(u128, u32)> = players
-                .iter()
-                .filter(|(l, _)| *l != level)
-                .filter_map(|(_, p)| Some((p.uuid, p.conn?)))
-                .collect();
+            let (here, away): (Vec<waypoints::Player>, Vec<(u128, u32)>) = if only_level {
+                let here = std::mem::take(&mut players)
+                    .into_iter()
+                    .map(|(_, p)| p)
+                    .collect();
+                (here, Vec::new())
+            } else {
+                let here = players
+                    .iter()
+                    .filter(|(l, _)| *l == level)
+                    .map(|(_, p)| p.clone())
+                    .collect();
+                let away = players
+                    .iter()
+                    .filter(|(l, _)| *l != level)
+                    .filter_map(|(_, p)| Some((p.uuid, p.conn?)))
+                    .collect();
+                (here, away)
+            };
             let manager = host.waypoints.entry(level.clone()).or_default();
             out.extend(manager.tick_level(&here, &away, &respawned, locator_bar));
             // Nobody left in the level: nothing to remember there.

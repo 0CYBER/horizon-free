@@ -528,6 +528,10 @@ pub struct Guest {
     pub last_death: Option<(String, [i32; 3])>,
     /// The last action sequence to acknowledge at the next tick (-1: none).
     pub ack_up_to: std::cell::Cell<i32>,
+    /// The locator bar's `waypoint_transmit_range` and `waypoint_receive_range` of the body (None each
+    /// without the attribute), as read when its attributes had the revision given
+    /// (`lan_waypoints::guest_waypoint_attributes`).
+    pub waypoint_ranges: std::cell::Cell<Option<(u64, [Option<f64>; 2])>>,
     pub sent_selected: usize,
     /// Packets waiting for the player's next turn, and their bytes on the wire.
     pub inbox: VecDeque<InboxItem>,
@@ -947,6 +951,7 @@ impl Guest {
             sent_stuck: (0, 0),
             last_death: None,
             ack_up_to: std::cell::Cell::new(-1),
+            waypoint_ranges: std::cell::Cell::new(None),
             sent_selected: 0,
             inbox: VecDeque::new(),
             joined_tick: 0,
