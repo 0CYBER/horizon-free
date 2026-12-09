@@ -9,7 +9,9 @@
 //! range has every entity in range; an entity shown to every client (not a spectator, not
 //! watching through another, not hidden) is shown to this one, unless a mod hid entities from
 //! this client alone (`Tracker::hidden`), whose cells are then never skipped; the chunk is
-//! looked up each time.
+//! looked up each time. A client with hidden entities may have a
+//! cell met whole too, since a cell it tracked whole held none of them (each was tracked, so shown)
+//! and a cell that holds one hidden since is dropped before the sweep (`drop_hidden`).
 //! That the entities are tracked comes from the tick the client last met the cell in full and
 //! found them so (`Verified`); it holds until the cell's entities change (`Stat::epoch`), and
 //! every other way the tracker's set changes drops it (`drop_cell`, `Tracker::forget` and `clear`).
@@ -95,6 +97,10 @@ pub(super) struct Cells {
 /// The cells met without their entities, for the test to know the path was taken.
 #[cfg(test)]
 pub(super) static SKIPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Those of them met for a client with hidden entities.
+#[cfg(test)]
+pub(super) static SKIPPED_HIDING: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// A hash that tells sets of ids apart, added up so the order does not matter.
 fn mix(id: i32) -> u64 {
@@ -178,8 +184,9 @@ pub(super) fn skip(
     probes: &[Probe],
     flags: &mut [u8],
 ) -> Option<usize> {
-    // An entity a mod hid from this client alone is no cell's property: look at each.
-    if v.sources.is_some() || !stat.plain || !v.tracker.hidden.is_empty() {
+    // An entity a mod hid from this client alone is no cell's property unless the cell was tracked whole (none of
+    // its entities hidden then) and none of them was hidden since (`drop_hidden`).
+    if v.sources.is_some() || !stat.plain {
         return None;
     }
     let ver = *v.tracker.verified.get(&cell)?;
@@ -199,7 +206,12 @@ pub(super) fn skip(
         };
     }
     #[cfg(test)]
-    SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    {
+        SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if !v.tracker.hidden.is_empty() {
+            SKIPPED_HIDING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     Some(members.len() - ver.own as usize)
 }
 
@@ -214,7 +226,7 @@ pub(super) fn record(
     probes: &[Probe],
     (tracked, started): (usize, bool),
 ) {
-    if v.sources.is_none() && stat.plain && v.tracker.hidden.is_empty() && !started {
+    if v.sources.is_none() && stat.plain && !started {
         let own = members
             .iter()
             .filter(|&&m| probes[m as usize].id == v.entity_id)
@@ -230,6 +242,23 @@ pub(super) fn record(
         }
     }
     drop_cell(v, cell);
+}
+
+/// Drops the cells that hold an entity hidden from the client since its last sweep
+/// (`Tracker::hide_added`, taken): it may not be met whole there now. An entity of another level holds no cell of
+/// this one; one that moved to another cell since changed both cells' entities (`Stat::epoch`).
+pub(super) fn drop_hidden(v: &mut Viewer, probes: &[Probe], chunks: &[(i32, i32)]) {
+    let added: crate::fast_hash::FxHashSet<u128> = std::mem::take(&mut v.tracker.hide_added)
+        .into_iter()
+        .collect();
+    if v.tracker.verified.is_empty() {
+        return;
+    }
+    for p in probes {
+        if added.contains(&p.uuid) {
+            v.tracker.verified.remove(&chunks[p.chunk as usize]);
+        }
+    }
 }
 
 /// The client no longer tracks `cell` whole, as far as the next sweep can tell.
