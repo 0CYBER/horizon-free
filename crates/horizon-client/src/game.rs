@@ -1341,6 +1341,8 @@ struct Game<'a> {
     /// `mobs` by network id, for the packets that name one (`game/mobs/mob_index.rs`).
     mob_index: mob_index::MobIndex,
     creatures: creatures::Creatures,
+    /// The block columns the arrows' boxes reach, for the pickup check (`lan_actions/pickups.rs`).
+    arrow_columns: crate::game::lan_actions::ArrowColumns,
     sculk: sculk::SculkState,
     raiding: raids::Raiding,
     attack_ticks: u32,
@@ -11443,6 +11445,7 @@ impl<'a> Game<'a> {
             stand_states: Default::default(),
             mob_index: Default::default(),
             creatures: Default::default(),
+            arrow_columns: Default::default(),
             sculk: Default::default(),
             raiding: Default::default(),
             attack_ticks: 100,
