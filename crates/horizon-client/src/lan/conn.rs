@@ -605,10 +605,29 @@ impl PlayerSender {
             return;
         }
         let mut held = self.held();
+        // Each body is projected and held, their charges are reserved as one sum, then they are counted: the
+        // same bodies in the same order and the same budget as one body at a time.
+        let start = held.len();
+        let mut cost = 0usize;
         for body in bodies {
             let Some(body) = cauldron_wire::project(body.into(), self.hidden_cauldron_kind) else {
                 continue;
             };
+            cost = cost.saturating_add(io_pool::charge(body.retained()));
+            held.push(body);
+        }
+        if self.reserve_body(cost) {
+            if super::packet_counts::counting() {
+                for body in &held[start..] {
+                    self.packet_counts.add_body(body);
+                }
+            }
+            return;
+        }
+        // A sum the budget does not take: reserve body by body, so the connection closes at the same body and
+        // keeps the ones before it.
+        let bodies: Vec<Body> = held.drain(start..).collect();
+        for body in bodies {
             if !self.reserve_body(io_pool::charge(body.retained())) {
                 self.close();
                 return;
@@ -4841,6 +4860,52 @@ mod outgoing_budget_tests {
         s.send(Vec::with_capacity(io_pool::MAX_PENDING));
         assert!(!outbox(&s).alive());
         assert_eq!(outbox(&s).queued(), 0);
+    }
+    /// A held `send_many` holds the same bodies (a shared one still the one shared copy), in the same order and at
+    /// the same charge, with the sum reserved at once.
+    #[test]
+    fn a_held_send_many_holds_the_same_bodies_at_the_same_charge_in_bulk() {
+        let shared = Body::shared(vec![7, 1, 2]);
+        let s = sender(Framing::Network(None));
+        let _hold = Holding::start();
+        s.send_many([
+            Body::from(vec![1u8, 2]),
+            shared.clone(),
+            Body::from(Vec::<u8>::with_capacity(64)),
+        ]);
+        s.send_many([shared.clone()]);
+        s.send_many(Vec::<Body>::new());
+        let held = s.held_bodies();
+        assert_eq!(held.len(), 4);
+        assert_eq!(
+            s.pending.load(Ordering::Relaxed),
+            io_pool::charge(2) + io_pool::charge(3) + io_pool::charge(64) + io_pool::charge(3)
+        );
+        assert!(outbox(&s).alive());
+        let (Body::Shared(original), Body::Shared(kept)) = (&shared, &held[3]) else {
+            panic!("the shared body stays shared");
+        };
+        assert!(Arc::ptr_eq(original, kept), "the one shared copy");
+    }
+    /// Past the budget a held `send_many` closes the connection at the same body as body by body: the bodies
+    /// before it stay held and charged, the rest are dropped.
+    #[test]
+    fn a_held_send_many_past_the_budget_closes_at_the_same_body_in_bulk() {
+        let s = sender(Framing::Network(None));
+        // Room for two of the bodies below, not three.
+        s.pending.store(
+            io_pool::MAX_PENDING - 2 * io_pool::charge(100) - 1,
+            Ordering::Relaxed,
+        );
+        let _hold = Holding::start();
+        s.send_many((0..5u8).map(|i| {
+            let mut body = Vec::with_capacity(100);
+            body.push(i);
+            body
+        }));
+        assert_eq!(s.held_bodies(), [vec![0u8], vec![1]]);
+        assert_eq!(s.pending.load(Ordering::Relaxed), io_pool::MAX_PENDING - 1);
+        assert!(!outbox(&s).alive(), "past the budget the connection closes");
     }
 }
 
