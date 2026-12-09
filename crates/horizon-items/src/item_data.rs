@@ -1035,6 +1035,13 @@ impl ItemStack {
     pub fn matches(&self, other: &Self) -> bool {
         self.count == other.count && self.same_item_same_components(other)
     }
+    /// `matches` apart from the wear: the same item, count and components but for the damage.
+    /// What a worn stack's attribute modifiers read (the item, its `attribute_modifiers`, its
+    /// enchantments) never depends on the durability, so equipment whose stacks match this
+    /// way needs no new modifiers.
+    pub fn matches_ignoring_damage(&self, other: &Self) -> bool {
+        self.count == other.count && self.item == other.item && self.data() == other.data()
+    }
     /// Check that a reloaded stack retains this stack's persistent data.
     pub fn matches_saved(&self, saved: &Self) -> bool {
         if self.count != saved.count || self.damage != saved.damage {
