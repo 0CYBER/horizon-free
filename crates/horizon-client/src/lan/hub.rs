@@ -2477,11 +2477,13 @@ impl Hub {
                 }
                 NetEvent::Joined(j) => {
                     credits.push(credit);
-                    while let Some(i) = self
-                        .guests
-                        .iter()
-                        .position(|g| g.uuid == j.uuid && !g.participates_online())
-                    {
+                    // The uuid index says at once that no row of this uuid exists (the usual join): the scan
+                    // over every guest ran once per join.
+                    while let Some(i) = self.guests.uuid_index(j.uuid).and_then(|_| {
+                        self.guests
+                            .iter()
+                            .position(|g| g.uuid == j.uuid && !g.participates_online())
+                    }) {
                         let guest = self.guests.remove(i);
                         events.push(self.leave_event(guest));
                     }
