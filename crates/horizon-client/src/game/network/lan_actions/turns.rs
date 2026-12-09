@@ -433,10 +433,23 @@ impl Game<'_> {
         );
         // Its equipment on its attributes, when it changed (once its tick saw a new hand item).
         let selected_item = self.inventory.get(self.selected).and_then(Option::as_ref);
+        // Wear alone (an armour hit) leaves the modifiers
+        // as they are: taking them off and putting the same ones back is a no-op, so a changed
+        // durability does not re-apply. A break empties the slot and still does. A mod that
+        // rewrites item modifiers or enchantment levels may read the wear, so with one listening every change counts.
+        let strict = mod_api::__private::listened(mod_api::HookId::ItemAttributeModifier)
+            || mod_api::__private::listened(mod_api::HookId::GetEnchantmentLevel);
+        let same = |a: Option<&ItemStack>, b: Option<&ItemStack>| match (a, b) {
+            (Some(a), Some(b)) if !strict => a.matches_ignoring_damage(b),
+            _ => a == b,
+        };
         let unchanged = play.equipped.as_deref().is_some_and(|eq| {
             eq.len() == self.armor.len() + 1
-                && eq[..self.armor.len()] == self.armor[..]
-                && eq[self.armor.len()].as_ref() == selected_item
+                && eq[..self.armor.len()]
+                    .iter()
+                    .zip(self.armor.iter())
+                    .all(|(a, b)| same(a.as_ref(), b.as_ref()))
+                && same(eq[self.armor.len()].as_ref(), selected_item)
         });
         if !unchanged && (play.equipped.is_none() || self.held_item_ticked()) {
             let mut equipped: Vec<Option<ItemStack>> = self.armor.to_vec();
