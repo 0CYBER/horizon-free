@@ -14,11 +14,11 @@ pub mod arrows;
 pub mod bed_geometry;
 pub mod block_contact;
 pub mod block_sounds;
-pub mod stack_memo;
 pub mod item_damage;
 pub mod packet_source;
 pub mod parallel;
 pub mod powder_snow;
+pub mod stack_memo;
 #[cfg(test)]
 mod test_log;
 #[cfg(test)]

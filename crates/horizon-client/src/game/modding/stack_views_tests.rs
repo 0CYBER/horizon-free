@@ -3,8 +3,8 @@
 //! again and again and in a mixed order, after the edits a hit makes (wear, count, enchantments in another order, a
 //! component set and removed). Needs prepared resources, like the other native tests.
 use crate::game::api_values::TryIntoApi;
-use horizon_gameplay::api_values::convert_uncached;
 use horizon_client::items::ItemStack;
+use horizon_gameplay::api_values::convert_uncached;
 use std::sync::Arc;
 
 fn table() -> Vec<ItemStack> {

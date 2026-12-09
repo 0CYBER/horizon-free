@@ -2431,6 +2431,7 @@ mod tests {
     /// a corrupt cached Netty native transport the launcher's folder lacks is left out, as a
     /// missing one is.
     #[test]
+    #[ignore = "daily"]
     fn the_import_and_the_download_plan_take_the_same_library() {
         let dir = std::env::temp_dir().join(format!("horizon-library-plan-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

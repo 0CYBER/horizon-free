@@ -1292,8 +1292,8 @@ pub(super) fn station_inputs(gs: &GuestStation) -> Vec<ItemStack> {
 #[path = "lan_stations/portable_anvil_tests.rs"]
 mod portable_anvil_tests;
 #[cfg(test)]
-#[path = "lan_stations/take_sound_tests.rs"]
-mod take_sound_tests;
-#[cfg(test)]
 #[path = "lan_stations/stonecutter_stand_in_tests.rs"]
 mod stonecutter_stand_in_tests;
+#[cfg(test)]
+#[path = "lan_stations/take_sound_tests.rs"]
+mod take_sound_tests;
