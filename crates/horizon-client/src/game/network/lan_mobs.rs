@@ -879,4 +879,4 @@ thread_local! {
 
 #[cfg(test)]
 #[path = "tests/lan_mobs_views.rs"]
-mod view_tests;
+pub(crate) mod view_tests;
