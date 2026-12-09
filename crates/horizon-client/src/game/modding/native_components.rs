@@ -248,7 +248,7 @@ impl Game<'_> {
         self.pack
             .item_renderer
             .models
-            .components_view(&horizon_client::item_render::stack_view(stack))
+            .components_view(&horizon_client::item_render::stack_view_shared(stack))
             .get(id)
             .cloned()
     }

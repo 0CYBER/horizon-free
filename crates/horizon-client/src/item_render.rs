@@ -1677,6 +1677,24 @@ pub fn stack_view(stack: &crate::items::ItemStack) -> StackView {
     view
 }
 
+thread_local! {
+    /// The views [`stack_view_shared`] kept.
+    static KEPT_VIEWS: std::cell::RefCell<crate::stack_memo::StackMemo<std::sync::Arc<StackView>>> =
+        const { std::cell::RefCell::new(crate::stack_memo::StackMemo::new()) };
+}
+/// [`stack_view`] for a stack of content seen before: the view built then, shared.
+/// A hit asks for the view of the held weapon five times (its attack range, its enchantments, its damage type, its
+/// piercing component) and every player of a side with the same kit holds the same one; building a view encodes the whole stack to NBT
+/// and then to JSON, so the answer is kept with the stack it came from (`stack_memo`, every field compared).
+pub fn stack_view_shared(stack: &crate::items::ItemStack) -> std::sync::Arc<StackView> {
+    if let Some(view) = KEPT_VIEWS.with(|kept| kept.borrow().get(stack, |_| true)) {
+        return view;
+    }
+    let view = std::sync::Arc::new(stack_view(stack));
+    KEPT_VIEWS.with(|kept| kept.borrow_mut().put(stack, std::sync::Arc::clone(&view)));
+    view
+}
+
 // ---------------------------------------------------------------------------
 // World drawing
 // ---------------------------------------------------------------------------

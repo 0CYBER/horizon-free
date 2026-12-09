@@ -153,7 +153,7 @@ impl Game<'_> {
     /// A stack's `minecraft:attack_range` component, falling back to the spear's
     /// default reach (`spear::REACH`) for spear items unless explicitly removed.
     fn attack_range_component(&self, stack: &ItemStack) -> Option<serde_json::Value> {
-        let view_stack = horizon_client::item_render::stack_view(stack);
+        let view_stack = horizon_client::item_render::stack_view_shared(stack);
         let view = self.pack.item_renderer.models.components_view(&view_stack);
         if let Some(val) = view.get("minecraft:attack_range") {
             return Some(val.clone());
@@ -203,7 +203,7 @@ impl Game<'_> {
             self.pack
                 .item_renderer
                 .models
-                .components_view(&horizon_client::item_render::stack_view(stack))
+                .components_view(&horizon_client::item_render::stack_view_shared(stack))
                 .get("minecraft:attack_range")
                 .cloned()
         });

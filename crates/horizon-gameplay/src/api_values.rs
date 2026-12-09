@@ -23,6 +23,9 @@ pub mod particle_values;
 pub mod phase_values;
 pub mod recipe_inputs;
 pub mod small_values;
+mod stack_cache;
+#[doc(hidden)]
+pub use stack_cache::convert_uncached;
 pub mod stack_count;
 pub mod text_boundary;
 
@@ -299,18 +302,7 @@ impl TryIntoApi for EngineStack {
     type Error = StackReadError;
 
     fn try_into_api(&self) -> Result<ApiStack, Self::Error> {
-        let key = mod_api::__private::item_key(&self.item).ok_or(StackReadError::UnknownItem)?;
-        let mut result = ApiStack::new(key, self.count).ok_or(StackReadError::Empty)?;
-        if self.carries_component(None, "minecraft:damage") {
-            result.set_damage(self.damage);
-        }
-        if let Some(Tag::Compound(patch)) = horizon_items::item_data::encode_extra_components(self)
-        {
-            result
-                .set_components(patch)
-                .map_err(StackReadError::InvalidComponents)?;
-        }
-        Ok(result)
+        stack_cache::convert(self)
     }
 }
 
