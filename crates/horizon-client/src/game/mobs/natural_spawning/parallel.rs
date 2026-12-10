@@ -255,8 +255,9 @@ pub(super) fn propose(
         (level.nearest.len() > PLAYERS_SCANNED).then(|| PlayerSquares::new(&level.nearest));
     let rebuild = prep::hookless(&level.w);
     let game_time = level.w.game_time;
-    let (host, players, nearest, costed) =
-        (&level.host, &level.players, &level.nearest, &level.costed);
+    // Listed here, once, for every lane (a lazy list is not shared between threads).
+    let (players, nearest): (&Vec<LevelPlayer>, &Vec<[f64; 3]>) = (&level.players, &level.nearest);
+    let (host, costed) = (&level.host, &level.costed);
     let attempts = AtomicU64::new(0);
     let part = |part: &[(i32, i32)], out: &mut Vec<Pack<Made>>| {
         let lane_level = Level {
@@ -266,8 +267,8 @@ pub(super) fn propose(
             shared_squares: squares.as_ref(),
             shared_chickens: Some(&chickens),
             w: rebuild(),
-            players: players.clone(),
-            nearest: nearest.clone(),
+            players: super::ready_list(players.clone()),
+            nearest: super::ready_list(nearest.clone()),
             player_squares: Default::default(),
             pending: Default::default(),
             pending_ids: Default::default(),

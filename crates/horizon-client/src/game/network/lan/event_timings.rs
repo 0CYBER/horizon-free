@@ -9,6 +9,7 @@ pub(super) fn note_event(
     host: &LanHost,
     started: Option<(Instant, EventKind, Option<UseDetail>)>,
     timings: &mut EventTimings<(Option<u32>, Option<String>), UseDetail>,
+    kinds: &mut KindTotals,
 ) {
     let Some((started, kind, detail)) = started else {
         return;
@@ -16,7 +17,22 @@ pub(super) fn note_event(
     let ms = started.elapsed().as_secs_f32() * 1000.0;
     horizon_client::spans::note(ms, || describe_event(host, &kind, detail.as_ref()));
     let (name, conn, player) = kind;
+    kinds.add(name, ms);
     timings.add(name, (conn, player), detail, ms);
+}
+
+/// A step's events by kind into the capture's counters: `lan_events.count` and `lan_events.us` (microseconds),
+/// labelled with the kind (a packet's name, or `join`, `player move`...).
+pub(super) fn count_kinds(kinds: &KindTotals) {
+    let registry = horizon_perf_format::counter_registry();
+    for &(kind, count, ms) in kinds.totals() {
+        registry
+            .counter("lan_events.count", &[("kind", kind)])
+            .add(u64::from(count));
+        registry
+            .counter_with_unit("lan_events.us", &[("kind", kind)], "us")
+            .add((ms * 1000.0).round() as u64);
+    }
 }
 
 /// The player an event came from: its name, else its connection.

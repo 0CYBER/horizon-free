@@ -99,6 +99,31 @@ impl<W: PartialEq, D: PartialEq> EventTimings<W, D> {
     }
 }
 
+/// Every event of a step by kind: how many and their time, short or slow, in the order the kinds first came.
+/// What the capture's per-kind counters (`lan_events.count` / `lan_events.us`, label `kind`) add up, so a
+/// capture says which packets a step's time went to.
+#[derive(Default)]
+pub struct KindTotals {
+    kinds: Vec<(&'static str, u32, f32)>,
+}
+
+impl KindTotals {
+    pub fn add(&mut self, kind: &'static str, ms: f32) {
+        match self.kinds.iter_mut().find(|k| k.0 == kind) {
+            Some(k) => {
+                k.1 = k.1.saturating_add(1);
+                k.2 += ms;
+            }
+            None => self.kinds.push((kind, 1, ms)),
+        }
+    }
+
+    /// Each kind with its count and time in ms.
+    pub fn totals(&self) -> &[(&'static str, u32, f32)] {
+        &self.kinds
+    }
+}
+
 /// What a hub event is, whose connection, and the name of a player who left (no longer in the
 /// hub once it is handled): for a slow tick's notes.
 pub type EventKind = (&'static str, Option<u32>, Option<String>);
@@ -158,6 +183,23 @@ impl std::fmt::Display for UseDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kind_totals_count_and_time_every_event_by_kind() {
+        let mut totals = KindTotals::default();
+        for (kind, ms) in [
+            ("Swing", 0.5),
+            ("Interact", 2.0),
+            ("Swing", 0.25),
+            ("Interact", 30.0),
+        ] {
+            totals.add(kind, ms);
+        }
+        assert_eq!(
+            totals.totals(),
+            &[("Swing", 2, 0.75), ("Interact", 2, 32.0)]
+        );
+    }
 
     fn bursts(
         timings: EventTimings<&'static str, &'static str>,

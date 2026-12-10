@@ -403,6 +403,18 @@ fn skip_spectators(players: &mut Vec<LevelPlayer>, spectators_generate_chunks: b
         players.retain(|p| !p.spectator);
     }
 }
+/// Leaves out the players that share a uuid with a fake player, in the list's order. A few fake
+/// players are scanned (contiguous uuids); a crowd of them asks a set, as the scan costs every fake
+/// player per player.
+fn skip_fakes(players: &mut Vec<LevelPlayer>, fakes: &[u128]) {
+    const SCANNED_FAKES: usize = 16;
+    if fakes.len() <= SCANNED_FAKES {
+        players.retain(|p| !fakes.contains(&p.uuid));
+    } else {
+        let fakes: horizon_client::fast_hash::FxHashSet<u128> = fakes.iter().copied().collect();
+        players.retain(|p| !fakes.contains(&p.uuid));
+    }
+}
 /// The chunks within 8 of a player, in `scratch.candidates`, and for each in
 /// `scratch.close` whether a non-spectator is within 128 blocks or `forced`
 /// says a ticket holds it for natural spawning. How many there are.
@@ -682,6 +694,13 @@ pub(super) struct SpawnHost<'g> {
 }
 /// The game level as natural spawning reads it.
 pub(super) type GameLevel<'g, 'a> = Level<'g, &'g Game<'a>>;
+/// A list a level builds the first time it is read (and never if it is not).
+pub(super) type LazyList<'g, T> = std::cell::LazyCell<Vec<T>, Box<dyn FnOnce() -> Vec<T> + 'g>>;
+/// A [`LazyList`] that is already built. Only the parallel lanes (`upstream-parallel-mobs`) build one.
+#[cfg(feature = "upstream-parallel-mobs")]
+pub(super) fn ready_list<'g, T: 'g>(list: Vec<T>) -> LazyList<'g, T> {
+    std::cell::LazyCell::new(Box::new(move || list))
+}
 pub(super) struct Level<'g, H> {
     pub(super) game: H,
     pub(super) host: SpawnHost<'g>,
@@ -693,10 +712,11 @@ pub(super) struct Level<'g, H> {
     #[cfg_attr(not(feature = "upstream-parallel-mobs"), allow(dead_code))]
     pub(super) shared_chickens: Option<&'g [(u32, Aabb)]>,
     pub(super) w: MobWorld<'g>,
-    /// Every player in the level ([`Game::level_players`]).
-    pub(super) players: Vec<LevelPlayer>,
-    /// Where the non-spectators among them are (`getNearestPlayer`).
-    pub(super) nearest: Vec<[f64; 3]>,
+    /// Every player in the level ([`Game::level_players`]), listed when first read: a trial spawner
+    /// builds its level every tick and reads them only when it spawns.
+    pub(super) players: LazyList<'g, LevelPlayer>,
+    /// Where the non-spectators among them are (`getNearestPlayer`), also listed when first read.
+    pub(super) nearest: LazyList<'g, [f64; 3]>,
     /// `nearest` by square, built when a spawn start first asks with more
     /// than [`PLAYERS_SCANNED`] players.
     pub(super) player_squares: std::cell::OnceCell<PlayerSquares>,
@@ -1311,12 +1331,18 @@ impl<'a> Game<'a> {
         }
     }
     pub(super) fn natural_level(&self) -> GameLevel<'_, 'a> {
-        let players = self.level_players();
-        let nearest = players
-            .iter()
-            .filter(|p| !p.spectator)
-            .map(|p| [p.position.x, p.position.y, p.position.z])
-            .collect();
+        // The players are listed when the level first reads them: a trial spawner builds this level
+        // every tick and reads them only to spawn, and a list of thousands of players per spawner per tick
+        // was most of the block entities' tick. The level holds the game immutably, so they are the same
+        // whenever they are listed.
+        let players: LazyList<'_, LevelPlayer> =
+            std::cell::LazyCell::new(Box::new(move || self.level_players()));
+        let nearest: LazyList<'_, [f64; 3]> = std::cell::LazyCell::new(Box::new(move || {
+            self.level_players_iter()
+                .filter(|p| !p.spectator)
+                .map(|p| [p.position.x, p.position.y, p.position.z])
+                .collect()
+        }));
         GameLevel {
             game: self,
             host: self.spawn_host(),
@@ -1582,9 +1608,7 @@ impl<'a> Game<'a> {
                 .filter(|g| g.is_fake())
                 .map(|g| g.uuid)
                 .collect();
-            if !fake.is_empty() {
-                players.retain(|p| !fake.contains(&p.uuid));
-            }
+            skip_fakes(&mut players, &fake);
         }
         skip_spectators(
             &mut players,
@@ -1926,6 +1950,30 @@ mod tests {
         assert_eq!(level.heightmap(Heightmap::MotionBlocking, 3, 3), 0);
     }
 
+    /// A trial spawner builds its level every tick and reads the players only when it spawns, so
+    /// the level lists them when first read, each list on its own, and lists what the game holds.
+    #[test]
+    #[ignore = "daily"]
+    fn a_level_lists_its_players_when_it_first_reads_them() {
+        use std::cell::LazyCell;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let expected = game.level_players();
+            assert!(!expected.is_empty(), "the fixture has its own player");
+            let level = game.natural_level();
+            assert!(LazyCell::get(&level.players).is_none());
+            assert!(LazyCell::get(&level.nearest).is_none());
+            let positions: Vec<[f64; 3]> = expected
+                .iter()
+                .filter(|p| !p.spectator)
+                .map(|p| [p.position.x, p.position.y, p.position.z])
+                .collect();
+            assert_eq!(*level.nearest, positions);
+            assert!(LazyCell::get(&level.players).is_none());
+            let uuids: Vec<u128> = level.players.iter().map(|p| p.uuid).collect();
+            assert_eq!(uuids, expected.iter().map(|p| p.uuid).collect::<Vec<_>>());
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn authoritative_world_border_gates_positions_and_whole_chunks() {
@@ -2018,6 +2066,28 @@ mod tests {
             alive: true,
             creative: false,
             spectator,
+        }
+    }
+
+    #[test]
+    fn skip_fakes_leaves_the_same_players_scanning_or_hashing() {
+        let crowd: Vec<LevelPlayer> = (0..100u128)
+            .map(|uuid| LevelPlayer {
+                uuid,
+                ..player(uuid as f64, 64.0, 0.0, false)
+            })
+            .collect();
+        let cases: [Vec<u128>; 3] = [
+            Vec::new(),
+            vec![3, 40, 99, 500],
+            (0..100).step_by(3).collect(),
+        ];
+        for fakes in cases {
+            let mut skipped = crowd.clone();
+            skip_fakes(&mut skipped, &fakes);
+            let uuids: Vec<u128> = skipped.iter().map(|p| p.uuid).collect();
+            let expected: Vec<u128> = (0..100).filter(|u| !fakes.contains(u)).collect();
+            assert_eq!(uuids, expected, "{} fake players", fakes.len());
         }
     }
 
