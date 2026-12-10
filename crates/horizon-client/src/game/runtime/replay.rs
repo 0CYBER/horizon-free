@@ -860,6 +860,18 @@ impl Game<'_> {
                 r.session.start_recording(recorder, |recorder| {
                     self.dump_world_snapshot_to_recorder(recorder);
                 });
+                // A writer that gave out during the baseline leaves a recording without its
+                // opening: it does not start.
+                if let Some(error) = r
+                    .session
+                    .recorder_status()
+                    .filter(|status| !status.active)
+                    .and_then(|status| status.error)
+                {
+                    let _ = r.session.stop_recording();
+                    let _ = std::fs::remove_file(&path);
+                    return Err(StudioRecordError::Disk(std::io::Error::other(error)));
+                }
                 Ok(path)
             }
             Err(error) => Err(StudioRecordError::Disk(error)),
@@ -1168,7 +1180,7 @@ impl Game<'_> {
             let mut reader = horizon_protocol::buf::Reader::new(&encoded);
             if let Ok(id) = reader.varint() {
                 let payload = reader.rest();
-                recorder.record_packet_at(0, id, payload);
+                recorder.record_baseline_at(0, id, payload);
             }
         };
 
@@ -1279,8 +1291,17 @@ impl Game<'_> {
             );
             count += 1;
         }
+
+        // 4. The entities already in view: after the chunks they stand in. They go through the
+        // privacy filter, as the server's own would (`AddEntity` gets a fresh UUID; a later
+        // packet still matches it by entity id).
+        let entities = r.entity_mirror.packets();
+        for packet in &entities {
+            recorder.record_filtered_at(0, packet);
+        }
         log::info!(
-            "Studio Recorder: Dumped initial world snapshot ({count} chunks) at timestamp 0ms"
+            "Studio Recorder: Dumped initial world snapshot ({count} chunks, {} entities) at timestamp 0ms",
+            r.entity_mirror.len()
         );
     }
 }

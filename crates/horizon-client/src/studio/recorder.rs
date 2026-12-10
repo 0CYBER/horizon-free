@@ -233,6 +233,33 @@ impl StudioRecorder {
         }
     }
 
+    /// Record a clientbound packet the client made, at an explicit timestamp, through the same
+    /// privacy filter as the packets the server sent ([`recordable`]): an `AddEntity` gets a
+    /// fresh UUID, and the ones the filter drops are not written.
+    pub fn record_filtered_at(&self, timestamp_ms: u32, packet: &play::Clientbound) {
+        let encoded = packet.encode();
+        let mut reader = Reader::new(&encoded);
+        let Ok(id) = reader.varint() else { return };
+        if let Some((id, payload)) = recordable(packet, id, reader.rest(), self.own_player) {
+            self.record_baseline_at(timestamp_ms, id, &payload);
+        }
+    }
+
+    /// Record a packet of the baseline a recording opens with, at an explicit timestamp. Unlike
+    /// a live packet it waits for room when the writer's queue is full: a snapshot of chunks and
+    /// entities is far more than the queue holds, and capture must not end half way through it.
+    /// Only a writer that has gone ends it.
+    pub fn record_baseline_at(&self, timestamp_ms: u32, id: i32, payload: &[u8]) {
+        if !self.active.load(Ordering::Relaxed) {
+            return;
+        }
+        let pkt = TimestampedPacket::new(timestamp_ms, id, payload.to_vec());
+        if self.sender.send(RecordCommand::Packet(pkt)).is_err() {
+            *self.failure.lock().unwrap() = Some("recorder worker stopped unexpectedly".into());
+            self.active.store(false, Ordering::SeqCst);
+        }
+    }
+
     /// Record a clientbound packet at an explicit timestamp (e.g. 0ms for initial world baseline).
     pub fn record_packet_at(&self, timestamp_ms: u32, id: i32, payload: &[u8]) {
         if !self.active.load(Ordering::Relaxed) {
@@ -643,6 +670,70 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_packet_is_written_at_zero_through_the_privacy_filter() {
+        let dir = std::env::temp_dir().join(format!(
+            "studio_snapshot_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("snapshot_test.mcpr");
+        let recorder = StudioRecorder::start(path.clone(), Metadata::default()).unwrap();
+        let uuid = 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10;
+        let entity = play::AddEntity {
+            id: 18,
+            uuid,
+            kind: 42,
+            position: [1.0, 64.0, -2.0],
+            velocity: [0.0; 3],
+            pitch: 1,
+            yaw: 2,
+            head_yaw: 3,
+            data: 4,
+        };
+        let data = play::SetEntityData {
+            id: 18,
+            values: vec![(0, 0, horizon_protocol::entity_data::Value::Byte(1))],
+        };
+        recorder.record_filtered_at(0, &play::Clientbound::AddEntity(entity.clone()));
+        recorder.record_filtered_at(0, &play::Clientbound::SetEntityData(data.clone()));
+        // A dropped packet is not written.
+        recorder.record_filtered_at(
+            0,
+            &play::Clientbound::PlayerInfoRemove(play::PlayerInfoRemove { uuids: vec![uuid] }),
+        );
+        recorder.stop().unwrap();
+
+        let mut reader = super::super::mcpr::McprReader::open(&path).unwrap();
+        assert_eq!(reader.total_packets(), 2);
+        let mut recorded = Vec::new();
+        while let Some(packet) = reader.next_packet().unwrap() {
+            assert_eq!(packet.timestamp_ms, 0);
+            recorded.push(play::Clientbound::decode(packet.id, &packet.payload).unwrap());
+        }
+        let [
+            play::Clientbound::AddEntity(added),
+            play::Clientbound::SetEntityData(kept),
+        ] = &recorded[..]
+        else {
+            panic!("unexpected snapshot packets: {recorded:?}")
+        };
+        assert_ne!(added.uuid, uuid);
+        assert_eq!(
+            play::AddEntity {
+                uuid: 0,
+                ..added.clone()
+            },
+            play::AddEntity { uuid: 0, ..entity }
+        );
+        assert_eq!(kept, &data);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn queue_failure_stops_both_packet_entry_points() {
         for timestamped in [false, true] {
             for disconnected in [false, true] {
@@ -686,6 +777,39 @@ mod tests {
                 assert_eq!(recorder.status().packet_count, 0);
             }
         }
+    }
+
+    #[test]
+    fn a_baseline_waits_for_the_writer_instead_of_ending_capture() {
+        let (sender, receiver) = sync_channel(1);
+        let recorder = StudioRecorder {
+            active: Arc::new(AtomicBool::new(true)),
+            packet_count: Arc::new(AtomicU64::new(0)),
+            bytes_written: Arc::new(AtomicU64::new(0)),
+            sender,
+            failure: Arc::new(std::sync::Mutex::new(None)),
+            worker: None,
+            start_time: Instant::now(),
+            dest_path: PathBuf::from("unused.mcpr"),
+            own_player: None,
+        };
+        let writer = std::thread::spawn(move || {
+            let mut packets = 0;
+            while let Ok(RecordCommand::Packet(_)) = receiver.recv() {
+                packets += 1;
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            packets
+        });
+        for i in 0..50u8 {
+            recorder.record_baseline_at(0, 1, &[i]);
+        }
+        let status = recorder.status();
+        assert!(status.active);
+        assert_eq!(status.error, None);
+        // Dropping sends the writer its Stop.
+        drop(recorder);
+        assert_eq!(writer.join().unwrap(), 50);
     }
 
     #[test]
