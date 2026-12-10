@@ -1,7 +1,7 @@
 # Windows ARM64
 
 Horizon builds the game and launcher as native Windows ARM64 executables for
-`aarch64-pc-windows-msvc`. GitLab CI builds and checks them on a Windows ARM64 runner.
+`aarch64-pc-windows-msvc`. GitHub Actions builds and checks them on a Windows ARM64 runner.
 
 ## Build from source
 
@@ -31,9 +31,9 @@ cargo build --release --locked --target aarch64-pc-windows-msvc
 
 ## Releases and limitations
 
-The game archive, `horizon-windows-arm64.zip`, is attached to the [Nightly release](https://gitlab.com/horizon-rust/horizon/-/releases/nightly)
+The game archive, `horizon-windows-arm64.zip`, is attached to the [Nightly release](https://github.com/horizon-rust/horizon/releases/tag/nightly)
 and listed in its signed `SHA256SUMS`. The launcher archive, `horizon-launcher-windows-arm64.zip`,
-and `horizon-launcher-setup-arm64.exe` are attached to the [launcher releases](https://gitlab.com/horizon-rust/horizon/-/releases)
+and `horizon-launcher-setup-arm64.exe` are attached to the [launcher releases](https://github.com/horizon-rust/horizon/releases)
 and listed in their signed `SHA256SUMS`.
 
 Launcher updates always follow the launcher's own process architecture. Game architecture is a
@@ -55,5 +55,5 @@ On Windows ARM64, `Graphics API: Auto` tries DirectX 12 before Vulkan following 
 in testing. Vulkan remains selectable in settings.
 
 The `Windows ARM64 game and launcher` check in `ci.yml` runs only by hand
-(`glab ci run --branch <branch> --variables WORKFLOW:checks --variables arm64:true`); the Nightly and launcher releases build these archives on
+(`gh workflow run checks --ref <branch> -f arm64=true`); the Nightly and launcher releases build these archives on
 every run.

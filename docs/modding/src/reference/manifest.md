@@ -166,7 +166,7 @@ is `Both`, not an API library declaration. The metadata is the same on client an
 `ModContainer.getModInfo`, `IModInfo` and `getModProperties`).
 
 A port of a Java mod records the mod it came from as top-level `ported_from`, so its licence travels with the port
-([Porting Java modpacks](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modpacks.md#licences)):
+([Porting Java modpacks](https://github.com/horizon-rust/horizon/blob/main/docs/modpacks.md#licences)):
 
 ```toml
 ported_from = { id = "totemcounter", version = "1.14.0+mc26.3-fabric", license = "MIT", url = "https://modrinth.com/mod/totemcounter" }

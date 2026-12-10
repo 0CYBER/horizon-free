@@ -36,4 +36,4 @@ marker, inside the closed engine socket file set in the tool. Neither a hidden a
 that marker alone, nor both annotations outside those socket files exclude a mod-facing struct.
 
 The batches go by module. Kind 2 is applied mechanically; which fields of a kind 1 type are required is decided by
-hand. Each batch updates the samples and this book in the same MR, with no aliases or shims.
+hand. Each batch updates the samples and this book in the same PR, with no aliases or shims.

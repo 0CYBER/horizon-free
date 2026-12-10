@@ -53,7 +53,7 @@ Every part of an API has one level, shown in its reference and its surface page.
 
 ## Deprecation and removal
 
-1. The merge request that deprecates marks it where it is defined (a `/// Deprecated: use X; goes in 0.3.` doc comment,
+1. The pull request that deprecates marks it where it is defined (a `/// Deprecated: use X; goes in 0.3.` doc comment,
    a `deprecated` field in a tool's schema) and adds the replacement in the same release.
 2. The reference shows it as deprecated, and the surface page's changelog says what replaces it and when it goes.
 3. Using it logs one warning per mod, session or client, naming the replacement; it keeps working.
@@ -76,12 +76,12 @@ Every preview and stable API has tests that run old users against the current co
 | Shader API | the generated reference (`shaders-reference-0.2.md`); the example pack, every template and the fixture packs pass `horizon-shader check` (`the_example_pack_passes`, `every_template_makes_a_pack_that_passes`, the fixture tests in `tests/it/check.rs`) |
 | Data formats | a sample file of every version a reader accepts, read by today's reader |
 
-The generated references are the API's own diff: a merge request that changes an API changes its reference, and the
+The generated references are the API's own diff: a pull request that changes an API changes its reference, and the
 reviewer applies the rules above to that diff.
 
 ## Changelog
 
-Each surface page ends with a changelog: one line per change, newest first, with the API version and the merge request.
+Each surface page ends with a changelog: one line per change, newest first, with the API version and the pull request.
 Deprecations and breaking changes are in bold. The release notes of the game release that ships a change link it.
 
 ## Today

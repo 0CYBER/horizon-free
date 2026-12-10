@@ -34,7 +34,7 @@ The book follows [Diátaxis](https://diataxis.fr): a page is one of four kinds, 
   that chapter, run `cargo run --quiet -p xtask -- mod-api notes`; do not commit its output.
 - **A guide page:** `docs/modding/src/`. Code in a page is `{{#include}}`d from `docs/modding/examples`, which
   compiles, so a change to the API that breaks an example fails the build.
-- **A mod API change** updates its fragment `doc` and any page it affects in the same MR.
+- **A mod API change** updates its fragment `doc` and any page it affects in the same PR.
 - **A new page:** add the file to the folder of its topic. A page `X.md` with a folder `X/` beside it gets the
   folder's pages as its sub-chapters, in file name order (a numeric prefix such as `07-` sets the order where it
   matters), titled by each page's `#` heading; `<!-- section-pages -->` in `X.md` becomes a list of them. A page
@@ -60,14 +60,14 @@ The book is the manual a mod author reads: it says what the game does, and how t
   documented as behaviour: what is refused, when, and the message or error the author sees.
 - **No history:** no "used to", "replaces the old…", migration notes or comparisons with an earlier Horizon.
   Naming the NeoForge or vanilla counterpart of a concept is welcome.
-- **No issue or MR numbers, dates, commit hashes, rulings, review notes, test names or benchmark logs,** and no
+- **No issue or PR numbers, dates, commit hashes, rulings, review notes, test names or benchmark logs,** and no
   instructions for people changing Horizon itself: those go in `docs/mod-api/`.
 - **Short.** Lead with what the reader can do and one example; then rules and limits as a list or table.
 - **Names exactly as in code,** in backticks. When the code and a page disagree, the code wins: fix the page.
 - **Code samples** are `{{#include}}`d from `docs/modding/examples`, which compiles. An inline sample that is not
   compiled is fenced `rust,ignore` and still matches the real signatures.
 
-## What an MR needs to show
+## What a PR needs to show
 
 Code review, CI and your own focused tests are the proof. You don't need to run the game.
 
@@ -77,17 +77,17 @@ A reviewer runs your change in game at your head only when a test can't cover on
 - client-server sync: LAN guests, a dedicated server, packets;
 - when or in what order something happens compared with vanilla, such as a hook's firing point.
 
-If your MR changes or removes something mods already use, say so in the MR: mods built against the old API stop
+If your PR changes or removes something mods already use, say so in the PR: mods built against the old API stop
 building. A new item's `///` doc is its reference.
 
 ## A catalog point and the wasm fixture
 
 A new or changed catalog point is proven by the wasm fixture: real wasm mods (`crates/horizon-mod-wasm/tests/fixture`,
 `library-fixture` and `groups`) built with `cargo horizon-mod build --wasm` and loaded by the real loader. The
-`wasm-mods` CI job does all of it on pushes to main and on manual dispatch; it does not run on merge requests. Main
+`wasm-mods` CI job does all of it on pushes to main and on manual dispatch; it does not run on pull requests. Main
 pushes coalesce: a started run finishes and only the newest waiting push runs next, so the newest finished main run
 proves every commit before it. A red is attributed by reading the error, with a manual dispatch on a suspect commit
-(through a branch pointing at it) when needed. A maintainer dispatches it on an MR branch that changes what it builds. That job is the answer; you don't
+(through a branch pointing at it) when needed. A maintainer dispatches it on a PR branch that changes what it builds. That job is the answer; you don't
 need a local build.
 
 To run it yourself, on Linux or Windows, follow the steps of `.github/workflows/wasm-mods.yml` from the repository

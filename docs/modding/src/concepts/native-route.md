@@ -34,7 +34,7 @@ the game's own types, such as `Game` and its fields, and these change between bu
 - To move to a new build, change `horizon` and rebuild. A target that was renamed or moved fails the build
   with an error naming your mod.
 - A change elsewhere in a target's body is not reported. Reread the functions you target on each new build.
-- Read the game's source at your `horizon` commit on [GitLab](https://gitlab.com/horizon-rust/horizon). Every
+- Read the game's source at your `horizon` commit on [GitHub](https://github.com/horizon-rust/horizon). Every
   target path, field and type on these pages comes from it.
 - This code runs with the player's rights. It is not sandboxed.
 
@@ -44,7 +44,7 @@ the game's own types, such as `Game` and its fields, and these change between bu
 | --- | --- |
 | `game` | The Minecraft version, `"26.3"`. |
 | `horizon` | The game build: the exact Horizon commit, 40 lowercase hex characters. |
-| `mixins` | The exact commit of the [horizon-mixins](https://gitlab.com/horizon-rust/horizon-mixins) tool, which applies `[[native.mixin]]` rows; 40 lowercase hex characters. |
+| `mixins` | The exact commit of the [horizon-mixins](https://github.com/horizon-rust/horizon-mixins) tool, which applies `[[native.mixin]]` rows; 40 lowercase hex characters. |
 
 `cargo horizon-mod new path/to/mod --template native` writes all three; to move an existing mod, edit them. Otherwise the mod is an ordinary native mod
 ([Your first native mod](../start/first-mod.md)).

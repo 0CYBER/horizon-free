@@ -11,9 +11,9 @@ places it in the design system; `candidates/` keeps the two alternatives that we
 |------|------|
 | `icon.svg` | the app icon on the 16 grid: the full square with 22 % corners (Windows, Linux, favicons) |
 | `icon-macos.svg` | the same tile on Apple's 1024 grid (824 px tile, 185 px corners, transparent margin) |
-| `avatar.svg` | full-bleed square for services that round or crop the image (GitLab, Discord) |
+| `avatar.svg` | full-bleed square for services that round or crop the image (GitHub, Discord) |
 | `mark.svg`, `mark-dark.svg` | the mark alone, for light and for dark backgrounds |
-| `social/card.html` | the social preview card (link previews), as a page |
+| `social/card.html` | the GitHub social preview, as a page |
 
 ## Generated (don't edit)
 
@@ -28,7 +28,7 @@ places it in the design system; `candidates/` keeps the two alternatives that we
 | `crates/horizon-theme/icons/horizon-64.png` | the game window's icon at run time (X11 and Windows title bars, `window::icon`) |
 | `web/favicon.svg`, `web/favicon-32.png`, `web/apple-touch-icon.png` | the website (its `npm run assets` copies them into its `public/`) |
 | `icon-1024.png`, `icon-macos-1024.png` | previews, store listings |
-| `social/github-avatar-500.png` | GitLab: the organisation or account avatar |
+| `social/github-avatar-500.png` | GitHub: the organisation or account avatar |
 
 The page in `social/` is a screenshot, at their exact size, with Playwright, from the repository's root:
 
@@ -41,7 +41,7 @@ NODE_PATH="$d/node_modules" node -e 'const {chromium}=require("playwright");(asy
 
 `docs/media/readme/title-dark.png` and `title-light.png` (764x176, shown 320 px wide) are the app icon
 (`docs/media/icon-256.png`, at 176 px) beside the word "Horizon" in Geist Medium at 150 px
-(`crates/horizon-theme/fonts/Geist-Medium.ttf`), on a transparent background: `#f0f6fc` text for GitLab's
+(`crates/horizon-theme/fonts/Geist-Medium.ttf`), on a transparent background: `#f0f6fc` text for GitHub's
 dark theme, `#1f2328` for its light one. The README picks one with `<picture>`.
 
 `docs/media/banner.webp` (1600x600) headed the README before; it is a screenshot of the website's earlier
@@ -68,8 +68,9 @@ fill the README's width.
 
 ## Uploading (the accounts are Ludovic's)
 
-- **GitLab avatar**: the group's (or project's) *Settings › General › Avatar*, upload
-  `social/github-avatar-500.png`. GitLab has no social preview image; `social/github-social-1280x640.png` stays
-  for sites that ask for one.
+- **GitHub avatar**: github.com/settings/profile (or the organisation's settings), *Edit* the
+  picture, upload `social/github-avatar-500.png`.
+- **GitHub social preview**: the repository's *Settings › General › Social preview › Edit*,
+  upload `social/github-social-1280x640.png`.
 - **Discord** (the server icon and banner, Kira's avatar): they live in the private kira repo since 2026-10-15
   (`assets/`, its README's "Discord brand assets"): this repo holds only the game, the launcher and the website.

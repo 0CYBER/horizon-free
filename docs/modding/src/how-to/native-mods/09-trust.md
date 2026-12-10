@@ -33,4 +33,4 @@ worlds, options and logs. Other instances select their own versions. This separa
 security boundary: native code can access files outside its instance.
 
 The checks in `horizon-mixins` catch mistakes, not malicious code. See its
-[security notes](https://gitlab.com/horizon-rust/horizon-mixins/-/blob/main/docs/security.md).
+[security notes](https://github.com/horizon-rust/horizon-mixins/blob/main/docs/security.md).

@@ -1,6 +1,6 @@
 # Parallel mob tick: reach and acceptance requirements
 
-Design: [#14457](https://gitlab.com/horizon-rust/horizon/-/issues/14457).
+Design: [#14457](https://github.com/horizon-rust/horizon/issues/14457).
 Implementation: `crates/horizon-client/src/game/creatures/mob_islands.rs`.
 The parallel mob loop (`mob_group.rs`, `mob_islands.rs`, `prep.rs`) is currently compiled only with the nondefault
 `upstream-parallel-mobs` feature (`game/mobs/creatures/mod.rs`), so `parallel_tick` does not run mob islands in the

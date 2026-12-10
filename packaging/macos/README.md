@@ -46,7 +46,7 @@ YYJU63HSD4, the team of the Developer ID above; never a key of another team). It
 `keychain.sh unlock` (each job's first macOS step) reads it with the fleet's 1Password service
 account, unlocks the keychain, checks the identity and the profile are there and hands both to
 the later steps; `keychain.sh lock` ends the job. Nothing secret is in the repository or on
-GitLab, and nothing is printed.
+GitHub, and nothing is printed.
 
 Setting it up again (a new Mac, a renewed certificate):
 

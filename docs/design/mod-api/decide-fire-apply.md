@@ -93,7 +93,7 @@ These values are proposed requirements, not passing runtime tests. All refused c
 
 ## Proposed implementation stages
 
-File no issues or MRs from this note.
+File no issues or PRs from this note.
 
 1. Before code (PR 1), confirm downstream NeoForge menu click, cancellation and transaction contracts from public method/event documentation before assigning counterpart contracts to individual hooks; inventories and class-level coverage do not establish semantics. Finish downstream vanilla oracle/caller fixtures and the accepted token, refusal and rollback requirements on arismoko/horizon#784. Inventory every generated client-lib target, including targets without explicit annotations.
 2. Add internal typed tokens, mutation generations and action savepoints to the existing coordinator; prove rollback and overlay validation with adversarial fixtures before exposing callbacks.
@@ -108,4 +108,4 @@ This unblocks the Host-bearing client-lib/menu half of the clean break, and supp
 - **Reentrant close semantics:** should a listener close survive refusal? Atomic rollback with the action and admission Busy for recursive same-menu execution are required here; confirm operation-specific public refusal mappings in each route inventory before code.
 - **Budgets:** which numeric limits? Recommend measuring maximum valid recipe/menu plans first, then freezing explicit limits and boundary tests; no arbitrary guessed limit in this proposal.
 - **Legacy clamp versus rejection:** recommend retaining each hook's documented range/clamp and rejecting malformed structural output. Review each migrated declaration rather than imposing a new universal numeric policy.
-- **Complete route evidence:** downstream vanilla and implicit generated targets remain unverified. Recommend making the route inventory and individual oracle fixtures a merge prerequisite for runtime implementation; this accepted provisional note is not evidence of completion. NeoForge downstream menu contracts remain unverified and public documentation confirmation is an MR 1 prerequisite.
+- **Complete route evidence:** downstream vanilla and implicit generated targets remain unverified. Recommend making the route inventory and individual oracle fixtures a merge prerequisite for runtime implementation; this accepted provisional note is not evidence of completion. NeoForge downstream menu contracts remain unverified and public documentation confirmation is a PR 1 prerequisite.

@@ -60,7 +60,7 @@ interpolation and game-loop synchronization remain unfinished.
 ## Completion criteria and playable builds
 
 The target is one-to-one parity with pinned Java Edition 26.3. The
-[nightly game releases](https://gitlab.com/horizon-rust/horizon/-/releases/nightly)
+[nightly game releases](https://github.com/horizon-rust/horizon/releases/tag/nightly)
 already publish packages for Windows x64 and ARM64, macOS x64 and ARM64, and Linux x86-64,
 with signed artifact checksums. Package availability does not certify complete parity or
 play on every OS, CPU and GPU combination.

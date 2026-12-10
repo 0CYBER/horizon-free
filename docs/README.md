@@ -9,13 +9,13 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [How Horizon is built](how-horizon-is-built.md): who writes Horizon, how changes are checked, and why it is safe to run.
 - [Layers](layers.md): the engine, platform and Horizon dependency boundary, how Horizon crates plug in, and how CI checks it.
 - [Forking](forking.md): the `horizon-extras` feature that holds Horizon's own extras (cosmetics, Friends, its settings pages…), building without them, and Microsoft sign-in rules for forks.
-- [Release flow](release-flow.md): merge request checks, merging and the automatic Nightly releases that reach players.
+- [Release flow](release-flow.md): pull request checks, merging and the automatic Nightly releases that reach players.
 - [Versioning](versioning.md): how releases are numbered from 0.2 (`v0.2.x`, `launcher@0.2.x`, Nightly tags), and how installs from before 0.2 get there.
 - [Operations](operations.md): running Horizon by hand when no agent runs and the maintainer's machines are off: merging, releases, offline runners, the mods registry, Kira, the official server, security.
 - [Security](security.md): how Horizon protects code, CI and automatic releases against untrusted input while work is performed by AI agents.
 - [Scoped source reviews](security-reviews.md): JSON records in `docs/security-reviews/` capturing what a reviewer inspected at a specific commit and file hash.
 - [Build times](build-times.md): `tools/build_times.py` measures cold and incremental builds per crate and the critical path, writes a JSON report and a table, and compares two reports; the first numbers, Windows and Linux.
-- [Known issues](known-issues.md): player-facing issues listed in each game release and removed as merge requests fix them.
+- [Known issues](known-issues.md): player-facing issues listed in each game release and removed as pull requests fix them.
 
 ## Client, graphics and features
 
@@ -53,7 +53,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 ## Mods, shaders and APIs
 
 - [Horizon APIs](api/README.md): every surface other programs build on (mods, shaders, agent control, servers, the launcher, launch, content, data formats), each with its guide, generated reference, stability and changelog, and the [stability and versioning policy](api/stability.md).
-- [The modding book](modding/src/introduction.md): content mods (data), WebAssembly mods and native mods (Rust), how to make, install and publish them ([entry page](mods.md)). [Native mods](modding/src/how-to/native-mods.md): how the launcher builds them ([contract & SDK notes](native-mods.md)). [Hook counterparts](https://gitlab.com/horizon-rust/horizon/-/tree/main/crates/horizon-mod-vocab/src/hooks): the NeoForge and Fabric catalog conventions.
+- [The modding book](modding/src/introduction.md): content mods (data), WebAssembly mods and native mods (Rust), how to make, install and publish them ([entry page](mods.md)). [Native mods](modding/src/how-to/native-mods.md): how the launcher builds them ([contract & SDK notes](native-mods.md)). [Hook counterparts](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks): the NeoForge and Fabric catalog conventions.
 - [Writing the modding book](modding-book.md): Diátaxis structure, preprocessors, prose rules and wasm fixture checks for contributors to `docs/modding/`.
 - [Block pick results](native-block-clone-item.md): how `BlockPart::clone_item_stack` handles creative/middle-click pick results across local and guest paths.
 - [Exact-build native dylib probe](native-dylib-probe.md): developer probe checking exact-build dynamic linking against a prebuilt SDK.
@@ -95,7 +95,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [Paper event parity](paper-parity.md): local trace comparisons, scenarios and tolerances against Paper 26.3.
 - [Paper and Bukkit porting ledger](paper-ledger.md): mapping of Paper/Bukkit plugin services to Horizon native-mod routes and limits.
 - [Fabric API mapping ledger](fabric-ledger.md): mapping of Fabric transfer, registry and data APIs onto Horizon's NeoForge-shaped parts and hooks.
-- [CI runners](ci-runners.md): which jobs run on GitLab's runners and which on ours (the CI VPS, playhorizon, the Mac mini), the `SELF_HOSTED_CI` switch, and where a fork's merge request may run.
+- [CI runners](ci-runners.md): which jobs run on GitHub's runners and which on ours (the CI VPS, playhorizon, the Mac mini), the `SELF_HOSTED_CI` switch, and where a fork's pull request may run.
 - Area notes: [block behaviours and ticking](parity/blocks.md), [section meshing](parity/meshing.md), [redstone machines tick by tick](parity/redstone-diff.md), [the same seed in vanilla and Horizon](parity/world-compare.md).
 - [GPU noise parity](gpu-noise-parity.md): the WGSL Perlin probe, the locked per-adapter FMA contract and its coverage limits.
 - [RADV divergence](radv-divergence.md): explicit-FMA tolerance, backend probes and the remaining scope.

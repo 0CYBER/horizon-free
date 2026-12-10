@@ -1,6 +1,6 @@
 # Entity occlusion pipeline — release/OpenGL run (2026-11-04)
 
-This is the final local smoke benchmark for the entity-occlusion pipeline before opening the MR. It was run from the branch after the release build completed, with the OpenGL backend selected explicitly. The same process created each scene, switched the culling mode, flew the camera for two seconds, collected frame/CPU telemetry, and captured the screenshot after the scene settled.
+This is the final local smoke benchmark for the entity-occlusion pipeline before opening the PR. It was run from the branch after the release build completed, with the OpenGL backend selected explicitly. The same process created each scene, switched the culling mode, flew the camera for two seconds, collected frame/CPU telemetry, and captured the screenshot after the scene settled.
 
 **Host:** Intel Core i7-3770S, Intel HD Graphics 4000, Mesa OpenGL 4.2
 **Window:** 1280×720, offscreen, VSync disabled

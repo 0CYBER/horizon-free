@@ -5,7 +5,7 @@
 # OpenSSL 3; without it nothing is installed. On Linux that is the server build (horizon-server-linux-x86_64.tar.gz),
 # which needs neither ALSA nor udev.
 #
-#   curl -fsSL https://gitlab.com/horizon-rust/horizon/-/raw/main/packaging/server/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/horizon-rust/horizon/main/packaging/server/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --version nightly-2026-12-06-11cd443 --dir /opt/horizon --bin /usr/local/bin
 #   sh install.sh --archive horizon-server-linux-x86_64.tar.gz --version mybuild   (an archive you have, unchecked)
 #
@@ -88,7 +88,7 @@ else
       if openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$TMP/key.der" -in "$TMP/message" -sigfile "$TMP/signature" >/dev/null 2>&1; then SIGNED=yes; fi
     done
   done
-  [ -n "$SIGNED" ] || die "Horizon's releases list isn't signed by a Horizon release key: not installed. The download may have been tampered with; please report it on Discord or GitLab."
+  [ -n "$SIGNED" ] || die "Horizon's releases list isn't signed by a Horizon release key: not installed. The download may have been tampered with; please report it on Discord or GitHub."
   grep -Eq '^  "format": 2,?$' "$TMP/payload" && grep -Eq '^  "role": "releases",?$' "$TMP/payload" \
     || die "Horizon's releases list isn't a format 2 releases list: not installed"
 

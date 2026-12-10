@@ -41,7 +41,7 @@ The derive implements the existing trait (`crates/horizon-mod-vocab/src/wire/wir
 - `put_owned` moves each field with `out.put_owned`, as the generator does, so resource fields hand over ownership.
 - On a `#[non_exhaustive]` type the derive emits the same `_ => unreachable!` arm under `#[allow(unreachable_patterns)]`. Within the defining crate, `non_exhaustive` adds no case.
 
-**Names.** Type names in this section are as of `54bee0f608`. D1, D2 and the golden test use the names as of D1's base. The restructure drops the `Native` prefix (106 renames, among them `NativeWorldEpoch`→`WorldEpoch`, `NativeTickId`→`TickId`, `NativeGoal`→`GoalSpec`, `NativeHeldItem`→`HeldItemSlot`, `NativeSpawner`→`SpawnSource`; the restructure MR carries the full table).
+**Names.** Type names in this section are as of `54bee0f608`. D1, D2 and the golden test use the names as of D1's base. The restructure drops the `Native` prefix (106 renames, among them `NativeWorldEpoch`→`WorldEpoch`, `NativeTickId`→`TickId`, `NativeGoal`→`GoalSpec`, `NativeHeldItem`→`HeldItemSlot`, `NativeSpawner`→`SpawnSource`; the restructure PR carries the full table).
 
 **Golden bytes.** These were taken from the current generated and hand-written impls at `54bee0f608` with a throwaway test, which was not committed:
 
@@ -55,7 +55,7 @@ The derive implements the existing trait (`crates/horizon-mod-vocab/src/wire/wir
 | `vec!["ab".to_string()]` | std, hand-written | 4 | `01 00 00 00 02 00 00 00 61 62` |
 | `serde_json::json!(1)` | JSON string | 4 | `01 00 00 00 31` |
 
-The first derive MR commits these as a golden test, plus one case per shape and per hand-written impl that becomes a derive. It runs against the generated impls first, then against the derive, so any byte change fails it.
+The first derive PR commits these as a golden test, plus one case per shape and per hand-written impl that becomes a derive. It runs against the generated impls first, then against the derive, so any byte change fails it.
 
 **Nesting.** A derived record counts one `nested` level, exactly as the generated one does. A few hand-written impls that become derives (listed below) don't nest today. That changes no bytes; it only uses one more level of the shared 1040-level budget on those types. The budget is sized for 512 nested NBT levels, and `Tag` is already a generated variant enum.
 
@@ -107,7 +107,7 @@ The kept constructors and `Put` impls are generated at the API root, so after th
 ### Always written, never added by the build
 
 Owner decision (2026-11-09): the derive is always written on the type by hand. No build step adds it, whether `cargo horizon-mod build`, the staging pass or the generator.
-- **`mod_api`.** Every public type carries `#[derive(Wire)]` or a hand-written impl, or else a `// no wire: <why>` line above it, in the style of `// exhaustive:`. A test in `tests/test_mod_api_boundary.py`, next to `test_every_public_type_is_non_exhaustive_or_says_why`, fails CI on a public type with neither. The derive MR makes every existing public type pass. Types that never cross, or that cross only through a call table's plumbing, get the reason line.
+- **`mod_api`.** Every public type carries `#[derive(Wire)]` or a hand-written impl, or else a `// no wire: <why>` line above it, in the style of `// exhaustive:`. A test in `tests/test_mod_api_boundary.py`, next to `test_every_public_type_is_non_exhaustive_or_says_why`, fails CI on a public type with neither. The derive PR makes every existing public type pass. Types that never cross, or that cross only through a call table's plumbing, get the reason line.
 - **Mods.** A mod derives only the types it chooses to let cross. A type without the derive stays usable within its own target: same-target hooks and registries don't need it.
 
 ### A missing derive
@@ -131,7 +131,7 @@ It has to be. The derive expands in the mod's crate, so the impl lives there, an
 2. Everything the game decodes is a `mod_api` type, a std type or an engine mirror, decoded by `mod_api`'s own impls (derived or hand-written in `mod_api`, never by a mod). Orphan rules stop a mod from implementing `Wire` for a `mod_api` type or an engine type, so the host always decodes `mod_api` values with `mod_api`'s own impls.
 3. The game never decodes a mod's type. It forwards the bytes and compares the layout hash.
 
-A mod may still write an impl by hand, for a type with invariants. It must then implement `layout` itself: the method has no default for compound types, so the derive MR's switch provides every impl in one go.
+A mod may still write an impl by hand, for a type with invariants. It must then implement `layout` itself: the method has no default for compound types, so the derive PR's switch provides every impl in one go.
 
 With this change, the parts of `mod_api::wire` a mod uses (`Wire`, `Reader`, `Writer`, `WireError`, the derive) become documented API. The transport (`INIT`, `RELEASE`, resources, `wire_guest`) stays hidden.
 
@@ -157,16 +157,16 @@ Many hand-written impls exist only because the type is built through a checked c
 | `attachment_query.rs`: `AttachmentWriteToken`, `AttachmentBatch` | 2 | **stay hand-written** | tokens with generation checks |
 | `wire_patch.rs`: `RecordPatch` | 1 | **deleted by arismoko/horizon#2242** | — |
 
-The first MR classifies every impl in a table in its description, with the golden test proving each "derive" row.
+The first PR classifies every impl in a table in its description, with the golden test proving each "derive" row.
 
 - **Tests that go:** `the_hand_written_wire_impls_are_tracked_sources` (it guards the `manual` scan, which goes away) and the generator's emit fixtures.
 - **Tests that change:** `layout_includes_private_borrowed_shapes` hashes the call-table shapes it still owns.
 - **Tests that stay:** the wasm coverage page (rendered from the generator when the book builds) and `coverage_page_is_well_formed` describe calls, which still cross, so they stay.
 - **Crossing layouts:** `crossing.rs` is deleted by arismoko/horizon#2242. The `WIRE_LAYOUT` value changes once, in the derive PR, which is expected and refuses old wasm builds.
 
-### MR plan for the derive
+### PR plan for the derive
 
-| MR | What | Size (estimate) | Depends on |
+| PR | What | Size (estimate) | Depends on |
 |---|---|---|---|
 | D1 | **One PR, in order:** (1) the golden byte test, passing against today's generated and hand-written impls; (2) the derive in `horizon-mod-api-macros` (shapes, `MIN`, `put_owned`, `non_exhaustive`, generic bounds, `via`, `layout`), the `layout` method on the trait with std layouts composed by encoding, `on_unimplemented`; (3) `mod_api` switched: `#[derive(Wire)]` on the 528 types, the hand-impl migration above, the generator stripped to call tables, `WIRE_LAYOUT` from `layout`, the golden test passing unchanged. `layout` has no default for compound types, so the derive can't land without every impl providing it: one PR, not two. Ordered before the restructure, as api-scaffold confirmed: the mover carries `#[derive(mod_api::Wire)]` with each item, and `::mod_api::wire::Wire` still resolves after `wire.rs` becomes `wire/mod.rs`. | ~2,200 changed, mostly one-line attributes; generator −1,000 | arismoko/horizon#2242 merged |
 | D2 | Mods: documented `wire` API, per-mod layout in `cargo horizon-mod build` metadata, load refusal naming the type, a book page. | ~400 | D1 |
@@ -369,7 +369,7 @@ A library mod publishes its own hooks and functions for other mods to use.
 
 Following the domain modules in the `mod_api` restructure: `ModHook`, `Listen` and `Scoped`/`ServiceKey` go in `runtime`, beside `Flow`, `listened` and the mod list. `ModRegistry` and `RegistryEntry` go in `content`, beside the registry keys. `PartKind` goes beside the Parts it shares a table with. The `Registrar` methods (`declare_*`, `listen`, `attach`, `provide`, `register`) are generated like the other registrar methods.
 
-## Staged MR plan
+## Staged PR plan
 
 Sizes are estimates.
 

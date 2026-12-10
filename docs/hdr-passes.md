@@ -4,7 +4,7 @@ Read this before adding or changing anything that reads, filters or redraws the 
 DLSS in a native mod), anti-aliasing and TAA, sharpening, frame generation, post effects and screen-space effects,
 and anything that captures the picture (screenshots, recordings, streams). With HDR the frame holds light above
 white, and a pass written for SDR alone breaks it, mostly without any test failing. HDR's work is tracked in
-[#12989](https://gitlab.com/horizon-rust/horizon/-/issues/12989); the design behind it is
+[#12989](https://github.com/horizon-rust/horizon/issues/12989); the design behind it is
 [design/hdr-linear-light.md](design/hdr-linear-light.md), and what players see is in [graphics.md](graphics.md).
 
 ## The frame
@@ -95,4 +95,4 @@ curve, the HUD's layer and the last pass as the real one does.
 - **The `-hdr.png` beside an HDR screenshot** (F2, or `horizon-ctl screenshot`) keeps the whole picture, and its
   `cLLI` chunk gives its brightest pixel in nits. With the sun in view offscreen it is near the peak, 1000 nits; a
   pass that clips brings it down to paper white, 203.
-- **Mention #12989 in the merge request**, so HDR's side gets reviewed.
+- **Mention #12989 in the pull request**, so HDR's side gets reviewed.

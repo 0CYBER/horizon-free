@@ -6,29 +6,29 @@ Rules for code: implement `mod_api::Hooks` at the crate root with `#[mod_api::ho
 
 ## Getting started
 
-- [Installing and using mods](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/start/installing.md)
-- [Your first content mod](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/start/first-content-mod.md)
-- [Your first native mod](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/start/first-mod.md)
-- [Your first WebAssembly mod](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/start/first-wasm-mod.md)
-- [Writing hooks](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/start/writing-hooks.md): the crate root, events, hosts and listener order.
+- [Installing and using mods](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/installing.md)
+- [Your first content mod](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/first-content-mod.md)
+- [Your first native mod](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/first-mod.md)
+- [Your first WebAssembly mod](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/first-wasm-mod.md)
+- [Writing hooks](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/writing-hooks.md): the crate root, events, hosts and listener order.
 
 ## Concepts
 
-- [Hooks and the Host](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/hooks-and-the-host.md)
-- [Load phases and access](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/load-phases.md)
-- [Parts](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/parts.md), [Capabilities](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/capabilities.md), [Attachments](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/attachments.md), [Transactions](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/transactions.md)
-- [Registry keys](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/registry-keys.md), [Wire types](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/wire-types.md), [Dependencies between mods](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/dependencies.md)
-- [The native route](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/native-route.md)
+- [Hooks and the Host](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/hooks-and-the-host.md)
+- [Load phases and access](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/load-phases.md)
+- [Parts](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/parts.md), [Capabilities](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/capabilities.md), [Attachments](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/attachments.md), [Transactions](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/transactions.md)
+- [Registry keys](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/registry-keys.md), [Wire types](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/wire-types.md), [Dependencies between mods](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/dependencies.md)
+- [The native route](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/native-route.md)
 
 ## How-to
 
-- [Content mods](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/content-mods.md), [Native mods: building and shipping](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/native-mods.md), [WebAssembly mods](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/wasm-mods.md), [Publishing](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/publish.md)
-- [Levels, dimensions and blocks](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/world.md), [Items, recipes and loot](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/items.md), [Entities, players and commands](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/entities.md), [Client, rendering and sound](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/client.md)
+- [Content mods](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/content-mods.md), [Native mods: building and shipping](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods.md), [WebAssembly mods](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/wasm-mods.md), [Publishing](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/publish.md)
+- [Levels, dimensions and blocks](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/world.md), [Items, recipes and loot](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/items.md), [Entities, players and commands](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/entities.md), [Client, rendering and sound](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/client.md)
 
 ## Reference
 
-- [The manifest and the package](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/reference/manifest.md)
-- [The registry index and `.hpack`](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/reference/registry-index.md)
-- [The mod API reference (rustdoc)](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/reference/api.md): every hook, event, Part and `Host` method.
-- [Hook notes](https://gitlab.com/horizon-rust/horizon/-/tree/main/crates/horizon-mod-vocab/src/hooks)
-- [NeoForge counterparts](https://gitlab.com/horizon-rust/horizon/-/tree/main/crates/horizon-mod-vocab/src/hooks)
+- [The manifest and the package](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/reference/manifest.md)
+- [The registry index and `.hpack`](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/reference/registry-index.md)
+- [The mod API reference (rustdoc)](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/reference/api.md): every hook, event, Part and `Host` method.
+- [Hook notes](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks)
+- [NeoForge counterparts](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks)

@@ -1278,7 +1278,7 @@ or posted; `.local/` remains untracked; all tagged numbers are either
      8 threads on 6 cores; no effect on the convoy itself. Complexity: trivial
      (pool sizing policy), benefit everywhere except the structures stage's
      wait component.
-- **Issue/MR check (repo docs only)**: `ROADMAP.md` lines 37 and 163 list
+- **Issue/PR check (repo docs only)**: `ROADMAP.md` lines 37 and 163 list
   #1760 and #1778 as **in review** (#1760 "free structure starts in the
   generation workers", #1778 part of the same lock-convoy work; both listed
   under "Steady frames at long render distances"). No changelog file in the
@@ -1454,14 +1454,14 @@ algorithms and pool policy, not kernels.
   the lock convoy on structure starts, and leave one core free for the rest
   of the game as vanilla does (#1760 and #1778, in review)"). No other doc
   names them; `docs/known-issues.md`, changelog (absent) and the parity
-  progress file before Phase 40 do not. No offline MR body/review text is
+  progress file before Phase 40 do not. No offline PR body/review text is
   present in this clone.
 - **[VERIFIED]** Consequence for candidate selection: the two highest-impact
   candidate fixes — (1) break the wait in `references()` (deferral of
   far-side references to the decorate stage, when all neighbours are
   decorated and therefore cached) and (2) reshuffling referenced at the
   pipeline level — are (i) output-ordering changes that are exactly the
-  #1760/#1778-shaped work, and (ii) the same waiting issue those MRs are
+  #1760/#1778-shaped work, and (ii) the same waiting issue those PRs are
   presumably resolving. Per Phase 40a's instruction they were dropped.
 - **[INFERRED]** #1778 ("leave one core free") is a scheduling-policy concern
   (pool sizing), not an algorithmic one; it maps to Phase 41, not Phase 40b.
@@ -1675,7 +1675,7 @@ algorithms and pool policy, not kernels.
   parity-risky change with ≤ ~2 % upside. Revisit only with the vanilla
   oracle available for the certification run.
 
-## Phase 43 — Final report (phases 40–42) and MR-ready draft (DO NOT POST)
+## Phase 43 — Final report (phases 40–42) and PR-ready draft (DO NOT POST)
 
 ### Phase table
 
@@ -1707,7 +1707,7 @@ algorithms and pool policy, not kernels.
 - Untouched/protected: `noise/perlin.rs`, `density/interpolation.rs`,
   `worldgen/generator.rs`, `worldgen/terrain.rs`.
 
-### MR-ready draft — DO NOT POST (no MR exists or is intended; author is the maintainer)
+### PR-ready draft — DO NOT POST (no PR exists or is intended; author is the maintainer)
 
 > **Title (draft):** worldgen: return the shared empty starts for
 > structure-hostless chunks without claiming the per-chunk work lock

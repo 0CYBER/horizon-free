@@ -48,7 +48,7 @@
     "crates/horizon-port-pack/src/fetch.rs raw.githubusercontent.com",
     "crates/horizon-port-pack/src/modrinth.rs api.modrinth.com",
     "crates/horizon-port-pack/src/worldgen.rs maven.neoforged.net",
-    "crates/horizon-server/src/service.rs gitlab.com",
+    "crates/horizon-server/src/service.rs github.com",
     "crates/horizon-server/src/update.rs api.github.com",
     "launcher/src/backend.rs api.github.com",
     "launcher/src/backend.rs playhorizon.dev",

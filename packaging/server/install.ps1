@@ -3,7 +3,7 @@
 # SHA-256 it pins. The list must carry a signature by a Horizon release key, checked with OpenSSL 3, which is looked
 # for on the PATH and in Git for Windows (which ships it); without it nothing is installed.
 #
-#   irm https://gitlab.com/horizon-rust/horizon/-/raw/main/packaging/server/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/horizon-rust/horizon/main/packaging/server/install.ps1 | iex
 #   & ([scriptblock]::Create((irm .../install.ps1))) -Version nightly-2026-12-06-11cd443 -Dir D:\Horizon
 #
 # Releases go to <Dir>\releases\<version>, <Dir>\current points at the one in use, and <Dir>\bin (added to
@@ -118,7 +118,7 @@ try {
         }
     }
     if (-not $Signed) {
-        throw "Horizon's releases list isn't signed by a Horizon release key: not installed. The download may have been tampered with; please report it on Discord or GitLab."
+        throw "Horizon's releases list isn't signed by a Horizon release key: not installed. The download may have been tampered with; please report it on Discord or GitHub."
     }
     $List = [Text.Encoding]::UTF8.GetString($Payload) | ConvertFrom-Json
     if ($List.format -ne 2 -or $List.role -cne "releases") { throw "Horizon's releases list isn't a format 2 releases list: not installed" }

@@ -120,7 +120,7 @@ from the commit in your `[package.metadata.horizon] sdk`, then rebuild the mod a
 mod it depends on. An existing `.hmod` keeps its old imports until it's rebuilt:
 
 ```sh
-cargo install --locked --git https://gitlab.com/horizon-rust/horizon --rev <sdk commit> cargo-horizon-mod
+cargo install --locked --git https://github.com/horizon-rust/horizon --rev <sdk commit> cargo-horizon-mod
 ```
 
 A mod carries native code or wasm code, not both. A wasm mod has no `[native]` table.
@@ -141,7 +141,7 @@ transport changed between the 2026-11-18 Nightly (`dd67b76`) and the 2026-11-19 
 on the 2026-11-20 game, and players of the 18 November Nightly needed a build of their own.
 
 `mod.wasm` is a build output and stays out of Git, so in the
-[horizon-mods](https://gitlab.com/horizon-rust/horizon-mods) registry a wasm mod's source sits under
+[horizon-mods](https://github.com/horizon-rust/horizon-mods) registry a wasm mod's source sits under
 `native/` beside the native mods. Its `horizon-mod.toml` has a `[wasm]` table and no `[native]` one,
 and its registry entry's kind is `mod`, not `native-mod`.
 

@@ -45,7 +45,7 @@ A reference page is written by code from the source it describes, and a test fai
 | [launcher-commands.md](../launcher-commands.md) | `launcher/src/cli.rs` | `HORIZON_WRITE_DOCS=1 cargo test --manifest-path launcher/Cargo.toml the_launcher_reference` |
 | [launch-reference.md](launch-reference.md) | `crates/horizon-client/src/game/runtime/launch_api.rs` | `HORIZON_WRITE_DOCS=1 cargo test -p horizon-client --lib launch_api` |
 
-So a merge request that changes an API also changes its reference, and the reviewer sees the API's diff in the
+So a pull request that changes an API also changes its reference, and the reviewer sees the API's diff in the
 reference's diff. The guides (overview, how-to, examples) are written by hand.
 
 ## Each surface's page

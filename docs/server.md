@@ -470,11 +470,10 @@ comes out of the headless-engine work.
 **One-command install** (`packaging/server/`):
 
 - Linux and macOS:
-  `curl -fsSL https://gitlab.com/horizon-rust/horizon/-/raw/main/packaging/server/install.sh | sh`
+  `curl -fsSL https://raw.githubusercontent.com/horizon-rust/horizon/main/packaging/server/install.sh | sh`
   The script picks the release archive for the OS and architecture (on Linux x86_64 the server archive,
-  on macOS arm64 the game's), downloads it from GitLab releases, and checks it against the release's signed
-  `SHA256SUMS` when OpenSSL 3 is installed, else against the SHA-256 GitLab publishes for each asset
-  (docs/security.md). It never asks for sudo. Options: `--version vX.Y.Z`, `--dir` (default
+  on macOS arm64 the game's) from Horizon's signed releases list on `dl.playhorizon.dev`, checks the list's
+  signature with OpenSSL 3, and checks the download against the SHA-256 the list pins (docs/security.md). It never asks for sudo. Options: `--version vX.Y.Z`, `--dir` (default
   `~/.local/share/horizon`), `--bin` (default `~/.local/bin`), and `--archive FILE` to install an archive
   already on the machine (a build of your own; no download and no checksum).
   A Linux release from before the server archive installs the full game, which links ALSA's and udev's
@@ -483,7 +482,7 @@ comes out of the headless-engine work.
   any that are missing, `init` warns, and `run` stops at once with what to install, rather than restarting
   a game that can't load.
 - Windows:
-  `irm https://gitlab.com/horizon-rust/horizon/-/raw/main/packaging/server/install.ps1 | iex`
+  `irm https://raw.githubusercontent.com/horizon-rust/horizon/main/packaging/server/install.ps1 | iex`
   The script does the same into `%LOCALAPPDATA%\Horizon` (`-Version`, `-Dir`), with junctions instead of
   links (no admin rights), and adds `bin` to the user's PATH. It finds OpenSSL 3 on the PATH or in Git for
   Windows to check the signature.
@@ -681,7 +680,7 @@ horizon-server prepare --server-jar PATH
 
 ## 6. Web panel
 
-**Scope (MVP, MR 4):** status (phase, uptime, version, crashes), live TPS, MSPT, RAM and CPU graphs (the last
+**Scope (MVP, PR 4):** status (phase, uptime, version, crashes), live TPS, MSPT, RAM and CPU graphs (the last
 10 minutes, sampled once a second), players (list with ping, op, kick), the console (live log plus a command
 line), and backups (list, back up now, restore with confirmation), with restart and stop. The panel lives in
 the supervisor, so it is up exactly when the server is: starting a stopped server stays a command (or the
@@ -782,7 +781,7 @@ runtime or new dependency. Server-sent events can replace the polling later if a
 - **Control API.** The control API is the panel's HTTP API, documented as stable (`/api/v1/...`). The
   supervisor serves it on `127.0.0.1` at a port of the system's choosing, written with the token to
   `.horizon/api.json`. It's plain HTTP/1.1 on `std::net` (`crates/horizon-server/src/http.rs`), no runtime.
-  - built (MR 2b, 2c): `GET status` (phase, uptime, crashes, RSS, CPU, and the engine's TPS, MSPT
+  - built (PR 2b, 2c): `GET status` (phase, uptime, crashes, RSS, CPU, and the engine's TPS, MSPT
     average/P50/P95/P99, players, chunks), `GET logs?since=`, `POST command {line}` (returns the output),
     `POST start`, `POST stop`, `POST restart`, `GET backups`, `POST backups {name}`, `POST restore {name}`, `POST update
     {tag, timeout}` (without a tag: the newest release, downloaded first; `status` has an `update` object
@@ -892,7 +891,7 @@ reproducible by anyone, and show the same gameplay on both sides.
   - `online-mode=false` and the same `server.properties`;
   - one server at a time on the same machine, with the bots on another machine on the LAN, or pinned to other
     cores when they share one (the report records which).
-- **Bots:** `horizon-bots` (MR 5), a small Rust load client on `horizon-protocol`. It handles handshake,
+- **Bots:** `horizon-bots` (PR 5), a small Rust load client on `horizon-protocol`. It handles handshake,
   offline login and configuration, accepts teleports, answers keep-alives and pings, acknowledges chunk
   batches as vanilla's client does, and sends movement at 20 Hz. The bots play in creative and fly 24 blocks
   above their spawn point: they never touch terrain, so they need no copy of the world, and no server can
@@ -934,7 +933,7 @@ reproducible by anyone, and show the same gameplay on both sides.
   from `/tick query`'s average (20 while it fits in 50 ms), since the command reports times, not the rate.
 - **Published results.** The comparison against vanilla, Paper, Fabric + Lithium and Pumpkin is
   [performance/server-benchmarks.md](performance/server-benchmarks.md). `tools/server_bench.py` reruns it.
-- **First run (MR 5,** on a busy shared Mac mini, so the numbers are noisy). With 1 bot Horizon ticks in
+- **First run (PR 5,** on a busy shared Mac mini, so the numbers are noisy). With 1 bot Horizon ticks in
   3.5 ms against vanilla's 11.2 ms and uses 1.6 GB against 3.6 GB. At 10 and 25 `mixed` bots Horizon falls
   to about 10 TPS where vanilla keeps 20, and at 50 both land at about 15 TPS. The work isn't equal yet:
   - Vanilla pulls fast players back when it lags (`moved too quickly`), which Horizon never does, so
@@ -1034,7 +1033,7 @@ machine, then published in `benchmarks/`; and item 5.
 Online mode works, so a public server can check accounts. An offline server should still run only on a
 LAN, a tailnet, or behind a whitelist.
 
-## 11. Merge requests
+## 11. Pull requests
 
 In order, each one small and shippable alone:
 
@@ -1053,4 +1052,4 @@ In order, each one small and shippable alone:
 4. **Web panel MVP:** arismoko/horizon#555.
 5. **Bots and the first benchmark against vanilla:** arismoko/horizon#556.
 
-Each MR is stacked on the one before. Merging them in order keeps every step shippable alone.
+Each PR is stacked on the one before. Merging them in order keeps every step shippable alone.

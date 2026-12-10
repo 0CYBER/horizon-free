@@ -92,7 +92,7 @@ in Controls, and adding one would put a non-vanilla mapping into `options.txt`.
   source's level minus its distance in blocks when that is brighter, then light it through the
   lightmap as usual. The light doesn't stop at walls.
 - Off: nothing is gathered and the shaders' loop runs zero times (the count is 0), so it costs
-  nothing measurable (numbers in the merge request, #814).
+  nothing measurable (numbers in the pull request, #814).
 
 ### Moved to native mods
 

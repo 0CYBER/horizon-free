@@ -30,7 +30,7 @@ on what the stock client renders, never on a client mod.
 | Part | Where | What |
 |---|---|---|
 | Server hook points | this repository, `crates/horizon-client/src/game/native_hooks/` ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)) | compiled against the installed game's exact source revision, empty when no mod hooks them |
-| The `smp` mod | [horizon-rust/horizon-mods](https://gitlab.com/horizon-rust/horizon-mods), `native/smp/` | a horizon-mixins bundle: `smp_store.rs`, `smp_economy.rs`, `smp_market.rs`... hold the rules and data (also the mod's own crate, with its tests, no game types), `glue.rs` and small helpers hook the points |
+| The `smp` mod | [horizon-rust/horizon-mods](https://github.com/horizon-rust/horizon-mods), `native/smp/` | a horizon-mixins bundle: `smp_store.rs`, `smp_economy.rs`, `smp_market.rs`... hold the rules and data (also the mod's own crate, with its tests, no game types), `glue.rs` and small helpers hook the points |
 | The official server's engine | built from a Horizon release's commit with the bundle applied | `horizon-server`'s `[engine] path` points at it; the rest of the server is unchanged |
 
 Why a native mod: it is the mod system Horizon has now, it runs on the server
@@ -43,8 +43,8 @@ claim.
 
 ### Hook points the SMP needs
 
-Each is added in its own merge request, documented in [modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md), and free when no mod hooks it
-(an empty function). Where a contributor's merge request already adds one (block breaking and placing, item use:
+Each is added in its own pull request, documented in [modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md), and free when no mod hooks it
+(an empty function). Where a contributor's pull request already adds one (block breaking and placing, item use:
 horizon-rust/horizon#4483, horizon-rust/horizon#4302), the SMP uses theirs.
 
 | Phase | Hook points and helpers |
@@ -165,7 +165,7 @@ made only when a player acts on a block. Each phase measures a server tick with 
 
 ## Phases
 
-Each is merge requests under ~500 lines, each tested: the hook points here (unit tests, a game test that hooks
+Each is pull requests under ~500 lines, each tested: the hook points here (unit tests, a game test that hooks
 them), the mod in horizon-mods (its crate's tests, and a proof: a dedicated server built with the bundle and real
 clients driven by `horizon-ctl`, in fresh folders).
 

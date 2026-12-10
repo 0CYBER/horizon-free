@@ -2,9 +2,9 @@
 
 > **Historical session notes (2026-11-21).** This was written while the
 > experimental branch was still local. The committed code, probes and fixtures
-> live in [#19144](https://gitlab.com/horizon-rust/horizon/-/merge_requests/19144); the one
+> live in [#19144](https://github.com/horizon-rust/horizon/pull/19144); the one
 > claimable next step is
-> [#19146](https://gitlab.com/horizon-rust/horizon/-/issues/19146). Every
+> [#19146](https://github.com/horizon-rust/horizon/issues/19146). Every
 > **[VERIFIED]** result below was measured on that branch (base `eaa7da4fb`);
 > it must be repeated on current `main` and is not a current result for `main`.
 
@@ -17,7 +17,7 @@
 - **[VERIFIED]** `docs/gpu-adapter-enablement.md` — hardware adapter inventory and recorded per-adapter probe results.
 
 > The probe and fixture paths below are **not in this checkout**. They are in
-> [#19144](https://gitlab.com/horizon-rust/horizon/-/merge_requests/19144). Read them there
+> [#19144](https://github.com/horizon-rust/horizon/pull/19144). Read them there
 > until the code is ported.
 
 - **[IN #19144]** `crates/horizon-core/src/density/graph/compiler.rs` — source of truth for `export_to_program`, `export_blockers`, and blocker mappings.
@@ -82,7 +82,7 @@
 ## Ordered tasks
 
 1. **[OPEN] Port rung 2 to current `main` first.** Take the rung-2 files from
-   [#19144](https://gitlab.com/horizon-rust/horizon/-/merge_requests/19144), then require
+   [#19144](https://github.com/horizon-rust/horizon/pull/19144), then require
    the 0/60,000 llvmpipe gate before any later rung. If the gate fails, stop
    and fix the emitter or the mirror; do not start rungs 3–7.
 2. **[OPEN] Measure the actual vanilla router export on current `main`.** Locate and load the default overworld density registry/settings using the existing loader; identify its `final_density` graph and call `export_blockers` and `export_to_program`. Touch only the smallest relevant probe/test and `docs/gpu-noise-parity-progress.md` (update `docs/density-ir-design.md` only if coverage decisions change); do not alter the four protected files. Gate: record the complete blockers and export result. If export fails, stop before production wiring and make the A2 scope decision below based on observed blockers.
@@ -139,8 +139,8 @@
 - **[OPEN]** The tree is based on an old `main` (`eaa7da4fb`); upstream has
   moved far ahead. Port the work instead of assuming the branch merges.
 - **[VERIFIED]** The work is published on branch `wip/gpu-density-exact-tier`
-  in [#19144](https://gitlab.com/horizon-rust/horizon/-/merge_requests/19144); the docs are
-  in [#19148](https://gitlab.com/horizon-rust/horizon/-/merge_requests/19148).
+  in [#19144](https://github.com/horizon-rust/horizon/pull/19144); the docs are
+  in [#19148](https://github.com/horizon-rust/horizon/pull/19148).
 - Next step: port rung 2, then require **0/60,000 on llvmpipe** before starting
   rungs 3–7 in the order recorded in `gpu-noise-parity-progress.md`, then Phase
   49 (startup self-test and the per-(device, driver) allowlist).

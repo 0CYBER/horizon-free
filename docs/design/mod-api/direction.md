@@ -248,4 +248,4 @@ says what stays local.
 The open work is not listed here, because a list in a page goes stale. It is on the
 [project board](https://github.com/users/arismoko/projects/1), grouped by phase, and the pinned roadmap issue
 [arismoko/horizon#771](https://github.com/arismoko/horizon/issues/771) gives the direction. A change to the mod API updates its
-catalog `doc` and the pages it affects in the same merge request, so this page and the reference follow the code.
+catalog `doc` and the pages it affects in the same pull request, so this page and the reference follow the code.

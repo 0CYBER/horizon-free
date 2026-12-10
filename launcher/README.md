@@ -321,7 +321,7 @@ SHA-256 and size the list pins; a launcher update also needs its `SHA256SUMS` si
 more than 14 days old shows "Horizon's update list is N days old". A saved list that no longer verifies stops
 new downloads (installed versions still start) until `horizon-launcher dist-reset`, which fetches it again.
 
-It also updates itself from GitLab releases tagged `launcher@X.Y.Z` (the game's are `nightly`, and
+It also updates itself from GitHub releases tagged `launcher@X.Y.Z` (the game's are `nightly`, and
 `vX.Y.Z` before 2026-10-28; neither is ever taken for the other). Before 0.2 they were `launcher-vX.Y.Z` and `vYYYY.MM.DD`:
 every 0.2 tag counts as newer than all of those ([docs/versioning.md](../docs/versioning.md)). It downloads the new build, checks it
 against the release's signed `SHA256SUMS`, and says "A new version is available" in the sidebar with
@@ -400,7 +400,7 @@ and PowerShell don't wait for a windowed program: they show the prompt again bef
 and don't set `%ERRORLEVEL%` / `$LASTEXITCODE`. Scripts that need the exit code use
 `start /wait horizon-launcher …` or `Start-Process -Wait`, or read its output through a pipe.
 
-    horizon-launcher versions [--installed]       releases on GitLab, or what is installed (* = selected)
+    horizon-launcher versions [--installed]       releases on GitHub, or what is installed (* = selected)
     horizon-launcher install <tag|latest>
     horizon-launcher remove <tag>
     horizon-launcher import-build <path> [--version <tag>] --trust-unsigned   a game program you have, as its own version

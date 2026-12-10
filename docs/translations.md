@@ -31,7 +31,7 @@ file, and `.github/workflows/crowdin.yml` is the whole sync:
 
 - a push to `main` that changes `en_us.json` uploads the English text, so a translator sees a new string the day it
   lands;
-- the nightly run (and a run by hand, which says which half to do) downloads two exports and opens one merge
+- the nightly run (and a run by hand, which says which half to do) downloads two exports and opens one pull
   request, `tooling: translations from Crowdin`: every translation into `l10n/game`, and the strings a proofreader approved
   into `l10n/game-approved`. Neither folder is committed — `tools/crowdin_import.py` reads them, writes the lang
   files and the review record, and the workflow commits the result.
@@ -91,10 +91,10 @@ get in and where a single wrong string is still reported.
 
 1. **Review a whole language**: ask in #translations for a Crowdin account and the proofreader role for your
    language. The untranslated strings, and the ones a machine wrote, are the work list; the ones you approve are
-   what the next merge request records as reviewed.
+   what the next pull request records as reviewed.
 2. **Report a wrong string**: post the language, where you saw it (screen, setting, launcher page), the current text
-   and the better text. Anyone can do this; you don't need GitLab.
-3. **A report can also land as a merge request**: a maintainer or agent changes the lang file with your wording and
+   and the better text. Anyone can do this; you don't need GitHub.
+3. **A report can also land as a pull request**: a maintainer or agent changes the lang file with your wording and
    records the checked entries as reviewed. **The same wording has to be entered in Crowdin as well** (as a
    translation, approved by a proofreader): the sync writes the game's text from the project, so a change that only
    exists in the repository is replaced by the project's text at the next run. The repository-only path stays for
@@ -107,12 +107,12 @@ get in and where a single wrong string is still reported.
 
    `--mark-reviewed` records the entries' present text, so change the text first, then mark it. It also drops
    entries the file no longer has. A code that is both a game and a launcher file (`lmo`, `szl`) needs
-   `--game-only` or `--launcher-only`. Merge requests that only change translations take no label.
+   `--game-only` or `--launcher-only`. Pull requests that only change translations take no label.
 
 ## Rules
 
 - **Only a person who speaks the language clears a mark**: a Crowdin proofreader's approval, or a wording quoted in
-  the merge request from a #translations report. Never run `--mark-reviewed` on machine-written text, and never on
+  the pull request from a #translations report. Never run `--mark-reviewed` on machine-written text, and never on
   text an AI tool rewrote, even when it reads well.
 - A new launcher string still needs an entry in every launcher lang file (`launcher/src/i18n/tests.rs` checks it),
   and a new game string falls back to English where a language lacks it. A machine translation is fine for both: it

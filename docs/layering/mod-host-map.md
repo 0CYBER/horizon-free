@@ -62,7 +62,7 @@ vocabulary crate.
 ## What a script can do
 
 - Phases 1 and 3: a move map (file → destination) is mechanical once each moved file's production references from
-  files that stay in the engine are handled, and its unit tests have a home: every phase MR lists both. The
+  files that stay in the engine are handled, and its unit tests have a home: every phase PR lists both. The
   accessors `Game` grows are listed by the scan ("to make public") and named by hand.
 - Hand design: the engine-owned render slots (phase 5) and the vocabulary split.
 
@@ -115,4 +115,4 @@ host areas by strand, and the vocabulary split) are built from the current tree,
 - locally: `python3 tools/layering/scan_engine_mod_edges.py --map target/layering/mod-host-map-tables.md` (or with
   no argument, to print them);
 - for main: the `mod-host-map` artifact of the `verify` job of the latest `checks` run on main. Only pushes to
-  main build it; merge request runs don't.
+  main build it; pull request runs don't.

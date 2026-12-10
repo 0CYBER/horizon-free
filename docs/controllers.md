@@ -828,7 +828,7 @@ shared, so gilrs keeps reading the same pad), the HID API on Windows.
   `SDL_HINT_JOYSTICK_ENHANCED_REPORTS`: "break Windows DirectInput for other
   applications"), so there a pad on Bluetooth gets no output unless
   `HORIZON_DUALSENSE_BT=1`. Doing it for everyone means reading the pad's
-  input ourselves over HID, as SDL does (a later MR). A pad on both cables is
+  input ourselves over HID, as SDL does (a later PR). A pad on both cables is
   written over USB.
 - **Writer thread.** Writes block (a Bluetooth write can take milliseconds),
   so a thread owns the pad: the game hands it the state to show and timed
@@ -1238,10 +1238,10 @@ real pad, which is how to check a change without the game.
   works out of the box.
 - Text entry uses Steam's keyboard (Steam + X).
 
-## MR plan
+## PR plan
 
 The first round (input layer, menus, glyphs and options, rumble) shipped in
-MRs #120, #129, #145 and #149. The second round, each shippable alone:
+PRs #120, #129, #145 and #149. The second round, each shippable alone:
 
 1. **Focus navigation** (this section above): focus targets and vanilla's
    arrow-key step, vanilla's focus highlight, the on-screen keyboard.
@@ -1253,5 +1253,5 @@ MRs #120, #129, #145 and #149. The second round, each shippable alone:
 4. **Launcher**: the same focus navigation in the gpui launcher.
 
 Each is tested with unit tests (focus steps, prompt contexts, report bytes),
-the injected pad and vscreen screenshots; each MR says what still needs a
+the injected pad and vscreen screenshots; each PR says what still needs a
 real controller.

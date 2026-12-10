@@ -7,10 +7,10 @@ Mods control it through typed handles and Parts, without depending on game inter
 
 ## Proposal reviewed and representation chosen
 
-[horizon-rust/horizon#5313](https://gitlab.com/horizon-rust/horizon/-/issues/5313)
+[horizon-rust/horizon#5313](https://github.com/horizon-rust/horizon/issues/5313)
 proposes ownership, collision, persistence, synchronization and rendering, and leaves
 carrier identity, residency and rotation undecided. Its maintainer comment places the
-work on the Later roadmap and explicitly calls for several merge requests.
+work on the Later roadmap and explicitly calls for several pull requests.
 Adopt its entity direction and reuse of transformed block drawing. Reject a controller
 block entity as the authoritative owner: crossing chunks must not split ownership.
 Reject a disguised vanilla entity type; reserve a game-owned protocol type with a

@@ -1,6 +1,6 @@
 # Measuring the entity tracker's send pass
 
-MR #14041 originally selected parallel sends at 16 viewers / 64 active entities.
+PR #14041 originally selected parallel sends at 16 viewers / 64 active entities.
 The isolated measurements below support a conservative 400 / 400 cutoff instead.
 
 The ignored `lan::entity::send_bench::tracker_send_benchmark` compares the serial
@@ -96,5 +96,5 @@ keeps smaller and asymmetric workloads serial and enables the parallel pass only
 in the measured crowd range. Counts between 120 and 400 were not measured; this
 is a conservative gate, not a claim to have located the exact crossover. The
 same-binary strategy comparison includes the dispatch data structures on both
-sides; it does not isolate the MR's serial-path active-index allocation from main.
+sides; it does not isolate the PR's serial-path active-index allocation from main.
 No new end-to-end TPS gain is claimed.

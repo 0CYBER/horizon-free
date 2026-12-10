@@ -87,7 +87,7 @@ prepared resources. No server and no EULA: vanilla is the client, driven by the 
 ## What it found
 
 `/setblock` notified neighbours before the shape updates, vanilla notifies after
-([#12235](https://gitlab.com/horizon-rust/horizon/-/merge_requests/12235)). Two of 48 random soups differed; after the
+([#12235](https://github.com/horizon-rust/horizon/pull/12235)). Two of 48 random soups differed; after the
 fix 144 soups (seeds 1-3, 40 ticks) are identical.
 
 ## Limits

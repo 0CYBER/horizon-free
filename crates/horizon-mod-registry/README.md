@@ -2,13 +2,13 @@
 
 The service behind the registry's submission form (`playhorizon.dev/mods/submit`). A creator signs in with GitHub and
 **lists a project by its GitHub repository and a page** (`repo` plus name, summary, licence...): the service checks that the
-repository is public and opens a merge request adding `mods/<id>.toml` to
-[horizon-rust/horizon-mods](https://gitlab.com/horizon-rust/horizon-mods), where a reviewer reads the repository once.
+repository is public and opens a pull request adding `mods/<id>.toml` to
+[horizon-rust/horizon-mods](https://github.com/horizon-rust/horizon-mods), where a reviewer reads the repository once.
 **It takes no versions for such a project**: they are the repository's GitHub releases, read and checked by that
-repository's CI with no merge request ("publish a GitHub release in <repo>", a 409). Projects listed before that
+repository's CI with no pull request ("publish a GitHub release in <repo>", a 409). Projects listed before that
 (no `repo`) can still be sent as a file: the service runs the file's own checks
 (`horizon_mod_package::index::inspect`, the signature, the entry's fields), uploads it to the `staging` release as
-`<sha256>.<extension>` and opens a merge request adding or updating the entry. Formats and rules:
+`<sha256>.<extension>` and opens a pull request adding or updating the entry. Formats and rules:
 [docs/modding/src/reference/registry-index.md](../../docs/modding/src/reference/registry-index.md).
 
 Signed-in players also rate published projects, 1 to 5 stars: one rating per GitHub account and project, which they can
@@ -31,14 +31,14 @@ is used once, to read them, and dropped. The sign-in asks for no scope.
 A submission or a rating must come from `REGISTRY_PUBLIC_URL`'s origin with the session's `X-CSRF-Token`. Six
 submissions per account and sixty in all per hour; thirty ratings per account and 600 in all. A project's owners can't
 rate it, and only projects on the registry's `main` can be rated. Only an entry's `owners` publish its updates; a key change, an icon in the repository or anything else
-is a merge request by hand.
+is a pull request by hand.
 
 ## Owner updates
 
 Only for projects with no `repo` (a project listed by its repository has no update to send). An *owner update*: the
 submitter's GitHub ID is in the entry's `owner_ids` on the registry's `main`, and the only change to the entry is one
 new version (key, owners, icon, kind, id, name, summary, description, authors, licence and source as they were; a
-signature when the entry has a key). Then, and only when `REGISTRY_UPDATE_KEY` is set, the merge request's body ends
+signature when the entry has a key). Then, and only when `REGISTRY_UPDATE_KEY` is set, the pull request's body ends
 with a trailer and it gets the label `owner-update`:
 
 ```
@@ -55,8 +55,8 @@ hmac: <hex HMAC-SHA256 with REGISTRY_UPDATE_KEY of "owner-update-v2\n<id>\n<vers
 ```
 
 horizon-mods' `owner-update` workflow doesn't read the trailer: it merges an owner's update without a reviewer only
-when the merge request was opened by an account in the entry's `owner_ids` (its README says which kinds). The form's
-merge requests are opened by the bot, so every one of them, owner update or not, waits for a reviewer; the trailer and
+when the pull request was opened by an account in the entry's `owner_ids` (its README says which kinds). The form's
+pull requests are opened by the bot, so every one of them, owner update or not, waits for a reviewer; the trailer and
 the label tell the reviewer what the form checked.
 
 A refused submission is always `{error}` JSON, sent once the upload is over (a browser still sending when the answer
@@ -88,7 +88,7 @@ REGISTRY_PUBLIC_URL=http://localhost:4173 REGISTRY_SESSION_KEY=... GITHUB_CLIENT
 
 ### The bot: a GitHub App or a token
 
-The service writes to horizon-mods as its bot: with `GITHUB_BOT_TOKEN` its merge requests are opened by the token's
+The service writes to horizon-mods as its bot: with `GITHUB_BOT_TOKEN` its pull requests are opened by the token's
 owner, and as a GitHub App by `<app-slug>[bot]`. The App is the horizon-rust organization's, installed on
 horizon-mods only, and is not the App horizon-mods' `owner-update` workflow merges with (`vars.REGISTRY_APP_ID`
 there): that one may merge past the review rule, and the website's service needs no such right. Both, App and
@@ -97,7 +97,7 @@ token, need these repository permissions:
 | Permission | For |
 | --- | --- |
 | Contents: read and write | the entry and `revoked.toml` on `main`, a submission's branch (refs, compare) and its commits, the `staging` release and its uploads, native-build releases |
-| Merge requests: read and write | finding a branch's open merge request, opening it, its `owner-update` or `owner-edit` label |
+| Pull requests: read and write | finding a branch's open pull request, opening it, its `owner-update` or `owner-edit` label |
 | Actions: read and write | starting `native-build.yml` for a prebuilt request |
 | Metadata: read | every App has it |
 
@@ -105,7 +105,7 @@ With all three `REGISTRY_APP_*` set, the service signs a JWT with the key (ten m
 installation token (an hour) and replaces that token ten minutes before it ends, or right away when GitHub refuses
 it (one retry a call). The log at start names the bot (`as the GitHub App <id>` or `as GITHUB_BOT_TOKEN`), never a secret. To switch,
 put the key file where the service user can read it (mode 0400), add the three variables to the environment file and
-restart: `GITHUB_BOT_TOKEN` may stay. To switch back, remove the three variables and restart. A merge request opened
+restart: `GITHUB_BOT_TOKEN` may stay. To switch back, remove the three variables and restart. A pull request opened
 before the switch keeps its author.
 
 Native build dispatches also need to read commit comparisons in `horizon-rust/horizon` as the

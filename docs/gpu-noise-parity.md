@@ -2,8 +2,8 @@
 
 > **These probes are not in this checkout.** `density_program_probe`,
 > `wgpu_perlin_probe` and `tools/perlin_spirv_probe.sh` live in
-> [#19144](https://gitlab.com/horizon-rust/horizon/-/merge_requests/19144), and
-> [#19146](https://gitlab.com/horizon-rust/horizon/-/issues/19146) is the task
+> [#19144](https://github.com/horizon-rust/horizon/pull/19144), and
+> [#19146](https://github.com/horizon-rust/horizon/issues/19146) is the task
 > that ports the rung-2 part to `main`. The commands below become runnable only
 > once those files and their example registrations exist here.
 

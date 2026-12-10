@@ -93,7 +93,7 @@ reads the pack; what is left is the GUI scaling types and the core shaders, plus
 | Gap | Size | Where |
 | --- | --- | --- |
 | GUI scaling `tile`, `stretch` | small | `ui.rs` |
-| Remaining core shader draw paths | large | [#13218](https://gitlab.com/horizon-rust/horizon/-/issues/13218), [#19495](https://gitlab.com/horizon-rust/horizon/-/issues/19495) |
+| Remaining core shader draw paths | large | [#13218](https://github.com/horizon-rust/horizon/issues/13218), [#19495](https://github.com/horizon-rust/horizon/issues/19495) |
 
 ### Font textures visible to core shaders
 

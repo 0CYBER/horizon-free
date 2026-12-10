@@ -7,17 +7,17 @@
 
 This work is the **vanilla account Friends overlay**: account friends, incoming/outgoing
 requests, presence and notifications. **Play with Friends** is Horizon's separate invite-code
-host/share feature. Its approved migration spec [#14167](https://gitlab.com/horizon-rust/horizon/-/issues/14167)
+host/share feature. Its approved migration spec [#14167](https://github.com/horizon-rust/horizon/issues/14167)
 is not approval for this overlay.
 
-MR [#14224](https://gitlab.com/horizon-rust/horizon/-/merge_requests/14224) contains the old combined
+PR [#14224](https://github.com/horizon-rust/horizon/pull/14224) contains the old combined
 implementation (about 4,090 insertions across 21 files). Keep it intact as historical work, not
-as the base for new implementation MRs. This proposal does not close, rewrite or supersede that
-MR by itself. Do not copy its 2,215-line overlay module into one new MR.
+as the base for new implementation PRs. This proposal does not close, rewrite or supersede that
+PR by itself. Do not copy its 2,215-line overlay module into one new PR.
 
-The actionable MR list, estimates, module boundaries and acceptance cases are in
+The actionable PR list, estimates, module boundaries and acceptance cases are in
 [the source-grounded split checklist](friends-overlay-part2-split.md). That checklist replaces
-the earlier single, open-ended "list and request behaviour" MR scope.
+the earlier single, open-ended "list and request behaviour" PR scope.
 
 ## Ownership and entry decisions
 
@@ -67,7 +67,7 @@ UI remains an engine overlay, not a generic `Page`/`Row` form.
    invite resolver availability. Check layout, keyboard/controller navigation, and narration in
    each affected menu before switching its icon.
 
-Backend, widget and rendering preparations can be designed separately. Their MRs still require
+Backend, widget and rendering preparations can be designed separately. Their PRs still require
 approval of this spec; no public partially implemented account overlay is enabled along the way.
 
 ## Observable contract from the local 26.3 sources
@@ -120,17 +120,17 @@ use a sibling toast module for account notifications rather than embedding it in
 
 The split checklist names explicit backend/notification/face steps and **eight UI work
 packages**, then separate pause/title/global-shortcut integrations. No "remaining core UI"
-catch-all MR is allowed. Each package must name its production consumer, dependencies and
+catch-all PR is allowed. Each package must name its production consumer, dependencies and
 non-goals. Preparatory stacked steps may be internally exercised without enabling the public
 entry, but must build and be reviewable; no dead-code allowances or advertised partial parity.
 
 Budgets are estimates from old implementation responsibilities, not measured candidate diffs.
-Before opening each MR measure additions, deletions, non-test code and hook/glue changes on its
+Before opening each PR measure additions, deletions, non-test code and hook/glue changes on its
 actual base. New code plus integration must remain around 500 lines; if not, return to the spec
 with a narrower independently reviewable behaviour. File partitioning alone is not a split.
 
 Where no small
-existing seam exists, first propose a **separate pure-move MR** with before/after equivalence;
+existing seam exists, first propose a **separate pure-move PR** with before/after equivalence;
 never hide a relocation inside a parity fix. Keep `hud.rs`'s legitimate NUL bytes intact using
 Read-before-edit and an anchored binary patch under `.local` if it is eventually modified.
 
@@ -144,7 +144,7 @@ Use the current manifests to choose test targets. On the inspected main,
 `cargo test -p horizon-client --bin horizon-client ...` matching zero tests does not validate
 pause routing. Verify a nonzero match count for the actual library/module filter.
 
-For each implementation MR:
+For each implementation PR:
 
 - Run formatting, affected-package checks, clippy with warnings denied, focused behavioural
   tests and the current `tools/pr_ready.py --base upstream/main` procedure. Disclose `--quick`
@@ -177,4 +177,4 @@ regression coverage. Generic pages v2 availability does not by itself resolve th
 This proposal and the split checklist need maintainer approval. Do not open the implementation
 series merely because docs CI passed or `run-parity` was added. Do not close #14224, replace its
 history, push the isolated merge result, or change another contributor's branch as part of
-preparing the plan. Every later MR links the accepted spec and its exact work-package ID.
+preparing the plan. Every later PR links the accepted spec and its exact work-package ID.

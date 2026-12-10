@@ -1,13 +1,13 @@
 # The shader API 0.2 frame: phases, coverage and room to grow
 
-Design for [#16126](https://gitlab.com/horizon-rust/horizon/-/issues/16126), after approval from the HDR lead.
+Design for [#16126](https://github.com/horizon-rust/horizon/issues/16126), after approval from the HDR lead.
 Shader API 0.2 is experimental. Change its two defaults now, with no new API line or compatibility route.
 This note specifies the intended contract. It does not claim that the executor already implements it.
 
 **Status: proposed.** Written against main plus the open HDR work (the entity stage #15942 and the
 `horizon_hdr` pack #16113). The tracing extensions are proposals in
-[#15624](https://gitlab.com/horizon-rust/horizon/-/issues/15624) and
-[#16011](https://gitlab.com/horizon-rust/horizon/-/issues/16011).
+[#15624](https://github.com/horizon-rust/horizon/issues/15624) and
+[#16011](https://github.com/horizon-rust/horizon/issues/16011).
 
 ## The frame's order (in now)
 
@@ -177,7 +177,7 @@ Raw draws own their shading and must follow `hdr-passes.md`. Give raw-hook event
 scene/display phase, paper-white units, R/O sizes, jittered/unjittered matrices and history-reset information.
 An RGBA16F format alone does not say gamma or linear, or whether the curve already ran. Never guess from pack
 presence. Keep the existing late `WorldDrawn` at a documented phase; a new earlier hook is a separate capability.
-That hook and mod API changes are their own merge requests, not part of this one.
+That hook and mod API changes are their own pull requests, not part of this one.
 `ExternalPipeline` remains internal and is not the mod interface. World-warp pipelines currently replace pack
 material shading; composable warped lighting/motion is a separate follow-up, not fixed by this note.
 
@@ -287,16 +287,16 @@ FSR may be an in-repo backend, DLSS remains an optional native mod under CONTRIB
 | Physical units / wide colour | **No:** change 1.0 from paper white to nits or install an engine light model. **Additive later:** serve #14584 BT.2020 once all outputs/HUD paths work. No HDR10-to-BT.2020 conversion twice. |
 | Hidden outputs | **No:** implicit fragment depth, raw acceleration structures, arbitrary bind groups, output transfer encoding by packs, or unbounded allocation. These defeat engine ownership, portability or the coverage contract. |
 
-## Merge requests, in dependency order
+## Pull requests, in dependency order
 
-Sizes are estimated **added plus removed source lines per MR**, leaving room below 500; not measured diffs.
+Sizes are estimated **added plus removed source lines per PR**, leaving room below 500; not measured diffs.
 Documentation and separate fixtures are additional. Re-split a row if actual churn exceeds its range.
 This is the phase/coverage design's slice of #16126, not a new estimate of its entire default-look migration.
 
 | Row | Reviewable change | Size / dependency / place in #16126's plan |
 | --- | --- | --- |
 | 1 | Land this contract and reconcile #14035's old “replace world_post” wording; keep API experimental. | Docs only; before implementation (this note). |
-| 2 | Finish #14680's native `ExternalPipeline` adapter without changing pictures. Split neutral layer, scene and mapping hooks across MRs. | 3–5 × 250–450; #16126 step 5, after its M6 prerequisites. A pure file move may be separate under M6's exception. |
+| 2 | Finish #14680's native `ExternalPipeline` adapter without changing pictures. Split neutral layer, scene and mapping hooks across PRs. | 3–5 × 250–450; #16126 step 5, after its M6 prerequisites. A pure file move may be separate under M6's exception. |
 | 3 | Split native scene-chain execution from pure output mapping, preserving existing behaviour first. | 250–400; after 2. Entry seam for #16011 item 4. |
 | 4 | Switch final post to R; add pass/O sizes and AA ownership; route spatial resolve/FXAA/CAS; migrate both packs and reference. | 300–450; after 3; breaking change 1, replaces #16126 step 6's opt-in. |
 | 5 | Make one jitter/camera snapshot; add actual/unjittered/previous matrices and history validity; enable pack temporal jitter. | 300–450; after 4; first part of #16126 step 7. |
@@ -307,7 +307,7 @@ This is the phase/coverage design's slice of #16126, not a new estimate of its e
 | 10 | Analytic gradients; native visibility material resolve; surface output; IDs/pages; backend/fallback integration, each separately. | 5 × 200–450; after rows 8 and 9. Remaining visibility work in #16126 step 14. No displaced-triangle IDs in this slice. |
 | 11 | Environment API/check/reference; celestial callers; cloud/OIT callers; lightning/beam/additive callers, each separately. | 4 × 200–450; after row 2; #16126 step 9, replacing the proposed glow name. |
 | 12 | Raw render-hook encoding/phase descriptors in the mod fork, with explicit late-hook semantics. | 150–300; after phase contract; coordinate with 2. Not a public `ExternalPipeline` API. |
-| 13 | Resource-post retained depth and order; per-output tone mapping/capture, separately. | 2 × 250–450; after 6; #16126 step 12. Do not fold the hand-layer redesign into these MRs. |
+| 13 | Resource-post retained depth and order; per-output tone mapping/capture, separately. | 2 × 250–450; after 6; #16126 step 12. Do not fold the hand-layer redesign into these PRs. |
 | 14 | Feed resolved light to generation; map real/made outputs identically; encoding/history integration, separately. | 3 × 200–400; after 6/13; #16126 step 13. Hold off jittered/deformed geometry combinations whose motion is invalid. |
 
 Only docs/API design, #16126's existing steps 1–4 and the coverage rule (row 7) proceed before the executor adapter. Runtime rows above
@@ -316,10 +316,10 @@ support before their caller lands. The environment API can be reviewed earlier, 
 The coverage default enables optimizations; it does not implement compact input expansion or visibility resolve.
 Complete the rest of #16126 (posing/items/OIT, composed light, fog/fade, target reuse, capture replay and bundling)
 before its step 16 flips the default. #16011 items 1/2 can continue independently; item 3 follows entity rendering.
-Typed kept resources, compute, entity maps, guides and pack-owned temporal upscaling get separate designs/MR
+Typed kept resources, compute, entity maps, guides and pack-owned temporal upscaling get separate designs/PR
 budgets under #16011/#12918. Do not make their implementation a prerequisite for a static bundled look.
 
-Every behavioural MR needs focused checker/GPU evidence. Retain no-pack SDR identity and the stated look-gate
+Every behavioural PR needs focused checker/GPU evidence. Retain no-pack SDR identity and the stated look-gate
 limits. Check both storage encodings, 50/100/150% scale, above-white light, cutouts and transparency.
 Use moving sequences for jitter, entities, cuts, reloads and generation; still frames cannot accept temporal work.
 Metal must show that its actual opaque pipeline contains no reachable discard and that HSR benefits it.

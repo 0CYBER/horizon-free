@@ -5,7 +5,7 @@ without a restart wherever one can be avoided. This note says what can change li
 restart, how the in-game browser installs, and which native-mod path gets a code change from "minutes, then
 restart" to seconds. It builds on the registry v2 ([registry-v2.md](registry-v2.md)), the content mods of
 [mods.md](../mods.md), the native mods of [native-mods.md](../native-mods.md) and the plan in
-[#7386](https://gitlab.com/horizon-rust/horizon/-/issues/7386).
+[#7386](https://github.com/horizon-rust/horizon/issues/7386).
 
 ## Where things stand
 
@@ -78,7 +78,7 @@ running world's tables, caches and connections all hold the old numbering, so a 
 4. Reopen the same world, at the same place.
 
 The cost is a world's load, about what the player waits for when opening it from the title screen. Two things keep
-this step out of the first MRs:
+this step out of the first PRs:
 
 - **Process-wide tables are set once.** Mob effects (`potions::MOD_EFFECTS`), thrown entity types
   (`projectiles::THROWN_TYPES`), mod menu types, living entity types and native component types
@@ -170,7 +170,7 @@ A native mod's code is in the game's binary. What can be made fast:
   interface is generated at build time). It would give native speed and run-time loading, but no sandbox and no
   sound unload. We don't build it.
 - **C and E are arismoko's work, and we build on it.** The fork has the `dylib` loader (#797), its acceptance harness
-  (#798) and the wasm runtime. They merge upstream through their own MRs; Horizon's side is to keep the hook catalog
+  (#798) and the wasm runtime. They merge upstream through their own PRs; Horizon's side is to keep the hook catalog
   and `Hooks` dispatch shaped so both can sit behind it.
 - **A is the biggest win for the least risk, now.** Turning a native mod on or off is the common case (trying a mod,
   finding a conflict, a modpack switch), and it needs no compiler at all while the mod is in the build. Step one
@@ -214,7 +214,7 @@ Nothing in this note widens what a mod can do.
 - The browser fetches only the index, the registry's release assets (`horizon_mod_package::index::FILE_HOST`) and, later,
   the registry's own mirrored images. It never follows a project's own links.
 
-## Plan, small MRs
+## Plan, small PRs
 
 1. This note.
 2. The in-game browser and install, for content mods (#10104).

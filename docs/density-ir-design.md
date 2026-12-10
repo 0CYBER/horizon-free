@@ -1,9 +1,9 @@
 # Density program IR design
 
 > **Status: unmerged prototype.** This describes the code in
-> [#19144](https://gitlab.com/horizon-rust/horizon/-/merge_requests/19144), not current
+> [#19144](https://github.com/horizon-rust/horizon/pull/19144), not current
 > `main`. The one claimable next step is
-> [#19146](https://gitlab.com/horizon-rust/horizon/-/issues/19146). Read the
+> [#19146](https://github.com/horizon-rust/horizon/issues/19146). Read the
 > per-phase evidence in `gpu-noise-parity-progress.md` first.
 
 This document is the design source of truth for a small, additive density
@@ -186,4 +186,4 @@ Phase 48 measured the default vanilla overworld router on the WIP branch:
 229 reachable `final_density` nodes, 136 supported, **93** blockers, and still
 **0 of 8** router fields exported. That is a branch measurement, not a result
 for current `main`; repeat it as part of
-[#19146](https://gitlab.com/horizon-rust/horizon/-/issues/19146).
+[#19146](https://github.com/horizon-rust/horizon/issues/19146).

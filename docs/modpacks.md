@@ -402,7 +402,7 @@ events a mod listens to and the capabilities it uses. A listener is an `@Subscri
 parameter, or a method reference or lambda that takes one event
 (`NeoForge.EVENT_BUS.addListener(this::onTick)`). It looks each name up in the hook catalog's
 `neoforge` names, generated at build time from the Rust hook declarations (see the
-[hook notes](https://gitlab.com/horizon-rust/horizon/-/tree/main/crates/horizon-mod-vocab/src/hooks)). An optional JSON
+[hook notes](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks)). An optional JSON
 file with `hooks` entries containing `name` and `neoforge` can replace those labels for a report.
 Over a folder of jars it ranks the names by how many mods use them. Each name gets one of eight answers:
 
@@ -419,7 +419,7 @@ Over a folder of jars it ranks the names by how many mods use them. Each name ge
 - none.
 
 The load-phase events follow the modding book's
-[load phases](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/concepts/load-phases.md).
+[load phases](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/load-phases.md).
 `FMLCommonSetupEvent`'s work goes in `Hooks::register`, then the first server reload.
 `FMLLoadCompleteEvent`'s goes after the initial config and before `server_about_to_start`.
 `FMLDedicatedServerSetupEvent`'s goes in `server_about_to_start`, when its `dedicated` flag is set.
@@ -816,7 +816,7 @@ Two cases the oracle fills in:
     structure set, so where the set now picks it, it takes the place of a statue or a house:
     1 fountain at seed 1234 and 3 at seed 2 in chunks -64..63, one with a child piece.
 
-  With every structure MR above, the same square (seed 1234, chunks -64..63) holds 362
+  With every structure PR above, the same square (seed 1234, chunks -64..63) holds 362
   overworld starts with 22,026 pieces. CTOV has 7, Better Dungeons 72 and Better Ocean
   Monuments 3, and vanilla's monuments are gone as YUNG's mod has them. In the Nether there
   are 512 starts, up from 322: Moog's Nether Structures 147, Repurposed's Nether structures
@@ -845,7 +845,7 @@ budget allows:
   harness, [modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md), the ports of its dependencies, and the mod's public
   documentation. Never its code: the agent doesn't decompile, read or quote it.
 - **Output:** a native mod, a horizon-mixins bundle started from
-  [horizon-native-mod-template](https://gitlab.com/horizon-rust/horizon-native-mod-template), and its `.hmod`.
+  [horizon-native-mod-template](https://github.com/horizon-rust/horizon-native-mod-template), and its `.hmod`.
 - **Loop:** write → build → run the harness → read the differences → fix, until the harness
   passes or the agent reports what blocks it. Usually that is a place in the game's code the
   mixins can't reach yet, which becomes an issue ("needs a scheduled-tick hook point"), the way version ports

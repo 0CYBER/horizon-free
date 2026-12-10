@@ -3,14 +3,14 @@
 Companion to [the proposed spec](friends-overlay-part2.md). **Local proposal, not maintainer
 approval or implementation.** Reviewed against local 26.3 sources on 2026-11-11; latest fetched
 main was `1405044d0996d37f850f5ab0dec02bab43d4945f`. Requery integration dependencies before
-starting code. This checklist does not authorize changing #14224 or another contributor's MR.
+starting code. This checklist does not authorize changing #14224 or another contributor's PR.
 
 ## How to use this list
 
 - `V/` means the local decompiled `net/minecraft/client/` reference tree. Names and method/line
-  anchors below locate evidence; do not commit that tree or copy Java source into the MR.
+  anchors below locate evidence; do not commit that tree or copy Java source into the PR.
 - `R/` means `crates/horizon-client/src/`; `S` means
-  `crates/horizon-client-render/src/social.rs`. Old Rust line ranges refer to MR #14224 at
+  `crates/horizon-client-render/src/social.rs`. Old Rust line ranges refer to PR #14224 at
   `fab141996690de2816e8758dabb2c13a1fe7ab16`, not the new implementation baseline.
 - Size columns are **estimated production-code review budgets**, including hook/glue edits;
   report tests, additions and deletions separately as well. They are not measured candidate
@@ -19,7 +19,7 @@ starting code. This checklist does not authorize changing #14224 or another cont
   on an explicit stack before public activation; never publish a partially functional entry,
   suppress dead-code warnings, or call an unconnected drawing helper complete.
 - New implementation branches start from a recorded main/dependency SHA after spec approval.
-  Earlier merged work must not reappear in the next MR's review diff.
+  Earlier merged work must not reappear in the next PR's review diff.
 
 ## Existing-backend structure prerequisites
 
@@ -36,10 +36,10 @@ private submodules serve existing production callers without adding unused APIs.
 | R3 | `social/presence.rs` | PresenceHandler state, privacy policy and client-driven lifecycle. |
 | R4 | `social/manager.rs` | PlayerSocialManager flags, enablement, settings and action facade. This is a required separate module, not an optional empty shell. |
 
-Measure additions plus deletions, tests and glue for each MR; moving 800 lines is not a small
+Measure additions plus deletions, tests and glue for each PR; moving 800 lines is not a small
 change because its net line count is zero. Keep each review around 500 changed lines and base
 it on the preceding landed step. A local stack is not permission to publish cumulative main
-MRs. Preserve public paths, existing tests, singleton ownership, lock boundaries, thread count,
+PRs. Preserve public paths, existing tests, singleton ownership, lock boundaries, thread count,
 request order and completion timing. Necessary visibility changes stay within the private
 module tree. Do not conceal cache, parsing or action fixes inside a relocation.
 
@@ -48,7 +48,7 @@ callers, state ownership, producer/consumer paths, tail assignments, errors, con
 start/stop/exit. Record matches, concrete differences and unverified cases before continuing
 Part 2. The preserved monolithic lock/state may still cross module responsibilities: physical
 separation alone is not a claim of complete architectural or behavioural parity. Fix audit
-findings in separate scoped MRs; do not expand the pure moves or silently drop existing tests.
+findings in separate scoped PRs; do not expand the pure moves or silently drop existing tests.
 
 B1's generation, events and action results need real U2/T2 consumers and an agreed delivery
 contract. A public getter or queue used only by a temporary fixture is not production wiring.
@@ -68,7 +68,7 @@ maintainer spec approval
 ```
 
 The arrows describe prerequisites, not parallel writes to the same files. One integrator owns
-shared model/layout contracts. P0, F0, W0 and T0 are conditional preparatory MRs: reuse a
+shared model/layout contracts. P0, F0, W0 and T0 are conditional preparatory PRs: reuse a
 sufficient existing interface instead of introducing a redundant one.
 
 ## Backend, notifications and faces
@@ -79,7 +79,7 @@ sufficient existing interface instead of introducing a redundant one.
 | T0 / 120-240 | Correct reusable SystemToast wrapping/height and reset contract in `R/toasts.rs` or a small sibling module, retaining existing consumers. | Friend events and screen state. | `SystemToast` splits at 200px, width max(160,max line)+30, variable height; token reset changes display timer, not slide. Long translated title/message and reset during slide are required cases. |
 | T1 / 150-280 | FriendToast rendering/update in `R/toasts/friends.rs` (candidate), using existing Slide and default-face callback. | Global queue ownership and arbitrary caps. | `V/gui/components/toasts/FriendToast.java:35-60,100-102`: 160 width, inset30/7, height10+max(lines,2)*11; sent without profile, other supported kinds with profile. Notification Time and fully-visible duration tested separately from slide. |
 | T2 / 250-450 | Connect B1/T1 to **one client-owned toast lifecycle**; update/draw/handoff in new `R/game/friend_notifications.rs` and startup/title adapters. Reuse actual global ownership/slots if available. | A second screen-local ToastManager, host/share state. | `ToastManager.java:38-113`: closed overlay and title->world handoff do not lose entries; slots release before assignment; queued entries do not age; token lookup covers visible+waiting; F1 still expires; visibility/custom sound arbitration remains global. If slot/ownership integration alone exceeds the budget, stop and propose a separate allocator step before this one. |
-| F0 / 120-240 | If needed, a separate pure-move/generalized sprite allocation seam supporting current atlas consumers. Candidate small sibling of HUD atlas code. | Friend behaviour or capacity changes in a relocation MR. | Current world/Realms slots and pixels stay identical; `hud.rs` does not grow. Read its binary region first and preserve legitimate NUL; helper under `.local`, never tracked. |
+| F0 / 120-240 | If needed, a separate pure-move/generalized sprite allocation seam supporting current atlas consumers. Candidate small sibling of HUD atlas code. | Friend behaviour or capacity changes in a relocation PR. | Current world/Realms slots and pixels stay identical; `hud.rs` does not grow. Read its binary region first and preserve legitimate NUL; helper under `.local`, never tracked. |
 | F1 / 220-400 | Friend face resolver/upload/fallback in `R/friends_overlay/faces.rs`; one shared loader across opens/rows/toasts, bounded GPU residency separate from resolution data. | Fixed32 capacity presented as vanilla, service errors for skin failures. | `V/gui/components/PlayerFaceExtractor` and `V/renderer/PlayerSkinRenderCache`: partial/default profile head+hat while unresolved, later correct skin, reload/device recovery reupload, no world/Realms texture overwrite. Rows beyond GPU capacity still have usable controls. |
 
 **B1 cautions:** the old Rust 64-entry pop-front queue can discard action failures. Vanilla
@@ -93,7 +93,7 @@ ceil(height/32) occupancy; do not assume the former is slotIndex*32. The first v
 transition in each global update gets in/out sound eligibility, not "the first friend toast"
 or "only the first transition in a toast's lifetime". Custom sounds are a separate dedup path.
 
-## Eight UI work packages (no 2,215-line core MR)
+## Eight UI work packages (no 2,215-line core PR)
 
 All candidate modules below are under `R/friends_overlay/`. Keep `mod.rs` a small coordinator.
 These packages port coherent behaviours from vanilla; old ranges help estimate responsibilities,
@@ -138,7 +138,7 @@ Screen. Test/preview consumers must exercise the actual modules without exposing
   scrolling/blink; SENDING disables editing and duplicate send; successful result clears input
   and follows vanilla LOADING/refresh transition, failed result preserves it. Profile copy
   includes tooltip and the vanilla RTL profile-row ordering.
-- **Exclude:** generic Caret changes hidden in this MR. If an existing helper needs a generic
+- **Exclude:** generic Caret changes hidden in this PR. If an existing helper needs a generic
   fix, W0 first covers its existing consumers; do not duplicate a second editor.
 
 ### U4 — friend row, presence projection and removal (250-420)
@@ -217,12 +217,12 @@ Screen. Test/preview consumers must exercise the actual modules without exposing
 
 ## Host adapters: independently reviewable, separate from UI logic
 
-These are engine integration MRs, not Play with Friends host code. They require U1..U8 plus T2
+These are engine integration PRs, not Play with Friends host code. They require U1..U8 plus T2
 and approval of the [entry allocation](friends-overlay-part2.md#ownership-and-entry-decisions).
 I1 also requires the replacement Play with Friends pause row; I2 requires the replacement Join a
 Friend Multiplayer entry and the approved disposition of non-join `Place::Title` pages.
 Implement and verify each replacement extension route before its icon switch. Until then,
-preserve the current routes. Each integration MR must say which public behaviour it enables
+preserve the current routes. Each integration PR must say which public behaviour it enables
 and must not ship disabled buttons or placeholder flows as completed parity.
 
 | ID / budget | Allowed files and reference | Acceptance / non-goals |
@@ -235,7 +235,7 @@ and must not ship disabled buttons or placeholder flows as completed parity.
 
 ## Coverage and publication checklist
 
-- [ ] Every reference in an implementation MR was actually reread, including its callers;
+- [ ] Every reference in an implementation PR was actually reread, including its callers;
   distinguish vanilla requirements, old-port defects and Rust-only resource policies.
 - [ ] Per-step reviewed diff stays around500 production lines **with integration**, and full
   additions/deletions are reported. Budget overflow returns to the spec before publication.
@@ -252,8 +252,8 @@ and must not ship disabled buttons or placeholder flows as completed parity.
 - [ ] `friends_integration` is only a host/guest overlap guard, not account-overlay proof.
   Dedicated account-social fixture/oracle coverage must be agreed and accurately scoped.
 - [ ] Preserve existing tests. Archive temporary probes under `.local`; settle required
-  permanent regression harness changes before opening implementation MRs.
+  permanent regression harness changes before opening implementation PRs.
 - [ ] Obtain actual UI screenshots/live-account acceptance where required; a source review,
   fake-service state test or draw-without-panic run is not end-to-end/visual acceptance.
-- [ ] No automatic GitLab post, implementation claim, old-MR closure, force-push or update to
+- [ ] No automatic GitHub post, implementation claim, old-PR closure, force-push or update to
   the isolated merge branch from this document-only planning task.

@@ -28,12 +28,12 @@ no Microsoft sign-in"); release builds have it.
    `api.minecraftservices.com/authentication/login_with_xbox` (HTTP 403, "Invalid app registration")
    until Mojang approves them. Apply with the form linked from https://aka.ms/mce-reviewappid
    (Minecraft Java "App ID review"), giving the client ID above, the app name, the project URL
-   (https://gitlab.com/horizon-rust/horizon) and a short description ("open-source Minecraft Java
+   (https://github.com/horizon-rust/horizon) and a short description ("open-source Minecraft Java
    Edition client written in Rust; signs players in to join online-mode servers"). Approval takes
    days to weeks; sign-in fails at the Minecraft step with "This app is not approved by Mojang yet"
    until then.
 3. **Where the ID goes**:
-   - Release builds: the GitLab repository variable (not a secret: client IDs are public)
+   - Release builds: the GitHub repository variable (not a secret: client IDs are public)
      `HORIZON_MSA_CLIENT_ID`; the launcher's build reads it with `option_env!` at compile time.
    - Any build, at run time: the environment variable `HORIZON_MSA_CLIENT_ID` overrides the built-in
      value (empty or unset = not configured).
@@ -366,7 +366,7 @@ X.509 key parsing, AES/CFB8 vectors (already in `horizon-protocol`), the session
 age, deletion), the error mapping. Launcher: the whole token chain against a local mock of the
 Microsoft, Xbox and Minecraft endpoints, and the keychain abstraction with an in-memory backend.
 
-## MR plan
+## PR plan
 
 - (a) Game: online-mode handshake, encryption, session join, session file, harness (15/15 checks
   against vanilla 26.3 on macOS).

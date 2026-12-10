@@ -2,7 +2,7 @@
 
 The `hot-paths` workflow measures the game's hot paths when a maintainer dispatches it, on a machine that holds the
 prepared resources, and prints the measurement in the run's summary. It measures; it never judges: nothing in it fails on a
-slow result, it never runs on a merge request or on a schedule, and no contributor has to run it. It records nothing:
+slow result, it never runs on a pull request or on a schedule, and no contributor has to run it. It records nothing:
 keep the results of two runs to compare them (below).
 
 ## What is measured

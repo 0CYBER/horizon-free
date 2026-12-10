@@ -1,7 +1,7 @@
 # The release
 
 Every SDK is the release `sdk-<build id>` of this repository, at
-`https://gitlab.com/horizon-rust/horizon/-/releases/sdk-<build id>/downloads/<file>`. Its files:
+`https://github.com/horizon-rust/horizon/releases/download/sdk-<build id>/<file>`. Its files:
 
 {{#sdk-assets}}
 
@@ -19,7 +19,7 @@ This describes the restored publication contract, not a claim that every main co
 Publication follows code-owner review and green checks/parity on the exact main SHA. A build without its signed,
 complete `sdk-<build id>` release is unavailable for native builds; the launcher does not rebuild the game to fill
 the gap. Maintainers can exercise the complete route without publishing with
-`glab ci run --branch main --variables WORKFLOW:prebuilt-game` (dry run by default).
+`gh workflow run prebuilt-game.yml --ref main` (dry run by default).
 
 ## Which slices a build needs
 

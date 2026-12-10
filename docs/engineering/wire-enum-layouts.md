@@ -7,7 +7,7 @@ module, require no central manifest or generated-test edit. Discovery uses
 qualified module identities and checks that every active frozen pin still exists.
 Deleting a required guard fails against the separate frozen identity inventory.
 Removing a type or its fieldless Wire derive is not a hash regression: remove its
-matching entries from both fixture files in the SAME MR as the source change and
+matching entries from both fixture files in the SAME PR as the source change and
 record the identity in the manifest's `retired_identities`. Retiring an enum that
 still derives fieldless Wire is rejected. The retirement list is not a type
 registry and is never extended for new enums. The two keyframe animation enums

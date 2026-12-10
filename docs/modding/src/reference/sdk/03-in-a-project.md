@@ -37,7 +37,7 @@ pin. Wherever a build is given, these forms are accepted:
 | `nightly` | The current Nightly's build. |
 | `nightly-YYYY-MM-DD` | That day's Nightly's build. |
 | 40 hex digits | That build. |
-| 7 to 39 hex digits | The one SDK whose build id starts with them, among the releases listed: this repository's 100 newest on GitLab, or a folder base's entries. Another URL base takes the full sha only. |
+| 7 to 39 hex digits | The one SDK whose build id starts with them, among the releases listed: this repository's 100 newest on GitHub, or a folder base's entries. Another URL base takes the full sha only. |
 
 A Nightly name is read from `<base>/<name>/sdk.json`. A Nightly whose build has no SDK says so, and asks for a build
 that has one.

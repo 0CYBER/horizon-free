@@ -99,8 +99,8 @@ callee without arguments: `autosave_interval` or `self.next_autosave_interval`. 
 | `$operation` | The selected call, as `impl FnOnce(args) -> result` (`WRAP_OPERATION`); the last binding. |
 | `$local:NAME:N`, `$local_ref:NAME:N`, `$local_mut:NAME:N` | The `N`th local named `NAME` in the body, from 0: by value, `&` or `&mut`. |
 
-horizon-mixins documents every kind and binding in full: [Mixin API](https://gitlab.com/horizon-rust/horizon-mixins/-/blob/main/docs/mixin-api.md)
-and [advanced injections](https://gitlab.com/horizon-rust/horizon-mixins/-/blob/main/docs/advanced-injections.md).
+horizon-mixins documents every kind and binding in full: [Mixin API](https://github.com/horizon-rust/horizon-mixins/blob/main/docs/mixin-api.md)
+and [advanced injections](https://github.com/horizon-rust/horizon-mixins/blob/main/docs/advanced-injections.md).
 Read these files at the `mixins` revision pinned in your manifest when checking tool-specific syntax.
 
 ## Naming the target

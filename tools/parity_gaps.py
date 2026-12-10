@@ -59,7 +59,7 @@ def fetch() -> list[dict]:
 def block(lists: list[dict]) -> str:
     still = sum(l["open"] for l in lists)
     total = still + sum(l["closed"] for l in lists)
-    parts = "; ".join(f"{l['area']} [{l['open']}](https://gitlab.com/{REPO}/-/issues/{l['number']})"
+    parts = "; ".join(f"{l['area']} [{l['open']}](https://github.com/{REPO}/issues/{l['number']})"
                       for l in sorted(lists, key=lambda l: -l["open"]))
     return (f"**Player-visible gaps: {still} open** of the {total} the [port ledger](../tools/port_ledger.py) found, "
             "reading every vanilla 26.3 method against Horizon's code: vanilla behaviour a player would notice that "
@@ -72,7 +72,7 @@ def written(text: str) -> tuple[int, list[int]] | None:
     m = LINE.search(text)
     if not m:
         return None
-    counts = [int(x) for x in re.findall(r" \[(\d+)\]\(https://gitlab\.com/[^)]+/-/issues/\d+\)", m.group(0))]
+    counts = [int(x) for x in re.findall(r" \[(\d+)\]\(https://github\.com/[^)]+/issues/\d+\)", m.group(0))]
     return int(m.group(1)), counts
 
 

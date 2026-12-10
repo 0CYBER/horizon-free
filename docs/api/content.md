@@ -59,8 +59,8 @@ The checks `horizon_mod_package::index::check_file` makes, which [registry-index
 specifies. A launcher that installs from the index makes the same ones:
 
 1. **Where it comes from.** An `https://` address of the index's shape: a registry release
-   (`https://gitlab.com/horizon-rust/horizon-mods/-/releases/<tag>/downloads/<file>`) or a release asset of the project's own
-   GitLab repository. Anything else is refused.
+   (`https://github.com/horizon-rust/horizon-mods/releases/download/...`) or a release asset of the project's own
+   GitHub repository. Anything else is refused.
 2. **Size and SHA-256.** The size is at most 64 MiB and equals the entry's, and the SHA-256 is the entry's.
    Check both before the file reaches the game folder.
 3. **Signature.** When the project has a minisign `key`, the version's `signature` verifies with it, and a

@@ -20,7 +20,7 @@ python3 tools/port_ledger.py where KineticWeapon.damageEntities       # its port
 python3 tools/port_ledger.py where ShulkerBulletRenderer              # every method of a class, with status
 python3 tools/port_ledger.py what crates/horizon-client/src/game/items/spear.rs:150
 python3 tools/port_ledger.py class IronGolem                          # method by method: where, or missing
-python3 tools/port_ledger.py issue 3123                               # a GitLab issue (or the report's text)
+python3 tools/port_ledger.py issue 3123                               # a GitHub issue (or the report's text)
 python3 tools/port_ledger.py check --base origin/main                 # what this branch touches
 python3 tools/port_ledger.py coverage --package world/entity --depth 3
 python3 tools/port_ledger.py gaps --kind seam                         # see the kinds below
@@ -156,7 +156,7 @@ own that no harness covers, most-called first: where a new harness would catch t
 
 ## Bug reports and branches
 
-`issue N` reads a GitLab issue (`glab issue view`), or takes the report's text (`-` reads stdin), drops the
+`issue N` reads a GitHub issue (`gh issue view`), or takes the report's text (`-` reads stdin), drops the
 bug-report template, and ranks the vanilla classes it names the way players write them ("shulker bullet",
 "eye of ender", and registry names from the entity, block and item registries: "mooshroom" is `MushroomCow`), then the methods its words name in those classes. For each class it lists where Horizon ports
 it and the gaps around it: on #3123 ("an iron golem you built no longer attacks you") it points at

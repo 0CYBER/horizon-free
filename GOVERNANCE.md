@@ -35,7 +35,7 @@ stops.
 - **The founder.** Ludovic keeps the title of **Founder**: his role stays at the top of the member list and he is
   credited as Horizon's founder everywhere. The title is symbolic. It carries no extra vote or power: on the council
   he counts exactly like every other member.
-- **Evidence, not popularity.** You get a role by doing the work first. Kira measures that work: merged merge
+- **Evidence, not popularity.** You get a role by doing the work first. Kira measures that work: merged pull
   requests, reviews, triage, support answers and days active. A vote then confirms it.
 - **Small, clear powers.** Each role can do a short, written list of things. Anything else goes to the council.
 - **Roles are on loan.** Every role has a 30-day probation and an inactivity rule. Stepping down for inactivity is
@@ -52,18 +52,18 @@ the Horizon Team, for example.
 
 | Level | What it can do | How you get in | How you leave | 18+ |
 | --- | --- | --- | --- | --- |
-| **Member** | Play, chat, report bugs, suggest ideas, open issues and merge requests, pick group roles | Join the Discord server or the GitLab repo | Leave, or get banned | No |
-| **Contributor** (⛏️ Iron, 🥇 Gold, 💎 Diamond, 🟪 Netherite ranks) | Write in #contributors; `/claim` issues; vote in their group's elections (if active in that group) | One merged merge request in a public horizon-rust repo, linked with `/link-github` and `/verify-github`. Ranks come from merged merge requests: 10, 40, 100 and 200 | Contributor status and ranks stay | No |
+| **Member** | Play, chat, report bugs, suggest ideas, open issues and pull requests, pick group roles | Join the Discord server or the GitHub repo | Leave, or get banned | No |
+| **Contributor** (⛏️ Iron, 🥇 Gold, 💎 Diamond, 🟪 Netherite ranks) | Write in #contributors; `/claim` issues; vote in their group's elections (if active in that group) | One merged pull request in a public horizon-rust repo, linked with `/link-github` and `/verify-github`. Ranks come from merged pull requests: 10, 40, 100 and 200 | Contributor status and ranks stay | No |
 | **Group member** | Read and write in the group's channel; get the group's pings; vote in the group's elections and votes when active | Pick the group's role in Channels & Roles, or with `/groups` | Remove the role | No |
 | **🤝 Support** | Answer and close posts in #support | Given by any moderator (a free action, section 2.1) | Resign, 30 days inactive, or removed by a moderator, the Chief of Mods or the council | No |
 | **🛡️ Mod** | Time out, delete messages, manage threads, read the audit log, quarantine. No kicks, no bans | Elected by the mods (section 5.3); council veto within 24 h. A new moderator whose rank isn't settled starts here | Resign, 30 days inactive, suspended by the Chief of Mods, recalled by the mods, removed by a council poll (simple majority) | **Yes** |
 | **🛡️ Senior Mod** | A Mod's powers, plus kicks, bans, Manage Channels and Manage Roles | Elected by the mods, from the mods with at least 30 days (section 5.3); council veto within 24 h | Resign, 30 days inactive, suspended by the Chief of Mods, recalled by the mods, removed by a council poll (simple majority) | **Yes** |
 | **🛡️ Chief of Mods** | A Senior Mod's powers; leads the mods; suspends a mod at once pending the council | Elected by the mods, from the mods with at least 30 days (section 5.3); council veto within 24 h | Resign, 30 days inactive, recalled by the mods, council poll (simple majority) | **Yes** |
-| **🧭 Group lead** | Decides inside the group's topic (section 6); manages the group's channel; triage on the group's GitLab issues | Elected by the group's active members and the Team (section 5.3); council veto within 24 h; 30 days probation | Resign, 30 days inactive (automatic), recalled by the same electorate, council poll (simple majority); confirmed again every 6 months | **Yes** |
-| **🌌 Horizon Team** | Review and merge MRs (GitLab subgroup `horizon-team`, write access); `/nightly` and triage commands (trusted reviewers); #horizon-team; on Discord the role carries kick, ban and mention @everyone | Elected by the Team, 2/3 (section 5.3); council veto within 24 h; 30 days probation | Resign, 60 days without a merge or review (automatic), recalled by the Team (2/3), council poll (2/3, without the person) | **Yes** |
+| **🧭 Group lead** | Decides inside the group's topic (section 6); manages the group's channel; triage on the group's GitHub issues | Elected by the group's active members and the Team (section 5.3); council veto within 24 h; 30 days probation | Resign, 30 days inactive (automatic), recalled by the same electorate, council poll (simple majority); confirmed again every 6 months | **Yes** |
+| **🌌 Horizon Team** | Review and merge pull requests (GitHub `horizon-team`, write access); `/nightly` and triage commands (trusted reviewers); #horizon-team; on Discord the role carries kick, ban and mention @everyone | Elected by the Team, 2/3 (section 5.3); council veto within 24 h; 30 days probation | Resign, 60 days without a merge or review (automatic), recalled by the Team (2/3), council poll (2/3, without the person) | **Yes** |
 | **🏛️ Council** | Decides everything else by poll (section 4); bans; emergency actions by any 2 members | Nominated by a council member, the filter, a 24 h public discussion, then a council poll (2/3); 30 days probation | Resign, inactivity (section 5.5), council poll (2/3, without the person) | **Yes** |
 
-**The account holder** isn't a level. The founder (Ludovic) still holds the project's accounts (GitLab group
+**The account holder** isn't a level. The founder (Ludovic) still holds the project's accounts (GitHub organisation
 owner, Discord server owner, the Microsoft app approved by Mojang, the domains, Railway, money). He carries out the
 council's decisions on them and hands them over step by step (section 11). As a council member he has one vote,
 like everyone else.
@@ -90,17 +90,17 @@ Free actions, for example:
 - Kira's automatic actions.
 
 **The 24-hour rule.** Every vote lasts 24 hours at most, and closes earlier once its result can't change. Only council
-polls on this document, the licence, money and the GitLab group's ownership last 48 hours. A veto is called
+polls on this document, the licence, money and the GitHub organisation's ownership last 48 hours. A veto is called
 within 24 hours of a result.
 
 ### 2.2 Who may do what
 
-What each post decides, and what it holds on Discord, on the official server and on GitLab. Anything not listed is a
+What each post decides, and what it holds on Discord, on the official server and on GitHub. Anything not listed is a
 council matter.
 
-| Post | Decides | Discord | Official server | GitLab |
+| Post | Decides | Discord | Official server | GitHub |
 | --- | --- | --- | --- | --- |
-| **Member** | — | Chat, threads, picks group roles | Play | Issues, merge requests, `/claim` |
+| **Member** | — | Chat, threads, picks group roles | Play | Issues, pull requests, `/claim` |
 | **Group helper** (🧩 Horizon Modding Team) | — | Writes in the group's team channel | — | — |
 | **🤝 Support** | Closes support posts | Manages threads in #support | — | — |
 | **🛡️ Mod** | Moderation matters, by the mods' vote (section 7) | Time out, delete messages, manage threads and nicknames, audit log, voice mute and move; quarantine through Kira; the staff channels. No Kick, no Ban | In-game op if also elected operator | — |
@@ -114,24 +114,24 @@ council matter.
 | **🏛️ Council** | Council polls, vetoes, emergencies (any 2) | A moderator's permissions plus Ban, mention @everyone and pin; #council | Panel sub-users for two members if P38 passes | The `council` team: code-owner reviews and the release tools' owner powers if P35 passes, security managers if P36 passes; a second organisation owner if P28 passes |
 | **Account holder** (the founder) | Carries out decisions on his accounts (section 11) | Server owner | The panel's owner account | Organisation owner |
 
-Kira applies a passed election everywhere she can: Discord roles herself, GitLab subgroup membership when the council has
-given her a token for it. Whatever she can't do (a panel sub-user, the ops list, a GitLab subgroup without a token) she
+Kira applies a passed election everywhere she can: Discord roles herself, GitHub team membership when the council has
+given her a token for it. Whatever she can't do (a panel sub-user, the ops list, a GitHub team without a token) she
 posts as a list of clicks for a named person.
 
 ## 3. Each level in detail
 
 ### Member
 
-Anyone in the Discord server or on GitLab. Members follow the server rules and Horizon's
+Anyone in the Discord server or on GitHub. Members follow the server rules and Horizon's
 [contributing guide](CONTRIBUTING.md). They can propose anything: an idea in #suggestions, a bug in #bugs,
-an issue or a merge request on GitLab, or a request for a council poll (any council member can pick it up).
+an issue or a pull request on GitHub, or a request for a council poll (any council member can pick it up).
 
 ### Contributor
 
 - **Discord:** the 🛠️ Contributor role writes in #contributors and in the threads of #polls-and-decisions. A rank
-  role (⛏️ Iron at 10 merged merge requests, 🥇 Gold at 40, 💎 Diamond at 100, 🟪 Netherite at 200, counted over every
+  role (⛏️ Iron at 10 merged pull requests, 🥇 Gold at 40, 💎 Diamond at 100, 🟪 Netherite at 200, counted over every
   public horizon-rust repo) shows how much has been merged. Ranks only go up.
-- **GitLab:** no repository role. Anyone can `/claim` and `/unclaim` their own issues.
+- **GitHub:** no repository role. Anyone can `/claim` and `/unclaim` their own issues.
 - **Alone:** their own work.
 
 ### Group member
@@ -169,28 +169,28 @@ Section 6 says what a lead decides alone and what goes to the council.
 
 - **Discord:** in their group's channel only, delete messages, manage and pin threads, and ping the group role. The
   🧭 lead role carries no server-wide permission.
-- **GitLab:** triage on the issues and merge requests that carry their group's label (`/label`, `/unlabel`, `/close`,
+- **GitHub:** triage on the issues and pull requests that carry their group's label (`/label`, `/unlabel`, `/close`,
   `/reopen`, `/unclaim`), from a list of group leads that grants no repository role. Leads merge only if they are on
   the Horizon Team too.
 
 ### 🌌 Horizon Team
 
-The Horizon Team **merges merge requests**. Its rules are in [the release flow](docs/release-flow.md): read the whole
-diff, never merge your own merge request, and use `needs-proof` for anything risky.
+The Horizon Team **merges pull requests**. Its rules are in [the release flow](docs/release-flow.md): read the whole
+diff, never merge your own pull request, and use `needs-proof` for anything risky.
 
-- **GitLab:** member of the `horizon-team` subgroup (write access to the Horizon repos), on the trusted reviewers list
+- **GitHub:** member of the `horizon-team` team (write access to the Horizon repos), on the trusted reviewers list
   (`/nightly` and triage commands).
 - **Discord:** the 🌌 Horizon Team role, #horizon-team, and writing in #contributors and the read-only channels.
   The role also carries kick, ban and mention @everyone. Other moderation belongs to the moderators and the council:
   a Team member times out or quarantines only if they also hold one of those roles.
-- **During the 30-day probation:** they merge only ordinary merge requests. They don't merge `needs-proof` merge
+- **During the 30-day probation:** they merge only ordinary pull requests. They don't merge `needs-proof` pull
   requests, don't approve files that CODEOWNERS guards, and don't use `/nightly`.
 
 ### 🏛️ Council
 
 - **Discord:** the 🏛️ Council role: the moderators' permissions plus ban and mention @everyone; #council (private);
   starting polls in #polls-and-decisions.
-- **GitLab:** the `council` subgroup. Over time it takes over the founder's CODEOWNERS review and his owner powers in the
+- **GitHub:** the `council` team. Over time it takes over the founder's CODEOWNERS review and his owner powers in the
   release tools (section 11).
 - **Alone (any one member):** start a poll; pick up a member's request for a poll; do anything their other roles
   allow.
@@ -211,7 +211,7 @@ don't go through the filter or a probation. They do make the 18+ declaration (se
 | --- | --- |
 | Who starts one | Any council member, with `/poll` (Kira). Anyone else asks a council member to start it |
 | Where | #polls-and-decisions, in public. Polls about a person (removal, appeals, the age rule) run in #council, and only their result is public |
-| How long | 24 hours; 48 hours for this document, the licence, money and the GitLab group's ownership. It closes early only if every council member has voted |
+| How long | 24 hours; 48 hours for this document, the licence, money and the GitHub organisation's ownership. It closes early only if every council member has voted |
 | Ballot | Yes, No or Abstain. You can change it until the poll closes |
 | Quorum | At least half of the council votes (Abstain counts). With 6 members, 3 votes |
 | Simple majority | More Yes than No |
@@ -248,7 +248,7 @@ moderation action, or money paid to them. They say so in the poll's thread and K
 
 ### 4.6 Emergencies
 
-For **security** (a leaked secret, a malicious merge request or mod, a hijacked account), **Mojang or Microsoft** (a
+For **security** (a leaked secret, a malicious pull request or mod, a hijacked account), **Mojang or Microsoft** (a
 request from them, a risk to the approved sign-in) or **legal** matters (a takedown, the law), **any two council
 members act at once**. They may:
 
@@ -286,14 +286,14 @@ measures the work, and only people above a floor can be nominated. Their body th
 
 | Signal | What counts | Source |
 | --- | --- | --- |
-| **Merged merge requests** | Merge requests merged in a public horizon-rust repo. Counted overall, and per group by label or by files touched | GitLab search, as the ranks are counted today |
-| **Reviews** | Others' merge requests you reviewed: approved, asked for changes, or left a review with comments. One per merge request | GitLab search `reviewed-by:` and Kira's GitLab webhook |
+| **Merged pull requests** | Pull requests merged in a public horizon-rust repo. Counted overall, and per group by label or by files touched | GitHub search, as the ranks are counted today |
+| **Reviews** | Others' pull requests you reviewed: approved, asked for changes, or left a review with comments. One per pull request | GitHub search `reviewed-by:` and Kira's GitHub webhook |
 | **Triage** | Triage commands run (`/label`, `/close`, duplicates), issues labelled or closed, bug posts routed on Discord | The triage workflow's comments and Kira's webhook |
 | **Support answers** | #support posts you answered that ended solved | Kira's support feature |
 | **Active days** | Distinct days with any of the above, or with messages in #contributors or a group's channel. Chat elsewhere doesn't count | Kira |
-| **Tenure** | Days since your first counted contribution (since you joined the server, for moderators) | GitLab, Discord |
+| **Tenure** | Days since your first counted contribution (since you joined the server, for moderators) | GitHub, Discord |
 | **Clean record** | No timeout, quarantine or ban in the last 90 days | Kira's mod cases |
-| **Verified GitLab** | `/verify-github` done | Kira |
+| **Verified GitHub** | `/verify-github` done | Kira |
 | **18+ declaration** | Made (section 9) | Kira |
 
 Kira turns these into an **evidence card**: the person's numbers, overall and in the group's area, for the last 60
@@ -305,11 +305,11 @@ A nomination is refused below these floors.
 
 | Role | Floor |
 | --- | --- |
-| **Group lead** | Verified GitLab; tenure of 30 days or more; **in the group's area: 8 or more merged merge requests, or 20 or more reviews** (Translations: 5 or more merged translation merge requests; Server and SMP: 8 merge requests, or 30 days as an official server operator with activity); 15 or more active days in the last 60; clean record; 18+ |
+| **Group lead** | Verified GitHub; tenure of 30 days or more; **in the group's area: 8 or more merged pull requests, or 20 or more reviews** (Translations: 5 or more merged translation pull requests; Server and SMP: 8 pull requests, or 30 days as an official server operator with activity); 15 or more active days in the last 60; clean record; 18+ |
 | **Moderator** | In the server for 30 days or more; Kira level 10 or more; 15 or more active days in the last 60; clean record; 18+ |
 | **Senior Mod** | Moderator for 30 days or more, past probation; 18+ |
 | **Chief of Mods** | Moderator for 30 days or more, past probation; 18+ |
-| **Horizon Team** | 🥇 Gold rank (40 merged merge requests); 20 or more reviews of others' merge requests; tenure of 30 days or more; 20 or more active days in the last 60; clean record; verified GitLab; 18+ |
+| **Horizon Team** | 🥇 Gold rank (40 merged pull requests); 20 or more reviews of others' pull requests; tenure of 30 days or more; 20 or more active days in the last 60; clean record; verified GitHub; 18+ |
 | **Council** | Horizon Team member, group lead or Chief of Mods for 60 days or more, past probation; 20 or more active days in the last 60; clean record; 18+ |
 
 The numbers are checked again once a year (section 15). They should stay reachable for people who really work on
@@ -332,16 +332,16 @@ for a recall.
 | 🤝 Support, a group's helper role | Nobody: a free action (section 2.1) | — | A moderator; the group's lead |
 
 An **active group member** has held the group's role for 14 days or more (Kira counts from when she first saw it)
-and has at least one merged merge request or review with the group's label in the last 60 days.
+and has at least one merged pull request or review with the group's label in the last 60 days.
 
 1. **Start.** Kira checks the floor (5.2) and the 18+ declaration. If the candidate falls short, the person starting
    gets a private "not now", and the candidate a private message saying what is missing. Nothing is posted and no
-   reason is ever shown to anyone else. Kira checks what she can measure (verified GitLab, merged merge requests and
+   reason is ever shown to anyone else. Kira checks what she can measure (verified GitHub, merged pull requests and
    reviews, overall and by the group's label, rank, days in the server, Kira level, clean record, the declaration);
    the voters judge the rest.
 2. **Vote, 24 hours,** in the body's channel, discussed in the vote's thread. Yes, No or Abstain, changeable while it
    runs. Kira shows how many voted, never who. It closes early once the result can't change.
-3. **Result,** applied at once. Kira gives or takes the Discord role and, with a token, the GitLab subgroup; she lists the
+3. **Result,** applied at once. Kira gives or takes the Discord role and, with a token, the GitHub team; she lists the
    rest as clicks for a named person. Only the result is published, never the ballots.
 4. **Veto, 24 hours.** Any council member can call it with the button under the result. A council poll (simple
    majority, without the people involved) decides; if it passes, Kira undoes the result.
@@ -383,7 +383,7 @@ tenure or the area floors** by a 2/3 poll that says why. The age rule and the cl
 
 Kira checks every day. It warns the person in a DM and in #council, then posts the step-down in
 #polls-and-decisions with neutral wording ("stepped down: inactive"), and removes the Discord role. The account
-holder or an org owner removes GitLab access when the Team role ends.
+holder or an org owner removes GitHub access when the Team role ends.
 
 | Role | What counts as activity | Warning | Steps down |
 | --- | --- | --- | --- |
@@ -408,7 +408,7 @@ holder or an org owner removes GitLab access when the Team role ends.
 
 ### 6.1 The groups
 
-| Group | Covers | GitLab | Discord |
+| Group | Covers | GitHub | Discord |
 | --- | --- | --- | --- |
 | **Modding** | The mod API, native and content mods, mixins, the mod registry, `cargo horizon-mod` | The mod API lives in horizon-rust/horizon, beside horizon-rust/horizon-mods, horizon-mixins, horizon-native-mod-template and the registry. Label `mods` | #modding and #horizon-modding-team; roles 🧩 Modder (picked) and 🧩 Horizon Modding Team (the lead gives it) |
 | **Shaders and rendering** | The renderer, shaders, shader packs, OptiFine and Polytone pack formats | Label `rendering`; `crates/horizon-client-render` (gfx), `*.wgsl`, `horizon-shaders`, `horizon-shader-api`, `horizon-optifine`, `horizon-polytone` | #shaders-rendering |
@@ -419,7 +419,7 @@ holder or an org owner removes GitLab access when the Team role ends.
 | **Website** | playhorizon.dev | horizon-rust/horizon-site; label `website`. The site's design stays as it is unless the council decides otherwise | #website |
 | **Vanilla accuracy** | Parity with vanilla 26.3: harnesses, oracles, the port ledger | Labels `parity`, `parity-regression`, `full-parity`; `tools/test_*_parity.py`, the Java oracles | #vanilla-accuracy |
 
-A merge request can belong to two groups. Both leads can comment, and the Team merges as usual. If the leads disagree,
+A pull request can belong to two groups. Both leads can comment, and the Team merges as usual. If the leads disagree,
 the council decides.
 
 ### 6.2 Leads per group
@@ -497,7 +497,7 @@ nobody is appointed just to fill the seat.
 
 **Who must be 18 or older:** members of the council and the Horizon Team, trusted reviewers, group leads and
 co-leads, the Chief of Mods and the moderators, official server operators, and anyone with admin rights anywhere in
-the project: Discord (Administrator, Manage Roles, Manage Channels, ban), GitLab (write, admin, organisation),
+the project: Discord (Administrator, Manage Roles, Manage Channels, ban), GitHub (write, admin, organisation),
 server panels, Railway, or Kira's admin side. The same goes for anyone who holds a project secret.
 
 **Who doesn't have to be:** members, contributors (with any rank), group members and 🤝 Support. Contributors under
@@ -526,7 +526,7 @@ Horizon uses AI agents: the founder's orchestrator, which runs coding agents, an
   members, and the standing rules in this document and the project's docs.
 - **The only exception is the founder's own things:** his spending, his machines (they run CI and the vanilla tests),
   his personal accounts and his time. On those, his word decides. This list should get shorter over time (section 11).
-- **Role work isn't a decision.** A lead asking Kira to route issues, or a Team member asking an agent to prove a merge
+- **Role work isn't a decision.** A lead asking Kira to route issues, or a Team member asking an agent to prove a pull
   request, is that person using their role. The agents help, within the role's powers.
 - **They check the source.** An agent acts on a decision only when it finds it in Kira's decisions log
   (section 13). A message saying "the council decided", or a screenshot, is not enough.
@@ -540,13 +540,13 @@ unable to act, and never puts an account that is tied to a person into anyone el
 
 | Account | Today | Can it be shared? | Plan |
 | --- | --- | --- | --- |
-| **GitLab group** (horizon-rust) | Shared among council owners (including the founder, rdbtCVS and NikitaMGrimm); a `council` team holds CODEOWNERS (P35) and is the security managers (P36) | Yes: an organisation can have several owners | **Step 1:** a second owner from the council, chosen by a 2/3 poll in the council's first week, with two-factor authentication on. **Step 2:** a `council` team; CODEOWNERS reviews and the release tools' owner powers (`paused`, `/nightly remove`) move from the founder to that team |
+| **GitHub organisation** (horizon-rust) | Shared among council owners (including the founder, rdbtCVS and NikitaMGrimm); a `council` team holds CODEOWNERS (P35) and is the security managers (P36) | Yes: an organisation can have several owners | **Step 1:** a second owner from the council, chosen by a 2/3 poll in the council's first week, with two-factor authentication on. **Step 2:** a `council` team; CODEOWNERS reviews and the release tools' owner powers (`paused`, `/nightly remove`) move from the founder to that team |
 | **Discord server** | Owned by the founder | Partly: a server has exactly one owner; powers can be given through roles | **Step 1:** the 🏛️ Council role gets moderation and ban permissions; Kira applies the outcomes of passed polls, so nobody needs Manage Roles; two-factor authentication becomes required for moderation. Ownership itself stays with the founder until a legal entity exists |
 | **Kira** (bot application, Railway service) | The founder's Discord developer account and Railway | The bot: yes (a Discord developer team). Railway: adding members may need a paid plan | **Step 1:** a Discord developer team with two council members. Railway members once the council decides on money |
 | **Official server** (hosting panel) | The founder's account | Yes: panel sub-users | **Step 1:** sub-users for the Server and SMP lead and for one council member |
 | **Domains** (playhorizon.dev and the others) | The founder's registrar account | Not without moving it | Auto-renewal on, registered for several years ahead. They move only to a legal entity, if one is created |
 | **The Microsoft app approved by Mojang** (sign-in) | The founder's Azure app registration; Mojang approved it after his application | **No.** The approval was given on his application. Moving the app or adding owners would change who Mojang deals with, and we have found no documented way to transfer an approval | **Never moves** without Mojang's written agreement. The only change considered: a legal entity, if one is created, and only if Mojang agrees |
-| **Signing** (Apple developer certificate, release signing keys) | The founder's | The Apple certificate is in his legal name: no | The Apple certificate never moves. Release keys stay in GitLab's protected environments, and the council team approves their use from step 2 |
+| **Signing** (Apple developer certificate, release signing keys) | The founder's | The Apple certificate is in his legal name: no | The Apple certificate never moves. Release keys stay in GitHub's protected environments, and the council team approves their use from step 2 |
 | **Money** (sponsorship, donations) | [Open Collective](https://opencollective.com/horizonrust), fiscally hosted by [Open Source Collective](https://opencollective.com/opensource) | Yes: council-governed collective with public ledger | Section 12 |
 | **The founder's machines, AI accounts and password vault** | His | No | His own things: they never move. The project should depend on them less over time |
 
@@ -587,9 +587,9 @@ These are Horizon's conditions for existing, not choices. No poll can change the
 - **No Mojang files** in Horizon's repos or downloads. Players' own copies stay on their own machines.
 - **No gambling**, in any form, including with in-game currency.
 - **Mojang's and Microsoft's terms and Usage Guidelines** apply to everything Horizon does.
-- **The law**, and the terms of service of Discord and GitLab.
+- **The law**, and the terms of service of Discord and GitHub.
 
 ## 15. Changing this document
 
-A 2/3 council poll, then a merge request that a Team member merges. The council reviews the floors' numbers
+A 2/3 council poll, then a pull request that a Team member merges. The council reviews the floors' numbers
 (section 5.2) once a year, or sooner if they turn out wrong.

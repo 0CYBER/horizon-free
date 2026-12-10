@@ -14,7 +14,7 @@ Native and wasm use the existing host calls and Wire types. No public batch meth
 
 ## Cost
 
-The no-write scope stores fixed metadata and None, without cloning stacks, allocating collections, or scanning mods. Root's selected implementation keeps the overlay on Game. Only item-entity read, write, resolve and select paths check its Option; no separate facade or generator change is required. The MR lists every function that gains this branch. Measurements compare both the existing 1,000-block-entity tick benchmark with a trivial attached mod and plain item-entity reads outside any scope, before and after.
+The no-write scope stores fixed metadata and None, without cloning stacks, allocating collections, or scanning mods. Root's selected implementation keeps the overlay on Game. Only item-entity read, write, resolve and select paths check its Option; no separate facade or generator change is required. The PR lists every function that gains this branch. Measurements compare both the existing 1,000-block-entity tick benchmark with a trivial attached mod and plain item-entity reads outside any scope, before and after.
 
 ## Deliberately immediate operations
 

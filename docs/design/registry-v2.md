@@ -8,7 +8,7 @@
 Every kind can be submitted, every project has a real page (description, categories, tags, icon, screenshots), and
 installed projects update themselves. Asked by Ludovic on 2026-11-05. This note fixes the schema, the kinds, where
 the launcher installs each one, the category lists and the rollout. The format itself stays in
-[docs/api/mod-index.md](../api/mod-index.md), updated by the MRs that change it.
+[docs/api/mod-index.md](../api/mod-index.md), updated by the PRs that change it.
 
 ## Kinds
 
@@ -73,12 +73,12 @@ and show the kind's list as filters.
 
 - The form (playhorizon.dev/mods/submit) offers every kind, requires description, 1 to 3 categories and an icon (an
   upload: the service writes `icons/<id>.png` on the submission branch), and takes up to 8 screenshot uploads
-  (`screenshots/<id>/<n>.<ext>`). The service checks sizes, types and dimensions before anything reaches GitLab; the
+  (`screenshots/<id>/<n>.<ext>`). The service checks sizes, types and dimensions before anything reaches GitHub; the
   registry's CI checks them again.
 - **Edit project**: an owner (by `owner_ids`, never by login alone) changes the page without a new version:
   `POST /api/mods/edit`, page fields only (name, summary, description, authors, licence, source, categories, tags,
-  icon, screenshots). The service opens a merge request `edit/<id>-<time>` labelled `owner-edit`; `registry review`
-  refuses an edit MR that changes versions, owners, keys or the kind.
+  icon, screenshots). The service opens a pull request `edit/<id>-<time>` labelled `owner-edit`; `registry review`
+  refuses an edit PR that changes versions, owners, keys or the kind.
 
 ## Updates
 
@@ -97,14 +97,14 @@ The `cargo horizon-mod` pinned by horizon-mods (`HORIZON_REV`) refuses unknown e
 
 1. horizon: the new fields as optional (serde defaults), the two kinds, the checks of what is present, the category
    lists and docs/api/mod-index.md. Nothing is required yet.
-2. horizon-mods: `glab variable set HORIZON_REV` to that merge.
+2. horizon-mods: `gh variable set HORIZON_REV` to that merge.
 3. In parallel: the service (uploads, Edit project), the site (form, pages, filters, screenshots), the launcher
    (kinds, filters, screenshots, auto-update), and the backfill of every existing entry (description, categories,
-   tags, icon) in batches of horizon-mods MRs. The service deploys from horizon main on merge, so its MR merges after
+   tags, icon) in batches of horizon-mods PRs. The service deploys from horizon main on merge, so its PR merges after
    step 2.
 4. horizon: description, categories and icon required in `check_fields`; bump `HORIZON_REV` again; the form
    requires them. One issue in horizon-mods tells each owner what was filled in for them and how to change it.
 
 Progress: `agent-state/registry-v2.md` in the orchestration repo.
 
-[MOD-POLICY.md]: https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/MOD-POLICY.md
+[MOD-POLICY.md]: https://github.com/horizon-rust/horizon-mods/blob/main/MOD-POLICY.md
