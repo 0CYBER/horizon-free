@@ -1810,8 +1810,16 @@ pub fn carry(
             }
         }
     } else {
+        // A block the jar tags `mineable/pickaxe` is stone, not the oak the shape alone guesses:
+        // it neither burns nor takes oak's sounds, tool, hardness or press rules.
+        let pickaxe = tagged_pickaxe(&inside);
         for (b, state) in &blockstates {
-            match block_template(b, state) {
+            let template =
+                block_template(b, state).map(|t| match pickaxe.contains(&format!("{id}:{b}")) {
+                    true => stone_template(t),
+                    false => t,
+                });
+            match template {
                 Some(t) if allowed(t) => {
                     write_decl("block", b, &json!({"template": t}))?;
                     report.blocks.insert(b.clone(), t.to_owned());
@@ -2078,6 +2086,52 @@ fn tagged_armor(inside: &Path) -> BTreeMap<String, &'static str> {
         members(inside, &format!("minecraft:{tag}"), 0, &mut ids);
         for id in ids {
             out.entry(id).or_insert(slot);
+        }
+    }
+    out
+}
+
+/// The stone block of a shape [`TEMPLATES`] guesses as oak: a slab, stairs, button or
+/// pressure plate a pickaxe mines. Other templates have no stone twin and stay as they are.
+fn stone_template(template: &'static str) -> &'static str {
+    match template {
+        "minecraft:oak_slab" => "minecraft:stone_slab",
+        "minecraft:oak_stairs" => "minecraft:stone_stairs",
+        "minecraft:oak_button" => "minecraft:stone_button",
+        "minecraft:oak_pressure_plate" => "minecraft:stone_pressure_plate",
+        other => other,
+    }
+}
+
+/// The blocks the carried `minecraft:mineable/pickaxe` tag names, 1.21's `tags/block` and
+/// 1.20's `tags/blocks`, `#tag`s followed through the carried block tags.
+fn tagged_pickaxe(inside: &Path) -> BTreeSet<String> {
+    // Each tag is read once (repeats and cycles are skipped), with no depth limit, as the
+    // game's resolver does. A bare `#path` is `minecraft:`'s, and a tag's `tags/block/` file
+    // takes precedence over a stale `tags/blocks/` copy the rename kept in place.
+    let mut out = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut todo = vec!["minecraft:mineable/pickaxe".to_owned()];
+    while let Some(tag) = todo.pop() {
+        if !seen.insert(tag.clone()) {
+            continue;
+        }
+        let (ns, path) = tag.split_once(':').unwrap_or(("minecraft", &tag));
+        let Some(bytes) = ["block", "blocks"].iter().find_map(|folder| {
+            fs::read(inside.join(format!("data/{ns}/tags/{folder}/{path}.json"))).ok()
+        }) else {
+            continue;
+        };
+        let v: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        for e in v["values"].as_array().into_iter().flatten() {
+            let id = e.as_str().or_else(|| e["id"].as_str()).unwrap_or_default();
+            match id.strip_prefix('#') {
+                Some(t) if t.contains(':') => todo.push(t.to_owned()),
+                Some(t) => todo.push(format!("minecraft:{t}")),
+                None => {
+                    out.insert(id.to_owned());
+                }
+            }
         }
     }
     out
@@ -2402,6 +2456,102 @@ mod tests {
             std::env::temp_dir().join(format!("horizon-{tag}-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Without the oracle a slab, stairs, button or pressure plate is guessed from its
+    /// properties alone, which are oak's: one the jar tags `mineable/pickaxe` is stone's
+    /// instead, so it doesn't burn or press like wood. One without the tag stays oak.
+    #[test]
+    fn a_pickaxe_tagged_shape_is_carried_as_stone_not_oak() {
+        let dir = temp_dir("stone-shapes");
+        let jar = dir.join("shapes.jar");
+        let slab = br#"{"variants":{"type=bottom":{"model":"minecraft:block/stone_slab"},"type=top":{"model":"minecraft:block/stone_slab_top"},"type=double":{"model":"minecraft:block/stone"}}}"#;
+        let stairs = br#"{"variants":{"facing=north,half=bottom,shape=straight":{"model":"minecraft:block/stone_stairs"}}}"#;
+        let button = br#"{"variants":{"face=floor,facing=north,powered=false":{"model":"minecraft:block/stone_button"}}}"#;
+        let plate = br#"{"variants":{"powered=false":{"model":"minecraft:block/stone_pressure_plate"},"powered=true":{"model":"minecraft:block/stone_pressure_plate_down"}}}"#;
+        write_jar(
+            &jar,
+            &[
+                ("assets/example/blockstates/test_stone_slab.json", slab),
+                ("assets/example/blockstates/test_stone_stairs.json", stairs),
+                ("assets/example/blockstates/test_stone_button.json", button),
+                ("assets/example/blockstates/test_stone_plate.json", plate),
+                ("assets/example/blockstates/test_plank_slab.json", slab),
+                (
+                    "data/minecraft/tags/block/mineable/pickaxe.json",
+                    br##"{"values":["example:test_stone_slab","example:test_stone_stairs","#example:stone_redstone"]}"##,
+                ),
+                (
+                    "data/example/tags/block/stone_redstone.json",
+                    br#"{"values":["example:test_stone_button",{"id":"example:test_stone_plate","required":false}]}"#,
+                ),
+            ],
+        );
+        let report = carry_alone(&jar, &dir.join("out")).unwrap();
+        assert_eq!(report.blocks["test_stone_slab"], "minecraft:stone_slab");
+        assert_eq!(report.blocks["test_stone_stairs"], "minecraft:stone_stairs");
+        assert_eq!(report.blocks["test_stone_button"], "minecraft:stone_button");
+        assert_eq!(
+            report.blocks["test_stone_plate"],
+            "minecraft:stone_pressure_plate"
+        );
+        assert_eq!(report.blocks["test_plank_slab"], "minecraft:oak_slab");
+    }
+
+    /// The pickaxe tag is followed as the game resolves tags: a bare `#path` is
+    /// `minecraft:`'s, a chain has no depth limit, a tag named twice is read once, and a tag's
+    /// `tags/block/` file wins over a stale `tags/blocks/` copy kept beside it.
+    #[test]
+    fn the_pickaxe_tag_resolves_as_the_game_resolves_tags() {
+        let dir = temp_dir("pickaxe-tags");
+        let jar = dir.join("tags.jar");
+        let slab = br#"{"variants":{"type=bottom":{"model":"minecraft:block/stone_slab"}}}"#;
+        let mut files: Vec<(String, Vec<u8>)> = vec![
+            (
+                "assets/example/blockstates/deep_slab.json".into(),
+                slab.to_vec(),
+            ),
+            (
+                "assets/example/blockstates/bare_slab.json".into(),
+                slab.to_vec(),
+            ),
+            (
+                "assets/example/blockstates/stale_slab.json".into(),
+                slab.to_vec(),
+            ),
+            (
+                "data/minecraft/tags/block/mineable/pickaxe.json".into(),
+                br##"{"values":["#example:t0","#example:t0","#custom_stone"]}"##.to_vec(),
+            ),
+            (
+                "data/minecraft/tags/block/custom_stone.json".into(),
+                br#"{"values":["example:bare_slab"]}"#.to_vec(),
+            ),
+            (
+                "data/minecraft/tags/blocks/mineable/pickaxe.json".into(),
+                br#"{"values":["example:stale_slab"]}"#.to_vec(),
+            ),
+        ];
+        for i in 0..12 {
+            let next = if i < 11 {
+                format!(r##"{{"values":["#example:t{}","#example:t0"]}}"##, i + 1)
+            } else {
+                r#"{"values":["example:deep_slab"]}"#.to_owned()
+            };
+            files.push((
+                format!("data/example/tags/block/t{i}.json"),
+                next.into_bytes(),
+            ));
+        }
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        write_jar(&jar, &refs);
+        let report = carry_alone(&jar, &dir.join("out")).unwrap();
+        assert_eq!(report.blocks["deep_slab"], "minecraft:stone_slab");
+        assert_eq!(report.blocks["bare_slab"], "minecraft:stone_slab");
+        assert_eq!(report.blocks["stale_slab"], "minecraft:oak_slab");
     }
 
     /// A jar made for 1.20 or older names its data folders as before 1.21 (`recipes/`,
