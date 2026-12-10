@@ -591,6 +591,7 @@ fn each_system_has_its_launcher_folders() {
         "GDLauncher: /home/r/.local/share/gdlauncher_carbon",
         "GDLauncher: /home/r/.config/gdlauncher_next",
         "Dawn Client: /home/r/.dawn",
+        "the CurseForge app: /home/r/Documents/curseforge/minecraft/Install",
     ] {
         assert!(got.iter().any(|g| g == expected), "{expected} in {got:#?}");
     }
@@ -609,6 +610,9 @@ fn each_system_has_its_launcher_folders() {
         got.contains(&"Prism Launcher: /Users/r/Library/Application Support/PrismLauncher".into())
     );
     assert!(got.contains(&"Dawn Client: /Users/r/Library/Application Support/.dawn".into()));
+    assert!(
+        got.contains(&"the CurseForge app: /Users/r/Documents/curseforge/minecraft/Install".into())
+    );
     let windows = Folders {
         home: "C:/Users/r".into(),
         data: "C:/Users/r/AppData/Roaming".into(),
@@ -621,6 +625,7 @@ fn each_system_has_its_launcher_folders() {
     );
     assert!(got.contains(&"ATLauncher: C:/Users/r/AppData/Roaming/ATLauncher".into()));
     assert!(got.contains(&"Dawn Client: C:/Users/r/AppData/Roaming/.dawn".into()));
+    assert!(got.contains(&"the CurseForge app: C:/Users/r/curseforge/minecraft/Install".into()));
 }
 
 /// An official launcher download that stopped after the client jar (a player's 26.3 lacked
@@ -935,4 +940,49 @@ fn a_partial_name_in_use_is_skipped_and_a_failed_rename_cleans_up() {
     assert_eq!(fs::read(target.join("kept")).unwrap(), b"kept");
     assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
     assert_eq!(fs::read_dir(&s.0).unwrap().count(), 4);
+}
+
+#[test]
+fn curseforge_root_and_instances_folder_are_resolved() {
+    let s = Scratch::new("curseforge-tree");
+    let jar = "versions/26.3/26.3.jar";
+    let install = s.launcher("curseforge/minecraft", "Install", jar);
+    let instance = install.join("Instances/All the Mods");
+    fs::create_dir_all(&instance).unwrap();
+
+    for chosen in [install.clone(), instance] {
+        let linked = s.0.join("linked");
+        let got = resolve_with(&chosen, &[], &linked, &Mojang::new(MANIFEST)).unwrap();
+        assert_eq!(got, linked);
+        assert_linked(&linked, &install.join("Install"), jar);
+    }
+
+    let s_missing = Scratch::new("curseforge-missing");
+    let missing_root = s_missing.0.join("curseforge/minecraft/Instances/EmptyPack");
+    fs::create_dir_all(&missing_root).unwrap();
+    let error = resolve_with(
+        &missing_root,
+        &[],
+        &s_missing.0.join("linked"),
+        &Mojang::new(MANIFEST),
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("Launch the 26.3 instance once in the CurseForge app"),
+        "{error}"
+    );
+}
+
+#[test]
+fn atlauncher_local_version_json_is_accepted_without_network() {
+    let s = Scratch::new("atlauncher-manifest");
+    let jar = "libraries/net/minecraft/client/26.3/client-26.3.jar";
+    let dir = s.launcher("ATLauncher", "", jar);
+    s.write("ATLauncher/configs/json/minecraft/26.3.json", MANIFEST);
+    let linked = s.0.join("linked");
+    let mojang = Mojang::new(MANIFEST);
+    let got = resolve_with(&dir, &[], &linked, &mojang).unwrap();
+    assert_eq!(got, linked);
+    assert!(mojang.urls.lock().unwrap().is_empty());
+    assert_linked(&linked, &dir, jar);
 }

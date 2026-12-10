@@ -183,8 +183,20 @@ impl GameFiles {
             .as_ref()
             .filter(|p| !p.as_os_str().is_empty())
         {
-            if let Some(found) = prism_game_files(&expand_user(prism), version) {
+            let expanded = expand_user(prism);
+            if let Some(found) = prism_game_files(&expanded, version) {
                 self = found;
+            } else {
+                self.folder = expanded.clone();
+                self.manifest = expanded.join(format!("meta/net.minecraft/{version}.json"));
+                self.client = expanded.join(format!(
+                    "libraries/com/mojang/minecraft/{version}/minecraft-{version}-client.jar"
+                ));
+                self.libraries = expanded.join("libraries");
+                self.assets = expanded.join("assets");
+                self.runtimes = expanded.join("runtimes");
+                self.prism = None;
+                self.searched = vec![("Prism Launcher / MultiMC (--prism-dir)", expanded)];
             }
         }
         let pick = |given: &Option<PathBuf>, found: &mut PathBuf| {
@@ -2614,5 +2626,41 @@ mod tests {
             safe_relative("a/b.jar").unwrap(),
             Path::new("a").join("b.jar")
         );
+    }
+
+    #[test]
+    fn explicit_prism_dir_does_not_silently_fall_back_when_incomplete() {
+        let base =
+            std::env::temp_dir().join(format!("horizon-prepare-prism-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let prism = base.join("missing-prism");
+        fs::create_dir_all(&prism).unwrap();
+
+        let default_files = GameFiles {
+            folder: base.join("official"),
+            manifest: base.join("official/versions/26.3/26.3.json"),
+            client: base.join("official/versions/26.3/26.3.jar"),
+            libraries: base.join("official/libraries"),
+            assets: base.join("official/assets"),
+            runtimes: base.join("official/runtimes"),
+            prism: None,
+            searched: vec![("the official launcher", base.join("official"))],
+        };
+        let inputs = Inputs {
+            prism_dir: Some(prism.clone()),
+            ..Inputs::default()
+        };
+        let resolved = default_files.with(&inputs, "26.3");
+        assert_eq!(resolved.libraries, prism.join("libraries"));
+        assert_eq!(resolved.assets, prism.join("assets"));
+        assert_eq!(
+            resolved.manifest,
+            prism.join("meta/net.minecraft/26.3.json")
+        );
+        assert_eq!(
+            resolved.searched,
+            vec![("Prism Launcher / MultiMC (--prism-dir)", prism)]
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }
