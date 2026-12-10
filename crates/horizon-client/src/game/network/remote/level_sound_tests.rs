@@ -139,6 +139,7 @@ fn local_level_requests_can_mute_sound_without_undoing_prediction() {
             );
             game.player_menu_sound(horizon_client::bundle::INSERT_FAIL);
             let stack = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: "minecraft:apple".into(),
                 count: 1,
                 damage: 0,

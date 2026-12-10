@@ -150,6 +150,7 @@ impl Game<'_> {
                         .find(|s| s.is_none())
                         .ok_or("container is full")?;
                     *slot = Some(ItemStack {
+                        stack_id: horizon_core::provenance::StackId::NONE,
                         item: item.as_str().into(),
                         count,
                         damage: 0,

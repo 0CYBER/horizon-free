@@ -465,6 +465,7 @@ mod tests {
             health: 5,
             fire_ticks: 0,
             stack: crate::items::ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: "minecraft:sugar_cane".into(),
                 count: 1,
                 damage: 0,

@@ -366,6 +366,7 @@ mod tests {
             // An item entity recomputes it from the blocks it is in.
             game.spawn_item(
                 ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
                     item: "minecraft:stone".into(),
                     count: 1,
                     damage: 0,

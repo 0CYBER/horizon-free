@@ -130,6 +130,7 @@ fn holding(uuid: u128, item: &str, count: u32) -> Guest {
     g.uuid = uuid;
     g.position = [10.5, 70.0, -3.5];
     g.inventory[0] = Some(ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: Arc::from(item),
         count,
         damage: 0,

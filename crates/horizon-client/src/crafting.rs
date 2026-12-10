@@ -114,6 +114,7 @@ impl Template {
     /// `ItemStackTemplate.create`.
     pub fn create(&self) -> ItemStack {
         ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: self
                 .item
                 .clone()
@@ -156,6 +157,7 @@ impl Template {
         }));
         let (damage, extra) = crate::item_data::decode_components(Some(&components));
         let mut out = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: self.item.clone().unwrap_or_else(|| input.item.clone()),
             count: self.count + extra_count,
             damage,
@@ -2348,6 +2350,7 @@ mod tests {
         }));
         let (damage, extra) = crate::item_data::decode_components(Some(&input_tag));
         let input = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:wooden_sword".into(),
             count: 1,
             damage,
@@ -2818,6 +2821,7 @@ mod tests {
             Ingredient::parse(&serde_json::from_str::<Value>(s).unwrap(), &items).unwrap()
         };
         let stack = |n: &str| ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: n.into(),
             count: 1,
             damage: 0,

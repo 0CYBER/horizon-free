@@ -3037,12 +3037,14 @@ mod conversion_tests {
             );
             let stacks = vec![
                 crate::items::ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
                     item: "minecraft:gold_nugget".into(),
                     count: 7,
                     damage: 0,
                     extra: None,
                 },
                 crate::items::ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
                     item: "minecraft:gold_ingot".into(),
                     count: 3,
                     damage: 0,

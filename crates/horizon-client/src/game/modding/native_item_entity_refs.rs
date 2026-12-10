@@ -141,6 +141,7 @@ mod tests {
         with_game(|game| {
             game.options.dedicated = Some(Vec::new());
             let mut stack = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: "minecraft:diamond_pickaxe".into(),
                 count: 1,
                 damage: 17,

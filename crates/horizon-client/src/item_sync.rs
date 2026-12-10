@@ -29,6 +29,7 @@ pub fn from_network(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> ItemStack
         return ItemStack::new("minecraft:air", 0);
     }
     let mut out = ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: Arc::from(name),
         count: s.count as u32,
         damage: 0,

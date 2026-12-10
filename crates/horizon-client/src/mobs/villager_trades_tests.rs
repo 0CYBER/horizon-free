@@ -18,6 +18,7 @@ fn displayed_trade_items_have_no_drop_chance_and_clear_restores_it() {
             0.0,
         );
         let stack = |item: &str| ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: Arc::from(item),
             count: 1,
             damage: 0,

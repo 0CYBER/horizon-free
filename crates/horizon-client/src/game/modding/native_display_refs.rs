@@ -763,6 +763,7 @@ mod tests {
             assert_eq!(block.block_state(game), Some(stairs));
 
             let sword = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: "minecraft:diamond_sword".into(),
                 count: 1,
                 damage: 3,

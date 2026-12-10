@@ -166,6 +166,7 @@ impl Game<'_> {
         for t in tabs.iter().filter(|t| self.creative_screen.on_page(t)) {
             let (tx, ty) = Creative::tab_position(t);
             let stack = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: Arc::from(t.icon.as_str()),
                 count: 1,
                 damage: 0,

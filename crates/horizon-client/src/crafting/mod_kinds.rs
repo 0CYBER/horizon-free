@@ -152,6 +152,7 @@ fn from_api(stack: mod_api::ItemStack) -> Option<ItemStack> {
     let patch = patch.map(Tag::Compound);
     let (_, extra) = crate::item_data::decode_components(patch.as_ref());
     Some(ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: item.into(),
         count: stack.count(),
         damage: stack.damage(),

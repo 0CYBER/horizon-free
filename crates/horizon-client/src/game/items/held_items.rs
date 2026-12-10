@@ -148,6 +148,7 @@ mod tests {
 
     fn stack(item: &str) -> ItemStack {
         ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: item.into(),
             count: 1,
             damage: 0,

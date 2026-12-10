@@ -4884,6 +4884,7 @@ fn a_predicted_throw_from_a_slot_swings_the_hand() {
     };
     let mut menu = Menu::new(Kind::Inventory);
     let cobblestone = ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: "minecraft:cobblestone".into(),
         count: 16,
         damage: 0,

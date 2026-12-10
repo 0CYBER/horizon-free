@@ -17,6 +17,7 @@ pub struct ComponentPredicate {
 fn decode(patch: Compound) -> ItemStack {
     let (damage, extra) = crate::item_data::decode_components(Some(&Tag::Compound(patch)));
     ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: "minecraft:air".into(),
         count: 1,
         damage,

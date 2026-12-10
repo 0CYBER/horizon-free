@@ -67,6 +67,7 @@ impl Game<'_> {
             return false;
         };
         let material = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: item.id.clone(),
             count: 1,
             damage: 0,
@@ -195,6 +196,7 @@ impl Game<'_> {
             let patch = Tag::compound([("minecraft:bundle_contents", contents)]);
             let (damage, extra) = horizon_items::item_data::decode_components(Some(&patch));
             let effective = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: stack.item.clone(),
                 count: 1,
                 damage,

@@ -520,6 +520,7 @@ impl Game<'_> {
             return true;
         };
         let air = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:air".into(),
             count: 0,
             damage: 0,
@@ -918,6 +919,7 @@ impl Game<'_> {
             None => (0, None),
         };
         let mut stack = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: id.as_str().into(),
             count,
             damage,

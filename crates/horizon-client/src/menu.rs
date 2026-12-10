@@ -3120,6 +3120,7 @@ pub(crate) mod tests {
 
     pub(crate) fn stack(item: &str, count: u32) -> Option<ItemStack> {
         Some(ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: format!("minecraft:{item}").into(),
             count,
             damage: 0,

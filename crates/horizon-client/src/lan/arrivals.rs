@@ -1697,6 +1697,7 @@ mod hub_tests {
         g.abilities.update_for_mode(g.game_mode);
         g.selected = 3;
         g.inventory[0] = Some(ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: std::sync::Arc::from("minecraft:stone"),
             count: 5,
             damage: 0,
@@ -2815,6 +2816,7 @@ mod hub_tests {
     fn an_imported_inventory_replaces_the_one_the_target_loaded_for_the_player() {
         use crate::items::ItemStack;
         let stack = |name: &str, count: u32| ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: std::sync::Arc::from(name),
             count,
             damage: 0,
@@ -2873,6 +2875,7 @@ mod hub_tests {
         let (record, mut hub, _seen, _mine) = held_in_a_second_hub();
         hub.guests.update(1, |g| {
             g.inventory[5] = Some(ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: std::sync::Arc::from("minecraft:dirt"),
                 count: 3,
                 damage: 0,

@@ -58,6 +58,7 @@ fn fixture(per_chunk: usize) -> (Vec<Arc<Chunk>>, Entities, Names) {
     let mut entities = Entities::new();
     let mut names = Names::new();
     let stack = ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: "minecraft:stone".into(),
         count: 64,
         damage: 0,

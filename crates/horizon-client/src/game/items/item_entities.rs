@@ -920,6 +920,7 @@ impl Game<'_> {
             ),
         };
         let stack = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: item.into(),
             count: 1,
             damage,

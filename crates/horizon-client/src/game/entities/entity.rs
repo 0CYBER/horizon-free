@@ -721,12 +721,14 @@ mod render_bounds_tests {
         stand.show_arms = true;
         stand.pose[2] = [180.0, 0.0, 45.0];
         stand.equipment[0] = Some(horizon_client::items::ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:iron_sword".into(),
             count: 1,
             damage: 0,
             extra: None,
         });
         stand.equipment[5] = Some(horizon_client::items::ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:banner".into(),
             count: 1,
             damage: 0,

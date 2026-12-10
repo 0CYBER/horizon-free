@@ -438,7 +438,7 @@ impl BlocksAttacks {
         })
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ItemStack {
     pub item: Arc<str>,
     pub count: u32,
@@ -447,8 +447,25 @@ pub struct ItemStack {
     /// clones until one of them is written (`data_mut`, `Arc::make_mut`): a clone costs a count, and a stack
     /// compares equal to its clone by the pointer ([`ItemStack::same_extra`]).
     pub extra: Option<Arc<crate::item_data::StackData>>,
+    /// Internal provenance metadata, independent of stack equality and components.
+    pub stack_id: horizon_core::provenance::StackId,
 }
-/// Field by field, with the components compared by pointer first.
+impl std::fmt::Debug for ItemStack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut stack = f.debug_struct("ItemStack");
+        stack
+            .field("item", &self.item)
+            .field("count", &self.count)
+            .field("damage", &self.damage)
+            .field("extra", &self.extra);
+        if self.stack_id.is_tracked() {
+            stack.field("stack_id", &self.stack_id);
+        }
+        stack.finish()
+    }
+}
+/// Field by field, with the components compared by pointer first. The provenance id is metadata and never
+/// takes part.
 impl PartialEq for ItemStack {
     fn eq(&self, other: &Self) -> bool {
         self.item == other.item
@@ -2500,6 +2517,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                 out.push((
                     e["weight"].as_i64().unwrap_or(1) as i32,
                     ItemStack {
+                        stack_id: horizon_core::provenance::StackId::NONE,
                         item: Arc::from(name),
                         count: 1,
                         damage: 0,
@@ -2538,6 +2556,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                 out.push((
                     e["weight"].as_i64().unwrap_or(1) as i32,
                     ItemStack {
+                        stack_id: horizon_core::provenance::StackId::NONE,
                         item: Arc::from(format!("{DYNAMIC}{}", e["name"].as_str().unwrap_or(""))),
                         count: 1,
                         damage: 0,
@@ -2554,6 +2573,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                 out.push((
                     e["weight"].as_i64().unwrap_or(1) as i32,
                     ItemStack {
+                        stack_id: horizon_core::provenance::StackId::NONE,
                         item: Arc::from(NESTED),
                         count: 1,
                         damage: 0,
@@ -2568,6 +2588,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                 out.push((
                     e["weight"].as_i64().unwrap_or(1) as i32,
                     ItemStack {
+                        stack_id: horizon_core::provenance::StackId::NONE,
                         item: Arc::from("minecraft:air"),
                         count: 0,
                         damage: 0,
@@ -2586,6 +2607,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                         out.push((
                             e["weight"].as_i64().unwrap_or(1) as i32,
                             ItemStack {
+                                stack_id: horizon_core::provenance::StackId::NONE,
                                 item: Arc::from(item),
                                 count: 1,
                                 damage: 0,
@@ -2599,6 +2621,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                     out.push((
                         e["weight"].as_i64().unwrap_or(1) as i32,
                         ItemStack {
+                            stack_id: horizon_core::provenance::StackId::NONE,
                             item: Arc::from(TAG),
                             count: 1,
                             damage: 0,
@@ -2674,6 +2697,7 @@ impl<R: RandomSource> LootContext<'_, R> {
         if &*stack.item == TAG {
             for item in self.tag_items(&modifiers["items"]) {
                 let mut stack = ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
                     item: Arc::from(item),
                     count: 1,
                     damage: 0,

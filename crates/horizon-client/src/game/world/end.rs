@@ -2231,6 +2231,7 @@ mod tests {
                 Tag::compound([("minecraft:custom_name", Tag::String("Seeker".into()))]);
             let (damage, extra) = horizon_client::item_data::decode_components(Some(&components));
             let thrown = ItemStack {
+                stack_id: Default::default(),
                 item: "minecraft:ender_eye".into(),
                 count: 3,
                 damage,

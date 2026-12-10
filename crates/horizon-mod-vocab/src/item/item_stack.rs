@@ -1,6 +1,7 @@
 //! Owned item values. Registry-dependent validation belongs to the game's write boundary.
 use crate::ItemKey;
 use horizon_core::nbt::{Compound, JavaString, Tag};
+use horizon_core::provenance::StackId;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -57,13 +58,42 @@ impl From<&Components> for Compound {
 /// stages the slot, cursor and cancellation flags together. Independent host effects,
 /// including storage writes, commands and messages, are not undone by output validation.
 // no wire: decoding rejects zero counts through new and validates component patches through set_components; damage is applied through set_damage.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct ItemStack {
     item: ItemKey,
     count: NonZeroU32,
     damage: Option<u32>,
     components: Option<Arc<Components>>,
+    origin: StackId,
+    nested: Vec<StackId>,
+    flagged: bool,
+}
+
+impl PartialEq for ItemStack {
+    fn eq(&self, other: &Self) -> bool {
+        self.item == other.item
+            && self.count == other.count
+            && self.damage == other.damage
+            && self.components == other.components
+    }
+}
+
+impl Eq for ItemStack {}
+
+impl std::fmt::Debug for ItemStack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut stack = f.debug_struct("ItemStack");
+        stack
+            .field("item", &self.item)
+            .field("count", &self.count)
+            .field("damage", &self.damage)
+            .field("components", &self.components);
+        if self.origin.is_tracked() {
+            stack.field("origin", &self.origin);
+        }
+        stack.finish()
+    }
 }
 
 /// A stack operation could not represent the requested count.
@@ -162,6 +192,9 @@ impl ItemStack {
             count: NonZeroU32::new(count)?,
             damage: None,
             components: None,
+            origin: StackId::NONE,
+            nested: Vec::new(),
+            flagged: false,
         })
     }
     /// Construct a single item without a component patch.
@@ -171,8 +204,36 @@ impl ItemStack {
             count: NonZeroU32::MIN,
             damage: None,
             components: None,
+            origin: StackId::NONE,
+            nested: Vec::new(),
+            flagged: false,
         }
     }
+    pub(crate) fn origin(&self) -> StackId {
+        self.origin
+    }
+
+    pub(crate) fn set_origin(&mut self, origin: StackId) {
+        self.origin = origin;
+    }
+
+    pub(crate) fn nested(&self) -> &[StackId] {
+        &self.nested
+    }
+
+    pub(crate) fn set_nested(&mut self, nested: Vec<StackId>) {
+        self.nested = nested;
+    }
+
+    pub(crate) fn set_flagged(&mut self, flagged: bool) {
+        self.flagged = flagged;
+    }
+
+    /// Whether the server is holding this stack or an item inside it in quarantine.
+    pub fn provenance_flagged(&self) -> bool {
+        self.flagged
+    }
+
     /// The process-local identity of this item.
     pub fn item(&self) -> ItemKey {
         self.item
@@ -290,6 +351,9 @@ impl ItemStack {
                 return Err(StackError::ConflictingDamage);
             }
         }
+        if nested_component(id) && self.component_value(id) != Some(&value) {
+            self.nested.clear();
+        }
         let patch = &mut Arc::make_mut(self.components.get_or_insert_with(Default::default)).patch;
         patch.remove(&JavaString::from(format!("!{id}").as_str()));
         patch.insert(JavaString::from(id), value);
@@ -302,6 +366,9 @@ impl ItemStack {
     pub(crate) fn remove_component_value(&mut self, id: &str, removal: bool) {
         if id == "minecraft:damage" {
             self.damage = None;
+        }
+        if nested_component(id) && self.component_value(id).is_some() {
+            self.nested.clear();
         }
         let removed = JavaString::from(format!("!{id}").as_str());
         if removal {
@@ -394,6 +461,13 @@ impl ItemStack {
         }
         let next = damage.or(self.damage);
         patch.remove(&JavaString::from("minecraft:damage"));
+        if !self.nested.is_empty()
+            && ["minecraft:container", "minecraft:bundle_contents"]
+                .into_iter()
+                .any(|id| self.component_value(id) != patch.get(&JavaString::from(id)))
+        {
+            self.nested.clear();
+        }
         self.damage = next;
         self.components = (!patch.is_empty()).then(|| Arc::new(Components::from(patch)));
         Ok(())
@@ -419,6 +493,37 @@ impl ItemStack {
         }
         Some(stack)
     }
+    /// Decode native mod storage, preserving provenance from `to_saved_nbt`.
+    /// Vanilla item compounds remain readable and have no tracked identity.
+    pub fn from_saved_nbt(host: &dyn crate::Host, value: &Compound) -> Option<Self> {
+        let mut stack = Self::from_nbt(host, value)?;
+        let key = JavaString::from("horizon:provenance");
+        let binding = JavaString::from("horizon:provenance_binding");
+        if let Some(Tag::LongArray(ids)) = value.get(&key)
+            && let Some((&own, nested)) = ids.split_first()
+        {
+            let mut seen = std::collections::HashSet::new();
+            let valid = ids
+                .iter()
+                .all(|&id| id == 0 || StackId::from_raw(id as u64).seq() != 0 && seen.insert(id));
+            if valid {
+                // Ignore unbound nested IDs from the undeployed pre-2C sidecar.
+                stack.origin = StackId::from_raw(own as u64);
+                if !nested.is_empty()
+                    && saved_child_binding(value)
+                        .as_ref()
+                        .is_some_and(|expected| value.get(&binding) == Some(expected))
+                {
+                    stack.nested = nested
+                        .iter()
+                        .map(|&id| StackId::from_raw(id as u64))
+                        .collect();
+                }
+            }
+        }
+        Some(stack)
+    }
+
     /// Sets the stack's shown name and lore (`minecraft:custom_name`, `minecraft:lore`), as
     /// Bukkit's `ItemMeta.displayName` and `lore` do: None removes the name, an empty `lore`
     /// removes the lore. The texts become component NBT through the host
@@ -551,6 +656,42 @@ impl ItemStack {
         }
         Some(value)
     }
+
+    /// Encode native mod storage with provenance. Use `to_nbt` for vanilla data.
+    pub fn to_saved_nbt(&self, host: &dyn crate::Host) -> Option<Compound> {
+        let mut value = self.to_nbt(host)?;
+        if self.origin.is_tracked() || self.nested.iter().any(|id| id.is_tracked()) {
+            let ids = std::iter::once(self.origin)
+                .chain(self.nested.iter().copied())
+                .map(|id| id.raw() as i64)
+                .collect();
+            if !self.nested.is_empty()
+                && let Some(binding) = saved_child_binding(&value)
+            {
+                value.insert(JavaString::from("horizon:provenance_binding"), binding);
+            }
+            value.insert(JavaString::from("horizon:provenance"), Tag::LongArray(ids));
+        }
+        Some(value)
+    }
+}
+
+fn saved_child_binding(value: &Compound) -> Option<Tag> {
+    let Tag::Compound(patch) = value.get(&JavaString::from("components"))? else {
+        return None;
+    };
+    let children: Compound = ["minecraft:container", "minecraft:bundle_contents"]
+        .into_iter()
+        .filter_map(|key| {
+            let key = JavaString::from(key);
+            Some((key.clone(), patch.get(&key)?.clone()))
+        })
+        .collect();
+    (!children.is_empty()).then_some(Tag::Compound(children))
+}
+
+fn nested_component(id: &str) -> bool {
+    matches!(id, "minecraft:container" | "minecraft:bundle_contents")
 }
 
 pub(crate) fn unsigned_tag(value: u32) -> Tag {
@@ -587,6 +728,114 @@ mod tests {
 
     include!("item_stack_damage_tests.rs");
     include!("item_stack_component_tests.rs");
+    include!("item_stack_provenance_fuzz_tests.rs");
+
+    #[test]
+    fn provenance_saved_nbt_round_trips_nested_ids_without_changing_value() {
+        let mut plain = ItemStack::of(ItemKey(1));
+        let child = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+        plain
+            .set_components(
+                [(
+                    JavaString::from("minecraft:bundle_contents"),
+                    Tag::List(vec![child("minecraft:apple"), child("minecraft:stick")]),
+                )]
+                .into(),
+            )
+            .unwrap();
+        let mut tracked = plain.clone();
+        tracked.set_nested(vec![StackId::NONE, StackId::from_raw(u64::MAX)]);
+        tracked.set_flagged(true);
+        let encoded = tracked.to_saved_nbt(&Definitions).unwrap();
+        assert!(
+            matches!(encoded.get(&JavaString::from("horizon:provenance")),
+            Some(Tag::LongArray(ids)) if ids == &[0, 0, -1])
+        );
+        let loaded = ItemStack::from_saved_nbt(&Definitions, &encoded).unwrap();
+        assert_eq!(loaded, plain);
+        assert_eq!(format!("{loaded:?}"), format!("{plain:?}"));
+        assert_eq!(
+            loaded
+                .nested()
+                .iter()
+                .map(|id| id.raw())
+                .collect::<Vec<_>>(),
+            [0, u64::MAX]
+        );
+        assert!(!loaded.provenance_flagged());
+        assert!(tracked.provenance_flagged());
+        assert_eq!(
+            tracked.to_nbt(&Definitions),
+            plain.to_saved_nbt(&Definitions)
+        );
+    }
+
+    #[test]
+    fn provenance_saved_nbt_drops_ids_when_equal_length_children_change() {
+        let key = JavaString::from("minecraft:bundle_contents");
+        let child = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+        let mut stack = ItemStack::of(ItemKey(1));
+        stack
+            .set_components([(key.clone(), Tag::List(vec![child("minecraft:stick")]))].into())
+            .unwrap();
+        stack.set_nested(vec![StackId::from_raw(19)]);
+        let mut saved = stack.to_saved_nbt(&Definitions).unwrap();
+        let Tag::Compound(patch) = saved.get_mut(&JavaString::from("components")).unwrap() else {
+            panic!("expected component patch");
+        };
+        patch.insert(key, Tag::List(vec![child("minecraft:apple")]));
+        assert!(
+            ItemStack::from_saved_nbt(&Definitions, &saved)
+                .unwrap()
+                .nested()
+                .is_empty()
+        );
+        saved.insert(
+            JavaString::from("horizon:provenance"),
+            Tag::LongArray(vec![19, 19]),
+        );
+        let malformed = ItemStack::from_saved_nbt(&Definitions, &saved).unwrap();
+        assert!(!malformed.origin().is_tracked());
+        assert!(malformed.nested().is_empty());
+    }
+
+    #[test]
+    fn provenance_saved_nbt_rejects_a_nonzero_id_with_zero_sequence() {
+        let mut saved = ItemStack::of(ItemKey(1)).to_nbt(&Definitions).unwrap();
+        let invalid = StackId::new(7, 0).raw() as i64;
+        for ids in [vec![invalid], vec![19, invalid]] {
+            saved.insert("horizon:provenance".into(), Tag::LongArray(ids));
+            let stack = ItemStack::from_saved_nbt(&Definitions, &saved).unwrap();
+            assert!(!stack.origin().is_tracked());
+            assert!(stack.nested().is_empty());
+        }
+    }
+
+    #[test]
+    fn origin_is_carried_in_memory_and_omitted_from_nbt() {
+        let plain = ItemStack::of(ItemKey(1));
+        let mut tracked = plain.clone();
+        let id = StackId::new(1, 7);
+        crate::__private::set_item_stack_origin(&mut tracked, id);
+        assert!(crate::__private::item_stack_origin(&tracked.clone()).same_id(id));
+        assert_eq!(tracked, plain);
+        assert_eq!(
+            format!("{plain:?}"),
+            "ItemStack { item: ItemKey(1), count: 1, damage: None, components: None }"
+        );
+        let mut nbt = tracked.to_nbt(&Definitions).unwrap();
+        assert_eq!(nbt, plain.to_nbt(&Definitions).unwrap());
+        nbt.insert(
+            JavaString::from("horizon:stack_id"),
+            Tag::Long(id.raw() as i64),
+        );
+        assert!(
+            !ItemStack::from_nbt(&Definitions, &nbt)
+                .unwrap()
+                .origin()
+                .is_tracked()
+        );
+    }
 
     /// A host whose text NBT is the literal string, and which refuses "bad".
     struct TextNbt;

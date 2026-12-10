@@ -1176,6 +1176,7 @@ fn exact_component_equals(
                     c.insert(JavaString::from(id), v);
                     let (damage, extra) = decode_components(Some(&Tag::Compound(c)));
                     ItemStack {
+                        stack_id: horizon_core::provenance::StackId::NONE,
                         item: "minecraft:air".into(),
                         count: 1,
                         damage,
@@ -2745,6 +2746,7 @@ mod tests {
             None => (0, None),
         };
         ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: Arc::from(item),
             count,
             damage,

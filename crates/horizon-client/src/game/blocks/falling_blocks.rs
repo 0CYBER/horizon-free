@@ -407,6 +407,7 @@ impl Game<'_> {
             // new ItemEntity(level, x, y, z, stack): the motion is from the
             // item's own random, not the level's.
             let stack = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item,
                 count: 1,
                 damage: 0,

@@ -1176,6 +1176,7 @@ impl Game<'_> {
                     let n = (count - given).min(max);
                     let rest = self
                         .add_stack_to_inventory(ItemStack {
+                            stack_id: horizon_core::provenance::StackId::NONE,
                             item: item.as_str().into(),
                             count: n,
                             damage: 0,

@@ -1024,6 +1024,7 @@ fn rocket_and_trident_round_trip() {
 #[test]
 fn ominous_item_spawner_round_trip() {
     let item = ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: Arc::from("minecraft:ominous_trial_key"),
         count: 1,
         damage: 0,
@@ -1557,6 +1558,7 @@ fn item_entities_round_trip() {
         ..ItemEntity::new(
             7,
             ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: Arc::from("minecraft:diamond_pickaxe"),
                 count: 1,
                 damage: 5,

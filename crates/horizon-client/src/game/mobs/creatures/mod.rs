@@ -3150,6 +3150,7 @@ impl Game<'_> {
                     // land apart.
                     self.spawn_item_own(
                         ItemStack {
+                            stack_id: horizon_core::provenance::StackId::NONE,
                             item,
                             count,
                             damage: 0,
@@ -7554,6 +7555,7 @@ impl Game<'_> {
         }
         if let Some(g) = give {
             let mut stack = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: g.into(),
                 count: 1,
                 damage: 0,
@@ -9078,6 +9080,7 @@ fn to_loot(stack: &ItemStack) -> horizon_world::loot::LootStack {
 /// A generated loot stack as a Horizon item stack.
 pub(super) fn from_loot(stack: &horizon_world::loot::LootStack) -> ItemStack {
     let mut item = ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: Arc::from(stack.item.as_str()),
         count: stack.count.max(1) as u32,
         damage: stack.damage.max(0) as u32,

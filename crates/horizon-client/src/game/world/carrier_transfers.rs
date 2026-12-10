@@ -1368,6 +1368,7 @@ mod tests {
             let entity = horizon_client::chunk::block_entity::BlockEntity::Chest(vec![
                 None,
                 Some(horizon_client::items::ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
                     item: "minecraft:stone".into(),
                     count: 3,
                     damage: 0,
@@ -1443,6 +1444,7 @@ mod tests {
             let entity = horizon_client::chunk::block_entity::BlockEntity::Chest(vec![
                 None,
                 Some(horizon_client::items::ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
                     item: "minecraft:stone".into(),
                     count: 3,
                     damage: 0,
@@ -1730,6 +1732,7 @@ mod tests {
                 horizon_client::chunk::block_entity::BlockEntity::Chest(vec![
                     None,
                     Some(horizon_client::items::ItemStack {
+                        stack_id: horizon_core::provenance::StackId::NONE,
                         item: "minecraft:stone".into(),
                         count: 3,
                         damage: 0,

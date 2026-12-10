@@ -221,6 +221,7 @@ fn repeated_saves_keep_revised_block_entity_nbt() {
         panic!("fixture lacks a chest");
     };
     items[0] = Some(ItemStack {
+        stack_id: Default::default(),
         item: "minecraft:stone".into(),
         count: 5,
         damage: 0,

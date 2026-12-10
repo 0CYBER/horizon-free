@@ -107,6 +107,7 @@ fn level_inventory(level: &Level, size: usize) -> Vec<Option<ItemStack>> {
     for (slot, item, count, damage) in &level.inventory {
         if let Some(i) = (0..size).find(|&i| file_slot(i) == Some(*slot)) {
             slots[i] = Some(ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: item.as_str().into(),
                 count: *count,
                 damage: *damage,
@@ -581,6 +582,7 @@ mod tests {
 
     fn stack(item: &str, count: u32) -> ItemStack {
         ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: item.into(),
             count,
             damage: 0,

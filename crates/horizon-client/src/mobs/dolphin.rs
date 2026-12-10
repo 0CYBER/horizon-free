@@ -521,6 +521,7 @@ mod item_tests {
         assert!(!drop_item(&mut m, &mut events), "nothing to throw");
         assert!(events.is_empty());
         let stack = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:cod".into(),
             count: 3,
             damage: 0,

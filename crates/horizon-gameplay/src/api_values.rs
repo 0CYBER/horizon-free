@@ -1,8 +1,27 @@
 //! The conversion boundary between mod API records and engine values: the traits and the
 //! conversions that need no running game. horizon-client keeps the ones that name `Game` or its types.
+use horizon_client::fast_hash::FxHashSet;
 use horizon_core::nbt::{Compound, JavaString, Tag};
+use horizon_core::provenance::StackId;
 use horizon_items::items::{ItemStack as EngineStack, Items};
 use mod_api::item::item_stack::{ItemStack as ApiStack, StackWriteError};
+use std::{cell::RefCell, sync::Arc};
+
+thread_local! {
+    static MOD_HELD: RefCell<Option<Arc<FxHashSet<u64>>>> = const { RefCell::new(None) };
+}
+
+/// Supply the active server's standing set while converting a native host response.
+pub fn with_mod_held<R>(held: Option<Arc<FxHashSet<u64>>>, convert: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Arc<FxHashSet<u64>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            MOD_HELD.set(self.0.take());
+        }
+    }
+    let _restore = Restore(MOD_HELD.replace(held));
+    convert()
+}
 
 pub mod block_edit;
 pub mod block_entity_writeback;
@@ -302,7 +321,28 @@ impl TryIntoApi for EngineStack {
     type Error = StackReadError;
 
     fn try_into_api(&self) -> Result<ApiStack, Self::Error> {
-        stack_cache::convert(self)
+        // The cache keys on content only; the provenance fields are per stack, so they go on after it.
+        let mut result = stack_cache::convert(self)?;
+        let mut nested = Vec::new();
+        let mut first = true;
+        let flagged = MOD_HELD.with_borrow(|held| {
+            let mut flagged = false;
+            self.visit_provenance(&mut |id| {
+                if first {
+                    first = false;
+                } else {
+                    nested.push(id);
+                }
+                flagged |= held.as_ref().is_some_and(|held| held.contains(&id.raw()));
+            });
+            flagged
+        });
+        mod_api::__private::set_item_stack_origin(&mut result, self.stack_id);
+        if !nested.iter().any(|id| id.is_tracked()) {
+            nested.clear();
+        }
+        mod_api::__private::set_item_stack_provenance(&mut result, nested, flagged);
+        Ok(result)
     }
 }
 
@@ -366,12 +406,32 @@ fn encode_stack(
     }
     let patch = patch.map(Tag::Compound);
     let (_, extra) = horizon_items::item_data::decode_components(patch.as_ref());
-    let stack = EngineStack {
+    let mut stack = EngineStack {
         item,
         count: value.count(),
         damage: value.damage(),
         extra,
+        stack_id: mod_api::__private::item_stack_origin(value),
     };
+    let nested = mod_api::__private::item_stack_nested(value);
+    if !nested.is_empty() {
+        let mut size = 0;
+        stack.visit_provenance(&mut |_| size += 1);
+        // A mod-supplied component can decode lossily (for example, an
+        // invalid slot can be clamped). Only attach positional IDs when
+        // the child components survived decoding intact.
+        let decoded = horizon_items::item_data::encode_extra_components(&stack);
+        let children_unchanged = ["minecraft:container", "minecraft:bundle_contents"]
+            .iter()
+            .all(|key| {
+                patch.as_ref().and_then(|tag| tag.get(key))
+                    == decoded.as_ref().and_then(|tag| tag.get(key))
+            });
+        if size == nested.len() + 1 && children_unchanged {
+            let mut ids = std::iter::once(stack.stack_id).chain(nested.iter().copied());
+            stack.edit_provenance(&mut |id| *id = ids.next().unwrap_or(StackId::NONE));
+        }
+    }
     content_declarations::validate_decoded_effects(patch.as_ref(), &stack)?;
     Ok(stack)
 }

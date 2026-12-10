@@ -24,6 +24,7 @@ fn item(id: u32, at: Vec3) -> ItemEntity {
         thrower: None,
         target: None,
         stack: ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: Arc::from("minecraft:white_carpet"),
             count: 1,
             damage: 0,

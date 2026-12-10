@@ -344,6 +344,7 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
     }
     for (slot, item, count, damage) in &level.inventory {
         let mut stack = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: Arc::from(item.as_str()),
             count: *count,
             damage: *damage,

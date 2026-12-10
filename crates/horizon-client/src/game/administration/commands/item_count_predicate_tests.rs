@@ -208,6 +208,7 @@ fn saved_player_stacks_load_against_the_world_prototypes() {
     assert_eq!(level.ender_items[0].as_ref(), Some(&plain_saved));
     let (_, id, count, damage) = level.inventory.iter().find(|row| row.0 == 0).unwrap();
     let read = ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: id.as_str().into(),
         count: *count,
         damage: *damage,

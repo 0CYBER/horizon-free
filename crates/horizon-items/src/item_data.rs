@@ -695,6 +695,7 @@ impl ItemStack {
             count,
             damage: 0,
             extra: None,
+            stack_id: horizon_core::provenance::StackId::NONE,
         }
     }
     /// `ItemStack.isEmpty`: the air stack, or a stack whose count has reached
@@ -942,6 +943,54 @@ impl ItemStack {
     pub fn custom_name(&self) -> Option<String> {
         self.data()?.custom_name_plain()
     }
+    /// Whether this stack or one of its contents has an identity.
+    pub fn has_provenance(&self) -> bool {
+        let mut tracked = false;
+        self.visit_provenance(&mut |id| tracked |= id.is_tracked());
+        tracked
+    }
+
+    /// Visit this item and its container and bundle contents in provenance order.
+    pub fn visit_provenance(&self, visit: &mut impl FnMut(horizon_core::provenance::StackId)) {
+        if self.count == 0 {
+            return;
+        }
+        visit(self.stack_id);
+        if let Some(data) = self.data() {
+            for (_, child) in &data.container {
+                child.visit_provenance(visit);
+            }
+            for child in &data.bundle_contents {
+                child.visit_provenance(visit);
+            }
+        }
+    }
+
+    /// Edit the identity of each nonempty stack in the same order.
+    pub fn edit_provenance(
+        &mut self,
+        edit: &mut impl FnMut(&mut horizon_core::provenance::StackId),
+    ) {
+        if self.count == 0 {
+            return;
+        }
+        edit(&mut self.stack_id);
+        // Only a stack that holds stacks has ids inside its components: no copy of shared
+        // components for the rest.
+        let nested = self
+            .extra
+            .as_deref()
+            .is_some_and(|d| !d.container.is_empty() || !d.bundle_contents.is_empty());
+        if nested && let Some(data) = self.extra.as_mut().map(Arc::make_mut) {
+            for (_, child) in &mut data.container {
+                child.edit_provenance(edit);
+            }
+            for child in &mut data.bundle_contents {
+                child.edit_provenance(edit);
+            }
+        }
+    }
+
     /// Non-empty slots of a `minecraft:container` component.
     pub fn container(&self) -> &[(u8, ItemStack)] {
         self.data().map_or(&[], |d| &d.container)
@@ -1379,14 +1428,15 @@ fn explosion_from(e: &Tag) -> crate::firework::FireworkExplosion {
     }
 }
 /// An `ItemStackTemplate`: `{id, count?, components?}`.
-fn template_tag(stack: &ItemStack) -> Tag {
+fn template_tag(stack: &ItemStack, disk: bool) -> Tag {
     let mut entries = vec![("id", Tag::String((&*stack.item).into()))];
     if stack.count != 1 {
         entries.push(("count", Tag::Int(stack.count as i32)));
     }
-    if let Some(components) = encode_components(stack) {
+    if let Some(components) = encode_saved_components(stack, disk) {
         entries.push(("components", components));
     }
+    crate::item_nbt::encode_stack_id(&mut entries, stack.stack_id, disk);
     Tag::compound(entries)
 }
 /// The pot prototype's decorations: a brick on every side.
@@ -1399,6 +1449,10 @@ pub fn all_bricks(sides: &[Option<ItemStack>; 4]) -> bool {
 /// Decodes an `ItemStackTemplate` (an id string, or `{id, count, components}`), as
 /// brewing outputs and `show_item` hover events carry it; `None` when it doesn't decode.
 pub fn template_from(tag: &Tag) -> Option<ItemStack> {
+    decode_template(tag, false)
+}
+
+fn decode_template(tag: &Tag, disk: bool) -> Option<ItemStack> {
     use horizon_world::datafix::dynamic::namespaced;
 
     match tag {
@@ -1411,12 +1465,13 @@ pub fn template_from(tag: &Tag) -> Option<ItemStack> {
             if !(1..=99).contains(&count) {
                 return None;
             }
-            let (damage, extra) = decode_components_for_item(&id, tag.get("components"));
+            let (damage, extra) = decode_stack_components(&id, tag.get("components"), disk);
             Some(ItemStack {
                 item: Arc::from(id.as_str()),
                 count: count as u32,
                 damage,
                 extra,
+                stack_id: crate::item_nbt::decode_stack_id(tag, disk),
             })
         }
     }
@@ -1536,17 +1591,22 @@ fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
 /// The saved `DataComponentPatch.CODEC` compound, or None when default.
 /// A filled map's empty decorations equal its prototype (`Items.mapProperties`).
 pub fn encode_components(stack: &ItemStack) -> Option<Tag> {
-    encode_stack_components(stack, true)
+    encode_saved_components(stack, false)
+}
+
+/// Only a saved item record propagates its disk scope to nested item records.
+pub(crate) fn encode_saved_components(stack: &ItemStack, disk: bool) -> Option<Tag> {
+    encode_stack_components(stack, true, disk)
 }
 
 /// Encode the extra patch for a snapshot whose typed scalar already carries damage.
 /// This uses the same component codec and canonicalization as persistent stacks.
 pub fn encode_extra_components(stack: &ItemStack) -> Option<Tag> {
-    encode_stack_components(stack, false)
+    encode_stack_components(stack, false, false)
 }
 
-fn encode_stack_components(stack: &ItemStack, include_damage: bool) -> Option<Tag> {
-    let mut components = components_tag_inner(stack.damage, stack.data(), include_damage)?;
+fn encode_stack_components(stack: &ItemStack, include_damage: bool, disk: bool) -> Option<Tag> {
+    let mut components = components_tag_inner(stack.damage, stack.data(), include_damage, disk)?;
     if let Some(Tag::List(effects)) = components
         .get_mut("minecraft:potion_contents")
         .and_then(|potion| potion.get_mut("custom_effects"))
@@ -1711,7 +1771,7 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
 /// Saved patch with the loaded item's prototype available.
 /// Context-free callers and the live `components_tag` view stay unchanged.
 pub fn encode_components_with_items(stack: &ItemStack, items: &crate::items::Items) -> Option<Tag> {
-    let mut components = encode_components(stack)?;
+    let mut components = encode_saved_components(stack, horizon_core::provenance::in_disk_codec())?;
     let Some(prototype) = items.get(&stack.item) else {
         return Some(components);
     };
@@ -1741,14 +1801,16 @@ pub fn encode_components_with_items(stack: &ItemStack, items: &crate::items::Ite
 }
 /// `encode_components` from the damage value and extra components.
 pub fn components_tag(damage: u32, data: Option<&StackData>) -> Option<Tag> {
-    components_tag_inner(damage, data, true)
+    components_tag_inner(damage, data, true, false)
 }
 
 fn components_tag_inner(
     damage: u32,
     data: Option<&StackData>,
     include_damage: bool,
+    disk: bool,
 ) -> Option<Tag> {
+    let template = |stack: &ItemStack| template_tag(stack, disk);
     let mut entries: Vec<(&str, Tag)> = Vec::new();
     // Explicit damage patches survive even at zero; a custom max damage can
     // also make its saved zero meaningful.
@@ -1848,7 +1910,7 @@ fn components_tag_inner(
             let mut sherds = Vec::new();
             for (name, side) in ["back", "left", "right", "front"].iter().zip(sides.iter()) {
                 if let Some(stack) = side {
-                    sherds.push((*name, template_tag(stack)));
+                    sherds.push((*name, template(stack)));
                 }
             }
             entries.push(("minecraft:pot_decorations", Tag::compound(sherds)));
@@ -1856,7 +1918,7 @@ fn components_tag_inner(
         if !d.bundle_contents.is_empty() {
             entries.push((
                 "minecraft:bundle_contents",
-                Tag::List(d.bundle_contents.iter().map(template_tag).collect()),
+                Tag::List(d.bundle_contents.iter().map(template).collect()),
             ));
         }
         if !d.stew_effects.is_empty() {
@@ -1882,7 +1944,7 @@ fn components_tag_inner(
         if !d.charged.is_empty() {
             entries.push((
                 "minecraft:charged_projectiles",
-                Tag::List(d.charged.iter().map(template_tag).collect()),
+                Tag::List(d.charged.iter().map(template).collect()),
             ));
         }
         if d.ominous_banner {
@@ -1921,7 +1983,7 @@ fn components_tag_inner(
                 .map(|(slot, stack)| {
                     Tag::compound([
                         ("slot", Tag::Int(i32::from(*slot))),
-                        ("item", template_tag(stack)),
+                        ("item", template(stack)),
                     ])
                 })
                 .collect();
@@ -2024,17 +2086,19 @@ impl<'a> Seen<'a> {
 }
 /// Damage and extra components from a stack's `components` compound.
 pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Arc<StackData>>) {
-    decode_component_patch(components, None)
+    decode_component_patch(components, None, false)
 }
 
 fn decode_component_patch(
     components: Option<&Tag>,
     item: Option<&str>,
+    disk: bool,
 ) -> (u32, Option<Arc<StackData>>) {
     let Some(c) = components else {
         return (0, None);
     };
     let seen = Seen::read(c);
+    let template = |tag: &Tag| decode_template(tag, disk);
     // NbtOps.getNumberValue supplies a boxed number; Codec.INT truncates its value.
     let damage = horizon_world::datafix::dynamic::as_int(seen.damage, 0).max(0) as u32;
     let potion = match seen.potion_contents {
@@ -2117,12 +2181,12 @@ fn decode_component_patch(
         pot_decorations: seen
             .pot_decorations
             .map(|p| {
-                let side = |name: &str| p.get(name).and_then(template_from);
+                let side = |name: &str| p.get(name).and_then(template);
                 Box::new([side("back"), side("left"), side("right"), side("front")])
             })
             .filter(|sides| !all_bricks(sides)),
         bundle_contents: match seen.bundle_contents {
-            Some(Tag::List(list)) => list.iter().filter_map(template_from).collect(),
+            Some(Tag::List(list)) => list.iter().filter_map(template).collect(),
             _ => Vec::new(),
         },
         stew_effects: match seen.suspicious_stew {
@@ -2145,7 +2209,7 @@ fn decode_component_patch(
         charged: match seen.charged_projectiles {
             Some(Tag::List(list)) => list
                 .iter()
-                .filter_map(crate::item_nbt::item_from_nbt)
+                .filter_map(|tag| crate::item_nbt::decode_item(tag, |_| None, disk))
                 .collect(),
             _ => Vec::new(),
         },
@@ -2155,7 +2219,7 @@ fn decode_component_patch(
                 .filter_map(|e| {
                     Some((
                         e.get("slot").and_then(int)?.clamp(0, 255) as u8,
-                        template_from(e.get("item")?)?,
+                        template(e.get("item")?)?,
                     ))
                 })
                 .collect(),
@@ -2229,7 +2293,15 @@ pub fn decode_components_for_item(
     item: &str,
     components: Option<&Tag>,
 ) -> (u32, Option<Arc<StackData>>) {
-    let (damage, mut extra) = decode_component_patch(components, Some(item));
+    decode_stack_components(item, components, false)
+}
+
+pub(crate) fn decode_stack_components(
+    item: &str,
+    components: Option<&Tag>,
+    disk: bool,
+) -> (u32, Option<Arc<StackData>>) {
+    let (damage, mut extra) = decode_component_patch(components, Some(item), disk);
     if let Some(data) = extra.as_mut().map(Arc::make_mut) {
         elide_prototype_fireworks(item, data);
         if data.is_empty() {
@@ -2358,6 +2430,7 @@ pub fn apply_components_and_validate(
         count: stack.count,
         damage,
         extra,
+        stack_id: stack.stack_id,
     };
     if let Some(old) = stack.data() {
         if let Some(post_processing) = old.map_post_processing
@@ -2740,6 +2813,7 @@ mod tests {
             let patch = horizon_core::nbt::parse_snbt(snbt).unwrap().0;
             let (damage, extra) = decode_components_for_item(item, Some(&patch));
             let mut stack = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: item.into(),
                 count: 1,
                 damage,

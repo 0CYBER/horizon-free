@@ -2882,6 +2882,7 @@ mod tests {
     #[test]
     fn drops_merge_up_to_sixteen() {
         let stack = |item: &str| ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: item.into(),
             count: 1,
             damage: 0,
@@ -2952,6 +2953,7 @@ mod tests {
     #[test]
     fn unstackable_drops_stay_separate() {
         let sword = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:diamond_sword".into(),
             count: 1,
             damage: 0,
@@ -2968,6 +2970,7 @@ mod tests {
     #[test]
     fn drops_with_different_damage_stay_separate() {
         let pick = |damage| ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:iron_pickaxe".into(),
             count: 1,
             damage,

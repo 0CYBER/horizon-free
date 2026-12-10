@@ -493,6 +493,7 @@ mod tests {
         game.set_mode(GameMode::Creative);
         game.screen = Screen::Creative;
         game.carried = Some(ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:stone".into(),
             count: 3,
             damage: 0,
@@ -516,6 +517,7 @@ mod tests {
         game.screen = Screen::Creative;
         game.creative = false;
         game.carried = Some(ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:stone".into(),
             count: 3,
             damage: 0,

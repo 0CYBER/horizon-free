@@ -80,12 +80,7 @@ impl<R: RandomSource> LootContext<'_, R> {
 impl ItemStack {
     /// Convert loot facts using the same component write path as native loot functions.
     pub fn from_loot(value: &horizon_world::loot::LootStack) -> Self {
-        let mut stack = Self {
-            item: Arc::from(value.item.as_str()),
-            count: 1,
-            damage: 0,
-            extra: None,
-        };
+        let mut stack = Self::new(value.item.as_str(), 1);
         let before = loot_of(&stack);
         apply_loot(&before, value, &mut stack);
         stack

@@ -1268,6 +1268,7 @@ mod tests {
 
     fn stack(item: &str, count: u32, damage: u32) -> Option<ItemStack> {
         Some(ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: item.into(),
             count,
             damage,

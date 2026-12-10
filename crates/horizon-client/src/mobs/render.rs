@@ -4317,6 +4317,7 @@ mod tests {
         // EquipmentLayerRenderer.getColorForLayer: a dyeable layer takes
         // the stack's dye colour, the colour it has when undyed otherwise.
         let mut stack = crate::items::ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:leather_helmet".into(),
             count: 1,
             damage: 0,

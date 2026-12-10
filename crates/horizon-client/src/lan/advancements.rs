@@ -1321,6 +1321,7 @@ mod tests {
         )
         .unwrap();
         let grid = vec![Some(horizon_items::items::ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:raw_copper".into(),
             count: 1,
             damage: 0,

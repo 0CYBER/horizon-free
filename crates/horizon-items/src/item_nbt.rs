@@ -2,7 +2,24 @@
 //! slot lists.
 use horizon_client_core::nbt_value::{number, string, text};
 use horizon_core::nbt::Tag;
+use horizon_core::provenance::{StackId, in_disk_codec};
 use std::sync::Arc;
+
+pub use horizon_core::provenance::STACK_ID_NBT_KEY;
+
+pub(crate) fn encode_stack_id(entries: &mut Vec<(&'static str, Tag)>, id: StackId, disk: bool) {
+    if disk && id.is_tracked() {
+        entries.push((STACK_ID_NBT_KEY, Tag::Long(id.raw() as i64)));
+    }
+}
+
+pub(crate) fn decode_stack_id(tag: &Tag, disk: bool) -> StackId {
+    if disk && let Some(Tag::Long(raw)) = tag.get(STACK_ID_NBT_KEY) {
+        StackId::from_raw(*raw as u64)
+    } else {
+        StackId::NONE
+    }
+}
 
 /// Canonicalize the saved forms of `BlockPredicate.CODEC` and the identifiers
 /// in `attribute_modifiers` on the fresh ItemStack save.
@@ -83,39 +100,50 @@ fn canonicalize_component(key: &str, value: &mut Tag, custom_data: fn(&mut Tag))
 }
 
 pub fn encode_item(stack: &crate::items::ItemStack) -> Vec<(&'static str, Tag)> {
-    let mut entries = vec![
-        ("id", string(&stack.item)),
-        ("count", Tag::Int(stack.count as i32)),
-    ];
-    if let Some(mut components) = crate::item_data::encode_components(stack) {
-        canonical_saved_components(&mut components);
-        entries.push(("components", components));
-    }
-    entries
+    let disk = in_disk_codec();
+    encode_item_fields(
+        stack,
+        crate::item_data::encode_saved_components(stack, disk),
+        disk,
+    )
 }
+
 /// ItemStack.CODEC (id, count, components).
 pub fn item_to_nbt(stack: &crate::items::ItemStack) -> Tag {
     Tag::compound(encode_item(stack))
 }
+
 /// ItemStack.CODEC saved against the actual loaded item prototype.
 pub fn item_to_nbt_with_items(stack: &crate::items::ItemStack, items: &crate::items::Items) -> Tag {
+    let disk = in_disk_codec();
+    let components = crate::item_data::encode_components_with_items(stack, items);
+    Tag::compound(encode_item_fields(stack, components, disk))
+}
+
+fn encode_item_fields(
+    stack: &crate::items::ItemStack,
+    components: Option<Tag>,
+    disk: bool,
+) -> Vec<(&'static str, Tag)> {
     let mut entries = vec![
         ("id", string(&stack.item)),
         ("count", Tag::Int(stack.count as i32)),
     ];
-    if let Some(mut components) = crate::item_data::encode_components_with_items(stack, items) {
+    if let Some(mut components) = components {
         canonical_saved_components(&mut components);
         entries.push(("components", components));
     }
-    Tag::compound(entries)
+    encode_stack_id(&mut entries, stack.stack_id, disk);
+    entries
 }
+
 /// ItemStack.CODEC's count range is independent of the item's stack limit;
 /// an out-of-range count uses the field's default of one. The id is read as an
 /// `Identifier`: `stone` is `minecraft:stone` (a summoned display's or a
 /// command's NBT often leaves the namespace out), and an id that is no valid
 /// identifier makes no stack.
 pub fn item_from_nbt(tag: &Tag) -> Option<crate::items::ItemStack> {
-    decode_item(tag, |_| None)
+    decode_item(tag, |_| None, in_disk_codec())
 }
 /// `item_from_nbt` as `new ItemStack(item, count, patch)` builds it
 /// (`PatchedDataComponentMap.applyPatch`) against the item prototypes of the
@@ -127,11 +155,13 @@ pub fn item_from_nbt_in(
     tag: &Tag,
     prototypes: &std::collections::HashMap<String, horizon_core::nbt::Compound>,
 ) -> Option<crate::items::ItemStack> {
-    decode_item(tag, |id| prototypes.get(id))
+    decode_item(tag, |id| prototypes.get(id), in_disk_codec())
 }
-fn decode_item<'a>(
+
+pub(crate) fn decode_item<'a>(
     tag: &Tag,
     prototype: impl Fn(&str) -> Option<&'a horizon_core::nbt::Compound>,
+    disk: bool,
 ) -> Option<crate::items::ItemStack> {
     let (namespace, path) = horizon_world::datafix::identifier(&text(tag.get("id"))?)?;
     let id = format!("{namespace}:{path}");
@@ -151,12 +181,13 @@ fn decode_item<'a>(
         _ => None,
     };
     let (damage, extra) =
-        crate::item_data::decode_components_for_item(&id, canonical.as_ref().or(saved));
+        crate::item_data::decode_stack_components(&id, canonical.as_ref().or(saved), disk);
     Some(crate::items::ItemStack {
         item: Arc::from(id.as_str()),
         count,
         damage,
         extra,
+        stack_id: decode_stack_id(tag, disk),
     })
 }
 pub fn encode_items(slots: &[Option<crate::items::ItemStack>]) -> Tag {
@@ -222,8 +253,157 @@ impl TryFrom<Tag> for crate::item_data::StackData {
 }
 
 #[cfg(test)]
+#[path = "item_nbt_provenance_fuzz.rs"]
+mod provenance_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::items::{ItemStack, Items};
+    use horizon_core::nbt::{Limits, NamedTag, read_named, write_named};
+    use horizon_core::provenance::with_disk_codec;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    #[test]
+    fn stack_provenance_does_not_change_value_semantics() {
+        let plain = ItemStack::new("minecraft:stone", 2);
+        let mut tracked = plain.clone();
+        tracked.stack_id = StackId::new(3, 42);
+        let hash = |stack: &ItemStack| {
+            let mut hasher = DefaultHasher::new();
+            stack.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(tracked, plain);
+        assert_eq!(hash(&tracked), hash(&plain));
+        assert_eq!(
+            format!("{plain:?}"),
+            r#"ItemStack { item: "minecraft:stone", count: 2, damage: 0, extra: None }"#
+        );
+        assert!(format!("{tracked:?}").contains("stack_id: StackId(0x003000000000002a)"));
+    }
+
+    #[test]
+    fn item_nbt_only_keeps_provenance_in_the_disk_scope() {
+        let items = Items::empty();
+        let mut plain = ItemStack::new("minecraft:stone", 2);
+        plain.data_mut().set_other(
+            "minecraft:custom_data",
+            Some(Tag::compound([("example", Tag::Int(7))])),
+        );
+        let mut tracked = plain.clone();
+        tracked.stack_id = StackId::new(0xabc, 42);
+
+        let encodings = |stack: &ItemStack| {
+            let Tag::List(mut slots) = encode_items(&[None, Some(stack.clone())]) else {
+                panic!("expected an item list");
+            };
+            [
+                item_to_nbt(stack),
+                item_to_nbt_with_items(stack, &items),
+                slots.remove(0),
+            ]
+        };
+        let untracked = encodings(&plain);
+        assert_eq!(encodings(&tracked), untracked);
+        assert_eq!(with_disk_codec(|| encodings(&plain)), untracked);
+
+        for saved in with_disk_codec(|| encodings(&tracked)) {
+            assert_eq!(
+                saved.get(STACK_ID_NBT_KEY),
+                Some(&Tag::Long(0xabc0_0000_0000_002a_u64 as i64))
+            );
+            assert_eq!(saved.get("components"), untracked[0].get("components"));
+            let restored = with_disk_codec(|| item_from_nbt(&saved)).unwrap();
+            assert!(restored.stack_id.same_id(tracked.stack_id));
+            assert!(!item_from_nbt(&saved).unwrap().stack_id.is_tracked());
+        }
+
+        let save = |tag| {
+            write_named(
+                &NamedTag {
+                    name: "Items".into(),
+                    tag,
+                },
+                Limits::default(),
+            )
+            .unwrap()
+        };
+        let saved = with_disk_codec(|| save(encode_items(&[None, Some(tracked.clone())])));
+        let (root, used) = read_named(&saved, Limits::default()).unwrap();
+        assert_eq!(used, saved.len());
+        let enabled = with_disk_codec(|| decode_items(Some(&root.tag), 2));
+        assert!(
+            enabled[1]
+                .as_ref()
+                .unwrap()
+                .stack_id
+                .same_id(tracked.stack_id)
+        );
+        let disabled = decode_items(Some(&root.tag), 2);
+        assert!(!disabled[1].as_ref().unwrap().stack_id.is_tracked());
+        assert_eq!(
+            save(encode_items(&disabled)),
+            save(encode_items(&[None, Some(plain)]))
+        );
+
+        for invalid in [Tag::Long(0), Tag::Int(42)] {
+            let tag = Tag::compound([
+                ("id", string("minecraft:stone")),
+                (STACK_ID_NBT_KEY, invalid),
+            ]);
+            assert!(
+                !with_disk_codec(|| item_from_nbt(&tag))
+                    .unwrap()
+                    .stack_id
+                    .is_tracked()
+            );
+        }
+    }
+
+    #[test]
+    fn disk_item_nbt_recurses_through_shulkers_and_bundles() {
+        let items = Items::empty();
+        let mut stone = ItemStack::new("minecraft:stone", 1);
+        stone.stack_id = StackId::new(1, 3);
+        let mut bundle = ItemStack::new("minecraft:bundle", 1);
+        bundle.stack_id = StackId::new(1, 2);
+        bundle.data_mut().bundle_contents.push(stone);
+        let mut shulker = ItemStack::new("minecraft:shulker_box", 1);
+        shulker.stack_id = StackId::new(1, 1);
+        shulker.data_mut().container.push((4, bundle));
+        let ids = |stack: &ItemStack| {
+            let (slot, bundle) = &stack.container()[0];
+            let stone = &bundle.data().unwrap().bundle_contents[0];
+            assert_eq!(*slot, 4);
+            assert_eq!(stone.item.as_ref(), "minecraft:stone");
+            [
+                stack.stack_id.raw(),
+                bundle.stack_id.raw(),
+                stone.stack_id.raw(),
+            ]
+        };
+        let tags = with_disk_codec(|| {
+            [
+                item_to_nbt(&shulker),
+                item_to_nbt_with_items(&shulker, &items),
+            ]
+        });
+        for tag in tags {
+            let tracked = with_disk_codec(|| item_from_nbt(&tag)).unwrap();
+            assert_eq!(ids(&tracked), ids(&shulker));
+            let stripped = item_from_nbt(&tag).unwrap();
+            assert_eq!(ids(&stripped), [0; 3]);
+            assert_eq!(item_to_nbt(&tracked), item_to_nbt(&stripped));
+            let live = with_disk_codec(|| crate::item_data::encode_extra_components(&tracked));
+            assert_eq!(live, crate::item_data::encode_extra_components(&stripped));
+            assert_eq!(
+                with_disk_codec(|| item_to_nbt(&stripped)),
+                item_to_nbt(&stripped)
+            );
+        }
+    }
 
     /// `ItemStack.CODEC` decodes through `applyPatch`: against the prototype a saved
     /// stack equals (and hashes like) the stack built with the same patch, and its
@@ -274,8 +454,8 @@ mod tests {
                 Some(r#"{"minecraft:custom_data":{k:1b},"minecraft:rarity":"rare"}"#),
             ),
         ] {
-            let decoded = decode_item(&tag(saved), |_| Some(&prototype)).unwrap();
-            let verbatim = decode_item(&tag(saved), |_| None).unwrap();
+            let decoded = decode_item(&tag(saved), |_| Some(&prototype), false).unwrap();
+            let verbatim = decode_item(&tag(saved), |_| None, false).unwrap();
             let mut built = verbatim.clone();
             crate::item_data::drop_prototype_values(&mut built, &prototype);
             assert_eq!(decoded, built, "{saved}");
@@ -303,6 +483,7 @@ mod tests {
         let crossbow = decode_item(
             &tag(r#"{"minecraft:charged_projectiles":[{id:"minecraft:arrow",count:1,components:{"minecraft:max_stack_size":64,"minecraft:repair_cost":0}}],"minecraft:max_stack_size":1}"#),
             |id| (id == "minecraft:iron_pickaxe").then_some(&prototype),
+            false,
         )
         .unwrap();
         let data = crossbow.data().unwrap();

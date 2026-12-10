@@ -2038,6 +2038,7 @@ mod tests {
         let comp = horizon_items::item_data::command_components(cmd).unwrap();
         let (damage, extra) = horizon_items::item_data::decode_components(Some(&comp));
         let stack = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:stick".into(),
             count: 1,
             damage,
@@ -2066,6 +2067,7 @@ mod tests {
         .unwrap();
         let (damage, extra) = horizon_items::item_data::decode_components(Some(&comp));
         let mut stack = ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
             item: "minecraft:potion".into(),
             count: 1,
             damage,

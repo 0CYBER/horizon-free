@@ -35,6 +35,7 @@ struct World {
 
 fn stack(i: usize) -> ItemStack {
     ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: [
             "minecraft:stone",
             "minecraft:oak_log",

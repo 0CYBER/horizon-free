@@ -1002,6 +1002,7 @@ pub(super) fn browser_stack(
         })
     };
     Some(ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
         item: item.into(),
         count: s.count.clamp(1, 99),
         damage,

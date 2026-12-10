@@ -288,6 +288,7 @@ impl Game<'_> {
                 None => (0, None),
             };
             return Ok(Some(ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: p.id.as_str().into(),
                 count: 1,
                 damage,
@@ -643,6 +644,7 @@ impl Game<'_> {
                         && self.slot_set_by_command(&slot, item.clone())
                     {
                         used.push(item.unwrap_or(ItemStack {
+                            stack_id: horizon_core::provenance::StackId::NONE,
                             item: "minecraft:air".into(),
                             count: 0,
                             damage: 0,

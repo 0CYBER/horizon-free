@@ -67,7 +67,19 @@ fn checked_records_have_declared_field_bytes() {
     let key = ItemKey::from_slot(0).unwrap();
     let mut stack = ItemStack::new(key, 7).unwrap();
     stack.set_damage(11);
-    fields(stack.clone(), (key, 7u32, Some(11u32), None::<Components>));
+    let mut tracked = stack.clone();
+    crate::__private::set_item_stack_origin(
+        &mut tracked,
+        horizon_core::provenance::StackId::new(1, 7),
+    );
+    fields(
+        tracked.clone(),
+        (key, 7u32, Some(11u32), None::<Components>),
+    );
+    let mut encoded = Writer::new();
+    encoded.put(&tracked);
+    let decoded: ItemStack = Reader::decode(encoded.bytes()).unwrap();
+    assert!(!crate::__private::item_stack_origin(&decoded).is_tracked());
     fields(
         ItemResource::of(&stack),
         (ItemStack::new(key, 1)

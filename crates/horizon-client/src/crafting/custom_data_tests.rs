@@ -121,6 +121,7 @@ fn ingredient_depth_128_matches_clones_and_drops_on_two_mib_stack() {
                 ingredient = parent;
             }
             let stack = horizon_items::items::ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
                 item: "sample:item".into(),
                 count: 1,
                 damage: 0,
