@@ -436,6 +436,10 @@ class BranchBuilds(unittest.TestCase):
         regular_intel = hosted.pop("build macos-x64")
         self.assertEqual(regular_intel["runs_on"], "macos-15")
         self.assertEqual(intel["steps"], regular_intel["steps"])
+        # decide builds the dispatched commit (test_macos_on_intel_releases_the_dispatched_commit); nothing else moves.
+        for jobs in (moved, hosted):
+            for step in jobs["decide"]["steps"]:
+                step["env"].pop("HEAD_SHA", None)
         self.assertEqual(arm["env"]["BIN"], "target/aarch64-apple-darwin/release")
         self.assertEqual(arm["env"]["ARM64_ON_INTEL"], "yes")
         self.assertEqual(arm["secrets"], BRANCH_SECRETS)
@@ -455,6 +459,23 @@ class BranchBuilds(unittest.TestCase):
                 mac = next(job for job in jobs if job["job"] == "build macos")
                 self.assertNotEqual(mac["runs_on"], "macos-15-intel")
                 self.assertIn("Smoke test", {step["name"] for step in mac["steps"]})
+
+    def test_macos_on_intel_releases_the_dispatched_commit(self):
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        decide = next(step for step in workflow["jobs"]["decide"]["steps"] if step.get("id") == "decide")
+        github = {"event_name": "workflow_dispatch", "ref": "refs/heads/main", "sha": "c0ffee"}
+
+        def released(inputs, event="workflow_dispatch"):
+            ex = Expressions({"github": {**github, "event_name": event}, "inputs": inputs, "vars": VARS, "secrets": {},
+                              "steps": {"mode": {"outputs": {"main": "true", "dry_run": "false"}}}})
+            return ex.text(ex.template(decide["env"]["HEAD_SHA"])).strip()
+
+        real = {"dry_run": False, "force": True, "hosted_macos": True}
+        # Otherwise release_train.py picks main's newest commit with green checks (an empty HEAD_SHA).
+        self.assertEqual(released(real), "")
+        self.assertEqual(released({**real, "hosted_macos": False, "macos_on_intel": True}), "")
+        self.assertEqual(released({**real, "macos_on_intel": True}), "c0ffee")
+        self.assertEqual(released({}, event="schedule"), "")
 
     def test_the_workflow_has_no_other_way_in(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))

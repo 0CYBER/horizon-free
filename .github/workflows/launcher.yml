@@ -88,7 +88,9 @@ on:
         type: boolean
         default: false
       macos_on_intel:
-        description: With hosted_macos, build both macOS launchers on hosted Intel Macs (Apple Silicon cross-compiled, not run)
+        description: >-
+          With hosted_macos, build both macOS launchers on hosted Intel Macs (Apple Silicon cross-compiled, not run)
+          and release this commit without waiting for its checks: confirm they passed but for macOS first
         type: boolean
         default: false
 
@@ -140,8 +142,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASES_PAUSED: ${{ vars.RELEASES_PAUSED }}
-          # A push or a run off main builds its own commit; otherwise main's newest commit with green checks.
-          HEAD_SHA: ${{ (github.event_name == 'push' || steps.mode.outputs.dry_run == 'true') && github.sha || '' }}
+          # A push or a run off main builds its own commit; otherwise main's newest commit with green checks. A main
+          # dispatch with macos_on_intel builds its own commit too: it is for when hosted Apple Silicon runners are out,
+          # and then the checks workflow's macOS job can't finish either, so no commit would turn green.
+          HEAD_SHA: >-
+            ${{ (github.event_name == 'push' || steps.mode.outputs.dry_run == 'true'
+            || github.event_name == 'workflow_dispatch' && inputs.hosted_macos && inputs.macos_on_intel)
+            && github.sha || '' }}
           FORCE: ${{ inputs.force && 'yes' || '' }}
         run: |
           # Never turn a failed release decision into a successful tee/summary step.

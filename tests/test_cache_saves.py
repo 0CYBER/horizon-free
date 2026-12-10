@@ -120,7 +120,10 @@ class CacheSaveTests(unittest.TestCase):
 
     def test_the_launcher_builds_the_runs_own_commit_or_mains(self):
         decide = yaml.safe_load((WORKFLOWS / "launcher.yml").read_text())["jobs"]["decide"]
-        own = "${{ (github.event_name == 'push' || steps.mode.outputs.dry_run == 'true') && github.sha || '' }}"
+        # A push, a dry run, or a main dispatch building the Macs on Intel (macos_on_intel) builds its own commit.
+        own = ("${{ (github.event_name == 'push' || steps.mode.outputs.dry_run == 'true'"
+               " || github.event_name == 'workflow_dispatch' && inputs.hosted_macos && inputs.macos_on_intel)"
+               " && github.sha || '' }}")
         self.assertEqual(step(decide, "decide")["env"]["HEAD_SHA"], own)
 
 class PackBenchCacheTests(unittest.TestCase):
