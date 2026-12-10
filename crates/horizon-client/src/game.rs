@@ -12083,6 +12083,8 @@ pub(crate) fn run_with(
         // (horizon_threads::jobs) and other programs outnumber the cores, and a frame that gave its core up (in a GPU submit) waited
         // 10 to 200 ms to get one back.
         horizon_threads::favour_current();
+        // A frame's long loops share the tick's helper threads (`horizon_client::par::extend_frame`).
+        horizon_client::parallel::hand_to_frames();
     }
     // A dedicated server too: vanilla's "Server Shutdown Thread" (`DedicatedServer.initServer`'s
     // shutdown hook) halts the server and saves its players and levels on SIGTERM, SIGINT or SIGHUP.
