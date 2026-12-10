@@ -42,8 +42,9 @@ pub fn turn(
     let mut turned = Turned::default();
     let mut from = replay.as_deref().map(|r| r.played);
     // What a replay made anew keeps of the last one: its credit for backlogs. A setback (a
-    // teleport) or a lost record must not hand a client that keeps its pongs back a new one.
-    let credit = replay.as_deref().map(|r| r.lag_credit);
+    // teleport), a lost record, riding or sleeping must not hand a client that keeps its pongs
+    // back a new one: while no replay plays, the record keeps it.
+    let credit = replay.as_deref().map(|r| r.lag_credit).or(record.lag.left);
     if let Some(restart) = record.take_restart() {
         // What the client keeps through a teleport (its jump delay, a glide...) is the last
         // replay's, once it has played the ticks before it. The client's motion through the
@@ -60,6 +61,7 @@ pub fn turn(
             from = Some(restart.ended);
             let mut next = Box::new(Replay::new(server, &restart).dressed(record));
             next.lag_credit = credit.unwrap_or(next.lag_credit);
+            record.lag.left = None;
             next
         });
         next.restart(&restart);
@@ -69,7 +71,9 @@ pub fn turn(
         *replay = Some(next);
     }
     if turn.held {
-        *replay = None;
+        if let Some(held) = replay.take() {
+            record.lag.left = Some(held.lag_credit);
+        }
         return (None, turned);
     }
     let Some(r) = replay.as_deref_mut() else {

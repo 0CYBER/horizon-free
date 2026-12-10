@@ -186,6 +186,8 @@ pub struct Record {
     /// The calls that changed it since the anticheat's recorder last took them, while it
     /// takes them.
     pub(super) log: Option<Vec<Op>>,
+    /// The backlog credit while no replay plays ([`super::LagCredit`]).
+    pub(crate) lag: super::LagCredit,
 }
 
 impl Record {
@@ -585,6 +587,13 @@ impl Record {
     /// The last teleport the client accepted, once.
     pub fn take_restart(&mut self) -> Option<Restart> {
         self.restart.take()
+    }
+
+    /// Sets the backlog credit kept while no replay plays, from outside a turn (a respawn's or a
+    /// level change's top-up, a reconnect's): logged, so a flag window plays it again.
+    pub fn set_lag(&mut self, lag: super::LagCredit) {
+        self.note(|| Op::Lag(lag));
+        self.lag = lag;
     }
 
     /// The ticks before now say nothing about the ones after.

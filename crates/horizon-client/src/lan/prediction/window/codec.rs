@@ -907,6 +907,7 @@ pub fn put_record(w: &mut W, record: &Record) {
         near,
         near_dropped,
         log: _,
+        lag,
     } = record;
     put_tick(w, current);
     w.len(ticks.len());
@@ -939,6 +940,8 @@ pub fn put_record(w: &mut W, record: &Record) {
         w.opt(pos, W::pos);
     }
     w.opt(*near_dropped, W::u64);
+    w.opt(lag.left, W::u32);
+    w.opt(lag.topped_up, W::u64);
 }
 
 pub fn get_record(r: &mut R, template: &Attributes) -> Result<Record> {
@@ -972,6 +975,10 @@ pub fn get_record(r: &mut R, template: &Attributes) -> Result<Record> {
         near.push_back((r.u64()?, r.opt(R::pos)?));
     }
     let near_dropped = r.opt(R::u64)?;
+    let lag = crate::lan::prediction::LagCredit {
+        left: r.opt(R::u32)?,
+        topped_up: r.opt(R::u64)?,
+    };
     Ok(Record {
         current,
         ticks,
@@ -990,6 +997,7 @@ pub fn get_record(r: &mut R, template: &Attributes) -> Result<Record> {
         near,
         near_dropped,
         log: None,
+        lag,
     })
 }
 

@@ -14,6 +14,7 @@ mod glide_motion_tests;
 mod gravity_floating_tests;
 mod ground_claim_tests;
 mod impulse_grace_tests;
+mod lag_credit_tests;
 mod latency_tick_tests;
 mod leave_line_tests;
 mod live_player_limit_tests;

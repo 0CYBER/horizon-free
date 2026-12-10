@@ -4,7 +4,9 @@
 //! violation levels are `horizon_anticheat`'s. A dedicated server has it on by default; the hub holds
 //! none of this when `server.toml` turns it off (or for a LAN world), and then does exactly what vanilla's
 //! server does.
+use super::guest::Guest;
 use super::hub::{HostEvent, Hub, TickCtx};
+use super::prediction::{self, LagCredit};
 use crate::collisions::SceneCollisions;
 use horizon_anticheat::{Check, Config, Strikes};
 use horizon_core::geometry::{Aabb, Vec3};
@@ -31,6 +33,9 @@ pub struct Anticheat {
     strikes: Option<StrikeStore>,
     /// Recent kicks per player UUID: `(kicks_in_window, last_kick, blocked_until)`.
     kick_cooldowns: HashMap<u128, (u32, Instant, Instant)>,
+    /// The backlog credit of players who left, with the hub tick they left on, for
+    /// [`prediction::LAG_FLOOR_EVERY`]: a reconnect doesn't hand a client a new one.
+    lag_credits: HashMap<u128, (LagCredit, u64)>,
     /// When the previous server tick started, for the timer's balance.
     pub(super) last_tick: Option<Instant>,
     /// The hub tick up to which the timer flags nothing: a server tick over [`STALL`] has just
@@ -59,10 +64,41 @@ impl Anticheat {
             log: None,
             strikes: None,
             kick_cooldowns: HashMap::new(),
+            lag_credits: HashMap::new(),
             last_tick: None,
             stalled_until: 0,
             tick_rate: 20.0,
         }
+    }
+
+    /// A guest admitted at hub tick `now`: one that left within [`prediction::LAG_FLOOR_EVERY`]
+    /// comes back with the backlog credit it left with, topped up, on a record made now, before any
+    /// packet of its can make one.
+    pub(super) fn admitted(&mut self, g: &mut Guest, now: u64) {
+        if let Some(lag) = self.returning_lag_credit(g.uuid, now) {
+            g.record.get_or_insert_default().set_lag(lag);
+        }
+    }
+
+    /// Keeps the backlog credit of guest `g`, leaving at hub tick `now`, for its reconnect. A
+    /// credit no replay spent and no top-up marks needs nothing kept.
+    pub(super) fn keep_lag_credit(&mut self, g: &Guest, now: u64) {
+        self.lag_credits
+            .retain(|_, &mut (_, left)| now.saturating_sub(left) < prediction::LAG_FLOOR_EVERY);
+        let lag = LagCredit::of(g.replay.as_deref(), g.record.as_deref());
+        if lag != LagCredit::default() {
+            self.lag_credits.insert(g.uuid, (lag, now));
+        }
+    }
+
+    /// The backlog credit player `uuid` comes back with at hub tick `now`, topped up: the one it
+    /// left with, if it left within [`prediction::LAG_FLOOR_EVERY`].
+    fn returning_lag_credit(&mut self, uuid: u128, now: u64) -> Option<LagCredit> {
+        let (mut lag, left) = self.lag_credits.remove(&uuid)?;
+        (now.saturating_sub(left) < prediction::LAG_FLOOR_EVERY).then(|| {
+            lag.top_up(now);
+            lag
+        })
     }
 
     /// Records an anticheat kick for `uuid` and returns the reconnect cooldown to enforce
