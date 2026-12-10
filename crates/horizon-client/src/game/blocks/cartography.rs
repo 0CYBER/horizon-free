@@ -104,6 +104,15 @@ impl Game<'_> {
         );
         let id = map.as_ref().and_then(map_id);
         let state = id.and_then(|id| self.map(id).map(|m| (m.locked, m.scale)));
+        // CartographyTableScreen: a map that is not in EXTENDABLE_MAPS gets
+        // the error sprite instead of the scaled preview (the menu already
+        // required the tag for the result).
+        let extendable = map.as_ref().is_some_and(|m| {
+            self.items()
+                .item_tags
+                .get("minecraft:extendable_maps")
+                .is_some_and(|t| t.contains(&*m.item))
+        });
         let mut locked = false;
         let error = "gui/sprites/container/cartography_table/error";
         if let Some((is_locked, scale)) = state {
@@ -113,7 +122,7 @@ impl Game<'_> {
                     batch.sprite(&self.gui.atlas, error, ox + 35.0, oy + 31.0);
                 }
             }
-            if scaling && scale >= 4 {
+            if scaling && (!extendable || scale >= 4) {
                 locked = true;
                 batch.sprite(&self.gui.atlas, error, ox + 35.0, oy + 31.0);
             }
