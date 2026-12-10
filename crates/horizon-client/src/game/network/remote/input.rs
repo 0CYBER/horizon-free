@@ -397,10 +397,12 @@ impl Game<'_> {
     /// The server set inventory `slot` (`shield::OFFHAND_SLOT` for the off
     /// hand), `changed` from the stack this client held there. The stack
     /// that answers a swap (`setItemInHand`) is another object, which the
-    /// hand shows after the swap animation (`hand_stack_replaced`); other
-    /// updates of a hand's slot count as the held stack changing in place,
-    /// as this client doesn't predict every use the way vanilla's does
-    /// (a thrown snowball's stack shrinks only when the server says so).
+    /// hand shows after the swap animation (`hand_stack_replaced`), as is the
+    /// one that follows the use of an item whose `Item.use` vanilla's client
+    /// runs to no effect (a plugin's thrown fire charge). Other updates of a
+    /// hand's slot count as the held stack changing in place, as this client
+    /// doesn't predict every use the way vanilla's does (a thrown snowball's
+    /// stack shrinks only when the server says so).
     pub(super) fn remote_hand_slot_set_body(&mut self, slot: usize, changed: bool) {
         let hand = if slot == super::super::shield::OFFHAND_SLOT {
             1
@@ -409,10 +411,10 @@ impl Game<'_> {
         } else {
             return;
         };
-        let answer = self
-            .remote
-            .as_mut()
-            .is_some_and(|r| std::mem::take(&mut r.swap_answer[hand]));
+        let answer = self.remote.as_mut().is_some_and(|r| {
+            let swap = std::mem::take(&mut r.swap_answer[hand]);
+            std::mem::take(&mut r.unpredicted_use[hand]) || swap
+        });
         if answer && changed {
             self.hand_stack_replaced(slot);
         }

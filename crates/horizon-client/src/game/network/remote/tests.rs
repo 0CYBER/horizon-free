@@ -1268,7 +1268,7 @@ fn dimension_transition_screen_is_selected_at_entry_drawn_and_dropped() {
 }
 
 /// Spawns the connected client in the overworld as entity 7, profile 42.
-fn spawn_menu_test(game: &mut super::Game<'_>) -> horizon_protocol::packets::play::SpawnInfo {
+pub(crate) fn spawn_menu_test(game: &mut super::Game<'_>) -> horizon_protocol::packets::play::SpawnInfo {
     use horizon_client::level_loading::Reason;
     use horizon_protocol::packets::play::SpawnInfo;
     let spawn = SpawnInfo {

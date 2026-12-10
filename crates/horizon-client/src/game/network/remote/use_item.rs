@@ -25,6 +25,13 @@ impl Game<'_> {
         let Some(info) = self.items().get(&held.item).cloned() else {
             return false;
         };
+        // Item.use of an item with none (a fire charge in the air) passes on this client,
+        // so a stack the server then sends replaces the held one.
+        let gliding = self.player.as_ref().is_some_and(|p| p.fall_flying);
+        let unpredicted = !use_ends_click(&info, gliding);
+        if let Some(r) = self.remote.as_mut() {
+            r.unpredicted_use[hand_id(hand) as usize] = unpredicted;
+        }
         // MultiPlayerGameMode.useItem's prediction: an item cooling down
         // passes (its packet still goes).
         let group = horizon_client::cooldowns::group(&held, info.use_cooldown.as_ref());
@@ -155,7 +162,6 @@ impl Game<'_> {
         if !self.with_hand(hand, |g| g.remote_start_held_use(&held)) {
             return false;
         }
-        let gliding = self.player.as_ref().is_some_and(|p| p.fall_flying);
         // FireworkRocketItem.use while gliding: SUCCESS (SwingSource.PREDICTED),
         // so startUseItem swings this hand itself; a vanilla server swings it
         // for the other players only.

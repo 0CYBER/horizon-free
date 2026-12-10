@@ -774,6 +774,10 @@ pub(super) struct Remote {
     /// Whether the main and off hand still wait for the server's answer to
     /// a SWAP_ITEM_WITH_OFFHAND (`remote_hand_slot_set`).
     swap_answer: [bool; 2],
+    /// Whether each hand's last `UseItem` was of an item whose `Item.use` changes nothing on
+    /// this client (a fire charge in the air): the server's next update of that slot is
+    /// a stack vanilla's client never had, so the hand re-equips (`remote_hand_slot_set`).
+    unpredicted_use: [bool; 2],
     stop_mining: bool,
     placing: Option<([i32; 3], u64)>,
     /// `CommonPlayerSpawnInfo.isFlat`: the level is a superflat one.
@@ -2532,6 +2536,9 @@ mod previous_game_mode_tests;
 
 #[cfg(test)]
 mod respawn_cooldown_tests;
+
+#[cfg(test)]
+mod unpredicted_use_tests;
 
 #[cfg(test)]
 mod effect_blend_tests;

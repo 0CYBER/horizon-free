@@ -1,0 +1,2 @@
+# A held stack the server changes after a use the client ran to no effect re-equips the hand (#21345); needs prepared client resources.
+horizon-client game::remote::unpredicted_use_tests::a_server_taken_stack_dips_the_hand_only_after_a_use_the_client_did_not_run lib daily resources
