@@ -6715,9 +6715,9 @@ impl Game<'_> {
             && let Some((bucket, sound)) = bucketable(self.mobs[index].species())
         {
             let mut filled = ItemStack::new(bucket, 1);
-            filled.extra = Some(Box::new(horizon_client::entity_nbt::bucket_components(
-                &self.mobs[index],
-            )));
+            filled.extra = Some(std::sync::Arc::new(
+                horizon_client::entity_nbt::bucket_components(&self.mobs[index]),
+            ));
             // `pickupEntity.playSound(getPickupSound(), 1, 1)`: the mob's own
             // `Entity.playSound`, at its feet on its own source, and nothing
             // from a silent one.

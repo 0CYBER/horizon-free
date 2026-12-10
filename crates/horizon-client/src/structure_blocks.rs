@@ -80,7 +80,7 @@ pub fn loot_item_with_components(s: &horizon_world::loot::LootStack) -> ItemStac
 
 /// The exploration map search an item still waits for, removed from it.
 pub fn take_pending_map(item: &mut ItemStack) -> Option<horizon_world::loot::ExplorationMap> {
-    let data = item.extra.as_deref_mut()?;
+    let data = item.extra.as_mut().map(std::sync::Arc::make_mut)?;
     let i = data
         .other
         .iter()

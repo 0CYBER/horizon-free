@@ -1517,7 +1517,7 @@ fn equipment_is_converted_again_only_when_a_stack_changes() {
     let mut component_stack = ItemStack::new("minecraft:stone", 3);
     let mut data = crate::item_data::StackData::default();
     data.repair_cost = 7;
-    component_stack.extra = Some(Box::new(data));
+    component_stack.extra = Some(std::sync::Arc::new(data));
     hub.guests
         .update(0, |g| g.inventory[0] = Some(component_stack.clone()));
     assert!(

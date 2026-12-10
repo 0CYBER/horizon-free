@@ -1145,7 +1145,9 @@ impl Game<'_> {
                     }
                     "minecraft:set_enchantments" => {
                         let add = m["add"].as_bool() == Some(true);
-                        let d = stack.extra.get_or_insert_with(Default::default);
+                        let d = std::sync::Arc::make_mut(
+                            stack.extra.get_or_insert_with(Default::default),
+                        );
                         let target = if &*stack.item == "minecraft:enchanted_book" {
                             &mut d.stored_enchantments
                         } else {
@@ -1167,8 +1169,10 @@ impl Game<'_> {
                     }
                     "minecraft:set_potion" => {
                         if let Some(p) = m["id"].as_str() {
-                            stack.extra.get_or_insert_with(Default::default).potion =
-                                Some(p.into());
+                            std::sync::Arc::make_mut(
+                                stack.extra.get_or_insert_with(Default::default),
+                            )
+                            .potion = Some(p.into());
                         }
                     }
                     "minecraft:set_lore" => {

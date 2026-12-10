@@ -159,8 +159,7 @@ fn block_parts_xp_and_explosion_contract() {
             assert_eq!(seen.lock().unwrap().as_slice(), &[Some(7), Some(7)]);
             assert_eq!(drop(game, ore, None, xp), 10);
             let mut silk = horizon_client::items::ItemStack::new("minecraft:diamond_pickaxe", 1);
-            silk.extra
-                .get_or_insert_with(Default::default)
+            std::sync::Arc::make_mut(silk.extra.get_or_insert_with(Default::default))
                 .enchantments
                 .push(("minecraft:silk_touch".into(), 1));
             assert_eq!(drop(game, ore, Some(&silk), None), 0);

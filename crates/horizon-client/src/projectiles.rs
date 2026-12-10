@@ -2075,7 +2075,7 @@ mod tests {
             "!minecraft:chicken/variant",
             Some(horizon_core::nbt::Tag::Compound(Default::default())),
         );
-        blue.extra = Some(Box::new(data));
+        blue.extra = Some(std::sync::Arc::new(data));
         assert_eq!(
             egg_chicken_variant(&blue),
             variant_index(Species::Chicken, "temperate")

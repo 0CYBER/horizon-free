@@ -215,7 +215,9 @@ impl TryFrom<Tag> for crate::item_data::StackData {
     type Error = Tag;
     fn try_from(tag: Tag) -> Result<Self, Tag> {
         let (_, extra) = crate::item_data::decode_components(Some(&tag));
-        Ok(extra.map(|data| *data).unwrap_or_default())
+        Ok(extra
+            .map(std::sync::Arc::unwrap_or_clone)
+            .unwrap_or_default())
     }
 }
 

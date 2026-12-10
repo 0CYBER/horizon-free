@@ -890,7 +890,7 @@ impl Game<'_> {
         &mut self,
         item: &str,
         damage: u32,
-        extra: Option<Box<horizon_client::item_data::StackData>>,
+        extra: Option<std::sync::Arc<horizon_client::item_data::StackData>>,
         at: [f64; 3],
     ) {
         let eye = self.eye_position().unwrap_or([

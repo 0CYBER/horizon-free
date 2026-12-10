@@ -38,7 +38,7 @@ pub fn from_network(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> ItemStack
     let (damage, data) = crate::item_data::decode_components(components.as_ref());
     out.damage = damage;
     if let Some(data) = data {
-        *out.data_mut() = *data;
+        *out.data_mut() = std::sync::Arc::unwrap_or_clone(data);
     }
     out.tidy();
     // What it decoded to, to send the server's own patch back if that holds.

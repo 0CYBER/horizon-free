@@ -217,7 +217,9 @@ impl Game<'_> {
         );
         // getBucketItemStack, then saveToBucketTag.
         let mut filled = ItemStack::new("minecraft:sulfur_cube_bucket", 1);
-        filled.extra = Some(Box::new(horizon_client::entity_nbt::bucket_components(m)));
+        filled.extra = Some(std::sync::Arc::new(
+            horizon_client::entity_nbt::bucket_components(m),
+        ));
         self.trigger_item("minecraft:filled_bucket", &filled);
         // PlayerInteractTrigger: the bucket as it was, and the cube picked up.
         if let Some(stack) = &held {

@@ -4676,7 +4676,7 @@ impl Game<'_> {
             "minecraft:item_model",
             Some(horizon_core::nbt::Tag::String(model.into())),
         );
-        stack.extra = Some(Box::new(data));
+        stack.extra = Some(std::sync::Arc::new(data));
         let start = batch.vertices.len();
         self.draw_item_model(batch, &stack, at[0], at[1]);
         batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);

@@ -239,8 +239,8 @@ impl SlotRef<'_> {
     /// Whether `sent` (the copy the menu keeps of what the client was last
     /// told, none for a slot it never got) already holds this stack. Both
     /// sides are compared by value: storages hand out a fresh `ItemStack`
-    /// every read, its `Box<StackData>` included, so the nested contents of
-    /// a shulker or a book are compared too.
+    /// every read, so the nested contents of a shulker or a book are
+    /// compared too.
     pub(super) fn matches_sent(&self, sent: Option<&Option<ItemStack>>) -> bool {
         match self {
             SlotRef::Borrowed(now) => sent.is_some_and(|sent| sent.as_ref() == *now),

@@ -37,7 +37,7 @@ pub fn main() -> Result<()> {
                     )])
                 };
                 data.set_other("minecraft:tool", Some(tool));
-                stack.extra = Some(Box::new(data));
+                stack.extra = Some(std::sync::Arc::new(data));
             }
         }
         writeln!(

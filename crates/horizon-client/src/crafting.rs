@@ -76,7 +76,7 @@ pub struct Template {
     pub item: Option<Arc<str>>,
     pub count: u32,
     pub damage: u32,
-    pub extra: Option<Box<StackData>>,
+    pub extra: Option<Arc<StackData>>,
     /// Result patch before decoding defaults, including explicit removals/zeroes.
     pub components: Option<Tag>,
 }

@@ -197,7 +197,7 @@ fn bucket_cooldown_and_brain_memories_survive_and_expired_cooldown_is_removed() 
         Some(42)
     );
     let mut stack = crate::items::ItemStack::new("minecraft:axolotl_bucket", 1);
-    stack.extra = Some(Box::new(bucket_components(&m)));
+    stack.extra = Some(std::sync::Arc::new(bucket_components(&m)));
     assert_eq!(
         text(stack.data().unwrap().other("minecraft:axolotl/variant")),
         Some("blue".into())

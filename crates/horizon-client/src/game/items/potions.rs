@@ -633,7 +633,7 @@ pub(super) fn same_protection_armor(
     cached.len() == now.len()
         && cached.iter().zip(now).all(|(a, b)| match (a, b) {
             (None, None) => true,
-            (Some(a), Some(b)) => a.item == b.item && a.count == b.count && a.extra == b.extra,
+            (Some(a), Some(b)) => a.item == b.item && a.count == b.count && a.same_extra(b),
             _ => false,
         })
 }

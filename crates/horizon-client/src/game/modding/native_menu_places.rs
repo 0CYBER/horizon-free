@@ -46,7 +46,7 @@ pub(in crate::game) struct MenuSlotPlaces {
 /// keep it and another stack put in its place does not.
 fn held_identity(stack: &ItemStack) -> ItemStack {
     let mut stack = stack.clone();
-    if let Some(data) = stack.extra.as_deref_mut() {
+    if let Some(data) = stack.extra.as_mut().map(std::sync::Arc::make_mut) {
         data.container.clear();
         data.bundle_contents.clear();
     }

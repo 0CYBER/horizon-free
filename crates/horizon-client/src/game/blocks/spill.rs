@@ -2029,7 +2029,7 @@ mod saved_sherd_tests {
         pending.attach([0, 0, 0], &mut pot);
         let sides = pot
             .extra
-            .and_then(|d| d.pot_decorations)
+            .and_then(|d| std::sync::Arc::unwrap_or_clone(d).pot_decorations)
             .expect("pot decorations");
         assert_eq!(sides[3], template, "an intact pot keeps the sherd as saved");
     }
