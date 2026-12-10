@@ -17,6 +17,10 @@ name: launcher
 # under Rosetta 2 (#1161). With the repository variable MACOS_SIGN_IDENTITY set, Horizon.app and the .dmg are signed with
 # Developer ID, notarized and stapled, from the runner's signing keychain (packaging/macos/README.md);
 # the app uses ad hoc signing off main, when the identity is unset, or when hosted_macos is enabled.
+# With hosted_macos, macos_on_intel builds both macOS launchers on hosted Intel Macs instead (macos-15-intel), for when
+# no hosted Apple Silicon runner is free: the Intel one natively, the Apple Silicon one cross-compiled for
+# aarch64-apple-darwin, whose tests compile but don't run, and whose version check and smoke test are skipped, since
+# an Intel Mac can't run it.
 # Windows ships each architecture's launcher in its ZIP (what a launcher updates itself from) and as
 # horizon-launcher-setup.exe or horizon-launcher-setup-arm64.exe, which opens the per-user installer instead of Home
 # (launcher/src/installer.rs).
@@ -83,6 +87,10 @@ on:
         description: Build both macOS launchers on GitHub-hosted runners with ad hoc app signing and no notarization
         type: boolean
         default: false
+      macos_on_intel:
+        description: With hosted_macos, build both macOS launchers on hosted Intel Macs (Apple Silicon cross-compiled, not run)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -109,6 +117,9 @@ jobs:
       hosted_macos: >-
         ${{ steps.mode.outputs.main == 'true' && github.event_name == 'workflow_dispatch'
             && inputs.hosted_macos && 'true' || 'false' }}
+      macos_on_intel: >-
+        ${{ steps.mode.outputs.main == 'true' && github.event_name == 'workflow_dispatch'
+            && inputs.hosted_macos && inputs.macos_on_intel && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -193,14 +204,21 @@ jobs:
             rustflags: -C target-feature=+crt-static
     runs-on: >-
       ${{ matrix.mac && (needs.decide.outputs.main == 'true' && needs.decide.outputs.hosted_macos != 'true'
-          && (vars.MAC_RUNNER || 'ludovics-mac-mini') || 'macos-15') || matrix.os }}
+          && (vars.MAC_RUNNER || 'ludovics-mac-mini')
+          || needs.decide.outputs.macos_on_intel == 'true' && 'macos-15-intel' || 'macos-15')
+          || matrix.os }}
     # Notarizing the app and then the .dmg can take a few minutes each. The Mac mini's builds (main) may first wait
     # up to 60 min for their turn at compiling (tools/compile_lock.py); the leg itself took 5-6 min on 2026-11-20.
     timeout-minutes: ${{ matrix.mac && needs.decide.outputs.main == 'true' && 90 || matrix.mac && 60 || 40 }}
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
       # Where cargo puts the launcher: target/release, or target/<target>/release for another target.
-      BIN: ${{ matrix.target && format('target/{0}/release', matrix.target) || 'target/release' }}
+      BIN: >-
+        ${{ matrix.target && format('target/{0}/release', matrix.target)
+            || matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true' && 'target/aarch64-apple-darwin/release'
+            || 'target/release' }}
+      # Set for the Apple Silicon launcher cross-compiled on an Intel Mac (macos_on_intel): it can't run there.
+      ARM64_ON_INTEL: ${{ matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true' && 'yes' || '' }}
       # Horizon's Azure app for Microsoft sign-in (docs/microsoft-account.md): a repository
       # variable, not a secret. Unset, the launcher says sign-in is not configured.
       HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
@@ -226,7 +244,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          targets: >-
+            ${{ matrix.target || matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true'
+                && 'aarch64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.environment == 'github-hosted'
         with:
@@ -282,8 +302,9 @@ jobs:
           export HORIZON_LAUNCHER_CLIPBOARD="$scratch/clipboard"
           export HORIZON_LAUNCHER_DESKTOP="$scratch/desktop"
           export HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
-          cargo test --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"}
-      - run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"}
+          cargo test --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"} \
+            ${ARM64_ON_INTEL:+--target aarch64-apple-darwin --no-run}
+      - run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"} ${ARM64_ON_INTEL:+--target aarch64-apple-darwin}
       - name: Verify Windows executable architecture
         if: runner.os == 'Windows'
         run: python ../tools/check_pe_arch.py "${{ matrix.pe_arch }}" "$BIN/${{ matrix.binary }}"
@@ -291,6 +312,7 @@ jobs:
         if: runner.os == 'Windows'
         run: python ../tools/test_launcher_dll_search.py "$BIN/${{ matrix.binary }}"
       - name: The version is the release's
+        if: matrix.name != 'macos' || needs.decide.outputs.macos_on_intel != 'true'
         run: |
           out=$("$BIN/${{ matrix.binary }}" --version)
           echo "$out"
@@ -305,6 +327,7 @@ jobs:
                    [[ -z "$others" ]] || { echo "::error::links $others"; exit 1; } ;;
           esac
       - name: Smoke test
+        if: matrix.name != 'macos' || needs.decide.outputs.macos_on_intel != 'true'
         env:
           HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
           HORIZON_GITHUB_TOKEN: ${{ github.token }}

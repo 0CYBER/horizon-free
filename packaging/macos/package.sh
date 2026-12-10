@@ -48,8 +48,13 @@ else
   codesign --force --options runtime --timestamp ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$app"
 fi
 codesign --verify --strict --verbose=2 "$app"
-# Still starts under the hardened runtime.
-"$app/Contents/MacOS/horizon-launcher" --version
+# Still starts under the hardened runtime, where this Mac can run it: an Intel Mac can't run an arm64 binary
+# (launcher.yml's macos_on_intel). hw.optional.arm64 is the hardware's answer, also under Rosetta.
+if [[ "$cpu" == arm64 && "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]]; then
+  echo "an arm64 app on an Intel Mac: not started"
+else
+  "$app/Contents/MacOS/horizon-launcher" --version
+fi
 notarize=$([[ "$identity" != "-" && -n "${MACOS_NOTARY_PROFILE:-}" ]] && echo yes || true)
 # The app first, so the zip and the .dmg both carry it stapled.
 [[ -z "$notarize" ]] || "$here/notarize.sh" "$app"
