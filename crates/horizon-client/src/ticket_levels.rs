@@ -224,9 +224,17 @@ impl Map {
                 }
                 let w = *width as usize;
                 let mut at = vec![0usize; w + 1];
-                for (i, cell) in cells.iter().enumerate() {
+                // The cell's column is a running counter, not `i % w`: an integer divide per
+                // cell, twice a tick, was 15% of an idle level's tick for a grid of a few hundred
+                // cells. `dz` wraps with it, so the row is a counter too where it was `i / w`.
+                let mut dx = 0;
+                for cell in cells {
                     if ticks(cell) {
-                        at[i % w + 1] += 1;
+                        at[dx + 1] += 1;
+                    }
+                    dx += 1;
+                    if dx == w {
+                        dx = 0;
                     }
                 }
                 for dx in 0..w {
@@ -234,11 +242,16 @@ impl Map {
                 }
                 let start = out.len();
                 out.resize(start + at[w], (0, 0));
-                for (i, cell) in cells.iter().enumerate() {
+                let (mut dx, mut dz) = (0, 0);
+                for cell in cells {
                     if ticks(cell) {
-                        let dx = i % w;
-                        out[start + at[dx]] = (x0 + dx as i32, z0 + (i / w) as i32);
+                        out[start + at[dx]] = (x0 + dx as i32, z0 + dz);
                         at[dx] += 1;
+                    }
+                    dx += 1;
+                    if dx == w {
+                        dx = 0;
+                        dz += 1;
                     }
                 }
                 true
