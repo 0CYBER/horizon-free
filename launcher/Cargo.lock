@@ -3390,6 +3390,7 @@ dependencies = [
  "log",
  "serde",
  "ureq",
+ "url",
  "windows-sys 0.61.2",
 ]
 
