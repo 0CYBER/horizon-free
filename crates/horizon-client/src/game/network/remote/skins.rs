@@ -189,6 +189,7 @@ impl Game<'_> {
     }
 
     pub(super) fn update_remote_skins_body(&mut self) {
+        self.update_mannequin_skins();
         let local = self.remote.as_ref().map(|r| r.profile);
         // The standalone replay's own session: its player wears what the recording kept, not
         // the viewing account's skin and cape or the launcher's offline ones. (The session's
@@ -339,65 +340,76 @@ impl Game<'_> {
             r.skins_revision = r.skins_revision.wrapping_add(1);
             r.skins = skins;
         }
-        // ClientMannequin.updateSkin (PlayerSkinRenderCache.lookup): a
-        // mannequin's DATA_PROFILE `textures` property resolves like a
-        // player's, never required to be signed.
-        let mannequins: Vec<(usize, horizon_client::skins::Textures)> = self
-            .mobs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| &*m.kind.id == "minecraft:mannequin" && m.profile.is_some())
-            .map(|(i, m)| {
-                let profile = m.profile.as_ref();
-                let t = profile.and_then(|p| p.properties.iter().find(|p| p.name == "textures"));
-                let textures = if let Some(t) = t {
-                    let signature = if t.signature.is_some() {
-                        horizon_client::skins::Signature::Signed
-                    } else {
-                        horizon_client::skins::Signature::Unsigned
-                    };
-                    horizon_client::skins::unpack_known(&t.value, signature)
-                } else {
-                    // `ResolvableProfile.resolveProfile`: no `textures` and
-                    // only a name or an id resolves through the services.
-                    let key = profile.and_then(|p| match (&p.name, p.uuid) {
-                        (Some(name), None) => {
-                            Some(horizon_client::skins::NameOrId::Name(name.clone()))
-                        }
-                        (None, Some(id)) => Some(horizon_client::skins::NameOrId::Id(id)),
-                        _ => None,
-                    });
-                    key.and_then(
-                        |key| match self.skin_profiles.borrow_mut().state_for_game(&key) {
-                            horizon_client::skins::Resolve::Done(Some(profile)) => {
-                                profile.textures().map(|(value, signature)| {
-                                    horizon_client::skins::unpack_known(&value, signature)
-                                })
-                            }
-                            _ => None,
-                        },
-                    )
-                    .unwrap_or_default()
-                };
-                (i, textures)
-            })
-            .collect();
+    }
+
+    /// Resolves every mannequin's skin and arm model from `DATA_PROFILE`:
+    /// `PlayerSkin.Patch` `body` (`texture`) and `slim` (`model`) overrides
+    /// take precedence, falling back to `properties["textures"]` or a dynamic
+    /// `name`/`id` lookup.
+    pub(super) fn update_mannequin_skins(&mut self) {
         let mut resolved: Vec<(usize, Option<String>, bool)> = Vec::new();
-        for (id, textures) in mannequins {
+        for (i, m) in self.mobs.iter().enumerate() {
+            if &*m.kind.id != "minecraft:mannequin" {
+                continue;
+            }
+            let Some(profile) = m.profile.as_ref() else {
+                continue;
+            };
+            if let Some(texture) = profile.body.as_deref()
+                && let Some(sprite) = horizon_client::skins::patch_skin(
+                    texture,
+                    &mut self.skin_downloads.borrow_mut(),
+                    |location| self.gui.atlas.sprites.contains_key(location),
+                )
+            {
+                let slim = profile.slim.unwrap_or(false);
+                resolved.push((i, Some(sprite), slim));
+                continue;
+            }
+            let t = profile.properties.iter().find(|p| p.name == "textures");
+            let textures = if let Some(t) = t {
+                let signature = if t.signature.is_some() {
+                    horizon_client::skins::Signature::Signed
+                } else {
+                    horizon_client::skins::Signature::Unsigned
+                };
+                horizon_client::skins::unpack_known(&t.value, signature)
+            } else {
+                // `ResolvableProfile.resolveProfile`: no `textures` and
+                // only a name or an id resolves through the services.
+                let key = match (&profile.name, profile.uuid) {
+                    (Some(name), None) => Some(horizon_client::skins::NameOrId::Name(name.clone())),
+                    (None, Some(id)) => Some(horizon_client::skins::NameOrId::Id(id)),
+                    _ => None,
+                };
+                key.and_then(|key| {
+                    match self.skin_profiles.borrow_mut().state_for_game(&key) {
+                        horizon_client::skins::Resolve::Done(Some(resolved_profile)) => {
+                            resolved_profile.textures().map(|(value, signature)| {
+                                horizon_client::skins::unpack_known(&value, signature)
+                            })
+                        }
+                        _ => None,
+                    }
+                })
+                .unwrap_or_default()
+            };
             let skin = {
                 let mut downloads = self.skin_downloads.borrow_mut();
                 horizon_client::skins::lookup(&textures, false, |kind, url| {
                     downloads.state(kind, url)
                 })
             };
-            let slim = skin.is_some() && textures.slim;
-            resolved.push((id, skin, slim));
+            let slim = profile
+                .slim
+                .unwrap_or(skin.is_some() && textures.slim);
+            resolved.push((i, skin, slim));
         }
         for (i, skin, slim) in resolved {
             let skin = skin.filter(|s| !s.starts_with("skins/") || self.again_skin(s));
             // Resolution and atlas uploads do not insert or remove mobs.
             let mob = &mut self.mobs[i];
-            mob.slim = slim && skin.is_some();
+            mob.slim = slim;
             mob.skin = skin;
         }
     }

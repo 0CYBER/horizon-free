@@ -5375,3 +5375,69 @@ fn a_servers_mannequin_is_drawn_in_its_pose() {
         assert_eq!(mannequin(game).extra.swim.amount(1.0), 1.0, "swum forward");
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn mannequin_resolves_profile_texture_and_slim_model_overrides() {
+    use super::super::native_entity_refs::tests::with_client_game;
+    use horizon_client::mobs::Mob;
+    use horizon_core::geometry::Vec3;
+
+    with_client_game(|game| {
+        let Some(mannequin_type) = game.res.mob_types().get("minecraft:mannequin").cloned() else {
+            return;
+        };
+        let Some(sample_rect) = game.gui.atlas.sprites.values().next().copied() else {
+            return;
+        };
+
+        // 1. Vanilla texture override + slim model override (works even without remote connection)
+        game.gui
+            .atlas
+            .sprites
+            .insert("entity/player/slim/steve".to_string(), sample_rect);
+        let mut m1 = Mob::new(100, mannequin_type.clone(), Vec3::ZERO, 0.0);
+        m1.profile = Some(horizon_protocol::entity_data::Profile {
+            body: Some("minecraft:entity/player/slim/steve".to_string()),
+            slim: Some(true),
+            ..Default::default()
+        });
+
+        // 2. Mod/resource-pack texture override once loaded into the atlas
+        game.gui
+            .atlas
+            .sprites
+            .insert("patch/dloppi/companion".to_string(), sample_rect);
+        let mut m2 = Mob::new(101, mannequin_type.clone(), Vec3::ZERO, 0.0);
+        m2.profile = Some(horizon_protocol::entity_data::Profile {
+            body: Some("dloppi:companion".to_string()),
+            slim: Some(true),
+            ..Default::default()
+        });
+
+        // 3. Slim-only override with default skin
+        let mut m3 = Mob::new(102, mannequin_type, Vec3::ZERO, 0.0);
+        m3.profile = Some(horizon_protocol::entity_data::Profile {
+            slim: Some(true),
+            ..Default::default()
+        });
+
+        game.mobs.push(m1);
+        game.mobs.push(m2);
+        game.mobs.push(m3);
+
+        game.update_mannequin_skins();
+
+        let m1 = game.mobs.iter().find(|m| m.id == 100).unwrap();
+        assert_eq!(m1.skin.as_deref(), Some("entity/player/slim/steve"));
+        assert!(m1.slim);
+
+        let m2 = game.mobs.iter().find(|m| m.id == 101).unwrap();
+        assert_eq!(m2.skin.as_deref(), Some("patch/dloppi/companion"));
+        assert!(m2.slim);
+
+        let m3 = game.mobs.iter().find(|m| m.id == 102).unwrap();
+        assert_eq!(m3.skin, None);
+        assert!(m3.slim);
+    });
+}
