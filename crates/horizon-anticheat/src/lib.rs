@@ -22,7 +22,13 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub mod combat;
+pub mod recorder;
 pub mod timer;
+
+pub use recorder::RecorderConfig;
+
+#[cfg(test)]
+mod fuzz_tests;
 
 /// What one check's violation level leads to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,6 +106,8 @@ macro_rules! checks {
             /// only while the server runs.
             pub strikes: String,
             $(pub $field: $Config,)*
+            /// `[anticheat.recorder]`: windows of play around each flag, written to files.
+            pub recorder: RecorderConfig,
         }
 
         impl Default for Config {
@@ -111,6 +119,7 @@ macro_rules! checks {
                     log: "logs/anticheat.log".into(),
                     strikes: "anticheat-strikes.json".into(),
                     $($field: $Config::default(),)*
+                    recorder: RecorderConfig::default(),
                 }
             }
         }
@@ -144,7 +153,7 @@ checks! {
     /// every tick with ServerboundClientTickEndPacket, at the server's tick rate; each one spends a tick's
     /// time from a balance that wall-clock time fills, capped so a pause can't be saved up for a burst.
     /// It logs only by default; once trusted: `setback = 2`, `alert = 5`, `kick = 20`.
-    timer: Timer => TimerConfig [0.0, 0.0, 0.0, 0.02, 0] {
+    timer: Timer => TimerConfig [0.0, 0.0, 0.0, 0.1, 0] {
         /// How far ahead of the clock, in milliseconds, a client may get before it is flagged.
         tolerance_ms: f64 = 300.0,
         /// The most time, in milliseconds, a quiet connection banks for the ticks that follow (a lag
@@ -174,6 +183,15 @@ checks! {
     prediction: Prediction => PredictionConfig [0.0, 0.0, 0.0, 2.0, 0] {
         /// How far, in blocks, a move may land from where the replay puts it.
         tolerance: f64 = 0.03,
+    }
+
+    /// Blatant: ground-speed movement far above what the replay allows (not in
+    /// water/gliding/flying/riding; with no direction key told, once it is more than a slide),
+    /// or flight far faster across or up than it. Logs only by default; tuned for setback/kick via
+    /// `server.toml` (`setback = 20`, `alert = 20`, `kick = 60`, `ban_after = 3`).
+    blatant: Blatant => BlatantConfig [0.0, 0.0, 0.0, 1.0, 0] {
+        /// Horizontal blocks/tick above the replay that count as a gross speed tick.
+        speed: f64 = 0.25,
     }
 
     /// Combat: attacks vanilla's client can't send (`combat`): one with no swing after it (a kill aura
@@ -244,7 +262,11 @@ impl Config {
         if !tolerance.is_finite() || tolerance <= 0.0 {
             return Err("anticheat.prediction: tolerance is a number of blocks above 0".into());
         }
-        Ok(())
+        let speed = self.blatant.speed;
+        if !speed.is_finite() || speed <= 0.0 {
+            return Err("anticheat.blatant: speed is a number of blocks above 0".into());
+        }
+        self.recorder.check()
     }
 }
 
@@ -312,6 +334,9 @@ const TICK_MS: f64 = 50.0;
 /// A second, in milliseconds: what `decay` and the pace of alerts are counted in.
 const SECOND_MS: f64 = 1000.0;
 
+/// Upper bound on any check's violation level so log-only drift cannot grow unbounded.
+const MAX_VL: f32 = 200.0;
+
 impl Player {
     /// The check's violation level at server tick `tick`, each tick counted as a twentieth of a
     /// second ([`Player::vl_at`]).
@@ -339,7 +364,11 @@ impl Player {
     pub fn flag_at(&mut self, config: &Config, check: Check, weight: f32, now: f64) -> Verdict {
         let i = check as usize;
         let a = config.actions(check);
-        let vl = self.vl_at(config, check, now) + weight;
+        let cap = MAX_VL.max(a.setback).max(a.alert).max(a.kick);
+        // A weight that measures nothing (NaN, below 0) raises nothing: `min` took a NaN level to
+        // the cap, which kicks, and a negative one left the level below 0.
+        let weight = if weight > 0.0 { weight } else { 0.0 };
+        let vl = (self.vl_at(config, check, now) + weight).min(cap);
         self.vl[i] = vl;
         self.flagged[i] = now;
         let reached = |threshold: f32| threshold > 0.0 && vl >= threshold;
@@ -365,6 +394,30 @@ mod tests {
             enabled: true,
             ..Config::default()
         }
+    }
+
+    /// A weight that measures nothing (not a number, below 0) raises no level: a NaN one took the
+    /// level straight to its cap, which kicks, and a negative infinity left it below 0 for good.
+    #[test]
+    fn a_weight_that_is_not_a_number_from_0_up_flags_nothing() {
+        let mut c = Config::default();
+        c.blatant.setback = 12.0;
+        c.blatant.alert = 12.0;
+        c.blatant.kick = 35.0;
+        for weight in [f32::NAN, f32::NEG_INFINITY, -1.0, -0.0] {
+            let mut p = Player::default();
+            assert_eq!(p.flag(&c, Check::Blatant, 3.0, 10).vl, 3.0);
+            let v = p.flag(&c, Check::Blatant, weight, 10);
+            assert_eq!(
+                (v.vl, v.setback, v.alert, v.kick),
+                (3.0, false, false, false),
+                "{weight}"
+            );
+            assert_eq!(p.vl(&c, Check::Blatant, 10), 3.0, "{weight}");
+        }
+        // An infinite one is as heavy as a weight gets: the cap.
+        let v = Player::default().flag(&c, Check::Blatant, f32::INFINITY, 10);
+        assert_eq!((v.vl, v.kick), (MAX_VL, true));
     }
 
     #[test]
@@ -595,5 +648,33 @@ mod tests {
                 assert!(Config::from_server_toml(&zero).is_ok(), "{zero}");
             }
         }
+    }
+
+    #[test]
+    fn blatant_config_validates_speed_and_defaults_log_only() {
+        let c = Config::default();
+        assert_eq!(c.blatant.speed, 0.25);
+        assert_eq!(c.blatant.decay, 1.0);
+        assert_eq!(c.blatant.setback, 0.0);
+        assert!(Config::from_server_toml("[anticheat.blatant]\nspeed = 0\n").is_err());
+        let tuned = Config::from_server_toml(
+            "[anticheat.blatant]\nsetback = 20\nalert = 20\nkick = 60\nban_after = 3\nspeed = 0.3\n",
+        )
+        .unwrap();
+        assert_eq!(tuned.blatant.setback, 20.0);
+        assert_eq!(tuned.blatant.kick, 60.0);
+        assert_eq!(tuned.blatant.ban_after, 3);
+        assert_eq!(tuned.blatant.speed, 0.3);
+    }
+
+    #[test]
+    fn violation_level_is_capped_at_max_vl() {
+        let c = on();
+        let mut p = Player::default();
+        for t in 0..100u64 {
+            p.flag(&c, Check::Prediction, 5.0, t);
+        }
+        assert!(p.vl(&c, Check::Prediction, 100) <= MAX_VL);
+        assert_eq!(p.flag(&c, Check::Prediction, 50.0, 100).vl, MAX_VL);
     }
 }

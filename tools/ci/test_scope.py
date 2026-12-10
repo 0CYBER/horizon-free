@@ -52,6 +52,8 @@ READERS = {
         "Cargo.lock", "crates/horizon-mod-api", "crates/horizon-mod-package/src/sdk/fixture.tar.xz",
         "crates/horizon-mod-package/tests/index", "docs/modding/src/how-to/native-mods.md", "tools/ci/rust-version",
     ],
+    # The recorder settings' test reads the documented `[anticheat.recorder]` section.
+    "horizon-anticheat": ["docs/anticheat.md"],
     "horizon-client": HORIZON_CLIENT,
     # Shares horizon-client's sources, so its unit tests run the same reads.
     "horizon-client-lib": HORIZON_CLIENT,

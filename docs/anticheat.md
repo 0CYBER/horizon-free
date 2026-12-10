@@ -96,6 +96,25 @@ there.
 More checks (aim, world, anti-xray) come in their own pull requests; this table lists the
 ones in this version.
 
+## Flag windows
+
+The flag-window recorder keeps the seconds of a player's movement around each flag, so later builds can be
+played against them. It comes in a later pull request; its settings are read already, and it is off by
+default:
+
+```toml
+[anticheat.recorder]
+enabled = false
+dir = "anticheat-windows"   # relative to the server's folder
+before_seconds = 30         # kept before a flag
+after_seconds = 10          # recorded after it; a flag in an open window extends it...
+max_seconds = 120           # ...to at most this long
+sample_rate = 0.01          # share of player-minutes of clean play written too
+min_free_gb = 5             # no window written with less disk free
+max_mb_per_day = 500        # nor once the day's windows reach this
+retention_days = 14         # older windows are deleted
+```
+
 ## Writing a check
 
 - The rules are in `crates/horizon-anticheat` (no game state: unit-test them there); the hub runs them

@@ -6,7 +6,9 @@
 //! same entity. And each attack swings the arm (ServerboundPunchPacket) in the same call, so a client
 //! tick never has more attacks than swings: a tick that does comes from a kill aura hiding its swing.
 //! The swing is counted before or after the attack, as older clients behind a version proxy swing
-//! first; a swing without an attack (a miss, a block) is fine.
+//! first; a swing without an attack (a miss, a block) is fine. An attack whose swing is still missing
+//! when the next attack comes is counted then, not when the tick ends: a client that never ends its
+//! ticks (ServerboundClientTickEndPacket withheld) was never counted at all.
 
 /// What breaks vanilla's way of attacking.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,6 +26,8 @@ pub struct Attacks {
     target: Option<i32>,
     attacks: u32,
     swings: u32,
+    /// Attacks without a swing already counted, before the tick's end.
+    counted: u32,
 }
 
 impl Attacks {
@@ -31,7 +35,16 @@ impl Attacks {
     pub fn attack(&mut self, target: i32) -> Option<Foul> {
         self.attacks = self.attacks.saturating_add(1);
         let first = *self.target.get_or_insert(target);
-        (first != target).then_some(Foul::TwoTargets(first, target))
+        if first != target {
+            return Some(Foul::TwoTargets(first, target));
+        }
+        // This attack's swing may still come; the swings of the ones before it had to.
+        let unswung = self
+            .attacks
+            .saturating_sub(self.swings.saturating_add(1))
+            .saturating_sub(self.counted);
+        self.counted = self.counted.saturating_add(unswung);
+        (unswung > 0).then_some(Foul::NoSwing(unswung))
     }
 
     /// ServerboundPunchPacket: the arm swung.
@@ -42,7 +55,10 @@ impl Attacks {
     /// ServerboundClientTickEndPacket: the tick's attacks are counted, and the next tick picks its
     /// target again.
     pub fn tick_end(&mut self) -> Option<Foul> {
-        let unswung = self.attacks.saturating_sub(self.swings);
+        let unswung = self
+            .attacks
+            .saturating_sub(self.swings)
+            .saturating_sub(self.counted);
         *self = Self::default();
         (unswung > 0).then_some(Foul::NoSwing(unswung))
     }
@@ -78,10 +94,31 @@ mod tests {
         // A swing in the tick before doesn't count for this one.
         a.swing();
         a.tick_end();
-        a.attack(7);
-        a.attack(7);
+        // The first attack's swing is missing when the second comes: counted then, once.
+        assert_eq!(a.attack(7), None);
+        assert_eq!(a.attack(7), Some(Foul::NoSwing(1)));
         a.swing();
-        assert_eq!(a.tick_end(), Some(Foul::NoSwing(1)));
+        assert_eq!(a.tick_end(), None);
+    }
+
+    #[test]
+    fn attacks_not_swung_for_are_caught_in_a_tick_that_never_ends() {
+        let mut a = Attacks::default();
+        assert_eq!(a.attack(7), None);
+        for _ in 0..50 {
+            assert_eq!(a.attack(7), Some(Foul::NoSwing(1)));
+        }
+        // Swung for, in either order, any number of attacks in a tick are fine.
+        let mut a = Attacks::default();
+        for _ in 0..50 {
+            assert_eq!(a.attack(7), None);
+            a.swing();
+        }
+        for _ in 0..50 {
+            a.swing();
+            assert_eq!(a.attack(7), None);
+        }
+        assert_eq!(a.tick_end(), None);
     }
 
     #[test]
