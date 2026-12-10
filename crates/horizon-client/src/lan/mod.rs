@@ -239,8 +239,8 @@ pub const HORIZON_CLIENTS_ONLY: &str = "horizon-clients-only";
 /// What another client is told.
 pub const HORIZON_CLIENTS_ONLY_REASON: &str =
     "This server is for the Horizon client: playhorizon.dev";
-/// The server.properties key (server.toml's `server.accept_older_clients`) that lets 26.2 clients join
-/// (off unless "true").
+/// The server.properties key (server.toml's `server.accept_older_clients`) that lets clients of 1.20.5 to
+/// 26.2 join and play (off unless "true").
 pub const ACCEPT_OLDER_CLIENTS: &str = "horizon-accept-older-clients";
 /// What a 26.2 client is told while only its packet ids are translated (#10404).
 pub const OLDER_CLIENTS_UNFINISHED: &str =
@@ -309,14 +309,13 @@ pub struct NetConfig {
     /// client whose `minecraft:brand` isn't Horizon's is turned away during
     /// configuration. A brand can be spoofed: a gate, not security.
     pub horizon_clients_only: bool,
-    /// `horizon-accept-older-clients` (off): a client of 26.2 joins too, its packets renumbered
+    /// `horizon-accept-older-clients` (off): a client of 1.20.5 to 26.2 joins too, its packets translated
     /// (horizon_protocol::adapter::ClientSession). Off, it is turned away as vanilla turns it away.
     pub accept_older_clients: bool,
-    /// Lets an older client past configuration although only its packet ids are translated yet
-    /// (#10404's later parts translate the registry ids and the packets whose layout changed): for tests
-    /// of the id renumbering, never in server.toml. False, such a client is told
-    /// [`OLDER_CLIENTS_UNFINISHED`] before any registry data, tag or play packet would reach it in 26.3's
-    /// ids and layouts.
+    /// Lets an older client past configuration into play. A dedicated server sets it with
+    /// `accept_older_clients` (every release from 1.20.5 to 26.2 is translated); a LAN host leaves it off.
+    /// False, such a client is told [`OLDER_CLIENTS_UNFINISHED`] before any registry data, tag or play
+    /// packet would reach it.
     pub older_clients_play: bool,
     /// `horizon-lod-distance` (Horizon's own server.properties key, 64): how
     /// far, in chunks, the server samples far terrain for Horizon clients
