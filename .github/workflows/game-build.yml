@@ -314,7 +314,8 @@ jobs:
   polytone-windows:
     # The Polytone path regressions (#18051): resource paths joined with `\` list nothing on Windows. A job of its own
     # beside `build windows`, not a step in it, so the Windows archive doesn't wait ~25 min for a test binary. It
-    # builds that binary the same way: the Windows x64 runner, toolchain, RUSTFLAGS and release profile, from `ref`.
+    # builds that binary the same way: the Windows x64 runner, toolchain, RUSTFLAGS and release profile (codegen
+    # units aside, below), from `ref`.
     # Callers wait for it as for `build`: a failed job fails this whole workflow, so `needs: build` holds sign and
     # publish. No cache: a cold build of its own.
     name: polytone windows
@@ -324,6 +325,9 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
       HORIZON_VERSION: ${{ inputs.version }}
       HORIZON_NIGHTLY: ${{ inputs.nightly }}
+      # The release profile's single codegen unit makes the whole test crate one LLVM module, which ran rustc out of
+      # memory on windows-latest (run 48625868342, both attempts). The tests check how paths join, not codegen.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     defaults:
       run:
         shell: bash
