@@ -523,11 +523,40 @@ impl Game<'_> {
         true
     }
 
+    /// Whether quarantine holds the book on the lectern the guest reads in `window`.
+    fn quarantine_holds_lectern_book(&self, conn: u32, window: i32) -> bool {
+        let play = self.lan.as_ref().and_then(|host| host.play.get(&conn));
+        let lectern = play.and_then(|play| play.lectern.as_ref());
+        lectern.is_some_and(|lectern| {
+            let (x, y, z) = lectern.key;
+            lectern.window == window && self.quarantine_holds_in_block([x, y, z])
+        })
+    }
+
     /// A click on the guest's lectern window; false for other windows.
     pub(super) fn lan_lectern_click(&mut self, conn: u32, p: &play::ContainerClick) -> bool {
-        self.lan_lectern_op(conn, p.container, |menu, env| {
-            let _ = menu.click(env, i32::from(p.slot), i32::from(p.button), input(p.input));
-        })
+        let observation = if self
+            .lan
+            .as_ref()
+            .and_then(|host| host.play.get(&conn))
+            .and_then(|play| play.lectern.as_ref())
+            .is_some_and(|menu| menu.window == p.container)
+        {
+            self.provenance_click_before(conn, p)
+        } else {
+            None
+        };
+        // Quarantine keeps a held book on the lectern: the click only corrects the client.
+        let held = self.quarantine_holds_lectern_book(conn, p.container);
+        let handled = self.lan_lectern_op(conn, p.container, |menu, env| {
+            if !held {
+                let _ = menu.click(env, i32::from(p.slot), i32::from(p.button), input(p.input));
+            }
+        });
+        if handled {
+            self.provenance_click_after(observation, p);
+        }
+        handled
     }
 
     /// The rest of a taken anvil or smithing result's `onTake`: the guest
@@ -777,9 +806,119 @@ impl Game<'_> {
 
     /// A click on the guest's station window; false for other windows.
     pub(super) fn lan_station_click(&mut self, conn: u32, p: &play::ContainerClick) -> bool {
-        self.lan_station_op(conn, Some(p.container), |menu, env| {
+        if self
+            .lan
+            .as_ref()
+            .and_then(|host| host.menus.get(&conn))
+            .and_then(|play| play.station.as_ref())
+            .filter(|station| station.window == p.container)
+            .and_then(|station| menu_of(station.kind).map(|(_, _, inputs)| (station, inputs)))
+            .is_some_and(|(station, inputs)| {
+                p.slot as usize == inputs.end
+                    && inputs
+                        .filter_map(|slot| station.menu.slot(slot))
+                        .any(|stack| self.quarantine_holds(stack))
+            })
+        {
+            self.lan_send_station(conn);
+            return true;
+        }
+        let mut observation = None;
+        let mut input_count = 0;
+        if let Some((kind, window)) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.menus.get(&conn))
+            .and_then(|play| play.station.as_ref())
+            .map(|station| (station.kind, station.window))
+            && window == p.container
+            && let Some((_, _, inputs)) = menu_of(kind)
+            && let Some(mut before) = self.provenance_click_before(conn, p)
+        {
+            input_count = inputs.len();
+            let station = self.lan.as_ref().unwrap().menus[&conn]
+                .station
+                .as_ref()
+                .unwrap();
+            let mut slots: Vec<_> = inputs
+                .map(|index| station.menu.slot(index).cloned())
+                .collect();
+            self.provenance_menu_input_before(&mut before, &mut slots);
+            observation = Some(before);
+        }
+        let mut took_result = false;
+        let transforms = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.menus.get(&conn))
+            .and_then(|play| play.station.as_ref())
+            .is_some_and(|station| {
+                !matches!(station.kind, StationKind::Enchanting | StationKind::Beacon)
+            });
+        let handled = self.lan_station_op(conn, Some(p.container), |menu, env| {
+            let result = observation.is_some()
+                && transforms
+                && p.slot as usize == input_count
+                && menu.slot(input_count).is_some();
+            let n = input_count;
+            let before: Vec<_> = if result {
+                (0..n).map(|i| menu.slot(i).cloned()).collect()
+            } else {
+                Vec::new()
+            };
             let _ = menu.click(env, i32::from(p.slot), i32::from(p.button), input(p.input));
-        })
+            took_result = result
+                && before
+                    .iter()
+                    .enumerate()
+                    .any(|(i, item)| item.as_ref() != menu.slot(i));
+        });
+        if handled && let Some(mut observation) = observation {
+            observation.closed = !took_result;
+            observation.consumed_inputs = took_result;
+            if took_result {
+                observation.mint = horizon_core::provenance::MintSource::Craft;
+            }
+            let Some(station) = self
+                .lan
+                .as_ref()
+                .and_then(|host| host.menus.get(&conn))
+                .and_then(|play| play.station.as_ref())
+            else {
+                return true;
+            };
+            let mut slots: Vec<_> = (0..input_count)
+                .map(|i| station.menu.slot(i).cloned())
+                .collect();
+            let shown: Vec<_> = (slots.iter())
+                .map(|stack| stack.as_ref().map(|stack| stack.stack_id))
+                .collect();
+            self.provenance_menu_input_after(observation, p, &mut slots);
+            if let Some(station) = self
+                .lan
+                .as_mut()
+                .and_then(|host| host.menus.get_mut(&conn))
+                .and_then(|play| play.station.as_mut())
+            {
+                for (index, stack) in slots.into_iter().enumerate() {
+                    // A result that carries the ID of the input it is made of follows that
+                    // input to its new ID.
+                    let ids = shown[index].zip(stack.as_ref().map(|stack| stack.stack_id));
+                    if let Some((old, new)) = ids
+                        && old.is_tracked()
+                        && !old.same_id(new)
+                        && let Some(result) = station.menu.slot(input_count)
+                        && result.stack_id.same_id(old)
+                    {
+                        let mut result = result.clone();
+                        result.stack_id = new;
+                        station.menu.load_slot(input_count, Some(result));
+                    }
+                    station.menu.load_slot(index, stack);
+                }
+            }
+        }
+        handled
     }
 
     /// `ServerGamePacketListenerImpl.handleContainerButtonClick`:
@@ -829,9 +968,12 @@ impl Game<'_> {
             }
             return;
         }
-        // LecternMenu's page buttons and Take Book.
+        // LecternMenu's page buttons and Take Book (3), which quarantine refuses for a held book.
+        let held = id == 3 && self.quarantine_holds_lectern_book(conn, window);
         if self.lan_lectern_op(conn, window, |menu, env| {
-            menu.button(env, id);
+            if !held {
+                menu.button(env, id);
+            }
         }) {
             return;
         }
@@ -863,6 +1005,21 @@ impl Game<'_> {
             if stand_in {
                 return;
             }
+        }
+        if kind == Some(StationKind::Enchanting)
+            && self
+                .lan
+                .as_ref()
+                .and_then(|host| host.menus.get(&conn))
+                .and_then(|p| p.station.as_ref())
+                .is_some_and(|station| {
+                    (0..2)
+                        .filter_map(|slot| station.menu.slot(slot))
+                        .any(|stack| self.quarantine_holds(stack))
+                })
+        {
+            self.lan_send_station(conn);
+            return;
         }
         self.lan_station_op(conn, Some(window), |menu, env| {
             selected = menu.button(env, id);
@@ -966,6 +1123,7 @@ impl Game<'_> {
                 .lan
                 .as_ref()
                 .and_then(|host| host.hub.guests.iter().position(|g| g.conn == conn))
+                && !self.guest_return_held_cursor(gi)
             {
                 let carried = self
                     .lan
@@ -996,40 +1154,35 @@ impl Game<'_> {
             self.portable_station_closed(conn, gs.window);
             return true;
         };
-        // A mod's station with no block: the mods may keep its inputs first.
-        let mut gs = gs;
-        if let Some((menu_type, _, range)) = menu_of(gs.kind) {
-            let mut inputs: Vec<Option<ItemStack>> =
-                range.clone().map(|s| gs.menu.slot(s).cloned()).collect();
-            if self.portable_station_closing(conn, gs.window, menu_type, &mut inputs) {
-                for (slot, stack) in range.zip(inputs) {
-                    if stack.is_none() {
-                        gs.menu.load_slot(slot, None);
-                    }
-                }
-            }
+        let mut inputs = station_inputs(&gs);
+        self.retain_held_menu_inputs(gi, &mut inputs);
+        if let Some((menu_type, _, _)) = menu_of(gs.kind) {
+            self.portable_station_closing(conn, gs.window, menu_type, &mut inputs);
         }
         // AbstractContainerMenu.removed: the carried stack first, then the inputs.
-        let mut back: Vec<ItemStack> = self
-            .lan
-            .as_mut()
-            .map(|host| host.hub.guests.update(gi, |g| g.carried.take()))
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
-        let inputs = station_inputs(&gs);
+        let mut back: Vec<ItemStack> = if self.guest_return_held_cursor(gi) {
+            Vec::new()
+        } else {
+            self.lan
+                .as_mut()
+                .and_then(|host| host.hub.guests.update(gi, |g| g.carried.take()))
+                .into_iter()
+                .collect()
+        };
+        let inputs = inputs.into_iter().flatten();
         if gs.kind == StationKind::Beacon {
             // BeaconMenu.removed drops the payment (player.drop).
             if !back.is_empty() {
                 self.lan_place_back(gi, std::mem::take(&mut back));
             }
-            self.drop_guest_items(gi, inputs);
+            self.drop_guest_items(gi, inputs.collect());
         } else {
             back.extend(inputs);
         }
         if !back.is_empty() {
             self.lan_place_back(gi, back);
         }
+        self.guest_return_retained_inputs(gi);
         if window.is_some() {
             self.player_menu_closing(conn);
         }
@@ -1096,6 +1249,17 @@ impl Game<'_> {
                 };
                 powers[k] = Some((id, name.to_owned()));
             }
+        }
+        if self
+            .lan
+            .as_ref()
+            .and_then(|host| host.menus.get(&conn))
+            .and_then(|p| p.station.as_ref())
+            .and_then(|s| s.menu.slot(0))
+            .is_some_and(|stack| self.quarantine_holds(stack))
+        {
+            self.lan_send_station(conn);
+            return;
         }
         let data = self.beacon_data(pos);
         let mut updated = None;
@@ -1276,10 +1440,151 @@ impl Game<'_> {
 }
 
 /// What `clearContainer` gives back from a station's menu.
-pub(super) fn station_inputs(gs: &GuestStation) -> Vec<ItemStack> {
+pub(super) fn station_inputs(gs: &GuestStation) -> Vec<Option<ItemStack>> {
     menu_of(gs.kind)
-        .map(|(_, _, inputs)| inputs.filter_map(|s| gs.menu.slot(s).cloned()).collect())
+        .map(|(_, _, inputs)| inputs.map(|s| gs.menu.slot(s).cloned()).collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod quarantine_tests {
+    use super::*;
+    use crate::game::native_guest_turn_tests::with_guests;
+    use horizon_client::lan::playerdata;
+    use horizon_core::provenance::{Actor, Loaded, Location, MintSource, Minted, Query, StackId};
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_quarantine_full_inventory_keeps_closed_station_and_beacon_inputs() {
+        with_guests(|game| {
+            game.build_registries();
+            let dir = tempfile::tempdir().unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\nmode='quarantine'\nlog=''",
+                dir.path(),
+            ) else {
+                panic!("expected quarantine ledger")
+            };
+            let held = |item, count| {
+                let mut stack = ItemStack::new(item, count);
+                stack.stack_id = StackId::from_raw(sink.reserve(1).start);
+                sink.minted(&Minted {
+                    tick: 0,
+                    id: stack.stack_id,
+                    item: stack.item.clone(),
+                    count,
+                    actor: Actor::Server,
+                    source: MintSource::Command,
+                    at: Location::PlayerSlot {
+                        player: 12,
+                        slot: 0,
+                    },
+                });
+                assert!(
+                    sink.query_as(0, &Query::Quarantine(stack.stack_id), 1, Actor::Server)
+                        .lines[0]
+                        .ends_with("held.")
+                );
+                stack
+            };
+            let first = held("minecraft:diamond", 4);
+            let second = held("minecraft:iron_ingot", 1);
+            let third = held("minecraft:oak_log", 1);
+            let host = &mut game.lan.as_mut().unwrap().hub;
+            host.set_provenance(Some(sink.clone()));
+            host.update_guest(12, |g| {
+                g.inventory
+                    .fill(Some(ItemStack::new("minecraft:stone", 64)));
+                g.inventory[0] = Some(ItemStack::new("minecraft:diamond", 60));
+                g.inventory[1] = Some(ItemStack::new("minecraft:iron_ingot", 63));
+            });
+            let close = |game: &mut Game<'_>, window| {
+                let cursor = ItemStack::new("minecraft:paper", 1);
+                game.lan.as_mut().unwrap().hub.update_guest(12, |guest| {
+                    guest.inventory[2] = None;
+                    guest.carried = Some(cursor.clone());
+                });
+                game.lan_guest_packet(
+                    12,
+                    play::Serverbound::ContainerClose(play::ContainerClose { container: window }),
+                );
+                let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+                assert_eq!(guest.inventory[2].as_ref(), Some(&cursor));
+                assert!(guest.carried.is_none());
+                assert!(game.dropped.is_empty());
+            };
+            for (kind, stack) in [
+                (StationKind::Grindstone, first.clone()),
+                (StationKind::Beacon, second.clone()),
+            ] {
+                let window = game
+                    .lan_open_station_at(12, kind, [4, 64, 5], vec![Some(stack)])
+                    .flatten()
+                    .unwrap();
+                close(game, window);
+                assert!(game.dropped.is_empty());
+            }
+            let window = game
+                .lan_open_crafting_with(12, [4, 64, 5], vec![Some(third.clone())])
+                .unwrap();
+            close(game, window);
+            let ids = [
+                first.stack_id.raw(),
+                second.stack_id.raw(),
+                third.stack_id.raw(),
+            ];
+            let check = |guest: &horizon_client::lan::guest::Guest| {
+                assert_eq!(
+                    guest
+                        .retained_inputs
+                        .iter()
+                        .map(|stack| stack.stack_id.raw())
+                        .collect::<Vec<_>>(),
+                    ids
+                );
+                assert_eq!(
+                    guest
+                        .retained_inputs
+                        .iter()
+                        .map(|stack| stack.count)
+                        .collect::<Vec<_>>(),
+                    [4, 1, 1]
+                );
+                assert_eq!(guest.inventory[0].as_ref().unwrap().count, 60);
+                assert_eq!(guest.inventory[1].as_ref().unwrap().count, 63);
+                assert!(guest.carried.is_none());
+            };
+            assert!(game.dropped.is_empty());
+            let host = &mut game.lan.as_mut().unwrap().hub;
+            let guest = host.guest(12).unwrap();
+            check(guest);
+            playerdata::directory(dir.path());
+            assert!(playerdata::save_disk(guest, dir.path(), true));
+            host.update_guest(12, |guest| {
+                guest.retained_inputs.clear();
+                assert!(playerdata::load_disk(
+                    guest,
+                    dir.path(),
+                    &Default::default(),
+                    true
+                ));
+                check(guest);
+                guest.inventory[2..5].fill(None);
+            });
+            game.guest_return_retained_inputs(0);
+            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            assert!(guest.retained_inputs.is_empty());
+            assert_eq!(
+                guest.inventory[2..5]
+                    .iter()
+                    .flatten()
+                    .map(|stack| stack.stack_id.raw())
+                    .collect::<Vec<_>>(),
+                ids
+            );
+            assert!(game.dropped.is_empty());
+        });
+    }
 }
 
 #[cfg(test)]
