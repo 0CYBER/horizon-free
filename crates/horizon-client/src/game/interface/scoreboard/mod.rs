@@ -1004,6 +1004,13 @@ impl Game<'_> {
         }
         self.client_hooks_frame();
     }
+    /// What `draw_tab_list` does for the world's skins, on a frame that
+    /// doesn't draw the tab list layer.
+    pub(super) fn skins_frame_without_tab_list(&mut self) {
+        self.flush_skin_slots();
+        self.update_remote_skins();
+        self.publish_tab_object_skins();
+    }
     /// `Hud.extractTabList`: the player list while the player-list key is
     /// held. A local world shows it with a joined LAN guest or a `list`
     /// objective.

@@ -5534,6 +5534,7 @@ impl Game<'_> {
             );
         }
         // The chat screen draws the focused chat itself; F1 hides the rest.
+        let mut tab_list_drawn = false;
         if self.screen == Screen::Chat {
             // The mod layers under the chat stay under the focused chat.
             self.draw_mod_gui_layers(Some("minecraft:chat"), batch);
@@ -5541,9 +5542,17 @@ impl Game<'_> {
             if !self.overlay_holds_view() {
                 self.gui_layer("minecraft:chat", batch, |g, batch| g.draw_chat(batch));
             }
-            self.gui_layer("minecraft:tab_list", batch, |g, batch| {
-                g.draw_tab_list(batch);
-            });
+            tab_list_drawn = self
+                .gui_layer("minecraft:tab_list", batch, |g, batch| {
+                    g.draw_tab_list(batch);
+                })
+                .is_some();
+        }
+        if !tab_list_drawn {
+            // ClientMannequin.tick and PlayerInfo.getSkin don't wait for the
+            // HUD: the world's skins still resolve with chat open, F1 or a
+            // mod hiding the tab list.
+            self.skins_frame_without_tab_list();
         }
         // The mod layers above the last vanilla layer drawn.
         self.draw_mod_gui_layers(None, batch);

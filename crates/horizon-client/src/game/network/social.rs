@@ -206,7 +206,6 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_social_screen(&mut self, batch: &mut horizon_client::hud::HudBatch) {
-        self.flush_skin_slots();
         let view = self.social_view();
         horizon_client::widgets::begin_screen(|| {
             horizon_client::widgets::ScreenInfo::new("social", social_screen::TITLE)

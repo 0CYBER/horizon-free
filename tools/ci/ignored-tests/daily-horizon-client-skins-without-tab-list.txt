@@ -1,0 +1,1 @@
+horizon-client game::remote::tests::a_servers_player_gets_its_skin_with_chat_open_or_the_hud_hidden lib daily resources
