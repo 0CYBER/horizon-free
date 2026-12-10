@@ -18,7 +18,13 @@ impl Menu {
         self.state.quick_status != 0
     }
 
-    pub(super) fn reset_quick_craft(&mut self) {
+    /// Destinations accepted by the current drag.
+    pub fn quick_craft_slots(&self) -> &[usize] {
+        &self.state.quick_slots
+    }
+
+    /// Cancel a drag without applying any of its destinations.
+    pub fn reset_quick_craft(&mut self) {
         self.touch();
         self.state.quick_status = 0;
         self.state.quick_slots.clear();

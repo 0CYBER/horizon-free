@@ -67,7 +67,7 @@ impl<'a> MintHost<'a> {
         }
     }
 
-    #[allow(dead_code)] // Called by the lan_actions and crafting ledger hooks of the next slices (#21543).
+    #[allow(dead_code)] // Called by the crafting and item ledger hooks of WIRE-3/WIRE-4 (#21543).
     pub(super) fn furnace_result(
         self,
         items: &Items,
@@ -119,7 +119,6 @@ impl<'a> MintHost<'a> {
     }
 }
 
-#[allow(dead_code)] // Called by the lan_actions and crafting ledger hooks of the next slices (#21543).
 impl Game<'_> {
     pub(super) fn provenance_on(&self) -> bool {
         self.lan
@@ -150,6 +149,7 @@ impl Game<'_> {
         })
     }
 
+    #[allow(dead_code)] // Called by the crafting and item ledger hooks of WIRE-3/WIRE-4 (#21543).
     pub(super) fn provenance_minted<'s>(
         &self,
         stacks: impl IntoIterator<Item = &'s mut ItemStack>,
@@ -166,6 +166,7 @@ impl Game<'_> {
         }
     }
 
+    #[allow(dead_code)] // Called by the crafting and item ledger hooks of WIRE-3/WIRE-4 (#21543).
     pub(super) fn provenance_minted_count_by(
         &self,
         stack: &mut ItemStack,

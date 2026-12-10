@@ -18,7 +18,7 @@ pub(super) struct GuestMerchant {
     pub(super) window: i32,
     state: i32,
     /// The payment slots and the result.
-    slots: [Option<ItemStack>; 3],
+    pub(super) slots: [Option<ItemStack>; 3],
     pub(super) merchant: Box<MerchantState>,
     /// The offers the client was last sent.
     sent: Vec<merchant::MerchantOffer>,
@@ -445,6 +445,21 @@ impl Game<'_> {
                     &C::ContainerClose(play::ContainerClose { container: window }),
                 );
             }
+        }
+    }
+
+    pub(super) fn lan_resync_merchant(&mut self, conn: u32) {
+        let Some(mut merchant) = self
+            .lan
+            .as_mut()
+            .and_then(|host| host.play.get_mut(&conn))
+            .and_then(|play| play.merchant.take())
+        else {
+            return;
+        };
+        self.lan_send_merchant_content(conn, &mut merchant);
+        if let Some(play) = self.lan.as_mut().and_then(|host| host.play.get_mut(&conn)) {
+            play.merchant = Some(merchant);
         }
     }
 

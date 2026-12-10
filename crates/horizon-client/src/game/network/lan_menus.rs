@@ -31,6 +31,52 @@ pub(in crate::game) struct GuestMenus {
     pub(in crate::game) station_busy: bool,
 }
 
+impl GuestMenus {
+    pub(super) fn quick_craft_slots(&self, window: i32) -> &[usize] {
+        if window == 0 {
+            return self
+                .crafting
+                .inventory
+                .as_deref()
+                .map_or(&[], |menu| menu.quick_craft_slots());
+        }
+        if let Some((_, menu)) = self.crafting.machine.as_ref().filter(|m| m.0 == window) {
+            return menu.quick_craft_slots();
+        }
+        if let Some((_, _, menu, _)) = self.crafting.table.as_ref().filter(|m| m.0 == window) {
+            return menu.quick_craft_slots();
+        }
+        self.station
+            .as_ref()
+            .filter(|m| m.window == window)
+            .map_or(&[], |station| station.menu.quick_craft_slots())
+    }
+
+    pub(super) fn reset_quick_craft(&mut self, window: i32) {
+        if window == 0 {
+            if let Some(menu) = self.crafting.inventory.as_mut() {
+                menu.reset_quick_craft();
+            }
+        } else if self
+            .crafting
+            .machine
+            .as_ref()
+            .is_some_and(|m| m.0 == window)
+        {
+            self.crafting
+                .machine
+                .as_mut()
+                .unwrap()
+                .1
+                .reset_quick_craft();
+        } else if self.crafting.table.as_ref().is_some_and(|m| m.0 == window) {
+            self.crafting.table.as_mut().unwrap().2.reset_quick_craft();
+        } else if self.station.as_ref().is_some_and(|m| m.window == window) {
+            self.station.as_mut().unwrap().menu.reset_quick_craft();
+        }
+    }
+}
+
 impl LanHost {
     /// Forget `conn`'s menu owners: the guest left or was removed, so nothing can name them again.
     pub(in crate::game) fn forget_menus(&mut self, conn: u32) -> Option<GuestMenus> {

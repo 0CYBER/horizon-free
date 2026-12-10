@@ -83,6 +83,7 @@ impl Game<'_> {
             if !Self::pickup_decision(&mut d.pickup_delay, d.target, uuid, answer) {
                 continue;
             }
+            let observation = self.provenance_player_before(conn, Some(item_id));
             let stack = self.dropped[i].stack.clone();
             let before = stack.count;
             let kind = stack.item.clone();
@@ -159,6 +160,13 @@ impl Game<'_> {
                     g.trigger_thrown_picked_up_by_player(&picked, thrower);
                 }
             });
+            if let Some(observation) = observation {
+                self.provenance_player_after(
+                    observation,
+                    horizon_core::provenance::Cause::Pickup,
+                    None,
+                );
+            }
             if after.is_some() {
                 taken.push((item_id, before));
             }

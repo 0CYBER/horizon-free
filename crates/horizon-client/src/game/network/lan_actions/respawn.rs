@@ -528,6 +528,10 @@ impl Game<'_> {
             // ServerPlayer.die: the drops, the deathCount objectives, the
             // experience (`dropAllDeathLoot`), then a kill credit's `killed_by`,
             // awardKillScore and wither rose, then `deaths` and the two timers.
+            let provenance = drops
+                .is_some()
+                .then(|| self.provenance_player_before(conn, None))
+                .flatten();
             self.as_guest(conn, |game| {
                 if let Some(eyes) = drops {
                     game.drop_inventory(eyes, &dropping);
@@ -537,6 +541,13 @@ impl Game<'_> {
                     game.award_stat("killed_by", kind, 1);
                 }
             });
+            if let Some(provenance) = provenance {
+                self.provenance_player_after(
+                    provenance,
+                    horizon_core::provenance::Cause::Drop,
+                    None,
+                );
+            }
             // ServerPlayer.die: a spectator never reaches dropAllDeathLoot. The
             // experience the catalyst took does not drop (`Player.skipDropExperience`),
             // and `dropAllDeathLoot` drops it before the rose.
@@ -874,3 +885,133 @@ fn put_out_and_thaw(m: &mut horizon_client::motion::PlayerMotion) {
 #[cfg(test)]
 #[path = "tests/death_fire_frost_tests.rs"]
 mod death_fire_frost_tests;
+#[cfg(test)]
+mod quarantine_tests {
+    use super::*;
+    use crate::game::native_guest_turn_tests::with_guests;
+    use horizon_core::provenance::{Actor, Loaded, Location, MintSource, Minted, Query, StackId};
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_quarantine_death_keeps_held_stacks_with_the_player() {
+        with_guests(|game| {
+            game.build_registries();
+            game.set_allow_commands(true);
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            let dir = tempfile::tempdir().unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\nmode='quarantine'\nlog=''",
+                dir.path(),
+            ) else {
+                panic!("expected quarantine ledger")
+            };
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.set_provenance(Some(sink.clone()));
+            let minted = |item: &str, hold: bool| {
+                let mut stack = ItemStack::new(item, 1);
+                stack.stack_id = StackId::from_raw(sink.reserve(1).start);
+                sink.minted(&Minted {
+                    tick: 0,
+                    id: stack.stack_id,
+                    item: stack.item.clone(),
+                    count: stack.count,
+                    actor: Actor::Server,
+                    source: MintSource::Command,
+                    at: Location::PlayerSlot {
+                        player: 12,
+                        slot: 0,
+                    },
+                });
+                if hold {
+                    let query = Query::Quarantine(stack.stack_id);
+                    let report = sink.query_as(0, &query, 1, Actor::Server);
+                    assert!(report.lines[0].ends_with("held."), "{:?}", report.lines);
+                }
+                stack
+            };
+            let id = |stack: &Option<ItemStack>| stack.as_ref().map(|stack| stack.stack_id.raw());
+            let ground = |game: &Game<'_>| -> Vec<u64> {
+                let ground = game.dropped.iter();
+                ground.map(|item| item.stack.stack_id.raw()).collect()
+            };
+            // The death, its animation, which ends with the cursor's stack leaving the dead
+            // player, and the respawn: `check` runs after each.
+            let dies = |game: &mut Game<'_>, conn: u32, check: &dyn Fn(&Game<'_>, &str)| {
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.drain_provenance_alerts();
+                hub.update_guest(conn, |guest| guest.health = 0.0).unwrap();
+                let index = game.guest_index(conn).unwrap();
+                game.guest_die(index, conn);
+                assert!(game.lan.as_ref().unwrap().hub.guest(conn).unwrap().dead);
+                check(game, "after the death");
+                for _ in 0..20 {
+                    game.guest_tick_death(index);
+                }
+                check(game, "after the death animation");
+                game.lan_guest_packet(
+                    conn,
+                    play::Serverbound::ClientCommand(play::ClientCommand { action: 0 }),
+                );
+                assert!(!game.lan.as_ref().unwrap().hub.guest(conn).unwrap().dead);
+                check(game, "after the respawn");
+            };
+
+            // Held stacks in the inventory, the armor, the off hand, the crafting grid and
+            // on the cursor, and one stack that is not held.
+            let sword = minted("minecraft:netherite_sword", true);
+            let loose = minted("minecraft:diamond_sword", false);
+            let helmet = minted("minecraft:netherite_helmet", true);
+            let pickaxe = minted("minecraft:diamond_pickaxe", true);
+            let shovel = minted("minecraft:netherite_shovel", true);
+            let axe = minted("minecraft:netherite_axe", true);
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.update_guest(12, |guest| {
+                guest.inventory[3] = Some(sword.clone());
+                guest.inventory[4] = Some(loose.clone());
+                guest.armor[0] = Some(helmet.clone());
+                guest.offhand = Some(pickaxe.clone());
+                guest.craft_grid[1] = Some(shovel.clone());
+                guest.carried = Some(axe.clone());
+            })
+            .unwrap();
+            dies(game, 12, &|game, when| {
+                let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+                assert_eq!(id(&guest.inventory[3]), id(&Some(sword.clone())), "{when}");
+                assert_eq!(id(&guest.armor[0]), id(&Some(helmet.clone())), "{when}");
+                assert_eq!(id(&guest.offhand), id(&Some(pickaxe.clone())), "{when}");
+                assert_eq!(id(&guest.craft_grid[1]), id(&Some(shovel.clone())), "{when}");
+                // The cursor's stack is in a free slot, or still on the cursor.
+                let cursor = (guest.inventory.iter().chain([&guest.carried]))
+                    .filter(|slot| id(slot) == Some(axe.stack_id.raw()));
+                assert_eq!(cursor.count(), 1, "{when}");
+                // Only the stack that is not held is on the ground.
+                assert_eq!(ground(game), [loose.stack_id.raw()], "{when}");
+            });
+
+            // With no free slot, a held stack stays on the cursor of the player who died.
+            assert!(game.run_command("gamerule keep_inventory true"));
+            let trident = minted("minecraft:trident", true);
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.update_guest(13, |guest| {
+                guest.inventory.fill(Some(ItemStack::new("minecraft:dirt", 64)));
+                guest.carried = Some(trident.clone());
+            })
+            .unwrap();
+            dies(game, 13, &|game, when| {
+                let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+                assert_eq!(id(&guest.carried), Some(trident.stack_id.raw()), "{when}");
+                assert_eq!(ground(game), [loose.stack_id.raw()], "{when}");
+            });
+            for conn in [12, 13] {
+                let index = game.guest_index(conn).unwrap();
+                game.observe_finished_guest(index);
+            }
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "{alerts:#?}");
+        });
+    }
+}

@@ -2042,7 +2042,6 @@ struct Game<'a> {
     /// Guests whose records are displaced by nested player swaps, outer first.
     lan_guest_swaps: Vec<u32>,
     provenance_gone: Vec<lan_actions::Gone>,
-    #[allow(dead_code)] // Filled by the guest-turn ledger hook of the next slice (#21543).
     provenance_finished_guests: Vec<u32>,
     /// Outer vehicle(s) displaced by nested guest turns, outer first.
     lan_outer_ridings: Vec<Option<u32>>,

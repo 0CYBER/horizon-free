@@ -1134,6 +1134,13 @@ impl Game<'_> {
         };
         self.pot_store(pos, &mut tag, Some(item));
     }
+    #[allow(dead_code)] // Used by the station ledger hooks of WIRE-3 (#21543); tests use it here.
+    pub(super) fn pot_item_for_transfer(&self, tag: &Tag) -> Option<ItemStack> {
+        horizon_client::lan::provenance::maybe_disk_codec(self.provenance_on(), || {
+            pot_item(tag, self.items())
+        })
+    }
+
     /// Write a pot's saved item slot, keeping the tag's other metadata.
     fn pot_store(&mut self, pos: Pos, tag: &mut Tag, item: Option<ItemStack>) {
         if let Tag::Compound(map) = tag {

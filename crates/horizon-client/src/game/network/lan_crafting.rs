@@ -9,7 +9,7 @@ use horizon_client::lan::recipes;
 use horizon_client::{
     containers::{BlockEntity, ModMenuType},
     furnace::FurnaceCooking,
-    items::ItemStack,
+    items::{ItemStack, Items},
     lan::{
         guest::Guest,
         menu::{ModCraft, Slots, linked_slot_count, read_links, write_links},
@@ -122,6 +122,13 @@ pub(super) fn store_player(menu: &mut Menu, g: &mut Guest) {
     }
     g.offhand = menu.player_item(OFFHAND).cloned();
     g.carried = menu.carried.take();
+}
+
+/// Try intact insertion into the guest's main inventory. The rest stay saved with the player.
+fn return_retained_inputs(guest: &mut Guest, items: &Items) {
+    guest.retained_inputs.retain(|stack| {
+        !crate::game::place_whole_in_empty(&mut guest.inventory, stack.max_stack_size(items), stack)
+    });
 }
 
 /// Inventory.placeItemBackInInventory for each stack: what doesn't fit is
@@ -1574,7 +1581,7 @@ impl Game<'_> {
     }
 
     /// The whole crafting table menu for the client (`sendAllDataToRemote`).
-    fn lan_send_table_content(&mut self, conn: u32) {
+    pub(super) fn lan_send_table_content(&mut self, conn: u32) {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -1687,6 +1694,20 @@ impl Game<'_> {
             }
         }
         true
+    }
+
+    pub(super) fn guest_return_retained_inputs(&mut self, gi: usize) {
+        let Some(guest) = self.lan.as_ref().map(|host| &host.hub.guests[gi]) else {
+            return;
+        };
+        if guest.retained_inputs.is_empty() || guest.inventory.iter().all(Option::is_some) {
+            return;
+        }
+        let items = self.res.items();
+        let host = self.lan.as_mut().unwrap();
+        host.hub
+            .guests
+            .update(gi, |guest| return_retained_inputs(guest, items));
     }
 
     /// `Inventory.placeItemBackInInventory` of `stacks` for guest `gi`, what

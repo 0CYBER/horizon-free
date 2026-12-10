@@ -114,6 +114,7 @@ impl Game<'_> {
                 );
                 continue;
             }
+            self.guest_return_retained_inputs(gi);
             // ServerPlayerGameMode.tick: `gameTicks` counts on, then a delayed destroy, while one
             // stands, runs in place of the dig's branch for the whole tick (its `else if`): the
             // dig sends no level event 2019 or 2020 and no crack stage.
