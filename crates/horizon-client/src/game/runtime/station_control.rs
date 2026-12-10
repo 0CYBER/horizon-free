@@ -270,6 +270,10 @@ impl Game<'_> {
                 ok()
             }
             "close" => {
+                // `DeathScreen.shouldCloseOnEsc` is false: only Respawn (or Title screen) leaves it.
+                if self.screen == Screen::Dead {
+                    return Err("the death screen can't be closed; use: respawn".into());
+                }
                 // The sign editor is an overlay, not a container: its own close sends the text.
                 if self.sign_edit.is_some() {
                     self.close_sign_editor();
@@ -282,5 +286,27 @@ impl Game<'_> {
             }
             _ => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod close_tests {
+    use super::Screen;
+
+    /// The control tool's `close` leaves the death screen open, as vanilla's
+    /// `DeathScreen.shouldCloseOnEsc` (false) does, and says how to leave it, rather than
+    /// showing a dead player the playing screen.
+    #[test]
+    #[ignore = "daily"]
+    fn the_control_close_keeps_the_death_screen() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.set_screen(Screen::Dead);
+            let refused = game.station_command(&["close"]);
+            assert!(
+                refused.is_err_and(|e| e.to_string().contains("respawn")),
+                "close on the death screen must refuse and point at respawn"
+            );
+            assert_eq!(game.screen, Screen::Dead);
+        });
     }
 }

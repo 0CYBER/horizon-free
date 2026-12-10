@@ -1,0 +1,2 @@
+# The control tool's close leaves the death screen open (DeathScreen.shouldCloseOnEsc), using prepared vanilla resources.
+horizon-client game::station_control::close_tests::the_control_close_keeps_the_death_screen lib daily resources
