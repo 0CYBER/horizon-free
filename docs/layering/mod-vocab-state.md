@@ -43,6 +43,9 @@ OUT_DIR file checked by the generator before writing it.
 | --- | --- | --- | --- |
 | `@generated/wire_generated.rs::WIRE_LAYOUT` | `::std::sync::LazyLock<u64>` | immutable ABI layout fingerprint | Hash of the build-fixed Wire layouts; the generator validates its sole declaration and type before writing output. |
 | `__private/points.rs::OPEN` | `Mutex<Open>` | dispatch table | Temporary points exception pending arismoko/horizon#2697: open injection-listener routing and seal state remain in the unchanged points module. |
+| `__private/render_registrations.rs::BLOCK_TINT_SOURCES` | `OnceLock<BTreeMap<String,Arc<[TintLayer]>>>` | installed render lookup | Frozen block tint registrations shared between the native patch and the renderer host; no live authoring requests. |
+| `__private/render_registrations.rs::COLOR_RESOLVERS` | `OnceLock<Box<[RegisteredResolver]>>` | installed render lookup | Frozen biome color resolvers and their per-callback panic gates share one native process owner across resource reloads. |
+| `__private/render_registrations.rs::SECTION_GEOMETRY` | `OnceLock<Arc<[SectionRenderer]>>` | installed render lookup | Frozen section renderers and their per-callback guards share one native process owner across resource reloads. |
 | `block/fluid_capability.rs::BUCKET_IDS` | `std::sync::LazyLock<[crate::Identifier;3]>` | immutable lookup cache | Three vanilla bucket identifiers resolved once; no live registration or world state. |
 | `block/part_state.rs::EDITING` | `RefCell<Vec<(AttachmentHolder,&'staticstr,&'staticstr)>>` | reentrancy guard | Per-thread stack of the Part-state edits open on this thread, by holder, so an edit of the same holder and key from inside its own edit is refused. |
 | `client/arm_pose.rs::TEST_POSES` | `std::cell::Cell<Option<&'static[PoseInfo]>>` | Parts lookup table | Thread-local test lookup of installed Parts metadata by engine-issued slot. |

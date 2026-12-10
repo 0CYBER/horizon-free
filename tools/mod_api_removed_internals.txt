@@ -79,4 +79,5 @@ horizon_client::game::native_entity_refs::dragon_parts_table::DragonSlot::retire
 horizon_client::game::native_entity_refs::dragon_parts_table::DragonSlot::slot  #16831
 horizon_client::game::native_entity_refs::dragon_parts_table::DragonSlot::table  #16831
 horizon_client::entry::horizon_look  #15407
+horizon_client_render::mesher::mod_geometry::Renderer  kind=struct  #19713
 horizon_client::game::native_hooks::Game<'_>::screen_menu  kind=method  #20038
