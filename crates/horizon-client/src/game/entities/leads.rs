@@ -2,10 +2,11 @@
 //! (`Entity.interact`'s leash part), fence knots (`LeadItem.useOn` and
 //! `LeashFenceKnotEntity.interact`), loading and saving who holds what,
 //! breaking, and drawing the rope (`LeashFeatureRenderer`) and the knot.
-use super::{Game, commands::Target};
+use super::{Game, boats::Boat, commands::Target};
 use horizon_client::actions::Action;
-use horizon_client::mobs::MobEvent;
+use horizon_client::mobs::{Mob, MobEvent};
 use horizon_client::{
+    fast_hash::{FxHashMap, FxHashSet},
     items::ItemStack,
     mesher::Vertex,
     mobs::leash::{self, Holder, Pending},
@@ -71,6 +72,264 @@ struct Rope {
     offset: [f64; 3],
     /// `getQuadLeashOffsets`, when the entity supports a quad lead.
     quad: Option<[[f64; 3]; 4]>,
+}
+
+/// One leashed entity's rope ends, resolved: the one lead, or the four of a quad lead.
+enum RopeEnds {
+    /// Start, end, and whether the lead hangs slack (curved) or is straight.
+    Single(glam::DVec3, glam::DVec3, bool),
+    /// `getQuadLeashHolderOffsets` to `getQuadLeashOffsets`, all straight.
+    Quad([(glam::DVec3, glam::DVec3); 4]),
+}
+
+impl RopeEnds {
+    /// The pair the rope's light is averaged over (`ends[0]` before).
+    fn first(&self) -> (glam::DVec3, glam::DVec3) {
+        match self {
+            Self::Single(start, end, _) => (*start, *end),
+            Self::Quad(pairs) => pairs[0],
+        }
+    }
+
+    /// Each lead: start, end, slack.
+    fn for_each(&self, mut f: impl FnMut(glam::DVec3, glam::DVec3, bool)) {
+        match self {
+            Self::Single(start, end, slack) => f(*start, *end, *slack),
+            Self::Quad(pairs) => pairs.iter().for_each(|&(start, end)| f(start, end, false)),
+        }
+    }
+}
+
+/// How many distinct holder ids are checked from a stack array before
+/// spilling into a map.
+const HOLDER_SMALL: usize = 8;
+
+/// The holder ids one frame's ropes name, with the index of each once found.
+/// One scan of the list resolves all of them, misses included: a farm's
+/// ropes often share a few holders, and many may name one that is gone.
+struct HolderIndex {
+    small: [(u32, Option<usize>); HOLDER_SMALL],
+    len: usize,
+    spilled: Option<FxHashMap<u32, Option<usize>>>,
+    missing: usize,
+}
+
+impl HolderIndex {
+    fn from_ids(ids: impl Iterator<Item = u32>) -> Self {
+        let mut index = Self {
+            small: [(0, None); HOLDER_SMALL],
+            len: 0,
+            spilled: None,
+            missing: 0,
+        };
+        for id in ids {
+            index.want(id);
+        }
+        index
+    }
+
+    fn want(&mut self, id: u32) {
+        if let Some(map) = &mut self.spilled {
+            if let std::collections::hash_map::Entry::Vacant(e) = map.entry(id) {
+                e.insert(None);
+                self.missing += 1;
+            }
+            return;
+        }
+        if self.small[..self.len]
+            .iter()
+            .any(|&(wanted, _)| wanted == id)
+        {
+            return;
+        }
+        if self.len < HOLDER_SMALL {
+            self.small[self.len] = (id, None);
+            self.len += 1;
+            self.missing += 1;
+            return;
+        }
+        let mut map: FxHashMap<u32, Option<usize>> =
+            self.small[..self.len].iter().copied().collect();
+        map.entry(id).or_insert(None);
+        self.spilled = Some(map);
+        self.missing += 1;
+    }
+
+    /// One scan of `items`, stopping once every wanted id is found. The first
+    /// item with an id wins, as `iter().find` does.
+    fn resolve<T>(&mut self, items: &[T], id_of: impl Fn(&T) -> u32) {
+        if self.missing == 0 {
+            return;
+        }
+        for (index, item) in items.iter().enumerate() {
+            let id = id_of(item);
+            if let Some(map) = &mut self.spilled {
+                if let Some(slot) = map.get_mut(&id)
+                    && slot.is_none()
+                {
+                    *slot = Some(index);
+                    self.missing -= 1;
+                }
+            } else {
+                for slot in &mut self.small[..self.len] {
+                    if slot.1.is_none() && slot.0 == id {
+                        slot.1 = Some(index);
+                        self.missing -= 1;
+                        break;
+                    }
+                }
+            }
+            if self.missing == 0 {
+                return;
+            }
+        }
+    }
+
+    fn get(&self, id: u32) -> Option<usize> {
+        if let Some(map) = &self.spilled {
+            return map.get(&id).copied().flatten();
+        }
+        self.small[..self.len]
+            .iter()
+            .find(|&&(wanted, _)| wanted == id)
+            .and_then(|&(_, index)| index)
+    }
+}
+
+/// Resolves one frame's leashed mobs and boats into the rope ends to draw and
+/// the fence knots they hang on. `canceled` is `Game::render_canceled` and
+/// `player_hold` is `player_rope_hold`, asked only when the player holds a rope.
+fn leash_ends(
+    mobs: &[Mob],
+    boats: &[Boat],
+    alpha: f64,
+    canceled: impl Fn(u32) -> bool,
+    player_hold: &mut dyn FnMut() -> Option<glam::DVec3>,
+) -> (Vec<RopeEnds>, Vec<[i32; 3]>) {
+    let lerp3 = |a: horizon_core::geometry::Vec3, b: horizon_core::geometry::Vec3| {
+        glam::DVec3::new(
+            a.x + (b.x - a.x) * alpha,
+            a.y + (b.y - a.y) * alpha,
+            a.z + (b.z - a.z) * alpha,
+        )
+    };
+    let body_of = |previous: f32, current: f32| {
+        f64::from(previous + horizon_client::mobs::living::wrap(current - previous) * alpha as f32)
+            .to_radians()
+    };
+    let mut knots: Vec<[i32; 3]> = Vec::new();
+    let mut knot_set: FxHashSet<[i32; 3]> = FxHashSet::default();
+    let mut ropes: Vec<Rope> = Vec::new();
+    // EntityRenderer.extractRenderState: a leashed mob or boat (an
+    // `AbstractBoat` is `Leashable` too) with where it hangs.
+    for m in mobs {
+        let Some(holder) = m.extra.leash else {
+            continue;
+        };
+        // A mob a mod's pre hook canceled draws no lead (it is part of the mob's own
+        // render), but the fence knot it hangs from is an entity of its own.
+        if canceled(m.id) {
+            if let Holder::Knot(p) = holder
+                && knot_set.insert(p)
+            {
+                knots.push(p);
+            }
+            continue;
+        }
+        ropes.push(Rope {
+            holder,
+            here: lerp3(m.previous, m.position),
+            body: body_of(m.previous_body_yaw, m.body_yaw),
+            offset: leash::leash_offset(m),
+            quad: leash::supports_quad_leash(m.species()).then(|| leash::quad_leash_offsets(m)),
+        });
+    }
+    for b in boats {
+        if let Some(holder) = b.leash {
+            ropes.push(Rope {
+                holder,
+                here: lerp3(b.previous, b.position),
+                // Entity.getPreciseBodyRotation: the boat's yaw.
+                body: body_of(b.previous_yaw, b.yaw),
+                offset: leash::boat_leash_offset(),
+                quad: Some(leash::boat_quad_leash_offsets()),
+            });
+        }
+    }
+    let mut mob_index = HolderIndex::from_ids(ropes.iter().filter_map(|r| match r.holder {
+        Holder::Mob(id) => Some(id),
+        _ => None,
+    }));
+    let mut boat_index = HolderIndex::from_ids(ropes.iter().filter_map(|r| match r.holder {
+        Holder::Boat(id) => Some(id),
+        _ => None,
+    }));
+    mob_index.resolve(mobs, |m| m.id);
+    boat_index.resolve(boats, |b| b.id);
+    let mut ends: Vec<RopeEnds> = Vec::new();
+    for Rope {
+        holder,
+        here,
+        body,
+        offset,
+        quad,
+    } in ropes
+    {
+        // One lead from the leash offset to the holder's rope hold
+        // position, or, when the holder is a happy ghast and the leashee
+        // supports a quad lead, four from `getQuadLeashOffsets` to
+        // `getQuadLeashHolderOffsets`.
+        let offset = rot_y(glam::DVec3::from_array(offset), -body);
+        let start = here + offset;
+        let end = match holder {
+            Holder::Knot(p) => {
+                if knot_set.insert(p) {
+                    knots.push(p);
+                }
+                glam::DVec3::new(
+                    f64::from(p[0]) + 0.5,
+                    f64::from(p[1]) + 0.375 + 0.2,
+                    f64::from(p[2]) + 0.5,
+                )
+            }
+            Holder::Mob(id) => {
+                let Some(o) = mob_index.get(id).map(|i| &mobs[i]) else {
+                    continue;
+                };
+                if let Some(offsets) = quad
+                    && let Some(holder_points) = leash::quad_holder_offsets(o)
+                {
+                    let roper_body = body_of(o.previous_body_yaw, o.body_yaw);
+                    let holder_pos = lerp3(o.previous, o.position);
+                    let mut pairs = [(glam::DVec3::ZERO, glam::DVec3::ZERO); 4];
+                    for (pair, (mine, theirs)) in
+                        pairs.iter_mut().zip(offsets.into_iter().zip(holder_points))
+                    {
+                        let start = here + rot_y(glam::DVec3::from_array(mine), -body);
+                        let end = holder_pos + rot_y(glam::DVec3::from_array(theirs), -roper_body);
+                        *pair = (start, end);
+                    }
+                    ends.push(RopeEnds::Quad(pairs));
+                    continue;
+                }
+                lerp3(o.previous, o.position) + glam::DVec3::new(0.0, o.eye_height() * 0.7, 0.0)
+            }
+            Holder::Boat(id) => {
+                let Some(o) = boat_index.get(id).map(|i| &boats[i]) else {
+                    continue;
+                };
+                lerp3(o.previous, o.position) + boat_hold()
+            }
+            Holder::Player => {
+                let Some(hold) = player_hold() else {
+                    continue;
+                };
+                hold
+            }
+        };
+        ends.push(RopeEnds::Single(start, end, true));
+    }
+    (ends, knots)
 }
 /// Whether a mob's lead is held by `acting` (`getLeashHolder() == player`).
 fn held_by_acting_player(
@@ -145,20 +404,17 @@ fn write_mob_leash_tag(
 }
 
 impl Game<'_> {
-    /// The fences the live leads of the level in place hang on, mobs first,
-    /// each once.
-    fn lead_fences(&self) -> Vec<[i32; 3]> {
-        let mut fences = Vec::new();
+    /// The fences the live leads of the level in place hang on, as a set.
+    fn lead_fences(&self) -> FxHashSet<[i32; 3]> {
+        let mut fences = FxHashSet::default();
         let mobs = self
             .mobs
             .iter()
             .filter(|m| !m.removed)
             .map(|m| m.extra.leash);
         for holder in mobs.chain(self.boats.iter().map(|b| b.leash)) {
-            if let Some(Holder::Knot(p)) = holder
-                && !fences.contains(&p)
-            {
-                fences.push(p);
+            if let Some(Holder::Knot(p)) = holder {
+                fences.insert(p);
             }
         }
         fences
@@ -167,6 +423,10 @@ impl Game<'_> {
     /// any more has lost its knot, with its id. Its UUID goes with the rest
     /// of the dead entities' memory (`prune_entity_memory`).
     pub(super) fn forget_untied_knots(&mut self) {
+        // Most levels have no knots: don't walk every mob and boat for nothing.
+        if self.knot_ids.is_empty() && self.resident_entities.knots.is_empty() {
+            return;
+        }
         let fences = self.lead_fences();
         self.knot_ids.retain(|p, _| fences.contains(p));
         self.resident_entities
@@ -825,9 +1085,23 @@ impl Game<'_> {
     }
     /// `LeashFeatureRenderer` for every lead and `LeashKnotRenderer` for the knots.
     pub(super) fn leash_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<Vertex>) {
-        if !self.mobs.iter().any(|m| m.extra.leash.is_some())
-            && !self.boats.iter().any(|b| b.leash.is_some())
-        {
+        // The player's rope hold is the same for every rope this frame: ask it once.
+        let mut player_hold: Option<Option<glam::DVec3>> = None;
+        let mut hold = || {
+            *player_hold.get_or_insert_with(|| {
+                self.player
+                    .as_ref()
+                    .map(|p| self.player_rope_hold(p, alpha))
+            })
+        };
+        let (ropes, knots) = leash_ends(
+            &self.mobs,
+            &self.boats,
+            alpha,
+            |id| self.render_canceled(id),
+            &mut hold,
+        );
+        if ropes.is_empty() && knots.is_empty() {
             return;
         }
         let atlas = &self.gui.atlas;
@@ -841,130 +1115,16 @@ impl Game<'_> {
         // A Polytone pack's `entity/lead.png`: each of the 24 segments, from the leashed end,
         // takes its row of the texture, unshaded (measured on the real mod).
         let lead = atlas.sprites.get("entity/lead").copied();
-        let lerp3 = |a: horizon_core::geometry::Vec3, b: horizon_core::geometry::Vec3| {
-            glam::DVec3::new(
-                a.x + (b.x - a.x) * alpha,
-                a.y + (b.y - a.y) * alpha,
-                a.z + (b.z - a.z) * alpha,
-            )
-        };
-        let mut knots: Vec<[i32; 3]> = Vec::new();
-        // EntityRenderer.extractRenderState: a leashed mob or boat (an
-        // `AbstractBoat` is `Leashable` too) with where it hangs.
-        let body_of = |previous: f32, current: f32| {
-            f64::from(
-                previous + horizon_client::mobs::living::wrap(current - previous) * alpha as f32,
-            )
-            .to_radians()
-        };
-        let mut ropes: Vec<Rope> = Vec::new();
-        for m in &self.mobs {
-            if let Some(holder) = m.extra.leash {
-                // A mob a mod's pre hook canceled draws no lead (it is part of the mob's own
-                // render), but the fence knot it hangs from is an entity of its own.
-                if self.render_canceled(m.id) {
-                    if let Holder::Knot(p) = holder
-                        && !knots.contains(&p)
-                    {
-                        knots.push(p);
-                    }
-                    continue;
-                }
-                ropes.push(Rope {
-                    holder,
-                    here: lerp3(m.previous, m.position),
-                    body: body_of(m.previous_body_yaw, m.body_yaw),
-                    offset: leash::leash_offset(m),
-                    quad: leash::supports_quad_leash(m.species())
-                        .then(|| leash::quad_leash_offsets(m)),
-                });
-            }
-        }
-        for b in &self.boats {
-            if let Some(holder) = b.leash {
-                ropes.push(Rope {
-                    holder,
-                    here: lerp3(b.previous, b.position),
-                    // Entity.getPreciseBodyRotation: the boat's yaw.
-                    body: body_of(b.previous_yaw, b.yaw),
-                    offset: leash::boat_leash_offset(),
-                    quad: Some(leash::boat_quad_leash_offsets()),
-                });
-            }
-        }
-        for rope in ropes {
-            let Rope {
-                holder,
-                here,
-                body,
-                offset,
-                quad,
-            } = rope;
-            // One lead from the leash offset to the holder's rope hold
-            // position, or, when the holder is a happy ghast and the leashee
-            // supports a quad lead, four from `getQuadLeashOffsets` to
-            // `getQuadLeashHolderOffsets`.
-            let mut ends: Vec<(glam::DVec3, glam::DVec3, bool)> = Vec::new();
-            let quad = match (holder, quad) {
-                (Holder::Mob(id), Some(offsets)) => self
-                    .mobs
-                    .iter()
-                    .find(|o| o.id == id)
-                    .and_then(|o| leash::quad_holder_offsets(o).map(|h| (o, h, offsets))),
-                _ => None,
-            };
-            if let Some((roper, holder_points, own)) = quad {
-                let roper_body = body_of(roper.previous_body_yaw, roper.body_yaw);
-                let holder_pos = lerp3(roper.previous, roper.position);
-                for (mine, theirs) in own.iter().zip(holder_points) {
-                    let start = here + rot_y(glam::DVec3::from_array(*mine), -body);
-                    let end = holder_pos + rot_y(glam::DVec3::from_array(theirs), -roper_body);
-                    ends.push((start, end, false));
-                }
-            } else {
-                let offset = rot_y(glam::DVec3::from_array(offset), -body);
-                let start = here + offset;
-                let end = match holder {
-                    Holder::Knot(p) => {
-                        if !knots.contains(&p) {
-                            knots.push(p);
-                        }
-                        glam::DVec3::new(
-                            f64::from(p[0]) + 0.5,
-                            f64::from(p[1]) + 0.375 + 0.2,
-                            f64::from(p[2]) + 0.5,
-                        )
-                    }
-                    Holder::Mob(id) => {
-                        let Some(o) = self.mobs.iter().find(|o| o.id == id) else {
-                            continue;
-                        };
-                        lerp3(o.previous, o.position)
-                            + glam::DVec3::new(0.0, o.eye_height() * 0.7, 0.0)
-                    }
-                    Holder::Boat(id) => {
-                        let Some(o) = self.boats.iter().find(|o| o.id == id) else {
-                            continue;
-                        };
-                        lerp3(o.previous, o.position) + boat_hold()
-                    }
-                    Holder::Player => {
-                        let Some(p) = self.player.as_ref() else {
-                            continue;
-                        };
-                        self.player_rope_hold(p, alpha)
-                    }
-                };
-                ends.push((start, end, true));
-            }
+        for ends in ropes {
             let light = |p: glam::DVec3| {
                 self.world
                     .light(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32)
             };
             // Block and sky light averaged between the two ends.
-            let (a, b) = (light(ends[0].0), light(ends[0].1));
+            let first = ends.first();
+            let (a, b) = (light(first.0), light(first.1));
             let packed = pack_light((((a >> 4) + (b >> 4)) / 2) << 4 | (((a & 15) + (b & 15)) / 2));
-            for (start, end, slack) in ends {
+            ends.for_each(|start, end, slack| {
                 let d = end - start;
                 let k = 1.0 / (d.x * d.x + d.z * d.z).sqrt().max(1e-6) * 0.05 / 2.0;
                 let (dx_off, dz_off) = (d.z * k, d.x * k);
@@ -1023,9 +1183,12 @@ impl Game<'_> {
                         }
                     }
                 }
-            }
+            });
         }
         // The knots: a 6 by 8 by 6 pixel block on the fence post.
+        if knots.is_empty() {
+            return;
+        }
         let Some(model) = self.entity_models.leash_knot.as_ref() else {
             return;
         };
@@ -1034,13 +1197,13 @@ impl Game<'_> {
         };
         // The knots are entities' models; the ropes above are flat-coloured strips, Horizon's.
         let start = out.len();
+        let poses = horizon_client::mobs::anim::Poses::new(model);
         for p in knots {
             let state = leash::knot_state(p);
             let at =
                 glam::DVec3::new(state.position.x, state.position.y, state.position.z) - camera;
             let base = glam::Mat4::from_translation(at.as_vec3())
                 * glam::Mat4::from_scale(glam::Vec3::new(-1.0, -1.0, 1.0));
-            let poses = horizon_client::mobs::anim::Poses::new(model);
             let light = pack_light(self.world.light(p[0], p[1], p[2]));
             horizon_client::mobs::render::draw(
                 model,
@@ -1496,3 +1659,44 @@ mod attach_tests {
 #[cfg(test)]
 #[path = "tests/leash_knot_uuid_tests.rs"]
 mod leash_knot_uuid_tests;
+
+#[cfg(test)]
+mod holder_index_tests {
+    use super::HolderIndex;
+
+    /// Look up `wanted` in `items` through the index, one answer per wanted id.
+    fn look_up(items: &[u32], wanted: &[u32]) -> Vec<Option<usize>> {
+        let mut index = HolderIndex::from_ids(wanted.iter().copied());
+        index.resolve(items, |&id| id);
+        wanted.iter().map(|&id| index.get(id)).collect()
+    }
+
+    /// The index answers as `iter().find` does: the first item with the id,
+    /// and nothing for an id the list doesn't have.
+    #[test]
+    fn each_id_resolves_to_its_first_item_as_a_linear_search_does() {
+        let items = [7, 3, 9, 12, 3];
+        assert_eq!(look_up(&items, &[9, 3, 4]), vec![Some(2), Some(1), None]);
+        // A wanted id named twice is one lookup, answered the same both times.
+        assert_eq!(look_up(&items, &[3, 3]), vec![Some(1), Some(1)]);
+    }
+
+    /// More holders than the stack array holds spill into a map without
+    /// changing an answer, misses included.
+    #[test]
+    fn more_holders_than_the_stack_array_spill_to_a_map() {
+        let count = super::HOLDER_SMALL + 32;
+        let items: Vec<u32> = (0..count as u32 + 10).collect();
+        let wanted: Vec<u32> = (0..count as u32).chain([999]).collect();
+        let mut index = HolderIndex::from_ids(wanted.iter().copied());
+        assert!(
+            index.spilled.is_some(),
+            "more wanted ids than the stack array holds"
+        );
+        index.resolve(&items, |&id| id);
+        for &id in &wanted[..count] {
+            assert_eq!(index.get(id), Some(id as usize), "id {id}");
+        }
+        assert_eq!(index.get(999), None, "an absent holder stays absent");
+    }
+}
