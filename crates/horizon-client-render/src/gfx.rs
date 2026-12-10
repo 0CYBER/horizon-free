@@ -3371,6 +3371,8 @@ impl Renderer {
             true,
             Some(alpha_blend),
         );
+        // Only the water mirror draws it: the colour over the clear's, the clear's alpha kept
+        // (`native_post::MIRROR_SKY_BLEND`).
         let sky = pipeline(
             "Sky",
             "vs_sky",
@@ -3380,7 +3382,7 @@ impl Renderer {
             None,
             false,
             false,
-            None,
+            Some(native_post::MIRROR_SKY_BLEND),
         );
         let sky_base = pipeline(
             "Sky base",
@@ -11835,6 +11837,9 @@ impl Renderer {
                     0,
                     bytemuck::bytes_of(&mirror_globals),
                 );
+                // The fog colour with alpha 0: the sky drawn over it keeps the alpha and terrain
+                // writes 1, so `reflection`'s alpha is 0 where only sky shows, its colour as before.
+                let mirror_clear = wgpu::Color { a: 0.0, ..clear };
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Water mirror"),
                     timestamp_writes: self
@@ -11846,7 +11851,7 @@ impl Renderer {
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(clear),
+                            load: wgpu::LoadOp::Clear(mirror_clear),
                             store: wgpu::StoreOp::Store,
                         },
                     })],

@@ -46,14 +46,37 @@ fn horizon_line_out(c: vec3<f32>) -> vec3<f32> {
 }
 
 /// The decoding copy: a picture of the frame into linear light in `INTERMEDIATE`, of the same
-/// size, alpha 1 (`scene_color`, `opaque_color`, the mirror). A frame of vanilla's gamma is
-/// decoded; one that holds linear light (`linear`) is copied as it is.
+/// size, alpha 1 (`scene_color`, `opaque_color`; the water mirror keeps its alpha, `with_alpha`).
+/// A frame of vanilla's gamma is decoded; one that holds linear light (`linear`) is copied as it
+/// is.
 #[derive(Clone)]
 pub struct Decoder(wgpu::RenderPipeline);
 
+/// The water mirror's sky: its colour replaces the fog clear's, and the clear's alpha (0) is
+/// kept, as `ColorWrites::COLOR` would: `reflection`'s alpha is 0 where only sky shows.
+pub(super) const MIRROR_SKY_BLEND: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent::REPLACE,
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
 impl Decoder {
     pub(super) fn new(device: &wgpu::Device, linear: bool) -> Self {
-        let read = if linear { "c" } else { "horizon_line_in(c)" };
+        Self::with_alpha(device, linear, false)
+    }
+
+    /// As `new`, keeping the alpha of what it decodes when `keep_alpha` (the water mirror's,
+    /// 0 where only sky shows), else writing 1. The colour is decoded the same either way.
+    pub(super) fn with_alpha(device: &wgpu::Device, linear: bool, keep_alpha: bool) -> Self {
+        let read = if linear {
+            "t.rgb"
+        } else {
+            "horizon_line_in(t.rgb)"
+        };
+        let alpha = if keep_alpha { "t.a" } else { "1.0" };
         let source = line_helpers(false).to_owned()
             + &format!(
                 "@group(0) @binding(0) var horizon_from: texture_2d<f32>;
@@ -61,8 +84,8 @@ impl Decoder {
     return vec4<f32>(vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }}
 @fragment fn horizon_fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
-    let c = textureLoad(horizon_from, vec2<i32>(p.xy), 0).rgb;
-    return vec4<f32>({read}, 1.0);
+    let t = textureLoad(horizon_from, vec2<i32>(p.xy), 0);
+    return vec4<f32>({read}, {alpha});
 }}
 "
             );
@@ -410,6 +433,9 @@ pub struct NativeFrame {
     /// the decoding copy and the mirror it decoded (`linear_mirror`).
     pub linear: bool,
     pub decoder: Decoder,
+    /// The mirror's: as `decoder`, keeping its alpha; made on the mirror's first frame, so a pack
+    /// without one makes no pipeline for it.
+    mirror_decoder: Option<Decoder>,
     mirror: Option<wgpu::TextureView>,
 }
 
@@ -629,6 +655,7 @@ impl NativeFrame {
             reads_opaque: false,
             linear,
             decoder: Decoder::new(device, linear),
+            mirror_decoder: None,
             mirror: None,
             last: None,
             eye: [f32::NAN; 4],
@@ -841,7 +868,10 @@ impl NativeFrame {
             self.mirror = Some(mirror);
         }
         let mirror = self.mirror.clone().unwrap();
-        self.decoder.run(device, encoder, &view, &mirror);
+        let linear = self.linear;
+        let decoder =
+            (self.mirror_decoder).get_or_insert_with(|| Decoder::with_alpha(device, linear, true));
+        decoder.run(device, encoder, &view, &mirror);
         mirror
     }
 
@@ -3623,5 +3653,226 @@ api = \"0.2\"
             let sdr = shown(pack_curve, false, false);
             assert!(near(sdr, 1.0), "{pack_curve}: {sdr}");
         }
+    }
+
+    /// `Decoder::with_alpha(..., true)` (used for the water mirror) keeps sky texels at alpha 0
+    /// and terrain texels at alpha 1, while `Decoder::new` forces alpha 1; the colour decodes
+    /// the same either way, so a pack reading `reflection.rgb` sees what it saw before.
+    #[test]
+    fn mirror_decoder_keeps_transparent_sky_alpha() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = device(true) else {
+            return;
+        };
+        let src = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 2,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        // Texel 0: sky (alpha 0); texel 1: terrain (alpha 255).
+        queue.write_texture(
+            src.as_image_copy(),
+            &[100, 150, 200, 0, 128, 255, 64, 255],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(8),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: 2,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let src_view = src.create_view(&Default::default());
+        let read_alphas = |keep_alpha: bool| {
+            let dst = device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 2,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: INTERMEDIATE,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let dst_view = dst.create_view(&Default::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            Decoder::with_alpha(&device, false, keep_alpha).run(
+                &device,
+                &mut encoder,
+                &src_view,
+                &dst_view,
+            );
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 256,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                dst.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256),
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 2,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit([encoder.finish()]);
+            buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let bytes = buffer.get_mapped_range(..).unwrap();
+            let texels: [f32; 8] = std::array::from_fn(|i| {
+                half::f16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]).to_f32()
+            });
+            texels
+        };
+        let (kept, opaque) = (read_alphas(true), read_alphas(false));
+        assert_eq!((kept[3], kept[7]), (0.0, 1.0));
+        assert_eq!((opaque[3], opaque[7]), (1.0, 1.0));
+        let rgb = |t: [f32; 8]| [t[0], t[1], t[2], t[4], t[5], t[6]];
+        assert_eq!(rgb(kept), rgb(opaque));
+        assert!(kept[0] > 0.0, "the sky's colour stays: {kept:?}");
+    }
+
+    /// The water mirror's sky over its clear (the fog colour at alpha 0) writes the colour it
+    /// wrote before, when the clear was opaque and the sky drawn without a blend, and leaves
+    /// alpha 0: a pack reading `reflection.rgb` sees the same sky.
+    #[test]
+    fn the_mirror_sky_keeps_its_colour_and_alpha_0() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = device(false) else {
+            return;
+        };
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(
+                "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.8, 0.6, 0.4, 1.0); }
+"
+                .into(),
+            ),
+        });
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let draw = |clear_alpha: f64, blend: Option<wgpu::BlendState>| {
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None,
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            let target = device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = target.create_view(&Default::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.2,
+                                g: 0.4,
+                                b: 0.6,
+                                a: clear_alpha,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&pipeline);
+                pass.draw(0..3, 0..1);
+            }
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 256,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                target.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256),
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit([encoder.finish()]);
+            buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let bytes = buffer.get_mapped_range(..).unwrap();
+            [bytes[0], bytes[1], bytes[2], bytes[3]]
+        };
+        let before = draw(1.0, None);
+        let now = draw(0.0, Some(MIRROR_SKY_BLEND));
+        assert_eq!(before[..3], now[..3], "{before:?} {now:?}");
+        assert_eq!((before[3], now[3]), (255, 0));
+        assert_eq!(before[..3], [204, 153, 102], "the sky drawn, not the clear");
     }
 }
