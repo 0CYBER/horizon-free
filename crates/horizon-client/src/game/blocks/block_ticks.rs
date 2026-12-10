@@ -426,6 +426,9 @@ impl Game<'_> {
             self.block_ticks
                 .moving_pistons
                 .retain(|(p, _)| (p.x >> 4, p.z >> 4) != key);
+            // Its inhabited time was saved with it (`attach_save_data`) and loads back with it
+            // (`register_chunk_ticks`); vanilla's lives in the chunk and goes with it too.
+            self.world.inhabited.remove(&key);
         }
         self.tick_chunks.recycle_added(added);
     }

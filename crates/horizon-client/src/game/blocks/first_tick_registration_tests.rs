@@ -286,3 +286,30 @@ fn an_unloaded_chunk_saves_its_ticks_and_a_reloaded_one_gets_them_back() {
         ticks
     );
 }
+
+/// A chunk's inhabited time leaves `world.inhabited` with the chunk, after the save it is
+/// unloaded with took it, and the chunk loaded back from that save reads it again (#21355).
+#[test]
+#[ignore = "daily"]
+fn an_unloaded_chunk_drops_its_inhabited_time_and_a_reloaded_one_reads_it_back() {
+    let mut game_resources = None;
+    let mut game = game(&mut game_resources);
+    let key = (80, 80);
+    assert!(game.streaming.set_forced(key.0, key.1, true));
+    game.world
+        .chunks
+        .insert(key, Arc::new(Chunk::empty(key.0, key.1)));
+    game.update_world();
+    game.world.inhabited.insert(key, 1234);
+    let mut saved = (*game.world.chunks[&key]).clone();
+    game.attach_save_data(&mut saved);
+    game.world.chunks.remove(&key);
+    game.update_world();
+    assert!(
+        !game.world.inhabited.contains_key(&key),
+        "the entry goes with the chunk"
+    );
+    game.world.chunks.insert(key, Arc::new(saved));
+    game.update_world();
+    assert_eq!(game.world.inhabited.get(&key), Some(&1234));
+}

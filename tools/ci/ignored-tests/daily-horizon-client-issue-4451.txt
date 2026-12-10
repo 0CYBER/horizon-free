@@ -658,6 +658,7 @@ horizon-client game::fireworks::events_tests::launching_from_a_block_and_while_g
 horizon-client game::fireworks::hit_attempt_tests::remaining_hit_callers_observe_refusals_and_zero_damage lib daily resources
 horizon-client game::fireworks::tests::a_flying_rocket_opens_a_motion_run_of_its_own lib daily resources
 horizon-client game::fireworks::tests::a_gliding_firework_drops_leads_and_plays_lead_break lib daily resources
+horizon-client game::first_tick_registration_tests::an_unloaded_chunk_drops_its_inhabited_time_and_a_reloaded_one_reads_it_back lib daily resources
 horizon-client game::first_tick_registration_tests::an_unloaded_chunk_saves_its_ticks_and_a_reloaded_one_gets_them_back lib daily resources
 horizon-client game::first_tick_registration_tests::early_registration_keeps_saved_ticks_and_ticks_nothing lib daily resources
 horizon-client game::first_tick_registration_tests::saved_block_and_fluid_ticks_unpack_when_the_chunk_starts_ticking lib daily resources
