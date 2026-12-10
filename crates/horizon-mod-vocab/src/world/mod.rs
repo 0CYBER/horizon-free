@@ -25,6 +25,7 @@ pub(crate) mod dimension_transition;
 pub(crate) mod explosion_settings;
 pub(crate) mod feature_refusal;
 pub(crate) mod game_rule_value;
+pub(crate) mod generate_refusal;
 pub(crate) mod item_use_refusal;
 pub(crate) mod profiling;
 pub(crate) mod regen_refusal;

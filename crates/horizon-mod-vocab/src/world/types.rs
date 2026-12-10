@@ -563,6 +563,96 @@ impl ChunkTicket {
     }
 }
 
+/// One 16x16x16 section of a chunk as the level holds it, for a mod that serves or stores
+/// columns: its blocks and biomes as palettes of canonical text, and its stored light. Made by
+/// `ChunkRef::sections` for a loaded chunk and by `LevelRef::saved_chunk_take` for a saved one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+// exhaustive: the game builds it with a literal; mods only read it
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct SectionData {
+    /// The section's y (block y `y * 16` to `y * 16 + 15`), as `SectionPos` reads it.
+    pub y: i32,
+    /// How many of the 4096 blocks are not air, cave air or void air (`LevelChunkSection.nonEmptyBlockCount`).
+    pub non_empty_blocks: u16,
+    /// How many of the 4096 blocks hold a fluid, a waterlogged block's included.
+    pub fluid_cells: u16,
+    /// The distinct block states of the section as `BlockStateParser.serialize` writes them
+    /// (`minecraft:oak_stairs[facing=north,half=bottom]`), in order of first use.
+    pub block_palette: Vec<String>,
+    /// The 4096 blocks as indexes into `block_palette`, in vanilla's `LevelChunkSection.states` order:
+    /// index `(y << 8) | (z << 4) | x`, each 0 to 15 inside the section.
+    pub blocks: Vec<u16>,
+    /// The distinct biomes of the section (`minecraft:plains`), in order of first use.
+    pub biome_palette: Vec<String>,
+    /// The 64 biome cells (4x4x4 blocks each) as indexes into `biome_palette`, in index order
+    /// `(y << 4) | (z << 2) | x` with each 0 to 3 inside the section.
+    pub biomes: Vec<u8>,
+    /// The block light, 2048 bytes of 4096 nibbles in the blocks' order (even index in the low
+    /// nibble), as `LayerLightSection` stores it. None for a chunk whose light is not computed yet.
+    pub block_light: Option<Vec<u8>>,
+    /// The sky light, laid out as `block_light`. None as `block_light` is, and in a level
+    /// without sky light.
+    pub sky_light: Option<Vec<u8>>,
+}
+
+/// Where a read of a saved chunk (`LevelRef::read_saved_chunk`) stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum SavedChunkState {
+    /// Still being read; ask again on a later tick.
+    Pending,
+    /// Read: `saved_chunk_take` hands over its sections once.
+    Ready,
+    /// The save holds no finished chunk with light there (never generated, or only partly).
+    Missing,
+}
+
+/// A request to have a chunk loaded without sending it to anyone, made by
+/// [`LevelRef::request_chunk`]. The mod polls [`ChunkRequestTicket::state`] and gives the chunk back
+/// with [`ChunkRequestTicket::release`]; a request nobody releases ends with its level. Never saved.
+#[derive(horizon_mod_api_macros::Wire)]
+#[wire(internal_field_layouts)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+// exhaustive: its fields are private, so mods cannot build or destructure it
+pub struct ChunkRequestTicket {
+    pub(crate) level: LevelRef,
+    pub(crate) id: u64,
+}
+
+impl ChunkRequestTicket {
+    /// Construct a handle at the game boundary.
+    // hidden: a game-side constructor; mods receive tickets from `request_chunk`
+    #[doc(hidden)]
+    pub fn new(level: LevelRef, id: u64) -> Self {
+        Self { level, id }
+    }
+    /// The level the requested chunk belongs to.
+    pub fn level(self) -> LevelRef {
+        self.level
+    }
+    /// The session-only identity used by the game.
+    // hidden: a game-side helper; mods use the handle's methods
+    #[doc(hidden)]
+    pub fn id(self) -> u64 {
+        self.id
+    }
+}
+
+/// Where a chunk request ([`LevelRef::request_chunk`]) stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum ChunkTicketState {
+    /// Held, and the chunk is not loaded yet; ask again on a later tick.
+    Pending,
+    /// The chunk is loaded and held: `ChunkRef`, `chunk_sections` and the heightmap read it.
+    Ready,
+    /// A request that did not ask for generation, for a chunk the save does not hold as a
+    /// finished chunk. Nothing is held; release it anyway.
+    Absent,
+}
+
 /// A chunk's ticket level (`ChunkLevel`), as the server holds it: how much of
 /// the level the chunk is kept alive for. Lower is more active. Horizon keeps
 /// no level for a chunk partway through generating, so past `FULL` a chunk is

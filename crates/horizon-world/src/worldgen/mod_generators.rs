@@ -33,6 +33,13 @@ pub trait ChunkAccess {
     /// `setBlockState`: write `state` at `pos`, answering whether it was
     /// written. A position outside the chunk or that range is skipped.
     fn set_block(&mut self, pos: [i32; 3], state: BlockStateId) -> bool;
+    /// The name of the biome stored at block `pos` of this chunk (`minecraft:plains`), read from
+    /// the chunk's biome cells, which are filled before the terrain. None for a position outside
+    /// the chunk or its range, and for a chunk whose level has no named biome table.
+    fn biome_at(&self, pos: [i32; 3]) -> Option<String> {
+        let _ = pos;
+        None
+    }
 }
 
 /// The vanilla stages a level runs around a mod's terrain
@@ -86,6 +93,12 @@ pub trait ModChunkGenerator: Send + Sync {
     /// [`declines_chunks`](Self::declines_chunks) is true.
     fn owns_chunk(&self, _level: &str, _seed: i64, _pos: ChunkPos) -> bool {
         true
+    }
+    /// Whether the chunk it owns at `pos` gets the creature packs vanilla adds to a freshly
+    /// generated chunk (`spawnOriginalMobs`) and the mobs of its structures. False by default.
+    /// A chunk it declines always gets them (the noise settings may still turn them off).
+    fn mobs_at(&self, _level: &str, _seed: i64, _pos: ChunkPos) -> bool {
+        false
     }
 }
 

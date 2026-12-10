@@ -41,6 +41,15 @@ pub trait ChunkAccess {
     /// outside the chunk or the range [`min_y`](Self::min_y) and [`height`](Self::height) give is
     /// skipped.
     fn set_block(&mut self, pos: [i32; 3], state: BlockState) -> bool;
+    /// The name of the biome at block `pos` (`minecraft:plains`), as the chunk's biome cells hold
+    /// it: they are filled before `build_terrain` runs, so a generator can pick a surface by
+    /// biome. Biomes are stored per 4x4x4 cell. None for a position outside the chunk or the
+    /// range [`min_y`](Self::min_y) and [`height`](Self::height) give, and for a level whose
+    /// biomes the engine does not name (one with no vanilla stage and a fixed biome source).
+    fn biome_at(&self, pos: [i32; 3]) -> Option<String> {
+        let _ = pos;
+        None
+    }
 }
 
 /// The vanilla stages a level runs around a mod's terrain, in vanilla's chunk
@@ -107,6 +116,16 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     fn owns_chunk(&self, level: &str, seed: i64, pos: ChunkPos) -> bool {
         let _ = (level, seed, pos);
         true
+    }
+    /// Whether the chunk this generator builds at `pos` gets vanilla's creature packs for a new
+    /// chunk (`NoiseBasedChunkGenerator.spawnOriginalMobs`), as the level's noise settings allow
+    /// them. False by default: a mod's terrain has none. A chunk it declines under
+    /// [`declines_chunks`](Self::declines_chunks) gets them as vanilla's own does. Same purity rules
+    /// as [`owns_chunk`](Self::owns_chunk); asked on the game thread when a chunk is first built.
+    /// A separate method, not a [`VanillaStages`] field: that type is published and exhaustive.
+    fn vanilla_mobs_at(&self, level: &str, seed: i64, pos: ChunkPos) -> bool {
+        let _ = (level, seed, pos);
+        false
     }
 }
 

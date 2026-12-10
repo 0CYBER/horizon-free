@@ -389,6 +389,15 @@ struct Pipeline<R: RandomSource> {
     flat: Option<FlatLayers>,
     /// A mod's chunk generator: its terrain stands where the noise would.
     mod_terrain: Option<mod_terrain::ModTerrain>,
+    /// What the level was built from, so the same level can be built again under another seed
+    /// ([`OverworldGenerator::reseeded`]). Unset for a flat or a mod's terrain.
+    recipe: std::sync::OnceLock<Arc<Recipe>>,
+}
+/// The inputs of [`OverworldGenerator::from_stem`] other than the data and the seed.
+struct Recipe {
+    stem: Value,
+    with_structures: bool,
+    regions: Option<Arc<RegionLayout>>,
 }
 /// Carver origins whose biome is kept.
 const CARVER_CACHE_LIMIT: usize = 65536;
@@ -753,6 +762,7 @@ where
             spawn_position: std::sync::OnceLock::new(),
             flat: None,
             mod_terrain: None,
+            recipe: std::sync::OnceLock::new(),
         };
         pipeline.decoration = pipeline
             .data
@@ -1251,8 +1261,15 @@ where
         }
         context.set_lattice(lattice);
         let filled = match &self.mod_terrain {
-            Some(terrain) => terrain.fill(&mut chunk, data.registry, self.seed, [min, height]),
-            None => fill_noise(
+            Some(terrain) if terrain.owns(pos) => terrain.fill(
+                &mut chunk,
+                data.registry,
+                self.seed,
+                [min, height],
+                &center,
+                data,
+            ),
+            _ => fill_noise(
                 &mut chunk,
                 volume,
                 self.router.get(RouterField::FinalDensity).as_ref(),
@@ -2132,6 +2149,10 @@ trait SeededPipeline: Send + Sync {
     /// The exact `end_island_decorated` origins in a chunk, without terrain.
     fn end_island_origins(&self, chunk: ChunkPos) -> Vec<[i32; 3]>;
     fn sea_level(&self) -> i32;
+    /// The level built again under `seed`, when it has a recipe.
+    fn reseeded(&self, seed: i64) -> Option<Result<OverworldGenerator, GeneratorError>>;
+    /// A mod's terrain's answer for the chunk at `pos`: whether it gets vanilla's creature packs.
+    fn mod_mobs_at(&self, pos: ChunkPos) -> Option<bool>;
     /// `NoiseGeneratorSettings.disableMobGeneration`, which
     /// `NoiseBasedChunkGenerator.spawnOriginalMobs` reads.
     fn disable_mob_generation(&self) -> bool;
@@ -2310,6 +2331,22 @@ where
     }
     fn sea_level(&self) -> i32 {
         self.settings.sea_level
+    }
+    fn reseeded(&self, seed: i64) -> Option<Result<OverworldGenerator, GeneratorError>> {
+        let recipe = self.recipe.get()?;
+        Some(OverworldGenerator::from_stem(
+            self.data.clone(),
+            seed,
+            &recipe.stem,
+            recipe.with_structures,
+            recipe.regions.clone(),
+            None,
+        ))
+    }
+    fn mod_mobs_at(&self, pos: ChunkPos) -> Option<bool> {
+        self.mod_terrain
+            .as_ref()
+            .map(|terrain| terrain.mobs_at(pos))
     }
     fn disable_mob_generation(&self) -> bool {
         self.settings.disable_mob_generation
@@ -3164,6 +3201,13 @@ impl OverworldGenerator {
                 noise_clamped = Some((noise, clamped));
             }
         }
+        let recipe = terrain.is_none().then(|| {
+            Arc::new(Recipe {
+                stem: stem.clone(),
+                with_structures,
+                regions: regions.clone(),
+            })
+        });
         let pipeline: Arc<dyn SeededPipeline> = if settings_json["legacy_random_source"]
             .as_bool()
             .unwrap_or(false)
@@ -3179,7 +3223,8 @@ impl OverworldGenerator {
                     level,
                     regions.as_deref(),
                 )?
-                .with_mod_terrain(terrain)?,
+                .with_mod_terrain(terrain)?
+                .with_recipe(recipe),
             )
         } else {
             Arc::new(
@@ -3193,7 +3238,8 @@ impl OverworldGenerator {
                     level,
                     regions.as_deref(),
                 )?
-                .with_mod_terrain(terrain)?,
+                .with_mod_terrain(terrain)?
+                .with_recipe(recipe),
             )
         };
         Ok(Self {
@@ -3203,6 +3249,19 @@ impl OverworldGenerator {
     }
     pub fn data(&self) -> &Arc<GeneratorData> {
         self.pipeline.data()
+    }
+    /// The same level generated under `seed`, as a world made with that seed would: its own noise
+    /// terrain, biomes, structures and features. None for a generator that cannot be built again
+    /// from its level (a superflat world, a mod's chunk generator), and for a level whose stem the
+    /// new seed fails to build. Builds the whole pipeline: cache the result when asking often.
+    pub fn reseeded(&self, seed: i64) -> Option<Result<Self, GeneratorError>> {
+        self.pipeline.reseeded(seed)
+    }
+    /// Whether the chunk at `pos` gets vanilla's creature packs for a new chunk: Some for a
+    /// level of a mod's chunk generator (its choice, or always for a chunk it declines), None for
+    /// every other level.
+    pub fn mod_mobs_at(&self, pos: ChunkPos) -> Option<bool> {
+        self.pipeline.mod_mobs_at(pos)
     }
     /// The noise range the noise settings asked for and the part of it
     /// inside the dimension's build height, when the settings reach past it.

@@ -165,9 +165,19 @@ impl Game<'_> {
     /// One above the highest block of column (x, z) that counts on heightmap `h`, or the bottom of the column (also
     /// where it is not loaded).
     fn edit_height(&self, h: Heightmap, x: i32, z: i32) -> i32 {
+        self.edit_height_in(&self.world, h, x, z)
+    }
+    /// `edit_height` read in `world`, the level in place's or a parked one's.
+    pub(in crate::game) fn edit_height_in(
+        &self,
+        world: &World,
+        h: Heightmap,
+        x: i32,
+        z: i32,
+    ) -> i32 {
         let properties = &self.pack.assets.properties;
         column_height(
-            &self.world,
+            world,
             h,
             (x, z),
             |s| self.res.facts().is_air(s),

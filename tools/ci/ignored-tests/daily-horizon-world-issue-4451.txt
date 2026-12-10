@@ -10,11 +10,13 @@ horizon-world level::tests::sticky::failed_part_retraction_corrects_successful_v
 horizon-world level::tests::sticky::refused_adhesion_next_tick_updates_replace_client_replay_before_landing lib daily resources
 horizon-world loot::query_context::tests::queried_ability_tags_use_prepared_world_sets lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::a_declined_chunk_is_vanillas_and_an_owned_one_the_mods lib daily resources
+horizon-world worldgen::generator::mod_terrain::tests::a_level_can_be_built_again_under_another_seed lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::a_level_without_its_noise_settings_is_refused_by_name lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::complete_chunks_do_not_depend_on_order_or_workers lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::staged_mod_terrain_receives_its_level_id lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::structures_and_features_place_after_the_terrain lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::the_carvers_cut_the_mods_terrain lib daily resources
+horizon-world worldgen::generator::mod_terrain::tests::the_generator_reads_the_chunks_biomes lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::the_mods_terrain_fills_the_noise_range_not_the_levels lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::the_surface_covers_the_mods_terrain lib daily resources
 horizon-world worldgen::generator::mod_terrain::tests::without_placed_features_only_the_terrain_stages_open lib daily resources

@@ -48,6 +48,9 @@ impl ModChunkGenerator for Adapter {
     fn owns_chunk(&self, level: &str, seed: i64, pos: ChunkPos) -> bool {
         self.generator.owns_chunk(level, seed, pos)
     }
+    fn mobs_at(&self, level: &str, seed: i64, pos: ChunkPos) -> bool {
+        self.generator.vanilla_mobs_at(level, seed, pos)
+    }
 }
 
 struct Converting<'a> {
@@ -85,6 +88,9 @@ impl ChunkAccess for Converting<'_> {
             .index
             .to_engine(state)
             .is_ok_and(|state| self.inner.set_block(pos, state))
+    }
+    fn biome_at(&self, pos: [i32; 3]) -> Option<String> {
+        self.inner.biome_at(pos)
     }
 }
 

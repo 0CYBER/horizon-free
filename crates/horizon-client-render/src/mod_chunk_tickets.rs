@@ -68,6 +68,10 @@ impl ModTickets {
         }
         new
     }
+    /// Whether the runtime-only `ticket` is held.
+    pub fn holds_transient(&self, ticket: &TransientTicket) -> bool {
+        self.transient.contains(ticket)
+    }
     /// Release a runtime-only `ticket`: true when it was held.
     pub fn remove_transient(&mut self, ticket: &TransientTicket) -> bool {
         let held = self.transient.remove(ticket);

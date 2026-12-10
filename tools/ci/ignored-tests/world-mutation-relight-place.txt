@@ -13,3 +13,6 @@ horizon-client game::native_chunk_regen_tests::regeneration_refuses_what_it_cann
 horizon-client game::native_chunk_regen_tests::another_level_is_not_in_place lib daily resources
 horizon-client game::native_chunk_regen_tests::a_client_cannot_regenerate lib daily resources
 horizon-client game::native_chunk_regen_tests::a_regenerated_chunk_is_the_generators_terrain lib daily resources
+horizon-client game::native_chunk_generate_tests::generation_refuses_what_it_cannot_do_by_name lib daily resources
+horizon-client game::native_chunk_generate_tests::a_client_cannot_generate lib daily resources
+horizon-client game::native_chunk_generate_tests::a_generated_chunk_is_the_generators_terrain_and_the_world_is_untouched lib daily resources

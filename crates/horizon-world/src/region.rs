@@ -843,6 +843,13 @@ impl RegionFile {
         write_region_header(&mut self.file, &self.offsets, &self.timestamps)
     }
 
+    /// The header timestamp of `chunk` (seconds since the Unix epoch), `None` for a chunk the
+    /// file does not hold or one that is not in this region.
+    pub fn timestamp(&self, chunk: ChunkPos) -> Option<u32> {
+        let i = slot(self.position, chunk).ok()?;
+        (self.offsets[i] != 0).then_some(self.timestamps[i])
+    }
+
     pub fn chunks(&self) -> impl Iterator<Item = (ChunkPos, u32)> + '_ {
         self.offsets
             .iter()

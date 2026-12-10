@@ -23,7 +23,7 @@ use horizon_core::jmath::Floor;
 use horizon_core::{
     biome::BiomeZoom,
     geometry::{Aabb, Vec3},
-    position::BlockPos,
+    position::{BlockPos, ChunkPos},
     random::{LegacyRandom, LevelRandom, RandomSource, WorldgenRandom, XoroshiroRandom},
 };
 use horizon_world::dimension_type::DimensionFacts;
@@ -1744,9 +1744,9 @@ impl<'a> Game<'a> {
         let Some(terrain) = self.end.locator() else {
             return;
         };
-        // `FlatLevelSource.spawnOriginalMobs` is empty: a superflat world places no packs, and
-        // neither does a mod's chunk generator, whose own `spawnOriginalMobs` the API has none of.
-        if !terrain.noise_ground() {
+        // `FlatLevelSource.spawnOriginalMobs` is empty: a superflat world places no packs. A mod's
+        // chunk generator has them only for the chunks that ask (`vanilla_mobs_at`) or it declines.
+        if !terrain.spawns_original_mobs_at(ChunkPos::new(cx, cz)) {
             return;
         }
         // `NoiseGeneratorSettings.disableMobGeneration`: the shipped End preset

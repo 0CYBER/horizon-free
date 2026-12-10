@@ -50,6 +50,11 @@ impl ModTerrain {
     pub(super) fn owned_without_features(&self, pos: ChunkPos) -> bool {
         self.declines && self.owns(pos) && !self.owned_stages_at(pos).features
     }
+    /// Whether the chunk at `pos` gets vanilla's creature packs for a new chunk: always one the
+    /// mod declines, and one it owns when it asks for them.
+    pub(super) fn mobs_at(&self, pos: ChunkPos) -> bool {
+        !self.owns(pos) || self.generator.mobs_at(&self.level, self.seed, pos)
+    }
     /// A level whose owned chunks run no features but run structures needs the structure
     /// pieces alone beside the full decoration.
     pub(super) fn needs_pieces_only(&self) -> bool {
@@ -65,9 +70,13 @@ impl ModTerrain {
         registry: &'static BlockRegistry,
         seed: i64,
         [min_y, height]: [i32; 2],
+        biomes: &BiomeChunk<BiomeId>,
+        data: &GeneratorData,
     ) -> Result<(), TerrainError> {
         self.generator.build_terrain(&mut Filling {
             chunk,
+            biomes,
+            data,
             registry,
             level: &self.level,
             seed,
@@ -81,6 +90,9 @@ impl ModTerrain {
 /// The proto chunk as a mod's generator writes it: its noise range only.
 struct Filling<'a, 'r> {
     chunk: &'a mut TerrainChunk<'r, GenBlockStates>,
+    /// The chunk's biome cells, filled before the terrain.
+    biomes: &'a BiomeChunk<BiomeId>,
+    data: &'a GeneratorData,
     registry: &'static BlockRegistry,
     level: &'a str,
     seed: i64,
@@ -120,12 +132,29 @@ impl ChunkAccess for Filling<'_, '_> {
             && (self.min_y..self.min_y + self.height).contains(&y)
             && self.chunk.set_block_raw(x, y, z, state).is_ok()
     }
+    fn biome_at(&self, [x, y, z]: [i32; 3]) -> Option<String> {
+        let pos = self.chunk.position();
+        let inside = x >> 4 == pos.x
+            && z >> 4 == pos.z
+            && (self.min_y..self.min_y + self.height).contains(&y);
+        inside.then(|| {
+            let id = *self.biomes.noise_biome([x >> 2, y >> 2, z >> 2]);
+            self.data.biome_name(id).to_owned()
+        })
+    }
 }
 
 impl<R: RandomSource + 'static> Pipeline<R>
 where
     R::Positional: Clone + Send + Sync,
 {
+    /// Keeps the inputs the level was built from, when it has no mod terrain.
+    pub(super) fn with_recipe(self, recipe: Option<Arc<Recipe>>) -> Self {
+        if let Some(recipe) = recipe {
+            let _ = self.recipe.set(recipe);
+        }
+        self
+    }
     /// The pipeline of a mod's level: `terrain` in place of the noise, and decoration with the
     /// biomes' placed features only when it asks for them, and none when it asks for neither
     /// structures nor features. A stage the world's data cannot supply (no structure set, no
@@ -857,5 +886,109 @@ mod tests {
             .iter()
             .any(|[before, after]| (0..9).any(|i| i != 4 && before[i].blocks != after[i].blocks));
         assert!(spills, "a feature written into a neighbour chunk");
+    }
+    /// Vanilla's creature packs follow who owns the chunk: always for one the mod declines, and
+    /// for one it owns when it asks; a generator that declines nothing is asked for every chunk.
+    #[test]
+    fn creature_packs_follow_who_owns_the_chunk() {
+        struct Packs(bool);
+        impl ModChunkGenerator for Packs {
+            fn build_terrain(&self, _: &mut dyn ChunkAccess) {}
+            fn declines_chunks(&self) -> bool {
+                self.0
+            }
+            fn owns_chunk(&self, _: &str, _: i64, pos: ChunkPos) -> bool {
+                pos.x < 1
+            }
+            fn mobs_at(&self, _: &str, _: i64, pos: ChunkPos) -> bool {
+                pos.z > 0
+            }
+        }
+        let terrain = |declines| ModTerrain {
+            id: "test:packs".into(),
+            level: "test:level".into(),
+            generator: Arc::new(Packs(declines)),
+            seed: 0,
+            stages: VanillaStages::default(),
+            owned_stages: VanillaStages::default(),
+            declines,
+        };
+        let partial = terrain(true);
+        assert!(
+            !partial.mobs_at(ChunkPos::new(0, 0)),
+            "owned, asked for none"
+        );
+        assert!(
+            partial.mobs_at(ChunkPos::new(0, 1)),
+            "owned, asked for packs"
+        );
+        assert!(partial.mobs_at(ChunkPos::new(1, 0)), "declined: vanilla's");
+        let whole = terrain(false);
+        assert!(!whole.mobs_at(ChunkPos::new(1, 0)), "owned, asked for none");
+        assert!(whole.mobs_at(ChunkPos::new(1, 1)));
+    }
+
+    /// The chunk's biome cells are filled before `build_terrain`, so the generator reads them:
+    /// the level's one biome inside the chunk and range, and None outside.
+    #[test]
+    #[ignore = "daily"]
+    fn the_generator_reads_the_chunks_biomes() {
+        struct Reads(std::sync::Mutex<Vec<Option<String>>>);
+        impl ModChunkGenerator for Arc<Reads> {
+            fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
+                let pos = chunk.pos();
+                let (x, z) = (pos.x * 16 + 3, pos.z * 16 + 12);
+                *self.0.lock().unwrap() = vec![
+                    chunk.biome_at([x, 64, z]),
+                    chunk.biome_at([x + 16, 64, z]),
+                    chunk.biome_at([x, chunk.min_y() - 1, z]),
+                    chunk.biome_at([x, chunk.min_y() + chunk.height(), z]),
+                ];
+            }
+            fn vanilla_stages(&self) -> VanillaStages {
+                VanillaStages {
+                    surface: true,
+                    ..Default::default()
+                }
+            }
+        }
+        let reads = Arc::new(Reads(Default::default()));
+        let level = OverworldGenerator::for_mod(
+            data(),
+            12345,
+            "minecraft:overworld",
+            &stem(Value::from("minecraft:overworld")),
+            Arc::new(reads.clone()),
+            true,
+        )
+        .unwrap();
+        level.worker().generate_proto(ChunkPos::new(2, -3)).unwrap();
+        assert_eq!(
+            *reads.0.lock().unwrap(),
+            [Some("minecraft:plains".to_owned()), None, None, None]
+        );
+    }
+
+    /// A level built from its stem can be built again under another seed, and is then what a world
+    /// of that seed generates; a mod's terrain has no such recipe.
+    #[test]
+    #[ignore = "daily"]
+    fn a_level_can_be_built_again_under_another_seed() {
+        let column = |generator: &OverworldGenerator| {
+            let chunk = generator
+                .worker()
+                .generate_proto(ChunkPos::new(0, 0))
+                .unwrap();
+            (-64..120)
+                .flat_map(|y| (0..16).map(move |x| (x, y)))
+                .map(|(x, y)| chunk.block(x, y, 5))
+                .collect::<Vec<_>>()
+        };
+        let first = OverworldGenerator::new(data(), 1).unwrap();
+        let again = first.reseeded(2).expect("a recipe").unwrap();
+        let direct = OverworldGenerator::new(data(), 2).unwrap();
+        assert_eq!(column(&again), column(&direct));
+        assert_ne!(column(&again), column(&first));
+        assert!(level(VanillaStages::default()).reseeded(2).is_none());
     }
 }
