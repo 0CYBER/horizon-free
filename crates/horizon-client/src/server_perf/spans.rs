@@ -6,8 +6,12 @@ use horizon_perf_format::v1::{
     Histogram, Side, SpanBlock, SpanCost, SpanSummary, SpanTotal, Unit, WorstUnit,
 };
 
-/// Seconds one `SpanBlock` covers.
+/// Seconds one `SpanBlock` of frames covers (and one block of the per-player traffic).
 pub const BLOCK_S: f32 = 5.0;
+/// Seconds one `SpanBlock` of server ticks covers: a capture says where every second of ticks went.
+pub const TICK_BLOCK_S: f32 = 1.0;
+/// The top-level span that holds what no other top-level span of a tick holds ([`complete_tick`]).
+pub const TICK_OTHER: &str = "tick_other";
 /// Ticks kept with their whole span tree.
 pub const WORST_KEPT: usize = 16;
 /// Upper edges of the tick-time histogram, in ms.
@@ -137,6 +141,63 @@ fn tree(spans: &[Span], strings: &mut Interner) -> Vec<SpanCost> {
     out
 }
 
+/// A stretch of the server thread's tick outside `tick_server` (the console before it, the bookkeeping after it),
+/// timed so that the capture's top-level spans add up to the tick ([`complete_tick`]).
+#[derive(Clone, Copy)]
+pub struct Stretch {
+    started: std::time::Instant,
+    cpu: Option<std::time::Duration>,
+}
+
+impl Stretch {
+    /// Starts timing now: one clock and one thread-CPU clock read.
+    pub fn start() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            cpu: crate::spans::thread_cpu(),
+        }
+    }
+
+    /// The time since [`Stretch::start`] as a top-level span named `name`.
+    pub fn span(&self, name: &'static str) -> Span {
+        let ms = self.started.elapsed().as_secs_f32() * 1000.0;
+        let cpu_ms = crate::spans::thread_cpu()
+            .zip(self.cpu)
+            .map_or(ms, |(end, start)| {
+                end.saturating_sub(start).as_secs_f32() * 1000.0
+            });
+        Span {
+            name,
+            ms,
+            cpu_ms,
+            depth: 0,
+        }
+    }
+}
+
+/// Completes a tick's spans so its top-level spans add up to the tick: `outside` (spans timed outside
+/// `tick_server`, each after the spans inside it) goes in after the tick's own, then [`TICK_OTHER`] holds what
+/// `whole` (the whole tick, wall and CPU) has beyond them. No [`TICK_OTHER`] when nothing is left; the tick's CPU
+/// time becomes the whole tick's.
+pub fn complete_tick(detail: &mut super::TickDetail, whole: Span, outside: &[Span]) {
+    detail.spans.extend_from_slice(outside);
+    let (wall, cpu) = detail
+        .spans
+        .iter()
+        .filter(|s| s.depth == 0)
+        .fold((0.0f32, 0.0f32), |(w, c), s| (w + s.ms, c + s.cpu_ms));
+    let rest = whole.ms - wall;
+    if rest > 0.0 {
+        detail.spans.push(Span {
+            name: TICK_OTHER,
+            ms: rest,
+            cpu_ms: (whole.cpu_ms - cpu).clamp(0.0, rest),
+            depth: 0,
+        });
+    }
+    detail.cpu_ms = Some(whole.cpu_ms);
+}
+
 /// One server tick as the recorder takes it.
 pub struct Tick<'a> {
     /// Seconds into the capture when the tick ended.
@@ -150,11 +211,14 @@ pub struct Tick<'a> {
     pub spans: &'a [Span],
 }
 
-/// Sums the server thread's ticks into blocks of [`BLOCK_S`] seconds and, at the end, into the capture's totals.
+/// Sums the server thread's ticks into blocks of [`TICK_BLOCK_S`] seconds (frames: [`BLOCK_S`]) and, at the end, into
+/// the capture's totals.
 pub struct SpanRecorder {
     thread: &'static str,
     side: Side,
     unit: Unit,
+    /// Seconds a block covers: [`TICK_BLOCK_S`] for ticks, [`BLOCK_S`] for frames.
+    block_s: f32,
     block: u32,
     units: u32,
     rows: FxHashMap<Key, Sum>,
@@ -180,6 +244,11 @@ impl SpanRecorder {
             thread,
             side,
             unit,
+            block_s: if matches!(unit, Unit::Tick) {
+                TICK_BLOCK_S
+            } else {
+                BLOCK_S
+            },
             block: 0,
             units: 0,
             rows: FxHashMap::default(),
@@ -218,7 +287,7 @@ impl SpanRecorder {
             cpu_ms,
             spans,
         } = tick;
-        let block = (t.max(0.0) / f64::from(BLOCK_S)) as u32;
+        let block = (t.max(0.0) / f64::from(self.block_s)) as u32;
         let closed = if block != self.block {
             let closed = self.close_block(strings);
             self.block = block;
@@ -274,8 +343,8 @@ impl SpanRecorder {
             side: self.side as i32,
             thread: strings.intern(self.thread),
             block: self.block,
-            t0: f64::from(self.block) * f64::from(BLOCK_S),
-            block_s: BLOCK_S,
+            t0: f64::from(self.block) * f64::from(self.block_s),
+            block_s: self.block_s,
             units,
             ..SpanBlock::default()
         };

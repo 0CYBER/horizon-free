@@ -216,6 +216,32 @@ impl Laps {
         });
         (*started, *cpu, *mark) = (now, now_cpu, recorded());
     }
+    /// Leave out the time since the previous lap (a step timed as a span of its own, which
+    /// stays where it is) and start the next.
+    #[inline]
+    pub fn skip(&mut self) {
+        let Some((started, cpu, mark)) = &mut self.0 else {
+            return;
+        };
+        let now_cpu = cpu.and_then(|_| thread_cpu());
+        (*started, *cpu, *mark) = (Instant::now(), now_cpu, recorded());
+    }
+}
+/// Record a step that is already timed (`ms` wall, `cpu_ms` CPU) as a span inside the span
+/// open now, when this thread records spans: the steps of a loop summed by kind, one span
+/// for each kind instead of one for each step.
+#[inline]
+pub fn record_inside(name: &'static str, ms: f32, cpu_ms: f32) {
+    if !recording_here() {
+        return;
+    }
+    let depth = DEPTH.with(Cell::get);
+    push(Span {
+        name,
+        ms,
+        cpu_ms,
+        depth,
+    });
 }
 /// The CPU time this thread has used, where the platform tells it: a tick
 /// with more wall time than CPU time waited (for a lock, or for a core on a
@@ -960,6 +986,48 @@ mod tests {
         let spans = super::take_raw();
         let depths: Vec<_> = spans.iter().map(|s| (s.name, s.depth)).collect();
         assert_eq!(depths, [("inner", 1), ("first", 0), ("second", 0)]);
+    }
+
+    /// A skipped stretch is left out: the span timed in it stays beside the laps, and the next
+    /// lap times only what follows it.
+    #[test]
+    fn a_skip_leaves_out_a_step_timed_on_its_own() {
+        let _switch = spans_switch();
+        let _ = super::take_raw();
+        super::enable(true);
+        let mut laps = super::laps();
+        laps.lap("before");
+        super::time("own", || {
+            std::thread::sleep(std::time::Duration::from_millis(5))
+        });
+        laps.skip();
+        laps.lap("after");
+        super::enable(false);
+        let spans = super::take_raw();
+        let depths: Vec<_> = spans.iter().map(|s| (s.name, s.depth)).collect();
+        assert_eq!(depths, [("before", 0), ("own", 0), ("after", 0)]);
+        assert!(spans[2].ms < 5.0, "{:?}", spans[2]);
+        // Off, a skip reads nothing.
+        let mut off = super::laps();
+        off.skip();
+        off.lap("unseen");
+        assert!(super::take_raw().is_empty());
+    }
+
+    /// A step timed by its caller is recorded inside the span open now, and not at all while
+    /// spans are off.
+    #[test]
+    fn a_recorded_step_sits_inside_the_open_span() {
+        let _switch = spans_switch();
+        let _ = super::take_raw();
+        super::record_inside("unseen", 1.0, 1.0);
+        super::enable(true);
+        super::time("outer", || super::record_inside("Attack", 3.0, 2.5));
+        super::enable(false);
+        let spans = super::take_raw();
+        let rows: Vec<_> = spans.iter().map(|s| (s.name, s.depth)).collect();
+        assert_eq!(rows, [("Attack", 1), ("outer", 0)]);
+        assert_eq!((spans[0].ms, spans[0].cpu_ms), (3.0, 2.5));
     }
 
     /// The thread's CPU clock moves with work done on it, not with time

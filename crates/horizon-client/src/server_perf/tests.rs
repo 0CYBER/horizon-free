@@ -388,7 +388,7 @@ mod sampled {
     }
 }
 
-use super::spans::{BLOCK_S, HISTOGRAM_EDGES_MS};
+use super::spans::{BLOCK_S, HISTOGRAM_EDGES_MS, TICK_BLOCK_S, TICK_OTHER, complete_tick};
 use super::world::{LevelCounts, MobCost, MobCosts, WorkerJobs};
 use horizon_perf_format::v1::SpanSummary;
 
@@ -461,7 +461,7 @@ fn row_sum(c: &Capture, span: &str, parent: &str) -> (f64, f64, u32) {
 }
 
 #[test]
-fn span_blocks_are_per_five_seconds_and_name_the_parent() {
+fn span_blocks_are_per_second_and_name_the_parent() {
     let scratch = Scratch::new("blocks");
     let c = span_capture(&scratch);
     let blocks: Vec<_> = c
@@ -469,17 +469,13 @@ fn span_blocks_are_per_five_seconds_and_name_the_parent() {
         .iter()
         .map(|b| (b.block, b.t0, b.block_s, b.units))
         .collect();
-    assert_eq!(
-        blocks,
-        [
-            (0, 0.0, BLOCK_S, 50),
-            (1, 5.0, BLOCK_S, 50),
-            (2, 10.0, BLOCK_S, 20)
-        ]
-    );
+    let expected: Vec<_> = (0..12u32)
+        .map(|k| (k, f64::from(k), TICK_BLOCK_S, 10))
+        .collect();
+    assert_eq!(blocks, expected);
     assert!(c.span_blocks.iter().all(|b| b.side() == S::Server));
     assert_eq!(name(&c, c.span_blocks[0].thread), "Server thread");
-    // Block 0 holds ticks 0 to 49: the tick spans sum to (10 + i - 1) ms, tick_mobs to 3 ms each, tick_lan to 1 ms each.
+    // Block 0 holds ticks 0 to 9: the tick spans sum to (10 + i - 1) ms, tick_mobs to 3 ms each, tick_lan to 1 ms each.
     let b = &c.span_blocks[0];
     let at = |span: &str, parent: &str| {
         (0..b.span.len())
@@ -489,16 +485,106 @@ fn span_blocks_are_per_five_seconds_and_name_the_parent() {
     let mobs = at("tick_mobs", "tick");
     assert_eq!(
         (b.wall_ms[mobs], b.cpu_ms[mobs], b.seen[mobs]),
-        (150.0, 75.0, 50)
+        (30.0, 15.0, 10)
     );
     let lan = at("tick_lan", "tick");
-    assert_eq!((b.wall_ms[lan], b.seen[lan]), (50.0, 50));
+    assert_eq!((b.wall_ms[lan], b.seen[lan]), (10.0, 10));
     let tick = at("tick", "");
-    let walls: f32 = (0..50).map(|i| 9.0 + i as f32).sum();
-    assert_eq!((b.wall_ms[tick], b.seen[tick]), (walls, 50));
+    let walls: f32 = (0..10).map(|i| 9.0 + i as f32).sum();
+    assert_eq!((b.wall_ms[tick], b.seen[tick]), (walls, 10));
     assert_eq!(b.span.len(), 3);
     // Rows are costliest first.
     assert_eq!(b.span[0], b.span[tick]);
+}
+
+/// A tick's spans completed with what ran outside `tick_server` (children before their parent) and, last, the rest
+/// as `tick_other`: the top-level spans add up to the whole tick, and the tick's CPU time is the whole tick's.
+#[test]
+fn a_completed_tick_adds_up_to_its_wall_time() {
+    let mut detail = TickDetail {
+        cpu_ms: Some(9.0),
+        spans: vec![
+            nested("tick_mobs", 3.0, 2.0, 1),
+            nested("level_overworld", 10.0, 9.0, 0),
+        ],
+    };
+    let outside = [
+        nested("server_console", 1.0, 1.0, 1),
+        nested("server_prelude", 2.0, 1.5, 0),
+        nested("server_after", 0.5, 0.5, 0),
+    ];
+    complete_tick(&mut detail, nested("tick", 15.0, 12.0, 0), &outside);
+    let rows: Vec<_> = detail
+        .spans
+        .iter()
+        .map(|s| (s.name, s.ms, s.cpu_ms, s.depth))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("tick_mobs", 3.0, 2.0, 1),
+            ("level_overworld", 10.0, 9.0, 0),
+            ("server_console", 1.0, 1.0, 1),
+            ("server_prelude", 2.0, 1.5, 0),
+            ("server_after", 0.5, 0.5, 0),
+            (TICK_OTHER, 2.5, 1.0, 0),
+        ]
+    );
+    let top: f32 = detail
+        .spans
+        .iter()
+        .filter(|s| s.depth == 0)
+        .map(|s| s.ms)
+        .sum();
+    assert_eq!(top, 15.0);
+    assert_eq!(detail.cpu_ms, Some(12.0));
+}
+
+/// A tick its spans fill has no `tick_other`.
+#[test]
+fn a_tick_its_spans_fill_has_no_other() {
+    let mut detail = TickDetail {
+        cpu_ms: None,
+        spans: vec![nested("level_overworld", 10.0, 10.0, 0)],
+    };
+    complete_tick(&mut detail, nested("tick", 10.0, 10.0, 0), &[]);
+    assert_eq!(detail.spans.len(), 1);
+    assert_eq!(detail.cpu_ms, Some(10.0));
+}
+
+/// The rest of completed ticks is a root row of each second's block: a block's roots add up to its ticks' time.
+#[test]
+fn the_rest_of_a_completed_tick_is_a_root_row_of_its_block() {
+    let scratch = Scratch::new("other");
+    let mut perf = ServerPerf::new(0.0, 250.0);
+    perf.start_capture(0.0, &scratch.0, options(2.0)).unwrap();
+    for i in 0..20u32 {
+        // `tick` is 11 ms (10 cpu) of a 12 ms tick.
+        let mut detail = TickDetail {
+            cpu_ms: None,
+            spans: tick_spans(12.0),
+        };
+        complete_tick(&mut detail, nested("whole", 12.0, 12.0, 0), &[]);
+        perf.tick(
+            f64::from(i) / 10.0,
+            12.0,
+            Some(detail),
+            WorldCounts::default,
+            Vec::new,
+        );
+    }
+    let saved = stop(&mut perf, 2.0, R::Normal).unwrap().unwrap();
+    let c = read(&saved.path);
+    assert_eq!(c.span_blocks.len(), 2);
+    // 1 ms of `tick_other` a tick, its CPU time cut to its wall time.
+    assert_eq!(row_sum(&c, TICK_OTHER, ""), (20.0, 20.0, 20));
+    for b in &c.span_blocks {
+        let roots: f32 = (0..b.span.len())
+            .filter(|&i| b.parent[i] == 0)
+            .map(|i| b.wall_ms[i])
+            .sum();
+        assert_eq!((b.units, roots), (10, 120.0));
+    }
 }
 
 #[test]
