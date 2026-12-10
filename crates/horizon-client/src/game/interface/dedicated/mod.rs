@@ -2928,6 +2928,7 @@ impl Game<'_> {
                 );
             }
         }
+        self.lan_recorder_stop();
         std::thread::sleep(Duration::from_millis(100));
         log("INFO", "Saving worlds");
         let result = self.finish_server_save(crashed);

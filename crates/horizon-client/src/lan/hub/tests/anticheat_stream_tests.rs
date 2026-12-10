@@ -1217,6 +1217,8 @@ fn attacks_no_vanilla_client_sends_are_flagged_and_then_dropped() {
     }
 }
 
+mod recorder_fidelity;
+
 /// One drain of the hub's packets: how many attacks it handed to the game.
 fn drain_attacks(bench: &mut Bench) -> u32 {
     let (mut next_entity, border) = (2, crate::worldborder::WorldBorder::default());

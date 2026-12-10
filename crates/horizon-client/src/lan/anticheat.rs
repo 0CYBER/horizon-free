@@ -30,11 +30,24 @@ pub struct Anticheat {
     /// When the previous server tick started, for the timer's balance.
     last_tick: Option<Instant>,
     tick_rate: f32,
+    /// `[anticheat.recorder]`, when it is on.
+    pub recorder: Option<Box<super::recorder::Recorder>>,
 }
 
 impl Anticheat {
     pub fn new(config: Config) -> Self {
+        let recorder = config.recorder.enabled.then(|| {
+            let mut settings = config.clone();
+            (settings.log, settings.strikes, settings.recorder.dir) =
+                (String::new(), String::new(), String::new());
+            let settings = format!("{settings:#?}");
+            Box::new(super::recorder::Recorder::new(
+                config.recorder.clone(),
+                settings,
+            ))
+        });
         Self {
+            recorder,
             config,
             log: None,
             strikes: None,
@@ -672,6 +685,10 @@ impl Hub {
                 g.name.clone(),
             )
         });
+        if let Some(recorder) = ac.recorder.as_deref_mut() {
+            let conn = self.guests[i].conn;
+            recorder.flag(conn, check.name(), weight, v.vl, v.setback, v.kick, ticks);
+        }
         let ban_after = ac.config.actions(check).ban_after;
         let (kicks, ban, cooldown) = if v.kick {
             let (k, b) = ac.strike(uuid, check);

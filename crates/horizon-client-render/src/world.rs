@@ -81,6 +81,18 @@ impl DirtySections {
         self.columns.values().map(SectionMask::len).sum()
     }
 }
+/// The most writes [`World::recorder_writes`] holds between two takes.
+pub const RECORDER_WRITES_KEPT: usize = 1 << 16;
+
+/// The order of the anticheat recorder's writes and chunks put in whole, which it is told of in
+/// two lists ([`World::recorder_writes`], `ChunkMap::recorder_loads`) and must read as one.
+static RECORDER_ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The next place in [`RECORDER_ORDER`].
+pub fn recorder_order() -> u64 {
+    RECORDER_ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct World {
     // Initialized only for a logical server level, then borrowed by every AI worker.
     path_type_cache: OnceLock<path_type_cache::PathTypeCache>,
@@ -182,6 +194,10 @@ pub struct World {
     /// for `ServerLevel.sendBlockUpdated`'s path recomputing; kept only while
     /// the mobs of this world tick (`game/mobs/creatures/mod.rs`).
     pub path_writes: Option<Vec<((i32, i32, i32), u32, u32)>>,
+    /// Every write since the anticheat's recorder last took them (position, old and new state,
+    /// [`recorder_order`]), at most [`RECORDER_WRITES_KEPT`]; kept only while it runs
+    /// (`lan::recorder`).
+    pub recorder_writes: Option<Vec<((i32, i32, i32), u32, u32, u64)>>,
     /// The chunks changed in bulk (`edit_runs`) since the log was last
     /// drained, kept while `block_log` is: sent to the players whole.
     pub bulk_log: FxHashSet<(i32, i32)>,
@@ -391,6 +407,7 @@ impl World {
             block_log_held: Vec::new(),
             block_previous: None,
             path_writes: None,
+            recorder_writes: None,
             bulk_log: Default::default(),
             light_log: None,
             moving_piston_fallback: Vec::new(),
@@ -488,15 +505,25 @@ impl World {
     /// write, which `set` makes real at the root commit or which this takes back on an abort,
     /// so nothing outside sees it. False outside the resident chunks or the world's height.
     pub fn set_stored(&mut self, x: i32, y: i32, z: i32, state: BlockStateId) -> bool {
-        self.chunks
+        let Some(previous) = self
+            .chunks
             .mutate_chunk((x >> 4, z >> 4), |chunk| {
-                if chunk.section_index(y).is_none() {
-                    return false;
-                }
-                Arc::make_mut(chunk).set(x & 15, y, z & 15, state.0);
-                true
+                chunk.section_index(y)?;
+                Some(Arc::make_mut(chunk).set(x & 15, y, z & 15, state.0))
             })
-            .unwrap_or(false)
+            .flatten()
+        else {
+            return false;
+        };
+        // Players move against the stored blocks, so the anticheat's recorder hears it; the
+        // commit's `set` then finds the state already there and adds nothing.
+        if previous != state.0
+            && let Some(writes) = &mut self.recorder_writes
+            && writes.len() < RECORDER_WRITES_KEPT
+        {
+            writes.push(((x, y, z), previous, state.0, recorder_order()));
+        }
+        true
     }
     /// Enter a local player block-edit scope so writes mark `immediate_sections`.
     pub fn begin_player_edit(&mut self) {
@@ -595,6 +622,11 @@ impl World {
             }
             if let Some(writes) = &mut self.path_writes {
                 writes.push(((x, y, z), previous, state.0));
+            }
+            if let Some(writes) = &mut self.recorder_writes
+                && writes.len() < RECORDER_WRITES_KEPT
+            {
+                writes.push(((x, y, z), previous, state.0, recorder_order()));
             }
             self.modified.insert((x >> 4, z >> 4));
             // The mesher reads a 3x3x3 neighbourhood for AO, so a write marks

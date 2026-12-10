@@ -52,6 +52,7 @@ pub mod playerdata;
 pub mod prediction;
 pub mod recipe_snapshot;
 pub mod recipes;
+pub mod recorder;
 mod recording;
 mod registry_names;
 pub mod scoreboard;

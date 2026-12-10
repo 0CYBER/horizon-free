@@ -5,11 +5,75 @@ use horizon_client::items::ItemStack;
 use horizon_client::lan::guest::Guest;
 use horizon_client::lan::prediction::excuse::{self, Live};
 use horizon_client::lan::prediction::launch::{Charge, Told};
-use horizon_client::lan::prediction::turn::{Turn, turn};
+use horizon_client::lan::prediction::turn::Turn;
+use horizon_client::lan::recorder::{Level, Recorder, STOP_WAIT, play_turn};
 use horizon_client::motion::{MotionWorld, PlayerMotion};
 use horizon_core::geometry::Vec3;
 
 impl Game<'_> {
+    /// The end of the server's tick in this level, for the anticheat's recorder: the blocks every
+    /// level wrote since its last turn, and a window due made and handed to its writer.
+    pub(super) fn lan_recorder_tick(&mut self) {
+        self.lan_recorder_windows(false);
+    }
+
+    /// The server stops: the windows still open in every level are made as if their players had
+    /// left; that and the recorder's writer writing them take [`STOP_WAIT`] at most.
+    pub(crate) fn lan_recorder_stop(&mut self) {
+        self.lan_recorder_windows(true);
+    }
+
+    fn lan_recorder_windows(&mut self, stopping: bool) {
+        // The stop's time runs from here: hearing the levels' blocks is part of it.
+        let began = std::time::Instant::now();
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        let Some(recorder) = host
+            .hub
+            .anticheat
+            .as_deref_mut()
+            .and_then(|ac| ac.recorder.as_deref_mut())
+        else {
+            return;
+        };
+        // A window is made in the level it was recorded in, which needn't be the one in place:
+        // its player left it, or the server stops.
+        let dim = self.dim.id();
+        let deadline = stopping.then(|| began + STOP_WAIT);
+        recorder.heard_blocks_until(dim, &mut self.world, deadline);
+        for (other, level) in &mut self.levels.parked {
+            recorder.heard_blocks_until(other.id(), &mut level.world, deadline);
+        }
+        let levels: Vec<Level> = std::iter::once(Level {
+            dim,
+            world: &self.world,
+        })
+        .chain(self.levels.parked.iter().map(|(other, level)| Level {
+            dim: other.id(),
+            world: &level.world,
+        }))
+        .collect();
+        let guests = &host.hub.guests;
+        let registry = &self.pack.assets.registry;
+        let name = |state| {
+            let s = registry.state(horizon_world::registry::BlockStateId(state))?;
+            let mut properties: Vec<(String, String)> = s
+                .properties
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            properties.sort();
+            Some((s.name.clone(), properties))
+        };
+        if stopping {
+            recorder.stop(host.hub.ticks, &levels, name, began, STOP_WAIT);
+        } else {
+            let live = |conn| guests.iter().any(|g| g.conn == conn);
+            recorder.tick_end(host.hub.ticks, &levels, live, name);
+        }
+    }
+
     /// Guest `conn`'s client ticks since the server's last tick, played again, before the server
     /// moves the guest's own body.
     pub(super) fn guest_replay(&mut self, conn: u32) {
@@ -70,7 +134,17 @@ impl Game<'_> {
         {
             using = format!("minecraft:trident (the client's, riptide {})", charge.level);
         }
+        let tick = host.hub.ticks;
         let dim = self.dim.id();
+        // The anticheat's recorder keeps the turn; it is back before anything can flag.
+        let mut recorder = host
+            .hub
+            .anticheat
+            .as_deref_mut()
+            .and_then(|ac| ac.recorder.take());
+        if let Some(recorder) = recorder.as_deref_mut() {
+            recorder.heard_blocks(dim, &mut self.world);
+        }
         let over = host
             .hub
             .update_guest(conn, |g| {
@@ -116,20 +190,19 @@ impl Game<'_> {
                     }
                     .replayed_tick(keys, sprinting)
                 };
-                let inputs = Turn {
+                let turn = Turn {
                     held,
                     waiting,
                     position: g.position,
                     tolerance,
                     blatant_speed,
                 };
-                let (Some(record), Some(server)) = (g.record.as_deref_mut(), g.motion.as_deref())
-                else {
-                    return None;
-                };
-                turn(record, &mut g.replay, server, inputs, run).0
+                play_turn(g, recorder.as_deref_mut(), dim, turn, tick, run)
             })
             .flatten();
+        if let Some(ac) = host.hub.anticheat.as_deref_mut() {
+            ac.recorder = recorder;
+        }
         // A launch whose spin is over tells the hub nothing more.
         let _ = host.hub.update_guest(conn, |g| {
             if let (Some(launch), Some(record)) = (g.riptide_launch, g.record.as_deref())
@@ -138,7 +211,13 @@ impl Game<'_> {
                 g.riptide_launch = None;
             }
         });
-        if over.is_none() {
+        let recording = host
+            .hub
+            .anticheat
+            .as_deref()
+            .and_then(|ac| ac.recorder.as_deref())
+            .is_some_and(Recorder::recording);
+        if over.is_none() && !recording {
             return;
         }
         // Through the guest list alone: the excuse borrows from it while the recorder takes it.
@@ -156,7 +235,16 @@ impl Game<'_> {
             entities: host.states.as_slice(),
             guests: &host.hub.guests,
         };
-        let (excused, _) = excuse::judge(over.as_ref(), &live, firework, false);
+        let (excused, seen) = excuse::judge(over.as_ref(), &live, firework, recording);
+        if let Some(seen) = seen
+            && let Some(recorder) = host
+                .hub
+                .anticheat
+                .as_deref_mut()
+                .and_then(|ac| ac.recorder.as_deref_mut())
+        {
+            recorder.excuse(conn, tick, &seen);
+        }
         let Some(over) = over else {
             return;
         };

@@ -113,6 +113,11 @@ pub struct ChunkMap {
     recent_deltas: VecDeque<(u64, ChunkMembershipDelta)>,
     /// The resident chunks generation has not placed its animals in yet.
     fresh: FxHashSet<Key>,
+    /// The columns inserted (loaded, or put in place of the resident one) since the anticheat's
+    /// recorder last took them, with their `world::recorder_order`, at most
+    /// `RECORDER_WRITES_KEPT`; kept only while it runs: their blocks changed without a write in
+    /// `World::recorder_writes`.
+    pub recorder_loads: Option<Vec<(Key, u64)>>,
     attachment_observer: Option<Arc<dyn AttachmentObserver>>,
     /// For each column, how many of the 3×3 columns around it (itself
     /// included) are resident; absent when none is. `surrounded` asks one
@@ -143,6 +148,7 @@ impl Default for ChunkMap {
             min_valid_revision: revision,
             recent_deltas: VecDeque::new(),
             fresh: FxHashSet::default(),
+            recorder_loads: None,
             attachment_observer: None,
             near: FxHashMap::default(),
             identity: next_revision(),
@@ -463,6 +469,12 @@ impl ChunkMap {
         }
         let cached = Arc::clone(&chunk);
         let previous = self.columns.insert(key, chunk);
+        if let Some(loads) = &mut self.recorder_loads
+            && loads.len() < crate::world::RECORDER_WRITES_KEPT
+            && !previous.as_ref().is_some_and(|p| Arc::ptr_eq(p, &cached))
+        {
+            loads.push((key, crate::world::recorder_order()));
+        }
         if previous.is_none() {
             for z in key.1 - 1..=key.1 + 1 {
                 for x in key.0 - 1..=key.0 + 1 {

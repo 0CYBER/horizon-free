@@ -6,7 +6,7 @@
 //! section changed is remeshed once.
 use crate::chunk::index;
 use crate::fast_hash::FxHashMap;
-use crate::world::World;
+use crate::world::{RECORDER_WRITES_KEPT, World, recorder_order};
 
 /// A run of one column, resolved: blocks `y0..=y1` of column (x, z) set to
 /// `state` where filter `only` (if any) passes the block there.
@@ -62,6 +62,7 @@ impl World {
     /// goes in `bulk_log` instead, sent whole), no `path_writes` (mobs'
     /// paths are not recomputed for these blocks) and no `light_edits` (the
     /// chunk and its neighbours are lit again whole, through `dirty_light`).
+    /// Only the anticheat recorder's `recorder_writes` takes each block.
     pub fn edit_runs(
         &mut self,
         runs: &[Run],
@@ -132,6 +133,11 @@ impl World {
                         vals[at] = r.state;
                         changed[s] = true;
                         any += 1;
+                        if let Some(writes) = &mut self.recorder_writes
+                            && writes.len() < RECORDER_WRITES_KEPT
+                        {
+                            writes.push(((r.x, yy, r.z), old, r.state, recorder_order()));
+                        }
                         if tracked_memo.get(old, &mut tracked)
                             || tracked_memo.get(r.state, &mut tracked)
                         {
