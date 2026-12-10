@@ -2353,13 +2353,24 @@ impl Game<'_> {
                     host.hub.broadcast(&C::PlayerInfoUpdate(*update));
                 }
                 HostEvent::Joined(conn) => {
-                    // The mods may refuse the login before the player is placed.
+                    // Reject players still inside an escalating anticheat kick cooldown before
+                    // placement or join announcements, stopping auto-reconnect spam.
                     if let Some((uuid, name)) = self
                         .lan
                         .as_ref()
                         .and_then(|host| host.hub.guest(conn))
                         .map(|g| (g.uuid, g.name.clone()))
                     {
+                        if self
+                            .lan
+                            .as_mut()
+                            .is_some_and(|host| host.hub.anticheat_reject_cooldown(conn, uuid))
+                        {
+                            log::info!(
+                                "[Anticheat] Refused {name} during escalating reconnect cooldown"
+                            );
+                            continue;
+                        }
                         let mut cancel = false;
                         let mut reason = None;
                         self.native_player_login(uuid, &name, &mut cancel, &mut reason);

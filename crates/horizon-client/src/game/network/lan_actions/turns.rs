@@ -101,6 +101,8 @@ impl Game<'_> {
     ) -> R {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
         self.leave_guest(swap);
+        // On a panic the record now holds what the turn did before it, as the world does: crash
+        // teardown saves both.
         match result {
             Ok(result) => result,
             Err(payload) => std::panic::resume_unwind(payload),

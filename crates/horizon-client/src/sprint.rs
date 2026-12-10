@@ -76,7 +76,7 @@ impl Conditions {
             }
             && (allow_shallow_water || !self.shallow_water)
     }
-    fn can_start(self, forward: bool) -> bool {
+    pub(crate) fn can_start(self, forward: bool) -> bool {
         !self.sprinting
             && forward
             && self.possible(self.flying)

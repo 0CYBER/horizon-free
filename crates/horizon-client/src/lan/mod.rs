@@ -32,6 +32,8 @@ pub mod equipment_cache;
 pub mod far;
 mod flood;
 pub mod forwarding;
+#[cfg(test)]
+pub(crate) mod fuzz_rng;
 pub mod guest;
 pub mod guest_list;
 pub mod handoff;

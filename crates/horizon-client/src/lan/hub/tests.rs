@@ -1,3 +1,4 @@
+mod anticheat_stream_tests;
 mod block_send_bench;
 mod bundle_sound_tests;
 mod cave_air_tests;
@@ -3807,4 +3808,609 @@ fn online_players_named_is_online_players_filtered_by_name() {
     assert_eq!(conns("alice"), [2, 7]);
     assert_eq!(conns("carol"), [5]);
     assert!(conns("dave").is_empty());
+}
+
+#[test]
+fn blatant_setback_discards_unconsumed_movement() {
+    use crate::lan::prediction::Over;
+
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut config = horizon_anticheat::Config {
+        log: String::new(),
+        strikes: String::new(),
+        ..horizon_anticheat::Config::default()
+    };
+    config.blatant.setback = 1.0;
+    hub.anticheat = Some(Box::new(crate::lan::anticheat::Anticheat::new(config)));
+
+    let conn = hub.guests[0].conn;
+    let trusted = [0.5, 65.0, 0.5];
+    let reported = [1.75, 65.0, 0.5];
+    hub.guests.update(0, |g| {
+        g.load_timeout = 0;
+        g.position = reported;
+        g.previous_position = trusted;
+        g.first_good = trusted;
+        g.moves.push(crate::lan::guest::GuestMove {
+            from: trusted,
+            to: reported,
+            on_ground: false,
+            rests_on_ground: false,
+            boundary: None,
+        });
+        g.moves_from_ground = true;
+        g.moves_origin.boundary = Some(crate::lan::prediction::MoveBoundary::Report(1));
+        g.known_movement = [1.25, 0.0, 0.0];
+        g.movement_this_tick = true;
+        g.client_is_floating = true;
+    });
+
+    let rejected = Over {
+        gross: 1,
+        gross_from: Some(trusted),
+        ..Over::default()
+    };
+    hub.anticheat_prediction(
+        conn,
+        &rejected,
+        reported,
+        Some(crate::lan::prediction::MoveBoundary::Report(1)),
+        "minecraft:overworld",
+        "none",
+    );
+
+    let guest = &hub.guests[0];
+    assert_eq!(guest.position, trusted);
+    assert_eq!(guest.awaiting_teleport.map(|(_, at)| at), Some(trusted));
+    assert!(
+        guest.moves.is_empty(),
+        "the body must not consume the discarded move"
+    );
+    assert_eq!(guest.known_movement, [0.0; 3]);
+    assert!(!guest.movement_this_tick);
+    assert!(guest.on_ground);
+    assert!(!guest.client_is_floating);
+
+    let (id, _) = guest.awaiting_teleport.unwrap();
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    tick_packet(
+        &mut hub,
+        &mut world,
+        S::AcceptTeleportation(play::AcceptTeleportation {
+            id,
+            x: trusted[0],
+            y: trusted[1],
+            z: trusted[2],
+            yaw: 0.0,
+            pitch: 0.0,
+        }),
+    );
+    let next = [trusted[0] + 0.125, trusted[1], trusted[2]];
+    tick_guest_move(&mut hub, &mut world, next, 1);
+    assert_eq!(hub.guests[0].position, next);
+    assert!(hub.guests[0].awaiting_teleport.is_none());
+}
+
+#[test]
+fn blatant_setback_keeps_the_accepted_prefix() {
+    use crate::lan::prediction::Over;
+
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut config = horizon_anticheat::Config {
+        log: String::new(),
+        strikes: String::new(),
+        ..horizon_anticheat::Config::default()
+    };
+    config.blatant.setback = 1.0;
+    hub.anticheat = Some(Box::new(crate::lan::anticheat::Anticheat::new(config)));
+    hub.guests.update(0, |g| g.load_timeout = 0);
+
+    let conn = hub.guests[0].conn;
+    let [x, y, z] = hub.guests[0].position;
+    let anchor = [x + 0.125, y, z];
+    let reported = [x + 0.25, y, z];
+    let mut world = floor_at(0);
+    hub.guests.inbox_mut(0).unwrap().extend([
+        crate::lan::guest::InboxItem::uncredited(S::MovePlayerPos(play::MovePlayerPos {
+            x: anchor[0],
+            y,
+            z,
+            flags: 1,
+        })),
+        crate::lan::guest::InboxItem::uncredited(S::ClientTickEnd(
+            horizon_protocol::packets::Empty,
+        )),
+    ]);
+    tick_guest_move(&mut hub, &mut world, reported, 0);
+    assert_eq!(hub.guests[0].position, reported);
+    assert_eq!(hub.guests[0].moves.len(), 2);
+
+    let rejected = Over {
+        gross: 1,
+        gross_from: Some(anchor),
+        ..Over::default()
+    };
+    hub.anticheat_prediction(
+        conn,
+        &rejected,
+        reported,
+        Some(crate::lan::prediction::MoveBoundary::Report(1)),
+        "minecraft:overworld",
+        "none",
+    );
+
+    let guest = &hub.guests[0];
+    assert_eq!(guest.position, anchor);
+    let [accepted] = guest.moves.as_slice() else {
+        panic!("expected exactly the accepted prefix");
+    };
+    assert_eq!(accepted.from, [x, y, z]);
+    assert_eq!(accepted.to, anchor);
+    assert_eq!(accepted.delta(), [0.125, 0.0, 0.0]);
+    assert!(accepted.on_ground);
+    assert!(!guest.moves_from_ground);
+    assert!(guest.on_ground);
+    assert_eq!(guest.known_movement, [0.125, 0.0, 0.0]);
+    assert!(!guest.movement_this_tick);
+}
+
+fn setback_hub() -> Hub {
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut config = horizon_anticheat::Config {
+        log: String::new(),
+        strikes: String::new(),
+        ..horizon_anticheat::Config::default()
+    };
+    config.blatant.setback = 1.0;
+    hub.anticheat = Some(Box::new(crate::lan::anticheat::Anticheat::new(config)));
+    hub.guests.update(0, |g| g.load_timeout = 0);
+    hub
+}
+
+#[test]
+fn blatant_setback_retains_the_second_visit_to_the_anchor() {
+    use crate::lan::prediction::Over;
+
+    let mut hub = setback_hub();
+    let mut world = floor_at(0);
+    let conn = hub.guests[0].conn;
+    let [x, y, z] = hub.guests[0].position;
+    let anchor = [x + 0.125, y, z];
+    let turn = [x + 0.25, y, z];
+    let tail = [x + 0.375, y, z];
+    for (to, flags) in [(anchor, 0), (turn, 0), (anchor, 1), (tail, 0)] {
+        tick_guest_move(&mut hub, &mut world, to, flags);
+        tick_packet(
+            &mut hub,
+            &mut world,
+            S::ClientTickEnd(horizon_protocol::packets::Empty),
+        );
+    }
+
+    let over = Over {
+        gross: 1,
+        gross_from: Some(anchor),
+        ..Over::default()
+    };
+    hub.anticheat_prediction(
+        conn,
+        &over,
+        tail,
+        Some(crate::lan::prediction::MoveBoundary::Report(3)),
+        "minecraft:overworld",
+        "none",
+    );
+
+    let guest = &hub.guests[0];
+    assert_eq!(guest.position, anchor);
+    assert_eq!(
+        guest.moves.iter().map(|m| m.to).collect::<Vec<_>>(),
+        [anchor, turn, anchor]
+    );
+    assert!(guest.on_ground);
+    assert_eq!(guest.known_movement, [-0.125, 0.0, 0.0]);
+}
+
+#[test]
+fn blatant_setback_restores_support_at_the_start_of_the_queue() {
+    use crate::lan::prediction::Over;
+
+    let mut hub = setback_hub();
+    let mut world = floor_at(0);
+    let conn = hub.guests[0].conn;
+    let [x, y, z] = hub.guests[0].position;
+    let anchor = [x + 0.125, y, z];
+    let tail = [x + 0.25, y, z];
+    tick_guest_move(&mut hub, &mut world, anchor, 1);
+    tick_packet(
+        &mut hub,
+        &mut world,
+        S::ClientTickEnd(horizon_protocol::packets::Empty),
+    );
+    // The guest body already consumed the approach. Its landing had block support.
+    hub.guests.update(0, |g| {
+        g.moves.clear();
+        g.rests_on_ground = true;
+    });
+    tick_guest_move(&mut hub, &mut world, tail, 0);
+    let over = Over {
+        gross: 1,
+        gross_from: Some(anchor),
+        ..Over::default()
+    };
+    hub.anticheat_prediction(
+        conn,
+        &over,
+        tail,
+        Some(crate::lan::prediction::MoveBoundary::Report(1)),
+        "minecraft:overworld",
+        "none",
+    );
+
+    let guest = &hub.guests[0];
+    assert_eq!(guest.position, anchor);
+    assert!(guest.moves.is_empty());
+    assert!(guest.on_ground);
+    assert!(guest.rests_on_ground);
+}
+
+#[test]
+fn blatant_setback_does_not_match_an_older_or_missing_boundary_by_position() {
+    use crate::lan::prediction::{MoveBoundary, Over};
+
+    for boundary in [None, Some(MoveBoundary::Report(1))] {
+        let mut hub = setback_hub();
+        let mut world = floor_at(0);
+        let conn = hub.guests[0].conn;
+        let [x, y, z] = hub.guests[0].position;
+        let anchor = [x + 0.125, y, z];
+        let before = [x + 0.25, y, z];
+        let tail = [x + 0.375, y, z];
+        for (index, to) in [anchor, before, anchor, tail].into_iter().enumerate() {
+            tick_guest_move(&mut hub, &mut world, to, 1);
+            tick_packet(
+                &mut hub,
+                &mut world,
+                S::ClientTickEnd(horizon_protocol::packets::Empty),
+            );
+            if index < 2 {
+                hub.guests.update(0, |g| g.moves.clear());
+            }
+        }
+        let over = Over {
+            gross: 1,
+            gross_from: Some(anchor),
+            ..Over::default()
+        };
+        hub.anticheat_prediction(conn, &over, tail, boundary, "minecraft:overworld", "none");
+        let guest = &hub.guests[0];
+        assert_eq!(guest.position, anchor);
+        assert!(guest.moves.is_empty());
+        assert!(!guest.on_ground);
+        assert!(!guest.rests_on_ground);
+    }
+}
+
+#[test]
+fn blatant_setback_does_not_reuse_the_queue_across_a_confirmed_resync() {
+    use crate::lan::prediction::{MoveBoundary, Over};
+
+    let mut hub = setback_hub();
+    let mut world = floor_at(0);
+    let conn = hub.guests[0].conn;
+    let [x, y, z] = hub.guests[0].position;
+    let anchor = [x + 0.125, y, z];
+    let tail = [x + 0.25, y, z];
+    tick_guest_move(&mut hub, &mut world, anchor, 1);
+    tick_packet(
+        &mut hub,
+        &mut world,
+        S::ClientTickEnd(horizon_protocol::packets::Empty),
+    );
+    hub.resend_teleport(0, None);
+    let (id, _) = hub.guests[0].awaiting_teleport.unwrap();
+    tick_packet(
+        &mut hub,
+        &mut world,
+        S::AcceptTeleportation(play::AcceptTeleportation {
+            id,
+            x: anchor[0],
+            y,
+            z,
+            yaw: 0.0,
+            pitch: 0.0,
+        }),
+    );
+    tick_guest_move(&mut hub, &mut world, tail, 0);
+    assert_eq!(hub.guests[0].moves.len(), 3);
+    let over = Over {
+        gross: 1,
+        gross_from: Some(anchor),
+        ..Over::default()
+    };
+    hub.anticheat_prediction(
+        conn,
+        &over,
+        tail,
+        Some(MoveBoundary::Teleport(1)),
+        "minecraft:overworld",
+        "none",
+    );
+    let guest = &hub.guests[0];
+    assert_eq!(guest.position, anchor);
+    assert!(guest.moves.is_empty());
+    assert!(!guest.on_ground);
+    assert!(!guest.rests_on_ground);
+}
+
+#[test]
+fn blatant_setback_keeps_positionless_landings() {
+    use crate::lan::prediction::Replay;
+    use crate::motion::PlayerMotion;
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::packets::Empty;
+
+    let Some(fixture) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let mut outcomes = Vec::new();
+    for (rotation, coalesced) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut hub = setback_hub();
+        let mut world = floor_at(0);
+        let conn = hub.guests[0].conn;
+        let [x, y, z] = hub.guests[0].position;
+        let start = [x, y, z];
+        let anchor = [x + 0.125, y, z];
+        let tail = [x + 0.375, y, z];
+        hub.guests.update(0, |g| {
+            g.record.get_or_insert_default().teleported(start, false);
+        });
+        let tick_end = |hub: &mut Hub, world: &mut World| {
+            tick_packet(hub, world, S::ClientTickEnd(Empty));
+        };
+
+        tick_packet(
+            &mut hub,
+            &mut world,
+            S::PlayerInput(play::PlayerInput { flags: 1 }),
+        );
+        tick_guest_move(&mut hub, &mut world, anchor, 0);
+        if !coalesced {
+            tick_end(&mut hub, &mut world);
+        }
+        let landing = if rotation {
+            S::MovePlayerRot(play::MovePlayerRot {
+                yaw: 10.0,
+                pitch: 0.0,
+                flags: 1,
+            })
+        } else {
+            S::MovePlayerStatus(play::MovePlayerStatus { flags: 1 })
+        };
+        if rotation {
+            hub.ticks = 5;
+            hub.moves_listened = true;
+        }
+        tick_packet(&mut hub, &mut world, landing);
+        if rotation {
+            assert!(hub.pending_move_report(conn).is_some());
+            hub.resolve_move(conn, true);
+            hub.moves_listened = false;
+        }
+        tick_end(&mut hub, &mut world);
+        tick_end(&mut hub, &mut world); // A quiet tick must keep the agreed landing boundary.
+        tick_guest_move(&mut hub, &mut world, tail, 0);
+        tick_end(&mut hub, &mut world);
+        assert_eq!(hub.guests[0].moves.len(), 3);
+
+        let body = PlayerMotion::new(&fixture.motion, Vec3::new(x, y, z)).unwrap();
+        let (over, agreed, boundary) = hub.guests.update(0, |g| {
+            let record = g.record.as_deref_mut().unwrap();
+            let restart = record.take_restart().unwrap();
+            let mut replay = Replay::new(&body, &restart);
+            replay.restart(&restart);
+            // A simplified model that agrees at the landing but misses the next ordinary step.
+            let over = replay
+                .catch_up_with(record, &body, f64::INFINITY, 0.25, |body, _, _| {
+                    body.ground.on_ground = true;
+                    body.position.x = anchor[0];
+                    Ok(())
+                })
+                .unwrap();
+            (over, replay.agreed(), replay.blatant_boundary())
+        });
+        assert_eq!(over.gross, 1);
+        assert_eq!(over.gross_from, Some(anchor));
+        hub.anticheat_prediction(conn, &over, agreed, boundary, "minecraft:overworld", "none");
+
+        let guest = &hub.guests[0];
+        assert_eq!(guest.position, anchor);
+        let last = guest.moves.last().map(|m| (m.delta(), m.on_ground));
+        outcomes.push((
+            rotation,
+            coalesced,
+            guest.moves.len(),
+            guest.on_ground,
+            last,
+        ));
+    }
+    let landing = Some(([0.0; 3], true));
+    assert_eq!(
+        outcomes,
+        [
+            (true, false, 2, true, landing),
+            (false, false, 2, true, landing),
+            (true, true, 2, true, landing),
+            (false, true, 2, true, landing),
+        ]
+    );
+}
+
+#[test]
+fn blatant_setback_keeps_a_command_teleport_pending() {
+    use crate::lan::prediction::Over;
+
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut config = horizon_anticheat::Config {
+        log: String::new(),
+        strikes: String::new(),
+        ..horizon_anticheat::Config::default()
+    };
+    config.blatant.setback = 1.0;
+    hub.anticheat = Some(Box::new(crate::lan::anticheat::Anticheat::new(config)));
+
+    let conn = hub.guests[0].conn;
+    let before = hub.guests[0].position;
+    let destination = [1000.5, 64.0, 1000.5];
+    hub.teleport_command(0, destination, [false; 3]);
+    let pending = hub.guests[0].awaiting_teleport;
+
+    let rejected = Over {
+        gross: 1,
+        gross_from: Some(before),
+        ..Over::default()
+    };
+    hub.anticheat_prediction(conn, &rejected, before, None, "minecraft:overworld", "none");
+
+    assert_eq!(hub.guests[0].position, destination);
+    assert_eq!(hub.guests[0].awaiting_teleport, pending);
+}
+
+/// A level change or a respawn gives the client a new player, which uses nothing
+/// (ClientPacketListener.handleRespawn): the Riptide charge, the launch and the use the hub heard
+/// were the old player's, and the replay slows the new one by none of them. Nor does it spin the
+/// new one: the old player's launch, played or still in the record when the level changes (heard
+/// with the portal), is gone from the first move after the change.
+#[test]
+fn a_level_change_and_a_respawn_end_the_use_the_hub_heard() {
+    use crate::lan::prediction::launch::{Charge, Launch, Told};
+    use crate::lan::prediction::record::Record;
+    use crate::lan::prediction::turn::{Turn, turn};
+    use crate::motion::PlayerMotion;
+    use horizon_core::geometry::Vec3;
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let mut next_entity = 2;
+    let border = crate::worldborder::WorldBorder::default();
+    let ctx = TickCtx {
+        sea_level: 63,
+        world: &mut world,
+        entities: &[],
+        next_entity: &mut next_entity,
+        spawn: [0.5, 64.0, 0.5],
+        spawn_angle: [0.0; 2],
+        spawn_dimension: "minecraft:overworld",
+        difficulty: 2,
+        difficulty_locked: false,
+        clock_rate: 1.0,
+        tick_rate: 20.0,
+        tick_frozen: false,
+        tick_steps: Default::default(),
+        collision: None,
+        border: &border,
+        streaming: None,
+    };
+    let fixture = crate::test_fixtures::vanilla();
+    let (from, to) = ([0.5, 70.0, 0.5], [100.5, 49.0, 0.5]);
+    let at = |position| Turn {
+        held: false,
+        waiting: false,
+        position,
+        tolerance: f64::INFINITY,
+        blatant_speed: f64::INFINITY,
+    };
+    // Blocks play no part: each run moves the body by its velocity. The spin of each run after the
+    // change, which starts at `to`.
+    let spins = std::cell::RefCell::new(Vec::new());
+    let run = |body: &mut PlayerMotion, _: crate::sprint::Keys, _: bool| {
+        if body.position.distance(Vec3::new(to[0], to[1], to[2])) < 1.0 {
+            spins.borrow_mut().push(body.auto_spin_attack_ticks);
+        }
+        body.position = body.position.add_vector(body.velocity);
+        Ok(())
+    };
+    let raise = |hub: &mut Hub, played: bool| {
+        hub.guests.update(0, |g| {
+            g.riptide_charge = Some(Charge {
+                since: 0,
+                level: 3,
+                off_hand: false,
+                wet: true,
+            });
+            g.riptide_launch = Some(Told {
+                at: 0,
+                level: 3,
+                lift: false,
+                from: g.position,
+                look: None,
+            });
+            g.heard_use = Some(false);
+            // The replay, with a launch let go at `from`.
+            let Some(f) = fixture else {
+                return;
+            };
+            let server =
+                PlayerMotion::new(&f.motion, Vec3::new(from[0], from[1], from[2])).unwrap();
+            let mut record = Box::new(Record::default());
+            record.teleported(from, false);
+            let mut replay = None;
+            let _ = turn(&mut record, &mut replay, &server, at(from), run);
+            // The push's tick, where the launch takes it.
+            let push = Launch::new(3, 0.0, -80.0, false).push();
+            let pushed = [from[0] + push[0], from[1] + push[1], from[2] + push[2]];
+            record.released();
+            record.moved(Some(pushed), Some((0.0, -80.0)), 0);
+            record.tick_end(0, false);
+            record.launched(3, false);
+            if played {
+                let _ = turn(&mut record, &mut replay, &server, at(from), run);
+            }
+            (g.record, g.replay, g.motion) = (Some(record), replay, Some(Box::new(server)));
+        });
+    };
+    // The client accepts the teleport to `to` and moves once there.
+    let first_move = |hub: &mut Hub| {
+        spins.borrow_mut().clear();
+        hub.guests.update(0, |g| {
+            let (Some(record), Some(server)) = (g.record.as_deref_mut(), g.motion.as_deref())
+            else {
+                return;
+            };
+            record.teleported(to, false);
+            record.moved(Some(to), Some((0.0, 0.0)), 1);
+            record.tick_end(0, false);
+            let _ = turn(record, &mut g.replay, server, at(to), run);
+        });
+        spins.take()
+    };
+    let spun = |spins: Vec<i32>, what: &str| {
+        if fixture.is_some() {
+            assert!(
+                !spins.is_empty() && spins.iter().all(|&s| s == 0),
+                "{what}: the first move after it spun {spins:?}"
+            );
+        }
+    };
+    let left = |hub: &Hub| {
+        let g = &hub.guests[0];
+        (
+            g.riptide_charge.is_some(),
+            g.riptide_launch.is_some(),
+            g.heard_use.is_some(),
+        )
+    };
+    for played in [true, false] {
+        for portal in [false, true] {
+            raise(&mut hub, played);
+            hub.change_level(0, to, 0.0, None, portal, 0, &ctx);
+            let what = format!("portal {portal}, the launch played {played}");
+            assert_eq!(left(&hub), (false, false, false), "{what}");
+            spun(first_move(&mut hub), &what);
+        }
+        raise(&mut hub, played);
+        hub.respawn(0, to, None, &ctx);
+        let what = format!("respawn, the launch played {played}");
+        assert_eq!(left(&hub), (false, false, false), "{what}");
+        spun(first_move(&mut hub), &what);
+    }
 }

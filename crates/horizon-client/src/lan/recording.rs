@@ -2,6 +2,7 @@
 //! prediction runs, each guest's client ticks (its moves, and its pongs to the ping that ends each server
 //! tick) go into its record (`lan::prediction::record`), which the engine's movement replay plays again.
 use super::hub::Hub;
+use super::prediction::record::Worn;
 use horizon_anticheat::Check;
 
 impl Hub {
@@ -9,7 +10,7 @@ impl Hub {
     pub fn recording(&self) -> bool {
         self.anticheat
             .as_deref()
-            .is_some_and(|ac| ac.config.runs(Check::Prediction))
+            .is_some_and(|ac| ac.config.runs(Check::Prediction) || ac.config.runs(Check::Blatant))
     }
 
     /// A move packet from guest `i`, as it came: the prediction's record of the client tick.
@@ -58,9 +59,21 @@ impl Hub {
             );
             // The ping below goes to the players in the world.
             let placed = g.placed;
+            let dead = g.dead;
             if let Some(record) = g.record.as_deref_mut() {
-                for change in changes {
+                for (change, worn) in changes {
                     record.changed(ticks, change);
+                    if let Some(worn) = worn {
+                        record.wore(worn);
+                    }
+                }
+                if dead {
+                    record.made_anew();
+                } else if !record.started()
+                    && let Some(body) = g.motion.as_deref()
+                {
+                    record.start(Worn::Attributes(Box::new(body.attributes.clone())));
+                    record.start(Worn::Effects(body.status.clone()));
                 }
                 if placed {
                     record.pinged(ticks);

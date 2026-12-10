@@ -396,6 +396,8 @@ impl Game<'_> {
         if host.hub.guests[gi].spectator() {
             return Ok(false);
         }
+        // What the anticheat makes of a Riptide trident raised, whatever the server's copy does.
+        self.guest_riptide_used(conn, hand == Hand::Off);
         // handleUseItem: the client's rotation (Mth.wrapDegrees, then
         // absSnapRotationTo, which sends nothing back), then the item alone. What it looked at a
         // moment ago (a block, a mob) is UseItemOn's or Interact's.

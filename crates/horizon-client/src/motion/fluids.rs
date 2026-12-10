@@ -100,7 +100,7 @@ pub struct PlayerFluids {
     /// `Entity.wasEyeInWater`.
     pub was_eye_in_water: bool,
     /// Edited admission for the previous eye sample, or the vanilla answer when absent.
-    previous_swimmable_eye: Option<bool>,
+    pub(crate) previous_swimmable_eye: Option<bool>,
     /// `Entity.firstTick`: no splash, and no lava, until the first base tick ends.
     pub first_tick: bool,
     /// The dimension's `FAST_LAVA` (the Nether), set by the game.

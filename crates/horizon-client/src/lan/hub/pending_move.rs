@@ -15,6 +15,10 @@
 //! correction a veto sends is not heard either.
 
 use super::{HostEvent, Hub};
+use crate::lan::{
+    guest::{GuestMove, MoveOrigin},
+    prediction::MoveBoundary,
+};
 
 /// How many ticks a report may stay pending, the tick it was held at the first of them: it can be
 /// ruled on up to the 20th tick, and the 21st finds it out of time, dropped with the correction and
@@ -159,7 +163,7 @@ impl Hub {
             events.push(HostEvent::PlayerMove(conn));
             return;
         }
-        self.commit_move(i, m, events);
+        self.commit_move(i, m, hearing, events);
         // Committed in place: the baseline follows it, except on a teleport's confirmation, which
         // leaves it at the teleport's destination.
         if hearing != Hearing::Confirmation {
@@ -219,7 +223,14 @@ impl Hub {
     }
 
     /// `handlePlayerPositionChange`'s commit: the report becomes the player's state.
-    fn commit_move(&mut self, i: usize, m: Accepted, events: &mut Vec<HostEvent>) {
+    fn commit_move(
+        &mut self,
+        i: usize,
+        m: Accepted,
+        hearing: Hearing,
+        events: &mut Vec<HostEvent>,
+    ) {
+        let recording = self.recording();
         let Accepted {
             to,
             yaw,
@@ -232,6 +243,27 @@ impl Hub {
             ..
         } = m;
         self.guests.update_nameless(i, |g| {
+            if g.moves.is_empty() {
+                g.moves_from_ground = g.on_ground;
+                g.moves_origin = MoveOrigin {
+                    boundary: g
+                        .movement_boundary
+                        .filter(|&(_, at)| at == g.position)
+                        .map(|(boundary, _)| boundary),
+                    teleport: g.teleport_counter,
+                    rests_on_ground: g.rests_on_ground,
+                };
+            }
+            let boundary = g
+                .record
+                .as_deref()
+                .filter(|_| recording)
+                .and_then(|r| match hearing {
+                    Hearing::Heard => r.report_boundary(to, m.has_position),
+                    Hearing::Confirmation => Some(MoveBoundary::Teleport(r.ended())),
+                    Hearing::Crossing => None,
+                });
+            g.movement_boundary = boundary.map(|boundary| (boundary, to));
             g.client_is_floating = floating;
             g.hover_excused = hover_excused;
             g.glide_support = glide_support;
@@ -241,9 +273,6 @@ impl Hub {
             // ServerChunkCache.move: its pairs are checked again.
             g.moved = true;
             let moved = [0, 1, 2].map(|k| g.position[k] - g.previous_position[k]);
-            if g.moves.is_empty() {
-                g.moves_from_ground = g.on_ground;
-            }
             let on_ground = flags & 1 != 0;
             if g.on_ground && !on_ground && moved[1] > 0.0 && !g.spectator() {
                 events.push(HostEvent::Jump {
@@ -252,7 +281,13 @@ impl Hub {
                     yaw: g.yaw,
                 });
             }
-            g.moves.push((moved, on_ground));
+            g.moves.push(GuestMove {
+                from: g.previous_position,
+                to,
+                on_ground,
+                rests_on_ground: stands,
+                boundary,
+            });
             g.known_movement = moved;
             g.movement_this_tick = true;
             g.yaw = yaw;
@@ -351,7 +386,7 @@ impl Hub {
             return;
         }
         let mut events = Vec::new();
-        self.commit_move(i, p.report, &mut events);
+        self.commit_move(i, p.report, Hearing::Heard, &mut events);
         self.pending_kicks.extend(events);
     }
 }

@@ -402,3 +402,7 @@ mod fall_sound_tests;
 #[cfg(test)]
 #[path = "tests/player_cramming_tests.rs"]
 mod player_cramming_tests;
+
+#[cfg(test)]
+#[path = "tests/riptide_decided_tests.rs"]
+mod riptide_decided_tests;

@@ -361,6 +361,9 @@ impl Game<'_> {
                 }
                 // RELEASE_USE_ITEM: ServerPlayer.releaseUsingItem.
                 6 => {
+                    // What the anticheat makes of a Riptide trident let go, before the server's
+                    // copy decides for itself.
+                    self.guest_riptide_released(conn);
                     self.as_guest(conn, |g| {
                         g.release_using_item();
                     });
@@ -426,6 +429,12 @@ impl Game<'_> {
                         std::mem::swap(&mut g.inventory[slot], &mut g.offhand);
                         if let Some((to_main, to_off)) = chosen {
                             (g.inventory[slot], g.offhand) = (to_main, to_off);
+                        }
+                        // A Riptide charge goes on only with a trident still in its hand.
+                        if g.riptide_charge
+                            .is_some_and(|c| Self::charged_trident(g, &c).is_none())
+                        {
+                            g.riptide_charge = None;
                         }
                         (g.offhand.clone(), g.inventory[slot].clone())
                     });
@@ -514,7 +523,17 @@ impl Game<'_> {
                 };
                 {
                     let value = p.slot as usize;
-                    host.hub.guests.update(gi, |guest| guest.selected = value);
+                    host.hub.guests.update(gi, |guest| {
+                        guest.selected = value;
+                        // A Riptide charge in the main hand goes on only with a trident in the
+                        // slot now held.
+                        if guest
+                            .riptide_charge
+                            .is_some_and(|c| Self::charged_trident(guest, &c).is_none())
+                        {
+                            guest.riptide_charge = None;
+                        }
+                    });
                 }
                 if changed {
                     self.native_player_switch_hotbar_slot_post(
@@ -560,6 +579,8 @@ impl Game<'_> {
                 host.hub.ack(conn, p.sequence);
                 let hand = if p.hand == 1 { Hand::Off } else { Hand::Main };
                 let _ = self.guest_use_item(conn, gi, hand, Some((p.yaw, p.pitch)));
+                // What the use slows, for the prediction's replay of the tick it came in.
+                self.guest_use_judged(conn, p.sequence);
             }
             S::Attack(p) => {
                 let _ = self.guest_attack(conn, gi, p.id);

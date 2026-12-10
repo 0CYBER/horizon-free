@@ -1,11 +1,13 @@
 //! The movement prediction's replay on the server (`lan::prediction`): each guest's client ticks
 //! played again with the client's own movement code, in the guest's level.
 use super::Game;
-use horizon_client::lan::entity::EntityState;
+use horizon_client::items::ItemStack;
 use horizon_client::lan::guest::Guest;
-use horizon_client::lan::prediction::{Replay, near, slack};
+use horizon_client::lan::prediction::excuse::{self, Live};
+use horizon_client::lan::prediction::launch::{Charge, Told};
+use horizon_client::lan::prediction::turn::{Turn, turn};
 use horizon_client::motion::{MotionWorld, PlayerMotion};
-use horizon_client::world::World;
+use horizon_core::geometry::Vec3;
 
 impl Game<'_> {
     /// Guest `conn`'s client ticks since the server's last tick, played again, before the server
@@ -17,31 +19,59 @@ impl Game<'_> {
         if !host.hub.recording() {
             return;
         }
-        let tolerance = host
-            .hub
-            .anticheat
-            .as_deref()
-            .map_or(f64::INFINITY, |ac| ac.config.prediction.tolerance);
-        // The item the guest is using (eating, a bow, a shield): its client moves at the item's
-        // `use_effects` speed (ItemUseModifier, 0.2 for most), and may not sprint. The server's copy
-        // of a guest doesn't follow it (Game.sync_player_body is the window's player's), so the
-        // replay walked a guest eating at full speed: 0.173 blocks a tick off, the live log's most
-        // common flag.
-        let item_use = host
+        let (tolerance, blatant_speed) =
+            host.hub
+                .anticheat
+                .as_deref()
+                .map_or((f64::INFINITY, f64::INFINITY), |ac| {
+                    let tol = if ac.config.runs(horizon_anticheat::Check::Prediction) {
+                        ac.config.prediction.tolerance
+                    } else {
+                        f64::INFINITY
+                    };
+                    let speed = if ac.config.runs(horizon_anticheat::Check::Blatant) {
+                        ac.config.blatant.speed
+                    } else {
+                        f64::INFINITY
+                    };
+                    (tol, speed)
+                });
+        // What the log says of it: the item and the server's ticks of the use.
+        let mut using = host
             .play
             .get(&conn)
             .and_then(|play| play.using())
-            .and_then(|(slot, _)| {
+            .and_then(|(slot, ticks)| {
                 let g = host.hub.guest(conn)?;
                 let stack = if slot == super::shield::OFFHAND_SLOT {
                     g.offhand.as_ref()
                 } else {
                     g.inventory.get(slot)?.as_ref()
                 }?;
-                self.res.items().get(&stack.item)
+                Some(format!("{} {ticks}", stack.item))
             })
-            .map(|item| (item.use_speed, !item.can_sprint));
-        let Some(over) = host
+            .unwrap_or_else(|| "none".to_owned());
+        // A charge whose hand no longer holds a trident is over on the client: the stack taken,
+        // or another put in its place.
+        let _ = host.hub.update_guest(conn, |g| {
+            if g.riptide_charge
+                .is_some_and(|c| Self::charged_trident(g, &c).is_none())
+            {
+                g.riptide_charge = None;
+            }
+        });
+        let item_use = self.guest_use_slowdown(conn);
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        if item_use.is_some()
+            && host.play.get(&conn).and_then(|play| play.using()).is_none()
+            && let Some(charge) = host.hub.guest(conn).and_then(|g| g.riptide_charge)
+        {
+            using = format!("minecraft:trident (the client's, riptide {})", charge.level);
+        }
+        let dim = self.dim.id();
+        let over = host
             .hub
             .update_guest(conn, |g| {
                 // What moves the player isn't its own movement (a vehicle, a bed), or the server holds it:
@@ -68,11 +98,7 @@ impl Game<'_> {
                     motion.item_use_speed = item_use.map(|(speed, _)| speed);
                     motion.item_use_slows_sprint = item_use.is_some_and(|(_, slows)| slows);
                 }
-                let (Some(record), Some(server)) = (g.record.as_deref_mut(), g.motion.as_deref())
-                else {
-                    return None;
-                };
-                let mut run = |body: &mut PlayerMotion, keys, sprinting| {
+                let run = |body: &mut PlayerMotion, keys, sprinting| {
                     // Game.sync_player_body's part that depends on the blocks.
                     body.nudge = super::closest_space_nudge(body, &self.world, self.res.facts());
                     MotionWorld {
@@ -90,52 +116,51 @@ impl Game<'_> {
                     }
                     .replayed_tick(keys, sprinting)
                 };
-                if let Some(restart) = record.take_restart() {
-                    // What the client keeps through a teleport (its jump delay, a glide...) is the last
-                    // replay's, once it has played the ticks before it. The client's motion through the
-                    // teleport is its own (an End gateway's), and a replay that was excused when the teleport
-                    // came may be off in what it can't see: either way the replay finds the client again.
-                    let mut excused = restart.kept_motion;
-                    let mut replay = g
-                        .replay
-                        .take()
-                        .and_then(|mut replay| {
-                            let finished = replay.finish(record, server, &restart, &mut run);
-                            excused |= replay.excused();
-                            finished.then_some(replay)
-                        })
-                        .unwrap_or_else(|| Box::new(Replay::new(server, &restart)));
-                    replay.restart(&restart);
-                    if excused {
-                        replay.excuse();
-                    }
-                    g.replay = Some(replay);
-                }
-                if held {
-                    g.replay = None;
-                    return None;
-                }
-                let replay = g.replay.as_deref_mut()?;
-                // Rebase missing or unplayable history, excused until the moves agree.
-                let Some(over) = replay.catch_up(record, server, tolerance, &mut run) else {
-                    g.replay = Some(Box::new(Replay::rebased(server, g.position, record)));
+                let inputs = Turn {
+                    held,
+                    waiting,
+                    position: g.position,
+                    tolerance,
+                    blatant_speed,
+                };
+                let (Some(record), Some(server)) = (g.record.as_deref_mut(), g.motion.as_deref())
+                else {
                     return None;
                 };
-                if over.ticks == 0 || waiting {
-                    return None;
-                }
-                Some(over)
+                turn(record, &mut g.replay, server, inputs, run).0
             })
-            .flatten()
-        else {
+            .flatten();
+        // A launch whose spin is over tells the hub nothing more.
+        let _ = host.hub.update_guest(conn, |g| {
+            if let (Some(launch), Some(record)) = (g.riptide_launch, g.record.as_deref())
+                && launch.over(record.ended())
+            {
+                g.riptide_launch = None;
+            }
+        });
+        if over.is_none() {
+            return;
+        }
+        // Through the guest list alone: the excuse borrows from it while the recorder takes it.
+        let guests = &host.hub.guests;
+        let Some(g) = guests.connection_index(conn).and_then(|i| guests.get(i)) else {
             return;
         };
-        let g = host.hub.guest(conn).expect("found above");
-        // A client that hasn't said it loaded the level is still on its loading screen, where it
-        // doesn't move (the server stopped waiting for it after 60 ticks): the replay falls or drifts
-        // where it stands. Its first move counts as any other.
-        let loading = g.loading && !over.moved;
-        if loading || excused(g, &self.world, host.states.as_slice(), &host.hub.guests) {
+        let firework = self
+            .rockets
+            .iter()
+            .any(|r| r.attached && r.guest == Some(conn));
+        let live = Live {
+            g,
+            world: &self.world,
+            entities: host.states.as_slice(),
+            guests: &host.hub.guests,
+        };
+        let (excused, _) = excuse::judge(over.as_ref(), &live, firework, false);
+        let Some(over) = over else {
+            return;
+        };
+        if excused {
             let _ = host.hub.update_guest(conn, |g| {
                 if let Some(replay) = g.replay.as_deref_mut() {
                     replay.excuse();
@@ -143,103 +168,215 @@ impl Game<'_> {
             });
             return;
         }
-        let agreed = g.replay.as_deref().expect("played above").agreed();
-        let events = host.hub.anticheat_prediction(conn, &over, agreed);
+        let g = host.hub.guest(conn).expect("found above");
+        let replay = g.replay.as_deref().expect("played above");
+        let (agreed, boundary) = (replay.agreed(), replay.blatant_boundary());
+        let events = host
+            .hub
+            .anticheat_prediction(conn, &over, agreed, boundary, dim, &using);
         for event in events {
             self.lan_log_event(event);
         }
     }
-}
 
-/// Whether guest `g`'s last moves may be off for a reason the replay can't play yet: an entity near
-/// it (a push, a boat or shulker to stand on, a firework it flies with); a block change near it the
-/// server hasn't sent yet (one sent but unseen, or an entity gone that the client may still have, the
-/// replay excuses itself); a moving piston; a chunk around it the client doesn't have; a riptide
-/// launch (the trident's push is the client's own); a glide's landing where the server's collision
-/// supports the player (a vanilla client glides on after it until the server's flag reaches it,
-/// while the replay ends the glide a tick after it). A glide in the air counts as any move, a new
-/// one in that window too.
-fn excused(g: &Guest, world: &World, entities: &[EntityState], guests: &[Guest]) -> bool {
-    if (g.fall_flying && g.glide_support) || (!g.fall_flying && g.glide_landing > 0) {
-        return true;
+    /// Whether guest `conn`'s client may be wet (`Entity.isInWaterOrRain`) by the server's own
+    /// blocks and weather: the server's copy as it last ticked, rain where the client says it is,
+    /// or water where it says it is or was a tick before. The client's own contact is the one of
+    /// its last tick; the server's copy has the one of the server's.
+    fn guest_may_be_wet(&mut self, conn: u32) -> bool {
+        let Some(previous) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .map(|g| g.previous_position)
+        else {
+            return false;
+        };
+        self.as_guest(conn, |game| {
+            if game.in_water_or_rain() {
+                return true;
+            }
+            let Some(player) = game.player.as_ref() else {
+                return false;
+            };
+            // A copy, so the look changes nothing of the player's own body.
+            let mut probe = player.clone();
+            let here = probe.position;
+            [here, Vec3::new(previous[0], previous[1], previous[2])]
+                .into_iter()
+                .any(|at| {
+                    probe.position = at;
+                    let _ = MotionWorld {
+                        entities: &[],
+                        player: &mut probe,
+                        scene: &mut game.world,
+                        assets: &game.pack.assets,
+                        collision_binding: game.collision,
+                        resources: game.motion,
+                        health: &game.health_resources,
+                        loop_context: &game.loop_context,
+                        damage_hooks: &game.damage_hooks,
+                        tag_items: Some(world_items!(game)),
+                        block_registries: Some(&game.pack.block_registries),
+                    }
+                    .update_fluids();
+                    probe.events.clear();
+                    probe.fluids.was_touching_water
+                })
+        })
+        .unwrap_or(false)
     }
-    let at = g.position;
-    let slack = slack(std::array::from_fn(|i| at[i] - g.previous_position[i]));
-    let unsent = world
-        .block_log
-        .iter()
-        .flatten()
-        .chain(&world.block_log_held)
-        .any(|&(x, y, z)| near(at, [x, y, z], slack));
-    let pistons = world
-        .moving_pistons
-        .iter()
-        .any(|&(p, _)| near(at, p, slack));
-    // A client doesn't move in a chunk it doesn't have.
-    let (cx, cz) = ((at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4);
-    let unloaded =
-        (-1..=1).any(|dx| (-1..=1).any(|dz| !g.sent_chunks.contains(&(cx + dx, cz + dz))));
-    let riptide = g
-        .motion
-        .as_deref()
-        .is_some_and(|m: &PlayerMotion| m.auto_spin_attack_ticks > 0);
-    let entity = entity_near(entities, g.entity_id, at, slack);
-    let player = player_near(g, guests, at, slack);
-    unsent || pistons || unloaded || riptide || entity || player
-}
 
-/// Whether another player in guest `g`'s level is close to `at`. A spectator moves no one: it pushes
-/// no one (Player.tick sets its noPhysics, and Entity.push stops at a pusher that has it), no one
-/// stands on a player, and the server doesn't even show it to a client that isn't a spectator
-/// (ServerPlayer.broadcastToPlayer). A client that still had the player when it turned spectator
-/// lost an entity near it, which the replay excuses on its own (`Record::entity_gone`).
-fn player_near(g: &Guest, guests: &[Guest], at: [f64; 3], slack: f64) -> bool {
-    guests.iter().any(|o| {
-        o.conn != g.conn
-            && o.placed
-            && !o.spectator()
-            && o.dimension == g.dimension
-            && close(at, slack, o.position)
-    })
-}
+    /// The trident in the hand a Riptide charge was raised with, while the client still charges
+    /// it: a use goes on only while that hand holds the same item (`LivingEntity.updatingUsingItem`),
+    /// so another slot, the hands swapped or the stack taken ends it, and another trident there
+    /// goes on with it.
+    pub(super) fn charged_trident<'g>(g: &'g Guest, charge: &Charge) -> Option<&'g ItemStack> {
+        let stack = if charge.off_hand {
+            g.offhand.as_ref()
+        } else {
+            g.inventory.get(g.selected)?.as_ref()
+        }?;
+        (&*stack.item == "minecraft:trident").then_some(stack)
+    }
 
-/// Whether `p` is in the box around `at` that a player's moves are excused for.
-fn close(at: [f64; 3], slack: f64, p: [f64; 3]) -> bool {
-    let r = 3.0 + slack;
-    (p[0] - at[0]).abs() <= r
-        && (p[2] - at[2]).abs() <= r
-        && (-3.0 - slack..=4.0 + slack).contains(&(p[1] - at[1]))
-}
+    /// The item guest `conn` uses, as its client moves with it: the item's `use_effects` speed
+    /// (ItemUseModifier, 0.2 for most), and whether it may not sprint. The server's copy of a guest
+    /// doesn't follow it (Game.sync_player_body is the window's player's), so the replay walked a
+    /// guest eating at full speed: 0.173 blocks a tick off, the live log's most common flag. A
+    /// Riptide trident the client raised that the server's copy didn't (its water contact is a tick
+    /// old) is in use all the same, while that hand holds it.
+    fn guest_use_slowdown(&self, conn: u32) -> Option<(f32, bool)> {
+        let host = self.lan.as_ref()?;
+        let g = host.hub.guest(conn)?;
+        let server = host
+            .play
+            .get(&conn)
+            .and_then(|play| play.using())
+            .and_then(|(slot, _)| {
+                let stack = if slot == super::shield::OFFHAND_SLOT {
+                    g.offhand.as_ref()
+                } else {
+                    g.inventory.get(slot)?.as_ref()
+                }?;
+                self.res.items().get(&stack.item)
+            });
+        let item = server.or_else(|| {
+            g.riptide_charge
+                .filter(|c| c.wet && Self::charged_trident(g, c).is_some())?;
+            self.res.items().get("minecraft:trident")
+        })?;
+        Some((item.use_speed, !item.can_sprint))
+    }
 
-/// Whether an entity in `entities` other than the guest's own (`own`) is close to `at`. The
-/// distance test runs first: most entities are far, and the kind is a string compare. Items and
-/// experience orbs neither push nor hold anyone up, and neither do the entities that keep `Entity`'s
-/// `isPushable` and `canBeCollidedWith` (both false) and move no one on the client: paintings, item
-/// frames, markers, displays, interactions and leash knots. The list holds the player itself.
-fn entity_near(entities: &[EntityState], own: i32, at: [f64; 3], slack: f64) -> bool {
-    entities.iter().any(|e| {
-        close(at, slack, e.position)
-            && e.id != own
-            && !matches!(
-                e.kind.as_str(),
-                "minecraft:item"
-                    | "minecraft:experience_orb"
-                    | "minecraft:painting"
-                    | "minecraft:item_frame"
-                    | "minecraft:glow_item_frame"
-                    | "minecraft:marker"
-                    | "minecraft:block_display"
-                    | "minecraft:item_display"
-                    | "minecraft:text_display"
-                    | "minecraft:interaction"
-                    | "minecraft:leash_knot"
-            )
-    })
+    /// What the server made of guest `conn`'s use packet `sequence`, once it handled it: the
+    /// record's tick of that use slows as the item now in use does ([`Self::guest_use_slowdown`]),
+    /// or not at all.
+    pub(super) fn guest_use_judged(&mut self, conn: u32, sequence: i32) {
+        let slowed = self.guest_use_slowdown(conn);
+        if let Some(host) = self.lan.as_mut() {
+            let _ = host.hub.update_guest(conn, |g| {
+                if let Some(record) = g.record.as_deref_mut() {
+                    record.judged(sequence, slowed);
+                }
+            });
+        }
+    }
+
+    /// ServerboundUseItemPacket from guest `conn` for `off_hand` or the main hand, before the
+    /// server's own use: a Riptide trident there, not one use from breaking (`TridentItem.use`),
+    /// is a charge the client may have started. Any other use ends one (a client that charges
+    /// sends no second use: one that was refused sends the next four ticks later, and the charge
+    /// starts again from it).
+    pub(super) fn guest_riptide_used(&mut self, conn: u32, off_hand: bool) {
+        let level = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .and_then(|g| {
+                if off_hand {
+                    g.offhand.as_ref()
+                } else {
+                    g.inventory.get(g.selected)?.as_ref()
+                }
+            })
+            .filter(|stack| {
+                &*stack.item == "minecraft:trident"
+                    && stack.damage < self.trident_max_damage(stack).saturating_sub(1)
+            })
+            .map_or(0, |stack| stack.enchantment_level("minecraft:riptide"));
+        let wet = level > 0 && self.guest_may_be_wet(conn);
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        let _ = host.hub.update_guest(conn, |g| {
+            // Counted from the tick the hub heard the use in.
+            let since = g.record.as_deref().and_then(|record| record.used_at());
+            g.riptide_charge = since.filter(|_| level > 0).map(|since| Charge {
+                since,
+                level: level.min(255) as u8,
+                off_hand,
+                wet,
+            });
+        });
+    }
+
+    /// ServerboundPlayerActionPacket RELEASE_USE_ITEM from guest `conn`, before the server's own
+    /// release: the charge ends, in a launch the client may have made when it lasted
+    /// (`Charge::full`) and was raised wet, a Riptide trident is still in that hand
+    /// ([`Self::charged_trident`]) and not one use from breaking, the player rides nothing and may
+    /// be wet. The launch is that trident's level. Whether the server's copy spins is its own
+    /// matter.
+    pub(super) fn guest_riptide_released(&mut self, conn: u32) {
+        let Some(charge) = self
+            .lan
+            .as_mut()
+            .and_then(|host| host.hub.update_guest(conn, |g| g.riptide_charge.take()))
+            .flatten()
+        else {
+            return;
+        };
+        let level = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .filter(|g| charge.wet && g.vehicle.is_none())
+            .and_then(|g| Self::charged_trident(g, &charge))
+            .filter(|stack| stack.damage < self.trident_max_damage(stack).saturating_sub(1))
+            .map_or(0, |stack| stack.enchantment_level("minecraft:riptide"));
+        if level == 0 || !self.guest_may_be_wet(conn) {
+            return;
+        }
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        let _ = host.hub.update_guest(conn, |g| {
+            // The tick the hub heard the release in.
+            let Some(at) = g.record.as_deref().and_then(|record| record.released_at()) else {
+                return;
+            };
+            if charge.full(at) {
+                let (level, lift) = (level.min(255) as u8, g.on_ground);
+                g.riptide_launch = Some(Told {
+                    at,
+                    level,
+                    lift,
+                    from: g.position,
+                    look: None,
+                });
+                if let Some(record) = g.record.as_deref_mut() {
+                    record.launched(level, lift);
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use horizon_client::lan::entity::EntityState;
+    use horizon_client::lan::guest::Guest;
+    use horizon_client::lan::prediction::excuse::{entity_near, player_near};
 
     /// The scan `excused` ran over the entities before `entity_near`, verbatim.
     fn old_entity(entities: &[EntityState], own: i32, at: [f64; 3], slack: f64) -> bool {
@@ -333,46 +470,44 @@ mod tests {
         g
     }
 
-    /// A glide excuses a guest's moves only around its landing: the replay ends it a tick after the
-    /// landing, the client only when the server's flag reaches it. In the air it counts.
-    #[test]
-    fn a_glide_excuses_the_moves_only_at_its_landing() {
-        let world = World::new(horizon_world::registry::BlockStateId(0), 0);
-        let mut g = guest(1, [0.5, 64.0, 0.5]);
-        g.sent_chunks
-            .extend((-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))));
-        g.fall_flying = true;
-        assert!(!excused(&g, &world, &[], &[]), "in the air");
-        // Its client's ground claim alone is no landing, nor is the server's collision coming
-        // down onto something (a move that only turns comes down onto nothing).
-        g.on_ground = true;
-        g.rests_on_ground = true;
-        assert!(!excused(&g, &world, &[], &[]), "claimed the ground");
-        g.glide_support = true;
-        assert!(excused(&g, &world, &[], &[]), "the tick it lands");
-    }
-
-    /// A glide that ended on the ground excuses the moves for `GLIDE_LANDING` ticks after, one that
-    /// ended in the air doesn't.
+    /// A glide that ended on the ground the server saw excuses the moves for `GLIDE_LANDING` ticks
+    /// after (a vanilla client glides on until the server's flag reaches it); one that ended in the
+    /// air doesn't, nor does the landing once the window has passed. (The Season 3 excuse counts a
+    /// whole glide as excused, by the server's flag.)
     #[test]
     fn a_landed_glide_excuses_the_moves_for_a_while() {
+        use horizon_client::lan::prediction::Over;
+        use horizon_client::lan::prediction::excuse::{Live, judge};
+        use horizon_client::world::World;
         let world = World::new(horizon_world::registry::BlockStateId(0), 0);
         let mut g = guest(1, [0.5, 64.0, 0.5]);
         g.sent_chunks
             .extend((-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))));
+        let over = Over {
+            ticks: 1,
+            worst: 1.0,
+            moved: true,
+            ..Over::default()
+        };
+        let excused = |g: &Guest| {
+            let live = Live {
+                g,
+                world: &world,
+                entities: &[],
+                guests: &[],
+            };
+            judge(Some(&over), &live, false, false).0
+        };
+        assert!(!excused(&g), "no glide");
         g.fall_flying = true;
         g.end_glide();
-        assert!(!excused(&g, &world, &[], &[]), "ended in the air");
+        assert!(!excused(&g), "ended in the air");
         g.fall_flying = true;
         g.glide_support = true;
         g.end_glide();
-        assert!(excused(&g, &world, &[], &[]), "landed");
-        // A jump into a new glide while the window is open: in the air, it counts.
-        g.fall_flying = true;
-        assert!(!excused(&g, &world, &[], &[]), "gliding again");
-        g.fall_flying = false;
+        assert!(excused(&g), "landed");
         g.glide_landing = 0;
-        assert!(!excused(&g, &world, &[], &[]), "a while after");
+        assert!(!excused(&g), "a while after");
     }
 
     /// Another player a block away excuses a guest's moves (it may push it), but not one in
@@ -484,5 +619,17 @@ mod tests {
                 "{moving} no longer excuses the moves beside it"
             );
         }
+    }
+
+    #[test]
+    fn standing_on_top_of_a_happy_ghast_is_excused() {
+        let at = [10.0, 68.0, -5.0];
+        let ghast = EntityState {
+            id: 7,
+            kind: "minecraft:happy_ghast".to_string(),
+            position: [10.0, 64.0, -5.0], // 4.0 blocks below player feet
+            ..Default::default()
+        };
+        assert!(entity_near(&[ghast], 1, at, 0.0));
     }
 }

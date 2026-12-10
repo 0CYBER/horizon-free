@@ -172,3 +172,8 @@ horizon_client::game::native_server::registered_commands::NativeCommandState::bu
 horizon_server_files::duration::DurationUnit  #21268
 horizon_server_files::duration::duration_parts  #21268
 horizon_server_files::duration::parse_duration  #21268
+horizon_client::game::closest_space::closest_space_nudge  #21543
+horizon_client::game::prediction::close  #21543
+horizon_client::game::prediction::entity_near  #21543
+horizon_client::game::prediction::excused  #21543
+horizon_client::game::prediction::player_near  #21543

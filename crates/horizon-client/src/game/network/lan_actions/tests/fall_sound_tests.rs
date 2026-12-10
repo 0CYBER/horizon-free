@@ -24,7 +24,13 @@ fn run(distance: f64, expected: usize) {
             landing.position = [1.5, 64.0, 1.5];
             landing.loaded = true;
             landing.moves_from_ground = false;
-            landing.moves.push(([0.0, -distance, 0.0], true));
+            landing.moves.push(horizon_client::lan::guest::GuestMove {
+                from: [1.5, 64.0 + distance, 1.5],
+                to: landing.position,
+                on_ground: true,
+                rests_on_ground: true,
+                boundary: None,
+            });
             let mut motion = PlayerMotion::new(game.motion, Vec3::new(1.5, 64.0, 1.5)).unwrap();
             // The replayed downward move accumulates the fall distance.
             motion.fall_distance = 0.0;

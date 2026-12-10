@@ -97,6 +97,7 @@ fn game_of<'a>(
     for &(conn, name, x) in guests {
         let (tx, rx) = mpsc::channel();
         received.push((conn, rx));
+        game.next_entity += 1;
         let mut guest = Guest::new(
             Joined {
                 conn,
@@ -110,7 +111,7 @@ fn game_of<'a>(
                 address: "127.0.0.1:25565".parse().unwrap(),
                 expected: false,
             },
-            conn as i32,
+            game.next_entity as i32,
             [x, 100.0, 8.5],
             0,
         );
@@ -242,7 +243,13 @@ fn walk(game: &mut Game<'_>, conn: u32, delta: [f64; 3], on_ground: bool) {
         for k in 0..3 {
             g.position[k] += delta[k];
         }
-        g.moves.push((delta, on_ground));
+        g.moves.push(horizon_client::lan::guest::GuestMove {
+            from: g.previous_position,
+            to: g.position,
+            on_ground,
+            rests_on_ground: false,
+            boundary: None,
+        });
         g.moves_from_ground = g.on_ground;
         g.on_ground = on_ground;
     });

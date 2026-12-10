@@ -13,6 +13,9 @@
 //! the last server tick it had handled: every change of that server tick or an earlier one was in effect
 //! during the client tick, none of a later one.
 
+use super::window::{OPS_KEPT, Op};
+use crate::effects::StatusFlags;
+use horizon_world::attributes::live::{Identities, LiveAttributes};
 use std::collections::VecDeque;
 
 /// Client ticks kept: two seconds at 20 a second.
@@ -41,8 +44,8 @@ pub enum Change {
     Velocity([f64; 3]),
     /// ClientboundExplodePacket's player knockback, added to the velocity.
     Knockback([f64; 3]),
-    /// ClientboundUpdateAttributesPacket for the player itself: the server's attributes as they
-    /// are when the replay reaches it, but for the movement speed's sprint modifier, which the
+    /// ClientboundUpdateAttributesPacket for the player itself: the server's attributes as the
+    /// packet left them ([`Worn`]), but for the movement speed's sprint modifier, which the
     /// client's sprinting decides: `sprint` is whether the packet had it when it carried the
     /// movement speed (the client takes the modifiers as sent, so a sprint modifier the packet
     /// lacks is gone while the client sprints), None when it didn't (the client keeps its own).
@@ -52,14 +55,49 @@ pub enum Change {
     /// speed modifier and wasSprinting stay). A client whose sprint the server cleared this way
     /// starts it again in its next aiStep, which adds the modifier back, and says nothing.
     Sprinting(bool),
+    /// The same packet's gliding bit, which the client takes as sent too. A vanilla client never
+    /// ends a glide of its own (LocalPlayer leaves it to the server): one that lands glides on
+    /// along the ground, without the ground's friction, until the server's flag reaches it.
+    Gliding(bool),
     /// ClientboundUpdateMobEffectPacket or ClientboundRemoveMobEffectPacket for the player itself:
-    /// the server's effects, as they are when the replay reaches it. (Their attribute modifiers
-    /// are the server's: they reach the client as attributes.)
+    /// the server's effects as they were with it ([`Worn`]). (Their attribute modifiers are the
+    /// server's: they reach the client as attributes.)
     Effects,
     /// ClientboundPlayerAbilitiesPacket (a game mode, flight given or taken), or the player's chest
     /// slot (a glider put on or taken off): the replay takes these from the server every tick, so a
     /// tick played before the client had them may be off.
     Abilities,
+    /// ClientboundPlayerPositionPacket: a teleport. Nothing for the replay to apply: it parts what
+    /// the server sent before it, which the client had when it accepted it, from what it sent
+    /// after, which the client takes where the teleport put it ([`Record::teleported`]).
+    Teleport,
+}
+
+/// What a change left the client with. The server's own copy of the player goes on changing, and
+/// the client may be ticks from handling the change: with two of them on the way to it, the
+/// server's copy has the later one's where the client still has the earlier one's.
+#[derive(Clone)]
+pub enum Worn {
+    /// [`Change::Attributes`]: the player's attributes when the packet went out.
+    Attributes(Box<LiveAttributes<Box<dyn Identities>>>),
+    /// [`Change::Effects`]: the flags of the player's effects with it.
+    Effects(StatusFlags),
+}
+
+impl Worn {
+    /// Its place in [`Record::had`].
+    fn kind(&self) -> usize {
+        usize::from(matches!(self, Self::Effects(_)))
+    }
+}
+
+impl std::fmt::Debug for Worn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Attributes(_) => "Attributes",
+            Self::Effects(_) => "Effects",
+        })
+    }
 }
 
 /// A teleport the client accepted: the replay starts again from it.
@@ -69,7 +107,8 @@ pub struct Restart {
     pub at: [f64; 3],
     /// It kept the player's motion (an End gateway's).
     pub kept_motion: bool,
-    /// Client ticks ended and changes heard before it: the ones after are the replay's.
+    /// Client ticks ended before the client accepted it, and changes the server sent before it sent
+    /// the teleport: the ones after are the replay's.
     pub ended: u64,
     pub changed: u64,
 }
@@ -93,40 +132,93 @@ pub struct ClientTick {
     /// or, when its answers were more than [`UNANSWERED`] pings behind, the one [`UNANSWERED`] ticks
     /// before the last ping.
     pub seen: Option<u64>,
+    /// A Riptide launch the tick's packets told of ([`super::launch`]): the trident's level, and
+    /// whether the player stood on the ground (the lift).
+    pub launch: Option<(u8, bool)>,
+    /// The tick's last ServerboundUseItemPacket (true) or RELEASE_USE_ITEM (false), if it had
+    /// one: from a release on, the client uses no item until its next use, whatever the server
+    /// has it using by the time the tick is played.
+    pub used: Option<bool>,
+    /// What the server made of the tick's last use ([`Record::judged`]): the slowdown of the item
+    /// it started (the speed, and whether it stops a sprint), none where it started none.
+    pub slowed: Option<(f32, bool)>,
 }
 
 /// A player's last client ticks.
 #[derive(Clone, Debug, Default)]
 pub struct Record {
     /// The tick being heard.
-    current: ClientTick,
+    pub(super) current: ClientTick,
     /// The ended ones, oldest first, at most [`KEPT`].
-    ticks: VecDeque<ClientTick>,
+    pub(super) ticks: VecDeque<ClientTick>,
     /// The last server tick the client answered for.
-    seen: Option<u64>,
+    pub(super) seen: Option<u64>,
     /// The last server tick whose ping was sent to the client.
-    pinged: Option<u64>,
+    pub(super) pinged: Option<u64>,
     /// Pings sent after the last one the client answered.
-    unanswered: u64,
+    pub(super) unanswered: u64,
     /// Client ticks ended since the record began.
-    ended: u64,
+    pub(super) ended: u64,
+    /// The ticks ended before the client's last ServerboundUseItemPacket.
+    pub(super) used: Option<u64>,
+    /// The use packets heard that the game hasn't judged yet: each one's sequence and the ticks
+    /// ended before it, oldest first, at most [`KEPT`].
+    pub(super) judging: VecDeque<(i32, u64)>,
     /// Where an accepted teleport put the player, until the replay starts again from there.
-    restart: Option<Restart>,
+    pub(super) restart: Option<Restart>,
     /// What the server changed, with the server tick that sent it, oldest first.
-    changes: VecDeque<(u64, Change)>,
+    pub(super) changes: VecDeque<(u64, Change)>,
     /// Changes heard since the record began.
-    changed: u64,
+    pub(super) changed: u64,
+    /// Changes heard before the last teleport sent ([`Change::Teleport`]), until one is accepted.
+    pub(super) teleport: Option<u64>,
+    /// What the changes carried, each with the changes heard before its own and the server tick
+    /// that sent it, oldest first, until every kept tick has seen it.
+    pub(super) worn: VecDeque<(u64, u64, Worn)>,
+    /// What the client had on before those: its attributes, and its effects.
+    pub(super) had: [Option<Worn>; 2],
     /// The blocks the server changed near the player (None: an entity it stopped showing the player
     /// from near it, which counts wherever the player has gone since), with the server tick that sent
     /// each, until every kept tick has seen them.
-    near: VecDeque<(u64, Option<[i32; 3]>)>,
+    pub(super) near: VecDeque<(u64, Option<[i32; 3]>)>,
     /// The server tick of the last of them dropped early ([`NEAR_KEPT`] came after it).
-    near_dropped: Option<u64>,
+    pub(super) near_dropped: Option<u64>,
+    /// The calls that changed it since the anticheat's recorder last took them, while it
+    /// takes them.
+    pub(super) log: Option<Vec<Op>>,
 }
 
 impl Record {
+    /// Logs a call that changed the record, while the recorder takes them.
+    fn note(&mut self, op: impl FnOnce() -> Op) {
+        if let Some(log) = &mut self.log {
+            if log.len() < OPS_KEPT {
+                log.push(op());
+            } else if !matches!(log.last(), Some(Op::Lost)) {
+                log.push(Op::Lost);
+            }
+        }
+    }
+
+    /// The calls logged since the last take (None: none were), logging on from now.
+    pub fn take_log(&mut self) -> Option<Vec<Op>> {
+        self.log.replace(Vec::new())
+    }
+
+    /// [`Record::take_log`], logging on into `spare` (emptied) rather than a new list.
+    pub fn take_log_into(&mut self, mut spare: Vec<Op>) -> Option<Vec<Op>> {
+        spare.clear();
+        self.log.replace(spare)
+    }
+
+    /// No more calls logged.
+    pub fn stop_log(&mut self) {
+        self.log = None;
+    }
+
     /// The tick's move: its position if it has one, the rotation if it has one, and its flags.
     pub fn moved(&mut self, position: Option<[f64; 3]>, rotation: Option<(f32, f32)>, flags: u8) {
+        self.note(|| Op::Moved(position, rotation, flags));
         if position.is_some() {
             self.current.position = position;
         }
@@ -140,6 +232,7 @@ impl Record {
     /// ping that was never sent, or one older than an answer already heard: a vanilla client answers
     /// every ping, once, in order.
     pub fn pong(&mut self, server_tick: u64, sent_up_to: u64) -> bool {
+        self.note(|| Op::Pong(server_tick, sent_up_to));
         if server_tick > sent_up_to || self.seen.is_some_and(|seen| server_tick <= seen) {
             return false;
         }
@@ -152,6 +245,7 @@ impl Record {
 
     /// The ping at the end of server tick `server_tick` went out to the client.
     pub fn pinged(&mut self, server_tick: u64) {
+        self.note(|| Op::Pinged(server_tick));
         self.pinged = Some(server_tick);
         self.unanswered += 1;
     }
@@ -164,6 +258,7 @@ impl Record {
     /// ServerboundClientTickEndPacket: the tick ends with these keys held and this sprinting. The
     /// next tick starts with the same keys and rotation, until the client says otherwise.
     pub fn tick_end(&mut self, input: u8, sprinting: bool) -> &ClientTick {
+        self.note(|| Op::TickEnd(input, sprinting));
         self.current.input = input;
         self.current.sprinting = sprinting;
         // Pings left unanswered for longer than a slow connection takes count as handled.
@@ -188,6 +283,9 @@ impl Record {
             while self.near.front().is_some_and(|&(sent, _)| sent <= seen) {
                 self.near.pop_front();
             }
+            while self.worn.front().is_some_and(|worn| worn.1 <= seen) {
+                self.drop_worn();
+            }
             self.near_dropped = self.near_dropped.filter(|&sent| sent > seen);
         }
         self.ticks.back().expect("just pushed")
@@ -208,6 +306,103 @@ impl Record {
         self.ended
     }
 
+    /// The recorded tick of an accepted report. A positionless report leaves any earlier
+    /// position in this tick intact, so the accepted endpoint must still agree with it.
+    pub(in crate::lan) fn report_boundary(
+        &self,
+        to: [f64; 3],
+        has_position: bool,
+    ) -> Option<super::MoveBoundary> {
+        let matches = self.current.position.map_or(!has_position, |at| at == to);
+        (self.current.flags.is_some() && matches)
+            .then_some(super::MoveBoundary::Report(self.ended + 1))
+    }
+
+    /// ServerboundUseItemPacket `sequence`: a use of an item the server starts for it starts in the
+    /// tick being heard, before its move. What it slows, the game says ([`Self::judged`]).
+    pub fn used(&mut self, sequence: i32) {
+        self.note(|| Op::Used(sequence));
+        self.used = Some(self.ended);
+        (self.current.used, self.current.slowed) = (Some(true), None);
+        if self.judging.len() == KEPT {
+            self.judging.pop_front();
+        }
+        self.judging.push_back((sequence, self.ended));
+    }
+
+    /// What the server made of use packet `sequence` once it handled it: the slowdown of the item it
+    /// started (the speed, and whether it stops a sprint), none where it started none (refused, or a
+    /// use over at once). The tick the use came in moves so from the use on, while it is kept.
+    pub fn judged(&mut self, sequence: i32, slowed: Option<(f32, bool)>) {
+        self.note(|| Op::Judged(sequence, slowed));
+        let Some(k) = self.judging.iter().position(|&(s, _)| s == sequence) else {
+            return;
+        };
+        let Some((_, at)) = self.judging.remove(k) else {
+            return;
+        };
+        let first = self.ended - self.ticks.len() as u64;
+        let tick = if at == self.ended {
+            Some(&mut self.current)
+        } else {
+            at.checked_sub(first)
+                .and_then(|i| self.ticks.get_mut(usize::try_from(i).ok()?))
+        };
+        if let Some(tick) = tick {
+            tick.slowed = slowed;
+        }
+    }
+
+    /// The ticks ended before the client's last ServerboundUseItemPacket.
+    pub fn used_at(&self) -> Option<u64> {
+        self.used
+    }
+
+    /// ServerboundPlayerActionPacket RELEASE_USE_ITEM: the client lets go of the item in the
+    /// tick being heard, before its move. Also where the client stops using it another way, its
+    /// hand given another item (another slot, the hands swapped).
+    pub fn released(&mut self) {
+        self.note(|| Op::Released);
+        self.current.used = Some(false);
+    }
+
+    /// The ticks ended before the tick of the client's last release that is still kept.
+    pub fn released_at(&self) -> Option<u64> {
+        if self.current.used == Some(false) {
+            return Some(self.ended);
+        }
+        let back = self
+            .ticks
+            .iter()
+            .rev()
+            .position(|t| t.used == Some(false))?;
+        Some(self.ended - 1 - back as u64)
+    }
+
+    /// ServerboundPlayerActionPacket RELEASE_USE_ITEM that lets go of a Riptide trident of
+    /// `level` after a full charge, wet: the tick being heard is a launch's, with the lift off
+    /// the ground where the player stood (`lift`).
+    ///
+    /// The game says so after the hub heard the release, and maybe the end of its tick: the
+    /// launch is the tick's that had the release.
+    pub fn launched(&mut self, level: u8, lift: bool) {
+        self.note(|| Op::Launched(level, lift));
+        let tick = if self.current.used == Some(false) {
+            Some(&mut self.current)
+        } else {
+            self.ticks.iter_mut().rev().find(|t| t.used == Some(false))
+        };
+        if let Some(tick) = tick {
+            tick.launch = Some((level, lift));
+        }
+    }
+
+    /// Whether the tick that came after the first `played` ended before the client last used an
+    /// item: what the server started for that use didn't slow it.
+    pub fn before_use(&self, played: u64) -> bool {
+        self.used.is_some_and(|at| played < at)
+    }
+
     /// The ticks ended after the first `played`, oldest first; None when some of them are no longer
     /// kept.
     pub fn since(&self, played: u64) -> Option<impl Iterator<Item = &ClientTick>> {
@@ -218,8 +413,14 @@ impl Record {
         Some(self.ticks.iter().skip(self.ticks.len() - new))
     }
 
-    /// `change`, sent during server tick `server_tick` (before that tick's ping).
+    /// `change`, sent during server tick `server_tick` (before that tick's ping). A
+    /// [`Change::Teleport`] is kept as its place among the others, not as one of them.
     pub fn changed(&mut self, server_tick: u64, change: Change) {
+        self.note(|| Op::Changed(server_tick, change));
+        if change == Change::Teleport {
+            self.teleport = Some(self.changed);
+            return;
+        }
         if self.changes.len() == CHANGES_KEPT {
             self.changes.pop_front();
         }
@@ -227,9 +428,93 @@ impl Record {
         self.changed += 1;
     }
 
+    /// What the change last heard carried.
+    pub fn wore(&mut self, worn: Worn) {
+        self.note(|| Op::Wore(worn.clone()));
+        let (Some(change), Some(&(sent, _))) = (self.changed.checked_sub(1), self.changes.back())
+        else {
+            return;
+        };
+        // No more of them than changes.
+        if self.worn.len() == CHANGES_KEPT {
+            self.drop_worn();
+        }
+        self.worn.push_back((change, sent, worn));
+    }
+
+    /// The oldest of what the changes carried is what the client had before the rest.
+    fn drop_worn(&mut self) {
+        if let Some((_, _, old)) = self.worn.pop_front() {
+            let kind = old.kind();
+            self.had[kind] = Some(old);
+        }
+    }
+
+    /// Whether what the client had on before the changes kept is known, of both kinds.
+    pub fn started(&self) -> bool {
+        self.had.iter().all(Option::is_some)
+    }
+
+    /// What the client has on with no change on its way to it, where that isn't known yet: the
+    /// server's own.
+    pub fn start(&mut self, worn: Worn) {
+        self.note(|| Op::Start(worn.clone()));
+        let kind = worn.kind();
+        self.had[kind].get_or_insert(worn);
+    }
+
+    /// What `change`, heard after `before` others, carried, where that is known. One no longer
+    /// kept: the last of its kind that isn't, which every kept tick had seen.
+    pub fn worn(&self, before: u64, change: Change) -> Option<&Worn> {
+        let kind = match change {
+            Change::Attributes { .. } => 0,
+            Change::Effects => 1,
+            _ => return None,
+        };
+        match self.worn.binary_search_by_key(&before, |worn| worn.0) {
+            Ok(found) => Some(&self.worn[found].2),
+            Err(0) => self.had[kind].as_ref(),
+            Err(_) => None,
+        }
+    }
+
+    /// What a client that had handled the first `changed` changes still had on, where a later
+    /// change is to give it something else: of each kind a later one carried, what the last one
+    /// before them did, where that is known.
+    pub fn worn_at(&self, changed: u64) -> impl Iterator<Item = &Worn> {
+        let later = self.worn.partition_point(|worn| worn.0 < changed);
+        (0..2).filter_map(move |kind| {
+            let of_kind = |worn: &&(u64, u64, Worn)| worn.2.kind() == kind;
+            self.worn.range(later..).find(of_kind)?;
+            let last = self.worn.range(..later).rev().find(of_kind);
+            last.map(|worn| &worn.2).or(self.had[kind].as_ref())
+        })
+    }
+
+    /// The client makes its player anew (a respawn after a death): it has nothing on of what the
+    /// changes so far carried.
+    pub fn made_anew(&mut self) {
+        self.note(|| Op::MadeAnew);
+        self.worn.clear();
+        self.had = [None, None];
+    }
+
     /// Changes heard since the record began.
     pub fn changes(&self) -> u64 {
         self.changed
+    }
+
+    /// The changes the client had handled when its last tick ended: what the server sent after the
+    /// server tick that tick had seen reaches it later.
+    pub fn changes_seen(&self) -> u64 {
+        let seen = self.ticks.back().map_or(self.seen, |tick| tick.seen);
+        let later = self
+            .changes
+            .iter()
+            .rev()
+            .take_while(|&&(sent, _)| seen.is_none_or(|seen| sent > seen))
+            .count();
+        self.changed - later as u64
     }
 
     /// The changes after the first `applied`, oldest first; None when some of them are no longer kept.
@@ -247,12 +532,14 @@ impl Record {
     /// During server tick `server_tick` (before that tick's ping) the server sent the client the block
     /// at `pos`.
     pub fn changed_near(&mut self, server_tick: u64, pos: [i32; 3]) {
+        self.note(|| Op::ChangedNear(server_tick, pos));
         self.note_near(server_tick, Some(pos));
     }
 
     /// During server tick `server_tick` the server stopped showing the client an entity near it (a
     /// firework it flew with, a mob that pushed it): the client may still have it, wherever it goes.
     pub fn entity_gone(&mut self, server_tick: u64) {
+        self.note(|| Op::EntityGone(server_tick));
         if self.near.back() != Some(&(server_tick, None)) {
             self.note_near(server_tick, None);
         }
@@ -281,12 +568,17 @@ impl Record {
     /// there, standing still unless the teleport `kept_motion` (an End gateway's). The ticks it ended
     /// before stay, for a replay that hasn't played them yet; the one under way starts again.
     pub fn teleported(&mut self, at: [f64; 3], kept_motion: bool) {
+        self.note(|| Op::Teleported(at, kept_motion));
         self.restart_tick();
+        // What the server sent after the teleport, before it heard this accept, reaches the client
+        // after the teleport: a knockback among it moves the client from where the teleport put it,
+        // so it stays for the replay to apply.
+        let changed = self.teleport.take().unwrap_or(self.changed);
         self.restart = Some(Restart {
             at,
             kept_motion,
             ended: self.ended,
-            changed: self.changed,
+            changed,
         });
     }
 
@@ -297,6 +589,7 @@ impl Record {
 
     /// The ticks before now say nothing about the ones after.
     pub fn clear(&mut self) {
+        self.note(|| Op::Clear);
         self.ticks.clear();
         self.restart_tick();
     }
@@ -462,6 +755,106 @@ mod tests {
         let positions: Vec<_> = r.since(3).unwrap().map(|t| t.position).collect();
         assert_eq!(positions, [Some([8.0, 0.0, 0.0]), None]);
         assert_eq!(r.take_restart(), None);
+    }
+
+    /// A knockback sent after a teleport, before the client's accept is heard: the client takes it
+    /// after the teleport, so it is not among the changes the teleport leaves behind.
+    #[test]
+    fn a_change_sent_after_a_teleport_stays_for_the_replay_after_its_accept() {
+        let mut r = Record::default();
+        r.changed(3, Change::Velocity([0.0, 0.4, 0.0]));
+        r.changed(3, Change::Teleport);
+        r.changed(4, Change::Knockback([0.9, 0.5, 0.0]));
+        assert_eq!(r.changes(), 2, "the teleport is not a change of its own");
+        r.teleported([5.0, 6.0, 7.0], false);
+        let restart = r.take_restart().unwrap();
+        assert_eq!(restart.changed, 1);
+        let after: Vec<_> = r.changes_since(restart.changed).unwrap().copied().collect();
+        assert_eq!(after, [(4, Change::Knockback([0.9, 0.5, 0.0]))]);
+        // An accept with no teleport heard of since the last one (the record's start, a teleport
+        // sent in the tick under way): every change so far is behind it.
+        r.teleported([5.0, 6.0, 7.0], false);
+        assert_eq!(r.take_restart().unwrap().changed, 2);
+    }
+
+    /// A client three server ticks behind: what the server sent in those ticks isn't handled yet.
+    #[test]
+    fn the_changes_a_client_has_handled_end_at_what_its_last_tick_had_seen() {
+        let mut r = Record::default();
+        r.changed(1, Change::Effects);
+        assert_eq!(r.changes_seen(), 0, "nothing answered yet");
+        for tick in 1..=6 {
+            r.pinged(tick);
+        }
+        r.changed(3, Change::Velocity([0.0, 0.4, 0.0]));
+        r.changed(5, Change::Knockback([0.9, 0.5, 0.0]));
+        assert!(r.pong(3, 6));
+        // The answer counts from the tick it came in, once that tick has ended.
+        assert_eq!(r.changes_seen(), 2);
+        r.tick_end(0, false);
+        assert_eq!((r.changes(), r.changes_seen()), (3, 2));
+        assert!(r.pong(5, 6));
+        r.tick_end(0, false);
+        assert_eq!(r.changes_seen(), 3);
+    }
+
+    /// A client two changes of its effects behind: each is found by its place among the changes,
+    /// and one that starts between them still has the first one's.
+    #[test]
+    fn what_a_change_carried_is_kept_with_its_place() {
+        let effects = |slow_falling| {
+            Worn::Effects(StatusFlags {
+                slow_falling,
+                ..StatusFlags::default()
+            })
+        };
+        let slow = |worn: Option<&Worn>| match worn {
+            Some(Worn::Effects(status)) => Some(status.slow_falling),
+            _ => None,
+        };
+        let mut r = Record::default();
+        r.wore(effects(true));
+        assert!(r.worn(0, Change::Effects).is_none(), "no change heard yet");
+        r.changed(3, Change::Effects);
+        r.wore(effects(true));
+        r.changed(4, Change::Velocity([0.0, 0.4, 0.0]));
+        r.changed(5, Change::Effects);
+        r.wore(effects(false));
+        assert_eq!(
+            [0, 1, 2, 3].map(|n| slow(r.worn(n, Change::Effects))),
+            [Some(true), None, Some(false), None]
+        );
+        assert!(r.worn(0, Change::Velocity([0.0; 3])).is_none());
+        // Handled none: what it had before the first is unknown, until it is told. One or two:
+        // the first one's, the third still to come. All three: it has what the server has.
+        assert_eq!(r.worn_at(0).count(), 0);
+        assert_eq!(slow(r.worn_at(1).next()), Some(true));
+        assert_eq!(slow(r.worn_at(2).next()), Some(true));
+        assert_eq!(r.worn_at(3).count(), 0);
+        assert!(!r.started());
+        r.start(effects(false));
+        r.start(effects(true));
+        assert_eq!(slow(r.worn_at(0).next()), Some(false));
+        assert_eq!(r.worn_at(3).count(), 0);
+        r.made_anew();
+        assert!(r.worn(0, Change::Effects).is_none() && r.worn_at(2).count() == 0);
+        // Kept until every kept tick has seen it: then it is what the client had before the rest,
+        // and a replay that hasn't applied it yet still finds it.
+        r.changed(6, Change::Effects);
+        r.wore(effects(true));
+        r.changed(8, Change::Effects);
+        r.wore(effects(false));
+        assert!(r.pong(6, 8));
+        r.tick_end(0, false);
+        assert_eq!(slow(r.worn(3, Change::Effects)), Some(true));
+        assert_eq!(slow(r.worn(4, Change::Effects)), Some(false));
+        assert_eq!(slow(r.worn_at(4).next()), Some(true));
+        assert!(r.pong(8, 8));
+        for _ in 0..=KEPT {
+            r.tick_end(0, false);
+        }
+        assert_eq!(slow(r.worn(4, Change::Effects)), Some(false));
+        assert_eq!(r.worn_at(4).count(), 0);
     }
 
     #[test]

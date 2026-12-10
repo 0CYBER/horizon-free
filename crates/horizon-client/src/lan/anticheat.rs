@@ -10,10 +10,14 @@ use horizon_anticheat::{Check, Config, Strikes};
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_core::nbt::{JavaString, Tag};
 use std::{
+    collections::HashMap,
     io::{self, Write},
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// Window over which repeated anticheat kicks escalate a player's reconnect cooldown.
+const KICK_COOLDOWN_WINDOW: Duration = Duration::from_secs(30 * 60);
 
 pub struct Anticheat {
     pub config: Config,
@@ -21,6 +25,8 @@ pub struct Anticheat {
     log: Option<LogWriter>,
     /// The players' kicks by check, read from `strikes` at the first kick.
     strikes: Option<StrikeStore>,
+    /// Recent kicks per player UUID: `(kicks_in_window, last_kick, blocked_until)`.
+    kick_cooldowns: HashMap<u128, (u32, Instant, Instant)>,
     /// When the previous server tick started, for the timer's balance.
     last_tick: Option<Instant>,
     tick_rate: f32,
@@ -32,9 +38,42 @@ impl Anticheat {
             config,
             log: None,
             strikes: None,
+            kick_cooldowns: HashMap::new(),
             last_tick: None,
             tick_rate: 20.0,
         }
+    }
+
+    /// Records an anticheat kick for `uuid` and returns the reconnect cooldown to enforce
+    /// (0 on the 1st kick in 30m, then 1m, 5m, 15m on repeat kicks).
+    fn record_kick_cooldown(&mut self, uuid: u128, now: Instant) -> Duration {
+        let prev = self
+            .kick_cooldowns
+            .get(&uuid)
+            .copied()
+            .filter(|&(_, last, _)| now.saturating_duration_since(last) <= KICK_COOLDOWN_WINDOW)
+            .map_or(0, |(n, _, _)| n);
+        let kicks = prev.saturating_add(1);
+        let wait = match kicks {
+            0 | 1 => Duration::ZERO,
+            2 => Duration::from_secs(60),
+            3 => Duration::from_secs(300),
+            _ => Duration::from_secs(900),
+        };
+        self.kick_cooldowns.insert(uuid, (kicks, now, now + wait));
+        wait
+    }
+
+    /// Remaining reconnect cooldown for `uuid`, if any.
+    fn reconnect_wait(&mut self, uuid: u128, now: Instant) -> Option<Duration> {
+        let &(_, last, until) = self.kick_cooldowns.get(&uuid)?;
+        if until > now {
+            return Some(until.saturating_duration_since(now));
+        }
+        if now.saturating_duration_since(last) > KICK_COOLDOWN_WINDOW {
+            self.kick_cooldowns.remove(&uuid);
+        }
+        None
     }
 
     fn write_log(&mut self, line: &str) {
@@ -59,15 +98,7 @@ impl Anticheat {
             let Ok(thread) = std::thread::Builder::new()
                 .name("anticheat-log".into())
                 .spawn(move || {
-                    // The lines waiting are written together, flushed once none is left.
-                    let mut file = std::io::BufWriter::new(file);
-                    while let Ok(entry) = lines.recv() {
-                        let _ = file.write_all(entry.as_bytes());
-                        for entry in lines.try_iter() {
-                            let _ = file.write_all(entry.as_bytes());
-                        }
-                        let _ = file.flush();
-                    }
+                    write_log_loop(path, file, lines, ANTICHEAT_LOG_MAX_BYTES);
                 })
             else {
                 return;
@@ -211,6 +242,17 @@ fn carries_player(kind: &str, at: [f64; 3], player: [f64; 3]) -> bool {
         && (-1.0..=4.5).contains(&up)
 }
 
+/// Whether a moving piston (piston/slime elevator or flying machine) is within reach of `player`,
+/// matching `game::network::prediction`'s `moving_pistons` excuse so `ground` doesn't judge a
+/// player standing on a block mid-transition.
+fn near_moving_piston<T>(pistons: &[([i32; 3], T)], player: [f64; 3]) -> bool {
+    pistons.iter().any(|(p, _)| {
+        (f64::from(p[0]) + 0.5 - player[0]).abs() <= 2.5
+            && (f64::from(p[2]) + 0.5 - player[2]).abs() <= 2.5
+            && (player[1] - (f64::from(p[1]) + 0.5)).abs() <= 2.5
+    })
+}
+
 fn text(s: &str, color: &str) -> Tag {
     Tag::compound([
         ("text", Tag::String(JavaString::from(s))),
@@ -259,7 +301,8 @@ impl Hub {
         let Some(ac) = self.anticheat.as_deref() else {
             return;
         };
-        if ac.config.runs(Check::Prediction) {
+        let runs_pred = ac.config.runs(Check::Prediction);
+        if runs_pred || ac.config.runs(Check::Blatant) {
             let overdue = self.guests.update(i, |g| {
                 let (input, sprinting) = (g.input, g.client_sprinting);
                 let record = g.record.get_or_insert_default();
@@ -270,7 +313,7 @@ impl Hub {
             });
             // A client that leaves the pings unanswered keeps the replay from knowing what it had
             // seen: once a second while it does, that counts as a tick as far off as one can weigh.
-            if let Some(pings) = overdue {
+            if runs_pred && let Some(pings) = overdue {
                 let detail = format!("left the server's last {pings} pings unanswered");
                 self.flag(i, Check::Prediction, 5.0, &detail, events);
             }
@@ -286,13 +329,20 @@ impl Hub {
             .guests
             .update(i, |g| g.anticheat.timer.tick_end(rate, config))
         {
-            self.flag(
-                i,
-                Check::Timer,
-                1.0,
-                &format!("{ahead:.0} ms ahead"),
-                events,
-            );
+            // Count only the first timer flag per 10-second wall-clock window with weight 2,
+            // so lag-spike bursts do not stack onto clean connections.
+            if self
+                .guests
+                .update(i, |g| g.anticheat.timer.take_flag_window())
+            {
+                self.flag(
+                    i,
+                    Check::Timer,
+                    2.0,
+                    &format!("{ahead:.0} ms ahead"),
+                    events,
+                );
+            }
         }
     }
 
@@ -439,13 +489,14 @@ impl Hub {
         let g = &self.guests[i];
         !g.on_ground
             && (g.motion.as_ref().is_some_and(|m| m.fall_distance > 0.0)
-                || g.moves.iter().any(|(moved, _)| moved[1] < 0.0))
+                || g.moves.iter().any(|m| m.to[1] < m.from[1]))
     }
 
     /// Whether something at `to` can hold guest `i` up; None: not judged. Only blocks that can't hold
     /// anyone are judged: nothing but air and fluids around the feet, and no collision a tenth of a block
     /// below. Anything else (powder snow, scaffolding, a block the server doesn't have yet) and a boat,
-    /// minecart, shulker or happy ghast under the player: not judged.
+    /// minecart, shulker or happy ghast under the player: not judged. A block beside the feet that
+    /// goes on up past them (a wall, a shaft's side) is no ground: a fall along one is judged.
     fn ground_holds(&self, i: usize, to: [f64; 3], ctx: &TickCtx) -> Option<bool> {
         let g = &self.guests[i];
         // No fall damage to skip.
@@ -460,11 +511,24 @@ impl Hub {
         let lo =
             [to[0] - half - 0.0625, to[1] - 0.6, to[2] - half - 0.0625].map(|v| v.floor() as i32);
         let hi = [to[0] + half + 0.0625, to[1], to[2] + half + 0.0625].map(|v| v.floor() as i32);
+        let empty = |x: i32, y: i32, z: i32| {
+            let state = ctx.world.block(x, y, z).0;
+            self.encoder.is_air(state) || self.encoder.has_fluid(state)
+        };
+        // Whether the body is over the cell along an axis, by more than a move may enter a block
+        // (`Hub::collide` refuses 1.0E-5).
+        let over = |at: f64, cell: i32| {
+            at - half + 1.0e-4 < f64::from(cell + 1) && at + half - 1.0e-4 > f64::from(cell)
+        };
         for x in lo[0]..=hi[0] {
             for z in lo[2]..=hi[2] {
+                let beside = !(over(to[0], x) && over(to[2], z));
                 for y in lo[1]..=hi[1] {
-                    let state = ctx.world.block(x, y, z).0;
-                    if !self.encoder.is_air(state) && !self.encoder.has_fluid(state) {
+                    // A block under the body may hold it whatever its shape, and one beside it by
+                    // its top (an edge the body is a hair off). With a block on top of it, it is a
+                    // wall: every fall down a shaft or a cliff's face went unjudged for it, and a
+                    // no-fall's claims there stood.
+                    if !empty(x, y, z) && !(beside && !empty(x, y + 1, z)) {
                         return None;
                     }
                 }
@@ -474,6 +538,7 @@ impl Hub {
             .entities
             .iter()
             .any(|e| carries_player(&e.kind, e.position, to))
+            || near_moving_piston(&ctx.world.moving_pistons, to)
         {
             return None;
         }
@@ -518,27 +583,65 @@ impl Hub {
         conn: u32,
         over: &super::prediction::Over,
         agreed: [f64; 3],
+        blatant_boundary: Option<super::prediction::MoveBoundary>,
+        dimension: &str,
+        using: &str,
     ) -> Vec<HostEvent> {
         let mut events = Vec::new();
+        // The item the server has the player using when the ticks were played (`none`, or its name
+        // and the ticks so far): its slowdown is in the replay, so a line with the replay a fifth
+        // as fast as the client tells which item the server thought was in use.
+        let dimension = &format!("{dimension}, using {using}");
         if let Some(i) = self.guests.iter().position(|g| g.conn == conn) {
-            let ticks = if over.ticks == 1 { "tick" } else { "ticks" };
-            // The worst tick as played, so the log tells a lag, a glide or a ladder from a cheat.
-            let worst = over
-                .at_worst
-                .map_or(String::new(), |p| format!("; {}", p.describe()));
-            let detail = format!(
-                "moved up to {:.3} blocks off what its keys allow ({} {ticks}{worst})",
-                over.worst, over.ticks
-            );
-            let weight = over.weight;
-            self.flag_to(
-                i,
-                Check::Prediction,
-                weight,
-                &detail,
-                &mut events,
-                Some(agreed),
-            );
+            let runs_blatant = self
+                .anticheat
+                .as_deref()
+                .is_some_and(|ac| ac.config.runs(Check::Blatant));
+            let runs_prediction = self
+                .anticheat
+                .as_deref()
+                .is_some_and(|ac| ac.config.runs(Check::Prediction));
+            // Evaluate Blatant first so its anchored `gross_from` setback takes precedence if both act.
+            if over.gross > 0 && runs_blatant {
+                let gticks = if over.gross == 1 { "tick" } else { "ticks" };
+                let gworst = over.gross_worst.map_or(String::new(), |p| {
+                    format!("; {}, dim {dimension}", p.describe())
+                });
+                let kind = if over.gross_air {
+                    "air flight exceeded replay"
+                } else {
+                    "ground speed exceeded replay"
+                };
+                let gdetail = format!("{kind} ({} {gticks}{gworst})", over.gross);
+                self.flag_to(
+                    i,
+                    Check::Blatant,
+                    over.gross as f32,
+                    &gdetail,
+                    &mut events,
+                    Some((over.gross_from.unwrap_or(agreed), blatant_boundary)),
+                );
+            }
+            if over.ticks > 0 && runs_prediction {
+                let ticks = if over.ticks == 1 { "tick" } else { "ticks" };
+                // The worst tick as played, so the log tells a lag, a glide or a ladder from a cheat.
+                let worst = over.at_worst.map_or(String::new(), |p| {
+                    format!("; {}, dim {dimension}", p.describe())
+                });
+                let detail = format!(
+                    "moved up to {:.3} blocks off what its keys allow ({} {ticks}{worst})",
+                    over.worst, over.ticks
+                );
+                let weight = over.weight;
+                self.flag_to(
+                    i,
+                    Check::Prediction,
+                    weight,
+                    &detail,
+                    &mut events,
+                    Some((agreed, None)),
+                );
+            }
         }
         events
     }
@@ -551,7 +654,7 @@ impl Hub {
         weight: f32,
         detail: &str,
         events: &mut Vec<HostEvent>,
-        back: Option<[f64; 3]>,
+        back: Option<([f64; 3], Option<super::prediction::MoveBoundary>)>,
     ) -> bool {
         let ticks = self.ticks;
         let Some(ac) = self.anticheat.as_deref_mut() else {
@@ -570,10 +673,16 @@ impl Hub {
             )
         });
         let ban_after = ac.config.actions(check).ban_after;
-        let (kicks, ban) = if v.kick {
-            ac.strike(uuid, check)
+        let (kicks, ban, cooldown) = if v.kick {
+            let (k, b) = ac.strike(uuid, check);
+            let wait = if b {
+                Duration::ZERO
+            } else {
+                ac.record_kick_cooldown(uuid, Instant::now())
+            };
+            (k, b, wait)
         } else {
-            (0, false)
+            (0, false, Duration::ZERO)
         };
         let warned;
         let action = if ban {
@@ -631,14 +740,45 @@ impl Hub {
                 reason: format!("Horizon anticheat: {}", check.name()),
             });
         } else if v.kick {
-            self.anticheat_kick(self.guests[i].conn);
+            self.anticheat_kick_with_wait(self.guests[i].conn, cooldown);
         } else if v.setback
             && !matches!(check, Check::Combat | Check::Ground)
             && self.guests[i].awaiting_teleport.is_none()
         {
-            // A combat setback drops the attack (`anticheat_attack`), a ground one the claim
-            // (`anticheat_ground`); the others send the player back.
-            self.resend_teleport(i, back);
+            if check == Check::Blatant
+                && let Some((back, boundary)) = back
+            {
+                // Only a boundary proved in the current movement scope can keep queued moves.
+                self.guests.update(i, |g| {
+                    let stationary = g.moves.is_empty()
+                        && g.position == back
+                        && boundary.is_some_and(|id| g.movement_boundary == Some((id, back)));
+                    let boundary =
+                        boundary.filter(|_| g.moves_origin.teleport == g.teleport_counter);
+                    let at_start = boundary.is_some_and(|id| g.moves_origin.boundary == Some(id))
+                        && g.moves.first().is_some_and(|m| m.from == back);
+                    // Replay agrees at the end of a client tick. Several reports can belong to
+                    // that tick, so take its last committed report, including any ground update.
+                    let keep = boundary
+                        .and_then(|id| g.moves.iter().rposition(|m| m.boundary == Some(id)))
+                        .filter(|&i| g.moves[i].to == back)
+                        .map_or(0, |i| i + 1);
+                    g.moves.truncate(keep);
+                    if let Some(last) = g.moves.last() {
+                        g.on_ground = last.on_ground;
+                        g.rests_on_ground = last.rests_on_ground;
+                        g.known_movement = last.delta();
+                    } else {
+                        g.on_ground = at_start && g.moves_from_ground || stationary && g.on_ground;
+                        g.rests_on_ground = at_start && g.moves_origin.rests_on_ground
+                            || stationary && g.rests_on_ground;
+                        g.known_movement = [0.0; 3];
+                    }
+                    g.movement_this_tick = false;
+                    g.client_is_floating = false;
+                });
+            }
+            self.resend_teleport(i, back.map(|(at, _)| at));
         }
         v.setback || v.kick
     }
@@ -646,6 +786,102 @@ impl Hub {
     /// Disconnects `conn` for the anticheat.
     pub fn anticheat_kick(&mut self, conn: u32) {
         self.kick(conn, text("Kicked by the server's anticheat", "white"));
+    }
+
+    fn anticheat_kick_with_wait(&mut self, conn: u32, wait: Duration) {
+        if wait.is_zero() {
+            self.anticheat_kick(conn);
+        } else {
+            let msg = format!(
+                "Kicked by the server's anticheat. Try again in {}.",
+                format_cooldown(wait)
+            );
+            self.kick(conn, text(&msg, "white"));
+        }
+    }
+
+    /// Rejects a reconnecting `conn` if `uuid` is still inside its escalating anticheat kick
+    /// cooldown. Returns `true` when rejected.
+    pub fn anticheat_reject_cooldown(&mut self, conn: u32, uuid: u128) -> bool {
+        let Some(wait) = self
+            .anticheat
+            .as_deref_mut()
+            .and_then(|ac| ac.reconnect_wait(uuid, Instant::now()))
+        else {
+            return false;
+        };
+        let msg = format!(
+            "Kicked by the server's anticheat. Try again in {}.",
+            format_cooldown(wait)
+        );
+        self.kick(conn, text(&msg, "white"));
+        true
+    }
+}
+
+fn format_cooldown(wait: Duration) -> String {
+    let secs = wait.as_secs().max(1);
+    if secs >= 60 {
+        let mins = secs / 60;
+        let rem = secs % 60;
+        if rem == 0 {
+            format!("{mins}m")
+        } else {
+            format!("{mins}m {rem}s")
+        }
+    } else {
+        format!("{secs}s")
+    }
+}
+
+/// Maximum size of `anticheat.log` before rotating to `anticheat.log.1` (50 MiB).
+const ANTICHEAT_LOG_MAX_BYTES: u64 = 50 * 1024 * 1024;
+
+fn rotated_log_path(path: &Path) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".1");
+    std::path::PathBuf::from(name)
+}
+
+fn write_log_loop(
+    path: std::path::PathBuf,
+    file: std::fs::File,
+    lines: std::sync::mpsc::Receiver<String>,
+    max_bytes: u64,
+) {
+    let mut written = file.metadata().map_or(0, |m| m.len());
+    let mut file = std::io::BufWriter::new(file);
+    let rotate_if_needed = |file: &mut std::io::BufWriter<std::fs::File>, written: &mut u64| {
+        if *written < max_bytes {
+            return;
+        }
+        let _ = file.flush();
+        let backup = rotated_log_path(&path);
+        let _ = std::fs::rename(&path, &backup);
+        if let Ok(fresh) = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&path)
+        {
+            *file = std::io::BufWriter::new(fresh);
+            *written = 0;
+        }
+    };
+    while let Ok(entry) = lines.recv() {
+        rotate_if_needed(&mut file, &mut written);
+        let bytes = entry.as_bytes();
+        if file.write_all(bytes).is_ok() {
+            written = written.saturating_add(bytes.len() as u64);
+        }
+        for entry in lines.try_iter() {
+            rotate_if_needed(&mut file, &mut written);
+            let bytes = entry.as_bytes();
+            if file.write_all(bytes).is_ok() {
+                written = written.saturating_add(bytes.len() as u64);
+            }
+        }
+        let _ = file.flush();
     }
 }
 
@@ -663,6 +899,7 @@ mod tests {
         config.ground.ban_after = 2;
         config
     }
+    mod fuzz;
 
     #[test]
     fn a_failed_strike_save_keeps_the_last_complete_history() {
@@ -837,6 +1074,83 @@ mod tests {
             "minecraft:happy_ghast",
             [0.0, 70.0, 0.0],
             [0.0, 80.0, 0.0]
+        ));
+    }
+
+    #[test]
+    fn anticheat_log_rotates_once_it_reaches_the_size_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("anticheat.log");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(
+            "first-entry-over-cap
+"
+            .to_owned(),
+        )
+        .unwrap();
+        tx.send(
+            "second-entry-fresh
+"
+            .to_owned(),
+        )
+        .unwrap();
+        drop(tx);
+        write_log_loop(path.clone(), file, rx, 16);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "second-entry-fresh
+"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rotated_log_path(&path)).unwrap(),
+            "first-entry-over-cap
+"
+        );
+    }
+
+    #[test]
+    fn escalating_kick_cooldown_blocks_repeat_kicks_and_resets_after_window() {
+        let mut ac = Anticheat::new(Config::default());
+        let t0 = Instant::now();
+        // 1st kick: no cooldown so an isolated lag kick is painless.
+        assert_eq!(ac.record_kick_cooldown(42, t0), Duration::ZERO);
+        assert!(ac.reconnect_wait(42, t0).is_none());
+        // 2nd, 3rd, 4th kicks within 30m escalate: 60s -> 300s -> 900s.
+        let t1 = t0 + Duration::from_secs(10);
+        assert_eq!(ac.record_kick_cooldown(42, t1), Duration::from_secs(60));
+        assert!(
+            ac.reconnect_wait(42, t1 + Duration::from_secs(30))
+                .is_some()
+        );
+        assert!(
+            ac.reconnect_wait(42, t1 + Duration::from_secs(61))
+                .is_none()
+        );
+
+        let t2 = t1 + Duration::from_secs(70);
+        assert_eq!(ac.record_kick_cooldown(42, t2), Duration::from_secs(300));
+        let t3 = t2 + Duration::from_secs(310);
+        assert_eq!(ac.record_kick_cooldown(42, t3), Duration::from_secs(900));
+
+        // After 30m clean window, resets back to 1st kick (0s).
+        let t4 = t3 + KICK_COOLDOWN_WINDOW + Duration::from_secs(1);
+        assert_eq!(ac.record_kick_cooldown(42, t4), Duration::ZERO);
+    }
+
+    #[test]
+    fn moving_piston_near_player_excuses_ground_claim() {
+        assert!(near_moving_piston(
+            &[([10, 70, -5], ())],
+            [10.5, 71.8, -4.5]
+        ));
+        assert!(!near_moving_piston(
+            &[([10, 70, -5], ())],
+            [20.5, 71.8, -4.5]
         ));
     }
 }

@@ -1,0 +1,17 @@
+# The anticheat's packet bench and Riptide launch tests (Season 3 port, #21543): each boots a
+# server with prepared resources and plays a guest's packets through the hub and the replay.
+horizon-client game::lan_actions::tick::riptide_decided_tests::a_riptide_launch_the_client_made_starts_the_servers_spin lib daily resources
+horizon-client game::prediction_packets_tests::a_false_ground_claim_is_still_the_ground_checks lib daily resources
+horizon-client game::prediction_packets_tests::an_honest_client_heard_in_packets_is_never_flagged lib daily resources
+horizon-client game::prediction_packets_tests::a_riptide_launch_passes_and_one_never_charged_is_counted lib daily resources
+horizon-client game::prediction_packets_tests::the_log_names_the_item_in_use lib daily resources
+horizon-client game::prediction_packets_tests::the_packet_bench_plays_a_walk_and_counts_an_air_jump lib daily resources
+horizon-client game::prediction_riptide_tests::a_burst_past_the_spin_is_judged_without_the_launch lib daily resources
+horizon-client game::prediction_riptide_tests::a_charge_given_up_does_not_slow_the_replay lib daily resources
+horizon-client game::prediction_riptide_tests::a_launch_from_the_ground_jumping_is_not_flagged lib daily resources
+horizon-client game::prediction_riptide_tests::a_launch_heard_in_a_burst_is_judged_by_where_it_went lib daily resources
+horizon-client game::prediction_riptide_tests::a_launch_the_trident_does_not_give_is_counted lib daily resources
+horizon-client game::prediction_riptide_tests::a_launch_through_a_change_the_client_has_not_heard_is_not_flagged lib daily resources
+horizon-client game::prediction_riptide_tests::an_honest_riptide_launch_is_not_flagged lib daily resources
+horizon-client game::prediction_riptide_tests::each_use_heard_together_slows_as_its_own_item lib daily resources
+horizon-client game::prediction_riptide_tests::horizons_client_jumps_off_the_lift_with_the_jump_key_held lib daily resources
