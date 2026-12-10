@@ -19,6 +19,7 @@ use horizon_client::{
         },
     },
 };
+use horizon_core::jmath::Floor;
 use horizon_core::{
     biome::BiomeZoom,
     geometry::{Aabb, Vec3},
@@ -466,10 +467,7 @@ impl<'p> NearestPlayers<'p> {
         }
     }
     fn cell(x: f64, z: f64) -> (i64, i64) {
-        (
-            (x / Self::CELL).floor() as i64,
-            (z / Self::CELL).floor() as i64,
-        )
+        ((x / Self::CELL).floor_i64(), (z / Self::CELL).floor_i64())
     }
     /// The same player [`nearest_player`] finds: the nearest, the first in
     /// the list among equals.

@@ -3,6 +3,7 @@
 //! mob, and still meets them in snapshot order.
 use crate::fast_hash::FxHashMap;
 use horizon_core::geometry::{Aabb, Axis};
+use horizon_core::jmath::Floor;
 
 /// Width of a grid column, in blocks.
 const CELL: f64 = 4.0;
@@ -21,7 +22,7 @@ pub struct SeenGrid {
 }
 
 fn column(x: f64, z: f64) -> (i32, i32) {
-    ((x / CELL).floor() as i32, (z / CELL).floor() as i32)
+    ((x / CELL).floor_i32(), (z / CELL).floor_i32())
 }
 fn corner(b: Aabb) -> (i32, i32) {
     column(b.min(Axis::X), b.min(Axis::Z))

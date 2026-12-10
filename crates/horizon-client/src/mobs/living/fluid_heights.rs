@@ -4,6 +4,7 @@ use super::super::MobWorld;
 use super::Fluids;
 use crate::blocks::Fluid;
 use horizon_core::geometry::{Aabb, Vec3};
+use horizon_core::jmath::Floor;
 
 impl MobWorld<'_> {
     /// FluidState.getHeight: a full block under the same fluid, else amount / 9.
@@ -34,20 +35,20 @@ impl MobWorld<'_> {
         // The eye column below, in the box but for a box thinner than the
         // deflation.
         let (ex, ez) = (
-            ((lo.x + hi.x) / 2.0).floor() as i32,
-            ((lo.z + hi.z) / 2.0).floor() as i32,
+            ((lo.x + hi.x) / 2.0).floor_i32(),
+            ((lo.z + hi.z) / 2.0).floor_i32(),
         );
         // Most boxes are in sections without a fluid: no cell to read.
         let cells = (
             [
-                (lo.x.floor() as i32).min(ex),
-                lo.y.floor() as i32,
-                (lo.z.floor() as i32).min(ez),
+                (lo.x.floor_i32()).min(ex),
+                lo.y.floor_i32(),
+                (lo.z.floor_i32()).min(ez),
             ],
             [
-                (hi.x.ceil() as i32 - 1).max(ex),
-                hi.y.ceil() as i32 - 1,
-                (hi.z.ceil() as i32 - 1).max(ez),
+                (hi.x.ceil_i32() - 1).max(ex),
+                hi.y.ceil_i32() - 1,
+                (hi.z.ceil_i32() - 1).max(ez),
             ],
         );
         if !self
@@ -56,9 +57,9 @@ impl MobWorld<'_> {
         {
             return out;
         }
-        for x in lo.x.floor() as i32..=(hi.x.ceil() as i32 - 1) {
-            for y in lo.y.floor() as i32..=(hi.y.ceil() as i32 - 1) {
-                for z in lo.z.floor() as i32..=(hi.z.ceil() as i32 - 1) {
+        for x in lo.x.floor_i32()..=(hi.x.ceil_i32() - 1) {
+            for y in lo.y.floor_i32()..=(hi.y.ceil_i32() - 1) {
+                for z in lo.z.floor_i32()..=(hi.z.ceil_i32() - 1) {
                     let (fluid, h) = self.fluid_height(x, y, z);
                     if fluid == Fluid::None {
                         continue;
@@ -85,7 +86,7 @@ impl MobWorld<'_> {
         // EntityFluidInteraction.update: the eyes are in a fluid block of
         // the box in the entity's column, between its bottom and its height
         // for the camera, for water and for lava.
-        for y in lo.y.floor() as i32..=(hi.y.ceil() as i32 - 1) {
+        for y in lo.y.floor_i32()..=(hi.y.ceil_i32() - 1) {
             let (fluid, h) = self.fluid_height(ex, y, ez);
             // `updateFluidOnEyes` tracks every fluid tag: water and lava.
             let eyes = match fluid {

@@ -1,6 +1,7 @@
 //! The block phases of a level's tick (`ServerLevel.tick`): scheduled ticks, random ticks in the
 //! chunks the tickets simulate, block events and moving pistons (`tick_blocks`).
 use super::*;
+use horizon_core::jmath::Floor;
 
 impl Game<'_> {
     /// ServerLevel.tick block phases: scheduled ticks, random ticks in the
@@ -53,9 +54,9 @@ impl Game<'_> {
             }))
             .chain(guests);
         for (lo, hi) in boxes {
-            for x in (lo[0] + 1e-7).floor() as i32..=(hi[0] - 1e-7).floor() as i32 {
-                for y in (lo[1] + 1e-7).floor() as i32..=(hi[1] - 1e-7).floor() as i32 {
-                    for z in (lo[2] + 1e-7).floor() as i32..=(hi[2] - 1e-7).floor() as i32 {
+            for x in (lo[0] + 1e-7).floor_i32()..=(hi[0] - 1e-7).floor_i32() {
+                for y in (lo[1] + 1e-7).floor_i32()..=(hi[1] - 1e-7).floor_i32() {
+                    for z in (lo[2] + 1e-7).floor_i32()..=(hi[2] - 1e-7).floor_i32() {
                         scratch.inside.push(BlockPos::new(x, y, z));
                     }
                 }
@@ -110,7 +111,7 @@ impl Game<'_> {
                 if !e.is_removed()
                     && e.is_alive()
                     && e.sweeps_blocks_inside()
-                    && entity_ticking(at.x.floor() as i32, at.z.floor() as i32)
+                    && entity_ticking(at.x.floor_i32(), at.z.floor_i32())
                 {
                     let b = e.bounds();
                     standing_feet(
@@ -128,7 +129,7 @@ impl Game<'_> {
                 let at = t.position;
                 if !t.is_removed()
                     && t.is_alive()
-                    && entity_ticking(at.x.floor() as i32, at.z.floor() as i32)
+                    && entity_ticking(at.x.floor_i32(), at.z.floor_i32())
                 {
                     let b = t.bounds();
                     standing_feet(
@@ -142,7 +143,7 @@ impl Game<'_> {
         }
         for c in &self.carts {
             let at = c.position;
-            if entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
+            if entity_ticking(at.x.floor_i32(), at.z.floor_i32()) {
                 standing_feet(&mut scratch.standing, [at.x, at.y, at.z], c.on_ground, 0.49);
             }
         }
@@ -152,9 +153,9 @@ impl Game<'_> {
             scratch.boat_cells.clear();
             for bounds in level.boat_trigger_boxes() {
                 let (lo, hi) = (bounds.min_position(), bounds.max_position());
-                for x in (lo.x + 1e-7).floor() as i32..=(hi.x - 1e-7).floor() as i32 {
-                    for y in (lo.y + 1e-7).floor() as i32..=(hi.y - 1e-7).floor() as i32 {
-                        for z in (lo.z + 1e-7).floor() as i32..=(hi.z - 1e-7).floor() as i32 {
+                for x in (lo.x + 1e-7).floor_i32()..=(hi.x - 1e-7).floor_i32() {
+                    for y in (lo.y + 1e-7).floor_i32()..=(hi.y - 1e-7).floor_i32() {
+                        for z in (lo.z + 1e-7).floor_i32()..=(hi.z - 1e-7).floor_i32() {
                             scratch.boat_cells.push(BlockPos::new(x, y, z));
                         }
                     }
@@ -168,9 +169,9 @@ impl Game<'_> {
             use entity::{Entity as _, for_each_entity};
             let mut touch = |bounds: Aabb| {
                 let (lo, hi) = (bounds.min_position(), bounds.max_position());
-                for x in (lo.x + 1e-7).floor() as i32..=(hi.x - 1e-7).floor() as i32 {
-                    for y in (lo.y + 1e-7).floor() as i32..=(hi.y - 1e-7).floor() as i32 {
-                        for z in (lo.z + 1e-7).floor() as i32..=(hi.z - 1e-7).floor() as i32 {
+                for x in (lo.x + 1e-7).floor_i32()..=(hi.x - 1e-7).floor_i32() {
+                    for y in (lo.y + 1e-7).floor_i32()..=(hi.y - 1e-7).floor_i32() {
+                        for z in (lo.z + 1e-7).floor_i32()..=(hi.z - 1e-7).floor_i32() {
                             scratch.touched.push(BlockPos::new(x, y, z));
                         }
                     }
@@ -179,7 +180,7 @@ impl Game<'_> {
             for_each_entity!(level.entities(), entity => {
                 if entity.triggers_blocks() && entity.sweeps_blocks_inside() {
                     let at = entity.position();
-                    if entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
+                    if entity_ticking(at.x.floor_i32(), at.z.floor_i32()) {
                         touch(entity.bounds());
                     }
                 }
@@ -489,9 +490,9 @@ pub(in crate::game) fn standing_feet(
     w: f64,
 ) {
     let epsilon = f64::from(1.0e-5_f32);
-    let y = (at[1] + epsilon).floor() as i32;
-    for x in (at[0] - w + epsilon).floor() as i32..=(at[0] + w - epsilon).floor() as i32 {
-        for z in (at[2] - w + epsilon).floor() as i32..=(at[2] + w - epsilon).floor() as i32 {
+    let y = (at[1] + epsilon).floor_i32();
+    for x in (at[0] - w + epsilon).floor_i32()..=(at[0] + w - epsilon).floor_i32() {
+        for z in (at[2] - w + epsilon).floor_i32()..=(at[2] + w - epsilon).floor_i32() {
             out.push((BlockPos::new(x, y, z), on_ground, at[1]));
         }
     }

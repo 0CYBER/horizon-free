@@ -18,6 +18,7 @@ use horizon_client::{
     save::number,
     skins,
 };
+use horizon_core::jmath::Floor;
 use horizon_core::nbt::Tag;
 use horizon_core::{
     geometry::{Aabb, Vec3},
@@ -674,7 +675,7 @@ impl Game<'_> {
             let top = at.y + f64::from(p.dimensions.height);
             // BlockPos.closerThan: the squared distance under range squared.
             let d = [at.x, at.y, at.z]
-                .map(|v| v.floor() as i64)
+                .map(|v| v.floor_i64())
                 .iter()
                 .zip(pos)
                 .map(|(a, b)| (a - i64::from(b)).pow(2))
@@ -732,7 +733,7 @@ impl Game<'_> {
                 .iter()
                 .find(|m| m.id == id && !m.removed)
                 .filter(|m| {
-                    let at = [m.position.x, m.position.y, m.position.z].map(|v| v.floor() as i64);
+                    let at = [m.position.x, m.position.y, m.position.z].map(|v| v.floor_i64());
                     m.alive()
                         && at
                             .iter()

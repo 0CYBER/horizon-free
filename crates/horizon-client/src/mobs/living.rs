@@ -5,6 +5,7 @@
 use super::{Mob, MobEvent, MobWorld};
 use crate::health::DamageLevel;
 use crate::{blocks::Fluid, collisions::SceneCollisions};
+use horizon_core::jmath::Floor;
 use horizon_core::{
     geometry::{Aabb, Vec3, trig},
     position::BlockPos,
@@ -53,13 +54,13 @@ pub(super) fn totem_death_effects() -> Vec<crate::items::ConsumeEffect> {
 /// (`(int)(min(0.2F + power / 15, 2.5) * 150)`), none when the fall is within
 /// `safe_fall_distance` (`power = max(floor(fall + 1.0E-6 - safe), 0)`).
 fn landing_dust_count(fall_distance: f64, safe_fall_distance: f64) -> Option<i32> {
-    let power = f64::from(((fall_distance + 1.0e-6 - safe_fall_distance).floor() as i32).max(0));
+    let power = f64::from(((fall_distance + 1.0e-6 - safe_fall_distance).floor_i32()).max(0));
     (power > 0.0).then(|| (150.0 * (f64::from(0.2_f32) + power / 15.0).min(2.5)) as i32)
 }
 /// Where the dust starts: at the mob, or, when its own block is not the one it
 /// landed on (`landing`), on that block's face toward the mob.
 fn landing_dust_at(position: Vec3, landing: [i32; 3]) -> Vec3 {
-    if landing[0] == position.x.floor() as i32 && landing[2] == position.z.floor() as i32 {
+    if landing[0] == position.x.floor_i32() && landing[2] == position.z.floor_i32() {
         return position;
     }
     let dx = position.x - f64::from(landing[0]) - 0.5;
@@ -179,9 +180,9 @@ impl MobWorld<'_> {
         let (lo, hi) = (b.min_position(), b.max_position());
         let mut scene = FlowScene(self);
         let (mut water, mut lava) = (CurrentAccumulator::default(), CurrentAccumulator::default());
-        for x in lo.x.floor() as i32..=(hi.x.ceil() as i32 - 1) {
-            for y in lo.y.floor() as i32..=(hi.y.ceil() as i32 - 1) {
-                for z in lo.z.floor() as i32..=(hi.z.ceil() as i32 - 1) {
+        for x in lo.x.floor_i32()..=(hi.x.ceil() as i32 - 1) {
+            for y in lo.y.floor_i32()..=(hi.y.ceil() as i32 - 1) {
+                for z in lo.z.floor_i32()..=(hi.z.ceil() as i32 - 1) {
                     let p = BlockPos::new(x, y, z);
                     let state = self.fluid_tables.fluid(self.world.block(x, y, z));
                     let current = match state.kind() {
@@ -268,8 +269,7 @@ impl MobWorld<'_> {
     pub fn supporting_block(&self, area: Aabb, from: Vec3) -> Option<[i32; 3]> {
         use horizon_core::geometry::Axis;
         let range = |axis| {
-            (area.min(axis) - 1.0e-7).floor() as i32 - 1
-                ..=(area.max(axis) + 1.0e-7).floor() as i32 + 1
+            (area.min(axis) - 1.0e-7).floor_i32() - 1..=(area.max(axis) + 1.0e-7).floor_i32() + 1
         };
         // Aabb.intersects of the unit cell at `c` along one axis.
         let meets = |axis, c: i32| {
@@ -335,16 +335,8 @@ impl MobWorld<'_> {
     /// corner to the block holding its maximum corner.
     pub fn contains_any_liquid(&self, b: Aabb) -> bool {
         let (lo, hi) = (b.min_position(), b.max_position());
-        let (x0, y0, z0) = (
-            lo.x.floor() as i32,
-            lo.y.floor() as i32,
-            lo.z.floor() as i32,
-        );
-        let (x1, y1, z1) = (
-            hi.x.floor() as i32,
-            hi.y.floor() as i32,
-            hi.z.floor() as i32,
-        );
+        let (x0, y0, z0) = (lo.x.floor_i32(), lo.y.floor_i32(), lo.z.floor_i32());
+        let (x1, y1, z1) = (hi.x.floor_i32(), hi.y.floor_i32(), hi.z.floor_i32());
         (x0..=x1).any(|x| {
             (y0..=y1).any(|y| {
                 (z0..=z1).any(|z| self.facts.get(self.world.block(x, y, z)).fluid != Fluid::None)
@@ -1361,7 +1353,7 @@ impl Mob {
         } else {
             [
                 p[0],
-                (self.position.y - f64::from(offset)).floor() as i32,
+                (self.position.y - f64::from(offset)).floor_i32(),
                 p[2],
             ]
         }
@@ -1369,9 +1361,9 @@ impl Mob {
     /// Entity.getOnPos(offset) without a supporting block record.
     pub fn on_pos(&self, offset: f32) -> [i32; 3] {
         [
-            self.position.x.floor() as i32,
-            (self.position.y - f64::from(offset)).floor() as i32,
-            self.position.z.floor() as i32,
+            self.position.x.floor_i32(),
+            (self.position.y - f64::from(offset)).floor_i32(),
+            self.position.z.floor_i32(),
         ]
     }
     /// `Block.fallOn` of the block under the mob (`Entity.checkFallDamage`):
@@ -1684,9 +1676,9 @@ impl Mob {
         }
         // shouldTravelInFluid: not where the fluid at its feet holds it up.
         let (x, y, z) = (
-            self.position.x.floor() as i32,
-            self.position.y.floor() as i32,
-            self.position.z.floor() as i32,
+            self.position.x.floor_i32(),
+            self.position.y.floor_i32(),
+            self.position.z.floor_i32(),
         );
         let stands_on_fluid = self.kind.flags.lava_walker && w.fluid(x, y, z) == Fluid::Lava;
         if self.is_in_liquid() && self.affected_by_fluids() && !stands_on_fluid {
@@ -2244,9 +2236,9 @@ fn free_position(
     let (lo, hi) = (area.min_position(), area.max_position());
     let mut collisions = VoxelShape::empty();
     // getBlockCollisions: the block shapes that reach into the area.
-    for x in (lo.x - 1.0e-7).floor() as i32 - 1..=(hi.x + 1.0e-7).floor() as i32 + 1 {
-        for y in (lo.y - 1.0e-7).floor() as i32 - 1..=(hi.y + 1.0e-7).floor() as i32 + 1 {
-            for z in (lo.z - 1.0e-7).floor() as i32 - 1..=(hi.z + 1.0e-7).floor() as i32 + 1 {
+    for x in (lo.x - 1.0e-7).floor_i32() - 1..=(hi.x + 1.0e-7).floor_i32() + 1 {
+        for y in (lo.y - 1.0e-7).floor_i32() - 1..=(hi.y + 1.0e-7).floor_i32() + 1 {
+            for z in (lo.z - 1.0e-7).floor_i32() - 1..=(hi.z + 1.0e-7).floor_i32() + 1 {
                 let boxes = w.block_collision_boxes(x, y, z);
                 let touches = boxes.iter().any(|b| {
                     let (a, c) = (b.min_position(), b.max_position());
@@ -2365,9 +2357,9 @@ impl horizon_world::water_splash::WaterSplashWorld for Splash<'_> {
 pub fn eye_probe_cell(previous: Vec3, position: Vec3, eye_height: f64, partial: f64) -> [i32; 3] {
     let at = previous.lerp(position, partial);
     [
-        at.x.floor() as i32,
-        (at.y + eye_height).floor() as i32,
-        at.z.floor() as i32,
+        at.x.floor_i32(),
+        (at.y + eye_height).floor_i32(),
+        at.z.floor_i32(),
     ]
 }
 
@@ -2466,9 +2458,9 @@ impl RestitutionWorld for MobRestitution<'_, '_, '_> {
         let offset = f64::from(horizon_world::movement_support::MOVEMENT_SUPPORT_OFFSET);
         let Some(support) = self.mob.supporting else {
             return Ok(BlockPos::new(
-                position.x.floor() as i32,
-                (position.y - offset).floor() as i32,
-                position.z.floor() as i32,
+                position.x.floor_i32(),
+                (position.y - offset).floor_i32(),
+                position.z.floor_i32(),
             ));
         };
         let state = self.world.world.block(support[0], support[1], support[2]);
@@ -2478,7 +2470,7 @@ impl RestitutionWorld for MobRestitution<'_, '_, '_> {
         Ok(if keeps_column {
             BlockPos::new(support[0], support[1], support[2])
         } else {
-            BlockPos::new(support[0], (position.y - offset).floor() as i32, support[2])
+            BlockPos::new(support[0], (position.y - offset).floor_i32(), support[2])
         })
     }
     /// `BlockLandingRegistry.bounce_on`'s only case is the shelf mushroom's
@@ -2547,12 +2539,12 @@ pub fn random_teleport(
         }
         None => (target.x, target.z),
     };
-    let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+    let (bx, bz) = (x.floor_i32(), z.floor_i32());
     if !w.world.loaded(bx, bz) {
         return false;
     }
     let refused = |name: &str| avoid.is_some_and(|tag| w.has_tag(tag, name));
-    let mut by = target.y.floor() as i32;
+    let mut by = target.y.floor_i32();
     let mut ny = target.y;
     let ground = loop {
         if by <= w.world.bottom_y() {
@@ -2579,9 +2571,9 @@ pub fn random_teleport(
     // LevelReader.containsAnyLiquid and findBlocksIn: the same closed range of
     // cells, from BlockPos.containing(min) to BlockPos.containing(max).
     let (lo, hi) = (b.min_position(), b.max_position());
-    for cx in lo.x.floor() as i32..=hi.x.floor() as i32 {
-        for cy in lo.y.floor() as i32..=hi.y.floor() as i32 {
-            for cz in lo.z.floor() as i32..=hi.z.floor() as i32 {
+    for cx in lo.x.floor_i32()..=hi.x.floor_i32() {
+        for cy in lo.y.floor_i32()..=hi.y.floor_i32() {
+            for cz in lo.z.floor_i32()..=hi.z.floor_i32() {
                 if w.fluid(cx, cy, cz) != Fluid::None || refused(w.block_name(cx, cy, cz)) {
                     return false;
                 }
@@ -2734,7 +2726,7 @@ mod tests {
         assert_eq!(eye_probe_cell(previous, position, eye, 0.5), [1, 65, 0]);
         assert_eq!(eye_probe_cell(previous, position, eye, 1.0), [1, 65, 0]);
         // The old probe was the tick's own position on every frame.
-        assert_eq!(position.x.floor() as i32, 1);
+        assert_eq!(position.x.floor_i32(), 1);
         // Falling a block: the eye is at 71.62 at the start of the frame and
         // 70.62 at its end.
         let (previous, position) = (Vec3::new(0.5, 70.0, 0.5), Vec3::new(0.5, 69.0, 0.5));

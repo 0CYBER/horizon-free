@@ -1,13 +1,14 @@
 //! `LivingEntity.canFreeze` and the powder-snow test behind it.
 use super::{Mob, MobWorld};
 use horizon_core::geometry::Vec3;
+use horizon_core::jmath::Floor;
 
 pub(crate) fn in_powder_snow(m: &Mob, w: &MobWorld) -> bool {
     let b = m.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
     let (min, max) = (b.min_position(), b.max_position());
-    for x in min.x.floor() as i32..=max.x.floor() as i32 {
-        for y in min.y.floor() as i32..=max.y.floor() as i32 {
-            for z in min.z.floor() as i32..=max.z.floor() as i32 {
+    for x in min.x.floor_i32()..=max.x.floor_i32() {
+        for y in min.y.floor_i32()..=max.y.floor_i32() {
+            for z in min.z.floor_i32()..=max.z.floor_i32() {
                 if &*w.facts.get(w.world.block(x, y, z)).name == "minecraft:powder_snow" {
                     return true;
                 }

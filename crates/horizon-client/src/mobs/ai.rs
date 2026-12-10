@@ -26,6 +26,7 @@ use crate::breathing::{Breath, breathe, drown, own_air};
 use crate::first_person::SwingAnimation;
 use crate::health::DamageLevel;
 use crate::powder_snow::particle_velocity as powder_snow_particle_velocity;
+use horizon_core::jmath::Floor;
 use horizon_core::{
     geometry::{Aabb, ShapeOp, Vec3, VoxelShape},
     random::RandomSource,
@@ -1350,9 +1351,9 @@ pub fn finish_tick(
                 let body = m.bounds_at(at).deflate(Vec3::new(1.0e-5, 1.0e-5, 1.0e-5));
                 let lo = body.min_position();
                 let hi = body.max_position();
-                'body_scan: for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-                    for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
-                        for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                'body_scan: for x in lo.x.floor_i32()..=hi.x.floor_i32() {
+                    for y in lo.y.floor_i32()..=hi.y.floor_i32() {
+                        for z in lo.z.floor_i32()..=hi.z.floor_i32() {
                             let state = w.world.block(x, y, z);
                             if !is_inert_static_mannequin_inside(&w.facts.get(state).name) {
                                 inert = false;
@@ -1572,9 +1573,9 @@ pub(crate) fn effects_from_blocks(
     };
     let lo = start_box.min_position();
     let hi = start_box.max_position();
-    for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-        for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
-            for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+    for x in lo.x.floor_i32()..=hi.x.floor_i32() {
+        for y in lo.y.floor_i32()..=hi.y.floor_i32() {
+            for z in lo.z.floor_i32()..=hi.z.floor_i32() {
                 let at = horizon_core::position::BlockPos::new(x, y, z);
                 let state = w.world.block(x, y, z);
                 let solid = w.registry.state(state).is_none_or(|d| {
@@ -1806,9 +1807,9 @@ impl crate::block_contact::InsideWalk for MobInside<'_, '_, '_> {
             // own feet is powder snow.
             "minecraft:powder_snow"
                 if self.w.block_name(
-                    self.m.position.x.floor() as i32,
-                    self.m.position.y.floor() as i32,
-                    self.m.position.z.floor() as i32,
+                    self.m.position.x.floor_i32(),
+                    self.m.position.y.floor_i32(),
+                    self.m.position.z.floor_i32(),
                 ) == "minecraft:powder_snow" =>
             {
                 if self.m.species() != Species::Wither {
@@ -1963,11 +1964,11 @@ pub fn tick_swing(m: &mut Mob) {
 /// `Entity.isInRain`: rain at the block position, or at the top of the box.
 pub(super) fn in_rain(m: &Mob, w: &MobWorld) -> bool {
     let (x, y, z) = (
-        m.position.x.floor() as i32,
-        m.position.y.floor() as i32,
-        m.position.z.floor() as i32,
+        m.position.x.floor_i32(),
+        m.position.y.floor_i32(),
+        m.position.z.floor_i32(),
     );
-    let top = (m.position.y + f64::from(m.height())).floor() as i32;
+    let top = (m.position.y + f64::from(m.height())).floor_i32();
     w.raining_at(x, y, z) || w.raining_at(x, top, z)
 }
 /// `LivingEntity.baseTick` refills a breather's air by 4, then
@@ -2021,8 +2022,8 @@ fn in_wall(
         Vec3::new(lo[0], lo[1], lo[2]),
         Vec3::new(hi[0], hi[1], hi[2]),
     );
-    let c0 = lo.map(|v| v.floor() as i32);
-    let c1 = hi.map(|v| v.floor() as i32);
+    let c0 = lo.map(|v| v.floor_i32());
+    let c1 = hi.map(|v| v.floor_i32());
     (c0[0]..=c1[0])
         .any(|x| (c0[1]..=c1[1]).any(|y| (c0[2]..=c1[2]).any(|z| intersects(x, y, z, &bounds))))
 }
@@ -2171,9 +2172,9 @@ fn base_tick(
             // than refilling it; Water Breathing or Conduit Power still refill.
             let submerged = m.fluids.eye_in_water
                 && w.block_name(
-                    m.position.x.floor() as i32,
-                    m.eye_y().floor() as i32,
-                    m.position.z.floor() as i32,
+                    m.position.x.floor_i32(),
+                    m.eye_y().floor_i32(),
+                    m.position.z.floor_i32(),
                 ) != "minecraft:bubble_column";
             let water_breathing = m.has_effect("minecraft:water_breathing")
                 || m.has_effect("minecraft:conduit_power");
@@ -2306,9 +2307,9 @@ fn freeze_tick(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>) {
 fn touches_lava(m: &Mob, w: &MobWorld) -> bool {
     let b = m.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
     let (min, max) = (b.min_position(), b.max_position());
-    for x in min.x.floor() as i32..=max.x.floor() as i32 {
-        for y in min.y.floor() as i32..=max.y.floor() as i32 {
-            for z in min.z.floor() as i32..=max.z.floor() as i32 {
+    for x in min.x.floor_i32()..=max.x.floor_i32() {
+        for y in min.y.floor_i32()..=max.y.floor_i32() {
+            for z in min.z.floor_i32()..=max.z.floor_i32() {
                 if &*w.facts.get(w.world.block(x, y, z)).name == "minecraft:lava" {
                     return true;
                 }
@@ -2852,9 +2853,9 @@ fn sun_burn_tick(m: &mut Mob, w: &MobWorld) -> bool {
         return false;
     }
     let (x, y, z) = (
-        m.position.x.floor() as i32,
-        m.eye_y().floor() as i32,
-        m.position.z.floor() as i32,
+        m.position.x.floor_i32(),
+        m.eye_y().floor_i32(),
+        m.position.z.floor_i32(),
     );
     let br = w.brightness(x, y, z);
     let wet = m.fluids.in_water || in_rain(m, w) || in_powder_snow(m, w) || m.in_powder_snow;

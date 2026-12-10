@@ -1,6 +1,7 @@
 //! Player liquid travel and environmental damage over the shared fluid state.
 use super::*;
 use crate::breathing::{Breath, breathe, drown};
+use horizon_core::jmath::Floor;
 use horizon_core::random::RandomSource;
 use horizon_world::{
     fluid::FluidKind,
@@ -206,9 +207,9 @@ pub(crate) fn fire_contact(
 ) -> f32 {
     let b = bounds.deflate(Vec3::new(1e-5, 1e-5, 1e-5));
     let mut damage = 0.0f32;
-    for x in b.min_position().x.floor() as i32..=b.max_position().x.floor() as i32 {
-        for y in b.min_position().y.floor() as i32..=b.max_position().y.floor() as i32 {
-            for z in b.min_position().z.floor() as i32..=b.max_position().z.floor() as i32 {
+    for x in b.min_position().x.floor_i32()..=b.max_position().x.floor_i32() {
+        for y in b.min_position().y.floor_i32()..=b.max_position().y.floor_i32() {
+            for z in b.min_position().z.floor_i32()..=b.max_position().z.floor_i32() {
                 damage = damage.max(
                     match registry
                         .state(world.block(x, y, z))
@@ -233,9 +234,9 @@ pub(crate) fn cactus_contact(
     bounds: Aabb,
 ) -> bool {
     let b = bounds.deflate(Vec3::new(1e-5, 1e-5, 1e-5));
-    for x in b.min_position().x.floor() as i32..=b.max_position().x.floor() as i32 {
-        for y in b.min_position().y.floor() as i32..=b.max_position().y.floor() as i32 {
-            for z in b.min_position().z.floor() as i32..=b.max_position().z.floor() as i32 {
+    for x in b.min_position().x.floor_i32()..=b.max_position().x.floor_i32() {
+        for y in b.min_position().y.floor_i32()..=b.max_position().y.floor_i32() {
+            for z in b.min_position().z.floor_i32()..=b.max_position().z.floor_i32() {
                 if registry
                     .state(world.block(x, y, z))
                     .is_some_and(|s| s.name == "minecraft:cactus")
@@ -399,9 +400,9 @@ impl MotionWorld<'_, '_, '_> {
         Ok(())
     }
     fn has_liquid(&self, b: Aabb) -> Result<bool> {
-        for x in b.min_position().x.floor() as i32..=b.max_position().x.floor() as i32 {
-            for y in b.min_position().y.floor() as i32..=b.max_position().y.floor() as i32 {
-                for z in b.min_position().z.floor() as i32..=b.max_position().z.floor() as i32 {
+        for x in b.min_position().x.floor_i32()..=b.max_position().x.floor_i32() {
+            for y in b.min_position().y.floor_i32()..=b.max_position().y.floor_i32() {
+                for z in b.min_position().z.floor_i32()..=b.max_position().z.floor_i32() {
                     if self.fluid_at(BlockPos::new(x, y, z)).kind() != FluidKind::Empty {
                         return Ok(true);
                     }

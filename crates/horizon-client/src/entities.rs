@@ -12,6 +12,7 @@ use crate::{
     motion::block_friction,
     world::World,
 };
+use horizon_core::jmath::Floor;
 use horizon_core::{
     geometry::{Aabb, Direction, Vec3, VoxelShape, border::BorderGeometry},
     position::{BlockPos, SectionPos},
@@ -730,9 +731,9 @@ impl ItemEntity {
         let b = self.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
         let (lo, hi) = (b.min_position(), b.max_position());
         let mut stuck = None;
-        for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-            for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
-                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+        for x in lo.x.floor_i32()..=hi.x.floor_i32() {
+            for y in lo.y.floor_i32()..=hi.y.floor_i32() {
+                for z in lo.z.floor_i32()..=hi.z.floor_i32() {
                     match &*facts.get(world.block(x, y, z)).name {
                         "minecraft:cobweb" => {
                             stuck = Some(Vec3::new(0.25, f64::from(0.05_f32), 0.25));
@@ -783,9 +784,9 @@ impl ItemEntity {
     fn apply_honey_slide(&mut self, world: &World, facts: &BlockFacts) {
         let b = self.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
         let (lo, hi) = (b.min_position(), b.max_position());
-        for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-            for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
-                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+        for x in lo.x.floor_i32()..=hi.x.floor_i32() {
+            for y in lo.y.floor_i32()..=hi.y.floor_i32() {
+                for z in lo.z.floor_i32()..=hi.z.floor_i32() {
                     if &*facts.get(world.block(x, y, z)).name == "minecraft:honey_block" {
                         self.honey_block_inside([x, y, z]);
                     }
@@ -859,13 +860,10 @@ pub(crate) fn lava_cauldron_contacts(
     let epsilon = f64::from(1e-5_f32);
     let mut contacts = 0;
     let candidates = bounds.deflate(Vec3::new(epsilon, epsilon, epsilon));
-    for x in candidates.min_position().x.floor() as i32..=candidates.max_position().x.floor() as i32
-    {
-        for y in
-            candidates.min_position().y.floor() as i32..=candidates.max_position().y.floor() as i32
-        {
-            for z in candidates.min_position().z.floor() as i32
-                ..=candidates.max_position().z.floor() as i32
+    for x in candidates.min_position().x.floor_i32()..=candidates.max_position().x.floor_i32() {
+        for y in candidates.min_position().y.floor_i32()..=candidates.max_position().y.floor_i32() {
+            for z in
+                candidates.min_position().z.floor_i32()..=candidates.max_position().z.floor_i32()
             {
                 if !registry
                     .state(world.block(x, y, z))
@@ -1043,7 +1041,7 @@ impl ExperienceOrb {
         let bounds = Self::box_at(at);
         let size = bounds.average_size();
         let lo = bounds.min_position();
-        let cells = |v: f64| (v - 1.0e-7).floor() as i32 - 1..=(v + 1.0e-7).floor() as i32 + 1;
+        let cells = |v: f64| (v - 1.0e-7).floor_i32() - 1..=(v + 1.0e-7).floor_i32() + 1;
         // noCollision(box): a block shape reaching into it leaves the orb stuck.
         let mut stuck = false;
         'cells: for x in cells(lo.x) {
@@ -1261,9 +1259,9 @@ impl ExperienceOrb {
             self.fire_ticks = self.fire_ticks.max(0);
         }
         let block = world.block(
-            self.position.x.floor() as i32,
-            self.position.y.floor() as i32,
-            self.position.z.floor() as i32,
+            self.position.x.floor_i32(),
+            self.position.y.floor_i32(),
+            self.position.z.floor_i32(),
         );
         let bounds = self.bounds();
         let mut scene = SceneCollisions {
@@ -1523,11 +1521,7 @@ fn towards_closest_space(
         (bounds.min_position().y + bounds.max_position().y) / 2.0,
         position.z,
     );
-    let pos = [
-        at.x.floor() as i32,
-        at.y.floor() as i32,
-        at.z.floor() as i32,
-    ];
+    let pos = [at.x.floor_i32(), at.y.floor_i32(), at.z.floor_i32()];
     let delta = [
         at.x - f64::from(pos[0]),
         at.y - f64::from(pos[1]),
@@ -2097,31 +2091,27 @@ impl ArmorStand {
         let (width, height, eye) = self.probe_dimensions();
         if !self.marker {
             let at = self.render_position(partial);
-            return [
-                at.x.floor() as i32,
-                (at.y + eye).floor() as i32,
-                at.z.floor() as i32,
-            ];
+            return [at.x.floor_i32(), (at.y + eye).floor_i32(), at.z.floor_i32()];
         }
         let half = width / 2.0;
         let (lo_x, hi_x) = (
-            (self.position.x - half).floor() as i32,
-            (self.position.x + half).floor() as i32,
+            (self.position.x - half).floor_i32(),
+            (self.position.x + half).floor_i32(),
         );
         let (lo_z, hi_z) = (
-            (self.position.z - half).floor() as i32,
-            (self.position.z + half).floor() as i32,
+            (self.position.z - half).floor_i32(),
+            (self.position.z + half).floor_i32(),
         );
         let (lo_y, hi_y) = (
-            self.position.y.floor() as i32,
-            (self.position.y + height).floor() as i32,
+            self.position.y.floor_i32(),
+            (self.position.y + height).floor_i32(),
         );
         // `BlockPos.betweenClosed` walks x fastest, then y, then z; the stand's
         // own cell is what it falls back to when the box is empty.
         let mut best = [
-            self.position.x.floor() as i32,
-            self.position.y.floor() as i32,
-            self.position.z.floor() as i32,
+            self.position.x.floor_i32(),
+            self.position.y.floor_i32(),
+            self.position.z.floor_i32(),
         ];
         let mut brightest = i32::MIN;
         for cell_z in lo_z..=hi_z {
@@ -2221,16 +2211,12 @@ impl ArmorStand {
     /// The cells [`Self::on_pos_legacy`] answers one of, whatever `tall` says: the supporting
     /// block and the cell 0.2 below the feet in its column, or the cell the feet are in.
     pub fn on_pos_candidates(&self) -> ([BlockPos; 2], usize) {
-        let y = (self.position.y - f64::from(0.2_f32)).floor() as i32;
+        let y = (self.position.y - f64::from(0.2_f32)).floor_i32();
         match self.support.supporting_block {
             Some(p) => ([p, BlockPos::new(p.x, y, p.z)], 2),
             None => (
                 [
-                    BlockPos::new(
-                        self.position.x.floor() as i32,
-                        y,
-                        self.position.z.floor() as i32,
-                    ),
+                    BlockPos::new(self.position.x.floor_i32(), y, self.position.z.floor_i32()),
                     BlockPos::new(0, 0, 0),
                 ],
                 1,
@@ -2241,15 +2227,11 @@ impl ArmorStand {
     /// column 0.2 below the feet, the supporting block itself when `tall`
     /// says it is a fence, wall or fence gate, else the cell 0.2 below.
     pub fn on_pos_legacy(&self, tall: impl Fn(BlockPos) -> bool) -> BlockPos {
-        let y = (self.position.y - f64::from(0.2_f32)).floor() as i32;
+        let y = (self.position.y - f64::from(0.2_f32)).floor_i32();
         match self.support.supporting_block {
             Some(p) if tall(p) => p,
             Some(p) => BlockPos::new(p.x, y, p.z),
-            None => BlockPos::new(
-                self.position.x.floor() as i32,
-                y,
-                self.position.z.floor() as i32,
-            ),
+            None => BlockPos::new(self.position.x.floor_i32(), y, self.position.z.floor_i32()),
         }
     }
     /// `EquipmentSlot.getFilterBit` of an `equipment` index (main hand, off
@@ -2297,9 +2279,9 @@ impl ArmorStand {
             return false;
         }
         let (lo, hi) = (self.bounds().min_position(), self.bounds().max_position());
-        let lava = (lo.x.floor() as i32..=hi.x.floor() as i32).any(|x| {
-            (lo.y.floor() as i32..hi.y.ceil() as i32).any(|y| {
-                (lo.z.floor() as i32..=hi.z.floor() as i32)
+        let lava = (lo.x.floor_i32()..=hi.x.floor_i32()).any(|x| {
+            (lo.y.floor_i32()..hi.y.ceil() as i32).any(|y| {
+                (lo.z.floor_i32()..=hi.z.floor_i32())
                     .any(|z| facts.get(world.block(x, y, z)).fluid == Fluid::Lava)
             })
         });
@@ -2328,9 +2310,9 @@ impl ArmorStand {
         let mut hit_by = None;
         let mut water = false;
         let mut lava = false;
-        for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-            for y in lo.y.floor() as i32..hi.y.ceil() as i32 {
-                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+        for x in lo.x.floor_i32()..=hi.x.floor_i32() {
+            for y in lo.y.floor_i32()..hi.y.ceil() as i32 {
+                for z in lo.z.floor_i32()..=hi.z.floor_i32() {
                     match facts.get(world.block(x, y, z)).fluid {
                         Fluid::Water => water = true,
                         Fluid::Lava => lava = true,
@@ -2366,9 +2348,9 @@ impl ArmorStand {
             let b = self.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
             let (lo, hi) = (b.min_position(), b.max_position());
             let mut n = 0;
-            for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-                for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
-                    for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+            for x in lo.x.floor_i32()..=hi.x.floor_i32() {
+                for y in lo.y.floor_i32()..=hi.y.floor_i32() {
+                    for z in lo.z.floor_i32()..=hi.z.floor_i32() {
                         let name = registry
                             .state(world.block(x, y, z))
                             .map(|s| s.name.as_str());
@@ -2816,9 +2798,9 @@ impl ArmorStand {
         let bounds = self.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
         let (lo, hi) = (bounds.min_position(), bounds.max_position());
         let overlap = 0.4375 + if self.small { 0.125 } else { 0.25 };
-        for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-            for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
-                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+        for x in lo.x.floor_i32()..=hi.x.floor_i32() {
+            for y in lo.y.floor_i32()..=hi.y.floor_i32() {
+                for z in lo.z.floor_i32()..=hi.z.floor_i32() {
                     if &*facts.get(world.block(x, y, z)).name != "minecraft:honey_block"
                         || self.position.y > f64::from(y) + 0.9375 - 1.0e-7
                     {

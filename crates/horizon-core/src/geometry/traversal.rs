@@ -58,7 +58,7 @@ pub fn traverse_blocks<T>(
     });
     let mut boundary = std::array::from_fn::<_, 3, _>(|i| {
         let value = origin.components()[i];
-        let fraction = value - (value.floor() as i64) as f64;
+        let fraction = value - crate::jmath::floor_i64(value) as f64;
         step[i]
             * if sign[i] > 0 {
                 1.0 - fraction

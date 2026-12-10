@@ -2,6 +2,7 @@
 //! is a ladder (`native_is_ladder`) and on whether the block under an open trapdoor makes the
 //! trapdoor one (`native_makes_open_trapdoor_above_climbable`).
 use crate::mobs::{Mob, MobWorld};
+use horizon_core::jmath::Floor;
 use horizon_core::position::BlockPos;
 
 impl Mob {
@@ -32,9 +33,9 @@ impl Mob {
             return false;
         }
         let (x, y, z) = (
-            self.position.x.floor() as i32,
-            self.position.y.floor() as i32,
-            self.position.z.floor() as i32,
+            self.position.x.floor_i32(),
+            self.position.y.floor_i32(),
+            self.position.z.floor_i32(),
         );
         let state = w.world.block(x, y, z);
         let info = w
