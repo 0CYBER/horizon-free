@@ -49,6 +49,7 @@ use horizon_protocol::{
 use serde_json::json;
 mod build;
 mod far;
+mod survive;
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
@@ -71,6 +72,10 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.3 server (offline m
                          into or out of a chest, chats and sends /msg to another bot (--build-rate...).
                          fight needs gamemode=survival, force-gamemode=true and allow-flight=true.
                          stand: stays on the ground where the server puts it (/tp), for a survival test.
+                         survive: walk, build, craft and move items in provisioned survival plots.
+  --survive-at X,Y,Z     feet of plot 0. Plots are spaced 8 blocks apart in rows of five.
+                         Teleport bots to their plot, place a floor below and a chest at X+1,Y,Z.
+                         Hotbar slots 0..7: dirt, logs, sticks, shulker, cargo, pickaxe, food, drops.
                          One abusive client, to test a server's limits (run it beside a normal crowd):
                          flood-move (--flood moves a tick, each 64 to 256 blocks away, ignoring chunks),
                          flood-acks (--flood chunk batch acks asking for 64 chunks a tick, while exploring),
@@ -147,6 +152,7 @@ enum Behaviour {
     Explore,
     Fight,
     Build,
+    Survive,
     FloodMove,
     FloodAcks,
     FloodPackets,
@@ -169,6 +175,7 @@ impl Behaviour {
             Self::Explore => "explore",
             Self::Fight => "fight",
             Self::Build => "build",
+            Self::Survive => "survive",
             Self::FloodMove => "flood-move",
             Self::FloodAcks => "flood-acks",
             Self::FloodPackets => "flood-packets",
@@ -188,6 +195,7 @@ struct Options {
     port: u16,
     bots: usize,
     behaviour: String,
+    survive_at: Option<[i32; 3]>,
     join_every: f64,
     seconds: u64,
     view_distance: i8,
@@ -239,6 +247,7 @@ fn options() -> Result<Options, String> {
         port: 25565,
         bots: 10,
         behaviour: "mixed".into(),
+        survive_at: None,
         join_every: 1.0,
         seconds: 60,
         view_distance: 10,
@@ -311,6 +320,21 @@ fn options() -> Result<Options, String> {
             }
             "--bots" => o.bots = value.parse().map_err(|_| number("a number"))?,
             "--behaviour" => o.behaviour = value,
+            "--survive-at" => {
+                let coordinates: Vec<i32> = value
+                    .split(',')
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| number("X,Y,Z"))?;
+                let [x, y, z]: [i32; 3] = coordinates.try_into().map_err(|_| number("X,Y,Z"))?;
+                if x.unsigned_abs() > 29_000_000
+                    || z.unsigned_abs() > 29_000_000
+                    || !(-63..320).contains(&y)
+                {
+                    return Err(number("plot coordinates within the playable world"));
+                }
+                o.survive_at = Some([x, y, z]);
+            }
             "--join-every" => o.join_every = value.parse().map_err(|_| number("seconds"))?,
             "--seconds" => o.seconds = value.parse().map_err(|_| number("seconds"))?,
             "--view-distance" => o.view_distance = value.parse().map_err(|_| number("2 to 32"))?,
@@ -425,12 +449,13 @@ fn options() -> Result<Options, String> {
             _ => return Err(format!("unknown option {arg}; --help lists them")),
         }
     }
-    const BEHAVIOURS: [&str; 18] = [
+    const BEHAVIOURS: &[&str] = &[
         "idle",
         "walk",
         "explore",
         "fight",
         "build",
+        "survive",
         "mixed",
         "stand",
         "hotbar",
@@ -447,9 +472,12 @@ fn options() -> Result<Options, String> {
     ];
     if !BEHAVIOURS.contains(&o.behaviour.as_str()) {
         return Err(format!(
-            "--behaviour {}: use idle, walk, explore, fight, build, mixed or a flood behaviour (--help lists them)",
+            "--behaviour {}: use idle, walk, explore, fight, build, survive, mixed or a flood behaviour (--help lists them)",
             o.behaviour
         ));
+    }
+    if o.behaviour == "survive" && (o.survive_at.is_none() || o.timer != 1.0 || o.no_read) {
+        return Err("survive requires --survive-at, reads server state and runs at 20 Hz".into());
     }
     Ok(o)
 }
@@ -492,6 +520,7 @@ struct Bot {
     target: Mutex<Vec<(u128, Option<i32>)>>,
     /// The last SetHealth.
     health: Mutex<Option<f32>>,
+    survival: Option<Mutex<survive::State>>,
     /// --far: the far terrain it asks for.
     far: far::Far,
     /// What a build bot did, and what the server told it of it.
@@ -1127,6 +1156,24 @@ fn read(
             c.record(id, &body);
         }
         bot.build.packet(id, &body);
+        if let Some(state) = &bot.survival
+            && matches!(
+                id,
+                cb::LOGIN
+                    | cb::OPEN_SCREEN
+                    | cb::CONTAINER_CLOSE
+                    | cb::CONTAINER_SET_CONTENT
+                    | cb::CONTAINER_SET_SLOT
+                    | cb::SET_PLAYER_INVENTORY
+                    | cb::SET_HEALTH
+                    | cb::RESPAWN
+                    | cb::TAKE_ITEM_ENTITY
+                    | cb::BLOCK_UPDATE
+            )
+            && let Ok(packet) = play::Clientbound::decode(id, &body)
+        {
+            lock(state).packet(packet);
+        }
         let mut r = Reader::new(&body);
         let sent = match id {
             cb::SET_TIME => {
@@ -1365,6 +1412,10 @@ fn run_bot(
     let mut sequence = 0;
     let mut rounds = 0;
     let mut random = Random(o.seed ^ (index as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
+    let mut survival = o
+        .survive_at
+        .filter(|_| behaviour == Behaviour::Survive)
+        .map(|base| survive::Survival::new(base, index, &mut random));
     let mut pos = spawn;
     // Fight bots stay at their spawn height; the others climb to fly above the terrain.
     let cruise = if behaviour == Behaviour::Fight {
@@ -1397,7 +1448,13 @@ fn run_bot(
         }
         let here = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
         // The abusive client doesn't wait for its chunk, as a real client must.
-        if behaviour == Behaviour::Hotbar {
+        let mut survival_move = false;
+        if let Some(survival) = &mut survival {
+            if lock(&bot.held).contains(&here) {
+                survival_move =
+                    survival.tick(&mut pos, &mut lock(bot.survival.as_ref().unwrap()), &send);
+            }
+        } else if behaviour == Behaviour::Hotbar {
             // Server time packets pace requests even during slow startup ticks.
             if let Some(time) = *lock(&bot.server_time) {
                 let deadline = hotbar_deadline.get_or_insert(time + 40);
@@ -1450,7 +1507,7 @@ fn run_bot(
             pos[1] = (pos[1] + 0.5).min(cruise);
         } else {
             match behaviour {
-                Behaviour::Idle | Behaviour::Stand | Behaviour::Hotbar => {}
+                Behaviour::Idle | Behaviour::Stand | Behaviour::Hotbar | Behaviour::Survive => {}
                 Behaviour::Build => {
                     if let Some(builder) = &mut builder {
                         for body in builder.tick(&mut pos, spawn, cruise, &mut sequence, &bot.build)
@@ -1607,12 +1664,18 @@ fn run_bot(
                 z: pos[2],
                 // Fight bots stand on the ground (but in a --crits jump); the others fly.
                 flags: u8::from(
-                    (matches!(behaviour, Behaviour::Fight | Behaviour::Stand) && !crits.airborne())
+                    (matches!(
+                        behaviour,
+                        Behaviour::Fight | Behaviour::Stand | Behaviour::Survive
+                    ) && !crits.airborne())
                         || o.ground,
                 ),
             })
             .encode(),
         ) && send(raw(sb::CLIENT_TICK_END, |_| {}));
+        if ok && survival_move {
+            lock(bot.survival.as_ref().unwrap()).counts.sent[survive::Action::Move as usize] += 1;
+        }
         if !ok {
             bot.online.store(false, Ordering::SeqCst);
             break;
@@ -1639,6 +1702,7 @@ fn behaviour_of(mode: &str, index: usize) -> Behaviour {
         "explore" => Behaviour::Explore,
         "fight" => Behaviour::Fight,
         "build" => Behaviour::Build,
+        "survive" => Behaviour::Survive,
         "flood-move" => Behaviour::FloodMove,
         "flood-acks" => Behaviour::FloodAcks,
         "flood-packets" => Behaviour::FloodPackets,
@@ -1668,7 +1732,14 @@ fn main() {
     };
     let start = Instant::now();
     let until: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
-    let bots: Vec<Arc<Bot>> = (0..o.bots).map(|_| Arc::new(Bot::default())).collect();
+    let bots: Vec<Arc<Bot>> = (0..o.bots)
+        .map(|_| {
+            Arc::new(Bot {
+                survival: (o.behaviour == "survive").then(Default::default),
+                ..Bot::default()
+            })
+        })
+        .collect();
     // The uuids of all bots, so that `--pvp false` leaves them alone.
     let bot_uuids: Arc<HashSet<u128>> = Arc::new(
         (0..o.bots)
@@ -1741,7 +1812,16 @@ fn main() {
     for handle in launcher.join().unwrap_or_default() {
         let _ = handle.join();
     }
-    let summary = json!({
+    let survival = (o.behaviour == "survive").then(|| {
+        let mut total = survive::Counts::default();
+        for bot in &bots {
+            if let Some(state) = &bot.survival {
+                total.add(&lock(state).counts);
+            }
+        }
+        total.report()
+    });
+    let mut summary = json!({
         "server": format!("{}:{}", o.host, o.port),
         "bots": o.bots,
         "behaviour": o.behaviour,
@@ -1789,6 +1869,9 @@ fn main() {
             "far": (o.far > 0).then(|| b.far.report()),
         })).collect::<Vec<_>>(),
     });
+    if let Some(survival) = survival {
+        summary["survival"] = survival;
+    }
     if o.report.as_deref() == Some("-") {
         println!("{summary:#}");
     } else if let Some(path) = &o.report
