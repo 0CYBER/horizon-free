@@ -498,9 +498,35 @@ fn frame_entry(visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-/// The size of the water mirror for a world of `size`: half of it.
+/// The size of the water mirror for a world of `size`: half of it, its longer side at most
+/// `MIRROR_MAX` (a supersampled world's mirror would cost as much as the world itself, and the
+/// waves blur it anyway).
 pub fn reflection_size(size: [u32; 2]) -> [u32; 2] {
-    size.map(|s| s.div_ceil(2).max(1))
+    let half = size.map(|s| s.div_ceil(2).max(1));
+    let long = half[0].max(half[1]);
+    if long <= MIRROR_MAX {
+        return half;
+    }
+    half.map(|s| ((u64::from(s) * u64::from(MIRROR_MAX)).div_ceil(u64::from(long)) as u32).max(1))
+}
+
+/// The longest side of the water mirror, in pixels: half of a 4K world at 100%.
+const MIRROR_MAX: u32 = 1920;
+
+#[cfg(test)]
+mod reflection_size_tests {
+    use super::reflection_size;
+
+    #[test]
+    fn the_mirror_is_half_the_world_up_to_1920_on_its_long_side() {
+        assert_eq!(reflection_size([3840, 2160]), [1920, 1080]);
+        assert_eq!(reflection_size([1921, 1081]), [961, 541]);
+        // a world at 200% of a 4K window: the mirror stays at half of 4K
+        assert_eq!(reflection_size([7680, 4320]), [1920, 1080]);
+        // a tall window caps its height
+        assert_eq!(reflection_size([2000, 8000]), [480, 1920]);
+        assert_eq!(reflection_size([0, 0]), [1, 1]);
+    }
 }
 
 /// Seconds between frames past which the last one is forgotten (`NativeFrame::write`).

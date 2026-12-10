@@ -179,7 +179,7 @@ uniform! {
         water_plane: f32,
         /// 1 while the material stage's `reflection` holds this frame's water mirror, else 0.
         has_reflection: u32,
-        /// The size of `reflection`, in pixels: half the world's picture.
+        /// The size of `reflection`, in pixels: half the world's picture, its longer side at most 1920.
         reflection_resolution: [f32; 2],
         /// Eight values a native mod hands its own pack each frame (`native_shader_params`,
         /// docs/modding/src/how-to/native-mods.md): what they mean is that mod's, such as where and when
