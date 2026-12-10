@@ -1457,6 +1457,7 @@ impl Launcher {
         let field = div()
             .id("mods-search")
             .track_focus(&m.focus)
+            .child(crate::pad_nav::field(&m.focus))
             .flex()
             .items_center()
             .gap(px(10.))

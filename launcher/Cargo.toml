@@ -29,6 +29,10 @@ sha1 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros", "net"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks", "stream"] }
 futures-util = "0.3"
+# A controller drives the launcher (`gamepad.rs`): the gilrs the game reads controllers with, and
+# the channel that hands its presses to the window (already in the lockfile through gpui).
+gilrs = "0.11"
+async-channel = "2"
 httpdate = "1"
 # The mod browser checks Modrinth's SHA-512 before a pack reaches the game folder (browser/download.rs).
 sha2 = "0.10"

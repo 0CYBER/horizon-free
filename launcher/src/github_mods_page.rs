@@ -198,6 +198,7 @@ impl Launcher {
         let field = div()
             .id("github-link")
             .track_focus(&self.github.focus)
+            .child(crate::pad_nav::field(&self.github.focus))
             .flex()
             .items_center()
             .gap(px(10.))

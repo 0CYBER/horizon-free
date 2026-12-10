@@ -842,6 +842,7 @@ impl Launcher {
         let field = div()
             .id("settings-search")
             .track_focus(&self.settings_query_focus)
+            .child(crate::pad_nav::field(&self.settings_query_focus))
             .relative()
             .flex()
             .items_center()

@@ -1225,14 +1225,19 @@ pub fn list_head(note: impl Into<SharedString>) -> Div {
 }
 
 /// A link in a line of text (`font-medium text-white underline-offset-4 hover:underline`).
-pub fn link(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
-    div()
+pub fn link(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    t: &Theme,
+) -> Stateful<Div> {
+    let d = div()
         .id(id.into())
         .font_weight(FontWeight::MEDIUM)
         .text_color(white(ink::FULL))
         .cursor_pointer()
         .hover(|s| s.underline())
-        .child(label.into())
+        .child(label.into());
+    keyboard(d, t)
 }
 
 /// A field (`WIDE_FIELD`): 44 px, round at 12, white at 7 %, 11 % with the focus, 14 px. Red at

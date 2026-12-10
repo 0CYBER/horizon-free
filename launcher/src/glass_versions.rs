@@ -735,6 +735,7 @@ impl Launcher {
                 }
                 cx.notify();
             }));
+        let toggle = keyboard(toggle, &self.theme);
         let body = open.then(|| {
             div()
                 .max_w(px(640.))
@@ -814,6 +815,7 @@ impl Launcher {
                 }
                 cx.notify();
             }));
+        let toggle = keyboard(toggle, &self.theme);
         let bullets = |items: Vec<String>| {
             div()
                 .flex()

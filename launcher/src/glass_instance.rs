@@ -574,7 +574,7 @@ impl Launcher {
                     "New instance"
                 })),
             )
-            .child(
+            .child(keyboard(
                 div()
                     .id("aside-instance-icon")
                     .mt(px(24.))
@@ -584,7 +584,8 @@ impl Launcher {
                         this.choose_instance_picture(cx);
                     }))
                     .child(icon),
-            )
+                &self.theme,
+            ))
             .child(
                 div()
                     .mt(px(20.))

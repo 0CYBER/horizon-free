@@ -302,6 +302,14 @@ that one is headed, and the wheel stops it. Performance mode and reduced motion 
 A mouse wheel's notch glides over 240 ms instead of jumping (`src/glide.rs`); trackpads scroll as
 they are. Performance mode and reduced motion (`HORIZON_LAUNCHER_MOTION=off`) turn the glide off.
 
+A controller drives the launcher while its window is in front, as a Steam Deck in Game Mode needs
+(`src/gamepad.rs`, read with gilrs as the game reads pads): the D-pad or the left stick moves the
+focus to the nearest control that way (`src/pad_nav.rs`), A presses it (the first press, with
+nothing focused, goes to Play), B goes back as Escape does, LB and RB change the page and the right
+stick scrolls. The pointer follows the focus, so a row shows its buttons. A on a text field opens
+Steam's keyboard on a Steam Deck. A control is reachable when it goes through `keyboard()` (Tab
+reaches it too) and a text field when its box carries `pad_nav::field`.
+
 Pages and Home's landscape fill the window as it resizes. The title bar is transparent over the
 launcher on every platform: Windows keeps native dragging, resizing, Snap, minimize,
 maximize/restore and close; Linux keeps the same controls in its client-side title bar, while

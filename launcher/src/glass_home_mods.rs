@@ -36,7 +36,9 @@ impl Launcher {
                     .flex()
                     .gap(px(4.))
                     .child(trf("No mods in {name} yet.", &[("name", &name)]))
-                    .child(ui::link("instance-mods-find", tr("Find mods")).on_click(find_mods(cx))),
+                    .child(
+                        ui::link("instance-mods-find", tr("Find mods"), &t).on_click(find_mods(cx)),
+                    ),
             );
         }
         let note = match count {

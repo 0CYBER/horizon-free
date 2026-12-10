@@ -430,6 +430,7 @@ impl Launcher {
         let field = div()
             .id("friend-code")
             .track_focus(&self.friend_focus)
+            .child(crate::pad_nav::field(&self.friend_focus))
             .flex()
             .flex_1()
             .min_w_0()

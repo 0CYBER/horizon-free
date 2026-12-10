@@ -60,7 +60,7 @@ impl Launcher {
                                 tr("No shaders. Find them on the Mods page under Modrinth.")
                             }
                         })
-                        .child(ui::link("packs-add", tr("Add pack…")).on_click(add())),
+                        .child(ui::link("packs-add", tr("Add pack…"), &t).on_click(add())),
                 ),
             );
         }

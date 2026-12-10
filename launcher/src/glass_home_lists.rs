@@ -65,7 +65,7 @@ impl Launcher {
                         .child(tr(
                             "No worlds yet. Make one in the game and it shows up here.",
                         ))
-                        .child(ui::link("worlds-folder", tr("Open folder")).on_click(
+                        .child(ui::link("worlds-folder", tr("Open folder"), &t).on_click(
                             move |_, _, cx| {
                                 let _ = std::fs::create_dir_all(&saves);
                                 crate::glass_toast::open(cx, &saves);
@@ -294,7 +294,9 @@ impl Launcher {
                         .flex()
                         .gap(px(4.))
                         .child(tr("No servers saved in this instance."))
-                        .child(ui::link("server-add", tr("Add server")).on_click(toggle_add(cx))),
+                        .child(
+                            ui::link("server-add", tr("Add server"), &t).on_click(toggle_add(cx)),
+                        ),
                 ),
             );
         }

@@ -215,26 +215,54 @@ pub(crate) fn mark(size: f32, t: &Theme) -> Div {
 pub(crate) static KEYBOARD: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Makes a control reachable with Tab, pressed with Enter or Space, with a ring when the keyboard
-/// put it in focus.
+/// Makes a control reachable with Tab and a controller's D-pad (`pad_nav`), pressed with Enter,
+/// Space or A, with a ring when the keyboard or the controller put it in focus.
 pub(crate) fn keyboard(el: Stateful<Div>, t: &Theme) -> Stateful<Div> {
-    let (ring, gap) = (t.accent, t.page);
-    // A ring with a gap of page colour, so it shows around filled buttons too. GPUI draws nothing
-    // for a shadow without blur: half a pixel keeps it crisp.
-    let shadow = |color, spread: f32| gpui::BoxShadow {
+    // A ring with a gap of page colour, so it shows around filled buttons too.
+    let ring = vec![
+        ring_shadow(t.accent, 4., false),
+        ring_shadow(t.page, 1.5, false),
+    ];
+    keyboard_ring(el, crate::pad_nav::Kind::Control, ring)
+}
+
+/// Play, filling a button that clips what is drawn outside it, beside the button's own menu:
+/// [`keyboard`] with the ring inside its edge in `ink`, the label's colour. Where a
+/// controller's focus starts when nothing has it.
+pub(crate) fn keyboard_home_inside(el: Stateful<Div>, ink: gpui::Hsla) -> Stateful<Div> {
+    keyboard_ring(
+        el,
+        crate::pad_nav::Kind::Home,
+        vec![ring_shadow(ink, 2., true)],
+    )
+}
+
+/// A ring `spread` wide around (or, `inset`, inside) a control's edge. GPUI draws nothing for a
+/// shadow without blur: half a pixel keeps it crisp.
+fn ring_shadow(color: gpui::Hsla, spread: f32, inset: bool) -> gpui::BoxShadow {
+    gpui::BoxShadow {
         color,
         offset: gpui::point(px(0.), px(0.)),
         blur_radius: px(0.5),
         spread_radius: px(spread),
-        inset: false,
-    };
-    el.tab_index(0).focus(move |s| {
-        if KEYBOARD.load(Ordering::Relaxed) {
-            s.shadow(vec![shadow(ring, 4.), shadow(gap, 1.5)])
-        } else {
-            s
-        }
-    })
+        inset,
+    }
+}
+
+fn keyboard_ring(
+    el: Stateful<Div>,
+    kind: crate::pad_nav::Kind,
+    ring: Vec<gpui::BoxShadow>,
+) -> Stateful<Div> {
+    el.child(crate::pad_nav::mark(kind))
+        .tab_index(0)
+        .focus(move |s| {
+            if KEYBOARD.load(Ordering::Relaxed) {
+                s.shadow(ring)
+            } else {
+                s
+            }
+        })
 }
 
 /// A button: a block with a light bevel on top and a darker lip below, its label in the pixel

@@ -754,6 +754,7 @@ impl Launcher {
             .hover(|s| s.text_color(white(ink::FULL)))
             .child(tr("Read it"))
             .on_click(|_, _, cx| cx.open_url(servers::EULA_URL));
+        let read = keyboard(read, &self.theme);
         // What is happening, between the EULA and the buttons (not in the mockup).
         let status = if creating {
             let last = self.servers.job_log.back().cloned().unwrap_or_default();

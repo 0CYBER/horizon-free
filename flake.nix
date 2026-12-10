@@ -54,6 +54,8 @@
               fontconfig
               vulkan-loader
               alsa-lib
+              # gilrs reads controllers through libudev.
+              udev
             ];
 
             doCheck = false;

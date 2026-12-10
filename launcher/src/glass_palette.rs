@@ -212,6 +212,7 @@ impl Launcher {
         let field = div()
             .id("palette-search")
             .track_focus(&focus)
+            .child(crate::pad_nav::field(&focus))
             .flex()
             .items_center()
             .gap(px(12.))

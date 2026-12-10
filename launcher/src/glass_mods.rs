@@ -728,6 +728,7 @@ impl Launcher {
                         ui::link(
                             SharedString::from(format!("mods-detail-page-{}", p.id)),
                             tr("Open mod page"),
+                            &t,
                         )
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| {
@@ -741,7 +742,7 @@ impl Launcher {
                 .when(registry, |d| {
                     d.child(
                         div().flex().justify_center().mt(px(4.)).child(
-                            ui::link("mods-detail-policy", tr("Horizon's mod policy"))
+                            ui::link("mods-detail-policy", tr("Horizon's mod policy"), &t)
                                 .on_click(|_, _, cx| cx.open_url(browser::horizon::POLICY)),
                         ),
                     )

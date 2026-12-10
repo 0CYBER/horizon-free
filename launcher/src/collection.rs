@@ -255,7 +255,7 @@ impl Launcher {
                     .children(rows),
             )
             .child(text(theme::CAPTION).text_color(t.muted).child(tr(telemetry::NEVER)))
-            .child(
+            .child(crate::keyboard(
                 div()
                     .id("ask-view")
                     .text_size(px(theme::UI.px))
@@ -267,7 +267,8 @@ impl Launcher {
                         this.toggle_view();
                         cx.notify();
                     })),
-            )
+                &t,
+            ))
             .children(self.collection.view.as_ref().map(|v| json_view(v, &t, &self.collection.json_scroll)));
         let answers = div()
             .flex()

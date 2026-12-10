@@ -374,6 +374,7 @@ impl Launcher {
         telemetry::send_in_background();
         telemetry::watch_playing(this.tx.clone());
         telemetry::watch_official(this.tx.clone());
+        Self::read_controllers(window, cx);
         this
     }
 
