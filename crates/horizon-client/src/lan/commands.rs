@@ -67,6 +67,38 @@ pub(super) fn with_session_tools(extra: &Value) -> Value {
     root
 }
 
+/// Advertise forensic tools only when the server has a provenance sink.
+pub(super) fn with_provenance_tools(extra: &mut Value, level: u8, quarantine: bool) {
+    extra["children"]["antidupe"] = serde_json::json!({
+        "type": "literal",
+        "permissions": {"permission": {"level": level}},
+        "children": {
+            "status": {"type": "literal", "executable": true},
+            "trace": {"type": "literal", "children": {
+                "id": {"type": "argument", "parser": "brigadier:string",
+                       "properties": {"type": "word"}, "executable": true}
+            }},
+            "quarantine": {"type": "literal", "children": {
+                "id": {"type": "argument", "parser": "brigadier:string",
+                       "properties": {"type": "word"}, "executable": true}
+            }},
+            "release": {"type": "literal", "children": {
+                "id": {"type": "argument", "parser": "brigadier:string",
+                       "properties": {"type": "word"}, "executable": true}
+            }},
+            "alerts": {"type": "literal", "executable": true, "children": {
+                "limit": {"type": "argument", "parser": "brigadier:integer",
+                          "properties": {"min": 1}, "executable": true}
+            }}
+        }
+    });
+    if !quarantine && let Some(children) = extra["children"]["antidupe"]["children"].as_object_mut()
+    {
+        children.remove("quarantine");
+        children.remove("release");
+    }
+}
+
 /// A node of the filtered tree.
 struct Node {
     name: String,
@@ -81,7 +113,11 @@ struct Node {
 
 /// PermissionLevel names in the report's requirements.
 fn required_level(node: &Value) -> u8 {
-    match node["permissions"]["permission"]["level"].as_str() {
+    let permission = &node["permissions"]["permission"]["level"];
+    if let Some(level) = permission.as_u64() {
+        return u8::try_from(level).unwrap_or(u8::MAX);
+    }
+    match permission.as_str() {
         Some("moderators") => 1,
         Some("gamemasters") => 2,
         Some("admins") => 3,

@@ -1,0 +1,3 @@
+# horizon-client-lib's anti-dupe ledger measurements, which never run in the daily shards (README.md: `manual`).
+horizon-client-lib lan::hub::tests::provenance_tests::provenance_click_bench by-hand manual # measures 8000 full chest clicks per sink; run with --ignored --nocapture
+horizon-client-lib lan::hub::tests::provenance_tests::provenance_click_soak by-hand manual # 56000 clean clicks and repeated durable census cycles; run with --ignored --nocapture

@@ -334,6 +334,13 @@ pub fn stack(tag: &Tag) -> Option<Tag> {
     {
         out.push(("components", c.clone()));
     }
+    use horizon_core::provenance::{STACK_ID_NBT_KEY, in_disk_codec};
+    if in_disk_codec()
+        && let Some(id @ Tag::Long(raw)) = tag.get(STACK_ID_NBT_KEY)
+        && *raw != 0
+    {
+        out.push((STACK_ID_NBT_KEY, id.clone()));
+    }
     Some(Tag::compound(out))
 }
 /// `ItemStackTemplate.CODEC`: an item id or `{id, count?, components?}`.

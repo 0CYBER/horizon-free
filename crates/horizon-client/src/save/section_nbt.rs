@@ -245,6 +245,7 @@ pub(super) mod tests {
              chunks: &[Arc<Chunk>],
              palette_cache: Option<Arc<SavedPaletteBudget>>| {
                 let encoding = Arc::new(Encoding {
+                    provenance: false,
                     registry,
                     biomes: Arc::clone(&biomes),
                     tables: None,
@@ -353,6 +354,7 @@ pub(super) mod tests {
             None,
             SaveCaches {
                 palettes: Some(&budget),
+                provenance: false,
                 block_entities: None,
             },
         );
@@ -372,6 +374,7 @@ pub(super) mod tests {
             None,
             SaveCaches {
                 palettes: Some(&budget),
+                provenance: false,
                 block_entities: None,
             },
         );
@@ -413,6 +416,7 @@ pub(super) mod tests {
                     None,
                     SaveCaches {
                         palettes: Some(&save.section_palettes),
+                        provenance: false,
                         block_entities: None,
                     },
                 ),

@@ -2495,6 +2495,7 @@ dependencies = [
  "gilrs",
  "glam",
  "horizon-anticheat",
+ "horizon-antidupe",
  "horizon-assets",
  "horizon-bench",
  "horizon-client-core",
@@ -2912,6 +2913,7 @@ dependencies = [
 name = "horizon-mod-host"
 version = "0.1.0"
 dependencies = [
+ "horizon-antidupe",
  "horizon-client",
  "horizon-engine-slots",
  "horizon-guest-stack",

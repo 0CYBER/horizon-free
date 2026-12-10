@@ -168,7 +168,7 @@ impl Menu {
     }
 
     /// The container slot of a mod menu type's crafting result, and what it shows.
-    fn craft_result(&self) -> Option<(usize, Option<ItemStack>)> {
+    pub(super) fn craft_result(&self) -> Option<(usize, Option<ItemStack>)> {
         let c = self.mod_type?.crafting?;
         Some((c.result, self.craft.as_ref().and_then(|c| c.result.clone())))
     }
@@ -296,6 +296,37 @@ impl Slots {
             Slots::Ender => Some(SlotBacking::Ender(n)),
             Slots::Native => Some(SlotBacking::Native(n)),
         }
+    }
+
+    /// Persistent backing for provenance, excluding the preview crafting result.
+    pub fn provenance_backing(
+        self,
+        world: &World,
+        guest: &Guest,
+        slot: usize,
+    ) -> Option<SlotBacking> {
+        if guest
+            .menu
+            .as_ref()
+            .and_then(Menu::craft_result)
+            .is_some_and(|(result, _)| result == slot)
+        {
+            return None;
+        }
+        if let Some((range, links)) = self.links_of(guest)
+            && range.contains(&slot)
+        {
+            let mut within = slot - range.start;
+            for &pos in links {
+                let len = shown(world, pos).map_or(0, <[_]>::len);
+                if within < len {
+                    return Some(SlotBacking::Block(pos, within));
+                }
+                within -= len;
+            }
+            return None;
+        }
+        self.backing(world, slot)
     }
 
     /// The guest's open mod menu's linked slots and their containers, when
@@ -1529,7 +1560,7 @@ fn quick_craft(
                 slots.push(i);
             }
         }
-        _ => {
+        2 => {
             let Some((kind, slots)) = drag.take() else {
                 return;
             };
@@ -1582,6 +1613,8 @@ fn quick_craft(
             carried.count = remaining.max(0) as u32;
             view.guest.carried = (carried.count > 0).then_some(carried);
         }
+        // `getQuickcraftHeader` 3 is no stage: `resetQuickCraft`, and no stack moves.
+        _ => *drag = None,
     }
 }
 
@@ -2337,6 +2370,32 @@ pub(crate) mod tests {
         );
         assert!(view.guest.carried.is_none());
         assert_eq!(crate::menu::quick_craft_count(0, 8, 2, 8, 3, 64), 3);
+    }
+
+    #[test]
+    fn quick_craft_header_that_is_no_stage_drops_the_drag() {
+        let Some(rules) = rules() else { return };
+        let mut guest = guest();
+        let mut chest = vec![None; 2];
+        let mut view = View {
+            guest: &mut guest,
+            container: Some(&mut chest),
+            shulker: false,
+            container_limits: Vec::new(),
+            hidden: &[],
+            sounds: Vec::new(),
+            slot_snapshot: Default::default(),
+            loop_context: crate::test_resources::server_loop_context(),
+        };
+        view.guest.carried = Some(ItemStack::new("minecraft:stone", 8));
+        let mut drag = Some((0, vec![0, 1]));
+        quick_craft(&mut view, &mut drag, -999, 3, &rules);
+        assert!(drag.is_none());
+        assert!(view.get(0).is_none() && view.get(1).is_none());
+        assert_eq!(
+            view.guest.carried.as_ref().map(|stack| stack.count),
+            Some(8)
+        );
     }
 
     #[test]

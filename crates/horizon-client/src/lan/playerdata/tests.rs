@@ -24,6 +24,79 @@ fn guest() -> Guest {
     )
 }
 
+/// An autosave of many players whose files land but one: each landed player gets its seal with
+/// its own census, in order, and the one whose file isn't on the disk gets none.
+#[test]
+fn a_player_whose_file_fails_in_a_batch_gets_no_seal() {
+    let dir = tempfile::tempdir().unwrap();
+    let players: Vec<Guest> = (0..5u128)
+        .map(|n| {
+            let mut g = guest();
+            g.uuid = 100 + n;
+            g.name = format!("P{n}");
+            g
+        })
+        .collect();
+    // Player 102's new file can't be made: a folder stands where it goes.
+    let blocked = path(dir.path(), 102).with_extension("dat_new");
+    std::fs::create_dir_all(blocked.join("x")).unwrap();
+    let mut autosaves = Autosaves::default();
+    let mut sealed = Vec::new();
+    autosaves.save_disk_sealed(
+        players.iter().map(|g| (g, g.uuid * 10)).collect(),
+        dir.path(),
+        |g, census| sealed.push((g.uuid, census)),
+    );
+    assert_eq!(
+        sealed,
+        vec![(100, 1000), (101, 1010), (103, 1030), (104, 1040)]
+    );
+    for n in [100, 101, 103, 104] {
+        assert!(path(dir.path(), n).exists(), "{n} is on the disk");
+    }
+    assert!(!path(dir.path(), 102).exists());
+    assert!(
+        autosaves.error.as_deref().is_some_and(|e| e.contains("P2")),
+        "{:?}",
+        autosaves.error
+    );
+}
+
+/// A player whose latest write failed, in a batch or at logout, leaves the files unsaved until
+/// one of theirs lands: the anti-dupe ledger isn't marked clean meanwhile.
+#[test]
+fn a_failed_player_write_stays_unsaved_until_one_of_theirs_lands() {
+    let dir = tempfile::tempdir().unwrap();
+    let players: Vec<Guest> = (0..3u128)
+        .map(|n| {
+            let mut g = guest();
+            g.uuid = 200 + n;
+            g.name = format!("Q{n}");
+            g
+        })
+        .collect();
+    let blocked = path(dir.path(), 201).with_extension("dat_new");
+    std::fs::create_dir_all(blocked.join("x")).unwrap();
+    let mut autosaves = Autosaves::default();
+    assert!(!autosaves.unsaved_players());
+    autosaves.save_disk_sealed(
+        players.iter().map(|g| (g, ())).collect(),
+        dir.path(),
+        |_, ()| {},
+    );
+    assert!(autosaves.unsaved_players(), "a batch left 201 unsaved");
+    // Another player's logout landing doesn't change it.
+    assert!(autosaves.save_after_disk(&players[0], dir.path(), true).1);
+    assert!(autosaves.unsaved_players());
+    std::fs::remove_dir_all(&blocked).unwrap();
+    autosaves.save_disk_sealed(vec![(&players[1], ())], dir.path(), |_, ()| {});
+    assert!(!autosaves.unsaved_players(), "201's next file landed");
+    // A logout whose write fails leaves that player unsaved, as at the stop.
+    std::fs::create_dir_all(path(dir.path(), 202).with_extension("dat_new").join("x")).unwrap();
+    assert!(!autosaves.save_after_disk(&players[2], dir.path(), true).1);
+    assert!(autosaves.unsaved_players(), "a failed logout write");
+}
+
 /// #9965: the owner's warden warning level and cooldown reach the file on
 /// a save, instead of the ones the file was loaded with.
 #[test]
@@ -1094,6 +1167,63 @@ fn a_saved_root_vehicle_comes_back() {
     let mut again = Level::default();
     store(&back, &mut again, None);
     assert_eq!(again.player_tag().get("RootVehicle"), Some(&root));
+}
+
+#[test]
+fn provenance_disabled_player_saves_scrub_unrestored_vehicle_cargo() {
+    use horizon_core::provenance::{STACK_ID_NBT_KEY, StackId};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut player = guest();
+    let vehicle = [1, 2, 3, 4];
+    let mut cargo = ItemStack::new("minecraft:diamond_sword", 1);
+    cargo.stack_id = StackId::new(12, 37);
+    let item = maybe_disk_codec(true, || crate::save::item_to_nbt(&cargo));
+    let boat = |cargo| {
+        Tag::compound([
+            ("id", Tag::String("minecraft:oak_chest_boat".into())),
+            ("UUID", Tag::IntArray(vehicle.to_vec())),
+            ("Items", Tag::List(vec![cargo])),
+        ])
+    };
+    let root = |cargo| {
+        Tag::compound([
+            ("Attach", Tag::IntArray(vehicle.to_vec())),
+            ("Entity", boat(cargo)),
+        ])
+    };
+    player.saved_vehicle = Some(vehicle);
+    player.saved = Some(Tag::compound([("RootVehicle", root(item.clone()))]));
+
+    let expected = root(crate::save::item_to_nbt(&cargo));
+    let file = path(dir.path(), player.uuid);
+    for mode in 0..4 {
+        assert!(save_disk(&player, dir.path(), true));
+        assert!(item.get(STACK_ID_NBT_KEY).is_some());
+        assert_eq!(
+            read_dat(&file).unwrap().get("RootVehicle"),
+            Some(&root(item.clone()))
+        );
+
+        let mut loaded = guest();
+        assert!(load(&mut loaded, dir.path(), &Default::default()));
+        assert_eq!(loaded.saved_vehicle, Some(vehicle));
+        match mode {
+            0 => assert!(save(&loaded, dir.path())),
+            1 => save_now(&loaded, dir.path()).unwrap(),
+            2 => {
+                let mut autosaves = Autosaves::default();
+                autosaves.enqueue(&loaded, dir.path());
+                assert_eq!(autosaves.completed(true).len(), 1);
+            }
+            _ => {
+                // Main's `save_owner` writes the file once; its `.dat_old` is the previous
+                // (ledger-on) file, so only the written file is checked, below.
+                assert!(save_owner(&loaded, &mut Level::default(), dir.path()));
+            }
+        }
+        assert_eq!(read_dat(&file).unwrap().get("RootVehicle"), Some(&expected));
+    }
 }
 
 fn abilities(g: &Guest) -> (i8, f32) {

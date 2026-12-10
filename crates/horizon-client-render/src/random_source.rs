@@ -42,6 +42,8 @@ impl SeedReplay {
 enum SeedScope {
     Record(Vec<i64>),
     Replay(std::sync::Arc<SeedReplay>),
+    /// A uniquifier of this scope's own, stepped without the clock.
+    Repeat(i64),
 }
 
 struct RestoreSeeds(Option<SeedScope>);
@@ -81,6 +83,16 @@ pub fn record_seeds<R>(f: impl FnOnce() -> R) -> (R, std::sync::Arc<SeedReplay>)
 /// accesses across groups; an extra or missing allocation makes `complete` false.
 pub fn replay_seeds<R>(seeds: std::sync::Arc<SeedReplay>, f: impl FnOnce() -> R) -> R {
     let _restore = RestoreSeeds(SEEDS.with(|s| s.replace(Some(SeedScope::Replay(seeds)))));
+    f()
+}
+
+/// Run a test whose unseeded randoms must repeat from run to run and from process to process:
+/// inside `f` this thread steps a uniquifier of its own, which starts from `start`, and the
+/// clock is left out, as under `HORIZON_TEST_SEEDS`. Nothing outside `f` changes.
+pub fn repeat_seeds<R>(start: i64, f: impl FnOnce() -> R) -> R {
+    // An even uniquifier would lose a bit with every step.
+    let scope = SeedScope::Repeat(UNIQUIFIER_START ^ (start << 1));
+    let _restore = RestoreSeeds(SEEDS.with(|s| s.replace(Some(scope))));
     f()
 }
 
@@ -139,10 +151,14 @@ pub fn unique_seed() -> i64 {
             }
         }
     });
-    let replay = SEEDS.with(|s| match &*s.borrow() {
+    let replay = SEEDS.with(|s| match &mut *s.borrow_mut() {
         Some(SeedScope::Replay(replay)) => {
             let at = replay.next.fetch_add(1, Ordering::Relaxed);
             replay.seeds.get(at).copied()
+        }
+        Some(SeedScope::Repeat(uniquifier)) => {
+            *uniquifier = uniquifier.wrapping_mul(UNIQUIFIER_STEP);
+            Some(*uniquifier)
         }
         _ => None,
     });
@@ -251,6 +267,24 @@ mod tests {
         assert!(caught.is_err());
         let (fresh, fresh_tape) = record_seeds(unique_seed);
         replay_seeds(fresh_tape, || assert_eq!(unique_seed(), fresh));
+    }
+
+    /// A repeating scope gives the same seeds each time, a different list for each start,
+    /// and ends with the scope.
+    #[test]
+    fn repeated_seeds_depend_only_on_the_start_and_end_with_the_scope() {
+        let take = |start| repeat_seeds(start, || [unique_seed(), unique_seed(), unique_seed()]);
+        let first = take(7);
+        assert_eq!(first, take(7));
+        assert_ne!(first, take(8));
+        assert_ne!(first[0], first[1]);
+        assert_ne!(first[1], first[2]);
+        let on_a_thread = std::thread::spawn(move || take(7)).join().unwrap();
+        assert_eq!(first, on_a_thread);
+        assert!(!take(7).contains(&unique_seed()));
+        let caught = std::panic::catch_unwind(|| repeat_seeds(7, || panic!("the test panics")));
+        assert!(caught.is_err());
+        assert_ne!(unique_seed(), first[0]);
     }
 
     /// New RNGs and level draws share the same dependency direction, even when the later lane

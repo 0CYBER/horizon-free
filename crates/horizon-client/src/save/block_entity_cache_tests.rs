@@ -126,6 +126,7 @@ impl World {
     fn cached(&self, chunk: &Chunk, cache: &BlockEntityCache) -> Vec<u8> {
         let caches = SaveCaches {
             palettes: None,
+            provenance: false,
             block_entities: Some(cache),
         };
         let root = encode_saved(
@@ -436,6 +437,7 @@ fn cached_saves_write_byte_identical_region_files() {
     let write_region =
         |path: &std::path::Path, chunks: &[Arc<Chunk>], cache: Option<Arc<BlockEntityCache>>| {
             let encoding = Arc::new(Encoding {
+                provenance: false,
                 registry: w.registry,
                 biomes: Arc::clone(&w.biomes),
                 tables: None,
@@ -569,6 +571,7 @@ fn bench_repeated_block_entity_saves() {
     let encode = |chunks: &[Arc<Chunk>], cache: Option<&BlockEntityCache>| -> Vec<NamedTag> {
         let caches = SaveCaches {
             palettes: None,
+            provenance: false,
             block_entities: cache,
         };
         let shape = LevelShape::OVERWORLD;
@@ -579,6 +582,7 @@ fn bench_repeated_block_entity_saves() {
     };
     let full = |chunks: &[Arc<Chunk>], cache: Option<Arc<BlockEntityCache>>| -> Vec<Vec<u8>> {
         let encoding = Arc::new(Encoding {
+            provenance: false,
             registry,
             biomes: Arc::clone(&biomes),
             tables: None,
@@ -734,4 +738,130 @@ fn bench_repeated_block_entity_saves() {
         cache.len(),
         cache.bytes()
     );
+}
+
+#[test]
+fn provenance_save_dir_preserves_real_containers_and_shulker_contents_only_on_disk() {
+    use horizon_core::provenance::StackId;
+    let dir = tempfile::tempdir().unwrap();
+    let beds = [
+        "minecraft:air",
+        "minecraft:chest",
+        "minecraft:furnace",
+        "minecraft:shulker_box",
+    ];
+    let registry = Box::leak(Box::new(test_registry(&beds, false)));
+    let biomes = test_biomes(&["plains"]);
+    let mut chunk = Chunk::empty(0, 0);
+    let mut sword = ItemStack::new("minecraft:diamond_sword", 1);
+    sword.stack_id = StackId::new(14, 73);
+    let mut shulker = ItemStack::new("minecraft:shulker_box", 1);
+    shulker.data_mut().container = vec![(0, sword.clone())];
+    for (index, name) in beds.iter().enumerate().skip(1) {
+        let x = index as i32;
+        let pos = (x, 64, 2);
+        chunk.set(x, 64, 2, index as u32);
+        let mut entity = BlockEntity::for_block(name).unwrap();
+        if index == 3 {
+            let saved = block_entity_encode::encode(pos, &entity, name);
+            let Tag::Compound(components) = crate::item_data::encode_components(&shulker).unwrap()
+            else {
+                panic!("shulker contents not encoded")
+            };
+            let placed = crate::block_entity_item::place(&saved, &components, false);
+            entity = decode_block_entity_for_block(&placed, name).unwrap().1;
+            assert!(!entity.slots()[0].as_ref().unwrap().stack_id.is_tracked());
+            crate::block_entity_item::preserve_placed_contents(&shulker, entity.slots_mut());
+        } else {
+            entity.slots_mut()[0] = Some(sword.clone());
+        }
+        chunk.block_entities.push((pos, entity));
+    }
+    let chunk = Arc::new(chunk);
+    for active in [false, true, false] {
+        let save = SaveDir::new(dir.path().to_owned(), LevelShape::OVERWORLD);
+        save.set_provenance(active);
+        save.save_later(std::slice::from_ref(&chunk), registry, &biomes)
+            .unwrap();
+        save.flush().unwrap();
+        let raw = save.try_read_record("region", 0, 0).unwrap().unwrap();
+        let Some(Tag::List(tags)) = raw.tag.get("block_entities") else {
+            panic!("missing records")
+        };
+        assert_eq!(tags.len(), 3);
+        for tag in tags {
+            let first = match tag.get("Items").unwrap() {
+                Tag::List(items) => &items[0],
+                _ => panic!("missing items"),
+            };
+            assert_eq!(
+                first
+                    .get(horizon_core::provenance::STACK_ID_NBT_KEY)
+                    .is_some(),
+                active
+            );
+        }
+        let loaded = save.load(0, 0, registry, &biomes).unwrap();
+        assert_eq!(loaded.block_entities.len(), 3);
+        for (_, entity) in loaded.block_entities {
+            let id = entity.slots()[0].as_ref().unwrap().stack_id;
+            assert_eq!(id.raw(), if active { sword.stack_id.raw() } else { 0 });
+        }
+    }
+}
+
+#[test]
+fn provenance_scrubs_singleton_nested_item_tags_without_count() {
+    use horizon_core::provenance::STACK_ID_NBT_KEY;
+    let item = Tag::compound([
+        ("id", Tag::String("minecraft:diamond_sword".into())),
+        (STACK_ID_NBT_KEY, Tag::Long(17)),
+    ]);
+    let mut data = Tag::compound([("Items", Tag::List(vec![item]))]);
+    strip_provenance(&mut data);
+    let Some(Tag::List(items)) = data.get("Items") else {
+        panic!("missing Items")
+    };
+    assert!(items[0].get(STACK_ID_NBT_KEY).is_none());
+    assert_eq!(
+        items[0].get("id"),
+        Some(&Tag::String("minecraft:diamond_sword".into()))
+    );
+}
+
+#[test]
+fn provenance_unknown_block_entity_keeps_stack_ids_only_in_a_ledger_on_load() {
+    use horizon_core::provenance::STACK_ID_NBT_KEY;
+    let registry = test_registry(&["minecraft:air"], false);
+    let item = Tag::compound([
+        ("id", Tag::String("minecraft:diamond".into())),
+        ("count", Tag::Int(1)),
+        (STACK_ID_NBT_KEY, Tag::Long(17)),
+    ]);
+    let crate_entity = Tag::compound([
+        ("id", Tag::String("examplemod:crate".into())),
+        ("x", Tag::Int(1)),
+        ("y", Tag::Int(64)),
+        ("z", Tag::Int(2)),
+        ("Items", Tag::List(vec![item])),
+    ]);
+    let root = NamedTag {
+        name: "".into(),
+        tag: Tag::compound([("block_entities", Tag::List(vec![crate_entity]))]),
+    };
+    for active in [false, true] {
+        let mut chunk = Chunk::empty(0, 0);
+        let mut decode = || decode_rest(&root, &mut chunk, &registry, None);
+        if active {
+            horizon_core::provenance::with_disk_codec(decode);
+        } else {
+            decode();
+        }
+        let saved = chunk.saved.as_ref().unwrap();
+        assert_eq!(saved.block_entities.len(), 1);
+        let Some(Tag::List(items)) = saved.block_entities[0].get("Items") else {
+            panic!("missing Items")
+        };
+        assert_eq!(items[0].get(STACK_ID_NBT_KEY).is_some(), active);
+    }
 }

@@ -185,6 +185,7 @@ fn an_exhausted_biome_table_refuses_every_save_before_touching_the_world() {
     refused(save.save_protos(Vec::new(), registry, &biomes).unwrap_err());
     // A record that reaches the writer thread is refused too, without a file.
     let encoding = Arc::new(Encoding {
+        provenance: false,
         registry,
         biomes: biomes.clone(),
         tables: None,

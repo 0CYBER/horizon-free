@@ -994,6 +994,33 @@ impl World {
             pending_loot: saved.and_then(|s| s.pending_loot.get(&key).cloned()),
         }
     }
+    pub fn block_stack_id(&self, key: (i32, i32, i32)) -> horizon_core::provenance::StackId {
+        self.chunks
+            .get_chunk(key.0 >> 4, key.2 >> 4)
+            .and_then(|chunk| chunk.saved.as_ref())
+            .and_then(|extras| extras.block_stack_ids.iter().find(|(pos, _)| *pos == key))
+            .map_or(horizon_core::provenance::StackId::NONE, |(_, id)| *id)
+    }
+
+    pub fn set_block_stack_id(
+        &mut self,
+        key: (i32, i32, i32),
+        id: horizon_core::provenance::StackId,
+    ) {
+        self.with_chunk_extras(key, |extras| {
+            extras.block_stack_ids.retain(|(pos, _)| *pos != key);
+            if id.is_tracked() {
+                extras.block_stack_ids.push((key, id));
+            }
+        });
+    }
+
+    pub fn clear_block_stack_id(&mut self, key: (i32, i32, i32)) {
+        if self.block_stack_id(key).is_tracked() {
+            self.set_block_stack_id(key, horizon_core::provenance::StackId::NONE);
+        }
+    }
+
     /// Puts back what [`World::block_entity_extras`] kept.
     pub fn set_block_entity_extras(&mut self, key: (i32, i32, i32), kept: BlockEntityExtras) {
         self.with_chunk_extras(key, |extras| {
@@ -1010,10 +1037,26 @@ impl World {
     /// `LevelChunk.removeBlockEntity`: the tag a block entity was loaded or set
     /// with goes with it, so a container placed there later starts unlocked.
     pub fn forget_block_entity_source(&mut self, key: (i32, i32, i32)) {
+        self.take_block_entity_source_stack_id(key);
+    }
+
+    pub fn take_block_entity_source_stack_id(
+        &mut self,
+        key: (i32, i32, i32),
+    ) -> horizon_core::provenance::StackId {
+        let mut id = horizon_core::provenance::StackId::NONE;
         self.with_chunk_extras(key, |extras| {
+            if let Some(index) = extras
+                .block_stack_ids
+                .iter()
+                .position(|(pos, _)| *pos == key)
+            {
+                id = extras.block_stack_ids.swap_remove(index).1;
+            }
             extras.block_entity_sources.retain(|(p, _)| *p != key);
             extras.pending_loot.remove(&key);
         });
+        id
     }
     /// Run `f` on the keep-as-loaded data of the chunk holding `key`, put back
     /// for the next save (`block_entity_sources` is where Horizon restores the

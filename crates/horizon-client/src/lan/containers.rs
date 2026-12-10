@@ -2,13 +2,17 @@
 //! level events, animations and block containers with their clicks.
 use super::{
     hub::Hub,
-    menu::{self, Menu, NativeMenuEvent, Rules, SlotRef, Slots, View},
+    menu::{self, Menu, NativeMenuEvent, Rules, SlotBacking, SlotRef, Slots, View},
+    provenance,
 };
 use crate::{
     containers::BlockEntity, first_person::SwingAnimation, items::ItemStack, world::World,
 };
-use horizon_core::nbt::Tag;
 use horizon_core::random::RandomSource;
+use horizon_core::{
+    nbt::Tag,
+    provenance::{Actor, Cause, Held, Location, Transaction},
+};
 use horizon_protocol::{
     item::Hashed,
     packets::{
@@ -82,6 +86,66 @@ impl PreparedClick {
     /// `run_click` left them. `None` for a click in the player's own inventory.
     pub fn container(&self) -> Option<&[Option<ItemStack>]> {
         self.items.as_deref()
+    }
+}
+
+/// A click's post-state, held until the thrown stacks have real entity UUIDs.
+pub struct ObservedClick {
+    actor: Actor,
+    before: Vec<Held>,
+    after: Vec<Held>,
+    thrown: Vec<std::ops::Range<usize>>,
+    closed: bool,
+    reidentified_chunks: Vec<(i32, i32)>,
+}
+
+impl ObservedClick {
+    pub fn mark_reidentified_chunks(&self, world: &mut World) {
+        for &chunk in &self.reidentified_chunks {
+            world.modified.insert(chunk);
+        }
+    }
+
+    pub fn record(self, hub: &mut Hub, p: &play::ContainerClick, spawned: &[Option<u128>]) {
+        let tick = hub.ticks;
+        let Some(provenance) = hub.provenance_host_mut() else {
+            return;
+        };
+        let Self {
+            actor,
+            before,
+            mut after,
+            thrown,
+            closed,
+            ..
+        } = self;
+        // The root of each drop begins its range. Missing roots and their contents
+        // were discarded by the world, so their counts cannot inflate the click.
+        for (range, uuid) in thrown.into_iter().zip(spawned).rev() {
+            if let Some(uuid) = uuid {
+                if let Some(root) = after.get_mut(range.clone()).and_then(<[_]>::first_mut) {
+                    root.at = Location::Entity {
+                        uuid: *uuid,
+                        slot: 0,
+                    };
+                }
+            } else {
+                after.drain(range);
+            }
+        }
+        provenance.transaction(
+            &Transaction::new(
+                tick,
+                actor,
+                Cause::Click {
+                    menu: p.container,
+                    mode: p.input as u8,
+                },
+            )
+            .closed(closed)
+            .before(&before)
+            .after(&after),
+        );
     }
 }
 
@@ -710,7 +774,7 @@ impl Hub {
         }
     }
 
-    fn view_slot(&self, i: usize, world: &World, slot: usize) -> Option<ItemStack> {
+    pub fn view_slot(&self, i: usize, world: &World, slot: usize) -> Option<ItemStack> {
         self.view_slot_ref(i, world, slot).into_stack()
     }
 
@@ -859,6 +923,121 @@ impl Hub {
             prepared.sounds = std::mem::take(&mut view.sounds);
             outcome
         })
+    }
+
+    /// Observe the same slots the click mutates, in their persistent locations.
+    pub fn run_click_observed(
+        &mut self,
+        prepared: &mut PreparedClick,
+        p: &play::ContainerClick,
+        rules: &dyn Rules,
+        world: &World,
+        vehicle_uuid: impl Fn(u32) -> Option<u128>,
+    ) -> ((Vec<ItemStack>, Vec<usize>), Option<ObservedClick>) {
+        let Some(observer) = self.provenance.as_ref() else {
+            return (self.run_click(prepared, p, rules), None);
+        };
+        if p.input == menu::input::QUICK_CRAFT && p.button & 3 != 2 {
+            return (self.run_click(prepared, p, rules), None);
+        }
+        let guest = &self.guests[prepared.i];
+        let player = guest.uuid;
+        let dim = provenance::dimension_id(&guest.dimension);
+        let actor = provenance::player_actor(guest);
+        let closed = guest
+            .menu
+            .as_ref()
+            .is_none_or(|menu| menu.craft_result().is_none());
+        let is_ender = prepared.source == Some(Slots::Ender);
+        let locations: Vec<_> = prepared.items.as_ref().map_or_else(Vec::new, |items| {
+            items
+                .iter()
+                .enumerate()
+                .map(|(slot, _)| {
+                    let source = prepared.source?;
+                    match source.provenance_backing(world, guest, slot)? {
+                        SlotBacking::Block((_, menu::VEHICLE_KEY_Y, id), slot) => {
+                            vehicle_uuid(id as u32).map(|uuid| Location::Entity {
+                                uuid,
+                                slot: slot as u16,
+                            })
+                        }
+                        SlotBacking::Block((x, y, z), slot) => Some(Location::Block {
+                            dim,
+                            pos: [x, y, z],
+                            slot: slot as u16,
+                        }),
+                        SlotBacking::Ender(slot) => Some(Location::EnderChest {
+                            player,
+                            slot: slot as u16,
+                        }),
+                        SlotBacking::Native(_) => None,
+                    }
+                })
+                .collect()
+        });
+        let max = |stack: &ItemStack| rules.max_stack_of(stack);
+        let visit = |view: &mut provenance::View<'_>,
+                     guest: &mut super::guest::Guest,
+                     prepared: &mut PreparedClick| {
+            view.player(guest, !is_ender, true);
+            if let Some(items) = &mut prepared.items {
+                for (at, stack) in locations.iter().zip(items) {
+                    if let Some(at) = at {
+                        view.slot(*at, stack);
+                    }
+                }
+            }
+        };
+        let mut before = observer.snapshot(&max);
+        self.guests
+            .update(prepared.i, |g| visit(&mut before, g, prepared));
+        let before = before.finish();
+
+        let mut outcome = self.run_click(prepared, p, rules);
+        if outcome.0.is_empty() && outcome.1.is_empty() {
+            let mut unchanged = self.provenance.as_ref().unwrap().snapshot(&max);
+            self.guests
+                .update(prepared.i, |g| visit(&mut unchanged, g, prepared));
+            if provenance::same_view(&before, &unchanged.finish()) {
+                return (outcome, None);
+            }
+        }
+        let observer = self
+            .provenance
+            .as_mut()
+            .expect("click observer cannot change during run_click");
+        let mut after = observer.hygiene_and_collect(&max);
+        self.guests
+            .update(prepared.i, |g| visit(&mut after, g, prepared));
+        let reidentified_chunks = if after.changed_ids() {
+            locations
+                .iter()
+                .filter_map(|loc| match loc {
+                    Some(Location::Block { pos: [x, _, z], .. }) => Some((x >> 4, z >> 4)),
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut thrown = Vec::with_capacity(outcome.0.len());
+        for stack in &mut outcome.0 {
+            let start = after.len();
+            after.stack(Location::Entity { uuid: 0, slot: 0 }, stack);
+            thrown.push(start..after.len());
+        }
+        (
+            outcome,
+            Some(ObservedClick {
+                actor,
+                before,
+                after: after.finish(),
+                thrown,
+                closed,
+                reidentified_chunks,
+            }),
+        )
     }
 
     /// The last step: the container's slots back into the world, the unfinished drag back on the

@@ -567,6 +567,22 @@ fn container_slots(container: Option<&Tag>) -> impl Iterator<Item = (i32, Compou
     })
 }
 
+// Public component NBT carries slot values. The source stack still has the
+// typed children, including their identities and identities nested below them.
+pub fn preserve_placed_contents(
+    stack: &crate::items::ItemStack,
+    slots: &mut [Option<crate::items::ItemStack>],
+) {
+    let Some(data) = stack.data() else { return };
+    for (slot, source) in &data.container {
+        if let Some(Some(target)) = slots.get_mut(usize::from(*slot))
+            && *target == *source
+        {
+            *target = source.clone();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,6 +8,7 @@ publish = false
 description = "The mod host above the engine: loading, Host implementations, registries and hook dispatch (arismoko/horizon#2534)"
 
 [dependencies]
+horizon-antidupe = { path = "../horizon-antidupe" }
 mod-render = { package = "horizon-mod-render", path = "../horizon-mod-render" }
 horizon-engine-slots = { path = "../horizon-engine-slots" }
 # Empty since #19576. Both SDK routes build this crate, so the dependency is what still builds and

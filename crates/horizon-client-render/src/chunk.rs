@@ -1432,6 +1432,7 @@ pub struct ChunkExtras {
     /// The NBT of the modelled block entities as loaded, to restore the fields and
     /// detail Horizon does not model when it saves them (`block_entity_nbt::overlay`).
     pub block_entity_sources: Vec<((i32, i32, i32), Tag)>,
+    pub block_stack_ids: Vec<((i32, i32, i32), horizon_core::provenance::StackId)>,
     /// Every saved block entity's position in the order of the save's list,
     /// the order `SerializableChunkData` puts them in the chunk's maps.
     pub block_entity_order: Vec<(i32, i32, i32)>,
