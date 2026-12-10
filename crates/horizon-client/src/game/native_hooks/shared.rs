@@ -3582,11 +3582,11 @@ impl Game<'_> {
         let (mut position, mut yaw, mut pitch) = (view.0.to_array(), view.1, view.2);
         self.native_camera_pose(partial, &mut position, &mut yaw, &mut pitch);
         let posed = posed_camera(view, position, yaw, pitch);
-        if self.apply_requested_camera_type()
+        let posed = if self.apply_requested_camera_type()
             && let Some(refreshed) = self.camera_view(partial)
         {
             // Refresh vanilla components, not the listener's explicit overrides.
-            return (
+            (
                 if posed.0 == view.0 {
                     refreshed.0
                 } else {
@@ -3602,6 +3602,15 @@ impl Game<'_> {
                 } else {
                     posed.2
                 },
+            )
+        } else {
+            posed
+        };
+        if let Some(camera) = self.control_camera {
+            return (
+                glam::DVec3::new(camera.position.x, camera.position.y, camera.position.z),
+                camera.yaw,
+                camera.pitch,
             );
         }
         posed

@@ -12,8 +12,8 @@ serves the same commands as MCP tools. The launcher's MCP server offers them too
 
 | | Count |
 | --- | --- |
-| `horizon-ctl` commands | 96, in 8 groups (session, observe, move and look, act, screens and chat, multiplayer, world and cheats, scripting and benchmarks) |
-| MCP tools | 88 (8 commands are CLI only) |
+| `horizon-ctl` commands | 116, in 8 groups (session, observe, move and look, act, screens and chat, multiplayer, world and cheats, scripting and benchmarks) |
+| MCP tools | 104 (12 commands are CLI only) |
 | Destructive commands (need `--confirm`) | 3 |
 | Command names the game's socket answers | about 160, test hooks included (`horizon-ctl help --game`) |
 
@@ -52,6 +52,8 @@ API offers; the other commands the game's socket answers are test hooks and expe
 
 ## Changelog
 
+- 0.1.2 adds `camera pose`, `camera off` and `camera status` for a view-only rendered camera that does
+  not move the player.
 - 0.1.1 adds the `export` command group for fixed-clock offscreen export and the `export` completion event.
 - 0.1.0: the first numbered line. `hello` answers `protocol`, `release` (the game's version, which MCP `serverInfo`
   carries too) and `features` (the command groups the game serves). Before it the command table and the generated

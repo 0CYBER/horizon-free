@@ -14,7 +14,7 @@ use winit::{event::MouseButton, keyboard::KeyCode};
 
 /// The control protocol's version (`docs/api/stability.md`): before 1.0 an
 /// addition makes the next patch and a breaking change the next line.
-const PROTOCOL: &str = "0.1.1";
+const PROTOCOL: &str = "0.1.2";
 
 /// The command groups the game serves, as `help` chains them: what `hello` reports as its features.
 const FEATURES: &[&str] = &[
@@ -66,6 +66,7 @@ const HELP: &[&str] = &[
     "narration                      the narrator's status and the last messages it was asked to say",
     "bench SECONDS [raw]            reset stats, wait, then reply with the summary (raw: every frame time too)",
     "fly X1 Y1 Z1 X2 Y2 Z2 SECONDS [PITCH [raw]]  fly the camera along a line at constant speed, then reply with the frame summary (raw: every frame time too)",
+    "camera pose X Y Z YAW PITCH | camera off | camera status  draw the world from a view-only camera pose without moving the player",
     "open WORLD [SEED] [creative]   open or create a world from the title screen",
     "save                           save the world",
     "save-all                       save the world, rewriting every resident chunk",
@@ -76,6 +77,44 @@ const HELP: &[&str] = &[
     "credits [poem] [SCROLL]        roll the credits (with the end poem), or hold them SCROLL pixels in",
     "quit                           save and exit",
 ];
+
+/// A view-only camera pose from the control socket (`camera pose`). The player, their input,
+/// movement packets and where chunks stream from stay unchanged; only the rendered view follows it.
+#[derive(Clone, Copy)]
+pub struct ControlCamera {
+    pub position: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+fn parse_control_camera(words: &[&str]) -> Result<ControlCamera> {
+    if words.len() != 7 {
+        return Err("usage: camera pose X Y Z YAW PITCH".into());
+    }
+    let number = |i: usize| words[i].parse::<f64>();
+    let x = number(2)?;
+    let y = number(3)?;
+    let z = number(4)?;
+    let yaw = number(5)? as f32;
+    let pitch = number(6)? as f32;
+    if ![x, y, z].iter().all(|v| v.is_finite()) || !yaw.is_finite() || !pitch.is_finite() {
+        return Err("camera pose values must be finite".into());
+    }
+    Ok(ControlCamera {
+        position: Vec3::new(x, y, z),
+        yaw,
+        pitch: pitch.clamp(-90.0, 90.0),
+    })
+}
+
+fn control_camera_json(camera: Option<ControlCamera>) -> Value {
+    json!({
+        "active": camera.is_some(),
+        "position": camera.map(|c| [c.position.x, c.position.y, c.position.z]),
+        "yaw": camera.map(|c| c.yaw),
+        "pitch": camera.map(|c| c.pitch),
+    })
+}
 
 /// A straight camera path at constant speed, for repeatable benchmarks: the
 /// player is placed on it every frame, facing along it.
@@ -1394,6 +1433,20 @@ impl Game<'_> {
                 ));
                 Ok(None)
             }
+            "camera" => match words.get(1).copied() {
+                Some("pose") => {
+                    self.control_camera = Some(parse_control_camera(&words)?);
+                    ok()
+                }
+                Some("off") if words.len() == 2 => {
+                    self.control_camera = None;
+                    ok()
+                }
+                Some("status") if words.len() == 2 => {
+                    Ok(Some(control_camera_json(self.control_camera)))
+                }
+                _ => Err("usage: camera pose X Y Z YAW PITCH | camera off | camera status".into()),
+            },
             "fly" => {
                 self.require_world()?;
                 if self.flight.is_some() || self.pending_bench.is_some() {
@@ -2154,6 +2207,85 @@ mod tests {
         );
         assert_eq!(gpu_pass_switches(None, (true, true)).unwrap(), (true, true));
         assert!(gpu_pass_switches(Some("nope"), (false, false)).is_err());
+    }
+
+    #[test]
+    fn camera_pose_parses_finite_values_and_clamps_pitch() {
+        let camera =
+            parse_control_camera(&["camera", "pose", "10.5", "64", "-2.25", "123", "-135"])
+                .unwrap();
+        assert_eq!(camera.position, Vec3::new(10.5, 64.0, -2.25));
+        assert_eq!(camera.yaw, 123.0);
+        assert_eq!(camera.pitch, -90.0);
+    }
+
+    #[test]
+    fn camera_pose_rejects_non_finite_values() {
+        for value in ["NaN", "inf", "-inf"] {
+            assert!(
+                parse_control_camera(&["camera", "pose", value, "64", "0", "0", "0",]).is_err(),
+                "{value}"
+            );
+        }
+        assert!(
+            parse_control_camera(&["camera", "pose", "0", "64", "0", "0"]).is_err(),
+            "a missing pitch is an error"
+        );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn camera_commands_pose_status_and_turn_off_the_control_camera() {
+        struct NoLoop;
+        impl EventLoopCtl for NoLoop {
+            fn exit(&self) {}
+            fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
+        }
+
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let (reply, _) = std::sync::mpsc::channel();
+            let status = game
+                .control_command("camera status", &reply, &NoLoop)
+                .unwrap()
+                .unwrap();
+            assert_eq!(status["active"], false);
+            assert!(status["position"].is_null());
+            assert!(status["yaw"].is_null());
+            assert!(status["pitch"].is_null());
+
+            let response = game
+                .control_command("camera pose 12 70 -8 42 -12", &reply, &NoLoop)
+                .unwrap();
+            assert_eq!(response, Some(json!({ "ok": true })));
+            let camera = game.control_camera.unwrap();
+            assert_eq!(camera.position, Vec3::new(12.0, 70.0, -8.0));
+            assert_eq!(camera.yaw, 42.0);
+            assert_eq!(camera.pitch, -12.0);
+
+            let error = game
+                .control_command("camera pose NaN 70 -8 42 -12", &reply, &NoLoop)
+                .unwrap_err();
+            assert!(error.to_string().contains("finite"), "{error}");
+            let after = game.control_camera.unwrap();
+            assert_eq!(
+                (after.position, after.yaw, after.pitch),
+                (camera.position, camera.yaw, camera.pitch),
+                "a rejected pose leaves the active camera unchanged"
+            );
+
+            let status = game
+                .control_command("camera status", &reply, &NoLoop)
+                .unwrap()
+                .unwrap();
+            assert_eq!(status["active"], true);
+            assert_eq!(status["position"], json!([12.0, 70.0, -8.0]));
+            assert_eq!(status["yaw"], json!(42.0));
+            assert_eq!(status["pitch"], json!(-12.0));
+
+            let response = game.control_command("camera off", &reply, &NoLoop).unwrap();
+            assert_eq!(response, Some(json!({ "ok": true })));
+            assert!(game.control_camera.is_none());
+        });
     }
 
     #[test]

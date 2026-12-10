@@ -1,0 +1,4 @@
+# A control-camera pose draws from its own position while the player entity stays where it was.
+horizon-client game::native_hooks::camera_type::camera_type_tests::control_camera_poses_the_view_without_moving_the_player lib daily resources
+# The control socket activates, reports, rejects invalid poses for and deactivates the view-only camera.
+horizon-client game::control::tests::camera_commands_pose_status_and_turn_off_the_control_camera lib daily resources

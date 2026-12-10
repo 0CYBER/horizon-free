@@ -144,7 +144,7 @@ passes on without checking it).
 | Trading, riding, shearing (right-click an entity) | Merchant, Horse | yes | yes | `interact-entity ID` |
 | Horse, llama inventory | Horse | yes | yes | `mount-menu` |
 | Books, lecterns, signs | Book, Sign | yes | yes | `book [next\|back\|take\|done]`, `signedit X Y Z` |
-| Move, look, find a path | (playing) | yes | yes | `move`, `goto`, `look`, `look-at`, `turn`, `jump` |
+| Move, look, find a path | (playing) | yes | yes | `move`, `goto`, `look`, `look-at`, `turn`, `jump`; view-only rendering camera: `camera` |
 | Mine, place, use, attack, hotbar, drop | (playing) | yes | yes | `break`, `place`, `interact`, `use-item`, `attack`, `select`, `drop` |
 | Raw keys and mouse buttons | (all) | yes | yes | `key`, `mouse`, `release` |
 | Controllers | (all) | yes | yes | `pad` |
@@ -156,6 +156,15 @@ passes on without checking it).
 | Effects, experience, enchantments, potions, fill | (cheats) | yes | yes | `effect`, `effects`, `xp`, `enchant`, `potion`, `fill` |
 | Benchmarks and frame stats | (all) | yes | yes | `bench`, `stats`, `fly` |
 | Performance captures | `/profiler` | yes | yes | `profile [client\|server] start\|stop\|status\|mark`, `trace`; the file is read with `horizon-perf` or `horizon-perf mcp` ([perf-platform.md](perf-platform.md)), and its slow ring (the last 256 slow frames or ticks) rides in it; none of them is logged |
+
+## View-only camera
+
+`camera pose X Y Z YAW PITCH` draws the world from that position and rotation without moving the
+player entity, changing its input or sending movement packets for it. Only the rendered picture, the
+sound listener and camera-facing billboards follow the pose; chunk streaming and server movement
+validation still follow the player. `camera status` returns the active pose, and `camera off`
+returns to normal control. The coordinates and angles must be finite; pitch clamps to `-90..90`.
+Studio freecam keeps its existing precedence while it is flying.
 
 ## No AI
 
@@ -448,9 +457,9 @@ writer or manifest publication fails the export after 60 seconds. The final `exp
 that publication could not be confirmed. Pass the last event sequence from before the start to
 `wait-for event export --since SEQ` if the export may finish before the wait starts.
 
-Use `--hold` to wait for `export step N`. You can issue control commands such as `tp` and `look` between
-steps. While a step is queued or an automatic export is running, only read-only commands, `export`,
-and `quit` are accepted. Captures wait for terrain,
+Use `--hold` to wait for `export step N`. You can issue control commands such as `camera`, `tp` and `look`
+between steps. `camera pose` moves only the rendered view; `tp` moves the player entity. While a step is queued or
+an automatic export is running, only read-only commands, `export` and `quit` are accepted. Captures wait for terrain,
 lighting, and uploads to settle, with a 30-second stall limit. For a live world they also wait for the
 server to send the view's remaining columns, even after the view's loading indicator expires. Use
 `--no-settle` to capture immediately.

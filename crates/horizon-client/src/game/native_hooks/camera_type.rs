@@ -124,6 +124,57 @@ mod camera_type_tests {
 
     #[test]
     #[ignore = "daily"]
+    fn control_camera_poses_the_view_without_moving_the_player() {
+        use horizon_client::motion::PlayerMotion;
+        use horizon_core::geometry::Vec3;
+
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            game.title = None;
+            game.control_camera = Some(crate::game::control::ControlCamera {
+                position: Vec3::new(12.0, 70.0, -8.0),
+                yaw: 42.0,
+                pitch: -12.0,
+            });
+            {
+                let player = game.player.as_mut().unwrap();
+                player.yaw = 17.0;
+                player.pitch = -8.0;
+                player.velocity = Vec3::new(0.25, -0.5, 0.75);
+                player.move_vector = [0.5, -1.0];
+            }
+            let player = game.player.as_ref().unwrap();
+            let before = (
+                player.position,
+                player.yaw,
+                player.pitch,
+                player.velocity,
+                player.move_vector,
+            );
+            let vanilla = game.camera_view(1.0).unwrap();
+            let posed = game.native_camera_pose_now(1.0, vanilla);
+            assert_eq!(posed.0, glam::DVec3::new(12.0, 70.0, -8.0));
+            assert_eq!(posed.1, 42.0);
+            assert_eq!(posed.2, -12.0);
+            let player = game.player.as_ref().unwrap();
+            assert_eq!(
+                (
+                    player.position,
+                    player.yaw,
+                    player.pitch,
+                    player.velocity,
+                    player.move_vector,
+                ),
+                before
+            );
+            game.control_camera = None;
+            let vanilla = game.camera_view(1.0).unwrap();
+            assert_eq!(game.native_camera_pose_now(1.0, vanilla), vanilla);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn shared_camera_pose_requests_apply_before_frame_consumers() {
         use horizon_client::motion::PlayerMotion;
         use horizon_core::geometry::Vec3;

@@ -63,9 +63,10 @@ const KEPT_RECORDINGS: usize = 10;
 
 /// What a replay may run. Bundles travel between machines, so a recording is
 /// not allowed to run world, network or account commands on someone else's
-/// game: only the input and movement lines a repro needs.
+/// game: only the input, movement and camera lines a repro needs.
 const REPLAY_COMMANDS: &[&str] = &[
     "attack",
+    "camera",
     "click",
     "click-at",
     "click-button",
@@ -320,7 +321,7 @@ fn readme() -> String {
          Attach the zip from `repro-export` to the bug report; the export scrubs\n\
          the user name, paths, IPs, UUIDs and the world/server names it knows.\n\
          Nothing is uploaded automatically and no network traffic is recorded.\n\
-         A replay only runs input commands, never world, network or account ones.\n"
+         A replay only runs input, movement and camera commands, never world, network or account ones.\n"
     )
 }
 
@@ -1236,8 +1237,8 @@ impl Game<'_> {
         match event.kind {
             TraceKind::Command { line } => {
                 let name = line.split_whitespace().next().unwrap_or("");
-                // A recording travels between machines: only input and movement
-                // lines may run on someone else's game.
+                // A recording travels between machines: only input, movement and
+                // camera lines may run on someone else's game.
                 if !REPLAY_COMMANDS.contains(&name) {
                     log::debug!("Horizon: replay skips `{line}`");
                     return false;
@@ -1921,8 +1922,16 @@ mod tests {
     }
 
     #[test]
-    fn only_input_commands_replay() {
-        for name in ["key", "mouse", "look", "click-slot", "goto", "pad"] {
+    fn only_input_movement_and_camera_commands_replay() {
+        for name in [
+            "key",
+            "mouse",
+            "look",
+            "click-slot",
+            "goto",
+            "pad",
+            "camera",
+        ] {
             assert!(REPLAY_COMMANDS.contains(&name), "{name}");
         }
         for name in [
