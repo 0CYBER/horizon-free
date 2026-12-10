@@ -786,6 +786,8 @@ enum Work {
     Stall(Receiver<()>, mpsc::Sender<()>),
     Checkpoint {
         state: Box<State>,
+        /// How long the server thread took to copy it.
+        copied: Duration,
         shutdown: bool,
         /// The crash's doubt to make durable before the checkpoint is published, or none to leave
         /// the crash state as it is.
@@ -817,6 +819,18 @@ struct WriterHealth {
     /// the queue clears the degraded flag after it sends one, but not for that one.
     checkpoints: u64,
     kept_degraded: u64,
+    /// What saves cost the server thread, and the last checkpoint ([`CheckpointCost`]).
+    save_peak: Duration,
+    last_checkpoint: Option<CheckpointCost>,
+}
+
+/// One checkpoint: its snapshot's copy on the server thread, and its encoding and publication on
+/// the writer's.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CheckpointCost {
+    pub(crate) copy: Duration,
+    pub(crate) write: Duration,
+    pub(crate) bytes: u64,
 }
 
 impl WriterHealth {
@@ -941,6 +955,12 @@ impl Writer {
             .lock()
             .unwrap()
             .fail(&self.dir, "WAL enqueue", &err);
+    }
+
+    /// The longest a save held the server thread since the start, and the last checkpoint's cost.
+    pub(crate) fn save_costs(&self) -> (Duration, Option<CheckpointCost>) {
+        let health = self.health.lock().unwrap();
+        (health.save_peak, health.last_checkpoint)
     }
 
     /// The most appends queued at once since the start.
@@ -1099,16 +1119,19 @@ impl Writer {
         shutdown: bool,
         doubt: Option<Doubt>,
     ) -> io::Result<()> {
+        let started = Instant::now();
         if !shutdown {
             let (ack, reply) = mpsc::channel();
             self.send(Work::Barrier(ack))?;
             let checkpoint = reply.recv().map_err(|_| writer_stopped())?;
             self.collect_checkpoint(state);
             if !checkpoint? {
+                self.note_save(started.elapsed());
                 return Ok(());
             }
         }
         let reply = self.queue_checkpoint(state, shutdown, doubt)?;
+        self.note_save(started.elapsed());
         if shutdown {
             let result = reply.recv().map_err(|_| writer_stopped())?.map(|_| ());
             self.join();
@@ -1132,6 +1155,12 @@ impl Writer {
         self.append_batch(Batch::census(tick), records)
     }
 
+    /// How long a save held the server thread: the barrier's wait and the snapshot's copy.
+    fn note_save(&self, took: Duration) {
+        let mut health = self.health.lock().unwrap();
+        health.save_peak = health.save_peak.max(took);
+    }
+
     fn queue_checkpoint(
         &self,
         state: &State,
@@ -1144,8 +1173,12 @@ impl Writer {
             health.checkpoints += 1;
             (health.checkpoints, health.degraded)
         };
+        let copying = Instant::now();
+        let snapshot = Box::new(state.for_checkpoint());
+        let copied = copying.elapsed();
         self.send(Work::Checkpoint {
-            state: Box::new(state.for_checkpoint()),
+            state: snapshot,
+            copied,
             shutdown,
             doubt,
             seq,
@@ -1343,6 +1376,7 @@ fn run_writer(
             }
             Ok(Work::Checkpoint {
                 state,
+                copied,
                 shutdown,
                 doubt,
                 seq,
@@ -1363,8 +1397,10 @@ fn run_writer(
                     report("WAL sync", &err);
                     degraded = true;
                 }
+                let writing = Instant::now();
                 let prepared =
                     codec::snapshot(&state).and_then(|data| snapshot_file(generation, &data));
+                let size = prepared.as_ref().map_or(0, |(_, bytes)| bytes.len() as u64);
                 let result = prepared.and_then(|(next, bytes)| {
                     kill_point(&dir, "start");
                     // The crash state first, durably: a checkpoint without it waits.
@@ -1378,6 +1414,19 @@ fn run_writer(
                 });
                 match result {
                     Ok(Ok(file)) => {
+                        let cost = CheckpointCost {
+                            copy: copied,
+                            write: writing.elapsed(),
+                            bytes: size,
+                        };
+                        log::info!(
+                            "anti-dupe checkpoint: snapshot copied in {} ms on the server thread, \
+                             encoded and published in {} ms ({} KiB)",
+                            cost.copy.as_millis(),
+                            cost.write.as_millis(),
+                            cost.bytes >> 10
+                        );
+                        health.lock().unwrap().last_checkpoint = Some(cost);
                         let bytes = file.metadata().map_or(18, |meta| meta.len());
                         let _ = std::mem::replace(&mut wal, BufWriter::new(file)).into_parts();
                         wal_generation = generation;

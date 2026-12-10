@@ -151,7 +151,7 @@ pub(crate) struct State {
     homes: HashMap<PlaceKey, HashSet<u64>>,
     pub(crate) terminal: HashMap<u64, TerminalState>,
     pub(crate) departed: HashMap<u64, PlaceKey>,
-    pub(crate) sealed_places: HashMap<PlaceKey, SealedState>,
+    pub(crate) sealed_places: crate::shards::Shards<PlaceKey, SealedState>,
     pub(crate) pending_collisions: HashMap<u64, Vec<PendingCollision>>,
     candidates: HashMap<PlaceKey, HashSet<u64>>,
 }
@@ -170,7 +170,7 @@ impl State {
             homes: HashMap::new(),
             terminal: HashMap::new(),
             departed: HashMap::new(),
-            sealed_places: HashMap::new(),
+            sealed_places: crate::shards::Shards::new(),
             pending_collisions: HashMap::new(),
             candidates: HashMap::new(),
         }
@@ -448,6 +448,10 @@ struct Inner {
     // Only outstanding reservations can introduce an ID below the observed high-water mark.
     reserved: BTreeMap<u64, u64>,
     stopped: bool,
+    /// The latest tick a census or a transaction came with, and the IDs [`Inner::retire_lost`]
+    /// retired since the start.
+    last_tick: u64,
+    retired_lost: u64,
 }
 
 #[cfg(test)]
@@ -606,6 +610,8 @@ impl Ledger {
                 unsent: Vec::new(),
                 unsent_records: 0,
                 held_back_peak: 0,
+                last_tick: 0,
+                retired_lost: 0,
                 unsent_bytes: 0,
                 pending_peak: 0,
                 pending_cap: MAX_PENDING_BYTES,
@@ -700,6 +706,11 @@ const MAX_HELD: usize = 65_536;
 /// is about 2.8 MiB of it and a save of every place 1.2 MiB (see
 /// `the_pending_bound_holds_many_saves_of_the_worlds_scale`).
 pub(crate) const MAX_PENDING_BYTES: usize = 64 << 20;
+
+/// An hour of ticks: how long an ID an entity held may go unseen by every save before
+/// [`Inner::retire_lost`] retires it. A mob or an item that went on living is in some chunk, and
+/// that chunk's save shows it within an autosave or two.
+pub(crate) const LOST_AFTER: u64 = 72_000;
 
 impl Inner {
     /// What a crash still leaves in doubt: the places not loaded since, with its ID bound.
@@ -1390,6 +1401,7 @@ impl Inner {
         if self.stopped {
             return;
         }
+        self.retire_lost();
         self.ship_with(true);
         self.writer.collect_checkpoint(&mut self.state);
         // A checkpoint makes the crash's doubt durable before it replaces the store, on the
@@ -1412,6 +1424,46 @@ impl Inner {
             Err(_) => {}
         }
         self.stopped = shutdown;
+    }
+
+    /// Retires the IDs an entity held (a mob's gear, an item on the ground) that its chunk's save
+    /// stopped showing [`LOST_AFTER`] ticks ago, and that no place has shown since. A mob that dies
+    /// without dropping its gear, or despawns, takes it with it and reports nothing: on the live
+    /// store of 2026-12-07, 106,437 of the 107,513 missing IDs were such gear (bows, golden swords,
+    /// crossbows, golden armour), kept active for good. An ID one comes back with later is a
+    /// Resurrection, as for any other ended ID.
+    fn retire_lost(&mut self) {
+        let now = self.last_tick;
+        let lost: Vec<u64> = (self.state.active.iter())
+            .filter(|(_, entry)| {
+                matches!(entry.home, LocationKey::Entity(..))
+                    && matches!(entry.place, PlaceKey::EntityChunk(..) | PlaceKey::Entity(_))
+                    && entry.missed()
+                    && entry
+                        .missing_since_tick
+                        .is_some_and(|since| now.saturating_sub(since) >= LOST_AFTER)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        if lost.is_empty() {
+            return;
+        }
+        let mut records = Vec::with_capacity(lost.len());
+        for &id in &lost {
+            self.record(now, &mut records, RecordKind::Retire { id });
+        }
+        log::info!(
+            "anti-dupe: retired {} IDs no save has shown an entity holding for an hour",
+            lost.len()
+        );
+        self.retired_lost += lost.len() as u64;
+        let batch = Batch {
+            tick: now,
+            actor: Some(Actor::Server),
+            cause: Some(Cause::Destroy(horizon_core::provenance::Destroy::Despawn)),
+            mint: MintSource::Unattributed,
+        };
+        self.append(batch, records);
     }
 
     fn append(&mut self, batch: Batch, records: Vec<RecordKind>) {
@@ -1560,6 +1612,7 @@ impl Sink for Ledger {
         if inner.stopped {
             return Verdict::Allow;
         }
+        inner.last_tick = inner.last_tick.max(t.tick);
         let alerts_before = inner.alert_count;
         if t.closed
             && matches!(
@@ -1849,6 +1902,27 @@ impl Sink for Ledger {
                     inner.pending_peak >> 10,
                     inner.pending_cap >> 10
                 ));
+                if inner.retired_lost > 0 {
+                    lines.push(format!(
+                        "retired {} IDs no save showed an entity holding for an hour",
+                        inner.retired_lost
+                    ));
+                }
+                let (save_peak, checkpoint) = inner.writer.save_costs();
+                lines.push(match checkpoint {
+                    Some(c) => format!(
+                        "saves held the server thread up to {} ms; last checkpoint: snapshot \
+                         copied in {} ms, written in {} ms ({} KiB)",
+                        save_peak.as_millis(),
+                        c.copy.as_millis(),
+                        c.write.as_millis(),
+                        c.bytes >> 10
+                    ),
+                    None => format!(
+                        "saves held the server thread up to {} ms; no checkpoint yet",
+                        save_peak.as_millis()
+                    ),
+                });
                 if unconfirmed > 0 {
                     lines.push(format!(
                         "unconfirmed at crash: {unconfirmed} (no save confirmed where they were \
@@ -2122,6 +2196,7 @@ impl Ledger {
         if inner.stopped {
             return;
         }
+        inner.last_tick = inner.last_tick.max(c.tick);
         let loading = matches!(c.pass, Pass::Load);
         // As with `live` below: a restored vehicle's census is not its chunk's own first load.
         let first = if restore.is_none() {
@@ -2327,3 +2402,7 @@ impl Drop for Ledger {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "store_probe.rs"]
+mod store_probe;

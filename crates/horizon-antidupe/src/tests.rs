@@ -841,7 +841,7 @@ fn empty_manifest_entries_and_local_tombstones_compact_while_foreign_tombstones_
     drop(ledger);
     let (state, allocator, writer, _) =
         wal::open(&scratch.storage(), 0, Duration::from_secs(1)).unwrap();
-    assert!(state.sealed_places.is_empty());
+    assert!(state.sealed_places.iter().next().is_none());
     assert!(state.active.is_empty());
     assert!(state.terminal.contains_key(&foreign));
     drop(writer);
@@ -3878,4 +3878,83 @@ fn two_live_copies_of_a_stack_the_crash_gave_back_are_the_crash() {
         );
         after.flush(Flush::Shutdown);
     }
+}
+
+/// A mob's gear seen in its entity chunk's save, then gone from that chunk's next save (the mob
+/// died without dropping it, or despawned): missing. Once no place has shown it for an hour of
+/// ticks, the next save retires it, and so does the log for the next open. Gear the chunk still
+/// shows, gear missing for less than the hour and a player's stack that went missing stay active.
+#[test]
+fn gear_no_save_has_shown_for_an_hour_is_retired_at_a_save() {
+    let scratch = Scratch::new();
+    let status = |ledger: &dyn Sink| {
+        ledger
+            .query(0, &horizon_core::provenance::Query::Status)
+            .lines[0]
+            .clone()
+    };
+    let chunk = |cx| Place::EntityChunk { dim: 0, cx, cz: 0 };
+    let (gone, kept, late, own);
+    {
+        let ledger = scratch.ledger();
+        let id = ledger.reserve(4).start;
+        (gone, kept, late, own) = (id, id + 1, id + 2, id + 3);
+        let gear = |id, uuid| totem(id, Location::Entity { uuid, slot: 0 });
+        let census = |tick, cx, held: &[Held]| {
+            ledger.census(&Census {
+                tick,
+                pass: Pass::Save,
+                place: chunk(cx),
+                held,
+            });
+        };
+        census(10, 0, &[gear(gone, 9), gear(kept, 10)]);
+        census(10, 1, &[gear(late, 11)]);
+        view(&*ledger, 10, Pass::Save, 1, &[totem(own, slot(1, 0))]);
+        // The mob holding `gone` died; the one holding `late` dies later.
+        census(20, 0, &[gear(kept, 10)]);
+        view(&*ledger, 20, Pass::Save, 1, &[]);
+        census(30, 1, &[]);
+        assert!(
+            status(&*ledger).contains("missing=3"),
+            "{}",
+            status(&*ledger)
+        );
+        // An hour less a tick after `gone` went missing: nothing is retired yet.
+        census(20 + crate::ledger::LOST_AFTER - 1, 0, &[gear(kept, 10)]);
+        ledger.flush(Flush::Save);
+        assert!(
+            status(&*ledger).contains("missing=3"),
+            "{}",
+            status(&*ledger)
+        );
+        census(20 + crate::ledger::LOST_AFTER, 0, &[gear(kept, 10)]);
+        ledger.flush(Flush::Save);
+        assert!(
+            status(&*ledger).contains("missing=2"),
+            "{}",
+            status(&*ledger)
+        );
+        assert!(
+            status(&*ledger).contains("terminal=1"),
+            "{}",
+            status(&*ledger)
+        );
+        assert!(drain(&*ledger).is_empty());
+    }
+    let ledger = scratch.ledger();
+    let mine = ledger
+        .query(0, &horizon_core::provenance::Query::Status)
+        .lines
+        .join("\n");
+    assert!(mine.contains("missing=2"), "{mine}");
+    // Gone for good: a copy of it turning up is an ended ID's.
+    ledger.census(&Census {
+        tick: 1,
+        pass: Pass::Load,
+        place: chunk(5),
+        held: &[totem(gone, Location::Entity { uuid: 12, slot: 0 })],
+    });
+    assert_alert(&*ledger, gone, AlertKind::Resurrection);
+    let _ = (kept, late, own);
 }

@@ -2,6 +2,7 @@
 
 mod config;
 mod ledger;
+mod shards;
 mod velocity;
 mod wal;
 
