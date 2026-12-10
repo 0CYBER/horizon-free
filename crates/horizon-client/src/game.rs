@@ -10492,12 +10492,8 @@ impl Game<'_> {
                                     Err(b)
                                         if !self.shared_default_acts(b, Some(input.as_str())) => {}
                                     Err(b) => self.mouse_mapping(b, pressed, Source::Keyboard)?,
-                                    Ok(k) if pressed => {
-                                        self.keys.insert(k);
-                                        self.key_pressed(k, k)?;
-                                    }
                                     Ok(k) => {
-                                        self.keys.remove(&k);
+                                        self.mapped_key(k, pressed, false, k, Source::Keyboard)?;
                                     }
                                 }
                             }
