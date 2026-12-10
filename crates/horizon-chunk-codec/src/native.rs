@@ -17,6 +17,7 @@ use std::{io, sync::Arc};
 
 const VERSION: u8 = 1;
 const FLAG_LIT: u8 = 1;
+const FLAG_DELTA: u8 = 2;
 const TAIL_FIELD: usize = 22;
 const MIN_TICK_BYTES: usize = 18;
 const MAX_TICKS: usize = 1 << 20;
@@ -52,6 +53,16 @@ impl<'a> ChunkCodec<'a> {
         chunk: &Chunk,
         blending: Option<&BlendingData>,
     ) -> io::Result<Vec<u8>> {
+        self.encode_native(chunk, blending, fresh_stamp()?, None)
+    }
+
+    pub(crate) fn encode_native(
+        &self,
+        chunk: &Chunk,
+        blending: Option<&BlendingData>,
+        stamp: u64,
+        mask: Option<&[u8]>,
+    ) -> io::Result<Vec<u8>> {
         let context = &self.context;
         context
             .biomes
@@ -65,18 +76,25 @@ impl<'a> ChunkCodec<'a> {
         let states =
             u32::try_from(context.registry.len()).map_err(|_| invalid("too many block states"))?;
         let fluids = tables::fluids();
-        let mut payload = vec![VERSION, u8::from(chunk.lit) * FLAG_LIT];
+        let flags = (u8::from(chunk.lit) * FLAG_LIT) | (u8::from(mask.is_some()) * FLAG_DELTA);
+        let mut payload = vec![VERSION, flags];
         payload.extend(chunk.x.to_le_bytes());
         payload.extend(chunk.z.to_le_bytes());
         payload.extend(states.to_le_bytes());
-        payload.extend(0u64.to_le_bytes());
+        payload.extend(stamp.to_le_bytes());
         payload.extend(0u32.to_le_bytes());
         payload.extend(first.to_le_bytes());
         payload.push(count);
         for hash in [self.blocks.1, self.biomes.1, fluids.1] {
             payload.extend(hash.to_le_bytes());
         }
-        for section in &chunk.sections {
+        if let Some(mask) = mask {
+            payload.extend_from_slice(mask);
+        }
+        for (index, section) in chunk.sections.iter().enumerate() {
+            if mask.is_some_and(|mask| !section_bit(mask, index)) {
+                continue;
+            }
             put_container(
                 &mut payload,
                 &section.blocks,
@@ -127,8 +145,23 @@ impl<'a> ChunkCodec<'a> {
         ) {
             return Ok(BackendChunk::Tag(read_nbt_record(record)?));
         }
-        let payload = native_payload(record)?;
-        let (header, mut sections, mut tail) = Header::split(&payload)?;
+        self.decode_with_delta(record, None)
+            .map(BackendChunk::Chunk)
+    }
+
+    /// Read a native base and its optional cumulative delta without tracking the load.
+    pub fn decode_with_delta(&self, base: &[u8], delta: Option<&[u8]>) -> io::Result<Box<Chunk>> {
+        self.decode_native(base, delta).map(|(chunk, _, _)| chunk)
+    }
+
+    pub(crate) fn decode_native(
+        &self,
+        base: &[u8],
+        delta: Option<&[u8]>,
+    ) -> io::Result<(Box<Chunk>, u64, Vec<u8>)> {
+        let base = native_payload(base)?;
+        let (header, sections, tail) = Header::split(&base)?;
+        header.require_base()?;
         self.check_layout(header.first, header.count)?;
         let fluids = tables::fluids();
         if header.states != self.context.registry.len() || header.hashes[0] != self.blocks.1 {
@@ -140,24 +173,26 @@ impl<'a> ChunkCodec<'a> {
         if header.hashes[2] != fluids.1 {
             return Err(invalid("native record fluid table mismatch"));
         }
-        let mut chunk = Chunk::with_layout(header.x, header.z, self.context.shape.column());
-        for section in &mut chunk.sections {
-            let blocks = sections.container(block_strategy(), header.states)?;
-            let biomes = sections.container(BIOME_STRATEGY, self.biomes.0)?;
-            let light = if header.lit {
-                sections.light()?
+        let mut chunk = Box::new(Chunk::with_layout(
+            header.x,
+            header.z,
+            self.context.shape.column(),
+        ));
+        self.read_sections(&header, sections, &mut chunk)?;
+        let delta = delta.map(native_payload).transpose()?;
+        let mut mask = vec![0; header.count.div_ceil(8)];
+        let mut tail = if let Some(payload) = delta.as_deref() {
+            let (overlay, sections, delta_tail) = Header::split(payload)?;
+            if let Some(bits) = overlay.mask_for(&header)? {
+                self.read_sections(&overlay, sections, &mut chunk)?;
+                mask.copy_from_slice(bits);
+                delta_tail
             } else {
-                section.light.clone()
-            };
-            *section = Arc::new(Section {
-                blocks,
-                biomes,
-                light,
-            });
-        }
-        if !sections.0.is_empty() {
-            return Err(invalid("trailing bytes after native sections"));
-        }
+                tail
+            }
+        } else {
+            tail
+        };
         // SavedTick.filterTickListForChunk drops ticks outside the chunk.
         let in_chunk =
             |tick: &SavedTick| (tick.pos.x >> 4, tick.pos.z >> 4) == (header.x, header.z);
@@ -192,7 +227,36 @@ impl<'a> ChunkCodec<'a> {
         chunk.entities = legacy_entities(&rest.tag);
         chunk.lit = header.lit;
         chunk.light_loaded = header.lit;
-        Ok(BackendChunk::Chunk(Box::new(chunk)))
+        Ok((chunk, header.stamp, mask))
+    }
+
+    fn read_sections(
+        &self,
+        header: &Header<'_>,
+        mut reader: Reader<'_>,
+        chunk: &mut Chunk,
+    ) -> io::Result<()> {
+        for (index, section) in chunk.sections.iter_mut().enumerate() {
+            if header.mask.is_some_and(|mask| !section_bit(mask, index)) {
+                continue;
+            }
+            let blocks = reader.container(block_strategy(), header.states)?;
+            let biomes = reader.container(BIOME_STRATEGY, self.biomes.0)?;
+            let light = if header.lit {
+                reader.light()?
+            } else {
+                section.light.clone()
+            };
+            *section = Arc::new(Section {
+                blocks,
+                biomes,
+                light,
+            });
+        }
+        if !reader.0.is_empty() {
+            return Err(invalid("trailing bytes after native sections"));
+        }
+        Ok(())
     }
 
     fn check_layout(&self, first: i32, count: usize) -> io::Result<()> {
@@ -204,6 +268,21 @@ impl<'a> ChunkCodec<'a> {
         }
         Ok(())
     }
+}
+
+pub(crate) fn fresh_stamp() -> io::Result<u64> {
+    let mut random = [0; 8];
+    loop {
+        getrandom::fill(&mut random).map_err(|err| io::Error::other(err.to_string()))?;
+        let stamp = u64::from_le_bytes(random);
+        if stamp != 0 {
+            return Ok(stamp);
+        }
+    }
+}
+
+pub(crate) fn section_bit(mask: &[u8], index: usize) -> bool {
+    mask[index / 8] & (1 << (index % 8)) != 0
 }
 
 pub(crate) fn put_varint(out: &mut Vec<u8>, mut value: u32) {
@@ -431,7 +510,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-struct Header {
+struct Header<'a> {
     lit: bool,
     x: i32,
     z: i32,
@@ -439,23 +518,52 @@ struct Header {
     first: i32,
     count: usize,
     hashes: [u64; 3],
+    stamp: u64,
+    mask: Option<&'a [u8]>,
 }
 
-impl Header {
-    fn split(payload: &[u8]) -> io::Result<(Self, Reader<'_>, Reader<'_>)> {
+impl<'a> Header<'a> {
+    fn require_base(&self) -> io::Result<()> {
+        if self.mask.is_some() {
+            return Err(invalid("native delta requires a full base"));
+        }
+        Ok(())
+    }
+
+    fn mask_for(&self, base: &Header<'_>) -> io::Result<Option<&'a [u8]>> {
+        let mask = self
+            .mask
+            .ok_or_else(|| invalid("expected a native delta"))?;
+        if self.stamp != base.stamp {
+            return Ok(None);
+        }
+        if self.states != base.states || self.hashes != base.hashes {
+            return Err(invalid("native delta ID tables differ from its base"));
+        }
+        if (self.x, self.z, self.first, self.count, self.lit)
+            != (base.x, base.z, base.first, base.count, base.lit)
+        {
+            return Err(invalid(
+                "native delta layout, lighting or position differs from its base",
+            ));
+        }
+        Ok(Some(mask))
+    }
+
+    fn split(payload: &'a [u8]) -> io::Result<(Self, Reader<'a>, Reader<'a>)> {
         let mut reader = Reader(payload);
         if reader.byte()? != VERSION {
             return Err(invalid("unsupported native chunk version"));
         }
         let flags = reader.byte()?;
-        if flags & !FLAG_LIT != 0 {
+        if flags & !(FLAG_LIT | FLAG_DELTA) != 0 {
             return Err(invalid("unknown native chunk flags"));
         }
         let x = i32::from_le_bytes(reader.array()?);
         let z = i32::from_le_bytes(reader.array()?);
         check_coords(x, z)?;
         let states = u32::from_le_bytes(reader.array()?) as usize;
-        reader.take(8)?;
+        let stamp = u64::from_le_bytes(reader.array()?);
         let tail_at = u32::from_le_bytes(reader.array()?) as usize;
         let first = i32::from(i16::from_le_bytes(reader.array()?));
         let count = usize::from(reader.byte()?);
@@ -463,6 +571,21 @@ impl Header {
         for hash in &mut hashes {
             *hash = u64::from_le_bytes(reader.array()?);
         }
+        let mask = if flags & FLAG_DELTA != 0 {
+            if stamp == 0 || count == 0 {
+                return Err(invalid("native delta must name a base and a section range"));
+            }
+            let mask = reader.take(count.div_ceil(8))?;
+            let used = count % 8;
+            if used != 0 && mask[mask.len() - 1] >> used != 0 {
+                return Err(invalid(
+                    "native delta mask has bits outside the section range",
+                ));
+            }
+            Some(mask)
+        } else {
+            None
+        };
         let (sections, tail) = tail_at
             .checked_sub(payload.len() - reader.0.len())
             .and_then(|offset| reader.0.split_at_checked(offset))
@@ -476,6 +599,8 @@ impl Header {
                 first,
                 count,
                 hashes,
+                stamp,
+                mask,
             },
             Reader(sections),
             Reader(tail),
@@ -492,8 +617,15 @@ fn check_coords(x: i32, z: i32) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn rest(payload: &[u8]) -> io::Result<NamedTag> {
-    let (_, _, mut tail) = Header::split(payload)?;
+pub(crate) fn rest(base: &[u8], delta: Option<&[u8]>) -> io::Result<NamedTag> {
+    let (header, _, mut tail) = Header::split(base)?;
+    header.require_base()?;
+    if let Some(delta) = delta {
+        let (overlay, _, delta_tail) = Header::split(delta)?;
+        if overlay.mask_for(&header)?.is_some() {
+            tail = delta_tail;
+        }
+    }
     for _ in 0..2 {
         for _ in 0..tail.tick_count()? {
             tail.varint()?;

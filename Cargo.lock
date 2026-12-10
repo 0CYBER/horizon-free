@@ -2333,6 +2333,7 @@ dependencies = [
 name = "horizon-chunk-codec"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "horizon-assets",
  "horizon-client-lib",
  "horizon-client-render",

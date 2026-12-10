@@ -22,6 +22,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod delta;
+
 fn assets(extra: &str) -> Assets {
     let facts = format!(
         r#"{{"states":[
