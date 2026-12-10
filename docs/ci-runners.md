@@ -141,18 +141,27 @@ git push origin --delete try/<name>                           # when done
 runner and runs commands there over SSH, so the job runs code nobody reviewed. It therefore runs only on `testbox/*`
 branches and fails on any other ref: on main or a tag it could write Actions cache entries that release builds
 restore, and on a branch another workflow builds (`launcher-*`) entries that a build holding a secret restores.
-Cargo's settings (the build folder, mold, `HORIZON_NO_AUDIO`, `HORIZON_TELEMETRY_URL=off`) are in the runner's
-`~/.cargo/config.toml`, so they reach only processes Cargo starts. The build folder is a sticky disk of its own
-(`-testbox-target`) that is never saved, so each session builds from scratch and stays fast after that: a saved disk
-would restore the dates of the checkout over files a session had edited, and the next session could reuse what
-someone else's unpushed code built.
+Cargo's settings (the build folder, mold, no incremental compilation, `HORIZON_NO_AUDIO`, `HORIZON_TELEMETRY_URL=off`)
+are in the runner's `~/.cargo/config.toml`, so they reach only processes Cargo starts. The build folder is verify-test's
+sticky disk (`-verify-test-own`), mounted without saving: a session starts from what main's pushes and the merge queue
+last built, and nothing it builds reaches that disk or the next session (`commit: false` is the action's request at
+the job's end; a session with sudo could ask otherwise, as a [try run](#try-runs) of unreviewed code already could). The settings match verify-test's (runner
+size, checkout path, toolchain, rustflags, no incremental compilation), so `cargo test --locked --workspace --lib --bins
+--tests` rebuilds only the workspace crates the session's tree changed and those above them (plus
+`horizon-mod-host`, which embeds the commit). The CLI copies changed files with their laptop dates, so a `cargo` wrapper
+in `~/.local/bin` first dates files that differ from `HEAD` and predate the session now: an edit made before main's
+last build would otherwise look already built. A `-p` selection resolves
+other features for shared dependencies and rebuilds those once (`-p horizon-client-lib --lib`: ~170 crates, 2.5 min on
+2026-12-10). After the checkout the job refreshes Git's index, because the CLI's sync (`git reset --hard`) would
+otherwise rewrite, and so date now, every file whose restored date the index did not know.
 
 A session ends after its idle timeout or at the job's 120-minute limit, whichever comes first. The idle timeout
 (`--idle-timeout`) counts minutes with neither a `testbox run` nor an open SSH connection to the runner: a command
 still running, a copy over SSH or a forgotten interactive session keeps the session alive, and billed, until the limit.
 Billing stops with the session, so the limit costs nothing in normal use and only caps a session that keeps running.
-It is 120 rather than 60 because a new session starts with an empty build folder: a cold release build
-of the game, the server and the bots took 9 minutes on 2026-11-22, and comparing a branch with its base builds twice.
+It is 120 rather than 60 because a release build starts cold (verify-test's disk holds only the test build): a cold
+release build of the game, the server and the bots took 9 minutes on 2026-11-22, and comparing a branch with its base
+builds twice.
 
 ## Hosted parity
 
