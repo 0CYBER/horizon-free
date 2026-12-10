@@ -16,7 +16,18 @@ pub struct Platform {
     pub profiler_stop: fn(),
     pub profiler_summary: fn() -> String,
     pub profiler_firefox_profile: fn() -> Result<Vec<u8>, String>,
+    /// Ends the mod profiler session and returns its calls by (mod, hook) with the count dropped
+    /// for want of room, then starts the next session when asked.
+    pub profiler_rotate: fn(bool) -> (Vec<ProfilerCall>, u64),
+    /// Starts (limit above 0) or ends a trace of the calls of one player's turns (None: all).
+    pub profiler_trace_set: fn(Option<u128>, usize),
+    /// The traced calls since the last take: mod id, hook, nanoseconds.
+    pub profiler_trace_take: fn() -> Vec<(String, String, u64)>,
+    /// The player whose turn this thread runs, for the trace.
+    pub profiler_set_turn: fn(Option<u128>),
 }
+/// One mod hook's calls in a profiler session: mod id, hook, calls, inclusive nanoseconds.
+pub type ProfilerCall = (String, String, u64, u64);
 /// A platform socket access or installation refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlatformRefusal {
@@ -62,6 +73,10 @@ mod tests {
             profiler_stop: || {},
             profiler_summary: String::new,
             profiler_firefox_profile: || Ok(Vec::new()),
+            profiler_rotate: |_| (Vec::new(), 0),
+            profiler_trace_set: |_, _| {},
+            profiler_trace_take: Vec::new,
+            profiler_set_turn: |_| {},
         }
     }
     #[test]

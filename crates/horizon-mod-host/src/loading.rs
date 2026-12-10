@@ -24,6 +24,10 @@ pub fn main_with(
         profiler_stop: mod_api::__private::profiler::stop,
         profiler_summary: mod_api::__private::profiler::summary,
         profiler_firefox_profile: mod_api::__private::profiler::firefox_profile,
+        profiler_rotate: mod_api::__private::profiler::rotate,
+        profiler_trace_set: mod_api::__private::profiler::trace_set,
+        profiler_trace_take: mod_api::__private::profiler::trace_take,
+        profiler_set_turn: mod_api::__private::profiler::set_turn,
     }) {
         eprintln!("Horizon: {error}");
         std::process::exit(1);

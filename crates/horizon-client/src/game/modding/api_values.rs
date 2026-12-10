@@ -2023,6 +2023,10 @@ pub(in crate::game) fn install_test_platform() {
             profiler_stop: mod_platform::__private::profiler::stop,
             profiler_summary: mod_platform::__private::profiler::summary,
             profiler_firefox_profile: mod_platform::__private::profiler::firefox_profile,
+            profiler_rotate: mod_platform::__private::profiler::rotate,
+            profiler_trace_set: mod_platform::__private::profiler::trace_set,
+            profiler_trace_take: mod_platform::__private::profiler::trace_take,
+            profiler_set_turn: mod_platform::__private::profiler::set_turn,
         });
         assert!(
             result.is_ok()

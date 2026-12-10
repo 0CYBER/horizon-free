@@ -665,6 +665,13 @@ pub trait PlayersBackend {
         player: PlayerRef,
         state: BlockState,
     ) -> Option<bool>;
+    /// Side: server.
+    /// The packets waiting to leave the player's connection and their bytes: queued for the
+    /// network thread or held by the tick until it flushes. A queue that keeps growing tick
+    /// after tick is a client that cannot keep up. None for a stale or unavailable player, one
+    /// with no connection (a fake player), and on a client.
+    #[access(WorldOnly)]
+    fn player_outbound_queue(&self, player: PlayerRef) -> Option<OutboundQueue>;
 }
 /// The handles' client reads of the `players` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

@@ -7,3 +7,4 @@ horizon-mod-api __private::profiler::tests::profiler_guards_and_threads lib dail
 horizon-mod-api __private::profiler::tests::profiler_stale_epoch_is_rejected lib daily child-process
 horizon-mod-api __private::profiler::tests::profiler_thread_exhaustion lib daily child-process
 horizon-mod-api __private::profiler::tests::profiler_two_full_threads lib daily child-process
+horizon-mod-api __private::profiler::tests::rotate_merges_by_mod_and_hook_and_a_trace_follows_one_players_turn lib daily child-process

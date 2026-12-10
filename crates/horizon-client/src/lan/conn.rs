@@ -597,6 +597,10 @@ impl PlayerSender {
     pub(crate) fn held_bodies(&self) -> Vec<Body> {
         self.held().clone()
     }
+    /// Whether the tick holds packets it has not handed to the network thread yet.
+    pub fn flush_pending(&self) -> bool {
+        !matches!(self.to, To::Disabled) && !self.held().is_empty()
+    }
     /// Several packets in order, as [`Self::send`] each: under one lock
     /// while the tick holds them. Shared bodies stay shared up to the wire.
     pub fn send_many<B: Into<Body>>(&self, bodies: impl IntoIterator<Item = B>) {

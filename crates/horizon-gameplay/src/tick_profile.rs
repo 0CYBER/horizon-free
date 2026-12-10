@@ -5,7 +5,7 @@
 //! A mob's riders tick inside its own tick, so they count for it. The server tick's
 //! spans stay enabled while the report or slow-tick ring needs them ([`want_spans`]).
 //! A server mod samples apart from the report (`mob_cost_sampling`), into sums of its own, so both
-//! can run.
+//! can run; a timed profiler session (`profiler_start`) has a third set.
 use horizon_client::{fast_hash::FxHashMap, mobs::MobType};
 use std::{
     cell::{Cell, RefCell},
@@ -25,6 +25,12 @@ const REPORT: u8 = 1;
 /// The mod sampling bit (`mob_cost_sampling`), apart from the report's.
 const MOD: u8 = 2;
 
+/// The profiler session's sampling bit (`profiler_start`), apart from the other two.
+const SESSION: u8 = 4;
+
+/// The sums kept: the report's, the mod's, the session's.
+const SETS: usize = 3;
+
 /// The time and the ticks of one mob type in one level.
 #[derive(Default)]
 struct Cost {
@@ -39,13 +45,15 @@ thread_local! {
     /// The report and mod bits, set while each samples.
     static SAMPLING: Cell<u8> = const { Cell::new(0) };
     /// The report's sums, then the mod's.
-    static COSTS: RefCell<[Totals; 2]> = RefCell::default();
+    static COSTS: RefCell<[Totals; SETS]> = RefCell::default();
 }
 
 /// Who wants the tick's spans recorded besides nobody: `HORIZON_SPIKES` (the slow ring's steps),
 /// a report's recording.
 pub const SPANS_SPIKES: u8 = 1;
 pub const SPANS_REPORT: u8 = 2;
+/// A profiler session (`profiler_start`) wants them.
+pub const SPANS_SESSION: u8 = 8;
 #[cfg(test)]
 const SPANS_MOD: u8 = 4;
 static SPAN_USERS: AtomicU8 = AtomicU8::new(0);
@@ -80,6 +88,15 @@ pub fn set_mod_sampling(on: bool) {
     }
 }
 
+/// Sample (or stop sampling) every mob tick this thread runs next, for a profiler session; off
+/// drops what it sampled.
+pub fn set_session_sampling(on: bool) {
+    set(SESSION, on);
+    if !on {
+        COSTS.with(|c| c.borrow_mut()[2] = Totals::default());
+    }
+}
+
 fn set(who: u8, on: bool) {
     SAMPLING.with(|s| s.set(if on { s.get() | who } else { s.get() & !who }));
 }
@@ -92,7 +109,7 @@ pub fn sampling() -> u8 {
 
 /// A helper thread's sums, for the thread whose mob loop it ran part of ([`merge`]).
 #[cfg(any(test, feature = "upstream-parallel-mobs"))]
-pub struct Sums([Totals; 2]);
+pub struct Sums([Totals; SETS]);
 
 /// This helper thread samples for `who` ([`sampling`] of the thread it helps), from empty sums.
 #[cfg(any(test, feature = "upstream-parallel-mobs"))]
@@ -158,7 +175,7 @@ fn add_kind(dim: &'static str, id: &str, started: Instant) {
     let who = SAMPLING.with(Cell::get);
     COSTS.with(|c| {
         let mut costs = c.borrow_mut();
-        for (sums, bit) in costs.iter_mut().zip([REPORT, MOD]) {
+        for (sums, bit) in costs.iter_mut().zip([REPORT, MOD, SESSION]) {
             if who & bit == 0 {
                 continue;
             }
@@ -191,6 +208,11 @@ pub fn take() -> Vec<MobCost> {
 /// [`take`] of the mod's own samples.
 pub fn take_mod() -> Vec<MobCost> {
     take_of(1)
+}
+
+/// [`take`] of the profiler session's samples.
+pub fn take_session() -> Vec<MobCost> {
+    take_of(2)
 }
 
 fn take_of(sums: usize) -> Vec<MobCost> {
@@ -371,6 +393,28 @@ mod tests {
         assert_eq!(ticks("minecraft:the_nether", chicken), 4);
         assert_eq!(ticks("minecraft:overworld", "minecraft:bee"), 4);
         assert_eq!(costs.len(), 3, "{costs:?}");
+    }
+
+    /// The profiler session samples apart from the report and the mod: each set keeps its own sums.
+    #[test]
+    fn the_session_samples_apart_from_the_other_two() {
+        set_session_sampling(true);
+        add("minecraft:overworld", "minecraft:cow", Instant::now());
+        assert!(take().is_empty() && take_mod().is_empty());
+        set_session_sampling(false);
+        assert!(take_session().is_empty(), "off drops what was sampled");
+        set_session_sampling(true);
+        add("minecraft:overworld", "minecraft:cow", Instant::now());
+        add("minecraft:the_nether", "minecraft:cow", Instant::now());
+        let costs = take_session();
+        set_session_sampling(false);
+        assert_eq!(costs.len(), 2, "{costs:?}");
+        assert!(
+            costs
+                .iter()
+                .all(|c| c.kind == "minecraft:cow" && c.mob_ticks == 1)
+        );
+        assert!(take_session().is_empty(), "taking clears");
     }
 
     /// Spans stay on while anyone wants them.

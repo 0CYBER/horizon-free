@@ -125,4 +125,4 @@ mod tests {
 }
 
 mod platform;
-pub use platform::{Platform, PlatformRefusal, install_platform, platform};
+pub use platform::{Platform, PlatformRefusal, ProfilerCall, install_platform, platform};

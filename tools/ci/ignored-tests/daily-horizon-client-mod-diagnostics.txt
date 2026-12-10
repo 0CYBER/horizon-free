@@ -1,3 +1,5 @@
 # horizon-rust/horizon#17906: these tests read the prepared 26.3 data.
 horizon-client game::native_diagnostics::tests::a_players_packets_are_counted_while_asked lib daily resources
 horizon-client game::native_diagnostics::tests::stopping_the_server_switches_the_diagnostics_off lib daily resources
+horizon-client game::native_diagnostics::tests::the_outbound_queue_and_the_registry_sizes_are_read_from_the_game lib daily resources
+horizon-client game::native_profile_session::tests::a_session_ends_after_its_ticks_and_a_trace_shares_the_mod_timings lib daily resources

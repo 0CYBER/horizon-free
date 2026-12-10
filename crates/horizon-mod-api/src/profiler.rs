@@ -208,6 +208,79 @@ pub fn firefox_profile() -> Result<Vec<u8>, String> {
             .ok_or("No stopped mod profiler session is available")?,
     )
 }
+/// One merged (mod, hook) row of [`rotate`]: the mod id, the hook, how many calls, their inclusive nanoseconds.
+// no wire: a tuple the host's profiler returns in process; it never crosses the mod boundary
+pub type CallRow = (String, String, u64, u64);
+/// Ends the running session and returns its calls merged by (mod, hook) with the count the pool
+/// had no room for, then starts the next session when `restart` is set. For a caller that
+/// samples for longer than one pool holds: it rotates every few ticks and adds the rows up. The
+/// retained `/modprofile` report is not touched. Call outside any profiled guard.
+pub fn rotate(restart: bool) -> (Vec<CallRow>, u64) {
+    let report = stop_report();
+    if restart {
+        start();
+    }
+    let mut rows = BTreeMap::<(&str, &str), (u64, u128)>::new();
+    for ((id, hook, _), a) in &report.calls {
+        let row = rows.entry((id, hook)).or_default();
+        row.0 += a.count;
+        row.1 += a.total;
+    }
+    let rows = rows
+        .into_iter()
+        .map(|((id, hook), (count, total))| {
+            (
+                id.to_owned(),
+                hook.to_owned(),
+                count,
+                u64::try_from(total).unwrap_or(u64::MAX),
+            )
+        })
+        .collect();
+    (rows, report.dropped as u64)
+}
+/// The calls a trace keeps at most, whatever limit is asked.
+const TRACE_MAX: usize = 4096;
+static TRACE_LIMIT: AtomicUsize = AtomicUsize::new(0);
+/// The player whose turn a trace follows; None follows every call.
+static TRACE_ACTOR: Mutex<Option<u128>> = Mutex::new(None);
+static TRACE_ROWS: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
+thread_local! { static TURN: Cell<Option<u128>> = const { Cell::new(None) }; }
+/// The player whose turn this thread runs now (None between turns), for a trace that follows one player.
+pub fn set_turn(player: Option<u128>) {
+    TURN.with(|turn| turn.set(player));
+}
+/// Starts (`limit` above 0, kept calls at most `limit`, 4096 at most) or ends a trace: every
+/// completed call, in order, of `actor`'s turns (every call for None), read by [`trace_take`].
+/// It only sees calls while the profiler runs. Starting drops what an earlier trace held.
+pub fn trace_set(actor: Option<u128>, limit: usize) {
+    TRACE_ROWS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    *TRACE_ACTOR.lock().unwrap_or_else(|e| e.into_inner()) = actor;
+    TRACE_LIMIT.store(limit.min(TRACE_MAX), SeqCst);
+}
+/// The calls traced since the last take, oldest first; clears them.
+pub fn trace_take() -> Vec<(String, String, u64)> {
+    std::mem::take(&mut *TRACE_ROWS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+/// One atomic read while no trace runs.
+fn trace_note(record: &Record) {
+    let limit = TRACE_LIMIT.load(SeqCst);
+    if limit == 0 {
+        return;
+    }
+    let actor = *TRACE_ACTOR.lock().unwrap_or_else(|e| e.into_inner());
+    if actor.is_some() && actor != TURN.with(Cell::get) {
+        return;
+    }
+    let mut rows = TRACE_ROWS.lock().unwrap_or_else(|e| e.into_inner());
+    if rows.len() < limit {
+        rows.push((
+            record.mod_id.to_owned(),
+            record.hook.to_owned(),
+            record.nanoseconds,
+        ));
+    }
+}
 /// Disable, drain active calls, and merge every thread. Call outside any profiled guard.
 pub(crate) fn stop_report() -> Report {
     let _control = CONTROL.lock().unwrap_or_else(|e| e.into_inner());
@@ -370,6 +443,7 @@ pub(crate) fn leave(timing: mod_vocab::dispatch_scope::Timing) {
         if let Some(record) = unsafe { &mut *record.get() } {
             record.record.nanoseconds = (pool.clock)().saturating_sub(record.record.nanoseconds);
             record.completed = true;
+            trace_note(&record.record);
         }
     }
     ACTIVE.fetch_sub(1, SeqCst);
@@ -447,6 +521,49 @@ mod tests {
         assert_eq!(nested.min, 1);
         assert_eq!(nested.max, (2 * CALLS - 1) as u64);
         assert!(!report.calls.contains_key(&("overflow", "frame", None)));
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn rotate_merges_by_mod_and_hook_and_a_trace_follows_one_players_turn() {
+        if !isolated("rotate_merges_by_mod_and_hook_and_a_trace_follows_one_players_turn") {
+            return;
+        }
+        let _serial = SERIAL.lock().unwrap();
+        stop();
+        TIME.with(|t| t.set(0));
+        assert!(start_with_clock(tick));
+        trace_set(Some(7), 8);
+        set_turn(Some(7));
+        drop(enter_native_mod(call("a", "move", None)));
+        drop(enter_native_mod(call("a", "move", Some("Part"))));
+        set_turn(Some(8));
+        drop(enter_native_mod(call("b", "chat", None)));
+        set_turn(None);
+        let traced = trace_take();
+        assert_eq!(
+            traced
+                .iter()
+                .map(|r| (r.0.as_str(), r.1.as_str()))
+                .collect::<Vec<_>>(),
+            [("a", "move"), ("a", "move")],
+            "only the followed player's turn is kept"
+        );
+        trace_set(None, 0);
+        drop(enter_native_mod(call("b", "chat", None)));
+        assert!(trace_take().is_empty(), "a stopped trace keeps nothing");
+        let (rows, dropped) = rotate(true);
+        assert_eq!(dropped, 0);
+        let a = rows.iter().find(|r| r.0 == "a").expect("mod a");
+        assert_eq!(
+            (a.1.as_str(), a.2),
+            ("move", 2),
+            "parts merge into one hook row"
+        );
+        assert_eq!(rows.iter().find(|r| r.0 == "b").map(|r| r.2), Some(2));
+        assert!(is_enabled(), "restart keeps the next session running");
+        let (rows, _) = rotate(false);
+        assert!(rows.is_empty() && !is_enabled());
     }
 
     #[test]

@@ -405,6 +405,22 @@ player's play packets by id and direction, for the whole server;
 `player.take_packet_counts(host)` returns one player's counts since the last call
 and clears them. Both switches return `false` on a client.
 
+A timed profiler session answers a `/spark profiler` style command. `host.profiler_start(ProfileScope::new(level, duration_ticks, filter))`
+starts it from the next tick for 1 to 72000 ticks and returns a `ProfileHandle`; the engine ends it itself and
+keeps the report until the next session. `host.profiler_report(handle)` returns a `ProfileReport`: each mod hook's
+calls and inclusive nanoseconds (`mods`; `mod_calls_dropped` counts calls the profiler had no room for on a very
+busy server), the tick's named steps (`systems`, e.g. `tick_mobs`, `tick_items`), mob types, block entity types and,
+at `ProfileLevel::Chunks`, chunks, each list costliest first and cut to 64 rows; `filter` keeps the rows whose name
+contains the text. `host.profiler_stop(handle)` ends it early. Entity types are mobs only; the other entity kinds
+show as their step. Nothing is timed while no session runs. `ProfileRefusal` names why a start did nothing
+(`ModProfilerBusy`: `/modprofile` or a trace holds the mod timings). `host.event_trace_start(player_uuid, limit)`
+records every mod listener that ran in that player's turns (all listeners for `None`) as an `EventTraceEntry`
+(`hook_name`, `mod_id`, `nanos`), up to `limit` (4096 at most); `event_trace_take` drains them and `event_trace_stop`
+ends the trace. A trace does not say whether a listener cancelled its event.
+`player.outbound_queue(host)` returns the packets and bytes waiting to leave a player's connection and whether the
+tick still holds some (`OutboundQueue`); `host.block_state_registry_size()` and `host.biome_registry_size()` return
+the lengths of the block state table and of the world's biome table.
+
 ## World mutation: chunks, blocks shown and placed as a player
 
 For mods that write blocks by other means (an editor's own section writes, a schematic) and then have to make the game and the client agree. Server only. Each method returns `Result` and names every refusal; a refusal changes nothing.

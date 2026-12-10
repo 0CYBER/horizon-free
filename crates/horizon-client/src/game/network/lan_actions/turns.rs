@@ -64,6 +64,8 @@ impl Game<'_> {
         f: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, TurnRefused> {
         let swap = self.enter_guest_at(gi, conn, outer_dimension)?;
+        // The mod calls this turn makes are this player's, for an event trace that follows them.
+        let _turn = crate::game::native_profile_session::turn(self.lan_acting_uuid);
         Ok(self.in_entered_turn(swap, |game| {
             crate::game::dedicated::crash_fixture("guest", || {
                 game.lan
