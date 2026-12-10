@@ -3415,7 +3415,6 @@ dependencies = [
  "horizon-world",
  "log",
  "serde",
- "serde_json",
  "ureq",
  "url",
  "windows-sys 0.61.2",

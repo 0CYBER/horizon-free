@@ -389,8 +389,7 @@ change a ban. The player may be offline if the server has seen them. The console
 `[tempban] <operator> banned <player> for <duration>`, and the event stream (`GET /api/v1/events`) gets a `ban`
 event with `reason`, `by` and `until`. `tempbanlist` lists the bans that end by themselves, soonest first, with
 who banned, the time left, the end and the reason. Both are in operators' command tree (level 3 and above), so
-their clients complete them, as they do the [mute commands](mutes.md) (`mute`, `tempmute`, `mutelist`,
-`unmute`). Horizon filters no chat: to refuse slurs and spam, install the `chat_guard` server mod
+their clients complete them. Mutes come from the `punishments` server mod ([mutes](mutes.md)). Horizon filters no chat: to refuse slurs and spam, install the `chat_guard` server mod
 ([mutes](mutes.md#filtering-chat)).
 
 To generate the world around spawn ahead of the players, Horizon has its own `pregen` command, off until

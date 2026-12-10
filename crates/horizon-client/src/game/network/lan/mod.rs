@@ -2243,23 +2243,22 @@ impl Game<'_> {
                     name,
                 } => {
                     let host = self.lan.as_ref()?;
-                    let Some((i, id, conn)) = host
+                    // A line read before an earlier one of the same batch kicked or banned
+                    // its sender goes nowhere.
+                    let Some((id, conn)) = host
                         .hub
                         .guests
                         .iter()
-                        .enumerate()
-                        .find(|(_, g)| {
-                            g.placed && g.participates_online() && g.uuid == message.sender
+                        .find(|g| {
+                            g.placed
+                                && g.participates_online()
+                                && !g.disconnect_pending
+                                && g.uuid == message.sender
                         })
-                        .map(|(i, g)| (i, g.entity_id, g.conn))
+                        .map(|g| (g.entity_id, g.conn))
                     else {
                         continue;
                     };
-                    // Read before an earlier line of the same batch muted, kicked or banned
-                    // them: it goes nowhere. They were told once, when it happened.
-                    if host.hub.guests[i].disconnect_pending || host.hub.is_guest_muted(i) {
-                        continue;
-                    }
                     let mut message = *message;
                     let sender = message.sender;
                     let raw = message.content.clone();

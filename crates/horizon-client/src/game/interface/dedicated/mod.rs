@@ -468,26 +468,53 @@ fn chat_filter_warning(server_toml: &str, installed: impl Fn(&str) -> bool) -> O
     )
 }
 
-/// The server folder's mutes (docs/mutes.md). An unreadable file is logged, moved aside to
-/// `<file>.broken` so the next mute doesn't write over it, and read as empty.
-fn load_mutes() -> horizon_server_files::mutes::MuteList {
-    let mut mutes =
-        horizon_server_files::mutes::MuteList::new(horizon_server_files::mutes::MUTES_FILE);
-    if let Err(e) = mutes.load() {
-        let aside = mutes.file.with_extension("json.broken");
-        let kept = match std::fs::rename(&mutes.file, &aside) {
-            Ok(()) => format!("; kept as {}", aside.display()),
-            Err(_) => String::new(),
-        };
-        log(
-            "WARN",
-            &format!(
-                "Couldn't load {}: {e}{kept}; running with no mutes",
-                mutes.file.display()
-            ),
-        );
+/// Mutes are the `punishments` server mod's now. What a server says at each start while the old
+/// mutes file still holds a mute that hasn't ended (a file it can't read or parse counts; only a
+/// missing one is no file), whatever is installed: the mod moves the file once its import has
+/// succeeded, and an installed mod that hasn't yet leaves those players unmuted too. `installed`
+/// only words the advice.
+fn removed_moderation_warning(
+    mutes_file: &std::path::Path,
+    installed: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let text = match std::fs::read_to_string(mutes_file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        read => read,
+    };
+    let now = horizon_server_files::duration::now_millis();
+    let active = text
+        .as_ref()
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|file| {
+            let mutes = file.get("mutes")?.as_array()?;
+            Some(
+                mutes
+                    .iter()
+                    .filter(|mute| match mute.get("until") {
+                        None | Some(serde_json::Value::Null) => true,
+                        Some(until) => until.as_i64().is_none_or(|until| now < until),
+                    })
+                    .count(),
+            )
+        });
+    if active == Some(0) {
+        return None;
     }
-    mutes
+    let held = match (&text, active) {
+        (Err(e), _) => format!("mutes it can't read ({e})"),
+        (Ok(_), None) => "mutes it can't read".to_owned(),
+        (Ok(_), Some(count)) => format!("{count} mute(s) that haven't ended"),
+    };
+    let advice = if installed("punishments") {
+        "the punishments mod hasn't imported it yet (it moves the file once it has; see its log)"
+    } else {
+        "install the punishments server mod from horizon-mods, which imports it"
+    };
+    Some(format!(
+        "Mutes are no longer built into Horizon, and chat-filter-mutes.json still holds {held}: \
+         those players are not muted. {advice} (docs/mutes.md)."
+    ))
 }
 
 /// `server.toml`'s `[combat]` (docs/pvp.md): `legacy = true` resolves melee hits by 1.8.9's rules. Off without
@@ -1788,7 +1815,11 @@ impl Game<'_> {
             host.hub.set_anticheat(anticheat);
             host.hub.chat_filter = chat_filter;
             warn_removed_filter();
-            host.hub.mutes = Some(load_mutes());
+            if let Some(warning) =
+                removed_moderation_warning(std::path::Path::new("chat-filter-mutes.json"), running)
+            {
+                log("WARN", &warning);
+            }
             // The viewed areas' chunk caps (arismoko/horizon#3716): server.toml's `max_viewed_*` settings.
             let (caps, clamped) = viewed::ViewedCaps::from_properties(|key| props.raw.get(key));
             if let Some(asked) = clamped {
@@ -2478,21 +2509,6 @@ impl Game<'_> {
                     }
                     Ok(report::Command::Record { .. }) => {
                         log("INFO", "A performance report is already being recorded")
-                    }
-                }
-            }
-            // Horizon's mutes (game/administration/mutes.rs), as an operator's `/mute`.
-            // A mod that registers the root has it instead (`builtin_yields`).
-            command
-                if super::mutes::MUTE_COMMANDS.contains(&command)
-                    && !self.native_commands.builtin_yields(command) =>
-            {
-                let words: Vec<&str> = [command].into_iter().chain(rest).collect();
-                let replies =
-                    self.with_lan_lifted(|game, host| game.mute_command(host, &words, "Server"));
-                if let Some(replies) = replies {
-                    for reply in replies {
-                        self.console_reply(reply.text());
                     }
                 }
             }
@@ -3630,6 +3646,58 @@ mod tests {
             .and_then(|b| b.reason.clone());
         assert_eq!(reason.as_deref(), Some("spam"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The warning follows the legacy file, not the mods installed: an installed `punishments`
+    /// that hasn't imported it yet (the mod moves the file once it has) still leaves players
+    /// unmuted, and a file with no active mute left needs nothing.
+    #[test]
+    fn old_mutes_are_reported_while_the_file_holds_active_ones_whatever_is_installed() {
+        use super::removed_moderation_warning;
+        let dir = std::env::temp_dir().join(format!("horizon-mutes-left-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mutes = dir.join("chat-filter-mutes.json");
+        let punishments = |id: &str| id == "punishments";
+        let nothing = |_: &str| false;
+        fs::write(
+            &mutes,
+            r#"{"mutes":[{"uuid":"00000000-0000-0000-0000-000000000007","name":"Ann","until":null},
+                         {"uuid":"00000000-0000-0000-0000-000000000008","name":"Bo","until":1}]}"#,
+        )
+        .unwrap();
+        for installed in [&punishments as &dyn Fn(&str) -> bool, &nothing] {
+            let warning = removed_moderation_warning(&mutes, installed).expect("warned");
+            assert!(warning.contains("chat-filter-mutes.json"), "{warning}");
+        }
+        fs::write(
+            &mutes,
+            r#"{"mutes":[{"uuid":"00000000-0000-0000-0000-000000000008","name":"Bo","until":1}]}"#,
+        )
+        .unwrap();
+        assert_eq!(removed_moderation_warning(&mutes, nothing), None);
+        // No file (moved away by the mod, or never written): nothing to say.
+        assert_eq!(
+            removed_moderation_warning(&dir.join("absent.json"), nothing),
+            None
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An old mutes file the server can't read is reported, with the error: only a missing file
+    /// means there are no old mutes.
+    #[test]
+    fn an_old_mutes_file_that_cant_be_read_is_reported() {
+        use super::removed_moderation_warning;
+        let dir = std::env::temp_dir().join(format!("horizon-mutes-unread-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        // A folder where the file should be: reading it fails, and not with `NotFound`.
+        let mutes = dir.join("chat-filter-mutes.json");
+        fs::create_dir_all(&mutes).unwrap();
+        let warning =
+            removed_moderation_warning(&mutes, |_: &str| false).expect("an unreadable file warns");
+        assert!(warning.contains("can't read ("), "{warning}");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// A temporary ban (`/tempban`, a mod's) keeps the player out and says when it ends;

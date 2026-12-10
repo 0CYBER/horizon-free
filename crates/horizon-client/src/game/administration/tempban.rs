@@ -5,12 +5,77 @@
 //! console takes the same words without the slash. `/tempbanlist` lists the bans that end by themselves, with
 //! the time left. Vanilla has no such commands: they reach operators' command trees (completions included)
 //! as a native mod's commands do (`moderation_commands`), and the game runs them itself.
-use super::{Game, dedicated, lan::LanHost, mutes::Reply};
+use super::{Game, dedicated, lan::LanHost};
 use horizon_client::{lan::hub::Hub, text::Text};
+use horizon_core::nbt::Tag;
 use horizon_protocol::packets::play::{self, Clientbound as C};
 use horizon_protocol::text::translatable;
-use horizon_server_files::duration::{duration_text, now_millis, parse_duration};
+use horizon_server_files::duration::{
+    DurationUnit, duration_parts, duration_text, now_millis, parse_duration,
+};
 use horizon_server_files::user_lists::{BanEntry, BanList, NameAndId, format_date};
+
+/// A moderation reply retains its translation component for each client's language.
+#[derive(Debug, PartialEq)]
+pub(super) struct Reply(Text);
+
+impl Reply {
+    pub(super) fn translated(key: &str, args: &[Text]) -> Self {
+        Self(Self::translation(key, args))
+    }
+
+    /// Vanilla clients lack Horizon's keys, so preserve a readable fallback too.
+    pub(super) fn translation(key: &str, args: &[Text]) -> Text {
+        if key.starts_with("horizon.") {
+            static ENGLISH: std::sync::OnceLock<horizon_client::lang::Language> =
+                std::sync::OnceLock::new();
+            let english =
+                ENGLISH.get_or_init(|| horizon_client::lang::Language::load(&[], "en_us"));
+            Text::translate_with_fallback(key, english.get(key).unwrap_or(key), args)
+        } else {
+            Text::translate(key, args)
+        }
+    }
+
+    pub(super) fn no_player() -> Self {
+        Self::translated("argument.entity.notfound.player", &[])
+    }
+
+    pub(super) fn already_banned() -> Self {
+        Self::translated("commands.ban.failed", &[])
+    }
+
+    pub(super) fn duration(millis: i64) -> Text {
+        let (count, unit) = duration_parts(millis);
+        let key = match (unit, count == 1) {
+            (DurationUnit::Minute, true) => "horizon.moderation.duration.minute",
+            (DurationUnit::Minute, false) => "horizon.moderation.duration.minutes",
+            (DurationUnit::Hour, true) => "horizon.moderation.duration.hour",
+            (DurationUnit::Hour, false) => "horizon.moderation.duration.hours",
+            (DurationUnit::Day, true) => "horizon.moderation.duration.day",
+            (DurationUnit::Day, false) => "horizon.moderation.duration.days",
+        };
+        Self::translation(key, &[Text::literal(count.to_string())])
+    }
+
+    pub(super) fn with_reason(self, reason: Option<&str>) -> Self {
+        match reason {
+            Some(reason) => Self::translated(
+                "horizon.moderation.reason",
+                &[self.0, Text::literal(reason)],
+            ),
+            None => self,
+        }
+    }
+
+    pub(super) fn tag(&self) -> Tag {
+        horizon_client::lan::data::component_nbt(&self.0.component())
+    }
+
+    pub(super) fn text(&self) -> Text {
+        self.0.clone()
+    }
+}
 
 /// The operator level `/tempban` needs, as `/ban`'s.
 const TEMPBAN_LEVEL: u8 = 3;
@@ -19,12 +84,11 @@ const TEMPBAN_LEVEL: u8 = 3;
 pub(super) const TEMPBAN_COMMANDS: [&str; 2] = ["tempban", "tempbanlist"];
 
 /// Horizon's moderation commands in operators' command trees (`command_tree`'s usages, for operators of
-/// `/ban`'s level): the mute commands, `/tempban` and `/tempbanlist` on a dedicated server (`dedicated`),
-/// where the game runs them.
+/// `/ban`'s level): `/tempban` and `/tempbanlist` on a dedicated server (`dedicated`), where the game
+/// runs them.
 pub(super) fn moderation_commands(dedicated: bool) -> Vec<mod_api::Command> {
     let mut usages = Vec::new();
     if dedicated {
-        usages.extend(super::mutes::MUTE_USAGES);
         usages.extend([
             "tempban <player:player> <duration:word> [reason:text]",
             "tempbanlist",
@@ -299,6 +363,17 @@ mod tests {
             std::env::temp_dir().join(format!("horizon-tempban-{tag}-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&file);
         BanList::new(file)
+    }
+
+    #[test]
+    fn vanillas_messages_go_out_as_its_translation_keys() {
+        for (reply, key) in [
+            (Reply::no_player(), "argument.entity.notfound.player"),
+            (Reply::already_banned(), "commands.ban.failed"),
+        ] {
+            assert_eq!(reply.tag(), translatable(key, &[]));
+            assert_eq!(reply.text().translation_key(), Some(key));
+        }
     }
 
     #[test]
@@ -585,17 +660,7 @@ mod tests {
             names.sort();
             names
         };
-        assert_eq!(
-            names(true),
-            [
-                "mute",
-                "mutelist",
-                "tempban",
-                "tempbanlist",
-                "tempmute",
-                "unmute"
-            ]
-        );
+        assert_eq!(names(true), ["tempban", "tempbanlist"]);
         assert!(names(false).is_empty());
     }
 }

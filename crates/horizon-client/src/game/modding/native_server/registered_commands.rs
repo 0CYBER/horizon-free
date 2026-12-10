@@ -73,8 +73,8 @@ impl NativeCommandState {
         line.split(' ').next().unwrap_or_default()
     }
 
-    /// Whether a mod registered `root`, one of Horizon's own moderation commands (`/mute`,
-    /// `/tempban`...): the built-in one yields to it, in the tree and when it runs.
+    /// Whether a mod registered `root`, one of Horizon's own moderation commands (`/tempban`,
+    /// `/tempbanlist`): the built-in one yields to it, in the tree and when it runs.
     pub(in crate::game) fn builtin_yields(&self, root: &str) -> bool {
         self.registered
             .as_ref()
@@ -202,9 +202,8 @@ impl Game<'_> {
             kept
         });
         if self.server_lists.is_some() {
-            for root in super::super::mutes::MUTE_COMMANDS
+            for root in super::super::tempban::TEMPBAN_COMMANDS
                 .iter()
-                .chain(&super::super::tempban::TEMPBAN_COMMANDS)
                 .filter(|root| levels.contains_key(**root))
             {
                 log::info!("Horizon: /{root} is a mod's; Horizon's built-in /{root} yields to it");

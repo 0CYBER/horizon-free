@@ -41,7 +41,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [For server owners](owners.md): every `server.properties` key next to its `server.toml` field.
 - [A server's levels](server-levels.md): how the dedicated server and single player's server thread tick, save and travel between dimensions.
 - [The anticheat](anticheat.md): the dedicated server's own checks, on by default (`combat` and `ground` act, `timer` and `prediction` only log) and set in `server.toml`'s `[anticheat]`: violation levels, setback, alerts, kicks, the log, and how to write a check.
-- [Mutes](mutes.md): `/mute`, `/tempmute`, `/mutelist` and `/unmute` on a dedicated server, the mutes file, and the `chat_guard` mod for filtering.
+- [Mutes](mutes.md): the `punishments` server mod they come from, the data the old built-in commands left, and the `chat_guard` mod for filtering.
 - [Velocity forwarding](velocity-forwarding.md): the player-information exchange behind a Velocity proxy and how it was checked.
 - [Pregeneration](pregeneration.md): `/pregen`, generating, lighting and saving an area ahead of the players.
 - [Natural spawning on the parallel tick](parallel-natural-spawning.md): how `HORIZON_PARALLEL_TICK` proposes chunk spawns in parallel and commits them serially.

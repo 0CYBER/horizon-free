@@ -231,10 +231,6 @@ impl Hub {
                 message.content
             )));
         }
-        // A mute (docs/mutes.md): after the chain took the message, before anyone sees it.
-        if self.refuse_muted(i) {
-            return;
-        }
         let bound = play::ChatTypeBound {
             chat_type: play::ChatTypeHolder::Registry(self.chat_type),
             name: self.player_display_name(uuid, &name),

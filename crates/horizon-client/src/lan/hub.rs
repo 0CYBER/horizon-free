@@ -49,7 +49,6 @@ mod item_particles;
 mod joined;
 mod move_collision;
 mod moves;
-pub mod mutes;
 pub mod passage_cross;
 mod pending_move;
 mod raw_inbox;
@@ -261,7 +260,7 @@ pub enum HostEvent {
         sender: u128,
         text: String,
     },
-    /// A chat message the sender's chain let through from a player who isn't muted,
+    /// A chat message the sender's chain let through,
     /// not yet broadcast: with server mods loaded, the game tells them
     /// (`native_server_chat`, NeoForge's `ServerChatEvent`) and then
     /// broadcasts it with `Hub::broadcast_chat`.
@@ -425,8 +424,6 @@ pub struct Hub {
     /// The word list behind `text_allowed`, `server.toml`'s `[chat_filter]` (dedicated servers):
     /// nothing else asks it; chat is the chat-guard mod's.
     pub chat_filter: Option<Box<dyn horizon_server_files::chat_guard::ChatGuard>>,
-    /// The mutes (docs/mutes.md): dedicated servers keep them.
-    pub mutes: Option<horizon_server_files::mutes::MuteList>,
     /// The far ring, when `server.toml`'s `max_view_distance` turns it on (dedicated servers).
     pub far: Option<super::far::Far>,
     /// The `immediate_respawn` game rule, as the players were last told.
@@ -861,7 +858,6 @@ impl Hub {
             entity_colliders: Vec::new(),
             anticheat: None,
             chat_filter: None,
-            mutes: None,
             far: None,
             singleplayer_owner: None,
             split_players: Default::default(),

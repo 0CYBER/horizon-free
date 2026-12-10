@@ -1,11 +1,10 @@
-# Mod bans and mutes, and the book text a mod reads: real LAN guests need the prepared resources.
+# Mod bans, queued chat and the book text a mod reads: real LAN guests need the prepared resources.
 horizon-client game::native_player_moderation_tests::a_mod_ban_lasts_until_its_time_and_kicks_the_player lib daily resources
-horizon-client game::native_player_moderation_tests::a_mute_refuses_chat_and_message_commands lib daily resources
 horizon-client game::native_player_moderation_tests::player_edit_book_text_hands_a_mod_the_pages_and_the_title lib daily resources
 horizon-client game::lan::tests::chat_read_before_a_kick_goes_nowhere lib daily resources
 horizon-client game::native_player_moderation_tests::a_mod_ban_ends_on_a_whole_second_rounded_up_within_the_cap lib daily resources
 horizon-client game::native_player_moderation_tests::text_allowed_refuses_a_listed_word_without_a_filter_mod lib daily resources
-horizon-client game::native_player_moderation_tests::a_mods_mute_command_replaces_the_built_in_one lib daily resources
+horizon-client game::native_player_moderation_tests::a_mods_tempban_command_replaces_the_built_in_one lib daily resources
 horizon-client game::lan::tests::a_line_a_listener_left_invalid_goes_nowhere lib daily resources
 horizon-client game::lan::tests::a_line_whose_listener_panics_goes_nowhere_and_the_batch_goes_on lib daily resources
 horizon-client game::native_server_moderation_tests::a_dedicated_servers_mod_takes_over_a_vanilla_root lib daily resources

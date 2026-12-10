@@ -3,7 +3,7 @@ use super::*;
 /// The hook points. Each does nothing in Horizon.
 impl Game<'_> {
     /// NeoForge's `ServerChatEvent`: a player's chat message, through their
-    /// chain (a muted player's never is), is about to be broadcast.
+    /// chain, is about to be broadcast.
     /// `player_id` is the server's entity id for the player, `player` their
     /// UUID, `username` their name and `raw_text` what they typed. `message`
     /// starts as that text; replace it and players see the new message

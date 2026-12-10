@@ -107,9 +107,7 @@ impl Game<'_> {
             self.detect_rate_spam(conn, true);
             return;
         }
-        if self.command_allowed_if_muted(i, command) {
-            self.guest_command(conn, command, None);
-        }
+        self.guest_command(conn, command, None);
         self.detect_rate_spam(conn, true);
     }
 
@@ -145,9 +143,7 @@ impl Game<'_> {
         for event in events {
             self.lan_log_event(event);
         }
-        if let Some(signed) = signed
-            && self.command_allowed_if_muted(i, &p.command)
-        {
+        if let Some(signed) = signed {
             self.guest_command(conn, &p.command, Some(signed));
         }
         // The lambda counts the command even when its arguments failed to decode.

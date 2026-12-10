@@ -13,8 +13,6 @@ horizon-java-properties = { path = "../horizon-java-properties" }
 horizon-protocol = { path = "../horizon-protocol" }
 horizon-world = { path = "../horizon-world" }
 serde = { version = "1", features = ["derive"] }
-# The mutes file.
-serde_json = "1"
 log = "0.4"
 getrandom = "0.3"
 # Online mode: finding accounts by name (the services' profiles endpoint).

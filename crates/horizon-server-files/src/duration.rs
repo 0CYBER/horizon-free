@@ -1,5 +1,4 @@
-//! Moderation durations: `/tempmute` and `/tempban`'s argument, and how long a mute or ban lasts when the
-//! server tells it.
+//! Moderation durations: `/tempban`'s argument, and how long a ban lasts when the server tells it.
 
 const MINUTE: i64 = 60_000;
 
@@ -8,7 +7,7 @@ const MINUTE: i64 = 60_000;
 /// in a debug build, an expiry in the past (a ban or mute that is already over) in a release build.
 pub const MAX_DURATION: i64 = i64::MAX / 2;
 
-/// `/tempmute`'s duration in milliseconds: a positive whole number and a unit, `s`, `m`, `h`, `d` or
+/// `/tempban`'s duration in milliseconds: a positive whole number and a unit, `s`, `m`, `h`, `d` or
 /// `w` (`10m`, `2h`, `1d`), at most `MAX_DURATION`.
 pub fn parse_duration(text: &str) -> Option<i64> {
     let unit = match text.chars().last()? {

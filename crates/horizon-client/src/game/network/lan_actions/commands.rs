@@ -59,15 +59,6 @@ impl Game<'_> {
             );
             return;
         }
-        // Horizon's mute commands (game/administration/mutes.rs), on dedicated servers.
-        // A mod that registers the root has it instead (`builtin_yields`).
-        if crate::game::mutes::MUTE_COMMANDS.contains(&words[0])
-            && host.hub.mutes.is_some()
-            && !self.native_commands.builtin_yields(words[0])
-        {
-            self.with_lan_lifted(|game, host| game.guest_mute_command(host, conn, &words));
-            return;
-        }
         // Horizon's `/tempban` (game/administration/tempban.rs), on dedicated servers.
         if crate::game::tempban::TEMPBAN_COMMANDS.contains(&words[0])
             && self.server_lists.is_some()
