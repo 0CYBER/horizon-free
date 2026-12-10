@@ -706,10 +706,16 @@ fn horizon_block_pbr_present() -> bool {
     return textureDimensions(horizon_pbr_normals).x > 1u;
 }
 fn horizon_block_pbr_size() -> vec2<f32> {
-    return vec2<f32>(textureDimensions(horizon_pbr_normals).xy);
+    return vec2<f32>(f32(textureDimensions(horizon_pbr_normals).x));
 }
 fn horizon_block_pbr(uv: vec2<f32>, layer: u32, lod: f32, map: u32) -> vec4<f32> {
-    if !horizon_block_pbr_present() || layer >= textureNumLayers(horizon_pbr_normals) {
+    // Past the device's layers per array the arrays stand one under the other, a sprite's
+    // height each (gfx.rs `native_pbr_maps`): layer l is array l / layers' row.
+    let dims = textureDimensions(horizon_pbr_normals);
+    let per = textureNumLayers(horizon_pbr_normals);
+    let stack = max(dims.y / max(dims.x, 1u), 1u);
+    let array = layer / per;
+    if !horizon_block_pbr_present() || array >= stack {
         return select(vec4<f32>(0.5, 0.5, 1.0, 1.0), vec4<f32>(0.0), map == 1u);
     }
     let s = ",
@@ -721,10 +727,19 @@ fn horizon_block_pbr(uv: vec2<f32>, layer: u32, lod: f32, map: u32) -> vec4<f32>
             ").x)
         / f32(textureDimensions(horizon_pbr_normals).x);
     let l = max(lod - log2(scale), 0.0);
-    if map == 0u {
-        return textureSampleLevel(horizon_pbr_normals, s, uv, i32(layer), l);
+    var at = uv;
+    if stack > 1u {
+        // Within the sprite's row, half a texel of the level read from its edges, so the
+        // filter never reaches the row next to it: clamped there, as the sampler's
+        // ClampToEdge clamps one array.
+        let h = 0.5 / max(f32(dims.x) * exp2(-ceil(l)), 1.0);
+        at.y = (f32(array) + clamp(at.y, h, 1.0 - h)) / f32(stack);
     }
-    return textureSampleLevel(horizon_pbr_specular, s, uv, i32(layer), l);
+    let i = i32(layer % per);
+    if map == 0u {
+        return textureSampleLevel(horizon_pbr_normals, s, at, i, l);
+    }
+    return textureSampleLevel(horizon_pbr_specular, s, at, i, l);
 }
 "
         )

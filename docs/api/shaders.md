@@ -311,6 +311,10 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
 
 ## Changelog
 
+- 2026-12-07: API 0.2 (fix, experimental): a resource pack's LabPBR maps past the device's layers per array (2048)
+  now reach `block_normal_map`, `block_specular_map`, `hit_normal_map` and `[displacement]`. The engine stacks the
+  arrays into one texture per map for Horizon packs the first time one needs them. Before, every layer past the
+  first array read the defaults, which hit packs with connected-texture variants (#21335).
 - 2026-11-24: API 0.2 (addition, experimental): `[frame] jitter` (off by default), `true` or an option's id: under
   the pack's own `[[post]]` chain the world moves by TAA's sub-pixel offset every frame, read in `frame.jitter` and
   `frame.previous_jitter`, so a temporal pass has sub-pixel detail to gather (#20296). A pack without the key is

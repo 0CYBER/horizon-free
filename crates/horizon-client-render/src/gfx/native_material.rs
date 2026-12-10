@@ -2566,4 +2566,156 @@ struct TestOut {{
         }
         eprintln!("compared on {tested:?}");
     }
+
+    /// The block LabPBR reader over maps stacked past the device's layers per array (gfx.rs
+    /// `native_pbr_maps`): two arrays of two layers stand one under the other, and layer `l`
+    /// reads array `l / 2`'s row, layer `l % 2`. Before, layers 2 and 3 read the defaults.
+    #[test]
+    fn the_block_pbr_reader_finds_layers_past_the_first_array() {
+        use wgpu::util::DeviceExt;
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((_adapter, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let value = |global: u8, map: u8| (global + 1) * 50 + map * 10;
+        // Layer-major: each layer is 2 wide and 4 tall, array 0's sprite in rows 0-1, array 1's
+        // in rows 2-3.
+        let maps = [0u8, 1].map(|map| {
+            let data: Vec<u8> = (0..2u8)
+                .flat_map(|layer| {
+                    (0..4u8).flat_map(move |row| {
+                        let global = (row / 2) * 2 + layer;
+                        [value(global, map), 0, 0, 255].repeat(2)
+                    })
+                })
+                .collect();
+            let texture = device.create_texture_with_data(
+                &queue,
+                &wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d {
+                        width: 2,
+                        height: 4,
+                        depth_or_array_layers: 2,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                Default::default(),
+                &data,
+            );
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        });
+        let sprites = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 2,
+                    height: 2,
+                    depth_or_array_layers: 2,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+        let source = format!(
+            "@group(0) @binding(0) var horizon_terrain_sprite_sampler: sampler;
+@group(0) @binding(1) var horizon_terrain_sprites: texture_2d_array<f32>;
+@group(0) @binding(2) var<storage, read_write> out: array<f32, 10>;
+{}
+@compute @workgroup_size(1) fn main() {{
+    for (var l = 0u; l < 5u; l++) {{
+        out[l] = horizon_block_pbr(vec2<f32>(0.5), l, 0.0, 0u).r;
+        out[5u + l] = horizon_block_pbr(vec2<f32>(0.5), l, 0.0, 1u).r;
+    }}
+}}
+",
+            horizon_shader_api::stages::PBR_MAPS_TERRAIN.replace("@group(3)", "@group(0)")
+        );
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let out = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 40,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&Default::default());
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&sprites),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: out.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&maps[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&maps[1]),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        wgpu::util::DownloadBuffer::read_buffer(&device, &queue, &out.slice(..), move |result| {
+            tx.send(result.unwrap().to_vec()).unwrap()
+        });
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let read: Vec<f32> = bytemuck::cast_slice(&rx.recv().unwrap()).to_vec();
+        let byte = |v: f32| (v * 255.0).round() as u8;
+        for l in 0..4u8 {
+            assert_eq!(byte(read[l as usize]), value(l, 0), "normal of layer {l}");
+            assert_eq!(
+                byte(read[5 + l as usize]),
+                value(l, 1),
+                "specular of layer {l}"
+            );
+        }
+        // Past the stacked arrays: the defaults, a flat normal and no specular.
+        assert_eq!((byte(read[4]), byte(read[9])), (128, 0));
+    }
 }

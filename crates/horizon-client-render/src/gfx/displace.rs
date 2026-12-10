@@ -30,12 +30,20 @@ pub const RELIEF: &str = "
 override horizon_displace_distance: f32 = 0.0;
 // The mean LabPBR height of a sprite: its normal map's last mip level (1 without one).
 fn horizon_relief_mean(layer: u32) -> f32 {
-    if textureDimensions(horizon_pbr_normals).x <= 1u
-        || layer >= textureNumLayers(horizon_pbr_normals) {
+    let dims = textureDimensions(horizon_pbr_normals);
+    if dims.x <= 1u || layer / textureNumLayers(horizon_pbr_normals) >= dims.y / dims.x {
         return 1.0;
     }
     let top = i32(textureNumLevels(horizon_pbr_normals)) - 1;
-    return textureLoad(horizon_pbr_normals, vec2(0i), i32(layer), top).a;
+    return horizon_relief_load(vec2(0i), layer, top);
+}
+// A height map's texel `i` of mip level `lod`; past the device's layers per array the arrays
+// stand one under the other, a sprite's height each (gfx.rs `native_pbr_maps`).
+fn horizon_relief_load(i: vec2<i32>, layer: u32, lod: i32) -> f32 {
+    let per = textureNumLayers(horizon_pbr_normals);
+    let side = i32(textureDimensions(horizon_pbr_normals, lod).x);
+    let row = vec2(0, i32(layer / per) * side);
+    return textureLoad(horizon_pbr_normals, i + row, i32(layer % per), lod).a;
 }
 // The quads the grid redraws near the camera (`PICK`): opaque, on a texture whose height
 // varies.
@@ -92,23 +100,22 @@ fn horizon_displace_corner(quad: u32, i: u32, step: f32) -> HorizonDisplaceCorne
 }
 // The height map at `uv`, filtered between the texels of mip level `lod`.
 fn horizon_displace_height(uv: vec2<f32>, layer: u32, lod: i32) -> f32 {
-    let size = vec2<i32>(textureDimensions(horizon_pbr_normals, lod));
+    let size = vec2<i32>(i32(textureDimensions(horizon_pbr_normals, lod).x));
     let p = clamp(uv, vec2(0.0), vec2(1.0)) * vec2<f32>(size) - 0.5;
     let i = vec2<i32>(floor(p));
     let f = p - floor(p);
     let m = size - 1;
-    let l = i32(layer);
-    let a = textureLoad(horizon_pbr_normals, clamp(i, vec2(0), m), l, lod).a;
-    let b = textureLoad(horizon_pbr_normals, clamp(i + vec2(1, 0), vec2(0), m), l, lod).a;
-    let c = textureLoad(horizon_pbr_normals, clamp(i + vec2(0, 1), vec2(0), m), l, lod).a;
-    let d = textureLoad(horizon_pbr_normals, clamp(i + vec2(1, 1), vec2(0), m), l, lod).a;
+    let a = horizon_relief_load(clamp(i, vec2(0), m), layer, lod);
+    let b = horizon_relief_load(clamp(i + vec2(1, 0), vec2(0), m), layer, lod);
+    let c = horizon_relief_load(clamp(i + vec2(0, 1), vec2(0), m), layer, lod);
+    let d = horizon_relief_load(clamp(i + vec2(1, 1), vec2(0), m), layer, lod);
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 // The height map's texel at `uv` of mip level `lod`.
 fn horizon_displace_texel(uv: vec2<f32>, layer: u32, lod: i32) -> f32 {
-    let size = vec2<i32>(textureDimensions(horizon_pbr_normals, lod));
+    let size = vec2<i32>(i32(textureDimensions(horizon_pbr_normals, lod).x));
     let i = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2(0), size - 1);
-    return textureLoad(horizon_pbr_normals, i, i32(layer), lod).a;
+    return horizon_relief_load(i, layer, lod);
 }
 struct HorizonDisplacePoint {
     // Where it is drawn, and where it lies on the flat face (both camera-relative).
@@ -346,15 +353,18 @@ fn outside(lo: vec3<f32>, hi: vec3<f32>) -> bool {
         return;
     }
     let quad = section.first + id.x;
-    // As `horizon_displaced_layer`: opaque, with a LabPBR height that varies.
+    // As `horizon_displaced_layer`: opaque, with a LabPBR height that varies; past the
+    // device's layers per array the arrays stand one under the other (`horizon_relief_load`).
     let layer = vertices[quad * 24u + 4u] & 0xffffu;
     let l = layer & 0x7fffu;
-    if (layer & 0x8000u) == 0u || textureDimensions(normals).x <= 1u
-        || l >= textureNumLayers(normals) {
+    let dims = textureDimensions(normals);
+    let per = textureNumLayers(normals);
+    if (layer & 0x8000u) == 0u || dims.x <= 1u || l / per >= dims.y / dims.x {
         return;
     }
     let top = i32(textureNumLevels(normals)) - 1;
-    if textureLoad(normals, vec2(0i), i32(l), top).a >= 0.998 {
+    let row = i32((l / per) * textureDimensions(normals, top).x);
+    if textureLoad(normals, vec2(0i, row), i32(l % per), top).a >= 0.998 {
         return;
     }
     let p0 = corner(quad, 0u, section.origin.xyz);
@@ -1061,14 +1071,73 @@ mod tests {
         })
     }
 
+    /// The pick over maps stacked past the device's layers per array (gfx.rs
+    /// `native_pbr_maps`): two arrays of two layers, the first flat, the second with relief.
+    /// Layer 2 (the second array's first) is drawn as the grid, layer 1 not; both were
+    /// left out, layer 2 for lying past the texture's layers, while the flat terrain gave
+    /// its pixels to the grid and left a hole (#45).
+    #[test]
+    fn the_pick_reads_heights_past_the_first_array() {
+        use wgpu::util::DeviceExt;
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((_adapter, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let rows = |a: u8| [128, 128, 255, a].repeat(4);
+        let layer = [rows(255), rows(128)].concat();
+        let texture = device.create_texture_with_data(
+            &queue,
+            &wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 2,
+                    height: 4,
+                    depth_or_array_layers: 2,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            Default::default(),
+            &layer.repeat(2),
+        );
+        let normals = texture.create_view(&Default::default());
+        let mut displacement =
+            super::Displacement::new(&device, 12.0, 16, false, &normals, false, None);
+        for (sprite, view) in [(2, 1), (1, 0)] {
+            let quad = quad_on(&device, [0.0, 0.0], sprite);
+            let near = [super::Near {
+                buffer: &quad,
+                looks: None,
+                base: 0,
+                quads: 1,
+                origin: [0.0; 3],
+            }];
+            let mut encoder = device.create_command_encoder(&Default::default());
+            displacement.prepare(&device, &queue, &mut encoder, &near, glam::Mat4::IDENTITY);
+            queue.submit([encoder.finish()]);
+            let drawn = read(&device, &queue, &displacement.view.draw);
+            assert_eq!(drawn[1], view, "layer {sprite}");
+        }
+    }
+
     /// An opaque quad on layer 0 a block wide at z = -1 around `at`, wound
     /// to face the origin.
     fn quad(device: &wgpu::Device, at: [f32; 2]) -> wgpu::Buffer {
+        quad_on(device, at, 0)
+    }
+
+    /// `quad` on sprite layer `layer`.
+    fn quad_on(device: &wgpu::Device, at: [f32; 2], layer: u16) -> wgpu::Buffer {
         use wgpu::util::DeviceExt;
         let corner = |x: f32, y: f32| crate::mesher::TerrainVertex {
             pos: [at[0] + x, at[1] + y, -1.0],
             uv: [0; 2],
-            layer: crate::mesher::OPAQUE_LAYER,
+            layer: crate::mesher::OPAQUE_LAYER | layer,
             light: 0,
             color: u32::MAX,
         };
