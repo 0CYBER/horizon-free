@@ -106,9 +106,10 @@ impl finalize::FinalizeLevel for FinalizeGame<'_, '_> {
 }
 
 impl Game<'_> {
-    /// `DimensionType.moonPhase` at the level's day time.
+    /// `EnvironmentAttributes.MOON_PHASE` at the level's day time: the full moon
+    /// where the level's dimension has no `minecraft:moon` timeline.
     pub(super) fn finalize_moon_phase(&self) -> usize {
-        (self.world.day_time.div_euclid(24000).rem_euclid(8)) as usize
+        self.dimension_type().moon_phase(self.world.day_time)
     }
     /// The level's game time (`Level.getDayTime`).
     pub(super) fn finalize_game_time(&self) -> i64 {

@@ -8,6 +8,7 @@ pub(in crate::game) fn biome_facts_in(
     world: &horizon_client::world::World,
     biomes: &horizon_client::biome::Biomes,
     tags: &horizon_client::mobs::MobData,
+    dimension: &horizon_world::dimension_type::DimensionFacts,
     x: i32,
     y: i32,
     z: i32,
@@ -15,7 +16,7 @@ pub(in crate::game) fn biome_facts_in(
     let Some(chunk) = world.chunks.get(&(x >> 4, z >> 4)) else {
         return BiomeFacts::default();
     };
-    biome_facts_of(world, biomes, tags, chunk.biome(x, y, z))
+    biome_facts_of(world, biomes, tags, dimension, chunk.biome(x, y, z))
 }
 
 /// The facts of the stored biome `id`, for `finalizeSpawn` and the variant rules.
@@ -23,6 +24,7 @@ pub(in crate::game) fn biome_facts_of(
     world: &horizon_client::world::World,
     biomes: &horizon_client::biome::Biomes,
     tags: &horizon_client::mobs::MobData,
+    dimension: &horizon_world::dimension_type::DimensionFacts,
     id: u16,
 ) -> BiomeFacts {
     let b = biomes.get(id);
@@ -50,7 +52,9 @@ pub(in crate::game) fn biome_facts_of(
         desert: b.name == "minecraft:desert",
         jungle: has("minecraft:is_jungle"),
         wolf: horizon_client::mobs::tame::wolf_variant_for(&b.name, &has),
-        full_moon: (world.day_time / 24000).rem_euclid(8) == 0,
+        // `MoonBrightnessCheck`: the `minecraft:moon` timeline's full moon, which the
+        // dimensions without it (the Nether and the End) have all the time.
+        full_moon: dimension.moon_phase(world.day_time) == 0,
         frog: if has("minecraft:spawns_warm_variant_frogs") {
             1
         } else if has("minecraft:spawns_cold_variant_frogs") {

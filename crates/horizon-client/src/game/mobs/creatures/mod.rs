@@ -530,7 +530,13 @@ impl Game<'_> {
         let Some(id) = self.zoomed_biome_id([x, y, z]) else {
             return BiomeFacts::default();
         };
-        biome_facts::biome_facts_of(&self.world, world_biomes!(self), self.res.mob_data(), id)
+        biome_facts::biome_facts_of(
+            &self.world,
+            world_biomes!(self),
+            self.res.mob_data(),
+            self.dimension_type(),
+            id,
+        )
     }
     /// Create a mob of `kind` at a position, finalized like a natural spawn.
     pub(super) fn spawn_mob(
@@ -1191,7 +1197,7 @@ impl Game<'_> {
     }
     /// `ServerLevel.getCurrentDifficultyAt` in the level in place.
     pub(super) fn local_difficulty(&self, at: [f64; 3]) -> spawning::LocalDifficulty {
-        local_difficulty_in(&self.world, at)
+        local_difficulty_in(&self.world, self.dimension_type(), at)
     }
     /// Generation's animals for the chunks generated since, once lit: chunk
     /// generation places them whether the level ticks or not.
@@ -11026,6 +11032,7 @@ mod h169_glide_travel_tests;
 /// the inhabited time and moon of the chunk at `at` (both 0 when it isn't loaded).
 pub(in crate::game) fn local_difficulty_in(
     world: &horizon_client::world::World,
+    dimension: &horizon_world::dimension_type::DimensionFacts,
     at: [f64; 3],
 ) -> spawning::LocalDifficulty {
     use horizon_world::food::Difficulty;
@@ -11037,10 +11044,9 @@ pub(in crate::game) fn local_difficulty_in(
     };
     let key = ((at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4);
     let (inhabited, moon) = if world.chunks.contains_key(&key) {
-        let phase = world.day_time.div_euclid(24000).rem_euclid(8) as usize;
         (
             world.inhabited.get(&key).copied().unwrap_or(0),
-            spawning::MOON_BRIGHTNESS[phase],
+            dimension.moon_brightness(world.day_time),
         )
     } else {
         (0, 0.0)

@@ -104,7 +104,7 @@ impl FinalizeLevel for LaneFinalize<'_, '_> {
         .collect()
     }
     fn moon_phase(&self, _: [i32; 3]) -> usize {
-        (self.l.w.day_time.div_euclid(24000).rem_euclid(8)) as usize
+        self.l.w.dimension_type.moon_phase(self.l.w.day_time)
     }
     fn spawning_monsters(&self) -> bool {
         self.l.host.spawning_monsters
@@ -183,7 +183,11 @@ impl Level<'_, NoGame> {
         } else {
             self.group.borrow().clone()
         };
-        let difficulty = super::super::creatures::local_difficulty_in(self.w.world, r.position);
+        let difficulty = super::super::creatures::local_difficulty_in(
+            self.w.world,
+            self.w.dimension_type,
+            r.position,
+        );
         let mut level = LaneFinalize {
             l: self,
             rides: Vec::new(),
