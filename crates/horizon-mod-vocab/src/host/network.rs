@@ -5,6 +5,15 @@ use crate::*;
 #[horizon_mod_api_macros::host_area]
 pub trait NetworkServerHost {
     /// Side: server.
+    /// The body of a `ClientboundSetPlayerTeamPacket` for `team`, ready for
+    /// `player_send_packet` with the packet name `minecraft:set_player_team`: a mod that shows
+    /// one viewer a team colour (a glow outline only teammates see) builds it here instead of
+    /// encoding the packet's text components and layout itself. Nothing is sent and nothing on the
+    /// server changes. Refuses with `TeamPacketError`: `Client`, `InvalidName` (a name or entry over
+    /// 32 767 characters) and `InvalidText` (a text the boundary refuses).
+    #[access(WorldOnly)]
+    fn team_packet_body(&mut self, team: TeamPacketSpec) -> Result<Vec<u8>, TeamPacketError>;
+    /// Side: server.
     /// Sends `packet` to that player's client as it is (`ServerPlayer.connection.send`), as a
     /// Paper plugin sends a packet through ProtocolLib or PacketEvents: a team, an objective, a
     /// score, a Tab-list entry the server doesn't keep. Only that player gets it, at once, or

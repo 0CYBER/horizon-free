@@ -1710,6 +1710,8 @@ struct Game<'a> {
     hook: horizon_client::join_seq::ResidentSlot<fishing::Hook>,
     /// The other players' hooks a server tracks to this client.
     remote_hooks: Vec<fishing::RemoteHook>,
+    /// The bobbers mods cast for entities that are not players (`entity_launch_fishing_hook`).
+    npc_hooks: Vec<fishing::NpcHook>,
     tridents: horizon_client::join_seq::JoinList<trident::ThrownTrident>,
     rockets: horizon_client::join_seq::JoinList<fireworks::Rocket>,
     /// Ominous trial spawners' item spawners.
@@ -11751,6 +11753,7 @@ impl<'a> Game<'a> {
             mount_menu: Default::default(),
             hook: Default::default(),
             remote_hooks: Vec::new(),
+            npc_hooks: Vec::new(),
             tridents: Default::default(),
             rockets: Default::default(),
             ominous_spawners: Default::default(),

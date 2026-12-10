@@ -1541,6 +1541,21 @@ impl Hub {
             changed
         }))
     }
+    /// Runs `f` on the entity tracker of the placed player `viewer`; `None` when there is none.
+    /// A native mod keeps per-client entity state there (data it watches, fake entities).
+    pub fn with_viewer_tracker<R>(
+        &mut self,
+        viewer: u128,
+        f: impl FnOnce(&mut super::entity::Tracker) -> R,
+    ) -> Option<R> {
+        let index = (0..self.guests.len())
+            .find(|&i| self.guests[i].uuid == viewer && self.guests[i].placed)?;
+        Some(self.guests.update(index, |g| f(&mut g.tracker)))
+    }
+    /// An entity type's registry id by name, for a fake entity.
+    pub fn entity_type_id(&mut self, kind: &str) -> Option<i32> {
+        entity_type(&mut self.entity_types, &self.sync, kind)
+    }
     /// Whether `Player.hideEntity` hid the entity `entity` from the placed player `viewer`.
     pub fn entity_hidden_from(&self, viewer: u128, entity: u128) -> Option<bool> {
         let guest = self.guests.iter().find(|g| g.uuid == viewer && g.placed)?;

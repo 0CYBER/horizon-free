@@ -92,6 +92,11 @@ impl Game<'_> {
     pub(super) fn mount_active(&self) -> bool {
         self.screen == Screen::Inventory && self.mount_menu.open.is_some()
     }
+    /// Whether mob `id` is a mount with a horse inventory (`HasCustomInventoryScreen`).
+    pub(in crate::game) fn mob_has_mount_menu(&self, id: u32) -> bool {
+        self.mount_mob_index(id)
+            .is_some_and(|i| has_mount_menu(self.mobs[i].species()))
+    }
     fn mount_mob_index(&self, id: u32) -> Option<usize> {
         self.mobs.iter().position(|m| m.id == id)
     }

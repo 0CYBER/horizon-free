@@ -51,7 +51,7 @@ fn fits_frame(packet: &C) -> bool {
 impl Game<'_> {
     /// The entity's data entries as `data` names them, ordered by index as the client reads
     /// them, or why there are none.
-    fn entity_view_values(&self, data: &EntityViewData) -> Result<Vec<(u8, i32, Value)>, Error> {
+    pub(super) fn entity_view_values(&self, data: &EntityViewData) -> Result<Vec<(u8, i32, Value)>, Error> {
         if data.custom_name.is_some() && data.remove_custom_name {
             return Err(Error::Conflict);
         }

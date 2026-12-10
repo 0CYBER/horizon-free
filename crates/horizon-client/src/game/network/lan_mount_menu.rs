@@ -25,22 +25,22 @@ pub(super) struct GuestMount {
 
 impl Game<'_> {
     /// `ServerPlayer.openHorseInventory` for mount `mob`: the open menu
-    /// closes, the client gets the mount screen and the menu's slots.
-    pub(super) fn lan_open_mount(&mut self, conn: u32, mob: u32) {
+    /// closes, the client gets the mount screen and the menu's slots. Whether it opened.
+    pub(super) fn lan_open_mount(&mut self, conn: u32, mob: u32) -> bool {
         let Some(index) = self.mobs.iter().position(|m| m.id == mob) else {
-            return;
+            return false;
         };
         let columns = super::mount_menu::mount_columns(&self.mobs[index]);
         if !self.guest_may_open(conn, "minecraft:horse_inventory", None) {
-            return;
+            return false;
         }
         // ServerPlayer.openMenu closes the menu that was open.
         self.guest_close_all(conn);
         let Some(host) = self.lan.as_mut() else {
-            return;
+            return false;
         };
         let Some(window) = host.hub.open_mount_window(conn, columns as i32, mob as i32) else {
-            return;
+            return false;
         };
         host.play.entry(conn).or_default().mount_window = Some(GuestMount {
             window,
@@ -51,6 +51,7 @@ impl Game<'_> {
         });
         self.lan_send_mount(conn);
         self.player_menu_opening(conn);
+        true
     }
 
     /// `HorseInventoryMenu` over mount `index`, with the player's inventory

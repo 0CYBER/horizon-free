@@ -874,16 +874,56 @@ pub struct Tracker {
     /// Entities (by UUID) a native mod hid from this client alone
     /// (`entity_set_visible_to`): never paired with it, whatever the other rules say.
     hidden: crate::fast_hash::FxHashSet<u128>,
+    /// Entity data (by entity UUID) a native mod keeps for this client alone
+    /// (`player_watch_entity_data`): put over what the game sends it for that entity.
+    watches: crate::fast_hash::FxHashMap<u128, Vec<(u8, i32, Value)>>,
+    /// The fake entities a native mod showed this client alone (`player_spawn_client_entity`).
+    client_entities: crate::fast_hash::FxHashSet<i32>,
+    /// How many ids `player_spawn_client_entity` has handed out, for the next one.
+    client_entity_next: u32,
     /// The entities (by UUID) hidden from this client since its last sweep: the cells that hold one are
     /// dropped from `verified` at the start of the next sweep (`cells::drop_hidden`).
     hide_added: Vec<u128>,
 }
 
+/// Where the ids of a client's fake entities start: far above any id the level hands out.
+pub const CLIENT_ENTITY_BASE: i32 = 1 << 30;
+/// The most fake entities one client may hold.
+pub const CLIENT_ENTITY_MAX: usize = 4096;
 /// The most entities hidden from one client between two of its sweeps that drop only their own cells
 /// (`Tracker::hide_added`); past it every cell is dropped.
 const HIDE_ADDED_MAX: usize = 1024;
 
 impl Tracker {
+    /// Keeps `values` over the data the game sends this client for the entity `uuid`, or lets go
+    /// of them (`None`). Whether this client had values kept for it.
+    pub fn watch_entity_data(&mut self, uuid: u128, values: Option<Vec<(u8, i32, Value)>>) -> bool {
+        match values {
+            Some(values) => self.watches.insert(uuid, values).is_some(),
+            None => self.watches.remove(&uuid).is_some(),
+        }
+    }
+    /// A new id for a fake entity of this client, or none while it holds the most it may.
+    pub fn client_entity_add(&mut self) -> Option<i32> {
+        if self.client_entities.len() >= CLIENT_ENTITY_MAX {
+            return None;
+        }
+        loop {
+            let id = CLIENT_ENTITY_BASE + (self.client_entity_next & ((1 << 29) - 1)) as i32;
+            self.client_entity_next = self.client_entity_next.wrapping_add(1);
+            if self.client_entities.insert(id) {
+                return Some(id);
+            }
+        }
+    }
+    /// Whether this client holds the fake entity `id`.
+    pub fn client_entity_held(&self, id: i32) -> bool {
+        self.client_entities.contains(&id)
+    }
+    /// Forgets the fake entity `id`; whether this client held it.
+    pub fn client_entity_drop(&mut self, id: i32) -> bool {
+        self.client_entities.remove(&id)
+    }
     /// Hides the entity `uuid` from this client (`false`: it already was), or shows it
     /// again (`false`: it was not hidden). The next sweep pairs or unpairs it.
     pub fn set_entity_hidden(&mut self, uuid: u128, hidden: bool) -> bool {
@@ -1099,6 +1139,70 @@ fn vanilla_body(packet: &play::Clientbound) -> Vec<u8> {
     .encode()
 }
 
+/// Puts the data a native mod keeps for this client (`Tracker::watches`) over what the tick
+/// sent it from `from` on: each `SetEntityData` of a watched entity gets the kept entries
+/// (replacing the same index), and a pairing that sent none gets one after its `AddEntity`.
+fn apply_watches(v: &mut Viewer, from: usize) {
+    use horizon_protocol::{buf::Reader, ids::play::clientbound as ids};
+    let tail: Vec<super::Body> = v.out.split_off(from.min(v.out.len()));
+    let mut pending: Option<(i32, u128)> = None;
+    let flush = |v: &mut Viewer, pending: &mut Option<(i32, u128)>| {
+        if let Some((id, uuid)) = pending.take() {
+            let values = v.tracker.watches[&uuid].clone();
+            let packet = play::Clientbound::SetEntityData(SetEntityData { id, values });
+            v.out.push(super::Body::from(packet.encode()));
+        }
+    };
+    for body in tail {
+        let mut r = Reader::new(&body);
+        let Ok(packet_id) = r.varint() else {
+            flush(v, &mut pending);
+            v.out.push(body);
+            continue;
+        };
+        let watched = |v: &Viewer, id: i32| {
+            v.tracker
+                .seen
+                .get(&id)
+                .map(|t| t.uuid)
+                .filter(|u| v.tracker.watches.contains_key(u))
+        };
+        if packet_id == ids::SET_ENTITY_DATA {
+            if let Ok(play::Clientbound::SetEntityData(mut data)) =
+                play::Clientbound::decode(packet_id, &body[r.position()..])
+                && let Some(uuid) = watched(v, data.id)
+            {
+                for kept in &v.tracker.watches[&uuid] {
+                    match data.values.iter_mut().find(|m| m.0 == kept.0) {
+                        Some(slot) => *slot = kept.clone(),
+                        None => data.values.push(kept.clone()),
+                    }
+                }
+                if pending.is_some_and(|p| p.0 == data.id) {
+                    pending = None;
+                }
+                flush(v, &mut pending);
+                v.out.push(super::Body::from(
+                    play::Clientbound::SetEntityData(data).encode(),
+                ));
+                continue;
+            }
+        } else if packet_id == ids::ADD_ENTITY
+            && let Ok(play::Clientbound::AddEntity(add)) =
+                play::Clientbound::decode(packet_id, &body[r.position()..])
+        {
+            flush(v, &mut pending);
+            let uuid = watched(v, add.id);
+            v.out.push(body);
+            pending = uuid.map(|u| (add.id, u));
+            continue;
+        }
+        flush(v, &mut pending);
+        v.out.push(body);
+    }
+    flush(v, &mut pending);
+}
+
 /// One entity's packets, encoded once for all the clients they go to.
 #[derive(Default)]
 struct Bodies {
@@ -1280,6 +1384,32 @@ impl Entities {
     /// and the clients that start tracking it are paired with it. A client
     /// never tracks its own entity. `kind` names a type's registry id.
     pub fn tick(
+        &mut self,
+        entities: &[&EntityState],
+        riding: &Riding,
+        viewers: &mut [Viewer],
+        kind: impl FnMut(&str) -> Option<i32>,
+    ) {
+        // Where each client's output stood, for the ones with data a mod keeps (almost none).
+        let marks: Vec<usize> = viewers
+            .iter()
+            .map(|v| {
+                if v.tracker.watches.is_empty() {
+                    usize::MAX
+                } else {
+                    v.out.len()
+                }
+            })
+            .collect();
+        self.track(entities, riding, viewers, kind);
+        for (v, mark) in viewers.iter_mut().zip(marks) {
+            if mark != usize::MAX {
+                apply_watches(v, mark);
+            }
+        }
+    }
+
+    fn track(
         &mut self,
         entities: &[&EntityState],
         riding: &Riding,
@@ -3220,6 +3350,81 @@ mod tests {
             c.tick(&mut level, &[&zombie, &pig]);
             assert!(c.trackers[1].is_tracking(8));
         }
+    }
+
+    /// `player_watch_entity_data`: the data kept for one client is put over what the game sends
+    /// that client (its pairing, which sent no data, and a later change), while the other
+    /// client gets the real values; letting go gives them back at the next change.
+    #[test]
+    fn data_kept_for_one_client_is_put_over_the_games_own() {
+        let data = |out: &[Vec<u8>]| -> Vec<Vec<(u8, i32, Value)>> {
+            out.iter()
+                .filter_map(|b| {
+                    let mut r = horizon_protocol::buf::Reader::new(b);
+                    let id = r.varint().ok()?;
+                    match play::Clientbound::decode(id, &b[r.position()..]).ok()? {
+                        play::Clientbound::SetEntityData(d) => Some(d.values),
+                        _ => None,
+                    }
+                })
+                .collect()
+        };
+        let kept = (0, serializer::BYTE, Value::Byte(0x40));
+        let mut level = Entities::default();
+        let mut c = Clients::new();
+        let mut zombie = state(0.0);
+        assert!(!c.trackers[0].watch_entity_data(1, Some(vec![kept.clone()])));
+        c.moved = [true, true];
+        c.tick(&mut level, &[&zombie]);
+        assert_eq!(data(&c.out[0]), vec![vec![kept.clone()]], "pairing");
+        assert!(data(&c.out[1]).is_empty());
+        c.moved = [false; 2];
+        c.tick(&mut level, &[&zombie]);
+        // A change of the flags byte and another entry: the kept byte stays, the rest is real.
+        zombie.meta = vec![
+            (0, serializer::BYTE, Value::Byte(2)),
+            (9, serializer::FLOAT, Value::Float(3.0)),
+        ];
+        c.tick(&mut level, &[&zombie]);
+        assert_eq!(
+            data(&c.out[0]),
+            vec![vec![
+                kept.clone(),
+                (9, serializer::FLOAT, Value::Float(3.0))
+            ]]
+        );
+        assert_eq!(
+            data(&c.out[1]),
+            vec![vec![
+                (0, serializer::BYTE, Value::Byte(2)),
+                (9, serializer::FLOAT, Value::Float(3.0))
+            ]]
+        );
+        // Let go: the next change is the real one again.
+        assert!(c.trackers[0].watch_entity_data(1, None));
+        assert!(!c.trackers[0].watch_entity_data(1, None));
+        zombie.meta[0].2 = Value::Byte(0);
+        c.tick(&mut level, &[&zombie]);
+        assert_eq!(
+            data(&c.out[0]),
+            vec![vec![(0, serializer::BYTE, Value::Byte(0))]]
+        );
+    }
+
+    /// A client's fake entity ids are far above the level's, each one is its own, the client
+    /// holds a limited number, and a dropped one can be told apart from one never held.
+    #[test]
+    fn fake_entity_ids_are_apart_and_limited() {
+        let mut t = Tracker::default();
+        let first = t.client_entity_add().unwrap();
+        let second = t.client_entity_add().unwrap();
+        assert!(first >= CLIENT_ENTITY_BASE && second != first);
+        assert!(t.client_entity_held(first) && !t.client_entity_held(first + 100));
+        assert!(t.client_entity_drop(first) && !t.client_entity_drop(first));
+        while t.client_entity_add().is_some() {}
+        assert_eq!(t.client_entities.len(), CLIENT_ENTITY_MAX);
+        assert!(t.client_entity_drop(second));
+        assert!(t.client_entity_add().is_some());
     }
 
     #[test]

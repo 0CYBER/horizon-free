@@ -1,0 +1,2 @@
+# These tests read the prepared 26.3 data.
+horizon-client game::native_npc_viewer::tests::an_npc_bobber_is_tracked_with_its_owner lib daily resources

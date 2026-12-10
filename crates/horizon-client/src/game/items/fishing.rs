@@ -1718,6 +1718,78 @@ impl Game<'_> {
     }
 }
 
+/// A bobber a mod cast for an entity that is not a player (`entity_launch_fishing_hook`): flown
+/// by the step a client takes for another player's hook, tracked with its owner so the clients
+/// draw the line, and catching nothing. It lives in no level list and is not saved.
+pub(in crate::game) struct NpcHook {
+    id: u32,
+    owner: u32,
+    dim: &'static str,
+    position: Vec3,
+    velocity: Vec3,
+    state: State,
+    on_ground: bool,
+    random: EntityRandom,
+}
+
+impl NpcHook {
+    /// A bobber of entity `owner` starting at `at` in level `dim`, flying with `velocity`.
+    pub(in crate::game) fn new(
+        id: u32,
+        owner: u32,
+        dim: &'static str,
+        at: Vec3,
+        velocity: Vec3,
+    ) -> Self {
+        Self {
+            id,
+            owner,
+            dim,
+            position: at,
+            velocity,
+            state: State::Flying,
+            on_ground: false,
+            random: EntityRandom::own(random_source::entity()),
+        }
+    }
+    pub(in crate::game) fn owner(&self) -> u32 {
+        self.owner
+    }
+    /// The level it flies in.
+    pub(in crate::game) fn dim(&self) -> &'static str {
+        self.dim
+    }
+    pub(in crate::game) fn position(&self) -> Vec3 {
+        self.position
+    }
+    /// `FishingHook`'s entity for the players tracking it, as `Hook::track` sends a player's.
+    pub(in crate::game) fn track(&self, out: &mut States) {
+        let p = self.position;
+        let uuid = [0x6e70_6368_u32 as i32, self.owner as i32, 0, self.id as i32];
+        let e = out.add(
+            self.id as i32,
+            horizon_client::lan::playerdata::ints_uuid(uuid),
+            "minecraft:fishing_bobber",
+        );
+        e.position = [p.x, p.y, p.z];
+        e.velocity = [self.velocity.x, self.velocity.y, self.velocity.z];
+        e.on_ground = self.on_ground;
+        e.data = self.owner as i32;
+    }
+}
+
+impl Game<'_> {
+    /// One tick of an NPC bobber: the movement of `FishingHook.tick` without the fishing.
+    pub(in crate::game) fn step_npc_hook(&mut self, hook: &mut NpcHook, owner: Vec3) {
+        (hook.position, hook.velocity, hook.state, hook.on_ground) = self.client_hook_step(
+            hook.id,
+            Some(owner),
+            (hook.position, hook.velocity, hook.state, hook.on_ground),
+            &mut hook.random,
+        );
+    }
+}
+
 /// A hook a server tracks to this client (`FishingHook.recreateFromPacket`)
 /// that another player cast: drawn where the server puts it, its line
 /// running to that player's hand.
@@ -1927,6 +1999,10 @@ impl Game<'_> {
             if let Some(h) = host.play.get(&g.conn).and_then(|p| p.hook.as_ref()) {
                 h.track(g.entity_id, out);
             }
+        }
+        let level = self.dim.id();
+        for hook in self.npc_hooks.iter().filter(|h| h.dim() == level) {
+            hook.track(out);
         }
     }
 

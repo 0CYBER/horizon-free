@@ -720,6 +720,91 @@ pub trait EntitiesBackendMut {
         viewer: PlayerRef,
     ) -> Result<bool, EntityVisibilityRefusal>;
     /// Side: server.
+    /// Shows one viewer an entity that exists on that client alone (what a Paper plugin does
+    /// with ProtocolLib's spawn packets): `ClientboundAddEntityPacket` plus the spec's data
+    /// entries, to that player only. The server's level never holds it, so nothing else sees it, it
+    /// has no collision and no AI, and it is not saved. Returns its id on that client, taken from a
+    /// range far above the ids the level hands out (`1 << 30` and up), so it cannot clash with a
+    /// real entity. The client forgets it when the player changes level, respawns or leaves; a
+    /// mod that keeps one spawns it again from its own bookkeeping. A viewer holds at most 4096.
+    /// Refuses with `ClientEntityRefusal`: `Client`, `Stale` (the viewer handle), `NoConnection`
+    /// (a fake viewer), `UnknownKind`, `InvalidData` (a data entry that does not decode, or a
+    /// packet over one frame) and `TooMany`.
+    #[access(WorldOnly)]
+    fn player_spawn_client_entity(
+        &mut self,
+        viewer: PlayerRef,
+        spec: ClientEntitySpec,
+    ) -> Result<i32, ClientEntityRefusal>;
+    /// Side: server.
+    /// Moves a fake entity this viewer holds (`ClientboundTeleportEntityPacket`, to that player
+    /// alone). Refuses like `player_spawn_client_entity`, and with `UnknownEntity` for an id the viewer
+    /// does not hold.
+    #[access(WorldOnly)]
+    fn player_move_client_entity(
+        &mut self,
+        viewer: PlayerRef,
+        id: i32,
+        position: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<(), ClientEntityRefusal>;
+    /// Side: server.
+    /// Shows a fake entity's client equipment (`ClientboundSetEquipmentPacket`, to that player
+    /// alone): `stacks[i]` goes in `slots[i]` (`None` empties it). A fake entity has no equipment of its
+    /// own, so a mod that spawns one (a crowd NPC with no server entity) calls this after the spawn.
+    /// Pose, name and other looks are data entries of the spawn spec. Refuses like
+    /// `player_move_client_entity`, with `UnknownEntity` for an id the viewer does not hold and
+    /// `InvalidData` for an empty list, lists of different lengths or a packet over one frame.
+    #[access(WorldOnly)]
+    fn player_set_client_entity_equipment(
+        &mut self,
+        viewer: PlayerRef,
+        id: i32,
+        slots: Vec<EquipmentSlot>,
+        stacks: Vec<Option<ItemStack>>,
+    ) -> Result<(), ClientEntityRefusal>;
+    /// Side: server.
+    /// Turns an entity for one viewer only (`ClientboundMoveEntityPacket.Rot` and
+    /// `ClientboundRotateHeadPacket` to that player): `yaw` and `pitch` are the body's and
+    /// `head_yaw` the head's, in degrees. Nothing is stored on the entity, so everyone else keeps
+    /// seeing its real rotation and the viewer sees the real one again with the entity's next
+    /// rotation update. For a per-player "look at me" NPC. False for a stale entity or viewer, a
+    /// client call, a viewer with no connection, or a value that is not finite.
+    #[access(WorldOnly)]
+    fn entity_set_rotation_for(
+        &mut self,
+        entity: EntityRef,
+        viewer: PlayerRef,
+        yaw: f32,
+        pitch: f32,
+        head_yaw: f32,
+    ) -> bool;
+    /// Side: server.
+    /// Casts a fishing bobber that `entity` owns (a living entity that is not a player, such as a
+    /// mannequin NPC holding a rod), flying with `velocity` in blocks a tick from the entity's eye.
+    /// The bobber is tracked to the players near it with the entity as its owner, so their clients
+    /// draw the line to its hand. It flies, floats on water and rests on blocks as a player's does,
+    /// catches nothing and is not saved. An entity holds one bobber: casting again replaces it.
+    /// Returns the bobber's id on the clients (it is not an `EntityRef`: the level's entity lists do
+    /// not hold it). None for a stale or non-living entity, a player (they cast with their own
+    /// rod), or a non-finite velocity. It is taken away when the entity is gone.
+    #[access(WorldOnly)]
+    fn entity_launch_fishing_hook(&mut self, entity: EntityRef, velocity: [f64; 3]) -> Option<i32>;
+    /// Side: server.
+    /// Takes away the bobber `entity_launch_fishing_hook` cast for the entity. True when there
+    /// was one.
+    #[access(WorldOnly)]
+    fn entity_reel_in_fishing_hook(&mut self, entity: EntityRef) -> bool;
+    /// Side: server.
+    /// Removes a fake entity from the viewer's client (`ClientboundRemoveEntitiesPacket`). Refuses
+    /// like `player_move_client_entity`.
+    #[access(WorldOnly)]
+    fn player_remove_client_entity(
+        &mut self,
+        viewer: PlayerRef,
+        id: i32,
+    ) -> Result<(), ClientEntityRefusal>;
     /// `Entity.resetFallDistance`: how far the entity has fallen is forgotten, so its next
     /// landing hurts it as a step does (a fan's or a launcher's push, a mod's soft block).
     /// Players too, the acting one and guests. False for a stale handle or an entity not in

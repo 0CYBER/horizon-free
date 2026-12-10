@@ -2922,6 +2922,7 @@ impl Game<'_> {
                     if let Some(kept) = kept {
                         kept.finish();
                     }
+                    self.tick_npc_hooks();
                     self.lan_hook_states(&mut states);
                     self.lan_entity_uuids(&mut states);
                 });

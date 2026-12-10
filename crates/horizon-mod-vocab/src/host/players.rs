@@ -937,6 +937,33 @@ pub trait PlayersBackendMut {
         data: EntityViewData,
     ) -> Result<(), EntityViewError>;
     /// Side: server.
+    /// Opens the inventory screen of a horse, donkey, mule, llama, camel, nautilus or other mount
+    /// for the player (`ServerPlayer.openHorseInventory`): its saddle, armor and chest slots,
+    /// whether or not it is tamed and whether or not the player rides it. The open menu closes
+    /// first, as any menu does. False for a stale player or entity, a player with no connection, an
+    /// entity that is not such a mount, or when the open is refused (a menu the player cannot leave
+    /// or a `container_open` mod that cancels it).
+    #[access(WorldOnly)]
+    fn player_open_mount_inventory(&mut self, player: PlayerRef, entity: EntityRef) -> bool;
+    /// Side: server.
+    /// Keeps one viewer's version of an entity's data (`Some`), or lets go of it (`None`): the
+    /// data `player_send_entity_data` sends once, here sent again after every `SetEntityData` the
+    /// game sends that viewer for the entity (and with its pairing), so the entity's own changes
+    /// (a sneak changes the flags byte) never show the real value again. Each set field replaces
+    /// the entity's own, the whole flags byte included. It is sent now too, as
+    /// `player_send_entity_data` would. Only that viewer's client is touched and the server's
+    /// state stays; it is kept by the entity's UUID until released or the viewer leaves (a rejoin
+    /// starts with none). `None` sends nothing: the real values come back with the entity's
+    /// next data change or pairing. Returns whether a view was kept before. Refuses like
+    /// `player_send_entity_data`, and with `Empty` for `Some` with no field set.
+    #[access(WorldOnly)]
+    fn player_watch_entity_data(
+        &mut self,
+        viewer: PlayerRef,
+        entity: EntityRef,
+        data: Option<EntityViewData>,
+    ) -> Result<bool, EntityViewError>;
+    /// Side: server.
     /// Opens a block entity's menu for a connected player (`ServerPlayer.openMenu`).
     /// Returns Stale for an invalidated entity; Ok(false) for a wrong-level player,
     /// non-provider, cancelled open, or an unconnected player such as a fake player.

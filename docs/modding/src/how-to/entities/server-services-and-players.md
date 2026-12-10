@@ -217,6 +217,45 @@ see it. Move it with `player.move_viewer_entity(host, id, pos)` and remove it wi
 `player.remove_viewer_entity(host, id)`. It has the type's default metadata only, and it is gone
 when the viewer leaves, so a mod that wants it kept re-spawns it on the next join.
 
+To show one player something nobody else sees, `viewer.spawn_client_entity(host, spec)` spawns
+an entity on that client alone (a text display for a name tag, say) and returns its id;
+`viewer.move_client_entity(host, id, position, yaw, pitch)` moves it and `viewer.remove_client_entity(host, id)`
+takes it away. The spec names the entity type, the position and the data entries as the client reads
+them (`EntityDataItem`: index, serializer id, value in its wire form); an entry that does not decode
+is refused before anything is sent. The entity is not in the server's level, so it has no
+collision or AI and is not saved, and the client forgets it when the player changes level,
+respawns or leaves. Refusals are `ClientEntityRefusal`: `Client`, `Stale`, `NoConnection`,
+`UnknownKind`, `InvalidData`, `UnknownEntity` and `TooMany`.
+
+`player.send_entity_data` changes one viewer's view of a real entity once; the game's next data
+change for that entity replaces it. `host.player_watch_entity_data(viewer, entity, Some(data))`
+keeps the view: it is put over every data packet the game sends that viewer for the entity (and
+over its pairing), so a glow bit only teammates see survives the entity's own flag changes (a
+sneak). The whole flags byte is replaced, so the mod sends the bits it wants kept. `None` lets go
+(the real values return with the entity's next data change). The view is kept by the entity's UUID
+until released or the viewer leaves.
+
+A fake entity has no equipment of its own: `viewer.set_client_entity_equipment(host, id, slots, stacks)`
+shows that client the stacks (`None` empties a slot), and its pose, name and other looks are data
+entries of the spawn spec. With these a crowd of NPCs needs no server entity at all.
+
+`entity.set_rotation_for(host, viewer, yaw, pitch, head_yaw)` turns a real entity for one player only
+(a rotation and a head packet to that client; nothing is stored, so everyone else sees its real
+rotation). An NPC that looks at each player on its own sends one per player and tick.
+
+`entity.launch_fishing_hook(host, velocity)` casts a fishing bobber for a living entity that is not a
+player (a mannequin holding a rod): it starts at the entity's eye, flies, floats and rests on blocks,
+and the clients draw its line to the entity. It catches nothing, is not saved and is not an
+`EntityRef`: the call returns its id on the clients. A second cast replaces the first;
+`entity.reel_in_fishing_hook(host)` takes it away, and it goes with its owner (or past 32 blocks from
+it). `player.open_mount_inventory(host, entity)` opens a horse's, donkey's, mule's, llama's, camel's
+or nautilus' saddle, armor and chest screen for the player, tamed or not.
+
+`host.team_packet_body(spec)` encodes a scoreboard team packet (`TeamPacketSpec`: `Create`,
+`Remove`, `Update`, `Join`, `Leave`) to the bytes `player_send_packet` takes for
+`minecraft:set_player_team`. Sent to one player, a team's colour (and so the glow outline
+colour of its members) shows for that player only; nothing on the server changes.
+
 The reads `player.latency(host)`, `player.hidden(host)` and `player.nickname(host)`
 return what the calls above set. Latency is the Tab list ping in milliseconds
 (`Option<i32>`, `0` until the first keep-alive answer). `hidden` is the level
