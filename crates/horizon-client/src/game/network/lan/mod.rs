@@ -2643,6 +2643,7 @@ impl Game<'_> {
         }
         // The mods hear the handshakes the connection threads wait on before the tick's joins.
         self.answer_handshakes();
+        self.answer_ban_screens();
         let Some(mut host) = self.lan.take() else {
             return;
         };

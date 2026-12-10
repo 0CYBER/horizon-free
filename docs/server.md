@@ -555,6 +555,24 @@ not written to `server.properties`. A name no mod provides is logged, every perm
 refused, and mod commands that ask a permission node are refused, not run at an operator level. A
 handler that fails refuses the query; it never grants.
 
+A mod can take over a vanilla command on a dedicated server (`ban`, `kick`, `list`...): its
+command of that name, and none of vanilla's aliases of it, is the one players, the console and RCON
+run. Two mods that take over the same command stop the server at start, naming both, until a
+`command-override.<command>` line in `[properties]` (or `server.properties`) names the mod that gets
+it. A line naming a mod that doesn't take the command over keeps vanilla's, and so does a mod that
+takes a command over without registering a usable command of that name; both are logged as errors.
+
+```toml
+[properties]
+"command-override.ban" = "punishments"   # punishments' /ban, not another mod's
+"command-override.kick" = "punishments"
+```
+
+Such mods keep vanilla's ban lists: they write `banned-players.json` and `banned-ips.json` through
+the server (`ban_player`, `ban_ip`, `unban_player`, `unban_ip`), so `/banlist`, the login check and
+other tools read the same entries. An address is kept in one canonical spelling, and an end time is
+rounded up to a whole second, as the files keep it.
+
 ```toml
 # Horizon server settings (docs/server.md). The server writes them into server.properties before
 # every start: edit this file, not that one.

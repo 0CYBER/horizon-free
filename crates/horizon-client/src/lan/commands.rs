@@ -193,7 +193,15 @@ impl CommandTree {
             root.get_mut("children").and_then(Value::as_object_mut),
             extra.get("children").and_then(Value::as_object),
         ) {
-            children.retain(|name, _| !mods.contains_key(name));
+            // A vanilla root of a mod's name is the mod's now, and so are vanilla's aliases of it
+            // (`tp` for `teleport`): the server's dispatcher drops both (`remove_roots`).
+            children.retain(|name, node| {
+                let alias_of = node
+                    .get("redirect")
+                    .and_then(|path| path.get(0))
+                    .and_then(Value::as_str);
+                !mods.contains_key(name) && !alias_of.is_some_and(|root| mods.contains_key(root))
+            });
         }
         for root in [&root, extra, &horizon] {
             fill(
@@ -508,6 +516,33 @@ mod tests {
         let alone = tree.packet_with(4, true, &builtin, &Value::Null);
         let stop = alone.nodes.iter().find(|n| n.name == "stop").unwrap();
         assert!(stop.executable, "without a mod's root vanilla's is sent");
+    }
+
+    /// A vanilla alias of a root a mod took over goes with it: the client is sent the mod's
+    /// `teleport` and no `tp`, which the server's dispatcher no longer has either.
+    #[test]
+    fn a_taken_roots_vanilla_alias_is_not_sent() {
+        let report: Value = serde_json::from_str(
+            r#"{"type":"root","children":{
+                "teleport":{"type":"literal","executable":true},
+                "tp":{"type":"literal","redirect":["teleport"]},
+                "tell":{"type":"literal","redirect":["me"]},
+                "me":{"type":"literal","executable":true}}}"#,
+        )
+        .unwrap();
+        let mods: Value = serde_json::from_str(
+            r#"{"type":"root","children":{
+                "teleport":{"type":"literal","children":{"far":{"type":"literal","executable":true}}}}}"#,
+        )
+        .unwrap();
+        let tree = CommandTree { root: report };
+        let packet = tree.packet_with(4, true, &Builtin::default(), &mods);
+        let names: Vec<_> = packet.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert!(!names.contains(&"tp"), "{names:?}");
+        assert!(
+            names.contains(&"far") && names.contains(&"tell"),
+            "{names:?}"
+        );
     }
 
     #[test]

@@ -329,10 +329,35 @@ fn stage_copy(path: &Path, bytes: &[u8], older: Vec<PathBuf>) -> io::Result<Opti
     }
 }
 
+/// A failure a test gives the next [`rewrite`] on its thread (`REWRITE_FAULT`).
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) enum RewriteFault {
+    /// The file is emptied and half the bytes written, then the write fails.
+    Partial,
+    /// Every byte is written, then the final sync fails.
+    Sync,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REWRITE_FAULT: std::cell::Cell<Option<RewriteFault>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// `file` emptied and given `bytes`, synced.
 fn rewrite(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
     file.set_len(0)?;
+    #[cfg(test)]
+    if let Some(fault) = REWRITE_FAULT.take() {
+        let (written, what) = match fault {
+            RewriteFault::Partial => (&bytes[..bytes.len() / 2], "write"),
+            RewriteFault::Sync => (bytes, "sync"),
+        };
+        file.write_all(written)?;
+        return Err(io::Error::other(format!("a test's {what} failure")));
+    }
     file.write_all(bytes)?;
     file.sync_all()
 }

@@ -20,6 +20,11 @@ pub trait Hooks {
     /// refuses the player a gated path, unless the line is a complete usage the player may run;
     /// it has to treat such a line as the usage the dispatcher parses. A player refused nothing
     /// under the root keeps the raw route for every line. Side: server.
-    #[hook(side = "server", contract = "collect", out = "commands")]
+    #[hook(
+        side = "server",
+        contract = "collect",
+        out = "commands",
+        collect_validator = "crate::command::owners::own_usages"
+    )]
     fn register_node_commands();
 }

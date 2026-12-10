@@ -178,6 +178,37 @@ impl<K: JavaKey, V> JavaHashMap<K, V> {
         }
         copy
     }
+    /// An exact copy: the same table, bins and links, so it iterates in the same order and grows
+    /// as this map would, unlike `copied` (`new HashMap(source)`), which sizes a fresh table. It
+    /// has its own id, so a cursor of one map is refused by the other.
+    pub fn snapshot(&self) -> Self
+    where
+        K: Clone,
+        V: Clone,
+    {
+        Self {
+            nodes: self
+                .nodes
+                .iter()
+                .map(|node| {
+                    node.as_ref().map(|node| Node {
+                        key: node.key.clone(),
+                        value: node.value.clone(),
+                        hash: node.hash,
+                        next: node.next,
+                    })
+                })
+                .collect(),
+            free: self.free.clone(),
+            links: self.links.clone(),
+            buckets: self.buckets.clone(),
+            initial_capacity: self.initial_capacity,
+            threshold: self.threshold,
+            len: self.len,
+            mod_count: self.mod_count,
+            ..Self::default()
+        }
+    }
     pub fn get(&self, key: &K) -> Option<&V> {
         let (_, i) = self.find(key)?;
         Some(&self.node(i).value)

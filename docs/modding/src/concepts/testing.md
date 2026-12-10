@@ -5,6 +5,21 @@ Enable the `testing` feature on your `horizon-mod-api` test dependency. Then
 It restores the previous list even if the closure panics. The test allocation is retained because dispatch exposes
 a static slice. Call `dispatch_<hook>(&mut host, args…)` inside the closure to build the event as the game does.
 
+A native mod asks for the feature in its root crate's `[dev-dependencies]`, beside the plain `[dependencies]`
+line, so only `cargo test` turns it on:
+
+```toml
+[dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+
+[dev-dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api", features = ["testing"] }
+```
+
+`native-build` compiles the mod against the SDK's pinned features and never builds tests, so it accepts this
+line. It refuses features asked for in `[dependencies]`, in a `[features]` table and in a local crate's
+dependencies (`E_NATIVE_FEATURES`).
+
 `testing::FakeHost` is a server and client host built from one small fake per service, so you can test without
 the game: `registries` (item reports, items with slots of their own, the loaded mods), `players` (who is online,
 their inventories by slot, what you give to them and show on their action bar), `level` (blocks, block entities

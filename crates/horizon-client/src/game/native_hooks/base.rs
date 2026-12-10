@@ -1499,6 +1499,14 @@ impl Game<'_> {
         self.fire_menu_quick_move(pos, entity, container_slots, slot, stack, handled);
     }
     /// The commands native mods add to the session's tree: push the complete current set.
+    /// The vanilla roots dedicated-server mods take over, each named by the mod that pushed it.
+    /// Asked with `register_commands`, on a dedicated server only.
+    pub(in crate::game) fn native_replace_vanilla_commands(
+        &mut self,
+        roots: &mut Vec<mod_api::Answered<String>>,
+    ) {
+        self.fire_replace_vanilla_commands(roots);
+    }
     /// Asked at world open before functions compile, on each reload and data pack change,
     /// and after `native_refresh_commands`. No player or hub needs to exist yet; starting
     /// the hub reuses the session registration. Every player's chat box completes them

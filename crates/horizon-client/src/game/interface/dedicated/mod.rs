@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(in crate::game) mod ban_screen;
 mod biome_regions;
 mod missing_mods;
 mod safe_mode;
@@ -1023,21 +1024,34 @@ impl Lists {
             .any(|p| id.starts_with(p.as_str()))
     }
     /// PlayerList.canPlayerLogin before the player count.
-    fn can_login(&mut self, address: std::net::SocketAddr, user: &NameAndId) -> Option<Tag> {
+    #[cfg(test)]
+    pub(crate) fn can_login(
+        &mut self,
+        address: std::net::SocketAddr,
+        user: &NameAndId,
+    ) -> Option<Tag> {
+        self.login_refusal(address, user).map(|(text, _)| text)
+    }
+
+    /// PlayerList.canPlayerLogin before the player count: vanilla's text, and the ban when a ban
+    /// refused the login (`player_login_refused` may change its text).
+    fn login_refusal(
+        &mut self,
+        address: std::net::SocketAddr,
+        user: &NameAndId,
+    ) -> Option<(Tag, Option<ban_screen::Ban>)> {
         if self.bans.contains(user)
             && let Some(ban) = self.bans.get(user).cloned()
         {
-            return Some(ban_message(&ban));
+            return Some((ban_message(&ban), Some(ban_screen::Ban::Player(ban))));
         }
         if !self.whitelisted(user) {
-            return Some(translatable("multiplayer.disconnect.not_whitelisted", &[]));
+            return Some((
+                translatable("multiplayer.disconnect.not_whitelisted", &[]),
+                None,
+            ));
         }
-        let entries = self.ip_bans.entries();
-        let key =
-            ip_ban_key(entries.iter().map(|e| e.user.as_str()), address.ip()).map(str::to_owned);
-        if let Some(ip) = key
-            && let Some(ban) = self.ip_bans.get(&ip).cloned()
-        {
+        if let Some(ban) = ip_ban(&mut self.ip_bans, address.ip()) {
             let mut reason = translatable_tag(
                 "multiplayer.disconnect.banned_ip.reason",
                 vec![ban_reason(&ban.reason)],
@@ -1051,24 +1065,38 @@ impl Lists {
                     ),
                 );
             }
-            return Some(reason);
+            return Some((reason, Some(ban_screen::Ban::Ip(ban))));
         }
         None
     }
 }
 
-/// The `banned-ips.json` key that bans `ip`: its own text or another spelling of the same address, as a
-/// file written by vanilla has it (Java writes `::1` as `0:0:0:0:0:0:0:1`) or an IPv4 address in its
-/// `::ffff:` form. Keys that are not addresses never match.
-fn ip_ban_key<'a>(
+/// The `banned-ips.json` keys that ban `ip`: its own text and other spellings of the same address, as
+/// a file written by vanilla has them (Java writes `::1` as `0:0:0:0:0:0:0:1`) or an IPv4 address in
+/// its `::ffff:` form. Keys that are not addresses never match.
+pub(super) fn ip_ban_keys<'a>(
     keys: impl IntoIterator<Item = &'a str>,
     ip: std::net::IpAddr,
-) -> Option<&'a str> {
+) -> impl Iterator<Item = &'a str> {
     let ip = ip.to_canonical();
-    keys.into_iter().find(|key| {
+    keys.into_iter().filter(move |key| {
         key.parse::<std::net::IpAddr>()
             .is_ok_and(|k| k.to_canonical() == ip)
     })
+}
+
+/// The ban in force on `ip`, whichever spelling its entry has: of several, the longest (one for
+/// good first). `get` drops the ended ones on the way, so one of them never hides another.
+pub(super) fn ip_ban(ip_bans: &mut IpBanList, ip: std::net::IpAddr) -> Option<BanEntry<String>> {
+    let keys: Vec<String> = {
+        let entries = ip_bans.entries();
+        ip_ban_keys(entries.iter().map(|e| e.user.as_str()), ip)
+            .map(str::to_owned)
+            .collect()
+    };
+    keys.iter()
+        .filter_map(|key| ip_bans.get(key).cloned())
+        .max_by_key(|ban| (ban.expires.is_none(), ban.expires))
 }
 
 /// DedicatedServerProperties.LEGACY_PRESET_NAMES: the old `level-type`
@@ -1362,6 +1390,8 @@ impl Game<'_> {
             .get()
             .and_then(|m| m.lock().unwrap().take())
             .ok_or("dedicated server not prepared")?;
+        // Who gets a vanilla root two mods take over, before the world's commands are built.
+        self.native_commands.overrides = crate::game::native_server::command_overrides(&props.raw);
         // Main's WorldLoader: a new world's dimensions come from
         // server.properties before the server starts.
         let world_dir = std::env::current_dir()?.join(&universe).join(&level_name);
@@ -1531,6 +1561,11 @@ impl Game<'_> {
         if let Some(safe_mode) = safe_mode {
             safe_mode.keep(self.fns.enabled());
         }
+        // Two mods take over one vanilla root and no `command-override` line picks one.
+        let conflicts = self.native_commands.conflicts();
+        if !conflicts.is_empty() {
+            return Err(conflicts.join("; ").into());
+        }
         if new_world {
             self.level.hardcore = props.hardcore;
         }
@@ -1574,7 +1609,15 @@ impl Game<'_> {
                 id: uuid,
                 name: name.to_owned(),
             };
-            gate_lists.lock().unwrap().can_login(address, &user)
+            let refusal = gate_lists.lock().unwrap().login_refusal(address, &user);
+            let (text, ban) = refusal?;
+            // The lists are free again: a mod's `player_login_refused` may read them.
+            Some(match ban {
+                Some(ban) => {
+                    ban_screen::BAN_SCREEN.text(&user, address.ip(), ban, text, ban_screen::WAIT)
+                }
+                None => text,
+            })
         });
         let bypass_lists = lists.clone();
         // DedicatedServer's constructor: `enable-code-of-conduct` reads the
@@ -2155,12 +2198,17 @@ impl Game<'_> {
     }
 
     /// Network players `BanIpCommands` and the management service disconnect for an address.
-    fn ip_ban_players(&self, ip: &str) -> Vec<u128> {
+    pub(super) fn ip_ban_players(&self, ip: &str) -> Vec<u128> {
+        // By the canonical address, as the login check finds a ban: a client on
+        // `::ffff:192.0.2.1` is on `192.0.2.1`.
+        let Ok(ip) = ip.parse::<std::net::IpAddr>().map(|ip| ip.to_canonical()) else {
+            return Vec::new();
+        };
         self.lan.as_ref().map_or_else(Vec::new, |h| {
             h.hub
                 .guests
                 .iter()
-                .filter(|g| g.participates_online() && g.address.ip().to_string() == ip)
+                .filter(|g| g.participates_online() && g.address.ip().to_canonical() == ip)
                 .map(|g| g.uuid)
                 .collect()
         })
@@ -2349,6 +2397,13 @@ impl Game<'_> {
             return;
         };
         let rest: Vec<&str> = words.collect();
+        // A vanilla root a mod took over (`replace_vanilla_commands`) skips the console's own
+        // commands below and goes to the dispatcher, where the mod's command is.
+        let command = if self.native_commands.taken(command).is_some() {
+            ""
+        } else {
+            command
+        };
         let lit = |s: &str| Text::literal(s.to_owned());
         #[cfg(feature = "state-digest")]
         if command == "digest-sync" {
@@ -3193,7 +3248,6 @@ mod tests {
     /// whatever its spelling; other addresses and keys that are no address do not.
     #[test]
     fn an_ip_ban_matches_the_address_not_its_spelling() {
-        use super::ip_ban_key;
         let keys = [
             "203.0.113.7",
             "0:0:0:0:0:0:0:1",
@@ -3201,6 +3255,7 @@ mod tests {
             "not an address",
         ];
         let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        let ip_ban_key = |keys: [&'static str; 4], ip| super::ip_ban_keys(keys, ip).next();
         assert_eq!(ip_ban_key(keys, ip("203.0.113.7")), Some("203.0.113.7"));
         assert_eq!(
             ip_ban_key(keys, ip("::ffff:203.0.113.7")),
@@ -3658,6 +3713,53 @@ mod tests {
         assert!(lists.bans.remove(&steve));
         assert!(lists.can_login(address, &steve).is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The login check asks every spelling of the address: an ended entry in one doesn't hide a
+    /// ban for good in another.
+    #[test]
+    fn an_ended_spelling_of_an_address_still_refuses_its_login() {
+        use super::{BanEntry, BanList, Lists, NameAndId};
+        use horizon_server_files::duration::now_millis;
+        for (ended, forever) in [
+            ("::ffff:203.0.113.7", "203.0.113.7"),
+            ("0:0:0:0:0:0:0:1", "::1"),
+        ] {
+            let dir =
+                std::env::temp_dir().join(format!("horizon-ip-spellings-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let mut lists = Lists {
+                ops: super::OpList::new(dir.join("ops.json")),
+                white: super::WhiteList::new(dir.join("whitelist.json")),
+                bans: BanList::new(dir.join("banned-players.json")),
+                ip_bans: super::IpBanList::new(dir.join("banned-ips.json")),
+                use_whitelist: false,
+                enforce_whitelist: false,
+                op_level: 4,
+                player_idle_timeout: 0,
+                stop: false,
+                autosave: true,
+                whitelist_bypass: Vec::new(),
+            };
+            let ip_ban = |address: &str, expires: Option<i64>| {
+                BanEntry::new(address.to_owned(), None, expires, None)
+            };
+            lists
+                .ip_bans
+                .add(ip_ban(ended, Some(now_millis() - 60_000)));
+            lists.ip_bans.add(ip_ban(forever, None));
+            let eve = NameAndId {
+                id: 5,
+                name: "Eve".into(),
+            };
+            let address = std::net::SocketAddr::new(ended.parse().unwrap(), 25565);
+            assert!(
+                lists.can_login(address, &eve).is_some(),
+                "{ended} / {forever}"
+            );
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 }
 

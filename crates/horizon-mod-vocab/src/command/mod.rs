@@ -248,6 +248,7 @@ impl CommandInfo {
 pub(crate) mod command_argument;
 pub(crate) mod console;
 pub(crate) mod entity_selector;
+pub(crate) mod owners;
 pub(crate) mod reply;
 pub(crate) mod suggestion;
 pub(crate) mod types;

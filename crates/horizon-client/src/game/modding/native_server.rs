@@ -34,7 +34,7 @@ use argument_kinds::{
     parser, positional_value, resource_parser,
 };
 use mod_api::__private::game::*;
-pub(super) use registered_commands::NativeCommandState;
+pub(super) use registered_commands::{NativeCommandState, command_overrides};
 // Their old home, for mixin code that names them here.
 use horizon_client::{
     command::{Arg, ArgType, Context, Dispatcher},
@@ -2427,8 +2427,15 @@ impl Game<'_> {
         let origin = self.native_command_origin(self.ui.registries.permission)?;
         let mut ran = false;
         let outer = std::mem::replace(&mut self.exec.native_command_raw, raw);
+        // A vanilla root a mod took over runs in that mod only.
+        let owner = command
+            .literals
+            .first()
+            .and_then(|root| self.native_commands.taken(root));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.native_run_mod_command(&origin, &command, &mut ran)
+            mod_api::__private::with_run_owner(owner, || {
+                self.native_run_mod_command(&origin, &command, &mut ran)
+            })
         }));
         self.exec.native_command_raw = outer;
         result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));

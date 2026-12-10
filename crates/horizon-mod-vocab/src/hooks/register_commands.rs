@@ -9,7 +9,8 @@ pub trait Hooks {
     /// on each `/reload` and data pack change, so a command you stop pushing is refused by the
     /// next functions loaded; and after a mod calls `host.commands().refresh_commands()`.
     /// Every player's chat box completes them as vanilla's, within their level. A
-    /// name vanilla has is left out. Each executable usage keeps its own
+    /// name vanilla has is left out, unless your mod took that root over on a dedicated server
+    /// (`replace_vanilla_commands`). Each executable usage keeps its own
     /// permission level; a lower-level child only opens traversal through a
     /// shared prefix, not execution of that prefix. An argument's kind is one
     /// of `word`, `text`, `integer`, `number`, `boolean`, `player`, `item`,
@@ -22,6 +23,7 @@ pub trait Hooks {
         side = "server",
         contract = "collect",
         out = "commands",
+        collect_validator = "crate::command::owners::own_usages",
         neoforge = "RegisterCommandsEvent",
         version = 2
     )]

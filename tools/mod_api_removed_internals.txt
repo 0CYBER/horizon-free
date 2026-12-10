@@ -113,3 +113,5 @@ horizon_client_lib::lan::hub::HostEvent::ChatFiltered::place  #21255
 horizon_client_lib::lan::hub::HostEvent::ChatFiltered::sender  #21255
 horizon_client_lib::lan::hub::HostEvent::ChatFiltered::text  #21255
 horizon_client_lib::lan::hub::chat_filter  #21255
+horizon_client::game::dedicated::Lists::can_login  #21259
+horizon_client::game::dedicated::ip_ban_key  #21259

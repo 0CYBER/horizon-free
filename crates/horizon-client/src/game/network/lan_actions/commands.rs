@@ -39,12 +39,16 @@ impl Game<'_> {
         if self.guest_message_command(conn, command, signed.as_ref()) {
             return;
         }
-        // ListPlayersCommand needs no permission and lists every player.
+        // ListPlayersCommand needs no permission and lists every player. A mod that took `list`
+        // over (`replace_vanilla_commands`) answers it instead, as every other path asks.
         let words: Vec<&str> = command.split(' ').collect();
         let Some(host) = self.lan.as_ref() else {
             return;
         };
-        if words[0] == "list" && (words.len() == 1 || words[1..] == ["uuids"]) {
+        if words[0] == "list"
+            && (words.len() == 1 || words[1..] == ["uuids"])
+            && self.native_commands.taken("list").is_none()
+        {
             let content = host.hub.list_reply(words.len() == 2);
             host.hub.send_to(
                 conn,
