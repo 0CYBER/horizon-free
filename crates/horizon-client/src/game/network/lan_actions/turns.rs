@@ -1,5 +1,35 @@
 use super::*;
 
+thread_local! {
+    /// Name buffers of finished turns, for the next turn's `lan_acting_name` (`acting_name`, `keep_name`): a turn
+    /// copied the guest's name into a new `String` and dropped it at its end.
+    static NAME_BUFFERS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The most buffers kept (the turns nest only a few deep).
+const NAME_BUFFERS_KEPT: usize = 16;
+
+/// A copy of `name` for the acting name of a turn, in the buffer of an earlier turn's when there is one.
+fn acting_name(name: &str) -> String {
+    match NAME_BUFFERS.with_borrow_mut(Vec::pop) {
+        Some(mut buffer) => {
+            buffer.clear();
+            buffer.push_str(name);
+            buffer
+        }
+        None => name.to_owned(),
+    }
+}
+
+/// A turn's acting name is done with: its buffer waits for the next turn.
+fn keep_name(name: String) {
+    NAME_BUFFERS.with_borrow_mut(|buffers| {
+        if buffers.len() < NAME_BUFFERS_KEPT {
+            buffers.push(name);
+        }
+    });
+}
+
 impl Game<'_> {
     /// Run `f` as the guest `conn`: the host's player state is swapped for theirs.
     /// Returns `None` if the guest is missing or already active in a nested turn.
@@ -409,7 +439,7 @@ impl Game<'_> {
         let known_movement = std::mem::replace(&mut self.known_movement, Vec3::new(x, y, z));
         let acting = (
             self.lan_acting.replace(conn),
-            self.lan_acting_name.replace(g.name.clone()),
+            self.lan_acting_name.replace(acting_name(&g.name)),
             self.lan_acting_uuid.replace(g.uuid),
             self.lan_acting_permission.replace(g.permission),
             self.lan_acting_entity.replace(g.entity_id as u32),
@@ -820,6 +850,10 @@ impl Game<'_> {
         }
         host.hub.guests[i].residency.extract();
         self.hook.begin_loan();
+        // The guest's name buffer waits for the next turn (the outer name comes back).
+        if let Some(name) = self.lan_acting_name.take() {
+            keep_name(name);
+        }
         (
             self.lan_acting,
             self.lan_acting_name,
@@ -1221,3 +1255,25 @@ impl Game<'_> {
 #[cfg(test)]
 #[path = "tests/crash_teardown_tests.rs"]
 mod crash_teardown_tests;
+
+#[cfg(test)]
+mod name_buffer_tests {
+    use super::{acting_name, keep_name};
+
+    /// The copy is the name whatever buffer it is made in, and a kept buffer is the next copy's (its allocation: no
+    /// new one for a name that fits).
+    #[test]
+    fn a_kept_buffer_is_the_next_names() {
+        let first = acting_name("LongerName_1234");
+        assert_eq!(first, "LongerName_1234");
+        let at = first.as_ptr();
+        keep_name(first);
+        let second = acting_name("Name_2");
+        assert_eq!(second, "Name_2");
+        assert_eq!(second.as_ptr(), at, "the kept buffer is reused");
+        keep_name(second);
+        let third = acting_name("Name_3");
+        assert_eq!(third, "Name_3");
+        assert_eq!(third.as_ptr(), at);
+    }
+}
