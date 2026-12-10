@@ -247,6 +247,62 @@ fn villager_overlapping_poi_publishes_zero_entries() {
         &["OverlappingPoi", "assembler"],
     );
 }
+/// The engineer with a work sound: #21438, a vanilla event was refused because the check
+/// read `sounds.json` from the server resource root, which holds no sound events.
+struct Sounding {
+    engineer: Engineer,
+    sound: &'static str,
+}
+#[mod_api::__subscriptions]
+impl Hooks for Sounding {
+    fn register_villager_professions(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterVillagerProfessionsEvent<'_>,
+    ) {
+        let mut value = definition();
+        value.key = ProfessionKey(Identifier::parse(self.engineer.key).unwrap());
+        value.work_sound = Some(Identifier::parse(self.sound).unwrap());
+        event.professions.register(value);
+    }
+    fn data_pack_files(&self, host: &mut dyn ServerHost, event: &mut DataPackFilesEvent<'_>) {
+        self.engineer.data_pack_files(host, event);
+    }
+}
+fn sounding(sound: &'static str) -> mod_api::Mods {
+    vec![ModEntry::new(
+        "engineer",
+        Box::new(Sounding {
+            engineer: Engineer {
+                valid: Arc::new(AtomicBool::new(true)),
+                key: "test:engineer",
+            },
+            sound,
+        }),
+    )]
+    .into()
+}
+#[test]
+#[ignore = "daily"]
+fn villager_vanilla_work_sound_registers() {
+    fixture(
+        sounding("minecraft:entity.villager.work_toolsmith"),
+        assert_engineer_acquisition,
+    );
+}
+#[test]
+#[ignore = "daily"]
+fn villager_mod_namespace_work_sound_registers() {
+    fixture(sounding("test:engineer.work"), assert_engineer_acquisition);
+}
+#[test]
+#[ignore = "daily"]
+fn villager_unknown_vanilla_work_sound_publishes_zero_entries() {
+    refused(
+        sounding("minecraft:entity.villager.work_engineer"),
+        &["UnknownSound", "minecraft:entity.villager.work_engineer"],
+    );
+}
 #[test]
 #[ignore = "daily"]
 fn villager_no_mods_world_retains_farmer_composter_and_five_levels() {

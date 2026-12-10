@@ -2686,11 +2686,14 @@ horizon-client game::villager_professions::tests::villager_failed_reload_keeps_p
 horizon-client game::villager_professions::tests::villager_game_load_resolves_saved_names_for_both_species_without_reroll lib daily resources
 horizon-client game::villager_professions::tests::villager_game_missing_mod_keeps_both_species_unresolved_and_offers_untouched lib daily resources
 horizon-client game::villager_professions::tests::villager_load_world_save_dir_preserves_custom_workstation lib daily resources
+horizon-client game::villager_professions::tests::villager_mod_namespace_work_sound_registers lib daily resources
 horizon-client game::villager_professions::tests::villager_native_slots_ignore_declaring_mod_order lib daily resources
 horizon-client game::villager_professions::tests::villager_no_mods_world_retains_farmer_composter_and_five_levels lib daily resources
 horizon-client game::villager_professions::tests::villager_overlapping_poi_publishes_zero_entries lib daily resources
 horizon-client game::villager_professions::tests::villager_registered_profession_keeps_a_guest_trade_screen_valid lib daily resources
 horizon-client game::villager_professions::tests::villager_reserved_profession_publishes_zero_entries lib daily resources
+horizon-client game::villager_professions::tests::villager_unknown_vanilla_work_sound_publishes_zero_entries lib daily resources
+horizon-client game::villager_professions::tests::villager_vanilla_work_sound_registers lib daily resources
 horizon-client game::villager_professions::tests::villager_wasm_engineer_declaration_resolves_with_assembler lib daily resources
 horizon-client game::villager_professions::tests::villager_wasm_slots_ignore_declaring_mod_order lib daily resources
 horizon-client game::villagers::birth_tests::rejected_birth_leaves_bed_free_and_parents_resting lib daily resources

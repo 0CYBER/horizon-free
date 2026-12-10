@@ -4,7 +4,6 @@ use mod_api::__private::game::RegistrationContextNew;
 impl Game<'_> {
     pub(super) fn prepare_professions(
         &self,
-        root: &std::path::Path,
         items: &Items,
         stations: &mut horizon_client::stations::StationData,
     ) -> Result<()> {
@@ -56,36 +55,41 @@ impl Game<'_> {
                 .join(", ");
             format!("{owners}: {reason}")
         })?;
-        let mut candidate =
-            horizon_client::mobs::villager::ResolvedProfessions::prepare(
-                declarations.clone(),
-                |kind, id| {
-                    let name = id.to_string();
-                    match kind {
-                        "poi" => pois.resolve(&name).is_some(),
-                        "trade_set" => stations.trades.sets.contains_key(&name),
-                        "item" => items.get(&name).is_some(),
-                        "block" => self.pack.assets.registry.default_state(&name).is_some(),
-                        "sound" => std::fs::read(
-                            root.join("assets").join(id.namespace()).join("sounds.json"),
-                        )
-                        .ok()
-                        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                        .is_some_and(|events| events.get(id.path()).is_some()),
-                        _ => false,
+        let mut candidate = horizon_client::mobs::villager::ResolvedProfessions::prepare(
+            declarations.clone(),
+            |kind, id| {
+                let name = id.to_string();
+                match kind {
+                    "poi" => pois.resolve(&name).is_some(),
+                    "trade_set" => stations.trades.sets.contains_key(&name),
+                    "item" => items.get(&name).is_some(),
+                    "block" => self.pack.assets.registry.default_state(&name).is_some(),
+                    // A vanilla sound event must be one the game has; a mod's sound events
+                    // live in its client resources (`assets/<ns>/sounds.json` in its own
+                    // package), which the server doesn't read, so they pass, as a native
+                    // mod's explosion sound does (`native_sound_known`).
+                    "sound" => {
+                        id.namespace() != "minecraft"
+                            || items
+                                .component_registry
+                                .ids("minecraft:sound_event")
+                                .iter()
+                                .any(|known| known == &name)
                     }
-                },
+                    _ => false,
+                }
+            },
+        )
+        .map_err(|errors| {
+            format!(
+                "villager professions refused: {}",
+                errors
+                    .iter()
+                    .map(|error| profession_refusal(error, declarations))
+                    .collect::<Vec<_>>()
+                    .join("; ")
             )
-            .map_err(|errors| {
-                format!(
-                    "villager professions refused: {}",
-                    errors
-                        .iter()
-                        .map(|error| profession_refusal(error, declarations))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                )
-            })?;
+        })?;
         if !declarations.is_empty() {
             candidate.workstation_pois = (0..self.pack.assets.registry.len())
                 .map(|index| {

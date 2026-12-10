@@ -494,7 +494,7 @@ impl Game<'_> {
                     (&sources, &recipes),
                 )
             });
-            self.prepare_professions(root, &items, &mut stations)?;
+            self.prepare_professions(&items, &mut stations)?;
             (
                 Arc::new(recipes),
                 Arc::new(stations),
