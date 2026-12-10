@@ -115,6 +115,11 @@ pub const MAX_TEXTURES: usize = 8;
 pub const MAX_TEXTURE_SIZE: u32 = 2048;
 /// `[[lights]]` entries a manifest may declare.
 pub const MAX_LIGHTS: usize = 256;
+/// `[[entity_materials]]` entries a manifest may declare.
+pub const MAX_ENTITY_MATERIALS: usize = 64;
+/// The highest `[[entity_materials]]` id: the 16 bits the entity entries keep it in (from bit 16
+/// of their flags, above the tier's 8).
+pub const MAX_ENTITY_MATERIAL_ID: u32 = 65535;
 /// `[[particle_lights]]` entries a manifest may declare.
 pub const MAX_PARTICLE_LIGHTS: usize = 32;
 /// Sprite tags a pack may declare: the bits of `MaterialInput.tags`.
@@ -176,6 +181,9 @@ pub struct Manifest {
     /// Particles that join the frame's coloured lights (`MaterialInput.colored_light`): the first
     /// entry naming a particle wins.
     pub particle_lights: Vec<ParticleLight>,
+    /// `EntityInput.entity_material` by the entity's type, block entity's block, or item id: the
+    /// first entry with a matching pattern wins (`entity_material`).
+    pub entity_materials: Vec<EntityMaterial>,
     pub budget: Budget,
     /// When the material stage's water mirror (`reflection`) is drawn.
     pub reflection: Option<Reflection>,
@@ -354,6 +362,42 @@ pub struct ParticleLight {
     pub particles: Vec<String>,
     pub color: [f32; 3],
     pub reach: f32,
+}
+
+/// `[[entity_materials]]`: `EntityInput.entity_material` is `id` on the entities of the types
+/// `entities` names, the block entities of the blocks `block_entities` names and the items
+/// `items` names.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EntityMaterial {
+    /// 1 to `MAX_ENTITY_MATERIAL_ID`: 0 is the id of what no entry names.
+    pub id: u32,
+    /// Entity types such as `minecraft:spider` (the namespace defaults to `minecraft`), each with
+    /// any number of `*` matching any run of characters.
+    #[serde(default)]
+    pub entities: Vec<String>,
+    /// Blocks such as `minecraft:chest` or `*_sign`, as `entities`.
+    #[serde(default)]
+    pub block_entities: Vec<String>,
+    /// Items such as `minecraft:diamond_sword` or `*_ingot`, as `entities`.
+    #[serde(default)]
+    pub items: Vec<String>,
+}
+
+/// The `id` of the first of `materials` naming `name` (`namespace:path`) as what `kind` draws,
+/// numbered as `EntityInput.kind`: an entity type (0), a block entity's block (1) or an item (2);
+/// 0 when none does, and for every other kind.
+pub fn entity_material(materials: &[EntityMaterial], name: &str, kind: u32) -> u32 {
+    let names = |m: &EntityMaterial| {
+        let patterns = match kind {
+            0 => &m.entities,
+            1 => &m.block_entities,
+            2 => &m.items,
+            _ => return false,
+        };
+        patterns.iter().any(|pattern| sprite_matches(pattern, name))
+    };
+    materials.iter().find(|m| names(m)).map_or(0, |m| m.id)
 }
 
 /// `[[lights]]`: the colour of the block light from some blocks, as the material stage reads
@@ -628,6 +672,8 @@ struct Raw {
     lights: Vec<LightColor>,
     #[serde(default)]
     particle_lights: Vec<ParticleLight>,
+    #[serde(default)]
+    entity_materials: Vec<EntityMaterial>,
     #[serde(default)]
     budget: RawBudget,
     reflection: Option<Reflection>,
@@ -1248,6 +1294,31 @@ impl Manifest {
         {
             return Err(err("a [[lights]] entry needs blocks".into()));
         }
+        if !raw.entity_materials.is_empty() && raw.entity.is_none() {
+            return Err(err(
+                "no stage reads the entity materials: give it an [entity]".into(),
+            ));
+        }
+        if raw.entity_materials.len() > MAX_ENTITY_MATERIALS {
+            return Err(err(format!(
+                "{} [[entity_materials]]; a pack may declare {MAX_ENTITY_MATERIALS}",
+                raw.entity_materials.len()
+            )));
+        }
+        for m in &raw.entity_materials {
+            if !(1..=MAX_ENTITY_MATERIAL_ID).contains(&m.id) {
+                return Err(err(format!(
+                    "[[entity_materials]] id {} is not in 1..={MAX_ENTITY_MATERIAL_ID}",
+                    m.id
+                )));
+            }
+            let mut patterns = m.entities.iter().chain(&m.block_entities).chain(&m.items);
+            if patterns.clone().next().is_none() || patterns.any(String::is_empty) {
+                return Err(err(
+                    "an [[entity_materials]] entry needs entities, block_entities or items".into(),
+                ));
+            }
+        }
         let gpu_ms = match raw.budget.gpu_ms {
             Some(ms) if !(ms > 0.0 && ms <= f64::from(MAX_GPU_MS)) => {
                 return Err(err(format!(
@@ -1398,6 +1469,7 @@ impl Manifest {
             textures,
             lights: raw.lights,
             particle_lights: raw.particle_lights,
+            entity_materials: raw.entity_materials,
             budget: Budget { gpu_ms },
             reflection: raw.reflection,
             shadow: raw.shadow,

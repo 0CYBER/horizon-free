@@ -6092,7 +6092,13 @@ impl Game<'_> {
             // and disables their per-section GPU cache. Shader packs still need
             // per-entity span marks, so they keep the callback path.
             let block_entities = out.len();
-            if has_pack {
+            // A Horizon pack naming block entities in `[[entity_materials]]` needs them marked one
+            // by one too (`mark_block_entity`), so they skip the GPU cache.
+            let marked = self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.native_block_entity_materials());
+            if has_pack || marked {
                 let section_revision = |pos| r.block_entity_section_revision(pos);
                 static_block_entity_stats = if let Some(shadow_only_at) = &shadow_only_at {
                     let visible = camera_list.into_iter().chain(shadow_only.iter().copied());
@@ -6253,6 +6259,8 @@ impl Game<'_> {
             let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
             let start = out.len();
             self.mark_motion(start, Self::MOTION_OBJECT | u64::from(f.id));
+            // Each its own run: the group's mark above reaches only the first.
+            self.mark_entity_material(start, "minecraft:falling_block", false);
             self.falling_model_vertices(f.state, f.start_pos, o, packed, &mut out);
             let tint = horizon_client::mobs::render::abgr(tint);
             for vertex in &mut out[start..] {
@@ -6408,6 +6416,8 @@ impl Game<'_> {
                         glint_uv: [0.0, 0.0],
                     });
                 }
+                // Each orb is a run of its own: the group's mark reaches only the first.
+                self.mark_entity_material(out.len() - 4, "minecraft:experience_orb", false);
                 self.lit_entity(out.len() - 4..out.len());
             }
         }

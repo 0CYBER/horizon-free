@@ -147,6 +147,19 @@ impl CheckedStage {
         })
     }
 
+    /// Whether `EntityInput` has `entity_material` (`inputs::ENTITY_MATERIAL`): its pack's files
+    /// name it (`stages::names_entity_material`), so the renderer's constructor passes it.
+    pub fn entity_material(&self) -> bool {
+        self.module.types.iter().any(|(_, t)| match &t.inner {
+            naga::TypeInner::Struct { members, .. } => {
+                t.name.as_deref() == Some("EntityInput")
+                    && (members.iter())
+                        .any(|m| m.name.as_deref() == Some(crate::inputs::ENTITY_MATERIAL.name))
+            }
+            _ => false,
+        })
+    }
+
     /// Whether the stage's input has its light-source fields (`inputs::light_source`): its
     /// pack's files name one (`stages::names_light_source`), so the renderer's constructor of
     /// it passes them.

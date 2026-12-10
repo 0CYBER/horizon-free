@@ -85,6 +85,8 @@ pub struct Metadata {
     pub particle_lights: Vec<horizon_shader_api::manifest::ParticleLight>,
     /// `[[lights]]`, for the colour of held and dropped items' light.
     pub light_colors: Vec<horizon_shader_api::manifest::LightColor>,
+    /// `[[entity_materials]]`, for `EntityInput.entity_material`.
+    pub entity_materials: Vec<horizon_shader_api::manifest::EntityMaterial>,
 }
 
 impl Metadata {
@@ -93,6 +95,7 @@ impl Metadata {
             name: report.manifest.name.clone(),
             particle_lights: report.manifest.particle_lights.clone(),
             light_colors: report.manifest.lights.clone(),
+            entity_materials: report.manifest.entity_materials.clone(),
         }
     }
 }

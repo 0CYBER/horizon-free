@@ -1980,6 +1980,8 @@ pub struct Renderer {
     entity_batch: EntityBatch,
     /// Ordinary entity models posed on the GPU; `None` without compute shaders.
     entity_skin: Option<entity_skin::EntitySkin>,
+    /// The entity buffer's per-quad `[[entity_materials]]` ids, for an entity stage that reads them.
+    entity_quads: native_entity::EntityQuads,
     group: wgpu::BindGroup,
     fluid_group: wgpu::BindGroup,
     fluid_sampler: wgpu::Sampler,
@@ -5271,6 +5273,7 @@ impl Renderer {
             static_entity_index_quads,
             entity_batch: EntityBatch::default(),
             entity_skin,
+            entity_quads: Default::default(),
             group,
             fluid_group,
             fluid_sampler,
@@ -7596,6 +7599,23 @@ impl Renderer {
     /// The running Horizon pack's name, from its manifest.
     pub fn native_pack_name(&self) -> Option<&str> {
         self.pack_metadata.as_ref().map(|pack| pack.name.as_str())
+    }
+    /// The running Horizon pack's `[[entity_materials]]` id for `name` as what `kind` draws (an
+    /// entity type, a block entity's block, an item); 0 without one.
+    pub fn native_entity_material(&self, name: &str, kind: native_entity::EntityKind) -> u32 {
+        self.pack_metadata.as_ref().map_or(0, |pack| {
+            let materials = &pack.entity_materials;
+            horizon_shader_api::manifest::entity_material(materials, name, kind as u32)
+        })
+    }
+    /// The running Horizon pack names block entities in `[[entity_materials]]`: they are drawn
+    /// one by one each frame then, for their ids, rather than kept on the GPU.
+    pub fn native_block_entity_materials(&self) -> bool {
+        (self.pack_metadata.as_ref()).is_some_and(|pack| {
+            pack.entity_materials
+                .iter()
+                .any(|m| !m.block_entities.is_empty())
+        })
     }
     /// `screenshot-sequence`: waits (30 seconds at most) for the frame just drawn to finish on
     /// the GPU, and takes the centre depth a `shaders/` pack copied in it, which its next frame
@@ -10815,6 +10835,22 @@ impl Renderer {
                 );
             }
         }
+        let reads_materials = (self.external.as_deref())
+            .filter(|_| !frame.title)
+            .and_then(|n| n.entity_layers())
+            .is_some_and(|e| e.materials);
+        if reads_materials {
+            // `dispatch` left the skin's ids for this frame where it ran: a frame without one
+            // poses nothing (`posed` 0).
+            let skin_ids = self.entity_skin.as_ref().map_or(&[][..], |s| &s.quad_ids);
+            self.entity_quads.write(
+                &self.device,
+                &mut self.uploads,
+                &mut encoder,
+                (skin_ids, posed / 4),
+                &self.entity_batch.quad_ids,
+            );
+        }
         let static_sections = frame.static_block_entities;
         let mut static_bytes_uploaded = 0;
         let catalog_revision = frame.static_block_entity_stats.snapshot_revision;
@@ -12537,6 +12573,7 @@ impl Renderer {
                     entity_stage,
                     &self.static_entity_pipeline,
                     true,
+                    self.entity_quads.group(),
                 );
                 pass.set_bind_group(0, &self.entity_group, &[]);
                 pass.set_bind_group(1, &self.static_entity_group, &[]);
@@ -12570,6 +12607,7 @@ impl Renderer {
                     entity_stage.filter(|e| !prepared || e.surface.is_none()),
                     &self.entity_pipeline,
                     false,
+                    self.entity_quads.group(),
                 );
                 pass.set_bind_group(0, &self.entity_group, &[]);
                 pass.set_vertex_buffer(0, self.entity_buffer.slice(..));

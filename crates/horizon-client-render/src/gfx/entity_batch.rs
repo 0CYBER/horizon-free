@@ -183,6 +183,9 @@ pub(super) struct EntityBatch {
     /// For a native pack's `[entity]` stage (`native_entity.rs`) and the ray scene's entity
     /// layer: the runs of the next `update`'s entities that they take.
     pub(super) kinds: EntityRuns,
+    /// Each quad of `combined`'s `[[entity_materials]]` id as the last `update` left it
+    /// (`EntityRuns::tags`): 0 outside the runs and for the other materials. Empty without runs.
+    pub(super) quad_ids: Vec<u32>,
     /// The ordinary quads, the improved transparency ones and the ray-only ones in `combined`,
     /// as (first quad, quads): the entity layer's geometries (gfx/rt/scene.rs).
     pub(super) ray_ranges: [(u32, u32); GEOMETRIES],
@@ -365,10 +368,12 @@ impl EntityBatch {
     /// translucent item an entity holds is Horizon's until items draw through the stage).
     /// `oit_first` is the first improved transparency quad in `combined`.
     fn tag_kinds(&mut self, oit_first: usize) {
+        self.quad_ids.clear();
         if self.kinds.is_empty() {
             return;
         }
         let combined = self.combined.as_chunks_mut::<4>().0;
+        self.quad_ids.resize(combined.len(), 0);
         // Each material's quads are together in `combined`, in the order the game drew them.
         for (material, first) in [(0, 0), (9, oit_first)] {
             if self.runs[material].is_empty() {
@@ -377,8 +382,10 @@ impl EntityBatch {
             let quads = self.runs[material]
                 .iter()
                 .flat_map(|&(first, count)| first..first + count);
-            let bits = self.kinds.bits(quads.map(|quad| quad as u32 * 4));
-            for (quad, bits) in combined[first..].iter_mut().zip(bits) {
+            let tags = self.kinds.tags(quads.map(|quad| quad as u32 * 4));
+            let ids = &mut self.quad_ids[first..];
+            for ((quad, (bits, id)), slot) in combined[first..].iter_mut().zip(tags).zip(ids) {
+                *slot = id;
                 if bits != 0 {
                     let extra = bits | RAY_ENTITY_QUAD;
                     for vertex in quad {

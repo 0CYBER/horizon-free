@@ -581,7 +581,7 @@ pub const SHADED_TINT: Field = Field {
 
 /// `input` with `SHADED_TINT` last where `shaded`.
 pub fn shaded(input: &Struct, shaded: bool) -> String {
-    declared(input, false, false, shaded)
+    declared(input, false, false, false, shaded)
 }
 
 /// `lit_tint`, in `MaterialInput` after its light-source fields and before `shaded_tint`, in a
@@ -631,14 +631,32 @@ pub fn light_source(input: &Struct) -> &'static [Field] {
     }
 }
 
-/// `input` with its `light_source` fields where `light_source`, `LIT_TINT` where `lit` (only
-/// `MaterialInput` has it), then `SHADED_TINT` where `shaded`.
-pub fn declared(input: &Struct, light_source: bool, lit: bool, shaded: bool) -> String {
+/// What a pack whose files name `entity_material` has in `EntityInput` after its own fields,
+/// before the light source's.
+pub const ENTITY_MATERIAL: Field = Field {
+    name: "entity_material",
+    ty: "u32",
+    doc: "Only in a pack whose files name `entity_material`: the `id` of the pack's first `[[entity_materials]]` entry naming what is drawn (an entity by its type, a block entity by its block, or an item by its id), 1..65535; 0 where none does.",
+};
+
+/// `input` with `ENTITY_MATERIAL` where `entity_material` (only `EntityInput` has it), its
+/// `light_source` fields where `light_source`, `LIT_TINT` where `lit` (only `MaterialInput` has
+/// it), then `SHADED_TINT` where `shaded`.
+pub fn declared(
+    input: &Struct,
+    entity_material: bool,
+    light_source: bool,
+    lit: bool,
+    shaded: bool,
+) -> String {
     let mut out = input.wgsl();
     out.truncate(out.len() - 2);
+    let entity = input.name == ENTITY_INPUT.name;
+    let material = (entity_material && entity).then_some(&ENTITY_MATERIAL);
     let more = (self::light_source(input).iter()).filter(|_| light_source);
     let lit = (lit && input.name == MATERIAL_INPUT.name).then_some(&LIT_TINT);
-    for f in more.chain(lit).chain(shaded.then_some(&SHADED_TINT)) {
+    let shaded = shaded.then_some(&SHADED_TINT);
+    for f in material.into_iter().chain(more).chain(lit).chain(shaded) {
         out += &format!("    {}: {},\n", f.name, f.ty);
     }
     out + "}\n"

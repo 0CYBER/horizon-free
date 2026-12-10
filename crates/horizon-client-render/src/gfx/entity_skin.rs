@@ -198,6 +198,9 @@ pub(super) struct EntitySkin {
     /// For a native pack's `[entity]` stage: the runs of the next frame's posed vertices that
     /// it lights (`Renderer::take_entity_runs`).
     pub(super) kinds: EntityRuns,
+    /// Each posed quad's `[[entity_materials]]` id as the last `dispatch` left it (`kinds`'
+    /// `EntityRuns::tags`), counted from the first posed vertex.
+    pub(super) quad_ids: Vec<u32>,
     /// The bind group and the buffers it binds (buffers compare by identity).
     group: Option<(wgpu::BindGroup, [wgpu::Buffer; 4])>,
 }
@@ -280,6 +283,7 @@ impl EntitySkin {
             },
             staged: Vec::new(),
             kinds: EntityRuns::default(),
+            quad_ids: Vec::new(),
             group: None,
         })
     }
@@ -354,6 +358,17 @@ impl EntitySkin {
         outline_base: u32,
     ) {
         let kinds = std::mem::take(&mut self.kinds);
+        self.quad_ids.clear();
+        if !kinds.is_empty() {
+            self.quad_ids.resize(frame.vertices as usize / 4, 0);
+            let tags = kinds.tags(frame.jobs.iter().map(|job| job.dst));
+            for (job, (_, id)) in frame.jobs.iter().zip(tags) {
+                let quads = (job.dst / 4) as usize..((job.dst + job.count) / 4) as usize;
+                if let Some(slots) = self.quad_ids.get_mut(quads) {
+                    slots.fill(id);
+                }
+            }
+        }
         let bits = kinds.bits(frame.jobs.iter().map(|job| job.dst));
         self.dispatch_jobs(
             device,

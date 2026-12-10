@@ -413,6 +413,9 @@ pub struct EntityLayers<'a> {
     /// `[entity] surface = true`: the surface target both pipelines write beside the colour,
     /// the one the material stage's solid terrain writes.
     pub surface: Option<&'a wgpu::TextureView>,
+    /// The stage names `EntityInput.entity_material`: both pipelines read the entity buffer's
+    /// per-quad ids at `native_entity::QUADS_GROUP` (`EntityQuads`).
+    pub materials: bool,
 }
 
 /// A section the grid may draw from this frame: its arena page, the base vertex of its solid
@@ -428,12 +431,14 @@ pub struct Near<'a> {
 }
 
 /// Sets the pipeline of the entity stream's ordinary quads, or of the `retained` block
-/// entities: the `stage`'s with the pack's frame at its group, else Horizon's `own`.
+/// entities: the `stage`'s with the pack's frame at its group (and the per-quad ids, `quads`,
+/// where it reads them), else Horizon's `own`.
 pub(super) fn set_entity_pipeline(
     pass: &mut wgpu::RenderPass<'_>,
     stage: Option<EntityLayers<'_>>,
     own: &wgpu::RenderPipeline,
     retained: bool,
+    quads: Option<&wgpu::BindGroup>,
 ) {
     let Some(stage) = stage else {
         return pass.set_pipeline(own);
@@ -444,6 +449,11 @@ pub(super) fn set_entity_pipeline(
         stage.entities
     });
     pass.set_bind_group(GROUP, stage.frame, &[]);
+    if stage.materials
+        && let Some(quads) = quads
+    {
+        pass.set_bind_group(super::native_entity::QUADS_GROUP, quads, &[]);
+    }
 }
 
 /// What the shadow camera sees of the terrain, for the game's draw lists: its view and

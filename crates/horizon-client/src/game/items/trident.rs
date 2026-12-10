@@ -1200,6 +1200,8 @@ impl Game<'_> {
             let packed = (u32::from(l >> 4) * 16) | ((u32::from(l & 15) * 16) << 8);
             let poses = Poses::new(model);
             let start = out.len();
+            // Each trident is a run of its own, past its flames: the group's mark reaches none.
+            self.mark_entity_material(start, "minecraft:trident", false);
             horizon_client::mobs::render::draw(
                 model,
                 base,

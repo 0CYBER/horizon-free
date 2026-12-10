@@ -761,6 +761,48 @@ fn reads_particle_lights_and_refuses_bad_ones() {
 }
 
 #[test]
+fn reads_entity_materials_and_refuses_bad_ones() {
+    use horizon_shader_api::manifest::entity_material;
+    let with = |entries: &str| {
+        format!(
+            "schema = 1\nid = \"t\"\nname = \"t\"\nversion = \"1\"\napi = \"0.2\"\n\
+             [entity]\nfile = \"e.wgsl\"\n{entries}"
+        )
+    };
+    let m = Manifest::parse(&with(
+        "[[entity_materials]]\nid = 2\nentities = [\"spider\", \"cave_spider\"]\n\
+         block_entities = [\"*_sign\"]\n\
+         [[entity_materials]]\nid = 7\nentities = [\"*\"]\n\
+         [[entity_materials]]\nid = 300\nitems = [\"*_ingot\"]\n",
+    ))
+    .unwrap();
+    let e = &m.entity_materials;
+    assert_eq!(entity_material(e, "minecraft:spider", 0), 2);
+    assert_eq!(entity_material(e, "minecraft:oak_sign", 1), 2);
+    // Entities, block entities and items are named apart; the first entry naming one wins.
+    assert_eq!(entity_material(e, "minecraft:chest", 1), 0);
+    assert_eq!(entity_material(e, "minecraft:zombie", 0), 7);
+    assert_eq!(entity_material(e, "minecraft:iron_ingot", 2), 300);
+    assert_eq!(entity_material(e, "minecraft:iron_ingot", 0), 7);
+    // The hand and particles have none.
+    assert_eq!(entity_material(e, "minecraft:iron_ingot", 4), 0);
+    let bad = [
+        ("id = 65536\nentities = [\"pig\"]", "not in 1..=65535"),
+        ("id = 0\nentities = [\"pig\"]", "not in 1..=65535"),
+        ("id = 1", "needs entities, block_entities or items"),
+    ];
+    for (entry, why) in bad {
+        let r = refused(&with(&format!("[[entity_materials]]\n{entry}\n")));
+        assert!(r.contains(why), "{r}");
+    }
+    let sky = format!(
+        "{}[[entity_materials]]\nid = 1\nentities = [\"pig\"]\n",
+        sample_text()
+    );
+    assert!(refused(&sky).contains("give it an [entity]"));
+}
+
+#[test]
 fn displacement_needs_the_material_stage_and_stays_in_range() {
     let with = |section: &str| format!("{}\n[displacement]\n{section}", sample_text());
     let d = Manifest::parse(&with(

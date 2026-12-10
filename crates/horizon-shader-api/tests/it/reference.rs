@@ -15,6 +15,7 @@ use std::path::Path;
 /// light-source fields.
 fn entries_of(kind: StageKind) -> String {
     let entries = lit_entries(&shaded_entries(kind.entries(), false), None);
+    let entries = horizon_shader_api::stages::entity_material_entries(&entries, None);
     light_source_entries(&entries, None)
 }
 

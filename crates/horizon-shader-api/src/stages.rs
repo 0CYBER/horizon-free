@@ -1633,7 +1633,7 @@ struct HorizonEntityIn {
     let input = EntityInput(horizon_decode_rgba(in.albedo), horizon_decode_rgba(in.tint),
         horizon_decode_rgba(in.overlay), horizon_decode(in.lightmap), horizon_decode(vec3<f32>(in.shade)).x,
         in.world, in.full_light != 0u, horizon_entity_normal(in.world), in.kind, vec3<f32>(0.0),
-        in.translucent != 0u, in.light, in.uv, in.position.xy / frame.resolution@light_source@);
+        in.translucent != 0u, in.light, in.uv, in.position.xy / frame.resolution@entity_material@@light_source@);
     return horizon_encode_rgba(entity(input).color);
 }
 ";
@@ -1742,7 +1742,7 @@ impl StageKind {
         );
         self.prelude_rays(
             tracing, rays, false, false, false, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false,
         )
     }
 
@@ -1774,6 +1774,7 @@ impl StageKind {
         shaded: bool,
         moon_phase: bool,
         light_source: bool,
+        entity_material: bool,
         full_lightmap: bool,
         jitter: bool,
         lit: bool,
@@ -1802,7 +1803,13 @@ impl StageKind {
             out += &crate::kept::reasons_wgsl();
         }
         let terrain = self.terrain();
-        out += &crate::inputs::declared(self.input(), light_source, lit, shaded && terrain);
+        out += &crate::inputs::declared(
+            self.input(),
+            entity_material,
+            light_source,
+            lit,
+            shaded && terrain,
+        );
         if matches!(self, StageKind::Material | StageKind::Entity) {
             out += &SURFACE.wgsl();
         }
@@ -2373,6 +2380,22 @@ pub fn names_jitter(pack: &Pack) -> bool {
     files_name(pack, &["jitter", "previous_jitter"])
 }
 
+/// Whether the files of `pack` name `entity_material`: only then does `EntityInput` have it
+/// (`inputs::ENTITY_MATERIAL`).
+pub fn names_entity_material(pack: &Pack) -> bool {
+    files_name(pack, &[crate::inputs::ENTITY_MATERIAL.name])
+}
+
+/// Where the entity stage's constructor of `EntityInput` takes `entity_material` in a pack that
+/// names it, before `LIGHT_SOURCE_ARGUMENT`.
+pub const ENTITY_MATERIAL_ARGUMENT: &str = "@entity_material@";
+
+/// `entries` with `ENTITY_MATERIAL_ARGUMENT` filled in with `argument` (after a comma) for a pack
+/// that names the field, removed for one that doesn't (`None`).
+pub fn entity_material_entries(entries: &str, argument: Option<&str>) -> String {
+    entries.replace(ENTITY_MATERIAL_ARGUMENT, argument.unwrap_or_default())
+}
+
 /// Where an entry point's constructor of `MaterialInput` or `EntityInput` takes its
 /// `inputs::light_source` fields in a pack that names them, before `SHADED_TINT_ARGUMENT`.
 pub const LIGHT_SOURCE_ARGUMENT: &str = "@light_source@";
@@ -2473,6 +2496,7 @@ pub(crate) fn compose_traced(
     let shaded = names_shaded_tint(pack);
     let moon_phase = names_moon_phase(pack);
     let light = names_light_source(pack);
+    let entity_material = names_entity_material(pack);
     let full_lightmap = names_full_lightmap(pack);
     let jitter = names_jitter(pack);
     let lit = names_lit_tint(pack);
@@ -2492,6 +2516,7 @@ pub(crate) fn compose_traced(
         shaded,
         moon_phase,
         light,
+        entity_material,
         full_lightmap,
         jitter,
         lit,
@@ -2532,7 +2557,8 @@ pub(crate) fn compose_traced(
     let entries = |text: &str| {
         let stub = light.then(|| light_source_stub(kind));
         let lit = lit_entries(&shaded_entries(text, shaded), lit.then_some(LIT_TINT_STUB));
-        light_source_entries(&lit, stub)
+        let material = entity_material_entries(&lit, entity_material.then_some(", 0u"));
+        light_source_entries(&material, stub)
     };
     if kind == StageKind::Material && m.displacement.is_some() {
         push(

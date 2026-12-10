@@ -225,6 +225,35 @@ impl Game<'_> {
         }
     }
 
+    /// The entity vertices from `start` on (and the posed ones from now on) are an entity of
+    /// type `name`, or a block entity of block `name` with `block_entity`: the stage reads the
+    /// pack's `[[entity_materials]]` id for them (`EntityRuns::mark`).
+    pub(in crate::game) fn mark_entity_material(
+        &self,
+        start: usize,
+        name: &str,
+        block_entity: bool,
+    ) {
+        let kind = if block_entity {
+            EntityKind::BlockEntity
+        } else {
+            EntityKind::Entity
+        };
+        self.mark_material(start, name, kind);
+    }
+
+    /// `mark_entity_material` for `name` as what `kind` draws: an item by its id with
+    /// `EntityKind::Item`.
+    pub(in crate::game) fn mark_material(&self, start: usize, name: &str, kind: EntityKind) {
+        let Some(r) = self.renderer.as_ref().filter(|r| r.names_entity_runs()) else {
+            return;
+        };
+        let id = r.native_entity_material(name, kind);
+        self.native_shaders.entity_runs.borrow_mut().mark(start, id);
+        let posed = self.posed_vertices() as usize;
+        self.native_shaders.posed_runs.borrow_mut().mark(posed, id);
+    }
+
     /// Where the next run's posed vertices start (`lit_posed_entity`).
     pub(super) fn posed_vertices(&self) -> u32 {
         self.skin_frame.borrow().vertices
