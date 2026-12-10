@@ -315,6 +315,19 @@ fn put_container(
     if container.strategy() != strategy {
         return Err(invalid("unexpected section palette strategy"));
     }
+    let rebuilt;
+    let container = if strategy == BIOME_STRATEGY
+        && container
+            .palette()
+            .is_some_and(|palette| palette.iter().any(|&id| id as usize >= ids))
+    {
+        let values: [_; BIOME_STRATEGY.entries()] =
+            std::array::from_fn(|index| container.get(index));
+        rebuilt = PalettedContainer::from_values(strategy, &values);
+        &rebuilt
+    } else {
+        container
+    };
     check_ids(container, ids)?;
     let (bits, palette, words) = container.to_wire();
     out.push(bits);

@@ -3517,6 +3517,18 @@ impl SaveDir {
     pub fn load(&self, x: i32, z: i32, registry: &BlockRegistry, biomes: &Biomes) -> Option<Chunk> {
         self.try_load(x, z, registry, biomes).ok().flatten()
     }
+    /// Decode an already-read Anvil record without opening its region again.
+    pub fn decode_anvil_record(
+        &self,
+        record: &ChunkRecord,
+        registry: &BlockRegistry,
+        biomes: &Biomes,
+    ) -> Result<Option<Chunk>> {
+        let mut root = record.nbt(Limits::saved())?;
+        self.intern_record_fluids("region", &root);
+        self.upgrade_record(Folder::Region, &mut root)?;
+        Ok(self.decode_full_chunk(&root, registry, biomes))
+    }
     /// `load`, telling a chunk that isn't saved as a full chunk (`Ok(None)`) from a read that
     /// failed (`Err`): a later read may succeed.
     fn try_load(
@@ -3542,14 +3554,19 @@ impl SaveDir {
             };
             root
         };
+        Ok(self.decode_full_chunk(&root, registry, biomes))
+    }
+    fn decode_full_chunk(
+        &self,
+        root: &NamedTag,
+        registry: &BlockRegistry,
+        biomes: &Biomes,
+    ) -> Option<Chunk> {
         let tables = self.tables.get().map(|t| &**t);
-        let Some(mut chunk) = decode_with(&root, registry, biomes, tables, self.shape.column())
-        else {
-            return Ok(None);
-        };
+        let mut chunk = decode_with(root, registry, biomes, tables, self.shape.column())?;
         load_light(&root.tag, &mut chunk, self.shape.sky_light);
         chunk.entities = horizon_world::chunk::legacy_entities(&root.tag);
-        Ok(Some(chunk))
+        Some(chunk)
     }
     /// Read a pending snapshot instead of consulting the backend if a write is queued.
     fn backend_chunk(

@@ -3,13 +3,15 @@ use horizon_assets::resource_source::ResourceRoot;
 use horizon_client_lib::{
     assets::{Assets, Properties},
     biome::Biomes,
-    chunk::{Chunk, ChunkExtras, LevelShape, Light, SavedProto},
+    block_entities::BlockEntities,
+    chunk::{BIOME_STRATEGY, Chunk, ChunkExtras, LevelShape, Light, SavedProto},
     containers::BlockEntity,
     items::ItemStack,
     save::{self, BackendChunk, BackendContext, SaveTables},
 };
 use horizon_core::{
     nbt::{Compound, Tag},
+    paletted::PalettedContainer,
     position::BlockPos,
     ticks::{SavedTick, TickPriority, TickTypeId},
 };
@@ -18,6 +20,7 @@ use horizon_world::{
     registry::{BlockRegistry, BlockStateId},
 };
 use std::{
+    collections::HashMap,
     fs,
     sync::{Arc, OnceLock},
 };
@@ -200,16 +203,21 @@ fn native_round_trip_keeps_vanilla_export() {
 #[test]
 fn repeated_saves_keep_revised_block_entity_nbt() {
     let mut chunk = chest_chunk();
-    let entities = std::mem::take(&mut chunk.block_entities);
-    chunk.set_revised_block_entities(entities, [Some(1)]);
+    let (pos, entity) = chunk.block_entities.pop().unwrap();
+    let mut store = BlockEntities::default();
+    store.insert(pos, entity);
+    let chunk = Arc::new(chunk);
+    let names = HashMap::new();
+    let original = save::chunks_with_revised_block_entities([&chunk], &store, &names)
+        .pop()
+        .unwrap();
     let writer = ChunkCodec::new(context(), Codec::None).unwrap();
-    let expected = nbt_bytes(&export(&chunk));
+    let expected = nbt_bytes(&export(&original));
     for _ in 0..3 {
-        let record = writer.encode_chunk(&chunk, None).unwrap();
+        let record = writer.encode_chunk(&original, None).unwrap();
         assert_eq!(nbt_bytes(&export(&full(&writer, &record))), expected);
     }
-    let mut entities = std::mem::take(&mut chunk.block_entities);
-    let BlockEntity::Chest(items) = &mut entities[0].1 else {
+    let BlockEntity::Chest(items) = store.get_mut(&pos).unwrap() else {
         panic!("fixture lacks a chest");
     };
     items[0] = Some(ItemStack {
@@ -218,10 +226,12 @@ fn repeated_saves_keep_revised_block_entity_nbt() {
         damage: 0,
         extra: None,
     });
-    chunk.set_revised_block_entities(entities, [Some(2)]);
-    let changed = nbt_bytes(&export(&chunk));
+    let updated = save::chunks_with_revised_block_entities([&chunk], &store, &names)
+        .pop()
+        .unwrap();
+    let changed = nbt_bytes(&export(&updated));
     assert_ne!(changed, expected);
-    let record = writer.encode_chunk(&chunk, None).unwrap();
+    let record = writer.encode_chunk(&updated, None).unwrap();
     assert_eq!(nbt_bytes(&export(&full(&writer, &record))), changed);
 }
 
@@ -447,6 +457,35 @@ fn biome_placeholder_is_not_written_with_an_unrelated_id_table() {
         .biomes
         .set(0, u32::from(missing));
     assert!(codec.encode_chunk(&chunk, None).is_err());
+}
+
+#[test]
+fn native_save_recovers_after_replacing_the_last_missing_biome() {
+    let biomes = load_biomes("savanna");
+    let codec = ChunkCodec::new(
+        BackendContext {
+            biomes: &biomes,
+            ..context()
+        },
+        Codec::None,
+    )
+    .unwrap();
+    let plains = u32::from(biomes.id("minecraft:plains"));
+    let savanna = u32::from(biomes.id("minecraft:savanna"));
+    let missing = u32::from(biomes.saved_id("test:missing_biome"));
+    let mut chunk = empty();
+    let section = Arc::make_mut(&mut chunk.sections[0]);
+    section.biomes = PalettedContainer::new(BIOME_STRATEGY, plains);
+    section.biomes.set(0, missing);
+    section.biomes.set(1, savanna);
+    section.biomes.set(0, plains);
+
+    let record = codec.encode_chunk(&chunk, None).unwrap();
+    let loaded = full(&codec, &record);
+    for cell in 0..BIOME_STRATEGY.entries() {
+        let expected = if cell == 1 { savanna } else { plains };
+        assert_eq!(loaded.sections[0].biomes.get(cell), expected);
+    }
 }
 
 #[test]

@@ -126,5 +126,5 @@ independently must leave `D1` alone until `B2` is durable. Recovery can then see
 without its last synced changes. Every individual record replacement must itself recover
 as the old or new record, not a torn record.
 
-Compressed and uncompressed records are capped at 64 MiB, each tick list at 1,048,576 entries,
-and NBT at 1,048,576 nodes and depth 128.
+Compressed and uncompressed records are capped at 64 MiB, as is embedded NBT. Each tick list is
+capped at 1,048,576 entries. NBT uses the saved-file limits of 33,554,432 nodes and depth 512.

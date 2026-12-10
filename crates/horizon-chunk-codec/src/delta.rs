@@ -127,6 +127,11 @@ impl DurableLoad {
             });
         }
         let (chunk, stamp, mask) = codec.decode_native(base, delta)?;
+        if (chunk.x, chunk.z) != position {
+            return Err(crate::invalid(
+                "native chunk does not match its store position",
+            ));
+        }
         let baseline = Baseline::new(&chunk, stamp, base.len(), mask);
         Ok(Self {
             chunk: BackendChunk::Chunk(chunk),
@@ -334,5 +339,10 @@ impl<'a> DeltaCodec<'a> {
                     .iter()
                     .any(|section| section.strong_count() != 0)
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_positions(&self) -> usize {
+        self.entries.len()
     }
 }
