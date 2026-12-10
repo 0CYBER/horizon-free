@@ -18,6 +18,10 @@ use std::{
 
 /// Window over which repeated anticheat kicks escalate a player's reconnect cooldown.
 const KICK_COOLDOWN_WINDOW: Duration = Duration::from_secs(30 * 60);
+/// A server tick this long is a stall: the timer judges nothing through it, and for
+/// [`AFTER_STALL`] hub ticks after it (2 s at 20 a second), while the backlog it left is heard.
+const STALL: Duration = Duration::from_millis(250);
+const AFTER_STALL: u64 = 40;
 
 pub struct Anticheat {
     pub config: Config,
@@ -28,7 +32,10 @@ pub struct Anticheat {
     /// Recent kicks per player UUID: `(kicks_in_window, last_kick, blocked_until)`.
     kick_cooldowns: HashMap<u128, (u32, Instant, Instant)>,
     /// When the previous server tick started, for the timer's balance.
-    last_tick: Option<Instant>,
+    pub(super) last_tick: Option<Instant>,
+    /// The hub tick up to which the timer flags nothing: a server tick over [`STALL`] has just
+    /// handed the client's ticks of the stall in a heap.
+    stalled_until: u64,
     tick_rate: f32,
     /// `[anticheat.recorder]`, when it is on.
     pub recorder: Option<Box<super::recorder::Recorder>>,
@@ -53,6 +60,7 @@ impl Anticheat {
             strikes: None,
             kick_cooldowns: HashMap::new(),
             last_tick: None,
+            stalled_until: 0,
             tick_rate: 20.0,
         }
     }
@@ -286,6 +294,9 @@ impl Hub {
         };
         let now = Instant::now();
         let elapsed = ac.last_tick.replace(now).map(|t| now - t);
+        if elapsed.is_some_and(|e| e > STALL) {
+            ac.stalled_until = self.ticks + AFTER_STALL;
+        }
         if !ac.config.runs(Check::Timer) {
             return;
         }
@@ -338,9 +349,14 @@ impl Hub {
             return;
         }
         let (rate, config) = (ac.tick_rate, &ac.config.timer);
+        // A tick end heard while the server is stuck in a tick (the client's ticks of a stall
+        // handled before the next tick credits its time), or just after one, is no fast client.
+        let stalled =
+            self.ticks < ac.stalled_until || ac.last_tick.is_some_and(|t| t.elapsed() > STALL);
         if let Some(ahead) = self
             .guests
             .update(i, |g| g.anticheat.timer.tick_end(rate, config))
+            .filter(|_| !stalled)
         {
             // Count only the first timer flag per 10-second wall-clock window with weight 2,
             // so lag-spike bursts do not stack onto clean connections.
@@ -634,6 +650,7 @@ impl Hub {
                     &mut events,
                     Some((over.gross_from.unwrap_or(agreed), blatant_boundary)),
                 );
+                self.blatant_shadow(i, over.gross, over.gross_weight);
             }
             if over.ticks > 0 && runs_prediction {
                 let ticks = if over.ticks == 1 { "tick" } else { "ticks" };
@@ -657,6 +674,37 @@ impl Hub {
             }
         }
         events
+    }
+
+    /// Blatant's shadow score ([`horizon_anticheat::shadow`]): guest `i`'s `ticks` gross ticks,
+    /// weighing `weight`. A would-be kick is a line in the log and nothing else.
+    pub(super) fn blatant_shadow(&mut self, i: usize, ticks: u32, weight: f32) {
+        let now = self.ticks;
+        let Some(ac) = self.anticheat.as_deref_mut() else {
+            return;
+        };
+        if !self.guests[i].left_reason.is_empty() {
+            return;
+        }
+        let config = &ac.config.blatant;
+        let Some((would, name)) = self.guests.update(i, |g| {
+            let would = g.anticheat.shadow.add(config, ticks, weight, now);
+            would.map(|would| (would, g.name.clone()))
+        }) else {
+            return;
+        };
+        let (kick, window) = (config.shadow_kick, config.shadow_window_s);
+        let why = match (would.by_level, would.by_count) {
+            (true, true) => format!(
+                "level {:.1} of {kick}, and {} gross ticks in {window} s",
+                would.level, would.recent
+            ),
+            (true, false) => format!("level {:.1} of {kick}", would.level),
+            _ => format!("{} gross ticks in {window} s", would.recent),
+        };
+        ac.write_log(&format!(
+            "{name} would be kicked by blatant's shadow score ({why}); log only"
+        ));
     }
 
     /// [`Hub::flag`], whose setback sends the player to `back` (where it was by default).

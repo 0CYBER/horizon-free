@@ -68,6 +68,8 @@ pub struct Over {
     pub moved: bool,
     /// Gross speed/flight ticks in this catch-up (for `Check::Blatant`).
     pub gross: u32,
+    /// Their [`gross_severity`] added up: what blatant's shadow score weighs them.
+    pub gross_weight: f32,
     /// Whether any gross tick in this catch-up was airborne flight (`is_gross_air_fly`).
     pub gross_air: bool,
     /// Where the client was just before the current gross streak began (setback target).
@@ -93,6 +95,19 @@ const MOST_MET: f64 = 0.5;
 /// Below this the moves agree again after an excuse: within the tolerance is not enough, as the
 /// replay's velocity is still being brought to the client's.
 const AGREED: f64 = 1e-3;
+
+/// How many of the server's pings a client tick may be behind the last one before it counts as a
+/// lag spike's backlog: a second of them ([`Replay::lag_credit`]).
+pub(crate) const LAG_PINGS: u64 = 20;
+
+/// What a backlog tick off the replay takes from [`Replay::lag_credit`], and so does each tick
+/// off it that the backlog's excuse covers after it (until the moves agree); the most the credit
+/// holds is 200 such ticks. It is earned back at one for each tick that agrees with the replay,
+/// so a client that falls behind on purpose now and then earns one excused tick for 68 that
+/// agree: no more than the blatant check lets through anyway, whose level loses 1 in 3.4 s at
+/// the live server's decay of 0.3 a second.
+pub(crate) const LAG_COST: u32 = 68;
+const LAG_CREDIT: u32 = 200 * LAG_COST;
 
 /// What a tick that lands `offset` blocks off the replay weighs: its offset in tolerances, at most
 /// [`MOST_WEIGHT`].
@@ -311,6 +326,10 @@ pub struct Replay {
     boundaries: ReplayBoundaries,
     /// Ticks since the last gross ground-speed tick (clears `gross_from` at 20).
     gross_quiet: u8,
+    /// What is left of the backlog ticks it may excuse, in [`LAG_COST`]s.
+    pub(crate) lag_credit: u32,
+    /// The excuse in force (`drift`) is a backlog's: the ticks it covers are paid from the credit.
+    pub(crate) lag_drift: bool,
     /// The last ticks played, oldest first, at most [`KEPT`].
     pub ticks: VecDeque<Played>,
 }
@@ -367,6 +386,8 @@ impl Replay {
             gross_from: None,
             boundaries: ReplayBoundaries::default(),
             gross_quiet: 0,
+            lag_credit: LAG_CREDIT,
+            lag_drift: false,
             launch: None,
             held: None,
             seen_use: None,
@@ -551,6 +572,16 @@ impl Replay {
             let release_ahead = record.released_at().is_some_and(|at| at > self.played);
             let played = self.play(tick, server, before_use, release_ahead, tolerance, &mut run)?;
             let offset = played.offset;
+            // A tick the client ended a second or more of pings behind the server: a lag spike's
+            // backlog, heard and played at once. What the server sent meanwhile reached the client
+            // late and all together, so the tick says nothing of a cheat: it is excused, and the
+            // ticks after it are until the moves agree again. A client that keeps its pongs back
+            // to stay that far behind runs out of the credit, and is judged as any other.
+            let behind = record
+                .pinged
+                .zip(tick.seen)
+                .is_some_and(|(pinged, seen)| pinged.saturating_sub(seen) >= LAG_PINGS);
+            let lagged = behind && self.lag_credit >= LAG_COST;
             // A tick of a Riptide launch: excused when it is what the launch gives, and counted
             // when it is more, whatever else would excuse it. With the launch, its excuse ends.
             let launched = self.launch.as_mut().map(|l| l.allows(played.off));
@@ -590,8 +621,23 @@ impl Replay {
             } else {
                 0
             };
+            let lagged = lagged && offset > AGREED;
+            if !lagged && self.lag_drift && self.drift > 0 && offset > AGREED {
+                // A tick off that a backlog's excuse covers is paid as a backlog tick: once the
+                // credit is spent the excuse ends, and this tick and the ones after count.
+                if self.lag_credit >= LAG_COST {
+                    self.lag_credit -= LAG_COST;
+                } else {
+                    (self.drift, self.lag_drift) = (0, false);
+                }
+            }
             let mut exempted = false;
-            if offset <= AGREED {
+            if lagged {
+                self.lag_credit -= LAG_COST;
+                self.excuse();
+                self.lag_drift = true;
+                exempted = true;
+            } else if offset <= AGREED {
                 if !counted && !met {
                     self.agree();
                 }
@@ -630,6 +676,12 @@ impl Replay {
                     self.meet();
                 }
             }
+            if self.drift == 0 {
+                self.lag_drift = false;
+            }
+            if !behind && offset <= AGREED {
+                self.lag_credit = (self.lag_credit + 1).min(LAG_CREDIT);
+            }
             // Evaluate Blatant independently of `tolerance` (still respecting shared exemptions).
             self.slid = (self.slid - SLIDE_BACK).max(0.0);
             let gross_ground = blatant_speed.is_finite()
@@ -651,6 +703,7 @@ impl Replay {
                 self.boundaries.reported = self.boundaries.gross;
                 self.gross_quiet = 0;
                 over.gross += 1;
+                over.gross_weight += gross_severity(&played, blatant_speed);
                 over.gross_air |= gross_air || beyond;
                 over.moved = true;
                 over.gross_from = Some([from.x, from.y, from.z]);
@@ -1170,6 +1223,24 @@ pub(crate) fn is_gross_air_fly(played: &Played, min_excess: f64) -> bool {
     horiz_fly || vertical_fly
 }
 
+/// How many times its limit a gross tick went over by, from 1 to 5: what blatant's shadow score
+/// (`horizon_anticheat::shadow`) weighs it. On the ground the limit is `min_excess` faster than the
+/// replay; in the air, [`is_gross_air_fly`]'s speed across, or 0.65 blocks up.
+pub(crate) fn gross_severity(played: &Played, min_excess: f64) -> f32 {
+    let client_h = played.client[0].hypot(played.client[2]);
+    let replay_h = (played.client[0] - played.off[0]).hypot(played.client[2] - played.off[2]);
+    let faster = client_h - replay_h;
+    let over = if played.state & Played::GROUND != 0 {
+        faster / min_excess
+    } else {
+        (faster / (min_excess + 0.35).max(0.60)).max(played.client[1] / 0.65)
+    };
+    if over.is_nan() {
+        return 1.0;
+    }
+    over.clamp(1.0, 5.0) as f32
+}
+
 /// ServerboundPlayerInputPacket's flags as keys.
 fn keys(input: u8) -> Keys {
     let key = |bit: u8| input & bit != 0;
@@ -1556,6 +1627,88 @@ mod tests {
         assert_eq!(over.gross_from, Some(trusted));
         assert_eq!(replay.blatant_boundary(), Some(MoveBoundary::Report(1)));
         assert_eq!(replay.agreed(), reported);
+    }
+
+    /// A lag spike's backlog: ticks the client ended while a second or more of the server's pings
+    /// behind are heard and played at once. Off the replay (what the server sent meanwhile reached
+    /// the client late), they count for nothing, the blatant check's included. Once the client is
+    /// caught up, a tick off counts again; and a client that falls that far behind a tick at a time,
+    /// over and over, is judged again once its credit is spent.
+    #[test]
+    fn a_backlog_heard_at_once_counts_only_once_the_credit_is_spent() {
+        let Some(fixture) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let start = [20.5, 5.0, 20.5];
+        let body =
+            PlayerMotion::new(&fixture.motion, Vec3::new(start[0], start[1], start[2])).unwrap();
+        let mut record = Record::default();
+        record.teleported(start, false);
+        let restart = record.take_restart().unwrap();
+        let mut replay = Replay::new(&body, &restart);
+        // The replay stands still on the ground; the client moves 0.6 blocks a tick across.
+        let model = |body: &mut PlayerMotion, _: Keys, _: bool| {
+            body.ground.on_ground = true;
+            Ok(())
+        };
+        let mut x = start[0];
+        let mut step = |record: &mut Record| {
+            x += 0.6;
+            record.moved(Some([x, start[1], start[2]]), None, 1);
+            record.tick_end(1, false);
+        };
+        // The server pings each tick; the client answered the first, then nothing for 30 ticks.
+        record.pinged(1);
+        assert!(record.pong(1, 1));
+        for tick in 2..=31 {
+            record.pinged(tick);
+        }
+        for _ in 0..3 {
+            step(&mut record);
+        }
+        let over = replay
+            .catch_up_with(&record, &body, f64::INFINITY, 0.25, model)
+            .unwrap();
+        assert_eq!((over.ticks, over.gross), (0, 0), "the backlog: {over:?}");
+        // Caught up: the same move counts, once the ticks the last excuse covers are spent.
+        assert!(record.pong(31, 31));
+        let first = (0..=usize::from(DRIFT)).find(|_| {
+            step(&mut record);
+            let over = replay
+                .catch_up_with(&record, &body, f64::INFINITY, 0.25, model)
+                .unwrap();
+            over.gross > 0
+        });
+        assert!(first.is_some(), "caught up, the moves count again");
+        // One tick in thirty heard 25 pings behind, caught up the tick after: each such tick and
+        // the ticks its excuse covers are paid from the credit, which ticks off the replay never
+        // earn back. Once it is spent (200 ticks at most), every tick counts.
+        let mut sent = 31;
+        let counted: Vec<usize> = (0..400)
+            .filter(|i| {
+                if i % 30 == 0 {
+                    for _ in 0..25 {
+                        sent += 1;
+                        record.pinged(sent);
+                    }
+                } else if i % 30 == 1 {
+                    assert!(record.pong(sent, sent));
+                }
+                step(&mut record);
+                let over = replay
+                    .catch_up_with(&record, &body, f64::INFINITY, 0.25, model)
+                    .unwrap();
+                over.gross > 0
+            })
+            .collect();
+        let first = counted.first().copied();
+        let most = (LAG_CREDIT / LAG_COST) as usize;
+        assert!(first.is_some_and(|first| first < most), "{first:?}");
+        assert_eq!(
+            counted.len(),
+            400 - first.unwrap(),
+            "every tick after the credit counts"
+        );
     }
 
     /// A stone floor with its top at y 5 and air over it.

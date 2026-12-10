@@ -36,6 +36,17 @@ fn live() -> Config {
     c.blatant.kick = asked("ANTICHEAT_CORPUS_KICK", 35.0);
     c.blatant.decay = asked("ANTICHEAT_CORPUS_DECAY", 1.0);
     c.blatant.speed = 0.25;
+    // `ANTICHEAT_CORPUS_SHADOW=kick,decay,ticks,window_s`: the shadow score's settings.
+    if let Ok(shadow) = std::env::var("ANTICHEAT_CORPUS_SHADOW") {
+        let v: Vec<f32> = shadow
+            .split(',')
+            .map(|v| v.trim().parse().unwrap())
+            .collect();
+        c.blatant.shadow_kick = v[0];
+        c.blatant.shadow_decay = v[1];
+        c.blatant.shadow_ticks = v[2] as u32;
+        c.blatant.shadow_window_s = v[3] as u32;
+    }
     c
 }
 
@@ -234,6 +245,14 @@ struct Row {
     blatant_setbacks: u32,
     blatant_kicks: u32,
     oracle: Player,
+    /// The server's `blatant` lines through the shadow score: their gross ticks, those ticks'
+    /// severities added up, its would-be kicks by level and by count, and the first one's time.
+    shadow: horizon_anticheat::shadow::Shadow,
+    shadow_ticks: u32,
+    shadow_weight: f32,
+    would_level: u32,
+    would_count: u32,
+    would_first: Option<String>,
     /// `ground` and `timer`, as logged.
     ground: u32,
     ground_dropped: u32,
@@ -361,6 +380,22 @@ fn a_live_log_played_through_the_blatant_rules() {
                         MOVED_TOO_QUICKLY
                     }
                 };
+                // The shadow score weighs the line's gross ticks as its worst one (nearly every
+                // line holds one), and a refused move as the most a tick weighs.
+                let (gross, severity) = match played {
+                    Some((count, p, _)) => (count, count as f32 * gross_severity(&p, speed)),
+                    None => (1, 5.0),
+                };
+                row.shadow_ticks += gross;
+                row.shadow_weight += severity;
+                if let Some(would) = row
+                    .shadow
+                    .add(&config.blatant, gross, severity, server_tick)
+                {
+                    row.would_level += u32::from(would.by_level);
+                    row.would_count += u32::from(would.by_count);
+                    row.would_first.get_or_insert_with(|| l.when.to_owned());
+                }
                 // The log's seconds are whole: a level may read up to a second's decay apart.
                 let within = |vl: f32| (vl - l.vl).abs() <= config.blatant.decay + 0.06;
                 let mut v = row
@@ -403,6 +438,7 @@ fn a_live_log_played_through_the_blatant_rules() {
                 if kicked {
                     row.oracle = Player::default();
                     row.again = Player::default();
+                    row.shadow = Default::default();
                 }
             }
             "ground" => {
@@ -529,6 +565,54 @@ fn a_live_log_played_through_the_blatant_rules() {
         total(|r| r.again_kicks),
         total(|r| r.ground_dropped),
         total(|r| r.ground_kicks),
+    );
+
+    let b = &config.blatant;
+    let _ = writeln!(
+        report,
+        "\nthe shadow score (log only) over the server's blatant lines: kick {} at decay {} a second, or {} gross ticks within {} s\n{:<20} {:>6} {:>6} {:>8} | {:>6} {:>5} | {:>5} {:>5}  first would-kick",
+        b.shadow_kick,
+        b.shadow_decay,
+        b.shadow_ticks,
+        b.shadow_window_s,
+        "player",
+        "lines",
+        "gross",
+        "weight",
+        "kicked",
+        "here",
+        "level",
+        "count",
+    );
+    let mut shadowed: Vec<(&str, &Row)> = rows
+        .iter()
+        .filter(|(name, r)| r.blatant > 0 || watch.iter().chain(&clean).any(|w| w == *name))
+        .map(|(name, row)| (*name, row))
+        .collect();
+    shadowed.sort_by(|a, b| b.1.shadow_weight.total_cmp(&a.1.shadow_weight));
+    for (name, row) in &shadowed {
+        let _ = writeln!(
+            report,
+            "{:<20} {:>6} {:>6} {:>8.1} | {:>6} {:>5} | {:>5} {:>5}  {}",
+            name,
+            row.blatant,
+            row.shadow_ticks,
+            row.shadow_weight,
+            row.blatant_kicks,
+            row.again_kicks,
+            row.would_level,
+            row.would_count,
+            row.would_first.as_deref().unwrap_or("-"),
+        );
+    }
+    let _ = writeln!(
+        report,
+        "all players: the shadow score would kick {} players, {} times by level and {} by count",
+        rows.values()
+            .filter(|r| r.would_level + r.would_count > 0)
+            .count(),
+        total(|r| r.would_level),
+        total(|r| r.would_count),
     );
 
     let ticks = total(|r| r.prediction).max(1);

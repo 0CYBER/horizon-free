@@ -420,6 +420,8 @@ struct Bench<'a> {
     /// The teleports the server sent it, and what the server's log warned of.
     teleports: u32,
     warns: Vec<String>,
+    /// The entities the server has around the player.
+    entities: Vec<crate::lan::entity::EntityState>,
 }
 
 impl<'a> Bench<'a> {
@@ -458,6 +460,7 @@ impl<'a> Bench<'a> {
             reminder: 0,
             teleports: 0,
             warns: Vec::new(),
+            entities: Vec::new(),
         }
     }
 
@@ -472,7 +475,7 @@ impl<'a> Bench<'a> {
         let mut ctx = TickCtx {
             sea_level: 63,
             world: self.world,
-            entities: &[],
+            entities: &self.entities,
             next_entity: &mut next_entity,
             spawn: [0.5, 64.0, 0.5],
             spawn_angle: [0.0; 2],
@@ -1217,6 +1220,7 @@ fn attacks_no_vanilla_client_sends_are_flagged_and_then_dropped() {
     }
 }
 
+mod over_water;
 mod recorder_fidelity;
 
 /// One drain of the hub's packets: how many attacks it handed to the game.

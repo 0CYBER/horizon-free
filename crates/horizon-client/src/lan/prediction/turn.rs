@@ -41,6 +41,9 @@ pub fn turn(
     let mut run = run;
     let mut turned = Turned::default();
     let mut from = replay.as_deref().map(|r| r.played);
+    // What a replay made anew keeps of the last one: its credit for backlogs. A setback (a
+    // teleport) or a lost record must not hand a client that keeps its pongs back a new one.
+    let credit = replay.as_deref().map(|r| r.lag_credit);
     if let Some(restart) = record.take_restart() {
         // What the client keeps through a teleport (its jump delay, a glide...) is the last
         // replay's, once it has played the ticks before it. The client's motion through the
@@ -55,7 +58,9 @@ pub fn turn(
         let mut next = kept.unwrap_or_else(|| {
             turned.fresh = true;
             from = Some(restart.ended);
-            Box::new(Replay::new(server, &restart).dressed(record))
+            let mut next = Box::new(Replay::new(server, &restart).dressed(record));
+            next.lag_credit = credit.unwrap_or(next.lag_credit);
+            next
         });
         next.restart(&restart);
         if excused {
@@ -74,7 +79,10 @@ pub fn turn(
     let caught = r.catch_up_with(record, server, turn.tolerance, turn.blatant_speed, &mut run);
     turned.plays = from.map_or(0, |from| r.played.saturating_sub(from));
     let Some(over) = caught else {
-        *replay = Some(Box::new(Replay::rebased(server, turn.position, record)));
+        let credit = r.lag_credit;
+        let mut rebased = Box::new(Replay::rebased(server, turn.position, record));
+        rebased.lag_credit = credit;
+        *replay = Some(rebased);
         turned = Turned {
             fresh: true,
             plays: 0,

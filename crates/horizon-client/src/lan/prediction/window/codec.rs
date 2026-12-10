@@ -1041,6 +1041,7 @@ pub fn put_over(w: &mut W, o: &Over) {
         at_worst,
         moved,
         gross,
+        gross_weight,
         gross_air,
         gross_from,
         gross_worst,
@@ -1051,6 +1052,7 @@ pub fn put_over(w: &mut W, o: &Over) {
     w.opt(at_worst.as_ref(), put_played);
     w.bool(*moved);
     w.u32(*gross);
+    w.f32(*gross_weight);
     w.bool(*gross_air);
     w.opt(*gross_from, W::three);
     w.opt(gross_worst.as_ref(), put_played);
@@ -1064,6 +1066,7 @@ pub fn get_over(r: &mut R) -> Result<Over> {
         at_worst: r.opt(get_played)?,
         moved: r.bool()?,
         gross: r.u32()?,
+        gross_weight: r.f32()?,
         gross_air: r.bool()?,
         gross_from: r.opt(R::three)?,
         gross_worst: r.opt(get_played)?,
@@ -1093,6 +1096,8 @@ pub fn put_replay(w: &mut W, replay: &Replay) {
         slid,
         gross_from,
         gross_quiet,
+        lag_credit,
+        lag_drift,
         launch,
         held,
         seen_use,
@@ -1120,6 +1125,8 @@ pub fn put_replay(w: &mut W, replay: &Replay) {
     w.f64(*slid);
     w.opt(*gross_from, W::vec3);
     w.u8(*gross_quiet);
+    w.u32(*lag_credit);
+    w.bool(*lag_drift);
     w.opt(*launch, |w, l| {
         w.three(l.look);
         w.f64(l.strength);
@@ -1160,6 +1167,8 @@ pub fn get_replay(r: &mut R, mut template: PlayerMotion) -> Result<Replay> {
     let slid = r.f64()?;
     let gross_from = r.opt(R::vec3)?;
     let gross_quiet = r.u8()?;
+    let lag_credit = r.u32()?;
+    let lag_drift = r.bool()?;
     let launch = r.opt(|r| {
         Ok(super::super::launch::Launch {
             look: r.three()?,
@@ -1197,6 +1206,8 @@ pub fn get_replay(r: &mut R, mut template: PlayerMotion) -> Result<Replay> {
         slid,
         gross_from,
         gross_quiet,
+        lag_credit,
+        lag_drift,
         launch,
         held,
         seen_use,
