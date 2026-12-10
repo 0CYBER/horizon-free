@@ -1,0 +1,4 @@
+# A discarded general mod entity row leaves at the removal sweep (#21592).
+horizon-client game::general::tick_tests::a_discarded_row_leaves_at_the_sweep lib daily resources
+horizon-client game::general::tick_tests::a_discarded_vehicles_general_rider_walks_and_saves_as_a_root lib daily resources
+horizon-client game::general::tick_tests::a_sweep_inside_the_walk_defers_the_row_until_after_it lib daily resources

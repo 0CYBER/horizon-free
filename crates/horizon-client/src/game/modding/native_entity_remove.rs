@@ -241,6 +241,36 @@ impl Game<'_> {
                     }
                     self.native_entity_left(id);
                 }
+                // A sweep from inside the rows' own tick walk would shift the
+                // places the walk reads: the row stays queued until a later one.
+                Target::General(_) if self.resident_entities.general.walking => {
+                    self.persist.removals.push(t);
+                }
+                // `/kill` has nothing to do for a general row; a discard takes
+                // it out of its list and drops its UUID and saved compound so a
+                // later row with that UUID starts clean.
+                Target::General(id) => {
+                    let rows = &self.resident_entities.general.rows;
+                    if let Some(i) = rows.iter().position(|row| row.id == id) {
+                        self.discard_entity(super::entity::EntityHandle::General(i));
+                        self.forget_entity(id);
+                    }
+                    // Only general rows ride general rows, and `entity_passengers`
+                    // lists none of them, so the discard left them on: they get off
+                    // here by their mount link, as `entity_stop_riding` does, and
+                    // walk and save as roots.
+                    let general = &mut self.resident_entities.general;
+                    let mut dismounted = false;
+                    for row in general.rows.iter_mut() {
+                        if row.mount == Some(id) {
+                            row.mount = None;
+                            dismounted = true;
+                        }
+                    }
+                    if dismounted {
+                        general.mount_writes += 1;
+                    }
+                }
                 Target::Player | Target::Guest(_) | Target::Mob(_) => {}
                 // The remaining kinds `/kill` already removes with no death.
                 t => self.kill_target_in_level(t),

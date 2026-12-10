@@ -47,6 +47,12 @@ enum OnTick {
     Remove(u32),
     /// From this row's callback, take the named row off its vehicle.
     Dismount(u32),
+    /// From this row's callback, queue the named row's removal, and arm
+    /// [`OnTick::Explode`] for the next row's callback.
+    RemoveThenExplode(u32),
+    /// From this row's callback, set off a blast, whose end runs the removal
+    /// sweep inside the walk.
+    Explode,
 }
 
 /// The fixture part: `test:counter` of the acceptance matrix. It carries no
@@ -88,6 +94,17 @@ impl EntityPart for Counter {
             }
             OnTick::Dismount(id) => {
                 assert!(other(id).stop_riding(host));
+            }
+            OnTick::RemoveThenExplode(id) => {
+                assert!(other(id).discard(host));
+                *self.action.lock().unwrap() = OnTick::Explode;
+            }
+            OnTick::Explode => {
+                let level = event.entity.level(host).unwrap();
+                let none = mod_api::ExplosionInteraction::None;
+                let settings = mod_api::ExplosionSettings::default();
+                let blast = [8.5, 64.0, 8.5];
+                level.explode(host, None, blast, 1.0, false, none, settings).unwrap();
             }
         }
         self.events
@@ -465,6 +482,73 @@ fn a_listener_discarded_row_gets_no_callback() {
                 .contains(&crate::game::commands::Target::General(second))
         );
         assert_eq!(counter(game, second), 0, "no callback ran for it");
+    });
+}
+
+/// A discarded row is gone once the removal sweep runs (horizon-rust/horizon#21592):
+/// out of the rows the natural mob cap counts, its handle stale, no record
+/// saved with its chunk, and nothing ticks.
+#[test]
+#[ignore = "daily"]
+fn a_discarded_row_leaves_at_the_sweep() {
+    with_counter(|game, l| {
+        let id = seeded_row(game, [1, 2, 3, 4], 0);
+        assert!(game.entity(id).unwrap().discard(game));
+        game.native_removals_flush();
+        assert!(game.persist.removals.is_empty());
+        assert!(row_ids(game).is_empty(), "the cap counts no row");
+        assert!(game.entity(id).is_none());
+        assert!(COUNTER.get(game, Holder::Entity(id)).is_err());
+        assert!(game.persist.uuids.get(&id).is_none());
+        let chunks = game.entity_chunks(&HashSet::from([(0, 0)]), true);
+        assert!(chunks.iter().all(|(_, records)| records.is_empty()));
+        tick(game);
+        assert!(l.trace.lock().unwrap().is_empty(), "nothing ticked");
+    });
+}
+
+/// A general row riding a discarded row gets off at the discard: after the
+/// sweep it ticks as a root and saves with its chunk.
+#[test]
+#[ignore = "daily"]
+fn a_discarded_vehicles_general_rider_walks_and_saves_as_a_root() {
+    with_counter(|game, l| {
+        let rider = record_at("mymod:robot", [5, 6, 7, 8], [0.5, 64.0, 0.5], Vec::new());
+        let root = spawn_tree(game, [1, 2, 3, 4], [0.5, 64.0, 0.5], vec![rider]);
+        let rider = row_ids(game)[1];
+        assert!(game.entity(root).unwrap().discard(game));
+        game.native_removals_flush();
+        assert_eq!(row_ids(game), [rider]);
+        tick(game);
+        assert_eq!(*l.trace.lock().unwrap(), [rider]);
+        let chunks = game.entity_chunks(&HashSet::from([(0, 0)]), true);
+        let records: Vec<_> = chunks.into_iter().flat_map(|(_, r)| r).collect();
+        assert_eq!(records.len(), 1, "the rider saves as its own root");
+    });
+}
+
+/// A sweep set off from inside the walk (here a later row's blast) leaves
+/// the discarded row queued: the walk, which reads rows by place, neither
+/// panics nor skips a row, and a later sweep takes it out.
+#[test]
+#[ignore = "daily"]
+fn a_sweep_inside_the_walk_defers_the_row_until_after_it() {
+    with_counter(|game, l| {
+        let first = seeded_row(game, [1, 2, 3, 4], 0);
+        let second = seeded_row(game, [5, 6, 7, 8], 0);
+        let third = seeded_row(game, [9, 9, 9, 9], 0);
+        let fourth = seeded_row(game, [3, 3, 3, 3], 0);
+        // The blast needs its chunk loaded.
+        if !game.world.chunks.contains_key(&(0, 0)) {
+            let chunk = horizon_client::chunk::Chunk::empty(0, 0);
+            game.world.chunks.insert((0, 0), Arc::new(chunk));
+        }
+        *l.action.lock().unwrap() = OnTick::RemoveThenExplode(third);
+        tick(game);
+        assert_eq!(*l.trace.lock().unwrap(), [first, second, fourth]);
+        assert_eq!(row_ids(game), [first, second, third, fourth]);
+        game.native_removals_flush();
+        assert_eq!(row_ids(game), [first, second, fourth]);
     });
 }
 

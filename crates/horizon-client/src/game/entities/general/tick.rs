@@ -64,6 +64,7 @@ impl Game<'_> {
             &self.resident_entities.general.rows,
             self.resident_entities.general.mount_writes,
         );
+        self.resident_entities.general.walking = true;
         for index in 0..total {
             let (id, slot, join, mount, at) = {
                 let row = &self.resident_entities.general.rows[index];
@@ -119,6 +120,7 @@ impl Game<'_> {
             // rider still takes its own ride tick.
             self.tick_general_riders(index, born, catalog, &subscribed, epoch, &mut round);
         }
+        self.resident_entities.general.walking = false;
         Ok(())
     }
 

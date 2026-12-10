@@ -588,10 +588,14 @@ pub struct GeneralStore {
     /// The rows' rider adjacency, reused across the level's entity passes
     /// (`tick.rs` refreshes it).
     pub riders: RiderIndex,
-    /// How many times a live row's mount was rewritten (`entity_stop_riding`
-    /// is the only path): each change retires the rider adjacency, which the
+    /// How many times a live row's mount was rewritten (`entity_stop_riding`,
+    /// or its vehicle's removal sweep): each change retires the rider adjacency, which the
     /// rows' own write stamp does not see.
     pub mount_writes: u64,
+    /// The level's tick walk is running: it reads rows by place, so a
+    /// removal sweep from inside one of its callbacks leaves discarded rows
+    /// queued (and not live) until a sweep after the walk.
+    pub walking: bool,
 }
 
 /// Root-to-rider adjacency of the general rows, as a first-child and
