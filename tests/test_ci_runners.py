@@ -1169,7 +1169,7 @@ class TryRunTests(unittest.TestCase):
 
 
 class NativeClippyTests(unittest.TestCase):
-    """native-clippy lints the platform-specific crates on hosted Windows and macOS. It follows verify-lint's Rust
+    """native-clippy lints the platform-specific crates on hosted Windows and Blacksmith macOS. It follows verify-lint's Rust
     answer, and the required verify aggregate judges it like the other parts that may be left out."""
 
     @classmethod
@@ -1188,8 +1188,11 @@ class NativeClippyTests(unittest.TestCase):
         self.assertNotIn("outputs:", workflow["verify"])
         self.assertIn("needs: verify-lint", native)
         self.assertIn("if: needs.verify-lint.outputs.rust != 'false'", native)
-        self.assertEqual(parsed["runs-on"], "${{ matrix.os }}")
-        self.assertEqual(set(parsed["strategy"]["matrix"]["os"]), {"windows-latest", "macos-latest"})
+        self.assertEqual(parsed["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual(parsed["strategy"]["matrix"]["include"], [
+            {"os": "windows-latest", "runner": "windows-latest"},
+            {"os": "macos-15", "runner": "blacksmith-6vcpu-macos-15"},
+        ])
         self.assertIn("contents: read", native)
         self.assertIn("persist-credentials: false", native)
         self.assertNotRegex(native, r":\s*write|secrets\.|self-hosted")

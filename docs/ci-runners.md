@@ -42,7 +42,8 @@ maintainers' vanilla data.
   `ubuntu-24.04`, by [hosted parity](#hosted-parity)'s rules ([the game build's data](#the-game-builds-data)).
 
 - **Native Clippy**: `checks` lints `horizon-client --no-default-features`, `horizon-threads`, `horizon-perf-format`,
-  `horizon-perf-share` and `horizon-server` on `windows-latest` and `macos-latest`, with all targets and warnings denied.
+  `horizon-perf-share` and `horizon-server` on `windows-latest` and Blacksmith's `blacksmith-6vcpu-macos-15`, with all
+  targets and warnings denied.
   These two jobs start only after Linux `verify-lint` passes, skip documentation-only pull requests and run no tests or
   release builds. Their result feeds the required `verify` aggregate: a failure or cancellation blocks it, while a
   skipped job passes. Main and manual runs also lint; main saves the per-OS Rust caches that pull requests read. Hosted

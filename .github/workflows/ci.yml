@@ -290,14 +290,18 @@ jobs:
     name: native clippy (${{ matrix.os }})
     needs: verify-lint
     if: needs.verify-lint.outputs.rust != 'false'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include:
+          - os: windows-latest
+            runner: windows-latest
+          - os: macos-15
+            runner: blacksmith-6vcpu-macos-15
     defaults:
       run:
         shell: bash
