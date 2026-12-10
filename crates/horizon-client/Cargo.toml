@@ -46,8 +46,8 @@ horizon-server-files = { path = "../horizon-server-files" }
 horizon-java-properties = { path = "../horizon-java-properties" }
 # The dedicated server's anticheat, off unless server.toml's [anticheat] turns it on (docs/anticheat.md).
 horizon-anticheat = { path = "../horizon-anticheat" }
-# The dedicated server's chat filter: [chat_filter], the slur list, mutes (docs/chat-filter.md);
-# `entry` installs it into the engine's hook (`horizon_server_files::chat_guard`).
+# The word list behind `text_allowed` only: [chat_filter] and the slur list's matcher; `entry` installs
+# it into the engine's hook (`horizon_server_files::chat_guard`). Chat itself is the chat-guard mod's.
 horizon-chat-filter = { path = "../horizon-chat-filter" }
 # Shader packs: reading them and turning their GLSL into naga modules.
 horizon-shaders = { path = "../horizon-shaders" }

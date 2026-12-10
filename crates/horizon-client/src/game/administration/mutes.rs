@@ -1,16 +1,15 @@
-//! The dedicated server's chat filter, game side (docs/chat-filter.md): what the hub refused is
-//! written to `logs/chat-filter.log` and told to horizon-server's event stream as `chat_filtered`
-//! (never as `chat`), a temporary ban goes into banned-players.json, and operators mute and unmute
-//! players by hand with `/mute`, `/tempmute`, `/mutelist` and `/unmute` (the same words on the console).
+//! Mutes (docs/mutes.md), a Horizon extra for dedicated servers: operators of level 3 (`/ban`'s level)
+//! and the console mute and unmute players with `/mute`, `/tempmute`, `/mutelist` and `/unmute`. A muted
+//! player's chat and message commands are refused (`horizon_client::lan::hub::mutes`).
 use super::lan::LanHost;
 use super::{Game, dedicated};
-use horizon_client::lan::hub::{HostEvent, chat_filter::Place};
 use horizon_client::text::Text;
 use horizon_core::nbt::Tag;
 use horizon_protocol::packets::play::{self, Clientbound as C};
-use horizon_protocol::text::{literal, translatable};
-use horizon_server_files::chat_guard::{self, Action};
-use horizon_server_files::user_lists::{BanEntry, NameAndId};
+use horizon_protocol::text::translatable;
+use horizon_server_files::duration::{
+    DurationUnit, duration_parts, duration_text, now_millis, parse_duration,
+};
 
 /// A moderation reply retains its translation component for each client's language.
 #[derive(Debug, PartialEq)]
@@ -43,8 +42,7 @@ impl Reply {
     }
 
     pub(super) fn duration(millis: i64) -> Text {
-        use chat_guard::DurationUnit;
-        let (count, unit) = chat_guard::duration_parts(millis);
+        let (count, unit) = duration_parts(millis);
         let key = match (unit, count == 1) {
             (DurationUnit::Minute, true) => "horizon.moderation.duration.minute",
             (DurationUnit::Minute, false) => "horizon.moderation.duration.minutes",
@@ -92,165 +90,31 @@ pub(super) const MUTE_USAGES: [&str; 4] = [
 /// `/mute <player> [duration] [reason]` (`words`, the command first): how long, when the word after
 /// the name is a duration (`10m`, `2h`, `1d`; none: until `/unmute`), and the index the reason starts at.
 fn mute_time(words: &[&str]) -> (Option<i64>, usize) {
-    match words.get(2).and_then(|w| chat_guard::parse_duration(w)) {
+    match words.get(2).and_then(|w| parse_duration(w)) {
         Some(ms) => (Some(ms), 3),
         None => (None, 2),
     }
 }
 
-/// The reason a temporary ban gives at login.
-const BAN_REASON: &str = "Hate speech in chat (Horizon chat filter)";
-
 impl Game<'_> {
-    /// The hub's events from a filtered text: `ChatFiltered` carried out here, the others logged.
-    pub(super) fn chat_filter_events(&mut self, events: Vec<HostEvent>) {
-        for event in events {
-            match event {
-                HostEvent::ChatFiltered {
-                    sender,
-                    name,
-                    place,
-                    text,
-                    count,
-                    action,
-                } => self.chat_filtered(sender, &name, place, &text, count, action),
-                event => self.lan_log_event(event),
-            }
-        }
-    }
-
-    /// One refused text: the log, the event, and a temporary ban when it came to that.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn chat_filtered(
-        &mut self,
-        uuid: u128,
-        name: &str,
-        place: Place,
-        text: &str,
-        count: u32,
-        action: Action,
-    ) {
-        let now = chat_guard::now_millis();
-        let summary = format!(
-            "[chat-filter] Refused {name}'s {} (hit {count}: {})",
-            place.name(),
-            action.name()
-        );
-        if !self.is_dedicated_server() {
-            log::info!("{summary}");
-            return;
-        }
-        // The text only goes to the filter's own log, for operators: never to the console or the stream.
-        dedicated::log("INFO", &summary);
-        if let Some(host) = self.lan.as_mut()
-            && let Err(e) = host
-                .hub
-                .log_chat_filtered(now, name, uuid, place, count, action, text)
-        {
-            dedicated::log("WARN", &format!("[chat-filter] {e}"));
-        }
-        dedicated::events::record(
-            "chat_filtered",
-            name,
-            uuid,
-            serde_json::json!({ "place": place.name(), "hit": count, "action": action.name() }),
-        );
-        let Action::Banned { until } = action else {
-            return;
-        };
-        if let Some(lists) = &self.server_lists {
-            lists.lock().unwrap().bans.add(BanEntry::new(
-                NameAndId {
-                    id: uuid,
-                    name: name.to_owned(),
-                },
-                Some("Server".into()),
-                Some(until),
-                Some(BAN_REASON.into()),
-            ));
-        }
-        let hours = (until - now + 3_599_999) / 3_600_000;
-        dedicated::log(
-            "INFO",
-            &format!("[chat-filter] Banned {name} for {hours} hours: {BAN_REASON}"),
-        );
-        let reason = literal(&format!(
-            "You're banned for {hours} hours: slurs aren't allowed here."
-        ));
-        let conns: Vec<u32> = self
+    /// Whether guest `i`'s command may run: false for a muted player's message command (`/msg`,
+    /// `/me`, `/say`, `/teammsg`...), who is told why.
+    pub(super) fn command_allowed_if_muted(&mut self, i: usize, command: &str) -> bool {
+        let Some(permission) = self
             .lan
             .as_ref()
-            .map(|host| {
-                host.hub
-                    .guests
-                    .iter()
-                    .filter(|g| g.uuid == uuid)
-                    .map(|g| g.conn)
-                    .collect()
-            })
-            .unwrap_or_default();
-        for conn in conns {
-            if let Some(host) = self.lan.as_mut() {
-                host.hub.kick(conn, reason.clone());
-            }
-            dedicated::events::record(
-                "kick",
-                name,
-                uuid,
-                serde_json::json!({ "reason": "chat filter: temporary ban" }),
-            );
-        }
-    }
-
-    /// The message arguments of a guest's command (`/msg`, `/me`, `/say`, `/teammsg`...) through the
-    /// filter: false when it refused them.
-    pub(super) fn chat_filter_command(&mut self, i: usize, command: &str) -> bool {
-        let Some((filter_on, permission)) = self
-            .lan
-            .as_ref()
-            .map(|host| (host.hub.chat_filter_on(), host.hub.guests[i].permission))
+            .filter(|host| host.hub.is_guest_muted(i))
+            .map(|host| host.hub.guests[i].permission)
         else {
             return true;
         };
-        if !filter_on {
+        if self.signable_arguments(permission, command).is_empty() {
             return true;
         }
-        let arguments = self.signable_arguments(permission, command);
-        if arguments.is_empty() {
-            return true;
-        }
-        let texts: Vec<&str> = arguments.iter().map(|(_, t)| t.as_str()).collect();
-        let mut events = Vec::new();
-        let Some(allowed) = self.lan.as_mut().map(|host| {
-            host.hub
-                .chat_allowed(i, &texts, Place::Command, &mut events)
-        }) else {
-            return true;
-        };
-        self.chat_filter_events(events);
-        allowed
-    }
-
-    /// A guest's text for a sign, an anvil or a book through the filter (`conn`'s guest).
-    pub(super) fn chat_filter_text(&mut self, conn: u32, texts: &[&str], place: Place) -> bool {
-        let Some(i) = self
+        !self
             .lan
             .as_ref()
-            .filter(|host| host.hub.chat_filter_on())
-            .and_then(|host| host.hub.guests.iter().position(|g| g.conn == conn))
-        else {
-            return true;
-        };
-        let mut events = Vec::new();
-        let Some(allowed) = self
-            .lan
-            .as_mut()
-            .map(|host| host.hub.chat_allowed(i, texts, place, &mut events))
-        else {
-            return true;
-        };
-        self.chat_filter_events(events);
-        allowed
+            .is_some_and(|host| host.hub.refuse_muted(i))
     }
 
     /// A mute command from a guest: operators of level 3 (`/ban`'s); vanilla's unknown command for
@@ -291,12 +155,12 @@ impl Game<'_> {
         let reason = |from: usize| (words.len() > from).then(|| words[from..].join(" "));
         match words {
             ["mutelist"] => {
-                let now = horizon_chat_filter::now_millis();
-                let mutes = self
-                    .lan
+                let now = now_millis();
+                let mutes = host
+                    .hub
+                    .mutes
                     .as_ref()
-                    .map(|host| host.hub.mutes())
-                    .unwrap_or_default();
+                    .map_or_else(Vec::new, |m| m.active(now));
                 if mutes.is_empty() {
                     return vec![Reply::translated("horizon.moderation.mutelist.empty", &[])];
                 }
@@ -305,10 +169,8 @@ impl Game<'_> {
                     &[Text::literal(mutes.len().to_string())],
                 )];
                 for m in mutes {
-                    let by = m.by.as_deref().map_or_else(
-                        || Reply::translation("horizon.moderation.chat_filter", &[]),
-                        Text::literal,
-                    );
+                    // The file's older entries may not say who.
+                    let by = Text::literal(m.by.as_deref().unwrap_or("Server"));
                     let until = m.until.map_or_else(
                         || Reply::translation("horizon.moderation.until_unmuted", &[]),
                         |u| {
@@ -321,7 +183,7 @@ impl Game<'_> {
                     lines.push(
                         Reply::translated(
                             "horizon.moderation.mutelist.entry",
-                            &[Text::literal(m.name), by, until],
+                            &[Text::literal(&m.name), by, until],
                         )
                         .with_reason(m.reason.as_deref()),
                     );
@@ -333,7 +195,7 @@ impl Game<'_> {
                 let (time, from) = mute_time(words);
                 vec![self.mute(host, name, time, reason(from), by)]
             }
-            ["tempmute", name, time, ..] => match chat_guard::parse_duration(time) {
+            ["tempmute", name, time, ..] => match parse_duration(time) {
                 Some(ms) => vec![self.mute(host, name, Some(ms), reason(3), by)],
                 None => vec![Reply::translated(
                     "horizon.moderation.invalid_duration",
@@ -367,22 +229,17 @@ impl Game<'_> {
         let Some((uuid, name)) = user else {
             return Reply::no_player();
         };
-        let until = time.map(|ms| chat_guard::now_millis() + ms);
+        let until = time.map(|ms| now_millis() + ms);
         let what = time.map_or_else(
             || "until unmuted".into(),
-            |ms| format!("for {}", chat_guard::duration_text(ms)),
+            |ms| format!("for {}", duration_text(ms)),
         );
         let why = reason
             .as_deref()
             .map(|r| format!(": {r}"))
             .unwrap_or_default();
         host.hub.mute(uuid, &name, until, by, reason.clone());
-        if self.is_dedicated_server() {
-            dedicated::log(
-                "INFO",
-                &format!("[chat-filter] {by} muted {name} {what}{why}"),
-            );
-        }
+        dedicated::log("INFO", &format!("[mute] {by} muted {name} {what}{why}"));
         let until = time.map_or_else(
             || Reply::translation("horizon.moderation.until_unmuted", &[]),
             |ms| Reply::translation("horizon.moderation.for_duration", &[Reply::duration(ms)]),
@@ -393,11 +250,9 @@ impl Game<'_> {
 
     /// Lifts `name`'s mute, logged; what to answer.
     pub(super) fn unmute(&mut self, host: &mut LanHost, name: &str, by: &str) -> Reply {
-        match host.hub.unmute(name) {
+        match host.hub.mutes.as_mut().and_then(|m| m.unmute(name)) {
             Some(name) => {
-                if self.is_dedicated_server() {
-                    dedicated::log("INFO", &format!("[chat-filter] {by} unmuted {name}"));
-                }
+                dedicated::log("INFO", &format!("[mute] {by} unmuted {name}"));
                 Reply::translated("horizon.moderation.unmuted", &[Text::literal(name)])
             }
             None => Reply::translated("horizon.moderation.not_muted", &[Text::literal(name)]),

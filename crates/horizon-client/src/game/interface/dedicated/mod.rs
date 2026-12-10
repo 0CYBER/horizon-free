@@ -417,15 +417,76 @@ fn load_anticheat() -> horizon_anticheat::Config {
     }
 }
 
-/// `server.toml`'s `[chat_filter]` (docs/chat-filter.md), through the filter the executable installed
-/// (`horizon_server_files::chat_guard`): none without one.
+/// `server.toml`'s `[chat_filter]`, through the word list the executable installed
+/// (`horizon_server_files::chat_guard`): none without one. Only `text_allowed` asks it.
 fn load_chat_filter() -> Option<Box<dyn horizon_server_files::chat_guard::ChatGuard>> {
     let text = std::fs::read_to_string("server.toml").unwrap_or_default();
     let loaded = horizon_server_files::chat_guard::load(&text, std::path::Path::new("."));
-    for (level, line) in &loaded.log {
+    // Its "Chat filter on" line would say chat is filtered: only problems are told
+    // (`chat_filter_warning` says what the list still does).
+    for (level, line) in loaded.log.iter().filter(|(level, _)| *level != "INFO") {
         log(level, line);
     }
     loaded.guard
+}
+
+/// A server without the chat_guard mod is told at each start that nothing filters its chat.
+fn warn_removed_filter() {
+    let text = std::fs::read_to_string("server.toml").unwrap_or_default();
+    if let Some(warning) = chat_filter_warning(&text, running) {
+        log("WARN", &warning);
+    }
+}
+
+/// Whether the mod `id` is one the server runs: installed and switched on (a mod that did not start is
+/// in the package list, not among the installed ones).
+fn running(id: &str) -> bool {
+    mod_api::__private::mod_index(id).is_some_and(mod_api::__private::mod_index_on)
+}
+
+/// What a server is told at each start about filtering, from its `server.toml` and the mods
+/// `installed`: nothing once the chat_guard mod is, or once `[chat_filter] enabled = false` says no
+/// filter is wanted.
+fn chat_filter_warning(server_toml: &str, installed: impl Fn(&str) -> bool) -> Option<String> {
+    let off = toml::from_str::<toml::Table>(server_toml).is_ok_and(|t| {
+        t.get("chat_filter")
+            .and_then(|section| section.get("enabled"))
+            .and_then(toml::Value::as_bool)
+            == Some(false)
+    });
+    if off || installed("chat_guard") {
+        return None;
+    }
+    Some(
+        "Chat, message commands, signs, books and anvil names are not filtered: Horizon's own filter \
+         moved to the chat_guard server mod from horizon-mods; install it to filter them \
+         (docs/mutes.md#filtering-chat). Horizon's word list ([chat_filter]) still answers mods \
+         that ask text_allowed, and nothing else; `enabled = false` under [chat_filter] in \
+         server.toml silences this and turns that list off too."
+            .to_owned(),
+    )
+}
+
+/// The server folder's mutes (docs/mutes.md). An unreadable file is logged, moved aside to
+/// `<file>.broken` so the next mute doesn't write over it, and read as empty.
+fn load_mutes() -> horizon_server_files::mutes::MuteList {
+    let mut mutes =
+        horizon_server_files::mutes::MuteList::new(horizon_server_files::mutes::MUTES_FILE);
+    if let Err(e) = mutes.load() {
+        let aside = mutes.file.with_extension("json.broken");
+        let kept = match std::fs::rename(&mutes.file, &aside) {
+            Ok(()) => format!("; kept as {}", aside.display()),
+            Err(_) => String::new(),
+        };
+        log(
+            "WARN",
+            &format!(
+                "Couldn't load {}: {e}{kept}; running with no mutes",
+                mutes.file.display()
+            ),
+        );
+    }
+    mutes
 }
 
 /// `server.toml`'s `[combat]` (docs/pvp.md): `legacy = true` resolves melee hits by 1.8.9's rules. Off without
@@ -1682,7 +1743,9 @@ impl Game<'_> {
                 );
             }
             host.hub.set_anticheat(anticheat);
-            host.hub.set_chat_filter(chat_filter);
+            host.hub.chat_filter = chat_filter;
+            warn_removed_filter();
+            host.hub.mutes = Some(load_mutes());
             // The viewed areas' chunk caps (arismoko/horizon#3716): server.toml's `max_viewed_*` settings.
             let (caps, clamped) = viewed::ViewedCaps::from_properties(|key| props.raw.get(key));
             if let Some(asked) = clamped {
@@ -2363,10 +2426,11 @@ impl Game<'_> {
                     }
                 }
             }
-            // The chat filter's (game/interface/chat_filter.rs), on servers that filter.
+            // Horizon's mutes (game/administration/mutes.rs), as an operator's `/mute`.
+            // A mod that registers the root has it instead (`builtin_yields`).
             command
-                if super::chat_filter::MUTE_COMMANDS.contains(&command)
-                    && self.lan.as_ref().is_some_and(|h| h.hub.chat_filter_on()) =>
+                if super::mutes::MUTE_COMMANDS.contains(&command)
+                    && !self.native_commands.builtin_yields(command) =>
             {
                 let words: Vec<&str> = [command].into_iter().chain(rest).collect();
                 let replies =
@@ -2378,7 +2442,10 @@ impl Game<'_> {
                 }
             }
             // Horizon's temporary ban (game/administration/tempban.rs), as an operator's `/tempban`.
-            command if super::tempban::TEMPBAN_COMMANDS.contains(&command) => {
+            command
+                if super::tempban::TEMPBAN_COMMANDS.contains(&command)
+                    && !self.native_commands.builtin_yields(command) =>
+            {
                 let words: Vec<&str> = [command].into_iter().chain(rest).collect();
                 let replies =
                     self.with_lan_lifted(|game, host| game.tempban_command(host, &words, "Server"));
@@ -2930,6 +2997,83 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
+    /// Until the chat_guard mod is installed, every start says that chat is not filtered, with
+    /// or without `[chat_filter]`; once it is, nothing is said.
+    #[test]
+    fn a_server_without_chat_guard_is_told_at_each_start() {
+        use super::chat_filter_warning;
+        let none = |_: &str| false;
+        for toml in ["", "[chat_filter]\nenabled = true\n"] {
+            let warning = chat_filter_warning(toml, none).expect("warned");
+            assert!(warning.contains("chat_guard"), "{warning}");
+        }
+        let guard = |id: &str| id == "chat_guard";
+        assert_eq!(chat_filter_warning("", guard), None);
+        assert_eq!(chat_filter_warning("[chat_filter]\n", guard), None);
+    }
+
+    /// A server that never wants a filter turns the warning off with `[chat_filter] enabled =
+    /// false`, and the warning says so.
+    #[test]
+    fn a_server_that_turned_the_filter_off_is_not_told() {
+        use super::chat_filter_warning;
+        let none = |_: &str| false;
+        assert_eq!(
+            chat_filter_warning("[chat_filter]\nenabled = false\n", none),
+            None
+        );
+        let warning = chat_filter_warning("", none).expect("warned");
+        assert!(warning.contains("enabled = false"), "{warning}");
+    }
+
+    /// The warning's way to silence it says what else `enabled = false` turns off: the word list
+    /// `text_allowed` answers from.
+    #[test]
+    fn the_silence_clause_says_the_word_list_goes_too() {
+        let warning = super::chat_filter_warning("", |_: &str| false).expect("warned");
+        assert!(
+            warning.contains("silences this and turns that list off too"),
+            "{warning}"
+        );
+    }
+
+    /// Only a chat_guard the server runs silences the warning. Its package stays in the server's
+    /// package list when it is switched off or did not start, and that leaves the warning.
+    #[test]
+    fn a_chat_guard_that_did_not_start_still_warns() {
+        use super::{chat_filter_warning, running};
+        use mod_api::{Flow, Hooks, ServerChatEvent, ServerHost};
+        struct Guard;
+        #[mod_api::__subscriptions]
+        impl Hooks for Guard {
+            fn server_chat(&self, _: &mut dyn ServerHost, _: &mut ServerChatEvent<'_>) -> Flow {
+                Flow::Continue
+            }
+        }
+        mod_platform::__private::with_test_packages(&["chat_guard"], || {
+            let mods: mod_api::Mods =
+                vec![mod_api::ModEntry::new("chat_guard", Box::new(Guard))].into();
+            mod_platform::testing::with_mods(mods, || {
+                assert!(running("chat_guard"), "a started chat_guard counts");
+                assert_eq!(chat_filter_warning("", running), None);
+                mod_api::__private::set_mod_enabled("chat_guard", false);
+                assert!(
+                    !running("chat_guard"),
+                    "a chat_guard switched off does not, though its package is there"
+                );
+                assert!(chat_filter_warning("", running).is_some());
+            });
+            // The package with no mod that started from it.
+            mod_platform::testing::with_mods(Vec::new().into(), || {
+                assert!(
+                    !running("chat_guard"),
+                    "a chat_guard that did not start does not, though its package is there"
+                );
+                assert!(chat_filter_warning("", running).is_some());
+            });
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn broadcast_console_destination_follows_role_not_launch_marker() {
@@ -3433,7 +3577,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A temporary ban (`/tempban`, the chat filter's) keeps the player out and says when it ends;
+    /// A temporary ban (`/tempban`, a mod's) keeps the player out and says when it ends;
     /// once it has ended, or after `/pardon`, they come in.
     #[test]
     fn a_temporarily_banned_player_is_refused_with_the_end_until_it_has_passed() {

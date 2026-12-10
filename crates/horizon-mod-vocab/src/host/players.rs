@@ -808,6 +808,18 @@ pub trait PlayersBackendMut {
     fn player_disconnect(&mut self, player: PlayerRef, reason: Text)
     -> Result<bool, TextFormError>;
     /// Side: server.
+    /// Bans that player until `until` (milliseconds since the Unix epoch), as `/tempban` does:
+    /// an entry with that expiry in `banned-players.json`, by the calling mod's id, with `reason`
+    /// (empty: vanilla's default), and the ban's disconnect screen. The connection closes when
+    /// the server next polls it, so the calling hook finishes first. Bans are a dedicated
+    /// server's: false elsewhere, for `until` not in the future or more than `MAX_DURATION`
+    /// (`i64::MAX / 2` milliseconds, about 146 million years) ahead, for a player already banned
+    /// (the first ban stands, a permanent one too), for a stale or unavailable player and for a
+    /// fake player. The list keeps whole seconds: `until` is rounded up to the next one, so the
+    /// ban never ends early. To kick without a ban use `player_disconnect`.
+    #[access(WorldOnly)]
+    fn player_ban_until(&mut self, player: PlayerRef, until: i64, reason: &str) -> bool;
+    /// Side: server.
     /// Whether that player counts for `players_sleeping_percentage`: an
     /// ignored player who isn't in bed is left out of the players the night
     /// needs asleep, as a spectator is (an away-from-keyboard mod). Kept
@@ -878,8 +890,8 @@ pub trait PlayersBackendMut {
     /// again. Hovering the shown name gives the real one, which stays in the
     /// log, commands, selectors and the server's events. Kept until a mod
     /// sets it again or the server stops (also if they leave and come back).
-    /// Plain text: the mod checks it (`Messages::text_allowed`, its length,
-    /// other players' names). False when the server list is unavailable,
+    /// Plain text: the mod checks it (its length, offensive words, other
+    /// players' names). False when the server list is unavailable,
     /// the handle is stale or the player isn't online.
     #[access(WorldOnly)]
     fn player_set_nickname(&mut self, player: PlayerRef, nickname: Option<&str>) -> bool;

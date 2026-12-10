@@ -1,12 +1,12 @@
 //! `/tempban <player> <duration> [reason]`, a Horizon extra for dedicated servers: a ban that ends by
-//! itself. It is a `banned-players.json` entry with `expires` set, as the chat filter's automatic temporary
-//! ban makes (game/interface/chat_filter.rs), so the login check, `/banlist` and vanilla's `/pardon` already treat it as
-//! they treat any ban, and it survives a restart. Operators of level 3 (`/ban`'s level) run it as a player; the
+//! itself. It is a `banned-players.json` entry with `expires` set, so the login check, `/banlist` and vanilla's
+//! `/pardon` already treat it as they treat any ban, and it survives a restart. Server mods ban the same way
+//! (`game/modding/native_player_moderation.rs`). Operators of level 3 (`/ban`'s level) run it as a player; the
 //! console takes the same words without the slash. `/tempbanlist` lists the bans that end by themselves, with
 //! the time left. Vanilla has no such commands: they reach operators' command trees (completions included)
 //! as a native mod's commands do (`moderation_commands`), and the game runs them itself.
-use super::{Game, chat_filter::Reply, dedicated, lan::LanHost};
-use horizon_client::text::Text;
+use super::{Game, dedicated, lan::LanHost, mutes::Reply};
+use horizon_client::{lan::hub::Hub, text::Text};
 use horizon_protocol::packets::play::{self, Clientbound as C};
 use horizon_protocol::text::translatable;
 use horizon_server_files::duration::{duration_text, now_millis, parse_duration};
@@ -19,14 +19,12 @@ const TEMPBAN_LEVEL: u8 = 3;
 pub(super) const TEMPBAN_COMMANDS: [&str; 2] = ["tempban", "tempbanlist"];
 
 /// Horizon's moderation commands in operators' command trees (`command_tree`'s usages, for operators of
-/// `/ban`'s level): the mute commands when the server filters chat (`chat_filter`), `/tempban` and
-/// `/tempbanlist` on a dedicated server (`dedicated`), where the game runs them.
-pub(super) fn moderation_commands(chat_filter: bool, dedicated: bool) -> Vec<mod_api::Command> {
+/// `/ban`'s level): the mute commands, `/tempban` and `/tempbanlist` on a dedicated server (`dedicated`),
+/// where the game runs them.
+pub(super) fn moderation_commands(dedicated: bool) -> Vec<mod_api::Command> {
     let mut usages = Vec::new();
-    if chat_filter {
-        usages.extend(super::chat_filter::MUTE_USAGES);
-    }
     if dedicated {
+        usages.extend(super::mutes::MUTE_USAGES);
         usages.extend([
             "tempban <player:player> <duration:word> [reason:text]",
             "tempbanlist",
@@ -36,6 +34,57 @@ pub(super) fn moderation_commands(chat_filter: bool, dedicated: bool) -> Vec<mod
         .into_iter()
         .map(|usage| mod_api::Command::op(usage, TEMPBAN_LEVEL))
         .collect()
+}
+
+/// Bans `user` for `millis` from `now`, kicks them if they are here, logs and records it; the ban,
+/// or `None` when they are already banned.
+pub(super) fn ban_and_kick(
+    lists: &std::sync::Mutex<dedicated::Lists>,
+    hub: &mut Hub,
+    user: NameAndId,
+    by: &str,
+    now: i64,
+    millis: i64,
+    reason: Option<String>,
+) -> Option<BanEntry<NameAndId>> {
+    let ban = add_ban(
+        &mut lists.lock().unwrap().bans,
+        user.clone(),
+        by,
+        now,
+        millis,
+        reason.clone(),
+    )?;
+    let what = duration_text(millis);
+    let why = reason
+        .as_deref()
+        .map(|r| format!(": {r}"))
+        .unwrap_or_default();
+    dedicated::log(
+        "INFO",
+        &format!("[tempban] {by} banned {} for {what}{why}", user.name),
+    );
+    let kick = dedicated::ban_message(&ban);
+    let conns: Vec<u32> = hub
+        .guests
+        .iter()
+        .filter(|g| g.uuid == user.id)
+        .map(|g| g.conn)
+        .collect();
+    for conn in conns {
+        hub.kick(conn, kick.clone());
+    }
+    dedicated::events::record(
+        "ban",
+        &user.name,
+        user.id,
+        serde_json::json!({
+            "reason": reason,
+            "by": by,
+            "until": ban.expires.map(format_date),
+        }),
+    );
+    Some(ban)
 }
 
 /// `/tempbanlist`: the bans that end by themselves and haven't yet (`now`), the soonest to end first,
@@ -100,7 +149,9 @@ fn parse<'a>(words: &[&'a str]) -> Result<Request<'a>, Reply> {
     })
 }
 
-/// The ban entry for `/tempban`: ends `millis` after `now`.
+/// The ban entry for `/tempban`: ends `millis` after `now`, rounded up to a whole second, as
+/// `banned-players.json` keeps whole seconds: the ban never ends before the time asked, also after a
+/// restart.
 fn entry(
     user: NameAndId,
     by: &str,
@@ -108,7 +159,9 @@ fn entry(
     millis: i64,
     reason: Option<String>,
 ) -> BanEntry<NameAndId> {
-    let mut ban = BanEntry::new(user, Some(by.to_owned()), Some(now + millis), reason);
+    let end = now + millis;
+    let end = end.div_euclid(1000) * 1000 + if end % 1000 == 0 { 0 } else { 1000 };
+    let mut ban = BanEntry::new(user, Some(by.to_owned()), Some(end), reason);
     ban.created = now;
     ban
 }
@@ -131,7 +184,8 @@ fn add_ban(
     Some(ban)
 }
 
-fn success_reply(ban: &BanEntry<NameAndId>, millis: i64, expires: i64) -> Reply {
+/// The answer to a `/tempban` of `millis`, with the end the list keeps.
+fn success_reply(ban: &BanEntry<NameAndId>, millis: i64) -> Reply {
     let reason = ban.reason.as_ref().map_or_else(
         || Text::translate("multiplayer.disconnect.banned.reason.default", &[]),
         Text::literal,
@@ -144,7 +198,7 @@ fn success_reply(ban: &BanEntry<NameAndId>, millis: i64, expires: i64) -> Reply 
                 &[Text::literal(&ban.user.name), reason],
             ),
             Reply::duration(millis),
-            Text::literal(format_date(expires)),
+            Text::literal(ban.expires.map(format_date).unwrap_or_default()),
         ],
     )
 }
@@ -223,47 +277,10 @@ impl Game<'_> {
             return Reply::no_player();
         };
         let now = now_millis();
-        let Some(ban) = add_ban(
-            &mut lists.lock().unwrap().bans,
-            user.clone(),
-            by,
-            now,
-            millis,
-            reason.clone(),
-        ) else {
+        let Some(ban) = ban_and_kick(&lists, &mut host.hub, user, by, now, millis, reason) else {
             return Reply::already_banned();
         };
-        let what = duration_text(millis);
-        let why = reason
-            .as_deref()
-            .map(|r| format!(": {r}"))
-            .unwrap_or_default();
-        dedicated::log(
-            "INFO",
-            &format!("[tempban] {by} banned {} for {what}{why}", user.name),
-        );
-        let kick = dedicated::ban_message(&ban);
-        let conns: Vec<u32> = host
-            .hub
-            .guests
-            .iter()
-            .filter(|g| g.uuid == user.id)
-            .map(|g| g.conn)
-            .collect();
-        for conn in conns {
-            host.hub.kick(conn, kick.clone());
-        }
-        dedicated::events::record(
-            "ban",
-            &user.name,
-            user.id,
-            serde_json::json!({
-                "reason": reason,
-                "by": by,
-                "until": ban.expires.map(format_date),
-            }),
-        );
-        success_reply(&ban, millis, now + millis)
+        success_reply(&ban, millis)
     }
 }
 
@@ -341,7 +358,7 @@ mod tests {
         let millis = 12 * 3_600_000;
         for reason in [None, Some("griefing the farm".to_owned())] {
             let ban = entry(user(7, "Steve"), "Alex", now, millis, reason.clone());
-            let reply = success_reply(&ban, millis, now + millis);
+            let reply = success_reply(&ban, millis);
             let component = reply.text().component();
             assert_eq!(component["translate"], "horizon.tempban.success");
             assert_eq!(component["with"][0]["translate"], "commands.ban.success");
@@ -390,10 +407,10 @@ mod tests {
         }
         lang::scoped(Language::load(&[&Vanilla], "en_us"), || {
             let ban = entry(user(7, "Steve"), "Alex", 0, 12 * 3_600_000, None);
-            let reply = success_reply(&ban, 12 * 3_600_000, 0);
+            let reply = success_reply(&ban, 12 * 3_600_000);
             assert_eq!(
                 reply.text().plain(),
-                "ban-local Steve / default-local for 12 hours, until 1970-01-01 00:00:00 +0000"
+                "ban-local Steve / default-local for 12 hours, until 1970-01-01 12:00:00 +0000"
             );
         });
     }
@@ -417,6 +434,24 @@ mod tests {
         assert!(bans.contains(&user(7, "Steve")));
         // Banned while the ban lasts, whatever the name says.
         assert!(bans.get(&user(7, "Renamed")).is_some());
+    }
+    /// A ban made part-way through a second ends on the next whole second, as the file keeps whole
+    /// seconds: it never ends early once the list is read again, and the reply gives that end.
+    #[test]
+    fn a_ban_made_part_way_through_a_second_ends_on_a_whole_one_after_a_reload() {
+        let mut bans = list("whole-second");
+        let now = now_millis() / 1000 * 1000 + 3_600_750;
+        let ban = add_ban(&mut bans, user(5, "Eve"), "Op", now, 30_000, None).unwrap();
+        let end = now / 1000 * 1000 + 31_000;
+        assert_eq!(ban.expires, Some(end), "rounded up to a whole second");
+        let mut after = BanList::new(bans.file.clone());
+        after.load().unwrap();
+        assert_eq!(after.get(&user(5, "Eve")).unwrap().expires, Some(end));
+        assert_eq!(
+            success_reply(&ban, 30_000).text().component()["with"][2],
+            serde_json::json!({"text": format_date(end)})
+        );
+        let _ = std::fs::remove_file(&bans.file);
     }
     #[test]
     fn a_ban_in_force_is_not_replaced_but_an_ended_one_is() {
@@ -527,9 +562,9 @@ mod tests {
 
     #[test]
     fn moderation_commands_reach_only_operators_trees_and_only_where_the_game_runs_them() {
-        let names = |chat_filter, dedicated| {
+        let names = |dedicated| {
             let (tree, levels, problems) = super::super::native_server::command_tree(
-                &moderation_commands(chat_filter, dedicated),
+                &moderation_commands(dedicated),
                 |_| false,
                 &std::collections::HashMap::new(),
             );
@@ -551,7 +586,7 @@ mod tests {
             names
         };
         assert_eq!(
-            names(true, true),
+            names(true),
             [
                 "mute",
                 "mutelist",
@@ -561,11 +596,6 @@ mod tests {
                 "unmute"
             ]
         );
-        assert_eq!(names(false, true), ["tempban", "tempbanlist"]);
-        assert_eq!(
-            names(true, false),
-            ["mute", "mutelist", "tempmute", "unmute"]
-        );
-        assert!(names(false, false).is_empty());
+        assert!(names(false).is_empty());
     }
 }

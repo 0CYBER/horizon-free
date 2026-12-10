@@ -686,7 +686,6 @@
   "horizon.moderation.reason": "%1$s: %2$s",
   "horizon.moderation.mutelist.empty": "Мутов нет",
   "horizon.moderation.mutelist.count": "Мутов (%s):",
-  "horizon.moderation.chat_filter": "фильтр чата",
   "horizon.moderation.until_unmuted": "до снятия мута",
   "horizon.moderation.remaining": "ещё %s",
   "horizon.moderation.mutelist.entry": "%1$s получил мут от %2$s %3$s",

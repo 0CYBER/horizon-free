@@ -78,7 +78,6 @@ LAUNCHER_PATHS = [
     "crates/horizon-anticheat/",
     "crates/horizon-assets/",
     "crates/horizon-bench/",
-    "crates/horizon-chat-filter/",
     "crates/horizon-core/",
     "crates/horizon-cosmetics/",
     "crates/horizon-friends/",

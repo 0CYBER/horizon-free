@@ -461,7 +461,6 @@
   "horizon.friends.title": "Jouer avec des amis",
   "horizon.friends.troubleshooting": "Dépannage...",
   "horizon.friends.wrong_code": "Quelqu'un a essayé un mauvais code.",
-  "horizon.moderation.chat_filter": "le filtre de discussion",
   "horizon.moderation.duration.day": "%s jour",
   "horizon.moderation.duration.days": "%s jours",
   "horizon.moderation.duration.hour": "%s heure",

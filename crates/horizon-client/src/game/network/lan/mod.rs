@@ -2234,14 +2234,6 @@ impl Game<'_> {
                     self.lan_log_event(event);
                 }
                 HostEvent::Ban { uuid, name, reason } => self.anticheat_ban(uuid, &name, &reason),
-                HostEvent::ChatFiltered {
-                    sender,
-                    name,
-                    place,
-                    text,
-                    count,
-                    action,
-                } => self.chat_filtered(sender, &name, place, &text, count, action),
                 HostEvent::PlayerChat { sender, text } => {
                     self.lan_player_chatted(sender, &text);
                 }
@@ -2251,15 +2243,23 @@ impl Game<'_> {
                     name,
                 } => {
                     let host = self.lan.as_ref()?;
-                    let Some((id, conn)) = host
+                    let Some((i, id, conn)) = host
                         .hub
                         .guests
                         .iter()
-                        .find(|g| g.placed && g.participates_online() && g.uuid == message.sender)
-                        .map(|g| (g.entity_id, g.conn))
+                        .enumerate()
+                        .find(|(_, g)| {
+                            g.placed && g.participates_online() && g.uuid == message.sender
+                        })
+                        .map(|(i, g)| (i, g.entity_id, g.conn))
                     else {
                         continue;
                     };
+                    // Read before an earlier line of the same batch muted, kicked or banned
+                    // them: it goes nowhere. They were told once, when it happened.
+                    if host.hub.guests[i].disconnect_pending || host.hub.is_guest_muted(i) {
+                        continue;
+                    }
                     let mut message = *message;
                     let sender = message.sender;
                     let raw = message.content.clone();
@@ -2272,30 +2272,46 @@ impl Game<'_> {
                     if mod_api::__private::listened(mod_api::HookId::ServerChat)
                         && let Ok(mut api_text) = text.try_into_api()
                     {
-                        self.native_server_chat(mod_api::__private::ServerChatCall {
-                            player_id: id,
-                            player: sender,
-                            username: &name,
-                            raw_text: &raw,
-                            message: &mut api_text,
-                            replies: &mut replies,
-                            cancel: &mut cancel,
-                        });
+                        // A filter that panics never stops the server: its line counts as
+                        // cancelled, and the batch goes on.
+                        let heard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            self.native_server_chat(mod_api::__private::ServerChatCall {
+                                player_id: id,
+                                player: sender,
+                                username: &name,
+                                raw_text: &raw,
+                                message: &mut api_text,
+                                replies: &mut replies,
+                                cancel: &mut cancel,
+                            });
+                        }));
                         // Validate all fields before applying any event writes.
-                        let converted: std::result::Result<_, mod_api::text::TextFormError> =
-                            (|| {
+                        let converted: std::result::Result<_, String> = match heard {
+                            Err(_) => Err("panicked".to_owned()),
+                            Ok(()) => (|| {
                                 Ok((
                                     api_text.try_into_engine(&())?,
                                     replies.try_into_engine(&())?,
                                 ))
-                            })();
+                            })()
+                            .map_err(
+                                |e: mod_api::text::TextFormError| {
+                                    format!("left a message or reply that is not a text ({e})")
+                                },
+                            ),
+                        };
                         match converted {
                             Ok((message, answers)) => {
                                 text = message;
                                 engine_replies = answers;
                             }
-                            Err(_) => {
-                                cancel = false;
+                            // A filter's line it broke is dropped, never relayed as typed.
+                            Err(why) => {
+                                cancel = true;
+                                let mods =
+                                    mod_api::__private::listening_mods(mod_api::HookId::ServerChat);
+                                let who = chat_listener_blame(&mods);
+                                log::warn!("Horizon: {who} {why}: {name}'s chat line is dropped");
                             }
                         }
                     }
@@ -2327,8 +2343,11 @@ impl Game<'_> {
                             Some(horizon_client::lan::data::component_nbt(&text.component()));
                         line = format!("<{name}> {}", text.plain());
                     }
-                    self.lan_broadcast_chat(&message, &bound, line, &name, &text.plain())?;
-                    self.lan_player_chatted(sender, &raw);
+                    let said = text.plain();
+                    self.lan_broadcast_chat(&message, &bound, line, &name, &said)?;
+                    // The event stream and its bridges record what players saw, a mod's
+                    // rewrite included.
+                    self.lan_player_chatted(sender, if text != original { &said } else { &raw });
                 }
                 HostEvent::ChatSessionStarted(update) => {
                     let host = self.lan.as_mut()?;
@@ -3913,6 +3932,32 @@ impl Game<'_> {
     }
 }
 
+/// Who a dropped chat line is put down to in the log, from the mods that listen to
+/// `server_chat`: they answer as one event, so the one at fault is known only when it is the only
+/// one; else each of them is named.
+fn chat_listener_blame(mods: &[&str]) -> String {
+    match mods {
+        [one] => format!("{one}'s chat listener"),
+        [] => "a chat listener".to_owned(),
+        many => format!("one of the chat listeners ({})", many.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod chat_blame_tests {
+    /// With one chat listener the drop log names it; with several, the one at fault can't be told
+    /// apart, so it names each of them.
+    #[test]
+    fn a_dropped_line_names_the_chat_listeners_it_could_be() {
+        use super::chat_listener_blame;
+        assert_eq!(chat_listener_blame(&["guard"]), "guard's chat listener");
+        assert_eq!(
+            chat_listener_blame(&["guard", "emotes"]),
+            "one of the chat listeners (guard, emotes)"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{EventTimings, OFFHAND_SLOT, equipment_slot_name, living_flags, mob_freeze_meta};
@@ -4992,6 +5037,182 @@ mod tests {
                 assert_eq!(received(&other), ["player"]);
             });
         });
+    }
+
+    /// A line read before an earlier one of the same batch got its sender kicked goes nowhere:
+    /// `server_chat` hears only the first.
+    #[test]
+    #[ignore = "daily"]
+    fn chat_read_before_a_kick_goes_nowhere() {
+        use horizon_client::lan::hub::{HostEvent, chat::ChatMessage};
+        use horizon_protocol::packets::play;
+        use mod_api::{Flow, Hooks, ServerChatEvent, ServerHost};
+        use std::sync::{Arc, Mutex};
+
+        /// Keeps what it hears and kicks whoever says "slur".
+        struct Kicker(Arc<Mutex<Vec<String>>>);
+        #[mod_api::__subscriptions]
+        impl Hooks for Kicker {
+            fn server_chat(
+                &self,
+                host: &mut dyn ServerHost,
+                event: &mut ServerChatEvent<'_>,
+            ) -> Flow {
+                self.0.lock().unwrap().push(event.raw_text.to_owned());
+                if event.raw_text == "slur" {
+                    let player = host.player(event.player).unwrap();
+                    assert_eq!(
+                        player.disconnect(host, mod_api::Text::literal("slurs")),
+                        Ok(true)
+                    );
+                    return Flow::Cancel;
+                }
+                Flow::Continue
+            }
+        }
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "kicker",
+            Box::new(Kicker(heard.clone())),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            super::super::native_guest_turn_tests::with_guests(|game| {
+                let said = |content: &str| HostEvent::ChatSubmitted {
+                    message: Box::new(ChatMessage {
+                        sender: 12,
+                        index: 0,
+                        signature: None,
+                        content: content.to_owned(),
+                        timestamp: 0,
+                        salt: 0,
+                        last_seen: Vec::new(),
+                        unsigned_content: None,
+                    }),
+                    bound: Box::new(play::ChatTypeBound {
+                        chat_type: play::ChatTypeHolder::Registry(0),
+                        name: horizon_core::nbt::Tag::String("guest12".into()),
+                        target: None,
+                    }),
+                    name: "guest12".into(),
+                };
+                let host = game.lan.take().unwrap();
+                game.lan = game.lan_process_events(
+                    host,
+                    [said("slur"), said("hello")],
+                    &[],
+                    [0.5, 64.0, 0.5],
+                );
+                assert_eq!(*heard.lock().unwrap(), ["slur"]);
+            });
+        });
+    }
+
+    /// What guest 13 is relayed of guest 12's chat lines `said` in one batch, with `mods` loaded:
+    /// the content of each player chat packet that reaches it.
+    fn relayed_to_another(mods: mod_api::Mods, said: &[&str]) -> Vec<String> {
+        use horizon_client::lan::hub::{HostEvent, chat::ChatMessage};
+        use horizon_client::lan::{Out, PlayerSender};
+        use horizon_protocol::packets::play;
+        use std::sync::{Arc, mpsc};
+        let mut relayed = Vec::new();
+        mod_platform::testing::with_mods(mods, || {
+            super::super::native_guest_turn_tests::with_guests(|game| {
+                let (tx, rx) = mpsc::channel();
+                let host = game.lan.as_mut().unwrap();
+                let i = host.hub.guests.iter().position(|g| g.conn == 13).unwrap();
+                host.hub
+                    .guests
+                    .update(i, |g| g.sender = PlayerSender::new(tx, Arc::default()));
+                let events = said.iter().map(|content| HostEvent::ChatSubmitted {
+                    message: Box::new(ChatMessage {
+                        sender: 12,
+                        index: 0,
+                        signature: None,
+                        content: (*content).to_owned(),
+                        timestamp: 0,
+                        salt: 0,
+                        last_seen: Vec::new(),
+                        unsigned_content: None,
+                    }),
+                    bound: Box::new(play::ChatTypeBound {
+                        chat_type: play::ChatTypeHolder::Registry(0),
+                        name: horizon_core::nbt::Tag::String("guest12".into()),
+                        target: None,
+                    }),
+                    name: "guest12".into(),
+                });
+                let host = game.lan.take().unwrap();
+                game.lan = game.lan_process_events(host, events, &[], [0.5, 64.0, 0.5]);
+                for out in rx.try_iter() {
+                    let bodies = match out {
+                        Out::Packet(body) => vec![body],
+                        Out::Packets(bodies) => bodies,
+                        Out::Disconnect(_) => continue,
+                    };
+                    for body in bodies {
+                        let mut reader = horizon_protocol::buf::Reader::new(&body);
+                        let id = reader.varint().unwrap();
+                        if let Ok(play::Clientbound::PlayerChat(chat)) =
+                            play::Clientbound::decode(id, reader.rest())
+                        {
+                            relayed.push(chat.content);
+                        }
+                    }
+                }
+            });
+        });
+        relayed
+    }
+
+    /// A line whose `server_chat` message is not a valid text (deeper than 512 nodes) is dropped,
+    /// not relayed as typed: a filter that broke its text never lets the line through.
+    #[test]
+    #[ignore = "daily"]
+    fn a_line_a_listener_left_invalid_goes_nowhere() {
+        use mod_api::{Flow, Hooks, ServerChatEvent, ServerHost};
+        struct Deepens;
+        #[mod_api::__subscriptions]
+        impl Hooks for Deepens {
+            fn server_chat(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut ServerChatEvent<'_>,
+            ) -> Flow {
+                if event.raw_text == "deep" {
+                    let mut text = mod_api::Text::literal("leaf");
+                    for _ in 1..513 {
+                        text = mod_api::Text::literal("parent").append(text);
+                    }
+                    *event.message = text;
+                }
+                Flow::Continue
+            }
+        }
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new("deepens", Box::new(Deepens))].into();
+        assert_eq!(relayed_to_another(mods, &["deep", "hello"]), ["hello"]);
+    }
+
+    /// A `server_chat` listener that panics drops its line, as a cancel, and the server goes on:
+    /// the next line of the batch is relayed.
+    #[test]
+    #[ignore = "daily"]
+    fn a_line_whose_listener_panics_goes_nowhere_and_the_batch_goes_on() {
+        use mod_api::{Flow, Hooks, ServerChatEvent, ServerHost};
+        struct Panics;
+        #[mod_api::__subscriptions]
+        impl Hooks for Panics {
+            fn server_chat(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut ServerChatEvent<'_>,
+            ) -> Flow {
+                assert_ne!(event.raw_text, "boom", "a broken filter");
+                Flow::Continue
+            }
+        }
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new("panics", Box::new(Panics))].into();
+        assert_eq!(relayed_to_another(mods, &["boom", "hello"]), ["hello"]);
     }
 
     /// A guest who left takes its menu owners with it: the hub's leave event (`HostEvent::Left`)

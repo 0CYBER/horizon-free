@@ -784,7 +784,6 @@
   "horizon.moderation.reason": "%1$s: %2$s",
   "horizon.moderation.mutelist.empty": "ไม่มีการปิดเสียง",
   "horizon.moderation.mutelist.count": "มีการปิดเสียง %s รายการ:",
-  "horizon.moderation.chat_filter": "ตัวกรองแชท",
   "horizon.moderation.until_unmuted": "จนกว่าจะเลิกปิดเสียง",
   "horizon.moderation.remaining": "อีก %s",
   "horizon.moderation.mutelist.entry": "%1$s ถูกปิดเสียงโดย %2$s %3$s",

@@ -111,14 +111,6 @@ enabled = true               # false pauses it and keeps the webhook
 # decay = 0.02               # violation level lost each second
 # ban_after = 0              # the kick (counting this check's earlier ones) that bans instead; 0: never
 
-# The chat filter (docs/chat-filter.md) is on: a message, sign, anvil name or book title with a hate slur reaches
-# nobody, the sender is told, and logs/chat-filter.log keeps it for operators. To change it:
-# [chat_filter]
-# enabled = true             # false: players' text goes out as they wrote it
-# mute_after = 2             # the hit (within window_minutes) that mutes for mute_minutes; 0: never
-# tempban_after = 3          # the hit that bans for tempban_hours; 0: never
-# words_file = ""            # your own list, in the format of the built-in one; "": the built-in list
-
 # Fights follow 26.3's rules. For 1.8.9's (no attack cooldown or sweep, 1.8 weapon damage; docs/pvp.md):
 # [combat]
 # legacy = true
@@ -234,9 +226,14 @@ pub struct Config {
     /// The game reads this section itself (docs/anticheat.md); written only when it isn't the default.
     #[serde(default, skip_serializing_if = "anticheat_default")]
     pub anticheat: horizon_anticheat::Config,
-    /// The game reads this section itself (docs/chat-filter.md); written only when it isn't the default.
-    #[serde(default, skip_serializing_if = "chat_filter_default")]
-    pub chat_filter: horizon_chat_filter::Config,
+    /// The removed built-in filter's section: the game still reads its word list for mods'
+    /// `text_allowed` (docs/mutes.md), so it is kept as written, also when the file is written anew.
+    #[serde(
+        default,
+        rename = "chat_filter",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub removed_filter: Option<toml::Table>,
     /// The game reads this section itself (docs/hosting.md); written only when it allows a start.
     #[serde(default, skip_serializing_if = "MissingMods::is_default")]
     pub missing_mods: MissingMods,
@@ -365,11 +362,6 @@ impl MissingMods {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
-}
-
-/// The game reads this section itself too (docs/chat-filter.md).
-fn chat_filter_default(c: &horizon_chat_filter::Config) -> bool {
-    *c == horizon_chat_filter::Config::default()
 }
 
 fn anticheat_default(c: &horizon_anticheat::Config) -> bool {
@@ -861,7 +853,6 @@ impl Config {
         }
         self.discord.check()?;
         self.anticheat.check()?;
-        self.chat_filter.check()?;
         self.prune_chunks.check()?;
         self.entities.check()?;
         self.mod_http.check()?;
@@ -871,13 +862,19 @@ impl Config {
         if self.proxy.enabled && self.proxy.game_port == self.server.port {
             return Err("proxy.game_port is server.port: the game listens behind the proxy, on its own port".into());
         }
-        // The game opens these as given, appending player text or rewriting them, so they stay
-        // in the server folder: not absolute, not up a level, no drive (`C:x`) on Windows.
+        // The game opens these as given, reading them, appending player text or rewriting them,
+        // so they stay in the server folder: not absolute, not up a level, no drive (`C:x`) on
+        // Windows.
+        let words_file = self
+            .removed_filter
+            .as_ref()
+            .and_then(|section| section.get("words_file"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default();
         for (what, path) in [
-            ("chat_filter.log", &self.chat_filter.log),
-            ("chat_filter.words_file", &self.chat_filter.words_file),
-            ("anticheat.log", &self.anticheat.log),
-            ("anticheat.strikes", &self.anticheat.strikes),
+            ("chat_filter.words_file", words_file),
+            ("anticheat.log", self.anticheat.log.as_str()),
+            ("anticheat.strikes", self.anticheat.strikes.as_str()),
         ] {
             let p = Path::new(path);
             if p.is_absolute()
@@ -1788,23 +1785,21 @@ level-type = "minecraft:amplified"
     }
 
     #[test]
-    fn the_chat_filter_is_on_unless_its_section_turns_it_off() {
-        assert!(Config::default().chat_filter.enabled);
-        assert!(!TEMPLATE.lines().any(|l| l.trim() == "[chat_filter]"));
-        let text =
-            format!("{TEMPLATE}\n[chat_filter]\nmute_after = 3\nwords_file = \"slurs.txt\"\n");
+    fn an_old_filter_section_does_not_stop_the_start_and_is_written_back() {
+        let text = format!("{TEMPLATE}\n[chat_filter]\nmute_after = 3\nwords_file = \"a.txt\"\n");
         let c = Config::parse(&text).unwrap();
-        assert_eq!(c.chat_filter.mute_after, 3);
-        assert_eq!(Config::parse(&render(&c)).unwrap(), c);
-        // The game reads the same section from the same file.
-        assert_eq!(
-            horizon_chat_filter::Config::from_server_toml(&text).unwrap(),
-            c.chat_filter
+        // The game still reads its word list for `text_allowed`: a rewrite keeps the section.
+        let written = render(&c);
+        assert!(written.contains("words_file = \"a.txt\""), "{written}");
+        assert!(Config::parse(&written).is_ok());
+        // The game reads that list: it stays in the server folder.
+        let outside = format!(
+            "{TEMPLATE}
+[chat_filter]
+words_file = \"../a.txt\"
+"
         );
-        let off = Config::parse(&format!("{TEMPLATE}\n[chat_filter]\nenabled = false\n")).unwrap();
-        assert!(!off.chat_filter.enabled);
-        assert_eq!(Config::parse(&render(&off)).unwrap(), off);
-        assert!(Config::parse("[chat_filter]\nmute = 2\n").is_err());
+        assert!(Config::parse(&outside).is_err());
     }
 
     #[test]
@@ -2279,8 +2274,6 @@ level-type = "minecraft:amplified"
             "C:\\Users\\mc\\x.log",
         ] {
             for set in [
-                |c: &mut Config, p: &str| c.chat_filter.log = p.into(),
-                |c: &mut Config, p: &str| c.chat_filter.words_file = p.into(),
                 |c: &mut Config, p: &str| c.anticheat.log = p.into(),
                 |c: &mut Config, p: &str| c.anticheat.strikes = p.into(),
             ] {
@@ -2291,7 +2284,7 @@ level-type = "minecraft:amplified"
             }
         }
         let mut c = Config::default();
-        c.chat_filter.log = "logs/chat-filter.log".into();
+        c.anticheat.log = "logs/anticheat.log".into();
         c.anticheat.strikes = String::new();
         c.check().unwrap();
     }

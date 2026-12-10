@@ -211,7 +211,8 @@ and Parts registration state; it is not yet a stateless or unsafe-free interface
 | A mod hook or host interface | engine + platform | `horizon-mod-vocab` owns the engine vocabulary and dispatch; `horizon-mod-api` re-exports it for mods and owns guest transport |
 | A mod package format | engine + platform | shared engine data in `horizon-mod-package`, exposed to products by `horizon-platform` |
 | A shader or resource pack format vanilla doesn't read | platform | `horizon-shaders`, `horizon-optifine`, `horizon-polytone`, or a new platform crate |
-| A dedicated server option (anticheat, chat filter) | platform | `horizon-anticheat`, `horizon-chat-filter` |
+| A dedicated server option (anticheat, the word list behind `text_allowed`) | platform | `horizon-anticheat`, `horizon-chat-filter` |
+| Moderation policy, such as a chat filter | mod | a server mod: `chat_guard` in horizon-mods ([mutes](mutes.md#filtering-chat)) |
 | Controller support: a device, bindings, glyphs, pad menus | platform | the pad modules, on the engine's input hooks ([Controllers](#controllers-splitscreen-replays-and-ui-pages)) |
 | Splitscreen or more players on one machine | platform | the `split` modules, on the engine's compositor |
 | A render pipeline capability vanilla's path doesn't use but a higher layer can't add without rebuilding the pipeline (the compositor) | engine | `gfx.rs` and `gfx/`, doing nothing on vanilla's path |
@@ -269,7 +270,7 @@ it. Mods loaded as WebAssembly run as separate modules, not linked into the exec
 | The links the launcher and the site read (Discord, sponsors, website, official server) | `launcher/links.json` |
 
 These stay without it: builds of this repository from source, horizon-plain, and `packaging/server/install.sh`
-and `install.ps1` (the dedicated server). The server's anticheat and chat filter are platform features.
+and `install.ps1` (the dedicated server). The server's anticheat is a platform feature.
 
 ## How a Horizon crate plugs in
 

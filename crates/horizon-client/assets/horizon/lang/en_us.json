@@ -859,7 +859,6 @@
   "horizon.moderation.reason": "%1$s: %2$s",
   "horizon.moderation.mutelist.empty": "There are no mutes",
   "horizon.moderation.mutelist.count": "There are %s mute(s):",
-  "horizon.moderation.chat_filter": "the chat filter",
   "horizon.moderation.until_unmuted": "until unmuted",
   "horizon.moderation.remaining": "for another %s",
   "horizon.moderation.mutelist.entry": "%1$s was muted by %2$s %3$s",

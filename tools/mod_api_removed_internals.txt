@@ -82,3 +82,34 @@ horizon_client::game::native_entity_refs::dragon_parts_table::DragonSlot::table 
 horizon_client::entry::horizon_look  #15407
 horizon_client_render::mesher::mod_geometry::Renderer  kind=struct  #19713
 horizon_client::game::native_hooks::Game<'_>::screen_menu  kind=method  #20038
+horizon_client::game::chat_filter  #21255
+horizon_client::game::chat_filter::BAN_REASON  #21255
+horizon_client::game::chat_filter::Game<'_>::chat_filter_command  #21255
+horizon_client::game::chat_filter::Game<'_>::chat_filter_events  #21255
+horizon_client::game::chat_filter::Game<'_>::chat_filter_text  #21255
+horizon_client::game::chat_filter::Game<'_>::chat_filtered  #21255
+horizon_client::game::chat_filter::Game<'_>::guest_mute_command  #21255
+horizon_client::game::chat_filter::Game<'_>::mute  #21255
+horizon_client::game::chat_filter::Game<'_>::mute_command  #21255
+horizon_client::game::chat_filter::Game<'_>::unmute  #21255
+horizon_client::game::chat_filter::MUTE_COMMANDS  #21255
+horizon_client::game::chat_filter::MUTE_LEVEL  #21255
+horizon_client::game::chat_filter::MUTE_USAGES  #21255
+horizon_client::game::chat_filter::Reply  #21255
+horizon_client::game::chat_filter::Reply::0  #21255
+horizon_client::game::chat_filter::Reply::already_banned  #21255
+horizon_client::game::chat_filter::Reply::duration  #21255
+horizon_client::game::chat_filter::Reply::no_player  #21255
+horizon_client::game::chat_filter::Reply::tag  #21255
+horizon_client::game::chat_filter::Reply::text  #21255
+horizon_client::game::chat_filter::Reply::translated  #21255
+horizon_client::game::chat_filter::Reply::translation  #21255
+horizon_client::game::chat_filter::Reply::with_reason  #21255
+horizon_client::game::chat_filter::mute_time  #21255
+horizon_client_lib::lan::hub::HostEvent::ChatFiltered::action  #21255
+horizon_client_lib::lan::hub::HostEvent::ChatFiltered::count  #21255
+horizon_client_lib::lan::hub::HostEvent::ChatFiltered::name  #21255
+horizon_client_lib::lan::hub::HostEvent::ChatFiltered::place  #21255
+horizon_client_lib::lan::hub::HostEvent::ChatFiltered::sender  #21255
+horizon_client_lib::lan::hub::HostEvent::ChatFiltered::text  #21255
+horizon_client_lib::lan::hub::chat_filter  #21255

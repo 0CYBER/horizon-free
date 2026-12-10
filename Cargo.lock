@@ -3269,7 +3269,6 @@ dependencies = [
  "getrandom 0.3.4",
  "horizon-addresses",
  "horizon-anticheat",
- "horizon-chat-filter",
  "horizon-mcp",
  "horizon-platform",
  "horizon-release-sign",
@@ -3302,6 +3301,7 @@ dependencies = [
  "log",
  "serde",
  "toml",
+ "serde_json",
  "ureq",
  "url",
  "windows-sys 0.61.2",
@@ -3313,7 +3313,6 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "horizon-anticheat",
- "horizon-chat-filter",
  "horizon-core",
  "horizon-platform",
  "horizon-server-files",

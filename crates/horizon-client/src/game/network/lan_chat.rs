@@ -107,7 +107,7 @@ impl Game<'_> {
             self.detect_rate_spam(conn, true);
             return;
         }
-        if self.chat_filter_command(i, command) {
+        if self.command_allowed_if_muted(i, command) {
             self.guest_command(conn, command, None);
         }
         self.detect_rate_spam(conn, true);
@@ -146,7 +146,7 @@ impl Game<'_> {
             self.lan_log_event(event);
         }
         if let Some(signed) = signed
-            && self.chat_filter_command(i, &p.command)
+            && self.command_allowed_if_muted(i, &p.command)
         {
             self.guest_command(conn, &p.command, Some(signed));
         }

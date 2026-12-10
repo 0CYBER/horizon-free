@@ -1776,7 +1776,7 @@ impl Game<'_> {
     /// again. Hovering the shown name gives the real one, which stays in the
     /// log, commands, selectors and the server's events. Kept until a mod
     /// sets it again or the server stops (also if they leave and come back).
-    /// Plain text: the mod checks it (`Messages::text_allowed`, its length,
+    /// Plain text: the mod checks it (its words, its length,
     /// other players' names). False when the server list is unavailable,
     /// the handle is stale or the player isn't online.
     pub(super) fn player_set_nickname(
@@ -1796,9 +1796,9 @@ impl Game<'_> {
         host.hub.set_nickname(uuid, nickname.map(str::to_owned));
         true
     }
-    /// Whether the server's chat filter (`server.toml` `[chat_filter]`)
-    /// lets `text` through: true without a filter, None inside a player's
-    /// hook (where the server is out of reach).
+    /// Whether the server's word list (`server.toml` `[chat_filter]`) lets `text` through: true
+    /// without one, None inside a player's hook. Only this call asks it: chat is the chat-guard
+    /// mod's to filter.
     pub(super) fn native_text_allowed(&self, text: &str) -> Option<bool> {
         let host = self.lan.as_ref()?;
         Some(

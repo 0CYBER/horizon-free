@@ -2,7 +2,7 @@
 
 pub trait Hooks {
     /// NeoForge's `ServerChatEvent`: a player's chat message, through their
-    /// chain and the chat filter, is about to be broadcast.
+    /// chain (a muted player's never is), is about to be broadcast.
     /// `player_id` is the server's entity id for the player, `player` their
     /// UUID, `username` their name and `raw_text` what they typed. `message`
     /// starts as that text; replace it and players see the new message
@@ -11,7 +11,10 @@ pub trait Hooks {
     /// count toward the chat spam limit. Commands (`/say`, `/msg`...) are
     /// not chat here. Server-side, with no player's state swapped in.
     /// A component deeper than 512 nodes refuses capture or the whole writeback;
-    /// no event field is applied if any Text field fails conversion.
+    /// no event field is applied if any Text field fails conversion, and the
+    /// line is then dropped, as cancelled, and logged with the sender's name and the listening
+    /// mods' (the one at fault is known only when one listens).
+    /// A listener that panics drops the line the same way; the server goes on.
     #[hook(
         side = "server",
         contract = "cancel",

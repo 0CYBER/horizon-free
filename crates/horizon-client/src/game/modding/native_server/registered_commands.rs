@@ -66,6 +66,14 @@ impl NativeCommandState {
         line.split(' ').next().unwrap_or_default()
     }
 
+    /// Whether a mod registered `root`, one of Horizon's own moderation commands (`/mute`,
+    /// `/tempban`...): the built-in one yields to it, in the tree and when it runs.
+    pub(in crate::game) fn builtin_yields(&self, root: &str) -> bool {
+        self.registered
+            .as_ref()
+            .is_some_and(|registered| registered.levels.contains_key(root))
+    }
+
     /// The traversal level of a mod's root (`line`, without its slash), when registered.
     /// The parsed executable node enforces its own usage level separately.
     pub(in crate::game) fn level(&self, line: &str) -> Option<u8> {
@@ -143,6 +151,15 @@ impl Game<'_> {
         // A usage the tree refused (a vanilla name, another kind, a usage that does not parse)
         // must not leave its paths gated or hidden.
         gate.without_usages(&rejected);
+        if self.server_lists.is_some() {
+            for root in super::super::mutes::MUTE_COMMANDS
+                .iter()
+                .chain(&super::super::tempban::TEMPBAN_COMMANDS)
+                .filter(|root| levels.contains_key(**root))
+            {
+                log::info!("Horizon: /{root} is a mod's; Horizon's built-in /{root} yields to it");
+            }
+        }
         let state = &mut self.native_commands;
         state.generation = state.generation.wrapping_add(1);
         state.registered = Some(NativeCommands {
@@ -180,11 +197,15 @@ impl Game<'_> {
         };
         // Horizon's own moderation commands go in the same tree, so operators' clients complete
         // them instead of showing them as unknown; the game still runs them itself
-        // (`run_guest_command`). A mod's command of the same name wins.
-        let extras = super::super::tempban::moderation_commands(
-            host.hub.chat_filter_on(),
-            self.server_lists.is_some(),
-        );
+        // (`run_guest_command`). A root a mod registered is the mod's (`builtin_yields`).
+        let extras: Vec<mod_api::Command> =
+            super::super::tempban::moderation_commands(self.server_lists.is_some())
+                .into_iter()
+                .filter(|usage| {
+                    let root = usage.usage.split(' ').next().unwrap_or_default();
+                    !commands.levels.contains_key(root)
+                })
+                .collect();
         let usages = [commands.usages.as_slice(), &extras].concat();
         let (tree, _, _) = command_tree(
             &usages,

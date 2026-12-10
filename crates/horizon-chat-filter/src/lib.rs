@@ -548,7 +548,7 @@ pub fn load(server_toml: &str, dir: &Path) -> Loaded {
         Err(e) => {
             loaded.log.push((
                 "ERROR",
-                format!("server.toml: {e}; the chat filter stays off"),
+                format!("server.toml: {e}; text_allowed refuses nothing extra"),
             ));
             return loaded;
         }

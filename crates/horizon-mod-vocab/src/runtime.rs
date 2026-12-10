@@ -192,6 +192,16 @@ pub(crate) fn listened(hook: generated::HookId) -> bool {
     installed().is_some_and(|installed| installed.subscribers.contains_any(hook as usize))
 }
 
+pub(crate) fn listening_mods(hook: generated::HookId) -> Vec<&'static str> {
+    installed().map_or_else(Vec::new, |installed| {
+        installed
+            .subscribers
+            .indices(hook as usize)
+            .map(|index| installed.mods[index].id)
+            .collect()
+    })
+}
+
 pub(crate) fn enabled_listened(hook: generated::HookId) -> bool {
     installed().is_some_and(|installed| {
         installed

@@ -461,7 +461,6 @@
   "horizon.friends.title": "Pelaa ystävien kanssa",
   "horizon.friends.troubleshooting": "Vianmääritys...",
   "horizon.friends.wrong_code": "Joku yritti väärää koodia.",
-  "horizon.moderation.chat_filter": "chat-suodatin",
   "horizon.moderation.duration.day": "%s päivä",
   "horizon.moderation.duration.days": "%s päivää",
   "horizon.moderation.duration.hour": "%s tunti",

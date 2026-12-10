@@ -231,13 +231,8 @@ impl Hub {
                 message.content
             )));
         }
-        // The chat filter (docs/chat-filter.md): after the chain took the message, before anyone sees it.
-        if !self.chat_allowed(
-            i,
-            &[&message.content],
-            super::chat_filter::Place::Chat,
-            events,
-        ) {
+        // A mute (docs/mutes.md): after the chain took the message, before anyone sees it.
+        if self.refuse_muted(i) {
             return;
         }
         let bound = play::ChatTypeBound {

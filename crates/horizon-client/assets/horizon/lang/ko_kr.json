@@ -461,7 +461,6 @@
   "horizon.friends.title": "친구와 함께 플레이",
   "horizon.friends.troubleshooting": "문제 해결...",
   "horizon.friends.wrong_code": "누군가 잘못된 코드를 입력했습니다.",
-  "horizon.moderation.chat_filter": "채팅 필터",
   "horizon.moderation.duration.day": "%s일",
   "horizon.moderation.duration.days": "%s일",
   "horizon.moderation.duration.hour": "%s시간",

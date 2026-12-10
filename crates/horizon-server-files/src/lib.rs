@@ -11,6 +11,7 @@ pub mod duration;
 pub mod eula;
 pub mod json;
 pub mod mod_http;
+pub mod mutes;
 pub mod old_users;
 pub mod private_file;
 pub mod profiles;

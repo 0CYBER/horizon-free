@@ -687,7 +687,6 @@
   "horizon.moderation.reason": "%1$s: %2$s",
   "horizon.moderation.mutelist.empty": "Keine Spieler stummgeschaltet",
   "horizon.moderation.mutelist.count": "Stummgeschaltete Spieler: %s",
-  "horizon.moderation.chat_filter": "dem Chatfilter",
   "horizon.moderation.until_unmuted": "bis zur Aufhebung der Stummschaltung",
   "horizon.moderation.remaining": "für weitere %s",
   "horizon.moderation.mutelist.entry": "%1$s wurde von %2$s %3$s stummgeschaltet",
