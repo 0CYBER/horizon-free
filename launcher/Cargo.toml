@@ -132,6 +132,11 @@ gpui = { package = "gpui-fast", version = "0.1.13", features = ["test-support"] 
 [profile.release]
 strip = true
 
+# Debug builds keep line tables only: enough for a backtrace to name a file and line, without the
+# type and variable debug info that made the launcher's dev artifacts several times larger.
+[profile.dev]
+debug = "line-tables-only"
+
 # The scenery's pixel loops (blurring a sky, baking the frosted plates) are optimised in debug
 # builds too: unoptimised, one Blur step took 0.7-1 s and one Glass step 70 ms.
 [profile.dev.package.horizon-launcher-scenery]
