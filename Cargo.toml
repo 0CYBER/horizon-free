@@ -40,6 +40,7 @@ members = [
     "crates/horizon-java-properties",
     "crates/horizon-anticheat",
     "crates/horizon-chat-filter",
+    "crates/horizon-chunk-codec",
     # The Model Context Protocol, shared by horizon-ctl, horizon-server and the launcher.
     "crates/horizon-mcp",
     "crates/horizon-server",

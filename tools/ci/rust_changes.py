@@ -32,6 +32,7 @@ RUST_DECIDES = {"tools/ci/rust_changes.py", "tools/release_train.py"}
 # Rust files that embed it: a change to one selects what a change to those files would. Kept exact by
 # tests/test_ci_rust_changes.py, which finds every embed in the Rust sources.
 EMBEDDED = {
+    "crates/horizon-chunk-codec/format.md": ("crates/horizon-chunk-codec/src/lib.rs",),
     "crates/horizon-mod-api-gen/coverage-notes.md": ("crates/horizon-mod-api-gen/src/wire/host.rs",),
     "docs/media/nether.webp": ("launcher/src/glass_server_dialog.rs",),
     "docs/media/underwater.webp": ("launcher/src/glass_server_dialog.rs",),

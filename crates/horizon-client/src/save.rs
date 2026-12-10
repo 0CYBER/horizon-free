@@ -71,6 +71,7 @@ use {
 pub const VERSION_NAME: &str = horizon_core::VANILLA_VERSION;
 
 mod block_entity_cache;
+pub use block_entity_cache::BlockEntityCache;
 #[cfg(test)]
 mod block_entity_cache_tests;
 #[cfg(test)]
@@ -1680,12 +1681,42 @@ pub fn encode_rest(
 pub fn encode_rest_saved(
     chunk: &Chunk,
     registry: &BlockRegistry,
-    biomes: &Biomes,
+    _biomes: &Biomes,
     tables: Option<&SaveTables>,
     shape: LevelShape,
     blending: Option<&BlendingData>,
 ) -> NamedTag {
-    let mut root = encode_rest(chunk, registry, biomes, tables, shape);
+    encode_rest_with_cache(chunk, registry, tables, shape, blending, None)
+}
+
+impl BlockEntityCache {
+    /// Encode native rest NBT, reusing tags for matching block entity revisions.
+    pub fn encode_rest_saved(
+        &self,
+        chunk: &Chunk,
+        context: &BackendContext<'_>,
+        blending: Option<&BlendingData>,
+    ) -> NamedTag {
+        encode_rest_with_cache(
+            chunk,
+            context.registry,
+            context.tables,
+            context.shape,
+            blending,
+            Some(self),
+        )
+    }
+}
+
+fn encode_rest_with_cache(
+    chunk: &Chunk,
+    registry: &BlockRegistry,
+    tables: Option<&SaveTables>,
+    shape: LevelShape,
+    blending: Option<&BlendingData>,
+    cache: Option<&BlockEntityCache>,
+) -> NamedTag {
+    let mut root = encode_root(chunk, Vec::new(), registry, tables, shape, false, cache);
     if let Some(data) = blending {
         put_calculated_blending(&mut root, data);
     }
@@ -3160,9 +3191,7 @@ impl SaveDir {
             datafix_context: OnceLock::new(),
             blending_lookup: OnceLock::new(),
             section_palettes: section_nbt::new_budget(),
-            block_entities: Arc::new(block_entity_cache::BlockEntityCache::new(
-                block_entity_cache::DEFAULT_BYTES,
-            )),
+            block_entities: Arc::default(),
         }
     }
     /// Mark this as a server-owned world save, not a remote cache.

@@ -909,7 +909,9 @@ pub struct Chunk {
 impl Chunk {
     /// Sets the block entities of a save snapshot with the store revision of
     /// each (`BlockEntities::revision`), in the same order. A revision says
-    /// the copy is the one the store had then; `None` says nothing.
+    /// the copy is the one the store had then; `None` says nothing. Take
+    /// revisions only from `BlockEntities::revision`, a process-wide counter
+    /// that never repeats, not hand-made values: saves cache tags by them.
     pub fn set_revised_block_entities(
         &mut self,
         entities: Vec<((i32, i32, i32), block_entity::BlockEntity)>,
