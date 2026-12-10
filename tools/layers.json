@@ -45,6 +45,7 @@
     "horizon-world": "engine",
     "cargo-horizon-mod": "tool",
     "horizon-anticheat": "platform",
+    "horizon-antidupe": "platform",
     "horizon-chat-filter": "platform",
     "horizon-chunk-codec": "platform",
     "horizon-chunk-store": "platform",

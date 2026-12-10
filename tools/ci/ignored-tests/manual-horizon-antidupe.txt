@@ -1,0 +1,2 @@
+# horizon-antidupe's ignored tests that never run in the daily shards, and who runs them (README.md: `manual`).
+horizon-antidupe tests::chest_transaction_latency by-hand manual # latency measurement; run with --ignored --nocapture

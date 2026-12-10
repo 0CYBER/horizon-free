@@ -1294,5 +1294,13 @@
     "path": "crates/horizon-client/src/lan/hub/tests/block_send_bench.rs",
     "reason": "timing",
     "rationale": "Opt-in measurement, not an ordinary daily correctness check: timing. Run by hand on an idle machine with HORIZON_BLOCK_FANOUT_BENCH=1 and the optimized profile; all assertions remain in the test."
+  },
+  {
+    "package": "horizon-antidupe",
+    "target": "lib",
+    "test": "tests::chest_transaction_latency",
+    "path": "crates/horizon-antidupe/src/tests.rs",
+    "reason": "manual latency measurement",
+    "rationale": "Existing explicit manual runner by-hand in tools/ci/ignored-tests/manual-horizon-antidupe.txt: manual latency measurement. Not selected by daily shards."
   }
 ]
