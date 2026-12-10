@@ -1,21 +1,18 @@
 # CI runners
 
-> **Moving to GitLab CI.** The jobs below still live in `.github/workflows/` and ran on GitHub Actions and on
-> Blacksmith, which serves GitHub only. Until they are ported to `.gitlab-ci.yml`, the commands use GitLab's
-> names (`glab ci run`, a `WORKFLOW` variable naming the workflow, its inputs as variables of the same name),
-> and the runner, queue and token details are that setup's.
+GitHub runs Horizon's checks and holds its pull requests. GitLab keeps the issue and merge-request history from the days Horizon was hosted there.
 
-On GitHub, the organisation had 20 hosted jobs at a time, shared by every merge request, every push to main and the
+GitHub gives the organisation 20 hosted jobs at a time, shared by every pull request, every push to main and the
 bots. On 2026-11-03 that pool had 283–351 jobs waiting (median wait 43–55 minutes) for jobs that work 1–18
 minutes, and the bots' two small runners had 327–371 waiting. Since then (the maintainer's decision: "use everything
-we have to the max") every job that can runs on our own machines, and the hosted pool keeps only what can't move.
+we have to the max") every job that can runs on our own machines, and GitHub's pool keeps only what can't move.
 
 | Runner | Machine | Labels | Takes |
 | --- | --- | --- | --- |
 | `vps-checks-1`, `vps-checks-2` | the CI VPS (14 vCPU, 62 GB, no GPU), isolated user `gha` | `horizon-checks` | `mod-registry`, `telemetry-server`, `pack load bench`; `checks`' `verify` only with `SELF_HOSTED_CI=all` |
 | `vps-light-1`…`-8` | the CI VPS | `horizon-light` | The bots, as playhorizon's light runners below |
 | `playhorizon-light-1`…`-12` | playhorizon (partner's server, 8 vCPU) | `horizon-light`, `playhorizon-light` | The bots that run main's own scripts: `pr labels`, `overlap note`, `cancel-on-close`, `claim command`, `triage command`, `mojang republish`, `nightly build`'s `answer`, and `checks`' `parity-scope` |
-| `playhorizon-ci-1`, `playhorizon-ci-2` | playhorizon | `playhorizon-ci` | Nothing routed since 2026-11-03 (they took `checks` of this repository's own merge requests with the old `SELF_HOSTED_CI=all`) |
+| `playhorizon-ci-1`, `playhorizon-ci-2` | playhorizon | `playhorizon-ci` | Nothing routed since 2026-11-03 (they took `checks` of this repository's own pull requests with the old `SELF_HOSTED_CI=all`) |
 | `playhorizon-horizon` | playhorizon | `horizon-game` | Parity ([release-flow.md](release-flow.md#the-parity-job)) |
 | `ludovics-mac-mini*` | Mac mini | `horizon-game`, `horizon-parity-main`, `horizon-release`, `horizon-nightly` | Parity, parity-main, macOS builds, releases |
 
@@ -25,19 +22,19 @@ mini's) is kept small by [`tools/ci/git-slim.sh`](../tools/ci/git-slim.sh) befor
 
 Blacksmith's runners (outside GitHub's 20-job pool) took over from GitHub's on 2026-11-17 for jobs that hold no
 secret and neither publish nor release: `checks`' `verify` ([below](#verify-on-blacksmith)), `perf-wasm`,
-`cargo-horizon-mod`'s `plan`, `needs-info`, `stale merge requests`, and the bots whenever `SELF_HOSTED_CI=off` sends them away from ours.
+`cargo-horizon-mod`'s `plan`, `needs-info`, `stale pull requests`, and the bots whenever `SELF_HOSTED_CI=off` sends them away from ours.
 One exception holds secrets there: [hosted parity](#hosted-parity), started by hand, whose fetch step reads the
 maintainers' vanilla data.
 
-## What stays on GitLab, and why
+## What stays on GitHub, and why
 
 - **Every job that holds a secret, or whose token can push, tag, publish or start workflows** (`contents: write`,
   `actions: write`): `release`'s and `launcher`'s `decide` (they choose the commit a release builds and start the
   build), `nightly build`'s `pick`, `sign` and `publish`, `launcher`'s `sign` and `publish`, `nightly command` (it
-  writes the set of merge requests the Nightly holds), `native hook stamp` (it pushes a branch). playhorizon is a
+  writes the set of pull requests the Nightly holds), `native hook stamp` (it pushes a branch). playhorizon is a
   partner's server that the partner can reach, and a checks runner keeps what a fork's job left behind: neither may
   decide or sign what players download. `tests/test_ci_runners.py` pins it.
-  Not on GitLab's own runners, as the one exception: [hosted parity](#hosted-parity)'s fetch step, on Blacksmith's,
+  Not on GitHub's own runners, as the one exception: [hosted parity](#hosted-parity)'s fetch step, on Blacksmith's,
   holds the vanilla data's two secrets. It decides, signs and publishes nothing, and its token only reads.
 - **Release builds**: Linux on `ubuntu-22.04` (players' binaries must link against its older glibc; our Linux
   machines have newer ones), Windows on `windows-latest` (no Windows machine). macOS builds already run on the Mac
@@ -45,17 +42,17 @@ maintainers' vanilla data.
 
 - **Native Clippy**: `checks` lints `horizon-client --no-default-features`, `horizon-threads`, `horizon-perf-format`,
   `horizon-perf-share` and `horizon-server` on `windows-latest` and `macos-latest`, with all targets and warnings denied.
-  These two jobs start only after Linux `verify-lint` passes, skip documentation-only merge requests and run no tests or
+  These two jobs start only after Linux `verify-lint` passes, skip documentation-only pull requests and run no tests or
   release builds. Their result feeds the required `verify` aggregate: a failure or cancellation blocks it, while a
-  skipped job passes. Main and manual runs also lint; main saves the per-OS Rust caches that merge requests read. Hosted
+  skipped job passes. Main and manual runs also lint; main saves the per-OS Rust caches that pull requests read. Hosted
   runners keep untrusted builds away from the Mac mini's game files and signing setup; their tokens are read-only.
-  The merge queue skips `verify-lint` and therefore its native jobs too; each queued merge request was already linted.
+  The merge queue skips `verify-lint` and therefore its native jobs too; each queued pull request was already linted.
 
 ## verify on Blacksmith
 
-`checks`' `verify` runs on Blacksmith's runners (blacksmith.sh sponsors our minutes) for every merge request, forks'
+`checks`' `verify` runs on Blacksmith's runners (blacksmith.sh sponsors our minutes) for every pull request, forks'
 included, the whole merge queue and main's pushes: ~100 runs an hour on 2026-11-03, more than the CI VPS's two checks
-runners could take. They are GitHub's runner image on faster machines, outside GitHub's 20-job pool, so `verify` is one job
+runners could take. They are GitHub's image on faster machines, outside GitHub's 20-job pool, so `verify` is one job
 per part, side by side, each on a size that fits it:
 
 | Job | Runner | Merge queue |
@@ -66,17 +63,17 @@ per part, side by side, each on a size that fits it:
 | `verify (server build lint)` (`verify-server`), when `verify-scope` finds a Rust change | 4 vCPU: its clippy keeps about two cores busy | no |
 | `verify (launcher)` (`verify-launcher`), when `verify-scope` (`rust_changes.py --launcher`) says the change reaches it | 8 vCPU | no |
 | `verify (Rust tests)` (`verify-test`), when `verify-scope` finds a Rust change | 16 vCPU: a cold build folder compiles the workspace | yes |
-| `verify (mod API)` (`verify-mod-api`), when `verify-scope` says the change can reach the mod API: the comparison and the surface report run on merge requests only; elsewhere it builds the generator to warm its disk | 4 vCPU: the generator and the comparison use one core; only its compiles use more (8 vCPU ran at ~13%) | yes |
-| `verify (Windows Wasm cache)` (`verify-windows-wasm-cache`), on merge requests changing `crates/horizon-mod-wasm/`, workspace Cargo configuration, the Rust toolchain pin, the workflow, or the selector | GitLab's `windows-latest`, x64 MSVC | no |
+| `verify (mod API)` (`verify-mod-api`), when `verify-scope` says the change can reach the mod API: the comparison and the surface report run on pull requests only; elsewhere it builds the generator to warm its disk | 4 vCPU: the generator and the comparison use one core; only its compiles use more (8 vCPU ran at ~13%) | yes |
+| `verify (Windows Wasm cache)` (`verify-windows-wasm-cache`), on pull requests changing `crates/horizon-mod-wasm/`, workspace Cargo configuration, the Rust toolchain pin, the workflow, or the selector | GitHub's `windows-latest`, x64 MSVC | no |
 
 Only `verify` is required, and it waits for all the parts. `SELF_HOSTED_CI=all` sends the Linux parts to our checks
-runners. The Windows part runs just the `horizon-mod-wasm` `module_cache` tests on a fresh GitLab runner without a
+runners. The Windows part runs just the `horizon-mod-wasm` `module_cache` tests on a fresh GitHub runner without a
 build cache. `verify` accepts a skipped part when `verify-scope` answers exactly `false` or the event excludes that
 part. A failed or cancelled `verify-scope` fails `verify`. The Linux build parts end with a `load probe:` line
 (`tools/ci/load_probe.sh`: cores, load, CPU and memory use, seconds) for choosing runner sizes; its `peak` is the job's
 cgroup peak, file cache included, so it reads higher than the memory the processes held.
 
-The sizes came from those lines and the step times of 39 merge requests' runs on 2026-11-20. A size halved halves a
+The sizes came from those lines and the step times of 39 pull requests' runs on 2026-11-20. A size halved halves a
 minute's price (Blacksmith bills by vCPU, 2 vCPU and 8 GB at a time; 4 vCPU has 16 GB, 8 vCPU 32 GB), and only the
 compiles in a part slow down on fewer cores. The sticky disks' keys don't name the size, so a resized part keeps its
 build folder.
@@ -86,52 +83,52 @@ Each Linux Rust job keeps its Cargo build folder between runs on a Blacksmith st
 checkout dates every file now; the script gives each file whose Git object is the one the disk's last job saw that
 job's date back (`tools/ci/source_mtimes.py`), so Cargo rebuilds only what changed, and empties a disk past 50 GB
 (`MAX_TARGET_GB`). A failed or cancelled job leaves its disk as it found it. Only main's pushes and the merge queue
-ask to save the disks (`SAVE_BUILD_DISK` in `ci.yml`); merge requests and [try runs](#try-runs) say `commit: false`,
+ask to save the disks (`SAVE_BUILD_DISK` in `ci.yml`); pull requests and [try runs](#try-runs) say `commit: false`,
 build on main's latest and discard what they add. The organisation's branch-protected caches setting also refuses,
-on Blacksmith's side, a merge request's save ("... not a trusted trigger" in its logs) and that of a run on any other
+on Blacksmith's side, a pull request's save ("... not a trusted trigger" in its logs) and that of a run on any other
 branch than main ("... is not the default branch"), the merge queue's excepted: its save is accepted (run
-44622983852). So a merge request's disks are warm only once main has pushed since the job's disk was created, and a
-fork's copy of the workflow cannot write this repository's disks. Forks' merge requests mount main's disks as well:
+44622983852). So a pull request's disks are warm only once main has pushed since the job's disk was created, and a
+fork's copy of the workflow cannot write this repository's disks. Forks' pull requests mount main's disks as well:
 until 2026-11-17 they had a set of their own that nothing could save, so each built the whole workspace (7-10 minutes
 per Rust part, against ~2 for a branch here).
-Because no merge request can save a disk, `verify (mod API)` keeps there what merge requests trust: each saved run's
+Because no pull request can save a disk, `verify (mod API)` keeps there what pull requests trust: each saved run's
 mod API snapshot of its commit (`mod-points-snapshots`, the newest 30, a name kept from the job's earlier name), which a
-merge request whose `HEAD^1` is stored compares with instead of building the base
+pull request whose `HEAD^1` is stored compares with instead of building the base
 (`tools/check_mod_api_unchanged.py --snapshots`).
 
 ## Try runs
 
-The way to compile and test a branch of this repository without a merge request, and without building on your own PC:
+The way to compile and test a branch of this repository without a pull request, and without building on your own PC:
 push the branch, then start `checks` on it. Only who can push here (the organisation's owners, and their agents) can
 start one; a fork can't. Prefer it to a local build.
 
 ```sh
 git push origin HEAD:try/<name>                               # any branch here works; try/ starts nothing by itself
-glab ci run --branch try/<name> --variables WORKFLOW:checks                       # Linux: verify's parts
-glab ci run --branch try/<name> --variables WORKFLOW:checks --variables windows:true       # and the game for Windows x64, the launcher's tests there
-glab ci status --branch try/<name> --live              # follow it
-glab job artifact try/<name> <windows job>            # the Windows game, for 3 days
+gh workflow run checks --ref try/<name>                       # Linux: verify's parts
+gh workflow run checks --ref try/<name> -f windows=true       # and the game for Windows x64, the launcher's tests there
+gh run list --workflow checks --branch try/<name> --limit 1   # its id; then gh run watch <id>
+gh run download <id> -n horizon-windows-x64                   # the Windows game, for 3 days
 git push origin --delete try/<name>                           # when done
 ```
 
 - **Linux**: verify's parts on Blacksmith, as for a push to main: the whole workspace's tests, clippy, the server build,
-  the launcher, the Python tests and the whole history's tree check. Not the mod API comparison (merge requests only).
-  They mount main's disks and never save them, so a branch near main takes about as long as a merge request: 7 minutes
+  the launcher, the Python tests and the whole history's tree check. Not the mod API comparison (pull requests only).
+  They mount main's disks and never save them, so a branch near main takes about as long as a pull request: 7 minutes
   on 2026-11-19, the tree check of the whole history the slowest part. The Windows job took 48: 28 for the game, 4 for
   the folder, 15 for the launcher's tests.
-- **Windows x64** (`--variables windows:true`, `windows-x64`, on `windows-latest` as the release build): the game built as
+- **Windows x64** (`-f windows=true`, `windows-x64`, on `windows-latest` as the release build): the game built as
   `game-build.yml` builds it, uploaded as the artifact `horizon-windows-x64` (kept 3 days): `horizon-client.exe`,
   `horizon-ctl.exe`, `horizon-prepare.exe`, `horizon-server.exe`, `horizon-wasm-std.wasm` and DXC. No exporters (they
   are compiled from Minecraft's jars on the Mac mini), so point it at resources an installed Horizon already prepared
   (`--resources`). Then the Wasm cache and launcher tests run. It builds from scratch, with no Rust cache read or
-  saved. The repository is public: anyone signed in to GitLab can download the artifact for its 3 days, so a try run
+  saved. The repository is public: anyone signed in to GitHub can download the artifact for its 3 days, so a try run
   is no private channel.
-- `--variables arm64:true` adds the Windows ARM64 job (about 90 minutes) and `--variables jfr:true` the JFR analysis on the Linux game
+- `-f arm64=true` adds the Windows ARM64 job (about 90 minutes) and `-f jfr=true` the JFR analysis on the Linux game
   runner; every hand-started run ran both before the inputs existed.
 - No job of a try run holds a secret; verify's parts and the Windows x64 job save no disk or cache
   (`tests/test_ci_runners.py`). Runs of one commit share a concurrency group: a second waits for the first.
-- A try run reports `verify` on the branch's commit, as a merge request's run of that commit does. It is no proof for
-  a merge request: it skips the mod API comparison, and the merge queue still needs its own green `verify` on the
+- A try run reports `verify` on the branch's commit, as a pull request's run of that commit does. It is no proof for
+  a pull request: it skips the mod API comparison, and the merge queue still needs its own green `verify` on the
   queue's commit, which a try run cannot give.
 - The run uses the branch's own copy of `ci.yml`: a branch from before 2026-11-19 has no inputs and always starts the
   ARM64 and JFR jobs. Rebase it on main first.
@@ -167,7 +164,7 @@ the data ("hosted parity did not run: no access to the data"). It passes only wh
 plan had nothing to run.
 
 - **Main's runs, one at a time.** Pushes to main share one concurrency group that never cancels a run in progress.
-  Of the runs waiting, GitLab keeps only the newest. A hand-started run has a group of its own. There is no
+  Of the runs waiting, GitHub keeps only the newest. A hand-started run has a group of its own. There is no
   schedule: a scheduled event carries no repository object, which the cache gate and the trusted commit read.
 - **Spacing.** A push runs in full only when main's last full push run started at least 3 hours ago, about 8 a day.
   Otherwise its first job, `hosted parity spacing`, ends it: `hosted parity (advisory)` passes with one line saying
@@ -175,7 +172,7 @@ plan had nothing to run.
   uploads a `parity-hosted-full-start` artifact (kept a day). The spacing job reads the newest one whose run the
   runs API names as this workflow file's, on a push to main of this repository (another workflow's marker holds
   nothing back), with `actions: read`, the only permission any job has beyond `contents: read`; it checks nothing
-  out, restores nothing and holds no secret. What it cannot read skips the run. A hand start (`--variables full:true`, as the
+  out, restores nothing and holds no secret. What it cannot read skips the run. A hand start (`-f full=true`, as the
   Nightly cut uses) is never spaced.
 - **The verdict.** `hosted parity (advisory)` ends with the tested commit, the harnesses planned, passed and failed
   (by name), those that passed only on retry, did not finish, or were left out (with why, as one escaped line), and
@@ -187,9 +184,9 @@ plan had nothing to run.
   verdict is the run whose `event` is `push` and `selection` is `full`.
 
 ```sh
-glab ci run --branch <branch> --variables WORKFLOW:parity-hosted --variables harnesses:"food light spawn_loot"   # these, by name
-glab ci run --branch <branch> --variables WORKFLOW:parity-hosted --variables base:<commit>                       # what the branch's changes reach
-glab ci run --branch <branch> --variables WORKFLOW:parity-hosted --variables full:true                           # everything, as main's pushes
+gh workflow run parity-hosted.yml --ref <branch> -f harnesses="food light spawn_loot"   # these, by name
+gh workflow run parity-hosted.yml --ref <branch> -f base=<commit>                       # what the branch's changes reach
+gh workflow run parity-hosted.yml --ref <branch> -f full=true                           # everything, as main's pushes
 ```
 
 - **The game's data.** Horizon's code never downloads the game. The data comes from `horizon-rust/vanilla-data`, a
@@ -201,7 +198,7 @@ glab ci run --branch <branch> --variables WORKFLOW:parity-hosted --variables ful
     the steps that run `tools/ci/sealed-cache.sh` (below). The scripts write them to a private folder, remove that
     folder before they end, and print only sizes, counts and timings.
   - Fetching and unsealing run before the tested commit is checked out, sealing after the harnesses on main only.
-    Each of those steps takes its script from the GitLab API at the default branch's commit (resolved through
+    Each of those steps takes its script from the GitHub API at the default branch's commit (resolved through
     `heads/<branch>` by the plan job, which restores nothing) into a new private folder, checks that it is not empty
     and that its git blob id is the one the API names for that path (asked for separately), and runs it under
     `/usr/bin/bash` with `env -i`, `PATH=/usr/bin:/bin`, an empty `HOME`, no `BASH_ENV`/`ENV`, and the secrets on
@@ -211,11 +208,11 @@ glab ci run --branch <branch> --variables WORKFLOW:parity-hosted --variables ful
     (write access) is still the guard against a branch that edits it.
   - What this does not stop: a restore extracts with absolute paths, so a hostile entry can write any file the
     runner user owns, among them the code of a later action step (the cache action, node). Code run that way
-    shares the secret steps' user and could watch them. Branch-scoped cache entries (GitLab's rule, and
+    shares the secret steps' user and could watch them. Branch-scoped cache entries (GitHub's rule, and
     Blacksmith's default, which the owner confirms in its dashboard) are what keeps such an entry from a run of
     main.
   - Only a commit on a branch of this repository runs, resolved once to a full SHA that every job uses.
-- **Caches.** A fork's merge request can restore this repository's cache entries, and a branch's copy of the workflow
+- **Caches.** A fork's pull request can restore this repository's cache entries, and a branch's copy of the workflow
   can name any key. So only a run of main writes them, and what is made from the data goes into one only sealed.
   Every other run restores and saves nothing. No sticky disk, no sccache.
   - The plan job's `saves` is true only for a push, schedule or dispatch whose ref is exactly `refs/heads/main`, is
@@ -288,8 +285,8 @@ glab ci run --branch <branch> --variables WORKFLOW:parity-hosted --variables ful
 ### The fuzzer's workflow
 
 `.github/workflows/parity-fuzz.yml` runs the scenario fuzzer (docs/parity-workflow.md, "Fuzzing scenarios") on the same
-runners, started by hand only (`glab ci run --branch <branch> --variables WORKFLOW:parity-fuzz --variables family:commands --variables seed:1 --variables count:200
---variables runners:2` for a wide search, or `--variables seeds:1017,1325 --variables shrink_rounds:4` for those seeds again, one slice each,
+runners, started by hand only (`gh workflow run parity-fuzz.yml --ref <branch> -f family=commands -f seed=1 -f count=200
+-f runners=2` for a wide search, or `-f seeds=1017,1325 -f shrink_rounds=4` for those seeds again, one slice each,
 shrunk). It takes the data by the rules above and adds none:
 
 - **Same access.** Only a commit on a branch of this repository; the fetch script comes from the default branch's
@@ -320,14 +317,14 @@ for):
 
 | `SELF_HOSTED_CI` | Bots (`horizon-light`) | `checks`, `mod-registry`, `telemetry-server`, `pack load bench` (`horizon-checks`) |
 | --- | --- | --- |
-| unset (default) | ours | `verify`: Blacksmith's; the rest ours, forks' merge requests excepted |
-| `all` | ours | ours, every merge request, `verify` included |
+| unset (default) | ours | `verify`: Blacksmith's; the rest ours, forks' pull requests excepted |
+| `all` | ours | ours, every pull request, `verify` included |
 | `light` | ours | Blacksmith's |
 | `off` | Blacksmith's | Blacksmith's |
 
 ```sh
-glab variable set SELF_HOSTED_CI light --repo horizon-rust/horizon   # or all, off
-glab variable delete SELF_HOSTED_CI --repo horizon-rust/horizon             # the default
+gh variable set SELF_HOSTED_CI --body light --repo horizon-rust/horizon   # or all, off
+gh variable delete SELF_HOSTED_CI --repo horizon-rust/horizon             # the default
 ```
 
 It is `light` since 2026-11-17, when the desktop's runners were removed. Set `light` when the CI VPS is down, `off`
@@ -335,7 +332,7 @@ when playhorizon is down or moves: the bots would wait for it. Back to the defau
 
 ## Forks
 
-An approved fork's merge request runs `verify` on Blacksmith's runners, like this repository's own, on main's sticky
+An approved fork's pull request runs `verify` on Blacksmith's runners, like this repository's own, on main's sticky
 disks, which it cannot write ([above](#verify-on-blacksmith)). It ran on the CI VPS for numbers ending in 0 until
 2026-11-17, and waited there 30 to 150 minutes when the VPS's two checks runners ran back to back. `mod-registry` and
 `telemetry-server` check the head repository and run a fork's on Blacksmith's.
@@ -344,21 +341,21 @@ disks, which it cannot write ([above](#verify-on-blacksmith)). It ran on the CI 
 Blacksmith's. When our checks runners are off or paused, jobs waiting for them wait until they are back. `runner-watch.yml` opens an issue when no checks runner takes jobs
 ([below](#when-our-runners-are-offline)).
 
-A fork's merge request is code nobody here wrote. Its own copy of the workflows could name any of our labels, so only the
+A fork's pull request is code nobody here wrote. Its own copy of the workflows could name any of our labels, so only the
 checks runners may take it:
 
 1. The checks runners are an isolated system user on the CI VPS (`gha`: no sudo, no logins, no SSH keys, `/home`
    invisible, the rest of the system read-only, no GPU or device), and their jobs' tokens write nothing and see no
    secret (`tests/test_ci_runners.py`).
 2. The light runners take main's own scripts only: the bots run on `pull_request_target`, `issue_comment`,
-   `schedule` and main's pushes, which always run main's workflow and main's scripts, never the merge request's
+   `schedule` and main's pushes, which always run main's workflow and main's scripts, never the pull request's
    (each workflow's header says how); `checks`' `parity-scope` only for this repository's own branches. The test
    pins both.
-3. A fork's merge request runs its *own* copy of the workflows, so it could name the light labels anyway. Before
-   every job, the runners' `job-started.sh` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`) fails any merge request event whose
+3. A fork's pull request runs its *own* copy of the workflows, so it could name the light labels anyway. Before
+   every job, the runners' `job-started.sh` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`) fails any pull request event whose
    head repository isn't this one, before a line of it is on disk, unless the runner's `.env` sets
    `HORIZON_RUNNER_POOL=checks` (only the checks runners do, the light ones never).
-4. The repository asks a maintainer to approve the runs of every outside contributor's merge request (Settings →
+4. The repository asks a maintainer to approve the runs of every outside contributor's pull request (Settings →
    Actions → "Require approval for all external contributors").
 
 ## On the CI VPS
@@ -376,7 +373,7 @@ Installed by `tools/ci/checks-runners.sh` (run it there; it reads the registrati
 touches the disk or the screen):
 
 ```sh
-glab api -X POST user/runners -f runner_type=project_type -f project_id=<horizon's project id> | jq -r .token |
+gh api -X POST repos/horizon-rust/horizon/actions/runners/registration-token --jq .token |
   ssh ludovic@playhorizon 'bash ~/horizon-install/checks-runners.sh install'
 ssh ludovic@playhorizon 'bash ~/horizon-install/checks-runners.sh status'
 ```
@@ -387,7 +384,7 @@ ssh ludovic@playhorizon 'bash ~/horizon-install/checks-runners.sh status'
 - All of them run nice and pinned to CPUs 4–7, inside `horizon-ci.slice` (the CPU quota and memory cap of all CI on
   the machine, `linux-runner.sh`). The checks runners have their own `horizon-ci-checks.slice` (memory ≤ 16 GB).
   CPUs 0–3 stay for `tools/remote.sh` runs, benchmarks and the servers.
-- `job-started.sh`, before every job: refuses a fork's merge request unless `HORIZON_RUNNER_POOL=checks`; empties a cargo build folder over 40 GB
+- `job-started.sh`, before every job: refuses a fork's pull request unless `HORIZON_RUNNER_POOL=checks`; empties a cargo build folder over 40 GB
   (`MAX_TARGET_GB`); collects a checkout's `.git` over 1.5 GB with `git-slim.sh` (`git gc --prune=now`, installed beside
   the hook; it also folds many packs and removes the `tmp_pack_*` of cut-short fetches) and drops one still over 4 GB
   (`MAX_GIT_GB`), which the checkout then clones again; removes the runner's diagnostic logs older than a day.
@@ -401,7 +398,7 @@ ssh ludovic@playhorizon 'bash ~/horizon-install/checks-runners.sh status'
 
 ## When our runners are offline
 
-`.github/workflows/runner-watch.yml` runs every 30 minutes on GitLab's runners (never ours) and calls
+`.github/workflows/runner-watch.yml` runs every 30 minutes on GitHub's runners (never ours) and calls
 `tools/ci/runner_watch.py`. When a job has waited over 2 hours for a self-hosted runner, in a pool where no job is
 running at all (offline, not just busy), it opens one issue, "CI: self-hosted runners are not taking jobs", listing
 each pool, what stops and what to do, and keeps its text current; it closes the issue once nothing waits. It needs

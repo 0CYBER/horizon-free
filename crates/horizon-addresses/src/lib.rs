@@ -39,11 +39,11 @@ pub const MINECRAFT_ISSUES: &str = "https://bugs.mojang.com";
 pub const HORIZON_GITHUB_REPO: &str = "horizon-rust/horizon";
 
 /// Horizon's license and issue tracker, offered by the official build's Mods screen.
-pub const LICENSE: &str = "https://gitlab.com/horizon-rust/horizon/-/blob/main/LICENSE";
-pub const ISSUES: &str = "https://gitlab.com/horizon-rust/horizon/-/issues";
+pub const LICENSE: &str = "https://github.com/horizon-rust/horizon/blob/main/LICENSE";
+pub const ISSUES: &str = "https://github.com/horizon-rust/horizon/issues";
 /// The launcher's README, linked from its settings.
 pub const LAUNCHER_README: &str =
-    "https://gitlab.com/horizon-rust/horizon/-/blob/main/launcher/README.md";
+    "https://github.com/horizon-rust/horizon/blob/main/launcher/README.md";
 
 /// Modpack file hosts, including GitHub's release redirects and the loader's Maven repository.
 /// The launcher and porting CLI pass this policy to the platform's checked downloader.
@@ -77,7 +77,7 @@ pub const STUN_SERVERS: &[&str] = &["stun.cloudflare.com:3478", "stun.l.google.c
 
 /// Play with Friends' troubleshooting page, shown to hosts nobody can reach.
 pub const FRIENDS_HELP: &str =
-    "https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/play-with-friends.md#troubleshooting";
+    "https://github.com/horizon-rust/horizon/blob/main/docs/play-with-friends.md#troubleshooting";
 
 /// Horizon community invite used by launcher defaults.
 pub const COMMUNITY_DISCORD: &str = "https://discord.gg/playhorizon";
