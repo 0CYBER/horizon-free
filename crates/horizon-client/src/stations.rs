@@ -962,6 +962,9 @@ impl StationRecipes {
                     {
                         // `applyComponents` keeps no value equal to the prototype.
                         let mut output = result.over(base, 0);
+                        if base.count == 1 && output.count == 1 {
+                            output.stack_id = base.stack_id;
+                        }
                         if let Some(prototype) = self.prototypes.get(&*output.item) {
                             item_data::drop_prototype_values(&mut output, prototype);
                         }
@@ -1517,6 +1520,30 @@ mod tests {
             apply_enchantment(&e, &items, 99, 2, 30, &ItemStack::new("minecraft:book", 1)).unwrap();
         assert_eq!(&*books.item, "minecraft:enchanted_book");
         assert!(!books.stored_enchantments().is_empty());
+    }
+
+    #[test]
+    fn provenance_anvil_and_grindstone_preserve_the_base_sword() {
+        let enchantments = sample();
+        let items = sample_items();
+        let mut base = sword(&[("minecraft:sharpness", 2)]);
+        base.stack_id = horizon_core::provenance::StackId::from_raw(123);
+        let enchanted = anvil_result(
+            &enchantments,
+            &items,
+            Some(&base),
+            Some(&book(&[("minecraft:sharpness", 2)])),
+            None,
+            "Diamond Sword",
+            false,
+        )
+        .result
+        .unwrap();
+        assert!(enchanted.stack_id.same_id(base.stack_id));
+        let cleaned =
+            grindstone_result(context(), &enchantments, &items, Some(&enchanted), None).unwrap();
+        assert!(cleaned.stack_id.same_id(base.stack_id));
+        assert!(cleaned.enchantments().is_empty());
     }
 
     #[test]
@@ -2165,7 +2192,7 @@ mod tests {
     }
 
     #[test]
-    fn smithing_transform_omitted_slots_match_empty() {
+    fn provenance_smithing_transform_omitted_slots_match_empty_and_preserve_identity() {
         let items = Items::for_tests(Default::default());
         let json = serde_json::json!({"type":"minecraft:smithing_transform","base":"minecraft:stone","result":"minecraft:diamond"});
         let parsed = ParsedStationRecipe::parse("test:smith".into(), &json, &items).unwrap();
@@ -2184,14 +2211,15 @@ mod tests {
             smithing: vec![recipe],
             ..Default::default()
         };
-        let base = ItemStack::new("minecraft:stone", 1);
+        let mut base = ItemStack::new("minecraft:stone", 1);
+        base.stack_id = horizon_core::provenance::StackId::from_raw(123);
         let ench = Enchantments::default();
         let ctx = crate::test_resources::server_loop_context();
-        assert!(
-            stations
-                .smithing_result(ctx, &ench, None, Some(&base), None)
-                .is_some()
-        );
+        let output = stations
+            .smithing_result(ctx, &ench, None, Some(&base), None)
+            .unwrap();
+        assert_eq!(&*output.item, "minecraft:diamond");
+        assert!(output.stack_id.same_id(base.stack_id));
         assert!(
             stations
                 .smithing_result(ctx, &ench, Some(&base), Some(&base), None)

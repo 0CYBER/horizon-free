@@ -141,6 +141,7 @@ impl Game<'_> {
         ) {
             return false;
         }
+        let observation = self.provenance_click_before(conn, p);
         let handled = self
             .as_guest(conn, |game| {
                 game.mod_menu_quick_move(pos, size, p.slot as usize, at)
@@ -174,6 +175,7 @@ impl Game<'_> {
             host.hub.close_container(conn);
             host.hub.send_inventory(gi);
         }
+        self.provenance_click_after(observation, p);
         true
     }
 

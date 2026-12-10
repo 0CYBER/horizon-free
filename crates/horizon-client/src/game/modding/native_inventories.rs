@@ -12,7 +12,10 @@ use horizon_client::{
     lan::{guest::Guest, playerdata},
     save::{BODY_SLOT, Level, SADDLE_SLOT, read_dat, write_dat_checked},
 };
-use horizon_core::nbt::{JavaString, Tag};
+use horizon_core::{
+    nbt::{JavaString, Tag},
+    provenance::{Actor, Cause, Location, StackId, Transaction, with_disk_codec},
+};
 use horizon_protocol::packets::{
     Empty,
     play::{self, Clientbound as C, DialogHolder},
@@ -70,6 +73,21 @@ fn file_slot(i: usize) -> Option<u8> {
     }
 }
 
+/// Where the ledger finds slot `i` of player `uuid`'s inventory of `kind`: a file's slot numbers
+/// are the ones a player's census uses.
+fn slot_location(uuid: u128, kind: NativeInventoryKind, i: usize) -> Option<Location> {
+    match kind {
+        NativeInventoryKind::Player => file_slot(i).map(|slot| Location::PlayerSlot {
+            player: uuid,
+            slot: u16::from(slot),
+        }),
+        NativeInventoryKind::Ender => Some(Location::EnderChest {
+            player: uuid,
+            slot: i as u16,
+        }),
+    }
+}
+
 fn guest_slots(g: &Guest, kind: NativeInventoryKind) -> Vec<Option<ItemStack>> {
     match kind {
         NativeInventoryKind::Player => {
@@ -107,7 +125,12 @@ fn level_inventory(level: &Level, size: usize) -> Vec<Option<ItemStack>> {
     for (slot, item, count, damage) in &level.inventory {
         if let Some(i) = (0..size).find(|&i| file_slot(i) == Some(*slot)) {
             slots[i] = Some(ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
+                stack_id: level
+                    .inventory_provenance
+                    .as_ref()
+                    .and_then(|ids| ids.get(slot))
+                    .copied()
+                    .unwrap_or(StackId::NONE),
                 item: item.as_str().into(),
                 count: *count,
                 damage: *damage,
@@ -135,11 +158,20 @@ fn set_level_slots(level: &mut Level, kind: NativeInventoryKind, s: Vec<Option<I
             let edited = |slot| (0..41).any(|i| file_slot(i) == Some(slot));
             level.inventory.retain(|(slot, ..)| !edited(*slot));
             level.inventory_components.retain(|slot, _| !edited(*slot));
+            if let Some(ids) = &mut level.inventory_provenance {
+                ids.retain(|slot, _| !edited(*slot));
+            }
             for (i, stack) in s.into_iter().enumerate() {
                 if let (Some(slot), Some(st)) = (file_slot(i), stack) {
                     level
                         .inventory
                         .push((slot, st.item.to_string(), st.count, st.damage));
+                    if st.stack_id.is_tracked() {
+                        level
+                            .inventory_provenance
+                            .get_or_insert_with(Default::default)
+                            .insert(slot, st.stack_id);
+                    }
                     if let Some(extra) = st.extra {
                         level.inventory_components.insert(slot, extra);
                     }
@@ -164,7 +196,7 @@ fn read_level(world: &Path, uuid: u128) -> Option<SavedPlayer> {
         None => (read(&file.with_extension("dat_old"))?, true),
     };
     let mut level = Box::new(Level::default());
-    level.read_player(&tag);
+    with_disk_codec(|| level.read_player(&tag));
     level.player_extra = Some(tag);
     Some(SavedPlayer { level, backup_only })
 }
@@ -199,38 +231,50 @@ fn write_inventories(
     edit_player: bool,
     edit_ender: bool,
 ) -> Result<(), Error> {
-    let tag = saved_inventory_tag(level, edit_player, edit_ender);
-    let written = write_dat_checked(file, tag, |planned, saved| {
-        // The disk codec can change nested data without failing. Check the
-        // serialized inventories, including whichever inventory we left alone.
-        if ["Inventory", "equipment", "EnderItems"]
-            .into_iter()
-            .any(|key| planned.get(key) != saved.get(key))
-        {
-            return false;
-        }
-        let mut kept = Level::default();
-        kept.read_player(saved);
-        (!edit_player || slots_saved(level_inventory(level, 43), level_inventory(&kept, 43)))
-            && (!edit_ender
-                || slots_saved(
-                    level_slots(level, NativeInventoryKind::Ender),
-                    level_slots(&kept, NativeInventoryKind::Ender),
-                ))
+    with_disk_codec(|| {
+        let tag = saved_inventory_tag(level, edit_player, edit_ender);
+        let written = write_dat_checked(file, tag, |planned, saved| {
+            // The disk codec can change nested data without failing. Check the
+            // serialized inventories, including whichever inventory we left alone.
+            if ["Inventory", "equipment", "EnderItems"]
+                .into_iter()
+                .any(|key| planned.get(key) != saved.get(key))
+            {
+                return false;
+            }
+            let mut kept = Level::default();
+            kept.read_player(saved);
+            (!edit_player || slots_saved(level_inventory(level, 43), level_inventory(&kept, 43)))
+                && (!edit_ender
+                    || slots_saved(
+                        level_slots(level, NativeInventoryKind::Ender),
+                        level_slots(&kept, NativeInventoryKind::Ender),
+                    ))
+        })
+        .map_err(|e| Error::File(e.to_string()))?;
+        written.then_some(()).ok_or(Error::Unsaveable)
     })
-    .map_err(|e| Error::File(e.to_string()))?;
-    written.then_some(()).ok_or(Error::Unsaveable)
 }
 
 fn slots_saved(planned: Vec<Option<ItemStack>>, kept: Vec<Option<ItemStack>>) -> bool {
-    planned
-        .iter()
-        .zip(&kept)
-        .all(|(planned, kept)| match (planned, kept) {
-            (Some(planned), Some(kept)) => planned.matches_saved(kept),
-            (None, None) => true,
-            _ => false,
-        })
+    planned.len() == kept.len()
+        && planned
+            .iter()
+            .zip(&kept)
+            .all(|(planned, kept)| match (planned, kept) {
+                (Some(planned), Some(kept)) => {
+                    if !planned.matches_saved(kept) {
+                        return false;
+                    }
+                    let mut planned_ids = Vec::new();
+                    let mut kept_ids = Vec::new();
+                    planned.visit_provenance(&mut |id| planned_ids.push(id.raw()));
+                    kept.visit_provenance(&mut |id| kept_ids.push(id.raw()));
+                    planned_ids == kept_ids
+                }
+                (None, None) => true,
+                _ => false,
+            })
 }
 
 /// Where one side of a move lives while it is made.
@@ -278,7 +322,9 @@ impl Game<'_> {
         self.finish_inventory_autosaves(&[uuid])?;
         let side = self.inventory_side(uuid)?;
         let NativeInventory { slots, online } = self.inventory_snapshot(side, kind.into());
-        let slots = slots.try_into_api().map_err(|_| Error::InvalidStack)?;
+        let held = self.native_provenance_held();
+        let slots = super::api_values::with_mod_held(held, || slots.try_into_api())
+            .map_err(|_| Error::InvalidStack)?;
         Ok(PlayerInventorySnapshot::new(slots, online))
     }
 
@@ -410,6 +456,7 @@ impl Game<'_> {
         };
         let mut src = read(&a, from_kind);
         let mut dst = read(b.as_ref().unwrap_or(&a), to_kind);
+        let before = [src.clone(), dst.clone()];
         let source = src.get_mut(from_slot).ok_or(Error::StackChanged)?;
         let stack = source.take().ok_or(Error::StackChanged)?;
         if !matches(&stack)? {
@@ -459,6 +506,12 @@ impl Game<'_> {
                 (a, Some(b))
             }
         };
+        // A live inventory reports its change at the end of the turn, a file never: the ledger
+        // is told of the move itself, or a stack leaving a file it sealed collides with it.
+        if matches!(a, Side::File(_)) || matches!(b, Some(Side::File(_))) {
+            let sides = [(from_uuid, from_kind), (to_uuid, to_kind)];
+            self.report_inventory_move(sides, &before, [&src, &dst]);
+        }
         let host = self.lan.as_mut().expect("checked");
         if let Side::Live(i) = a {
             host.hub
@@ -477,6 +530,40 @@ impl Game<'_> {
                 .update(i, |g| set_guest_slots(g, to_kind, dst));
         }
         Ok(())
+    }
+
+    /// The ledger's record of a move between two inventories, `sides`, as their slots were and are.
+    fn report_inventory_move(
+        &self,
+        sides: [(u128, NativeInventoryKind); 2],
+        before: &[Vec<Option<ItemStack>>; 2],
+        after: [&[Option<ItemStack>]; 2],
+    ) {
+        let Some(host) = self.lan.as_ref() else {
+            return;
+        };
+        let Some(provenance) = host.hub.provenance_host() else {
+            return;
+        };
+        let max_stack = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
+        let held = |slots: [&[Option<ItemStack>]; 2]| {
+            let mut view = provenance.snapshot(&max_stack);
+            for ((uuid, kind), slots) in sides.into_iter().zip(slots) {
+                for (i, stack) in slots.iter().enumerate() {
+                    if let (Some(at), Some(stack)) = (slot_location(uuid, kind, i), stack) {
+                        view.stack(at, &mut stack.clone());
+                    }
+                }
+            }
+            view.finish()
+        };
+        let before = held([&before[0], &before[1]]);
+        let after = held(after);
+        provenance.transaction(
+            &Transaction::new(host.hub.ticks, Actor::Mod, Cause::ModWrite)
+                .before(&before)
+                .after(&after),
+        );
     }
 
     /// Sends the player `uuid` the whole picture of map `map_id`: 128 x 128
@@ -591,6 +678,135 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
+    fn provenance_quarantine_native_transfers_cannot_merge_a_held_stack() {
+        use horizon_core::provenance::{Actor, Loaded, Location, MintSource, Minted, Query};
+
+        with_guests(|game| {
+            let dir = tempfile::tempdir().unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\nmode='quarantine'\nlog=''",
+                dir.path(),
+            ) else {
+                panic!("expected quarantine ledger")
+            };
+            let mut held = stack("minecraft:diamond", 4);
+            held.stack_id = StackId::from_raw(sink.reserve(1).start);
+            sink.minted(&Minted {
+                tick: 0,
+                id: held.stack_id,
+                item: held.item.clone(),
+                count: held.count,
+                actor: Actor::Server,
+                source: MintSource::Command,
+                at: Location::PlayerSlot {
+                    player: 12,
+                    slot: 0,
+                },
+            });
+            assert!(
+                sink.query_as(0, &Query::Quarantine(held.stack_id), 1, Actor::Server)
+                    .lines[0]
+                    .ends_with("held.")
+            );
+            let host = &mut game.lan.as_mut().unwrap().hub;
+            host.set_provenance(Some(sink));
+            host.update_guest(12, |guest| guest.inventory[0] = Some(held.clone()));
+            host.update_guest(13, |guest| {
+                guest.inventory.fill(Some(stack("minecraft:stone", 64)));
+                guest.inventory[0] = Some(stack("minecraft:diamond", 60));
+            });
+            let player = game.player(13).unwrap();
+            assert!(game.player_give_stack(player, held.clone()).is_err());
+            let from = (12, NativeInventoryKind::Player, 0);
+            let to = (13, NativeInventoryKind::Player);
+            assert_eq!(
+                game.move_inventory_stack(from, to, |stack| Ok(stack == &held)),
+                Err(Error::NoRoom),
+            );
+            let host = &mut game.lan.as_mut().unwrap().hub;
+            assert_eq!(
+                host.guest(13).unwrap().inventory[0].as_ref().unwrap().count,
+                60
+            );
+            assert_eq!(
+                host.guest(12).unwrap().inventory[0]
+                    .as_ref()
+                    .unwrap()
+                    .stack_id
+                    .raw(),
+                held.stack_id.raw()
+            );
+            assert!(game.dropped.is_empty());
+            host.update_guest(13, |guest| guest.inventory[1] = None);
+            game.move_inventory_stack(from, to, |stack| Ok(stack == &held))
+                .unwrap();
+            let host = &game.lan.as_ref().unwrap().hub;
+            let received = host.guest(13).unwrap().inventory[1].as_ref().unwrap();
+            assert_eq!(received.stack_id.raw(), held.stack_id.raw());
+            assert!(host.provenance_host().unwrap().holds(received));
+        });
+    }
+
+    #[test]
+    fn provenance_offline_slot_edit_keeps_unrelated_nested_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let uuid = 9001;
+        let file = playerdata::path(dir.path(), uuid);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut level = Level::default();
+        let mut container = ItemStack::new("minecraft:shulker_box", 1);
+        container.stack_id = StackId::from_raw(55);
+        let mut nested = ItemStack::new("minecraft:diamond_sword", 1);
+        nested.stack_id = StackId::from_raw(56);
+        container.data_mut().container.push((3, nested));
+        let mut slots = vec![None; 41];
+        slots[1] = Some(container.clone());
+        slots[2] = Some(ItemStack::new("minecraft:stone", 5));
+        set_level_slots(&mut level, NativeInventoryKind::Player, slots);
+        with_disk_codec(|| horizon_client::save::write_dat(&file, level.player_tag())).unwrap();
+
+        let mut saved = read_level(dir.path(), uuid).unwrap().level;
+        let before = saved
+            .player_extra
+            .as_ref()
+            .unwrap()
+            .get("Inventory")
+            .unwrap()
+            .clone();
+        let mut slots = level_slots(&saved, NativeInventoryKind::Player);
+        slots[2] = Some(ItemStack::new("minecraft:dirt", 2));
+        set_level_slots(&mut saved, NativeInventoryKind::Player, slots);
+        write_inventories(&file, &saved, true, false).unwrap();
+
+        let reread = read_level(dir.path(), uuid).unwrap().level;
+        let slots = level_slots(&reread, NativeInventoryKind::Player);
+        assert!(slots_saved(vec![Some(container)], vec![slots[1].clone()]));
+        assert_eq!(slots[2].as_ref().unwrap().item.as_ref(), "minecraft:dirt");
+        let slot_one = |list: &Tag| {
+            let Tag::List(items) = list else {
+                panic!("expected inventory list")
+            };
+            items
+                .iter()
+                .find(|tag| tag.get("Slot") == Some(&Tag::Byte(1)))
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(
+            slot_one(&before),
+            slot_one(
+                reread
+                    .player_extra
+                    .as_ref()
+                    .unwrap()
+                    .get("Inventory")
+                    .unwrap()
+            ),
+        );
+    }
+
+    #[test]
     fn a_files_slots_map_to_the_41_and_back() {
         let mut level = Level::default();
         let mut s = vec![None; 41];
@@ -603,6 +819,80 @@ mod tests {
         let slots: Vec<u8> = level.inventory.iter().map(|e| e.0).collect();
         assert_eq!(slots, [0, 35, 100, 103, 150]);
         assert_eq!(level_slots(&level, NativeInventoryKind::Player), s);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_a_stack_moved_out_of_a_sealed_file_is_a_move() {
+        use horizon_core::provenance::{Census, Held, Loaded, Location, Origin, Pass, Place};
+
+        with_guests(|game| {
+            let dir = tempfile::tempdir().unwrap();
+            game.world_root = dir.path().to_owned();
+            let ledger = tempfile::tempdir().unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\nmode='quarantine'\nlog=''",
+                ledger.path(),
+            ) else {
+                panic!("expected quarantine ledger")
+            };
+            let mut totem = stack("minecraft:totem_of_undying", 1);
+            totem.stack_id = StackId::from_raw(sink.reserve(1).start);
+            let mut level = Level::default();
+            let mut ender = vec![None; 27];
+            ender[0] = Some(totem.clone());
+            set_level_slots(&mut level, NativeInventoryKind::Ender, ender);
+            let file = playerdata::path(dir.path(), 42);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            with_disk_codec(|| write_dat(&file, level.player_tag())).unwrap();
+            // Player 42 was on the server once: the ledger sealed their file with the totem.
+            let held = [Held {
+                at: Location::EnderChest {
+                    player: 42,
+                    slot: 0,
+                },
+                id: totem.stack_id,
+                item: totem.item.clone(),
+                count: 1,
+                max: 1,
+                origin: Origin::Kept,
+            }];
+            for pass in [Pass::Load, Pass::Save, Pass::Unload] {
+                sink.census(&Census {
+                    tick: 1,
+                    pass,
+                    place: Place::Player(42),
+                    held: &held,
+                });
+            }
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+
+            let from = (42, NativeInventoryKind::Ender, 0);
+            let to = (12, NativeInventoryKind::Ender);
+            game.move_inventory_stack(from, to, |stack| Ok(stack.stack_id == totem.stack_id))
+                .unwrap();
+            // Guest 12's turn ends: the ledger sees the totem in their ender chest.
+            let index = game.guest_index(12).unwrap();
+            let max = |stack: &ItemStack| stack.max_stack_size(world_items!(game));
+            game.lan.as_mut().unwrap().hub.provenance_turn(index, &max);
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "{alerts:#?}");
+            let received = game
+                .lan
+                .as_ref()
+                .unwrap()
+                .hub
+                .guest(12)
+                .unwrap()
+                .ender_items[0]
+                .clone();
+            assert_eq!(received.unwrap().stack_id, totem.stack_id);
+        });
     }
 
     #[test]

@@ -76,16 +76,19 @@ impl Game<'_> {
             } else {
                 "minecraft:block.chiseled_bookshelf.insert"
             };
-            self.bookshelf_items(pos)?[slot] = Some(ItemStack {
-                count: 1,
-                ..book.clone()
-            });
-            self.consume_held();
+            let one = self.one_from_hand(&book);
+            self.bookshelf_items(pos)?[slot] = Some(one);
+            self.consume_held_for_transfer();
             self.chiseled_bookshelf_update_state(pos, slot);
             self.audio.play(sound, Some(centre), 1.0, 1.0);
             return Some(Answer::Success);
         }
         if !occupied {
+            return Some(Answer::Consume);
+        }
+        // Quarantine keeps a held book in its slot.
+        let kept = self.bookshelf_items(pos)?[slot].clone();
+        if kept.is_some_and(|book| self.quarantine_holds(&book)) {
             return Some(Answer::Consume);
         }
         // removeBook: the book goes to the inventory, or is dropped. A slot the

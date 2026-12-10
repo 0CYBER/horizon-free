@@ -154,6 +154,12 @@ impl Game<'_> {
             Some(i) => self.stack_in(i).cloned(),
             None => self.creative.then(|| ItemStack::new(ARROW, 1)),
         };
+        if vanilla
+            .as_ref()
+            .is_some_and(|stack| self.quarantine_holds(stack))
+        {
+            return None;
+        }
         if !mod_api::__private::listened(mod_api::HookId::LivingGetProjectile) {
             return vanilla.map(|stack| Ammo { stack, slot });
         }

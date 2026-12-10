@@ -305,7 +305,7 @@ impl Game<'_> {
             ctx,
         );
         if !self.creative {
-            self.consume_held();
+            self.consume_held_for_transfer();
         }
         // `CushionItem.useOn` returns SUCCESS: the hand swings.
         self.swing_arm();

@@ -790,6 +790,16 @@ impl Game<'_> {
                 ..Default::default()
             };
             self.trigger_fishing_rod_hooked(rod, &bobber, None, &caught);
+            if self.provenance_on() {
+                let actor = self.provenance_player_actor(self.lan_acting_uuid);
+                let at = bobber.position.map(|v| v.floor() as i32);
+                self.provenance_minted(
+                    &mut caught,
+                    horizon_core::provenance::MintSource::Fishing,
+                    actor,
+                    at,
+                );
+            }
             for item in caught.iter().cloned() {
                 let fish = self
                     .res

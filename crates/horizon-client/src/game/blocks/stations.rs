@@ -2518,6 +2518,11 @@ impl Game<'_> {
         &mut self,
         pos: (i32, i32, i32),
     ) -> horizon_client::Result<()> {
+        if matches!(self.world.block_entities.get(&pos), Some(BlockEntity::Brewing(b))
+            if b.items.iter().flatten().any(|stack| self.quarantine_holds(stack)))
+        {
+            return Ok(());
+        }
         let fuel = self.brewing_fuel_remainder(pos);
         let Some(BlockEntity::Brewing(b)) = self.world.block_entities.get_mut(&pos) else {
             return Ok(());

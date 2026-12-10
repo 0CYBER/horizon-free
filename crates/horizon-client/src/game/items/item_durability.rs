@@ -275,6 +275,16 @@ impl Game<'_> {
             }
         });
         if let Some(broken) = broken {
+            if broken.stack_id.is_tracked()
+                && self.provenance_player_destruction_on()
+                && break_slot != self.acting_hand_slot()
+            {
+                self.provenance_record_gone(
+                    self.provenance_hand_slot(),
+                    broken.clone(),
+                    horizon_core::provenance::Destroy::Broke,
+                );
+            }
             self.player_equipment_broke(break_slot, &broken);
         }
     }

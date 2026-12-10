@@ -44,9 +44,29 @@ impl Game<'_> {
     /// A break inside another (a mod breaking more blocks from its
     /// `native_destroy_block`) keeps the outer break's own events.
     pub(super) fn player_break_block(&mut self, pos: [i32; 3]) -> Result<bool> {
+        // Quarantine keeps a held stack in the hand that digs, and in the block it lies in.
+        if self
+            .held()
+            .is_some_and(|stack| self.quarantine_holds(stack))
+            || self.quarantine_holds_in_block(pos)
+        {
+            if let Some(conn) = self.lan_acting
+                && let Some(host) = self.lan.as_mut()
+            {
+                host.hub.send_block_correction(conn, &self.world, pos);
+            }
+            return Ok(false);
+        }
+        let first_entity = self.next_entity;
+        let provenance = self.provenance_block_departure(pos);
         let outer = self.lan_break_pos.replace(pos);
         let broken = self.with_player_actor(|game| game.break_block_as_player(pos));
         self.lan_break_pos = outer;
+        if let Some(before) = provenance
+            && matches!(broken, Ok(true))
+        {
+            self.record_provenance_block_departure(first_entity, &before);
+        }
         if matches!(broken, Ok(true))
             && let Some(conn) = self.lan_acting
             && let Some(host) = self.lan.as_mut()
@@ -60,6 +80,12 @@ impl Game<'_> {
     /// `BundleItem.dropContent`: `removeOneItemFromBundle` and `Player.drop`,
     /// then the drop sound and the used statistic.
     pub(super) fn drop_bundle_content(&mut self, slot: usize) {
+        if self
+            .stack_in(slot)
+            .is_some_and(|stack| self.quarantine_holds(stack))
+        {
+            return;
+        }
         let items = self.items();
         let Some(mut bundle) = self.stack_in(slot).cloned() else {
             return;

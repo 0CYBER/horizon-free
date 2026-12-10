@@ -82,6 +82,9 @@ impl Game<'_> {
     /// All player place mutations use the command/host slot writer (and its journal).
     fn write_player_place(&mut self, place: &ItemPlace, stack: Option<ItemStack>) {
         use super::commands::items::Slot;
+        if let Some(player) = self.place_player(place) {
+            self.after_commit(After::ProvenanceModWrite(player));
+        }
         let slot = match place {
             ItemPlace::PlayerSlot {
                 slot: slot @ 0..=35,

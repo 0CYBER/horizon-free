@@ -103,11 +103,24 @@ impl Game<'_> {
             .as_ref()
             .cloned()
             .unwrap_or_else(|| ItemStack::new(TOTEM, 1));
-        if let Some(s) = cell.as_mut() {
+        let exhausted = if let Some(s) = cell.as_mut() {
             s.count -= 1;
             if s.count == 0 {
                 *cell = None;
+                true
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if exhausted && protector.stack_id.is_tracked() && self.provenance_player_destruction_on() {
+            let slot = if main { self.selected as u16 } else { 150 };
+            self.provenance_record_gone(
+                slot,
+                protector.clone(),
+                horizon_core::provenance::Destroy::Used,
+            );
         }
         self.award_stat("used", &protector.item, 1);
         self.trigger_item("minecraft:used_totem", &protector);

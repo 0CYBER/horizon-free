@@ -2842,6 +2842,10 @@ impl Game<'_> {
                 loaded.iter().map(|&(x, z, _)| (x, z)).chain(lit),
             );
         }
+        if let Some(census) = self.collect_chunk_provenance(loaded.iter().map(|&(x, z, _)| (x, z)))
+        {
+            self.publish_provenance_census(horizon_core::provenance::Pass::Load, &census);
+        }
         for (x, z, new) in loaded {
             self.native_chunk_load(dimension, [x, z], new);
         }

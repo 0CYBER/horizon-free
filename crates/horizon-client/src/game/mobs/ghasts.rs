@@ -115,7 +115,7 @@ impl Game<'_> {
         let harnessed = m.extra.body_id().is_some();
         // Equippable.equipOnInteract: a harness goes on a bare adult.
         if item.ends_with("_harness") && item.starts_with("minecraft:") && !harnessed {
-            let held = self.inventory[self.selected].clone().map(|mut stack| {
+            let held = self.held().cloned().map(|mut stack| {
                 stack.count = 1;
                 stack
             });
@@ -126,7 +126,7 @@ impl Game<'_> {
             );
             self.audio
                 .play("minecraft:entity.happy_ghast.equip", Some(at), 1.0, 1.0);
-            self.consume_held();
+            self.consume_held_for_transfer();
             let id = self.mobs[index].id;
             let pos = self.mobs[index].position;
             self.mob_equip_event(id, [pos.x, pos.y, pos.z], true);

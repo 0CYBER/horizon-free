@@ -1168,8 +1168,7 @@ impl Game<'_> {
         if has_book {
             return false;
         }
-        let mut one = book.clone();
-        one.count = 1;
+        let mut one = self.one_from_hand(book);
         // `LecternBlockEntity.setBook` from `placeBook`: the placer is the context.
         let placer = match self.lan_acting {
             Some(conn) => Some(Target::Guest(conn)),
@@ -1185,7 +1184,7 @@ impl Game<'_> {
         );
         self.set_lectern_has_book(key, true, self.remote.is_none().then_some(Who::Player));
         if !self.creative {
-            self.consume_held();
+            self.consume_held_for_transfer();
         }
         let at = [
             f64::from(pos[0]) + 0.5,

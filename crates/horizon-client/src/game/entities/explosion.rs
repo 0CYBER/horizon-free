@@ -34,6 +34,7 @@ use {
 struct ExplosionDrops {
     stacks: Vec<([i32; 3], ItemStack)>,
     blocks: Vec<ExplosionBlockDrops>,
+    departures: Vec<horizon_core::provenance::Held>,
 }
 
 struct ExplosionBlockDrops {
@@ -1084,6 +1085,8 @@ impl Game<'_> {
         // `DamageSource.getEntity`, which for a blast is its indirect source.
         let blast_by = self.explosion_kill_credit();
         let mut destroyed_contents = Vec::new();
+        let provenance = self.lan.as_ref().is_some_and(|lan| lan.hub.provenance_on());
+        let mut gone = Vec::new();
         macro_rules! blocked_damage {
             ($id:expr, $kind:expr) => {{
                 let source = horizon_client::health::HurtSource {
@@ -1268,6 +1271,14 @@ impl Game<'_> {
                             let at = item.position;
                             self.item_damage_event(at, self.explosion_kill_credit());
                             if destroyed {
+                                let item = &self.dropped[i];
+                                if provenance && !(item.age == 5999 && item.pickup_delay == 32767) {
+                                    gone.push((
+                                        horizon_core::provenance::Destroy::Explosion,
+                                        item.id,
+                                        item.stack.clone(),
+                                    ));
+                                }
                                 // Health was already reduced above. Run the shared
                                 // onDestroyed path without applying damage twice.
                                 destroyed_contents.extend(
@@ -1364,7 +1375,7 @@ impl Game<'_> {
         }
         // The original target walk is finished: released contents cannot be
         // hurt or pushed by the explosion that destroyed their container.
-        self.spawn_destroyed_contents(destroyed_contents);
+        self.spawn_destroyed_contents_observed(destroyed_contents, gone);
         self.native_leaves_flush();
         // Frames, paintings, cushions and armour stands last: vanilla lists
         // the entities in reach before hurting any, so the items they drop
@@ -1836,7 +1847,12 @@ impl Game<'_> {
                     hit += 1;
                 }
             }
+            let first_entity = self.next_entity;
+            let before = std::mem::take(&mut drops.departures);
             self.spawn_explosion_drops(drops);
+            if !before.is_empty() {
+                self.record_provenance_block_departure(first_entity, &before);
+            }
         }
         if fire {
             for &pos in targets.iter() {
@@ -1909,9 +1925,7 @@ impl Game<'_> {
             );
         }
         if let Some(entity) = self.world.block_entities.get(&key).cloned() {
-            let custom = self.world.block_names.get(&key).cloned();
-            self.pending
-                .record(pos, &entity, &name, custom, self.world.block_lock(key));
+            self.pending.record_from(&self.world, pos, &entity, &name);
         } else if let Some(tag) = super::spill::saved_entity(&self.world, pos) {
             self.pending.record_saved(pos, &tag);
         }
@@ -1939,6 +1953,9 @@ impl Game<'_> {
                 self.spawn_orbs(pos.map(|v| f64::from(v) + 0.5), xp);
             }
         }
+        let before = (drops && super::storage::is_shulker_box(&name))
+            .then(|| self.provenance_block_departure(pos))
+            .flatten();
         if drops {
             let dynamic = self.pending.dynamic(pos, &self.items().component_defaults);
             // LootContextParams.EXPLOSION_RADIUS under DESTROY_WITH_DECAY: the
@@ -1996,6 +2013,11 @@ impl Game<'_> {
         self.pending.clear(pos);
         self.notify_block_exploded(pos, state, explosion);
         self.level_set(pos, self.world.air)?;
+        if let Some(before) = before
+            && self.world.block(pos[0], pos[1], pos[2]) == self.world.air
+        {
+            dropped.departures.extend(before);
+        }
         // BeehiveBlock.onExplosionHit: the bees about turn on the player.
         if is_hive {
             self.anger_nearby_bees(pos);
@@ -2091,7 +2113,7 @@ impl Game<'_> {
         for item in merged.into_iter().flatten().chain(edited) {
             // A fresh constructor random, as `spawn_item` draws, with the state a hook set.
             let random = None;
-            self.add_item_drop(super::spill::BlockItemDrop { random, ..item });
+            self.add_item_drop(super::spill::BlockItemDrop { random, ..item }, None);
         }
     }
 

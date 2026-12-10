@@ -414,6 +414,7 @@ impl Game<'_> {
             .filter(|k| area.is_inside([k.0, k.1, k.2]))
             .collect();
         for key in keys {
+            self.provenance_command_block([key.0, key.1, key.2], false, &[]);
             self.mark_block_entity_updated(key);
         }
         placed

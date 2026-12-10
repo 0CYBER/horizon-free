@@ -511,6 +511,7 @@ impl Game<'_> {
                         })
                     }),
                 recently_hit,
+                mint: None,
             };
             // LivingEntity.die: the death is heard, and a sculk catalyst
             // nearby takes the experience (before the loot is dropped), as it
@@ -982,7 +983,11 @@ mod quarantine_tests {
                 assert_eq!(id(&guest.inventory[3]), id(&Some(sword.clone())), "{when}");
                 assert_eq!(id(&guest.armor[0]), id(&Some(helmet.clone())), "{when}");
                 assert_eq!(id(&guest.offhand), id(&Some(pickaxe.clone())), "{when}");
-                assert_eq!(id(&guest.craft_grid[1]), id(&Some(shovel.clone())), "{when}");
+                assert_eq!(
+                    id(&guest.craft_grid[1]),
+                    id(&Some(shovel.clone())),
+                    "{when}"
+                );
                 // The cursor's stack is in a free slot, or still on the cursor.
                 let cursor = (guest.inventory.iter().chain([&guest.carried]))
                     .filter(|slot| id(slot) == Some(axe.stack_id.raw()));
@@ -996,7 +1001,9 @@ mod quarantine_tests {
             let trident = minted("minecraft:trident", true);
             let hub = &mut game.lan.as_mut().unwrap().hub;
             hub.update_guest(13, |guest| {
-                guest.inventory.fill(Some(ItemStack::new("minecraft:dirt", 64)));
+                guest
+                    .inventory
+                    .fill(Some(ItemStack::new("minecraft:dirt", 64)));
                 guest.carried = Some(trident.clone());
             })
             .unwrap();

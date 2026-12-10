@@ -113,11 +113,14 @@ impl Game<'_> {
             tutorial::Step::FindTree | tutorial::Step::PunchTree | tutorial::Step::CraftPlanks
         )
         .then(|| stack.clone());
-        let max = self
-            .res
-            .items()
-            .get(&stack.item)
-            .map_or(64, |i| i.max_stack);
+        let max = if stack.has_provenance() {
+            stack.max_stack_size(self.res.items())
+        } else {
+            self.res
+                .items()
+                .get(&stack.item)
+                .map_or(64, |item| item.max_stack)
+        };
         let before = stack.count;
         let left = inventory_add(
             &mut self.inventory,

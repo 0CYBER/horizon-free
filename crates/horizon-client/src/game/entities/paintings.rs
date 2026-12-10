@@ -318,7 +318,7 @@ impl Game<'_> {
         self.paintings.push(candidate);
         self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
         if !self.creative {
-            self.consume_held();
+            self.consume_held_for_transfer();
         }
         self.award_stat("used", &stack.item, 1);
         // HangingEntityItem.useOn returns SUCCESS: the hand swings.

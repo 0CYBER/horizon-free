@@ -644,6 +644,11 @@ impl Game<'_> {
     /// `AbstractFurnaceBlockEntity.serverTick` of the furnace at `pos`, and
     /// its block's `lit` following it.
     pub(super) fn tick_furnace(&mut self, pos: Pos) -> Result<()> {
+        if matches!(self.world.block_entities.get(&pos), Some(BlockEntity::Furnace(f))
+            if f.items[..2].iter().flatten().any(|stack| self.quarantine_holds(stack)))
+        {
+            return Ok(());
+        }
         // What the hooks need from before the tick, without cloning stacks: the
         // fuel's id only while the furnace is out (it can light this tick), the
         // input's id (a last item is gone after it smelts) and the result count.
@@ -729,6 +734,14 @@ impl Game<'_> {
         }
         if let Some((Some(item), result)) = smelted {
             self.native_furnace_smelt([pos.0, pos.1, pos.2], &item, &result);
+            if let Some(mint) = super::provenance_mint::MintHost::new(self.lan.as_ref(), self.dim)
+                && let Some(BlockEntity::Furnace(furnace)) = self.world.block_entities.get_mut(&pos)
+                && let Some(stack) = &mut furnace.items[2]
+                && stack.item == result
+                && stack.count > before.3
+            {
+                mint.furnace_result(world_items!(self), stack, [pos.0, pos.1, pos.2], before.3);
+            }
         }
         for stack in drops {
             self.campfire_drop(pos, stack);

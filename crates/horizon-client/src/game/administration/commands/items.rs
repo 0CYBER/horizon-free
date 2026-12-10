@@ -652,6 +652,72 @@ impl Game<'_> {
         let stack = stack.filter(|s| s.count > 0 && &*s.item != "minecraft:air");
         self.equipment_slot_accepts(slot, &stack) && self.slot_set(slot, stack)
     }
+    pub(super) fn slot_set_minted_by_command(
+        &mut self,
+        slot: &Slot,
+        mut stack: Option<ItemStack>,
+        original: Option<&ItemStack>,
+    ) -> bool {
+        if !self.provenance_on() || !self.equipment_slot_accepts(slot, &stack) {
+            return self.slot_set_by_command(slot, stack);
+        }
+        let event = stack
+            .as_mut()
+            .and_then(|stack| self.prepare_command_slot_mint(slot, stack, original));
+        self.with_command_mints(slot, event, |game| game.slot_set_by_command(slot, stack))
+    }
+
+    fn with_command_mints(
+        &mut self,
+        slot: &Slot,
+        mints: impl IntoIterator<Item = horizon_core::provenance::Minted>,
+        set: impl FnOnce(&mut Self) -> bool,
+    ) -> bool {
+        fn guest(slot: &Slot) -> Option<u32> {
+            match slot {
+                Slot::Guest(conn, _) => Some(*conn),
+                Slot::ContentItem(parent, ..) => guest(parent),
+                _ => None,
+            }
+        }
+
+        let mut mints = mints.into_iter().peekable();
+        if mints.peek().is_none() {
+            return set(self);
+        }
+        self.observe_give(guest(slot), |game| {
+            let set = set(game);
+            if set {
+                for mint in mints {
+                    game.report_command_mint(Some(mint));
+                }
+            }
+            set
+        })
+    }
+
+    fn prepare_command_slot_mint(
+        &self,
+        slot: &Slot,
+        stack: &mut ItemStack,
+        original: Option<&ItemStack>,
+    ) -> Option<horizon_core::provenance::Minted> {
+        if !self.provenance_on() {
+            return None;
+        }
+        let at = match slot {
+            Slot::Block(pos, _) => *pos,
+            _ => self.source_position().map(|v| v.floor() as i32),
+        };
+        if let Some(old) = original.filter(|old| old.item == stack.item) {
+            stack.stack_id = old.stack_id;
+            let added = stack.count.saturating_sub(old.count);
+            self.prepare_command_mint(stack, at, Some(added))
+        } else {
+            self.prepare_command_mint(stack, at, None)
+        }
+    }
+
     /// Put a stack (or nothing) in a slot; false when the slot cannot take it.
     pub(in crate::game) fn slot_set(&mut self, s: &Slot, stack: Option<ItemStack>) -> bool {
         self.slot_set_with_effects(s, stack, true)
@@ -1410,7 +1476,7 @@ impl Game<'_> {
                     s.count = s.count.min(max);
                     s
                 });
-                if self.slot_set_by_command(slot, new) {
+                if self.slot_set_minted_by_command(slot, new, Some(&current)) {
                     changed += 1;
                 }
             }
@@ -1577,7 +1643,7 @@ impl Game<'_> {
                 // ItemStack.isEmpty: air (or a count of 0) is an empty slot.
                 // SlotAccess.set counts every slot it sets, the same item too.
                 let item = item.filter(|s| &*s.item != "minecraft:air" && s.count > 0);
-                if self.slot_set_by_command(slot, item) {
+                if self.slot_set_minted_by_command(slot, item, None) {
                     changed += 1;
                 }
             }

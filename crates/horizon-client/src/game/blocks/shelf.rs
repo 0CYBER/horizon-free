@@ -112,6 +112,14 @@ impl Game<'_> {
         let state = self.world.block(pos[0], pos[1], pos[2]);
         if powered {
             let chain = self.shelf_chain(pos, facing);
+            // Quarantine keeps a held stack where it is: on a shelf of the chain, or in the
+            // hotbar slots the chain swaps with.
+            let hotbar = &self.inventory[9 - chain.len().min(3) * 3..9];
+            if chain.iter().any(|p| self.quarantine_holds_in_block(*p))
+                || (hotbar.iter().flatten()).any(|stack| self.quarantine_holds(stack))
+            {
+                return Some(false);
+            }
             let mut swapped = false;
             let count = chain.len();
             for (i, p) in chain.into_iter().enumerate() {
@@ -151,6 +159,12 @@ impl Game<'_> {
             let held = self.inventory[self.selected].clone();
             let key = (pos[0], pos[1], pos[2]);
             if !accepts(self.world.container_stack_limit(key), held.as_ref()) {
+                return Some(false);
+            }
+            // Quarantine keeps a held stack on the shelf.
+            if let Some(BlockEntity::Shelf(shelf)) = self.world.block_entities.get(&key)
+                && (shelf.items[slot].as_ref()).is_some_and(|stack| self.quarantine_holds(stack))
+            {
                 return Some(false);
             }
             let Some(BlockEntity::Shelf(shelf)) = self.world.block_entities.get_mut(&key) else {

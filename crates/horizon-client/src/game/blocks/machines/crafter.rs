@@ -130,6 +130,15 @@ impl Game<'_> {
         let Some(crafter) = self.crafter_at(key) else {
             return Ok(());
         };
+        if crafter
+            .items
+            .iter()
+            .flatten()
+            .any(|stack| self.quarantine_holds(stack))
+        {
+            self.dispenser_event(1050, key, 0);
+            return Ok(());
+        }
         let grid: Vec<Option<ItemStack>> = crafter.items.to_vec();
         // Query active world recipes with this level's saved-map context.
         let maps = self.level_maps(grid.iter().flatten());
@@ -173,6 +182,16 @@ impl Game<'_> {
         let remainders = self
             .recipes()
             .remainders(&recipe, &grid, 3, &|s| self.crafting_remainder(s));
+        if self.provenance_on() {
+            let count = result.count;
+            self.provenance_minted_count_by(
+                &mut result,
+                count,
+                horizon_core::provenance::MintSource::Craft,
+                horizon_core::provenance::Actor::Server,
+                [key.0, key.1, key.2],
+            );
+        }
         self.crafter_eject(key, facing, result, &recipe);
         for rest in remainders.into_iter().flatten() {
             self.crafter_eject(key, facing, rest, &recipe);
@@ -485,6 +504,90 @@ mod tests {
         c.set_slot_state(4, true);
         assert_eq!(c.redstone_signal(), 1);
     }
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_quarantine_redstone_crafter_waits_for_release() {
+        use crate::game::native_guest_turn_tests::with_guests;
+        use horizon_core::provenance::{
+            Actor, Loaded, Location, MintSource, Minted, Query, StackId,
+        };
+
+        with_guests(|game| {
+            game.build_registries();
+            game.set_allow_commands(true);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let pos = BlockPos::new(4, 64, 5);
+            game.block_ticks.add_empty_chunk(pos.chunk()).unwrap();
+            assert!(game.run_command("setblock 4 64 5 crafter"));
+            let key = (pos.x, pos.y, pos.z);
+            let state = game.world.block(pos.x, pos.y, pos.z);
+
+            let dir = tempfile::tempdir().unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\nmode='quarantine'\nlog=''",
+                dir.path(),
+            ) else {
+                panic!("expected quarantine ledger")
+            };
+            let mut log = ItemStack::new("minecraft:oak_log", 1);
+            log.stack_id = StackId::from_raw(sink.reserve(1).start);
+            sink.minted(&Minted {
+                tick: 0,
+                id: log.stack_id,
+                item: log.item.clone(),
+                count: 1,
+                actor: Actor::Server,
+                source: MintSource::Command,
+                at: Location::Block {
+                    dim: 0,
+                    pos: [4, 64, 5],
+                    slot: 0,
+                },
+            });
+            assert!(
+                sink.query_as(0, &Query::Quarantine(log.stack_id), 1, Actor::Server)
+                    .lines[0]
+                    .ends_with("held.")
+            );
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+            let mut crafter = Crafter::default();
+            crafter.items[0] = Some(log.clone());
+            game.world
+                .block_entities
+                .insert(key, BlockEntity::Crafter(crafter));
+            game.crafter_dispense(pos, state).unwrap();
+            assert_eq!(
+                game.crafter_at(key).unwrap().items[0]
+                    .as_ref()
+                    .unwrap()
+                    .stack_id
+                    .raw(),
+                log.stack_id.raw()
+            );
+            assert!(game.dropped.is_empty());
+
+            assert!(
+                sink.query_as(0, &Query::Release(log.stack_id), 2, Actor::Server)
+                    .lines[0]
+                    .ends_with("released.")
+            );
+            game.lan.as_mut().unwrap().hub.drain_provenance_alerts();
+            game.crafter_dispense(pos, state).unwrap();
+            assert!(game.crafter_at(key).unwrap().items[0].is_none());
+            assert!(
+                game.dropped
+                    .iter()
+                    .any(|drop| drop.stack.item.as_ref() == "minecraft:oak_planks")
+            );
+        });
+    }
+
     /// `CrafterBlockEntity.setSlotState`: a slot toggled in the menu lands on
     /// the block entity itself, whose `setChanged` marks the chunk.
     #[test]

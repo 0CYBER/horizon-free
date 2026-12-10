@@ -58,7 +58,7 @@ fn thrower_creative<'g>(
 }
 impl Game<'_> {
     /// The trident stack's maximum damage component, else its item's default.
-    pub(super) fn trident_max_damage(&self, stack: &ItemStack) -> u32 {
+    pub(in crate::game) fn trident_max_damage(&self, stack: &ItemStack) -> u32 {
         stack
             .data()
             .and_then(|data| match data.other("minecraft:max_damage") {

@@ -39,6 +39,12 @@ pub(super) fn fit(
     for stack in gets {
         let mut left = stack.count;
         let max = max(stack).max(1);
+        if stack.has_provenance() {
+            if !crate::game::place_whole_in_empty(inventory, max, stack) {
+                return false;
+            }
+            continue;
+        }
         for slot in inventory.iter_mut().take(36).flatten() {
             if left > 0 && slot.same_item_same_components(stack) && slot.count < max {
                 let n = (max - slot.count).min(left);
@@ -87,11 +93,20 @@ impl Game<'_> {
         uuid: u128,
         rows: u8,
         title: Text,
-        items: Vec<Option<ItemStack>>,
+        mut items: Vec<Option<ItemStack>>,
         replace: MenuReplace,
     ) -> Option<i32> {
         let conn = self.native_conn(uuid)?;
         self.close_for_open(conn, replace);
+        if self
+            .lan
+            .as_ref()
+            .is_some_and(|host| host.hub.provenance_on())
+        {
+            for stack in items.iter_mut().flatten() {
+                stack.edit_provenance(&mut |id| *id = horizon_core::provenance::StackId::NONE);
+            }
+        }
         let window = self.lan.as_mut()?.hub.open_native_menu(
             conn,
             rows,
@@ -187,7 +202,7 @@ impl Game<'_> {
         &mut self,
         uuid: u128,
         window: i32,
-        items: Vec<Option<ItemStack>>,
+        mut items: Vec<Option<ItemStack>>,
     ) -> Result<(), mod_api::MenuItemsRefusal> {
         use mod_api::MenuItemsRefusal;
         if self.remote.is_some() {
@@ -195,6 +210,11 @@ impl Game<'_> {
         }
         let conn = self.native_conn(uuid).ok_or(MenuItemsRefusal::NoPlayer)?;
         let host = self.lan.as_mut().ok_or(MenuItemsRefusal::NoPlayer)?;
+        if host.hub.provenance_on() {
+            for stack in items.iter_mut().flatten() {
+                stack.edit_provenance(&mut |id| *id = horizon_core::provenance::StackId::NONE);
+            }
+        }
         if host.hub.set_native_menu_items(conn, window, items) {
             Ok(())
         } else {

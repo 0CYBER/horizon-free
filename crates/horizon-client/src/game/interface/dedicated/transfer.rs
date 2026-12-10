@@ -314,10 +314,15 @@ impl Game<'_> {
         let host = self.lan.as_mut().expect("server host is present");
         let i = host.hub.imported_arrival(uuid, id)?;
         let g = host.hub.guests.take_for_save(i);
+        let provenance = host.hub.provenance_on();
         let written =
-            horizon_client::lan::playerdata::save_now(&g, &self.world_root).and_then(|()| {
-                self.write_arrival_records(self.lan.as_ref().expect("server host is present"), &g)
-            });
+            horizon_client::lan::playerdata::save_now_disk(&g, &self.world_root, provenance)
+                .and_then(|()| {
+                    self.write_arrival_records(
+                        self.lan.as_ref().expect("server host is present"),
+                        &g,
+                    )
+                });
         let name = g.name.clone();
         let host = self.lan.as_mut().expect("server host is present");
         host.hub.guests.insert(i, g);

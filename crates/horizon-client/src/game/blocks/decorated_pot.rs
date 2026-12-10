@@ -27,6 +27,7 @@ pub(super) fn unpack_loot(
     random: &mut LegacyRandom,
     sequences: &mut RandomSequences,
     world_seed: i64,
+    mint: impl FnOnce(&mut ItemStack),
 ) {
     let Tag::Compound(map) = tag else {
         return;
@@ -52,8 +53,13 @@ pub(super) fn unpack_loot(
         loot.fill_with(&table, random, 1, None)
     };
     if let Some(stack) = slots.into_iter().next().flatten() {
-        let item = horizon_client::structure_blocks::loot_item_with_components(&stack);
-        map.insert("item".into(), save::item_to_nbt(&item));
+        let mut item = horizon_client::structure_blocks::loot_item_with_components(&stack);
+        mint(&mut item);
+        let saved =
+            horizon_client::lan::provenance::maybe_disk_codec(item.stack_id.is_tracked(), || {
+                save::item_to_nbt(&item)
+            });
+        map.insert("item".into(), saved);
     }
 }
 
@@ -114,12 +120,25 @@ impl Game<'_> {
             ])
         });
         let loot = self.server_loot.get();
+        let mint = super::provenance_mint::MintHost::new(self.lan.as_ref(), self.dim);
+        let items = world_items!(self);
         unpack_loot(
             &mut tag,
             loot.as_deref(),
             &mut self.world.random,
             &mut self.rand_sequences,
             self.level.seed,
+            |stack| {
+                if let Some(mint) = mint {
+                    mint.loot_stack(
+                        items,
+                        stack,
+                        horizon_core::provenance::Actor::Server,
+                        pos,
+                        0,
+                    );
+                }
+            },
         );
         Some(tag)
     }
@@ -154,7 +173,7 @@ impl Game<'_> {
         let Some(mut tag) = self.pot_tag(pos) else {
             return Some(Answer::Pass);
         };
-        let mut pot_item = super::machines::pot_item(&tag, self.items());
+        let mut pot_item = self.pot_item_for_transfer(&tag);
         let insertable = held.filter(|stack| match &pot_item {
             None => true,
             Some(p) => p.same_item_same_components(stack) && p.count < self.max_stack(p),
@@ -176,17 +195,17 @@ impl Game<'_> {
             }
             None => pot_item.insert(ItemStack {
                 count: 1,
+                stack_id: if stack.count == 1 && !self.creative {
+                    stack.stack_id
+                } else {
+                    horizon_core::provenance::StackId::NONE
+                },
                 ..stack.clone()
             }),
         };
         let pitch_bend = inserted.count as f32 / self.max_stack(inserted) as f32;
-        if let (Tag::Compound(map), Some(item)) = (&mut tag, &pot_item) {
-            map.insert("item".into(), save::item_to_nbt(item));
-        }
-        spill::put_saved_entity(&mut self.world, pos, tag);
-        // The sherds and item go to the guests (BlockEntityData).
-        self.mark_block_entity_updated((pos[0], pos[1], pos[2]));
-        self.consume_held();
+        self.pot_store((pos[0], pos[1], pos[2]), &mut tag, pot_item);
+        self.consume_held_for_transfer();
         self.audio.play(
             "minecraft:block.decorated_pot.insert",
             Some(center),
@@ -213,5 +232,70 @@ impl Game<'_> {
         self.container_changed((pos[0], pos[1], pos[2]));
         self.post_block_game_event("minecraft:block_change", pos, Some(Who::Player), None);
         Some(Answer::Success)
+    }
+}
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::*;
+    use crate::game::native_guest_turn_tests::with_guests;
+    use horizon_core::provenance::{Loaded, StackId};
+    use horizon_world::level::UseBranch;
+    use std::sync::Arc;
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_pot_hand_insert_retains_identity_only_for_a_whole_survival_stack() {
+        with_guests(|game| {
+            let dir = tempfile::tempdir().unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\ntrack='all'\nlog=''",
+                dir.path(),
+            ) else {
+                panic!("ledger did not open");
+            };
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+            game.build_registries();
+            game.set_allow_commands(true);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            game.block_ticks
+                .add_empty_chunk(horizon_core::position::BlockPos::new(0, 0, 0).chunk())
+                .unwrap();
+            for (x, count, creative) in [(4, 1, false), (5, 2, false), (6, 1, true)] {
+                assert!(game.run_command(&format!("setblock {x} 64 5 decorated_pot")));
+                let pos = [x, 64, 5];
+                let state = game.world.block(x, 64, 5);
+                let mut item = ItemStack::new("minecraft:diamond", count);
+                item.stack_id = StackId::from_raw(sink.reserve(1).start);
+                game.as_guest(12, |g| {
+                    g.creative = creative;
+                    g.selected = 0;
+                    g.inventory[0] = Some(item.clone());
+                    assert_eq!(
+                        g.use_decorated_pot(pos, state, Some(&item), UseBranch::ItemOn),
+                        Some(mod_api::InteractionResult::Success)
+                    );
+                    let left = g.inventory[0].as_ref();
+                    assert_eq!(left.map_or(0, |s| s.count), count - u32::from(!creative));
+                    assert!(left.is_none_or(|stack| stack.stack_id.same_id(item.stack_id)));
+                })
+                .unwrap();
+                let saved = spill::saved_entity(&game.world, pos).unwrap();
+                let inserted = game.pot_item_for_transfer(&saved).unwrap();
+                assert_eq!(inserted.count, 1);
+                let whole = count == 1 && !creative;
+                assert!(inserted.stack_id.same_id(if whole {
+                    item.stack_id
+                } else {
+                    StackId::NONE
+                }));
+            }
+        });
     }
 }

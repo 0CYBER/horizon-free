@@ -143,7 +143,7 @@ impl Game<'_> {
             let id = m.id;
             self.play_allay_sound("minecraft:entity.allay.item_given", at, id);
 
-            self.consume_held();
+            self.consume_held_for_transfer();
             return true;
         }
         // Allay.mobInteract takes the item back only through an empty main hand.

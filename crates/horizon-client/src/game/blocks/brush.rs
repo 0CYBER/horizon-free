@@ -207,6 +207,7 @@ impl Game<'_> {
             &mut self.world.random,
             &mut self.rand_sequences,
             self.level.seed,
+            |_| {},
         );
         // The roll comes back as the saved tag's item: taken in against this world's prototypes.
         let mut item = tag.get("item").and_then(save::item_from_nbt);

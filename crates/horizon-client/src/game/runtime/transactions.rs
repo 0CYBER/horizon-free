@@ -193,6 +193,7 @@ struct Kept {
     name: Option<horizon_core::nbt::Tag>,
     /// The container lock and loot table roll kept beside the model.
     extras: BlockEntityExtras,
+    stack_id: horizon_core::provenance::StackId,
     /// An end gateway's beam age and teleport cooldown, kept beside the model
     /// (`BeAnims::gateway_servers`).
     gateway: Option<EndGateway>,
@@ -217,6 +218,7 @@ impl Kept {
             hopper: hoppers.get(&pos).copied(),
             name: world.block_names.get(&pos).cloned(),
             extras: world.block_entity_extras(pos),
+            stack_id: world.block_stack_id(pos),
             gateway: gateways.get(&[pos.0, pos.1, pos.2]).copied(),
             ticker: world.block_entities.ticker_registration(&pos),
             block: world.block(pos.0, pos.1, pos.2),
@@ -304,7 +306,14 @@ pub(super) enum After {
     PlayerDrop(u128, ItemStack),
     GivePickup(u128, ItemStack),
     InventoryTrigger(u128),
-    GiveRest(u128, ItemStack, Option<[i32; 4]>),
+    GiveRest(
+        u128,
+        ItemStack,
+        Option<[i32; 4]>,
+        Option<horizon_core::provenance::Actor>,
+    ),
+    ProvenanceMint(Box<horizon_core::provenance::Minted>),
+    ProvenanceModWrite(u128),
     PlayerEquip(u128, String, Option<ItemStack>),
     /// An item split off an item entity, dropped where it is (`Block.popResource`'s delay).
     Spawn([f64; 3], ItemStack),
@@ -739,6 +748,7 @@ impl Game<'_> {
             level.removed_block_entities.insert(pos);
         }
         self.world.block_entities.remove(&pos);
+        self.world.clear_block_stack_id(pos);
     }
     /// How many block entities the open transactions keep whole, and how many single slots:
     /// what a test reads to tell a slot journal from a whole capture without timing it.
@@ -1089,8 +1099,18 @@ impl Game<'_> {
                     g.check_inventory_trigger();
                 });
             }
-            After::GiveRest(uuid, stack, owner) => {
-                self.native_as_player(uuid, |g| g.give_remainder(stack, owner));
+            After::GiveRest(uuid, stack, owner, issuer) => {
+                self.native_as_player(uuid, |g| g.give_remainder(stack, owner, issuer));
+            }
+            After::ProvenanceModWrite(uuid) => {
+                if let Some(host) = self.lan.as_mut() {
+                    host.hub.mark_provenance_mod_write(uuid);
+                }
+            }
+            After::ProvenanceMint(event) => {
+                if let Some(sink) = self.lan.as_ref().and_then(|host| host.hub.provenance()) {
+                    sink.minted(&event);
+                }
             }
             After::PlayerEquip(uuid, slot, stack) => {
                 self.native_as_player(uuid, |g| {
@@ -1277,6 +1297,11 @@ impl Game<'_> {
                 None => self.world.block_names.remove(&pos),
             };
             self.world.set_block_entity_extras(pos, kept.extras);
+            if kept.stack_id.is_tracked() {
+                self.world.set_block_stack_id(pos, kept.stack_id);
+            } else {
+                self.world.clear_block_stack_id(pos);
+            }
             match kept.hopper {
                 Some(hopper) => self.hoppers.insert(pos, hopper),
                 None => self.hoppers.remove(&pos),

@@ -329,6 +329,10 @@ impl Game<'_> {
         }
         // The item drops come before the carried block and the orbs, so the
         // mods get them all at once and they still spawn in that order.
+        let mut mint = self.provenance_on().then(|| super::MobMint {
+            actor: self.provenance_player_actor(player_uuid),
+            transfers: Default::default(),
+        });
         let mut stacks = Vec::new();
         let mut rest = Vec::new();
         for d in items {
@@ -337,6 +341,9 @@ impl Game<'_> {
                     stacks.push(to_stack(&stack));
                 }
                 drops::Drop::Stack(stack) => {
+                    if let Some(mint) = &mut mint {
+                        mint.transfers.get_mut().push(stack.clone());
+                    }
                     stacks.push(stack);
                 }
                 other => rest.push(other),
@@ -404,11 +411,11 @@ impl Game<'_> {
             // dropAllDeathLoot, so the mods hear it with the rest. It is
             // `spawnAtLocation` with no offset: at the golem's feet.
             let feet = [m.position.x, m.position.y, m.position.z];
-            stacks.extend(
-                Self::golem_preserved_equipment(m)
-                    .into_iter()
-                    .map(|stack| (stack, feet, 0)),
-            );
+            let equipment = Self::golem_preserved_equipment(m);
+            if let Some(mint) = &mut mint {
+                mint.transfers.get_mut().extend(equipment.iter().cloned());
+            }
+            stacks.extend(equipment.into_iter().map(|stack| (stack, feet, 0)));
         }
         // Every death drop is its own ItemEntity, and the drop entity's own
         // random (not the level's) gives it the constructor's horizontal push
@@ -421,6 +428,7 @@ impl Game<'_> {
             player: None,
             source: hurt,
             recently_hit: player_killed,
+            mint,
         };
         self.drop_death_items(&dying, stacks, 10, |_| None);
         if let Some(reward) = experience {

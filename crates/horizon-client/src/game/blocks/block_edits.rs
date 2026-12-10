@@ -565,6 +565,7 @@ fn replace_block_entities(
                 world.block_names.remove(&(x, y, z));
                 world.forget_block_entity_source((x, y, z));
             }
+            world.clear_block_stack_id((x, y, z));
             if let Some(entity) = new_entity(index, &now) {
                 world.block_entities.insert((x, y, z), entity);
             }

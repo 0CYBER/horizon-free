@@ -84,6 +84,23 @@ impl Game<'_> {
         self.award_stat("used", &stack.item, 1);
     }
     pub(super) fn consume_held(&mut self) {
+        let gone = if !self.creative && self.provenance_player_destruction_on() {
+            self.held().filter(|stack| stack.count == 1).cloned()
+        } else {
+            None
+        };
+        self.consume_held_for_transfer();
+        if let Some(stack) = gone {
+            self.provenance_record_gone(
+                self.provenance_hand_slot(),
+                stack,
+                horizon_core::provenance::Destroy::Used,
+            );
+        }
+    }
+
+    /// The item still exists in a different holder. The turn pass leaves its old home soft.
+    pub(super) fn consume_held_for_transfer(&mut self) {
         if self.creative {
             return;
         }
@@ -114,6 +131,10 @@ impl Game<'_> {
             self.use_start = Default::default();
             return;
         };
+        if self.quarantine_holds(&stack) {
+            self.stop_using_item(&stack);
+            return;
+        }
         // `isSameItem(getItemInHand(hand), useItem)`: another item stops the use
         // of the stack it began with, without a release. The same item goes on;
         // only the item is compared, so the start's stack is kept as it was.

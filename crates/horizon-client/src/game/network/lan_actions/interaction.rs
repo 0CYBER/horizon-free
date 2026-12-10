@@ -79,7 +79,6 @@ impl Game<'_> {
                 .is_some_and(|host| host.hub.provenance_on())
     }
 
-    #[allow(dead_code)] // Called by the item ledger hooks of WIRE-4 (#21543).
     pub(in crate::game) fn provenance_hand_slot(&self) -> u16 {
         match self.hand {
             Hand::Main => self.selected as u16,

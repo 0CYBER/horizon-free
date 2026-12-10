@@ -59,6 +59,11 @@ impl Game<'_> {
                 game.ender_items.resize(SLOTS, None);
             }
             set = game.slot_set(&Slot::Ender(slot as usize), stack.filter(|s| s.count > 0));
+            if set {
+                game.after_commit(super::transactions::After::ProvenanceModWrite(
+                    player.uuid(),
+                ));
+            }
         });
         if ran && set {
             Ok(())

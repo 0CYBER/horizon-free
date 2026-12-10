@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn provenance_bridge_round_trips_nested_identity_and_refuses_changed_shape() {
+    use horizon_core::provenance::StackId;
+    prepare_stack_boundary_tests();
+    let mut root = EngineStack::new("minecraft:iron_sword", 1);
+    root.stack_id = StackId::from_raw(7);
+    let mut bundle = EngineStack::new("minecraft:bundle", 1);
+    bundle.stack_id = StackId::from_raw(8);
+    let mut child = EngineStack::new("minecraft:iron_sword", 1);
+    child.stack_id = StackId::from_raw(9);
+    bundle.data_mut().bundle_contents.push(child);
+    root.data_mut().container.push((5, bundle));
+    let mut held = horizon_client::fast_hash::FxHashSet::default();
+    held.insert(9);
+    let mut api = with_mod_held(Some(std::sync::Arc::new(held)), || {
+        root.try_into_api().unwrap()
+    });
+    assert!(api.provenance_flagged());
+    let mut ids = Vec::new();
+    stack_value(&api)
+        .unwrap()
+        .visit_provenance(&mut |id| ids.push(id.raw()));
+    assert_eq!(ids, [7, 8, 9]);
+    api.set_components(Default::default()).unwrap();
+    assert!(mod_api::__private::item_stack_nested(&api).is_empty());
+    assert_eq!(stack_value(&api).unwrap().stack_id.raw(), 7);
+}
+
+#[test]
 fn read_encoding_keeps_nonresident_stack_limits() {
     let items = super::stack_limit_tests::catalog();
     let key = mod_api::__private::item_key("minecraft:iron_sword").unwrap();

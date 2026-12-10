@@ -51,6 +51,7 @@ impl Game<'_> {
     }
     fn put_block(&mut self, pos: [i32; 3], state: BlockStateId) -> Result<()> {
         self.world.block_entities.remove(&(pos[0], pos[1], pos[2]));
+        self.world.clear_block_stack_id((pos[0], pos[1], pos[2]));
         self.level_set(pos, state)?;
         if !self.world.block_entities.stateful_entity(state.0)
             && let Some(entity) = self.new_block_entity_for_state(state)

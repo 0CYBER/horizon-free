@@ -201,7 +201,6 @@ impl Game<'_> {
             if recent {
                 continue;
             }
-            self.stabbed.insert(key, now);
             let target_speed = look.dot(target_motion);
             let relative = (attacker_speed - target_speed).max(0.0);
             // An entity factor of 1 for a player.
@@ -213,11 +212,19 @@ impl Game<'_> {
                 let amount = 1.0 + (relative * f64::from(kinetic.damage_multiplier)).floor() as f32;
                 match target {
                     Target::Mob(i) => {
-                        affected |= self.stab_mob(i, amount, damages, pushes, dismounts)
+                        if self.stab_mob(i, amount, damages, pushes, dismounts) {
+                            self.stabbed.insert(key, now);
+                            affected = true;
+                        }
                     }
-                    Target::Player(k) => on_players
-                        .extend(self.queue_player_stab(k, amount, damages, pushes, dismounts)),
+                    Target::Player(k) => {
+                        self.stabbed.insert(key, now);
+                        on_players
+                            .extend(self.queue_player_stab(k, amount, damages, pushes, dismounts));
+                    }
                 }
+            } else {
+                self.stabbed.insert(key, now);
             }
         }
         if affected {
@@ -257,6 +264,19 @@ impl Game<'_> {
             self.mobs[index].kind.id.trim_start_matches("minecraft:")
         );
         let id = self.mobs[index].id;
+        let at = self.mobs[index].position;
+        let dimension = self.dim.id();
+        let mut canceled = false;
+        self.native_attack_entity(
+            dimension,
+            id as i32,
+            &kind,
+            [at.x, at.y, at.z],
+            &mut canceled,
+        );
+        if canceled {
+            return false;
+        }
         let Some(p) = self.player.as_ref() else {
             return false;
         };

@@ -54,17 +54,15 @@ impl Game<'_> {
             return Ok(Some(true));
         }
         let key = (pos[0], pos[1], pos[2]);
+        let mut one = self.one_from_hand(&held);
         let placed = match self.world.block_entities.get_mut(&key) {
-            Some(BlockEntity::Campfire(c)) => {
-                let mut one = held.clone();
-                c.place_food(&mut one, time)
-            }
+            Some(BlockEntity::Campfire(c)) => c.place_food(&mut one, time),
             _ => false,
         };
         if placed {
             self.native_campfire_start(pos, &held.item);
             // ItemStack.consumeAndReturn: creative keeps the item.
-            self.consume_held();
+            self.consume_held_for_transfer();
             self.award_custom_stat("interact_with_campfire", 1);
             self.post_block_game_event(
                 "minecraft:block_change",

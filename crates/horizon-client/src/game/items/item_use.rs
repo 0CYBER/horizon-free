@@ -337,6 +337,10 @@ impl Game<'_> {
                 game.use_start.item = None;
                 return true;
             };
+            if game.quarantine_holds(&stack) {
+                game.stop_using_item(&stack);
+                return false;
+            }
             // `releaseUsing` only for the same item; `stopUsingItem` always,
             // from the stack the use began with.
             let (stack, hand_changed) = match game.use_start.item.take() {
