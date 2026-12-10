@@ -730,6 +730,13 @@ impl SoundInstance {
             });
         }
     }
+    /// A mod's `SoundRef::set_pitch`: the pitch its next update plays at, which the mixer
+    /// glides to. Only a mod's sound changes pitch this way.
+    pub fn pitch_to(&mut self, pitch: f32) {
+        if matches!(self.ticking, Ticking::Mod { .. }) {
+            self.pitch = pitch;
+        }
+    }
     /// `TickableSoundInstance.tick`.
     pub fn tick(&mut self, ctx: &TickContext) {
         if let Ticking::Mod { fade } = &mut self.ticking {
@@ -1044,6 +1051,9 @@ pub trait Backend {
     /// Whether the channel plays clearly through a mod's muffle (`Audio::muffle`): its sound
     /// event is one the mod exempted. A backend without a muffle ignores it.
     fn set_unmuffled(&mut self, _channel: ChannelId, _unmuffled: bool) {}
+    /// The channel's first buffer rises from silence instead of starting at its volume: a mod's
+    /// sound, which its fades steer. A backend that sets volumes at once ignores it.
+    fn set_rising(&mut self, _channel: ChannelId) {}
     /// Pause a channel of a source a client mod paused (`SoundEngine::pause_source`): a playing
     /// one pauses, and one whose sound has not started yet starts paused when it does, where
     /// `pause` (`alSourcePause`) leaves an initial source to start playing. `unpause` lets it go.
@@ -1638,6 +1648,7 @@ impl SoundEngine {
         let pitch = Self::calculate_pitch(instance.pitch_with(base_pitch));
         let (attenuation, relative, tickable) =
             (instance.attenuation, instance.relative, instance.tickable());
+        let rising = matches!(instance.ticking, Ticking::Mod { .. });
         backend.configure_channel(
             channel,
             pitch,
@@ -1648,6 +1659,9 @@ impl SoundEngine {
             relative,
             unmuffled,
         );
+        if rising {
+            backend.set_rising(channel);
+        }
         // Its source is paused (`pause_source`): it starts paused, keeping its channel, and
         // silently, as at no volume: the music manager shows no Now Playing toast for a track
         // nobody hears.

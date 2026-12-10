@@ -19,6 +19,7 @@ pub(in crate::game) const MAX_PCM_SAMPLES: usize = 48_000 * 60 * 10;
 enum Change {
     Stop,
     Fade { volume: f32, ticks: u32 },
+    Pitch { pitch: f32 },
     Position([f64; 3]),
 }
 impl Change {
@@ -27,6 +28,7 @@ impl Change {
         match self {
             Change::Stop => true,
             Change::Fade { volume, ticks } => ticks == 0 && volume <= 0.0,
+            Change::Pitch { .. } => false,
             Change::Position(_) => false,
         }
     }
@@ -158,6 +160,7 @@ impl Game<'_> {
                 Change::Fade { volume, ticks } => {
                     self.audio.fade_mod_sound(instance, volume, ticks)
                 }
+                Change::Pitch { pitch } => self.audio.pitch_mod_sound(instance, pitch),
                 Change::Position(at) => self.audio.move_mod_sound(instance, at),
             }
             if change.stops() {
@@ -222,6 +225,16 @@ impl Game<'_> {
             return false;
         }
         self.change_mod_sound(sound, Change::Fade { volume, ticks })
+    }
+    /// For a client mod: from the next audio update its sound plays at `pitch` (as `SoundPlay`'s,
+    /// held to 0.5 to 2), the mixer gliding there, so a pitch set each tick (an engine's revs)
+    /// slides between the ticks. A later pitch replaces this one. False, changing nothing, for a
+    /// pitch that isn't a number above 0, a sound that is already over, and on a server.
+    pub(super) fn sound_set_pitch(&self, sound: SoundRef, pitch: f32) -> bool {
+        if !pitch.is_finite() || pitch <= 0.0 {
+            return false;
+        }
+        self.change_mod_sound(sound, Change::Pitch { pitch })
     }
     /// For a client mod: from the next audio update, its sound plays at `position`, as a sound
     /// following its entity moves (a relative sound's is an offset from the listener). False,

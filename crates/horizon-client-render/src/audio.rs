@@ -52,6 +52,62 @@ struct Channel {
     started: Option<(String, std::time::Instant)>,
     /// Its sound event plays clearly through a mod's muffle (`Audio::muffle`).
     unmuffled: bool,
+    /// Where the mixer left it at the end of its last buffer, gliding to `gain` and `pitch`;
+    /// None before its first buffer, which plays at them at once unless `rising`.
+    played: Option<Played>,
+    /// Its first buffer rises from silence: a mod's sound, whose level its fades steer
+    /// (`SoundRef::fade`), and which the engine's first tick may already have raised.
+    rising: bool,
+}
+/// A channel's levels and speed as the mixer plays them: `[left, right, gain]` (`gain` is the
+/// mono output's) and the source frames per output frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Played {
+    gains: [f32; 3],
+    step: f64,
+}
+/// How fast a channel's levels glide to a new volume, as a time constant in seconds: the game
+/// sets volumes once a tick (50 ms), and a step there would click (as `MUFFLE_GLIDE`). OpenAL
+/// Soft, which vanilla plays through, ramps a source's gains across each update the same way.
+const GAIN_GLIDE: f32 = 0.008;
+/// How fast its speed glides to a new pitch: a pitch set each tick (an engine's revs) slides
+/// between the ticks instead of stepping.
+const PITCH_GLIDE: f32 = 0.025;
+/// How fast a channel stopped while it played fades out (`Released`), so it doesn't stop
+/// mid-wave with a click (OpenAL Soft fades a stopped voice out too).
+const RELEASE_GLIDE: f32 = 0.003;
+/// A level below which a glide has arrived, or a released channel is silent.
+const SETTLED: f32 = 1e-5;
+/// A channel stopped while it played, still fading out (`RELEASE_GLIDE`).
+struct Released {
+    samples: Arc<Vec<f32>>,
+    source_channels: usize,
+    position: f64,
+    looping: bool,
+    played: Played,
+    muffled: bool,
+}
+impl Released {
+    /// `c` fading out from where it plays, when it is stopped mid-sound.
+    fn from(c: &Channel) -> Option<Released> {
+        if c.state != State::Playing {
+            return None;
+        }
+        let (Some(played), Some((samples, _, source_channels))) = (c.played, &c.samples) else {
+            return None;
+        };
+        if played.gains.iter().all(|g| g.abs() < SETTLED) {
+            return None;
+        }
+        Some(Released {
+            samples: samples.clone(),
+            source_channels: usize::from(*source_channels),
+            position: c.position,
+            looping: c.looping,
+            played,
+            muffled: !c.unmuffled,
+        })
+    }
 }
 /// The cutoff of the muffle's low-pass at full strength: the world heard through ringing ears.
 const MUFFLED_CUTOFF: f32 = 300.0;
@@ -122,6 +178,8 @@ struct Mixer {
     mod_audio: Vec<ModAudioSource>,
     /// A mod's muffle of the sounds it does not exempt.
     muffle: Muffle,
+    /// Channels stopped while they played, fading out.
+    released: Vec<Released>,
     limiter_peak: f32,
     /// The output device the stream was opened on (`Library.currentDeviceName`).
     #[cfg(feature = "audio")]
@@ -828,13 +886,17 @@ impl Backend for MixerBackend {
                 world: self.world,
                 started: None,
                 unmuffled: false,
+                played: None,
+                rising: false,
             },
         );
         Some(id)
     }
     fn destroy(&mut self, channel: ChannelId) {
-        if let Ok(mut m) = self.mixer.lock() {
-            m.channels.remove(&channel);
+        if let Ok(mut m) = self.mixer.lock()
+            && let Some(c) = m.channels.remove(&channel)
+        {
+            m.released.extend(Released::from(&c));
         }
     }
     fn set_pitch(&mut self, channel: ChannelId, pitch: f32) {
@@ -857,6 +919,9 @@ impl Backend for MixerBackend {
     }
     fn set_unmuffled(&mut self, channel: ChannelId, unmuffled: bool) {
         self.with(channel, |c| c.unmuffled = unmuffled);
+    }
+    fn set_rising(&mut self, channel: ChannelId) {
+        self.with(channel, |c| c.rising = true);
     }
     fn configure_channel(
         &mut self,
@@ -904,7 +969,9 @@ impl Backend for MixerBackend {
     fn destroy_batch(&mut self, channels: &[ChannelId]) {
         if let Ok(mut m) = self.mixer.lock() {
             for &channel in channels {
-                m.channels.remove(&channel);
+                if let Some(c) = m.channels.remove(&channel) {
+                    m.released.extend(Released::from(&c));
+                }
             }
         }
     }
@@ -995,10 +1062,16 @@ impl Backend for MixerBackend {
     /// `alSourceStop`: any state becomes stopped, an initial source too (a
     /// sound still decoding then never starts).
     fn stop(&mut self, channel: ChannelId) {
-        self.with(channel, |c| {
-            c.state = State::Stopped;
-            c.samples = None;
-        });
+        if let Ok(mut m) = self.mixer.lock() {
+            let Mixer {
+                channels, released, ..
+            } = &mut *m;
+            if let Some(c) = channels.get_mut(&channel) {
+                released.extend(Released::from(c));
+                c.state = State::Stopped;
+                c.samples = None;
+            }
+        }
     }
     fn pause(&mut self, channel: ChannelId) {
         self.with(channel, |c| {
@@ -1216,7 +1289,11 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
     }
     let muffling = mixer.muffle.active();
     // Idle fast path: no active sources or muffle -> skip trig, scanning, and per-frame limiter.
-    if mixer.channels.is_empty() && mixer.mod_audio.is_empty() && !muffling {
+    if mixer.channels.is_empty()
+        && mixer.mod_audio.is_empty()
+        && mixer.released.is_empty()
+        && !muffling
+    {
         mixer.muffle.current = [0.0; 2];
         mixer.muffle.stages = [[0.0; 2]; 2];
         if mixer.limiter_peak > 1.0 {
@@ -1294,6 +1371,8 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
             relative,
             world,
             unmuffled,
+            played,
+            rising,
             ..
         } = c;
         if *state != State::Playing {
@@ -1364,6 +1443,10 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
                 let step = f64::from(*source_rate) / f64::from(rate) * f64::from(pitch.max(0.0));
                 let frames = samples.len() / source_channels;
                 advance_inaudible(position, state, *looping, frames, buffer_frames, step);
+                *played = Some(Played {
+                    gains: [0.0; 3],
+                    step,
+                });
                 continue;
             };
             if direct {
@@ -1400,6 +1483,42 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
         };
         let step = f64::from(*source_rate) / f64::from(rate) * f64::from(pitch.max(0.0));
         let frames = samples.len() / source_channels;
+        let target = Played {
+            gains: [left, right, gain],
+            step,
+        };
+        let from = played.unwrap_or(if *rising {
+            Played {
+                gains: [0.0; 3],
+                step,
+            }
+        } else {
+            target
+        });
+        let out: &mut [f32] = if muffling && !*unmuffled {
+            &mut bus
+        } else {
+            &mut *data
+        };
+        if from != target {
+            // A new volume or pitch since the last buffer: glide to it frame by frame.
+            *played = Some(mix_gliding(
+                position,
+                state,
+                *looping,
+                samples,
+                source_channels,
+                frames,
+                out,
+                channels,
+                from,
+                target,
+                [GAIN_GLIDE, PITCH_GLIDE],
+                rate,
+            ));
+            continue;
+        }
+        *played = Some(target);
         let inaudible = if channels >= 2 {
             left == 0.0 && right == 0.0
         } else {
@@ -1409,11 +1528,6 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
             advance_inaudible(position, state, *looping, frames, buffer_frames, step);
             continue;
         }
-        let out: &mut [f32] = if muffling && !*unmuffled {
-            &mut bus
-        } else {
-            &mut *data
-        };
         mix_channel(
             position,
             state,
@@ -1429,6 +1543,36 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
             step,
         );
     }
+    let mut released = std::mem::take(&mut mixer.released);
+    released.retain_mut(|r| {
+        let out: &mut [f32] = if muffling && r.muffled {
+            &mut bus
+        } else {
+            &mut *data
+        };
+        let frames = r.samples.len() / r.source_channels.max(1);
+        let mut state = State::Playing;
+        let silence = Played {
+            gains: [0.0; 3],
+            step: r.played.step,
+        };
+        r.played = mix_gliding(
+            &mut r.position,
+            &mut state,
+            r.looping,
+            &r.samples,
+            r.source_channels,
+            frames,
+            out,
+            channels,
+            r.played,
+            silence,
+            [RELEASE_GLIDE, PITCH_GLIDE],
+            rate,
+        );
+        state == State::Playing && r.played != silence
+    });
+    mixer.released = released;
     if muffling {
         mixer.muffle.apply(&bus, data, channels, rate);
     } else {
@@ -1511,6 +1655,73 @@ fn mix(mixer: &mut Mixer, data: &mut [f32], channels: usize, rate: u32) {
             mixer.limiter_peak = (mixer.limiter_peak * release).max(peak);
         }
     }
+}
+/// Mixes a channel while its levels and speed glide from `from` to `to` (one-pole, time
+/// constants `glide` = `[levels, speed]` in seconds), as `mix_channel` mixes a settled one.
+/// Answers where it got to; a glide within `SETTLED` of its target arrives.
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+fn mix_gliding(
+    position: &mut f64,
+    state: &mut State,
+    looping: bool,
+    samples: &[f32],
+    source_channels: usize,
+    frames: usize,
+    out: &mut [f32],
+    channels: usize,
+    from: Played,
+    to: Played,
+    glide: [f32; 2],
+    rate: u32,
+) -> Played {
+    let rate = rate.max(1) as f32;
+    let [k_gain, k_step] = glide.map(|seconds| 1.0 - (-1.0 / (seconds * rate)).exp());
+    let mut gains = from.gains;
+    let mut step = from.step;
+    for frame in out.chunks_mut(channels) {
+        for (g, t) in gains.iter_mut().zip(to.gains) {
+            *g += (t - *g) * k_gain;
+        }
+        step += (to.step - step) * f64::from(k_step);
+        let mut i = *position as usize;
+        if i + 1 >= frames {
+            if looping && frames > 1 {
+                *position = 0.0;
+                i = 0;
+            } else {
+                *state = State::Stopped;
+                break;
+            }
+        }
+        let t = (*position - i as f64) as f32;
+        let [left, right, gain] = gains;
+        if source_channels > 1 {
+            let l = samples[i * 2] + (samples[(i + 1) * 2] - samples[i * 2]) * t;
+            let r = samples[i * 2 + 1] + (samples[(i + 1) * 2 + 1] - samples[i * 2 + 1]) * t;
+            if channels >= 2 {
+                frame[0] += l * left;
+                frame[1] += r * right;
+            } else {
+                frame[0] += (l + r) * 0.5 * gain;
+            }
+        } else {
+            let s = samples[i] + (samples[i + 1] - samples[i]) * t;
+            if channels >= 2 {
+                frame[0] += s * left;
+                frame[1] += s * right;
+            } else {
+                frame[0] += s * gain;
+            }
+        }
+        *position += step;
+    }
+    let arrived = gains
+        .iter()
+        .zip(to.gains)
+        .all(|(g, t)| (g - t).abs() < SETTLED)
+        && (step - to.step).abs() < 1e-6;
+    if arrived { to } else { Played { gains, step } }
 }
 #[cfg_attr(not(feature = "audio"), allow(dead_code))]
 fn advance_inaudible(
@@ -2495,6 +2706,12 @@ impl Audio {
             self.stop_mod_sound(id);
         } else if let Some(instance) = self.engine.instance_mut(id) {
             instance.fade_to(volume, ticks);
+        }
+    }
+    /// A client mod's `SoundRef::set_pitch`: its sound plays at `pitch` from this update.
+    pub fn pitch_mod_sound(&mut self, id: InstanceId, pitch: f32) {
+        if let Some(instance) = self.engine.instance_mut(id) {
+            instance.pitch_to(pitch);
         }
     }
     /// A client mod's own samples (`ClientHost::play_local_pcm`): `samples` interleaved, -1 to

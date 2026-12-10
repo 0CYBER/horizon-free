@@ -31,7 +31,7 @@ pub trait EffectsClientHost {
     /// (`SimpleSoundInstance.forUI`); `SoundPlay::at` at a position in the client's level,
     /// fading with distance (`volume` past 1 carries farther, 16 blocks times the volume), as
     /// thunder heard after the flash or a blast heard when its shock wave arrives. Its
-    /// `SoundRef` follows and controls this play: `state`, `stop` and `fade`. None, with nothing
+    /// `SoundRef` follows and controls this play: `state`, `stop`, `fade` and `set_pitch`. None, with nothing
     /// played, on a server or for a value out of range; an event the resources don't have plays
     /// nothing, as vanilla's, and its handle reads `Stopped` once the update has tried it.
     #[access(ClientSetup)]
@@ -146,6 +146,12 @@ pub trait EffectsClientBackend {
     #[access(ClientSetup)]
     fn sound_fade(&self, sound: SoundRef, volume: f32, ticks: u32) -> bool;
     /// Side: client.
+    /// Plays the sound at `pitch` (as `SoundPlay`'s, held to 0.5 to 2) from the next audio
+    /// update; the mixer glides to it, so a pitch set each tick slides between the ticks. False,
+    /// changing nothing, for a pitch that isn't a number above 0, a sound that is already over,
+    /// and on a server.
+    #[access(ClientSetup)]
+    fn sound_set_pitch(&self, sound: SoundRef, pitch: f32) -> bool;
     /// Moves the sound to `position` in the client's level from the next audio update, as a
     /// sound following its entity moves: a song played at its player follows them. A relative
     /// sound's position is an offset from the listener. False for a position that isn't finite,

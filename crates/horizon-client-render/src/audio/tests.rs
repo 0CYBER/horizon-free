@@ -385,6 +385,8 @@ fn channel(samples: Vec<f32>, linear: Option<f32>, at: [f32; 3], looping: bool) 
         world: 0,
         started: None,
         unmuffled: false,
+        played: None,
+        rising: false,
     }
 }
 
@@ -629,6 +631,12 @@ fn panning_follows_the_camera_rotation() {
     assert!(close(gains(0.0, 90.0, [0.0, 0.0, 1.0]), [0.5, 0.5]));
 }
 
+/// Mixes 150 ms, so a level that changed has glided to where it goes (`GAIN_GLIDE`).
+fn settle(m: &mut Mixer) {
+    let mut scratch = vec![0.0; 7200 * 2];
+    mix(m, &mut scratch, 2, 48_000);
+}
+
 #[test]
 fn splitscreen_sounds_are_heard_from_the_nearest_camera() {
     // P1 far away, a second player beside the source: heard at full gain, centred.
@@ -645,8 +653,9 @@ fn splitscreen_sounds_are_heard_from_the_nearest_camera() {
         data[0] > 0.5 && (data[0] - data[1]).abs() < 1e-4,
         "{data:?}"
     );
-    // Alone, P1 would not hear it: 100 blocks past its 16.
+    // Alone, P1 would not hear it: 100 blocks past its 16 (once its level has glided out).
     m.listeners.clear();
+    settle(&mut m);
     let mut data = [0.0; 2];
     mix(&mut m, &mut data, 2, 48_000);
     assert_eq!(data, [0.0; 2]);
@@ -690,10 +699,12 @@ fn cameras_in_other_dimensions_cannot_hear_a_source() {
         "nearby Nether camera must not hear Overworld source"
     );
     m.channels.get_mut(&1).unwrap().world = nether;
+    settle(&mut m);
     mix(&mut m, &mut data, 2, 48_000);
     assert!(data[0] > 0.5, "same-world camera must hear source");
     let end = m.world_id("end");
     m.worlds.insert(1, end);
+    settle(&mut m);
     data.fill(0.0);
     mix(&mut m, &mut data, 2, 48_000);
     assert_eq!(data, [0.0; 2], "no listener remains in source's world");
@@ -1477,6 +1488,59 @@ fn idle_mixer_fast_path_zeroes_output_and_decays_limiter() {
     mixer.limiter_peak = 1.0;
     mix(&mut mixer, &mut out, 2, 48_000);
     assert_eq!(mixer.limiter_peak, 1.0);
+}
+
+/// A volume the game sets between buffers (once a tick) glides there instead of stepping,
+/// which clicked at every tick, and a channel stopped mid-sound fades out instead of ending
+/// mid-wave.
+#[test]
+fn a_new_volume_glides_and_a_stopped_channel_fades_out() {
+    let mut mixer = Mixer::default();
+    let mut ch = stereo_channel(vec![1.0; 96_000], None, [0.0; 3], true);
+    ch.relative = true;
+    mixer.channels.insert(1, ch);
+    let mut out = vec![0.0f32; 480 * 2];
+    // Its first buffer plays at its volume at once, as before.
+    mix(&mut mixer, &mut out, 2, 48_000);
+    assert!(out.iter().all(|&s| s == 1.0));
+    let jumps = |out: &[f32], before: f32| {
+        out.chunks(2).fold((before, 0.0f32), |(last, most), f| {
+            (f[0], most.max((f[0] - last).abs()))
+        })
+    };
+    mixer.channels.get_mut(&1).expect("playing").gain = 0.25;
+    let mut last = 1.0;
+    for _ in 0..8 {
+        mix(&mut mixer, &mut out, 2, 48_000);
+        let (end, most) = jumps(&out, last);
+        assert!(most < 0.005, "a step of {most} between two frames");
+        assert!(end < last && end >= 0.25);
+        last = end;
+    }
+    assert!((last - 0.25).abs() < 1e-3, "arrived at {last}");
+    // Stopped: it fades from where it played, and is gone once silent.
+    let c = mixer.channels.remove(&1).expect("playing");
+    mixer.released.extend(Released::from(&c));
+    mix(&mut mixer, &mut out, 2, 48_000);
+    let (end, most) = jumps(&out, last);
+    assert!(most < 0.005, "a step of {most} as it stopped");
+    assert!(end < 0.02, "faded to {end} within a buffer of 10 ms");
+    for _ in 0..4 {
+        mix(&mut mixer, &mut out, 2, 48_000);
+    }
+    assert!(mixer.released.is_empty());
+    // A mod's sound (`rising`) rises from silence on its first buffer instead of starting
+    // at a level its fade already raised.
+    let mut rising = stereo_channel(vec![1.0; 96_000], None, [0.0; 3], true);
+    rising.relative = true;
+    rising.rising = true;
+    mixer.channels.insert(2, rising);
+    mix(&mut mixer, &mut out, 2, 48_000);
+    let (end, most) = jumps(&out, 0.0);
+    assert!(
+        most < 0.005 && end > 0.6,
+        "rose by {most} at most, to {end}"
+    );
 }
 
 #[test]
