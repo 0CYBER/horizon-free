@@ -518,7 +518,9 @@ impl Game<'_> {
             return false;
         }
         let changed =
-            self.with_level(|_, level, ticks| level.remove_block_write(ticks, pos, moved));
+            horizon_world::level::change_cause::scope(super::block_change_cause::mod_cause, || {
+                self.with_level(|_, level, ticks| level.remove_block_write(ticks, pos, moved))
+            });
         let _ = self.process_level_events();
         changed
     }

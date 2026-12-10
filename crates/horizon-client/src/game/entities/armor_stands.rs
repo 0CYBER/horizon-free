@@ -889,6 +889,22 @@ impl Game<'_> {
                 return true;
             }
         }
+        // What the swap moves, for `armor_stand_manipulated`.
+        let heard = moves
+            && target.is_some()
+            && mod_api::__private::listened(mod_api::HookId::ArmorStandManipulated);
+        let moved = heard.then(|| {
+            let placed = held.as_ref().map(|h| ItemStack {
+                count: 1,
+                ..h.clone()
+            });
+            let taken = match &held {
+                // A copy goes on, the stack stays; nothing comes off an empty slot.
+                Some(_) if self.creative && current.is_none() => None,
+                _ => current.clone(),
+            };
+            (placed, taken)
+        });
         // ArmorStand.swapItem.
         match held {
             // A player with infinite materials puts a copy of one on an empty
@@ -918,6 +934,24 @@ impl Game<'_> {
         self.world
             .modified
             .insert(((p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4));
+        if let Some((placed, taken)) = moved
+            && let Some(player) = self.lan_acting_uuid
+        {
+            let stand = self.armor_stands[i].id as i32;
+            let slot_name = ["mainhand", "offhand", "feet", "legs", "chest", "head"][slot];
+            let hand = match self.hand {
+                horizon_client::first_person::Hand::Main => "main_hand",
+                horizon_client::first_person::Hand::Off => "off_hand",
+            };
+            self.native_armor_stand_manipulated(
+                player,
+                stand,
+                slot_name,
+                hand,
+                placed.as_ref(),
+                taken.as_ref(),
+            );
+        }
         self.swing_arm();
         true
     }

@@ -8,7 +8,8 @@ pub trait Hooks {
     /// fake player without a preceding login. Silent `remove_fake` sends no logout.
     /// They've already
     /// left `host.players().server_players()`, except when the server stops, which tells
-    /// before it saves, with them still listed and able to get a last message.
+    /// before it saves, with them still listed and able to get a last message. To read where
+    /// they were, or their inventory, listen to `player_leaving`, heard just before.
     /// Server-side.
     #[hook(
         side = "server",

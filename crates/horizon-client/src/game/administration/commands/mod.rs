@@ -2603,8 +2603,42 @@ impl Game<'_> {
         let key = (pos[0], pos[1], pos[2]);
         if old != new {
             self.jukebox_removed(pos);
+            // `block_changed_by` hears what the write takes away, though it's cleared first.
+            if super::block_change_cause::heard()
+                && let Some(entity) = self.world.block_entities.get(&key)
+            {
+                let data = super::native_block_entity_refs::save_without_metadata(
+                    &self.world,
+                    key,
+                    entity,
+                    &old,
+                );
+                super::block_change_cause::stash_cleared(key, data);
+            }
             self.world.block_entities.remove(&key);
         }
+        let written = self.place_state_written(pos, state, strict, command);
+        // A write that didn't happen leaves nothing for the next one.
+        super::block_change_cause::stash_cleared(key, None);
+        written
+    }
+
+    fn place_state_written(
+        &mut self,
+        pos: [i32; 3],
+        state: BlockStateId,
+        strict: bool,
+        command: bool,
+    ) -> R<bool> {
+        let (old, new) = (
+            self.res
+                .facts()
+                .get(self.world.block(pos[0], pos[1], pos[2]))
+                .name
+                .clone(),
+            self.res.facts().get(state).name.clone(),
+        );
+        let key = (pos[0], pos[1], pos[2]);
         if strict {
             self.with_level(|b, level, ticks| {
                 b.set_block(

@@ -45,8 +45,17 @@ impl Game<'_> {
         };
         let tags = [&self.res.items().block_tags, &world_items.block_tags];
         let facts = self.res.facts();
+        // A mod hearing `block_changed_by` hears every block the edit changes.
+        let heard = super::block_change_cause::heard() && self.native_authoritative();
         let watched = std::mem::take(&mut self.world.watched);
-        let out = self.world.edit_runs(
+        let kept = |s: u32| {
+            let f = facts.get(BlockStateId(s));
+            watched.get(s as usize).copied().unwrap_or(false)
+                || f.block_entity
+                || stateful.get(s as usize).copied().unwrap_or(false)
+                || BlockEntity::for_block(&f.name).is_some()
+        };
+        let mut out = self.world.edit_runs(
             &runs,
             |f, s| {
                 super::commands::block_input_matches(
@@ -56,43 +65,102 @@ impl Game<'_> {
                     BlockStateId(s),
                 )
             },
-            |s| {
-                let f = facts.get(BlockStateId(s));
-                watched.get(s as usize).copied().unwrap_or(false)
-                    || f.block_entity
-                    || stateful.get(s as usize).copied().unwrap_or(false)
-                    || BlockEntity::for_block(&f.name).is_some()
-            },
+            |s| heard || kept(s),
         );
+        // Only the changes the edit tracks for itself go on to the block entities below; the
+        // others were tracked for `block_changed_by` alone, which hears every change in the
+        // order it was written (one position can change more than once).
+        let heard_all: Vec<Tracked> = if heard {
+            let all = std::mem::take(&mut out.tracked);
+            out.tracked = all
+                .iter()
+                .copied()
+                .filter(|&(_, old, new)| kept(old) || kept(new))
+                .collect();
+            all
+        } else {
+            Vec::new()
+        };
         self.world.watched = watched;
-        // The block entities the new blocks bring, as `native_set_block` makes them (a mod block's own,
-        // included), in the order `replace_block_entities` takes them: the positions needing a fresh entity.
-        let name = |s: u32| self.res.facts().get(BlockStateId(s)).name.clone();
-        let wanted: Vec<BlockStateId> = out
+        // The block entities the new blocks bring, as `native_set_block` makes them (a mod block's own
+        // included), each made for the write that puts it in place. The names and the block
+        // entities before the edit are read first, as the factory borrows the game mutably.
+        let names: FxHashMap<u32, Arc<str>> = out
             .tracked
             .iter()
-            .filter(|&&((x, y, z), old, new)| {
-                name(old) != name(new)
-                    || !self
-                        .world
-                        .block_entities
-                        .get(&(x, y, z))
-                        .is_some_and(|e| e.fits(&name(new)))
-            })
-            .map(|&(_, _, new)| BlockStateId(new))
+            .flat_map(|&(_, old, new)| [old, new])
+            .map(|s| (s, self.res.facts().get(BlockStateId(s)).name.clone()))
             .collect();
-        let mut made =
-            make_block_entities(&wanted, |state| self.new_block_entity_for_state(*state))
-                .into_iter();
+        let fits_before: Vec<bool> = out
+            .tracked
+            .iter()
+            .map(|&(pos, _, new)| {
+                self.world
+                    .block_entities
+                    .get(&pos)
+                    .is_some_and(|e| e.fits(&names[&new]))
+            })
+            .collect();
+        let mut made = prepare_block_entities(
+            &out.tracked,
+            |s| names[&s].clone(),
+            |index| fits_before[index],
+            |state| self.new_block_entity_for_state(BlockStateId(state)),
+        );
+        // The block entity each tracked change takes away, saved as it goes: a position written
+        // twice gives the instance the edit placed there, never a new one, and the factory runs
+        // only for the placements.
+        let mut taken = vec![None; if heard { out.tracked.len() } else { 0 }];
         let facts = self.res.facts();
         let removed = replace_block_entities(
             &mut self.world,
             &out.tracked,
             |s| facts.get(BlockStateId(s)).name.clone(),
-            |_| made.next().flatten(),
+            |index, _| made.get_mut(index).and_then(Option::take),
+            |world, index, pos, entity, was| {
+                if let Some(slot) = taken.get_mut(index) {
+                    *slot = super::native_block_entity_refs::save_without_metadata(
+                        world, pos, entity, was,
+                    );
+                }
+            },
         );
+        // What `block_changed_by` hears: every change in order, each with the block entity it
+        // took away. The tracked changes are the heard ones with the others left out, in order;
+        // a change is kept by its blocks alone, so two equal changes are both kept or both left
+        // out, and matching in order can't hand one the other's entity.
+        let heard_changes: Vec<_> = if heard {
+            let mut tracked = out.tracked.iter().zip(taken).peekable();
+            heard_all
+                .iter()
+                .map(|&change @ ((x, y, z), old, new)| {
+                    let entity = tracked
+                        .next_if(|(kept, _)| **kept == change)
+                        .and_then(|(_, entity)| entity);
+                    (x, y, z, old, new, entity)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         for pos in removed {
             self.jukebox_removed(pos);
+        }
+        if !heard_changes.is_empty() {
+            let cause =
+                super::block_change_cause::api_cause(horizon_world::level::change_cause::current());
+            self.with_level(|_, level, _| {
+                for (x, y, z, old, new, entity) in heard_changes {
+                    level.native_block_changed_by(
+                        level.dimension,
+                        horizon_core::position::BlockPos::new(x, y, z),
+                        BlockStateId(old),
+                        BlockStateId(new),
+                        &cause,
+                        entity,
+                    );
+                }
+            });
         }
         Ok(out.changed)
     }
@@ -390,15 +458,7 @@ fn resolve_runs(
     Ok(runs)
 }
 
-/// What `fill ... strict` does for the block entities and the watched blocks
-/// of `tracked`'s changes: the watched writes recorded, the block entities
-/// told of their new state, and where a different block replaced the block,
-/// its block entity removed (as `place_state` does) and `new_entity(name)`'s,
-/// if any, put in its place. Returns the positions whose block was replaced
-/// (a jukebox there stops).
-/// A block entity for each new block, in order: made for each position, as vanilla calls
-/// `EntityBlock.newBlockEntity` for each (a mod's may number its instances). A block that makes none (stone) is
-/// asked once.
+#[allow(dead_code, reason = "native mods can declare this internal")]
 fn make_block_entities<S: Eq + std::hash::Hash>(
     states: &[S],
     mut make: impl FnMut(&S) -> Option<BlockEntity>,
@@ -419,20 +479,73 @@ fn make_block_entities<S: Eq + std::hash::Hash>(
         .collect()
 }
 
+/// What `fill ... strict` does for the block entities and the watched blocks
+/// of `tracked`'s changes: the watched writes recorded, the block entities
+/// told of their new state, and where a different block replaced the block,
+/// its block entity removed (as `place_state` does) and `new_entity(index, name)`'s,
+/// if any, put in its place. Returns the positions whose block was replaced
+/// (a jukebox there stops).
+/// The block entity each of `tracked`'s changes puts in place, by its index: made in order where
+/// the change needs a fresh one by the block entity at that step, as `replace_block_entities`
+/// decides it (a different block, or none there that fits the new one), so each write gets the
+/// one made for it; vanilla calls `EntityBlock.newBlockEntity` for each (a mod's may number its
+/// instances). `fits_before(index)` tells whether the block entity at that change's position
+/// before the edit fits its new block; a state whose block makes none (stone) is asked once.
+fn prepare_block_entities(
+    tracked: &[Tracked],
+    name: impl Fn(u32) -> Arc<str>,
+    fits_before: impl Fn(usize) -> bool,
+    mut make: impl FnMut(u32) -> Option<BlockEntity>,
+) -> Vec<Option<BlockEntity>> {
+    let mut none: FxHashSet<u32> = FxHashSet::default();
+    // A position's block entity after the changes so far: the change that made it, None for none.
+    let mut placed: FxHashMap<(i32, i32, i32), Option<usize>> = FxHashMap::default();
+    let mut made: Vec<Option<BlockEntity>> = Vec::with_capacity(tracked.len());
+    for (index, &(pos, old, new)) in tracked.iter().enumerate() {
+        let now = name(new);
+        let fits = match placed.get(&pos) {
+            Some(&Some(at)) => made[at].as_ref().is_some_and(|e| e.fits(&now)),
+            Some(None) => false,
+            None => fits_before(index),
+        };
+        let mut entity = None;
+        if name(old) != now || !fits {
+            if !none.contains(&new) {
+                entity = make(new);
+                if entity.is_none() {
+                    none.insert(new);
+                }
+            }
+            placed.insert(pos, entity.is_some().then_some(index));
+        }
+        made.push(entity);
+    }
+    made
+}
+
+/// Applies the block entity side of each tracked change in order. `taking` sees the block entity a
+/// change of block takes away (`tracked` index, position, entity, the old block's name) before
+/// anything touches it.
 fn replace_block_entities(
     world: &mut World,
     tracked: &[Tracked],
     name: impl Fn(u32) -> Arc<str>,
-    mut new_entity: impl FnMut(&str) -> Option<BlockEntity>,
+    mut new_entity: impl FnMut(usize, &str) -> Option<BlockEntity>,
+    mut taking: impl FnMut(&World, usize, (i32, i32, i32), &BlockEntity, &str),
 ) -> Vec<[i32; 3]> {
     let mut replaced = Vec::new();
-    for &((x, y, z), old, new) in tracked {
+    for (index, &((x, y, z), old, new)) in tracked.iter().enumerate() {
+        let (was, now) = (name(old), name(new));
+        if was != now
+            && let Some(entity) = world.block_entities.get(&(x, y, z))
+        {
+            taking(world, index, (x, y, z), entity, &was);
+        }
         let watches = |id: u32| world.watched.get(id as usize).copied().unwrap_or(false);
         if watches(old) || watches(new) {
             world.watched_writes.push(((x, y, z), old, new));
         }
         world.block_entities.state_changed((x, y, z), old, new);
-        let (was, now) = (name(old), name(new));
         if was != now {
             replaced.push([x, y, z]);
         }
@@ -446,8 +559,13 @@ fn replace_block_entities(
                 .get(&(x, y, z))
                 .is_some_and(|e| e.fits(&now))
         {
-            world.block_entities.remove(&(x, y, z));
-            if let Some(entity) = new_entity(&now) {
+            // `Level.removeBlockEntity`: what the level keeps beside the entity (its name,
+            // lock, components and pending loot) goes with it, so the next one starts bare.
+            if world.block_entities.remove(&(x, y, z)).is_some() {
+                world.block_names.remove(&(x, y, z));
+                world.forget_block_entity_source((x, y, z));
+            }
+            if let Some(entity) = new_entity(index, &now) {
                 world.block_entities.insert((x, y, z), entity);
             }
         }
@@ -643,7 +761,13 @@ mod tests {
             |s| s == 2,
         );
         assert_eq!(out.tracked, [((1, 5, 1), 2, 1)]);
-        let replaced = replace_block_entities(&mut w, &out.tracked, names, BlockEntity::for_block);
+        let replaced = replace_block_entities(
+            &mut w,
+            &out.tracked,
+            names,
+            |_, name| BlockEntity::for_block(name),
+            |_, _, _, _, _| {},
+        );
         assert_eq!(replaced, [[1, 5, 1]]);
         assert!(w.block_entities.get(&(1, 5, 1)).is_none());
         assert_eq!(w.block(1, 5, 1).0, 1);
@@ -673,7 +797,13 @@ mod tests {
                 )))
             })
         };
-        replace_block_entities(&mut w, &out.tracked, names, made);
+        replace_block_entities(
+            &mut w,
+            &out.tracked,
+            names,
+            |_, name| made(name),
+            |_, _, _, _, _| {},
+        );
         assert!(matches!(
             w.block_entities.get(&(3, 10, 3)),
             Some(BlockEntity::Mod(e)) if e.id() == "machines:press"
@@ -709,7 +839,13 @@ mod tests {
             |_| true,
         );
         assert_eq!(out.tracked, [((1, 5, 1), 2, 4)]);
-        replace_block_entities(&mut w, &out.tracked, names, BlockEntity::for_block);
+        replace_block_entities(
+            &mut w,
+            &out.tracked,
+            names,
+            |_, name| BlockEntity::for_block(name),
+            |_, _, _, _, _| {},
+        );
         assert!(
             matches!(
                 w.block_entities.get(&(1, 5, 1)),
@@ -733,7 +869,13 @@ mod tests {
             |_| true,
         );
         assert_eq!(out.tracked, [((2, 5, 1), 2, 4)]);
-        replace_block_entities(&mut w, &out.tracked, names, BlockEntity::for_block);
+        replace_block_entities(
+            &mut w,
+            &out.tracked,
+            names,
+            |_, name| BlockEntity::for_block(name),
+            |_, _, _, _, _| {},
+        );
         assert!(matches!(
             w.block_entities.get(&(2, 5, 1)),
             Some(BlockEntity::Chest(_))
@@ -849,18 +991,23 @@ mod tests {
     #[test]
     fn each_new_block_gets_its_own_block_entity() {
         // a mod's constructor numbering its instances; stone makes none
+        let name = |s: u32| -> Arc<str> {
+            match s {
+                1 => "machines:press",
+                2 => "minecraft:stone",
+                _ => "minecraft:air",
+            }
+            .into()
+        };
+        let tracked: Vec<Tracked> = (0..4).map(|x| ((x, 0, 0), 0, 1 + x as u32 % 2)).collect();
         let mut calls = Vec::new();
-        let made = make_block_entities(
-            &[
-                "machines:press",
-                "minecraft:stone",
-                "machines:press",
-                "minecraft:stone",
-            ]
-            .map(Arc::<str>::from),
-            |n| {
-                calls.push(n.to_string());
-                (n.as_ref() == "machines:press").then(|| {
+        let made = prepare_block_entities(
+            &tracked,
+            name,
+            |_| false,
+            |state| {
+                calls.push(state);
+                (state == 1).then(|| {
                     BlockEntity::Mod(Box::new(horizon_client::containers::ModBlockEntity::new(
                         format!("press-{}", calls.len()),
                         Default::default(),
@@ -884,25 +1031,40 @@ mod tests {
                 None
             ]
         );
-        assert_eq!(
-            calls,
-            ["machines:press", "minecraft:stone", "machines:press"]
-        );
+        assert_eq!(calls, [1, 2, 1]);
     }
     #[test]
     fn null_factories_are_cached_per_state_not_per_block_name() {
         // One block can create no BE in one state and a BE in another.
         // A cached null for the first state must not suppress the second.
+        let name = |s: u32| -> Arc<str> {
+            if s == 0 {
+                "minecraft:air"
+            } else {
+                "machines:heater"
+            }
+            .into()
+        };
+        let tracked: Vec<Tracked> = [7, 8, 7, 8]
+            .into_iter()
+            .enumerate()
+            .map(|(x, state)| ((x as i32, 0, 0), 0, state))
+            .collect();
         let mut calls = Vec::new();
-        let made = make_block_entities(&[7_u32, 8, 7, 8], |state| {
-            calls.push(*state);
-            (*state == 8).then(|| {
-                BlockEntity::Mod(Box::new(horizon_client::containers::ModBlockEntity::new(
-                    "machines:heater".into(),
-                    Default::default(),
-                )))
-            })
-        });
+        let made = prepare_block_entities(
+            &tracked,
+            name,
+            |_| false,
+            |state| {
+                calls.push(state);
+                (state == 8).then(|| {
+                    BlockEntity::Mod(Box::new(horizon_client::containers::ModBlockEntity::new(
+                        "machines:heater".into(),
+                        Default::default(),
+                    )))
+                })
+            },
+        );
         assert_eq!(calls, [7, 8, 8]);
         assert!(made[0].is_none() && made[2].is_none());
         assert!(made[1].is_some() && made[3].is_some());

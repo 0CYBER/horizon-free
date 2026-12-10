@@ -2260,6 +2260,14 @@ impl Game<'_> {
                 }
                 return Ok(());
             };
+            // The block changes the event makes are its mob's (`block_changed_by`).
+            let _cause = if horizon_world::level::change_cause::active() {
+                super::block_change_cause::mob_event_mob(&e)
+                    .and_then(|id| self.mob_change_cause(id))
+                    .map(horizon_world::level::change_cause::enter)
+            } else {
+                None
+            };
             let actor = frame.actor;
             let broke = &mut frame.broke;
             match e {

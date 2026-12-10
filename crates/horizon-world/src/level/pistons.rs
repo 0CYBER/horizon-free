@@ -973,14 +973,20 @@ impl Behaviours {
             }
             let mut sim = self.sim(level, ticks);
             let state = sim.state(event.pos);
+            let cause = super::change_cause::active().then(|| sim.tick_cause(state));
             if self.block(state) == event.block
-                && sim.trigger_event(
-                    event.note_override.map_or(state, |(instrument, note)| {
-                        sim.note_played_state(state, instrument, note)
-                    }),
-                    event.pos,
-                    event.param_a,
-                    event.param_b,
+                && super::change_cause::scope(
+                    || cause.unwrap_or(super::change_cause::ChangeCause::Natural),
+                    || {
+                        sim.trigger_event(
+                            event.note_override.map_or(state, |(instrument, note)| {
+                                sim.note_played_state(state, instrument, note)
+                            }),
+                            event.pos,
+                            event.param_a,
+                            event.param_b,
+                        )
+                    },
                 )
             {
                 // ServerLevel.runBlockEvents broadcasts a handled event to
@@ -1014,7 +1020,10 @@ impl Behaviours {
             if !level.is_ticking_chunk(pos.chunk()) || !ticks.moving_piston_has(pos, id) {
                 continue;
             }
-            self.sim(level, ticks).moving_piston_tick(pos);
+            super::change_cause::scope(
+                || super::change_cause::ChangeCause::Piston,
+                || self.sim(level, ticks).moving_piston_tick(pos),
+            );
         }
     }
     /// `ClientLevel.blockEvent`: the client re-runs the block's

@@ -84,6 +84,17 @@ installed. Every cancellable hook's event has a `cancelled` field: a mod without
 cancelled reaches only mods that receive cancelled events. `receive_cancelled` on a hook without a cancel does not
 compile, and `#[listener]` is for a mod's hooks only: a part is called for its own thing, in no order.
 
+A mod that records what happened (a block log, an audit) listens last, `#[listener(priority = i32::MIN)]`, without
+`receive_cancelled`: it is then told only of what every other mod let through, with their rewrites made, such as the
+chat line `server_chat` sends or the lines `sign_changed` writes. A moment after the change, where one exists, is
+safer still: `block_changed_by` for blocks, `armor_stand_manipulated` for an armor stand's items, `player_leaving` for
+a player who is still in the world.
+
+A mod's bulk edit (`edit_blocks`) is heard once it is done, one `block_changed_by` per change in the order the
+changes were written: a position written twice is heard twice, and the second change's `old` is the first one's `new`.
+Only the edit's final blocks can be read then (the host reads the world as it is), so a log keeps the states the events
+carry rather than reading back intermediate ones.
+
 Native and wasm mods use the same listener ordering and cancellation rules. Wasm subscription records carry the hook name, signed priority, and receive-cancelled flag through the shared-memory Wire boundary at load time. The event's `cancelled` field crosses with its other writable fields.
 
 ## Events and shared state

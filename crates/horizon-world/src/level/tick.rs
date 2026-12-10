@@ -311,7 +311,28 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         horizon_threads::work::set_chunk(tick.pos.x >> 4, tick.pos.z >> 4);
         horizon_threads::work::set_block(block.0);
         if u32::from(block.0) == tick.kind.0 {
-            self.tick_due_block(state, tick.pos);
+            let cause = || self.tick_cause(state);
+            let cause = super::change_cause::active().then(cause);
+            super::change_cause::scope(
+                || cause.unwrap_or(super::change_cause::ChangeCause::Natural),
+                || self.tick_due_block(state, tick.pos),
+            );
+        }
+    }
+
+    /// What a block's own tick changes count as: a fire's burning and spreading, a piston's
+    /// move, else the world's own (decay, growth, melting).
+    pub(crate) fn tick_cause(&self, state: BlockStateId) -> super::change_cause::ChangeCause {
+        use super::change_cause::ChangeCause;
+        use super::classes::Class;
+        if self.b.instance_of(state, Class::BaseFire) {
+            ChangeCause::Fire
+        } else if self.b.instance_of(state, Class::PistonBase)
+            || self.b.instance_of(state, Class::MovingPiston)
+        {
+            ChangeCause::Piston
+        } else {
+            ChangeCause::Natural
         }
     }
 
@@ -321,12 +342,29 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         horizon_threads::work::set_chunk(tick.pos.x >> 4, tick.pos.z >> 4);
         horizon_threads::work::set_block(self.b.block(state).0);
         if TickTypeId(self.b.fluid(state).kind().tick_id()) == tick.kind {
-            self.fluid_tick(tick.pos);
+            super::change_cause::scope(
+                || super::change_cause::ChangeCause::Fluid,
+                || self.fluid_tick(tick.pos),
+            );
         }
     }
 
     /// `BlockState.randomTick` followed by the fluid's random tick.
     pub fn random_tick_at(&mut self, pos: BlockPos) {
+        if super::change_cause::active() {
+            let state = self.state(pos);
+            // Lava's random tick sets fire around it.
+            let cause = if super::fluids::fluid_randomly_ticks(self.b.fluid(state).kind()) {
+                super::change_cause::ChangeCause::Fire
+            } else {
+                self.tick_cause(state)
+            };
+            return super::change_cause::scope(|| cause, || self.random_tick_at_inner(pos));
+        }
+        self.random_tick_at_inner(pos)
+    }
+
+    fn random_tick_at_inner(&mut self, pos: BlockPos) {
         let state = self.state(pos);
         horizon_threads::work::set_block(self.b.block(state).0);
         // Asked before the hooks as well as after, as in `tick_due_block`.

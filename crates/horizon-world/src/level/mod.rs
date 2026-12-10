@@ -134,6 +134,7 @@ pub mod ticks;
 mod block_maps;
 mod bonemeal;
 mod buckets;
+pub mod change_cause;
 mod creaking;
 mod falling;
 mod feature_world;

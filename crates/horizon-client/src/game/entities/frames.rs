@@ -643,7 +643,8 @@ impl Game<'_> {
                 &name,
                 entity_id,
                 if with_frame { "break" } else { "remove_item" },
-                if with_frame { "" } else { &old_item },
+                // The item that was in the frame, dropped with it or taken out.
+                &old_item,
                 rotation.rem_euclid(8) as u8,
             );
         }

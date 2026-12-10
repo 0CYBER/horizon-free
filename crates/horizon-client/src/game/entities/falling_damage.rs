@@ -330,6 +330,23 @@ impl Game<'_> {
             return;
         }
         let stuck_in_water = self.concrete_stuck_in_water(block.state, pos);
+        // `block_changed_by`: the landing is the falling block's change, its UUID the one it was
+        // loaded with or the one the server gives its id.
+        let _landing_cause = horizon_world::level::change_cause::active().then(|| {
+            let words = match &block.saved {
+                Some(saved) => saved.0,
+                None => self.uuid_for(block.id),
+            };
+            let uuid = words
+                .iter()
+                .fold(0u128, |uuid, w| (uuid << 32) | u128::from(*w as u32));
+            horizon_world::level::change_cause::enter(
+                horizon_world::level::change_cause::ChangeCause::Entity {
+                    kind: "minecraft:falling_block".to_owned(),
+                    uuid,
+                },
+            )
+        });
         let landing = self.with_level(|b, level, ticks| {
             b.falling_block_landed(
                 level,

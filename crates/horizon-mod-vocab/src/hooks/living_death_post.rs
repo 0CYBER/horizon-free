@@ -6,7 +6,8 @@ pub trait Hooks {
     /// at its `broadcastEntityEvent`): the loot, equipment and experience
     /// dropped and the death message went out. `entity` is its id;
     /// `damage_type` names the killing blow (`minecraft:player_attack`) and
-    /// `attacker` is the mob that dealt it, 0 for none or a player. It only
+    /// `attacker` is the entity id of the mob or the player that dealt it (a player's when the
+    /// kill is credited to them, as for its experience), 0 for none. It only
     /// hears. The tail of `living_death`, a separate moment, and not fired
     /// when that hook cancelled the death. Server-side, once per death, for
     /// every ordinary living entity. The ender dragon uses a separate death

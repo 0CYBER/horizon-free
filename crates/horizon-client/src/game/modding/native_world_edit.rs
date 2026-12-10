@@ -28,7 +28,10 @@ impl Game<'_> {
             return Err(format!("{dimension} is not the level being ticked"));
         }
         let started = std::time::Instant::now();
-        let changed = self.apply_block_edit(edit)?;
+        let changed = horizon_world::level::change_cause::scope(
+            super::block_change_cause::mod_cause,
+            || self.apply_block_edit(edit),
+        )?;
         let ms = started.elapsed().as_secs_f32() * 1000.0;
         if self.options.spikes.is_some_and(|threshold| ms > threshold) {
             log::info!(

@@ -1616,6 +1616,35 @@ impl Game<'_> {
         source: ExplosionSource,
         cause: Option<Option<ExplosionCause>>,
     ) -> Result<()> {
+        // What the blast breaks is the explosion's, by the entity that went off (`block_changed_by`).
+        if horizon_world::level::change_cause::active() {
+            let (kind, uuid) = match source.entity {
+                Some((id, kind)) => {
+                    let words = self.uuid_for(id);
+                    let uuid = words
+                        .iter()
+                        .fold(0u128, |uuid, w| (uuid << 32) | u128::from(*w as u32));
+                    (Some(kind.to_owned()), Some(uuid))
+                }
+                None => (None, None),
+            };
+            return horizon_world::level::change_cause::scope(
+                || horizon_world::level::change_cause::ChangeCause::Explosion { kind, uuid },
+                || self.server_explode_caused(center, radius, interaction, fire, source, cause),
+            );
+        }
+        self.server_explode_caused(center, radius, interaction, fire, source, cause)
+    }
+
+    fn server_explode_caused(
+        &mut self,
+        center: [f64; 3],
+        radius: f32,
+        interaction: BlockInteraction,
+        fire: bool,
+        source: ExplosionSource,
+        cause: Option<Option<ExplosionCause>>,
+    ) -> Result<()> {
         let blast = |g: &mut Self| {
             let damage_type = g.blast_damage_type();
             g.server_explode_as_source(center, radius, interaction, fire, damage_type, None, source)
@@ -1676,14 +1705,23 @@ impl Game<'_> {
         damage_type: &str,
         resists: Option<([i32; 3], f32)>,
     ) -> Result<()> {
-        self.server_explode_as_source(
-            center,
-            radius,
-            interaction,
-            fire,
-            damage_type,
-            resists,
-            ExplosionSource::default(),
+        // A bed's or a respawn anchor's blast: an explosion with no entity behind it.
+        horizon_world::level::change_cause::scope(
+            || horizon_world::level::change_cause::ChangeCause::Explosion {
+                kind: None,
+                uuid: None,
+            },
+            || {
+                self.server_explode_as_source(
+                    center,
+                    radius,
+                    interaction,
+                    fire,
+                    damage_type,
+                    resists,
+                    ExplosionSource::default(),
+                )
+            },
         )
     }
     fn server_explode_as_source(
