@@ -496,7 +496,14 @@ impl Game<'_> {
         let Some(r) = self.remote.as_ref() else {
             return comp_text(content);
         };
-        let chat_type = r.registries.data("minecraft:chat_type", bound.chat_type);
+        let inline_tag;
+        let chat_type = match &bound.chat_type {
+            play::ChatTypeHolder::Registry(id) => r.registries.data("minecraft:chat_type", *id),
+            play::ChatTypeHolder::Direct(inline) => {
+                inline_tag = inline.to_tag();
+                Some(&inline_tag)
+            }
+        };
         comp_text(&chat_type_decorate(chat_type, decoration, bound, content))
     }
 }

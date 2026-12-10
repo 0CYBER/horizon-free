@@ -695,7 +695,7 @@ fn mods_replace_and_cancel_received_chat() {
             C::DisguisedChat(play::DisguisedChat {
                 message: Tag::String(message.into()),
                 chat_type: play::ChatTypeBound {
-                    chat_type: 0,
+                    chat_type: play::ChatTypeHolder::Registry(0),
                     name: Tag::String("Steve".into()),
                     target: None,
                 },
@@ -4297,7 +4297,7 @@ fn chat_is_narrated_with_its_chat_types_narration_decoration() {
     use horizon_core::nbt::{JavaString, Tag, parse_snbt};
     use serde_json::json;
     let bound = play::ChatTypeBound {
-        chat_type: 0,
+        chat_type: play::ChatTypeHolder::Registry(0),
         name: Tag::String(JavaString::from("Steve")),
         target: None,
     };
@@ -4322,6 +4322,40 @@ fn chat_is_narrated_with_its_chat_types_narration_decoration() {
         chat_type_decorate(None, Decoration::Chat, &bound, &content)["translate"],
         "chat.type.text"
     );
+
+    let inline = play::InlineChatType {
+        chat: play::ChatTypeDecoration {
+            translation_key: "commands.message.display.incoming".into(),
+            parameters: vec![0, 2],
+            style: Tag::Compound(
+                [(
+                    JavaString::from("color"),
+                    Tag::String(JavaString::from("gray")),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        },
+        narration: play::ChatTypeDecoration {
+            translation_key: "chat.type.text.narrate".into(),
+            parameters: vec![0, 2],
+            style: Tag::Compound(Default::default()),
+        },
+    };
+    let inline_bound = play::ChatTypeBound {
+        chat_type: play::ChatTypeHolder::Direct(inline.clone()),
+        name: Tag::String(JavaString::from("Steve")),
+        target: None,
+    };
+    let inline_tag = inline.to_tag();
+    let inline_chat =
+        chat_type_decorate(Some(&inline_tag), Decoration::Chat, &inline_bound, &content);
+    assert_eq!(
+        inline_chat["translate"],
+        "commands.message.display.incoming"
+    );
+    assert_eq!(inline_chat["color"], "gray");
+    assert_eq!(inline_chat["with"], json!(["Steve", "hi"]));
 }
 
 /// A cauldron's fill level is a use this client predicts, and a guest's

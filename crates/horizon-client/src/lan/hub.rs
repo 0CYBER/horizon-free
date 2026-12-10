@@ -1315,7 +1315,7 @@ impl Hub {
         self.broadcast(&C::DisguisedChat(play::DisguisedChat {
             message: literal(text),
             chat_type: play::ChatTypeBound {
-                chat_type: self.chat_type,
+                chat_type: play::ChatTypeHolder::Registry(self.chat_type),
                 name: literal(sender),
                 target: None,
             },
@@ -1386,7 +1386,7 @@ impl Hub {
         self.broadcast(&C::DisguisedChat(play::DisguisedChat {
             message: literal(text),
             chat_type: play::ChatTypeBound {
-                chat_type,
+                chat_type: play::ChatTypeHolder::Registry(chat_type),
                 name: literal(source),
                 target: None,
             },

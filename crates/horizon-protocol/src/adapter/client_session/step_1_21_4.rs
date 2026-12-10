@@ -731,7 +731,7 @@ mod tests {
         let chat = play::Clientbound::DisguisedChat(play::DisguisedChat {
             message: click_new(),
             chat_type: play::ChatTypeBound {
-                chat_type: 1,
+                chat_type: play::ChatTypeHolder::Registry(1),
                 name: click_new(),
                 target: Some(click_new()),
             },
@@ -765,7 +765,7 @@ mod tests {
                 unsigned_content: Some(unsigned),
                 filter: (0, Vec::new()),
                 chat_type: play::ChatTypeBound {
-                    chat_type: 1,
+                    chat_type: play::ChatTypeHolder::Registry(1),
                     name: click_new(),
                     target: None,
                 },

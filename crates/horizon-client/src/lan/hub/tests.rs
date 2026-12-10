@@ -1798,7 +1798,7 @@ fn a_new_chat_session_waits_behind_chat_the_mods_hold() {
             unsigned_content: None,
         }),
         bound: Box::new(play::ChatTypeBound {
-            chat_type: 0,
+            chat_type: play::ChatTypeHolder::Registry(0),
             name: horizon_core::nbt::Tag::String("Bob".into()),
             target: None,
         }),

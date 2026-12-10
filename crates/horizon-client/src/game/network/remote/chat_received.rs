@@ -105,7 +105,7 @@ mod tests {
             unsigned_content: Some(Tag::String("[mod] hello".into())),
             filter: (2, vec![-1, 3]),
             chat_type: play::ChatTypeBound {
-                chat_type: 0,
+                chat_type: play::ChatTypeHolder::Registry(0),
                 name: Tag::String("Steve".into()),
                 target: None,
             },

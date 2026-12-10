@@ -4961,7 +4961,7 @@ mod tests {
                         unsigned_content: None,
                     };
                     let bound = play::ChatTypeBound {
-                        chat_type: 0,
+                        chat_type: play::ChatTypeHolder::Registry(0),
                         name: horizon_client::lan::data::component_nbt(
                             &Text::literal("guest12").component(),
                         ),

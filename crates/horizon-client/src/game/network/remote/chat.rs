@@ -102,7 +102,7 @@ impl Game<'_> {
             trust: ChatTrust::Error,
             narration,
             sender: 0,
-            chat_type: chat_type.chat_type,
+            chat_type: chat_type.chat_type.registry_id(),
             player: None,
         });
     }
