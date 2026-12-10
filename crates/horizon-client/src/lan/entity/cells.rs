@@ -18,6 +18,7 @@
 
 use super::{Probe, SEES, TRACKS, Viewer};
 use crate::fast_hash::FxHashMap;
+use crate::lan::hub::Hub;
 
 /// `ServerPlayer.broadcastToPlayer` (`Entity`'s is `true`): to a spectator,
 /// a player is shown only while its camera is itself; to anyone else, a
@@ -29,7 +30,10 @@ fn broadcast_to_player(v: &Viewer, p: &Probe) -> bool {
         v.permission,
         p.spectator,
         p.watching,
-        p.hidden,
+        // A player hidden by a permission node is shown to the viewers the node grants, but not
+        // while a profile refresh takes them out of every world (`Hub::tracker_hidden`).
+        p.hidden
+            .filter(|&level| level == Hub::REFRESH_HIDDEN || !v.tracker.sees_hidden(p.uuid)),
     )
 }
 

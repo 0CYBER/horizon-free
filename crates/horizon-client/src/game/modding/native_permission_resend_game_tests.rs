@@ -1,10 +1,11 @@
-//! Permission answers that act on the server (horizon-rust/horizon#17822): a handler that reloads
-//! from inside its answer.
+//! Permission answers that act on the server (horizon-rust/horizon#17822, layer 4): a handler that
+//! resends a tree or reloads from inside its answer, and a node hide that makes trees wait for
+//! the player's answers.
 
 use super::Game;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 fn jail() -> mod_api::PermissionNode {
@@ -12,9 +13,11 @@ fn jail() -> mod_api::PermissionNode {
 }
 
 /// A staff mod with its own handler, `staff.policy`, which grants `staff.jail` to everyone. While
-/// answering, it reloads the server once (`reload`).
+/// answering, it resends the asked player's tree (`resend`) or reloads the server once
+/// (`reload`).
 struct Policy {
     runs: Arc<Mutex<Vec<String>>>,
+    resend: bool,
     reload: AtomicBool,
 }
 
@@ -51,8 +54,13 @@ impl mod_api::Hooks for Policy {
     fn permission_handler_query(
         &self,
         host: &mut dyn mod_api::ServerHost,
-        _: &mut mod_api::PermissionHandlerQueryEvent<'_>,
+        event: &mut mod_api::PermissionHandlerQueryEvent<'_>,
     ) -> Option<Result<mod_api::PermissionValue, mod_api::PermissionError>> {
+        if self.resend
+            && let Some(player) = host.player(event.uuid)
+        {
+            let _ = host.player_resend_command_tree(player);
+        }
         if self.reload.swap(false, Ordering::SeqCst) {
             host.commands().run_command("reload");
         }
@@ -74,10 +82,11 @@ impl mod_api::Hooks for Policy {
 
 /// The policy mod on a hosted world with guests 12 and 13 at level 0, its handler selected and
 /// the commands registered.
-fn with_policy(reload: bool, test: impl FnOnce(&mut Game<'_>, &Mutex<Vec<String>>)) {
+fn with_policy(resend: bool, reload: bool, test: impl FnOnce(&mut Game<'_>, &Mutex<Vec<String>>)) {
     let runs = Arc::new(Mutex::new(Vec::new()));
     let policy = Policy {
         runs: runs.clone(),
+        resend,
         reload: AtomicBool::new(reload),
     };
     let mods = vec![mod_api::ModEntry::new("policy", Box::new(policy))];
@@ -91,13 +100,36 @@ fn with_policy(reload: bool, test: impl FnOnce(&mut Game<'_>, &Mutex<Vec<String>
     });
 }
 
+/// A handler that resends the asked player's tree from inside its answer is not refused by its
+/// own resend: the run it answers goes ahead, and the answer kept for the player's tree is its
+/// grant, not the refusal a query asked inside it would have met.
+#[test]
+#[ignore = "daily"]
+fn a_handler_that_resends_from_its_answer_keeps_its_grant() {
+    with_policy(true, false, |game, runs| {
+        game.as_guest(12, |game| game.perform_native_command(12, 0, "jail steve"))
+            .unwrap();
+        assert_eq!(*runs.lock().unwrap(), ["jail"]);
+        assert_eq!(game.node_answers.get(12, "staff.jail"), Some(true));
+        let hidden = &game
+            .lan
+            .as_ref()
+            .unwrap()
+            .hub
+            .guest(12)
+            .unwrap()
+            .hidden_command_paths;
+        assert!(hidden.is_empty(), "{hidden:?}");
+    });
+}
+
 /// A reload a handler starts from inside its answer does not rebuild the mods' commands then (the
 /// handler's service is out of the game, so the rebuild would open the gated usages): it is left
 /// for the next tick, and the gated usage stays gated.
 #[test]
 #[ignore = "daily"]
 fn a_rebuild_asked_inside_a_permission_answer_waits() {
-    with_policy(true, |game, _| {
+    with_policy(false, true, |game, _| {
         assert!(game.defers_command_tree());
         let _ = game.permission_query_bool(&jail(), 12);
         assert!(game.defers_command_tree(), "the gated usage stays gated");
@@ -105,6 +137,137 @@ fn a_rebuild_asked_inside_a_permission_answer_waits() {
             game.fns.reload_deferred,
             "the reload is asked again for the next tick"
         );
+    });
+}
+
+/// A player hidden by a node makes trees wait for the player's answers, as a gated path does:
+/// the sight of node-hidden players is decided with the tree.
+#[test]
+#[ignore = "daily"]
+fn a_node_hide_defers_the_command_tree() {
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        super::native_guest_turn_tests::with_guests(|game| {
+            game.build_registries();
+            game.gather_permission_nodes("");
+            game.register_native_commands();
+            assert!(!game.defers_command_tree());
+            let hidden = game.player(12).unwrap();
+            assert!(game.player_hide_node(hidden, Some(&jail())));
+            assert!(game.defers_command_tree());
+            assert!(game.player_hide_node(hidden, None));
+            assert!(!game.defers_command_tree());
+        })
+    });
+}
+
+fn see() -> mod_api::PermissionNode {
+    mod_api::PermissionNode::new("staff.see", mod_api::PermissionValueType::Boolean)
+}
+
+/// A handler, `staff.flip`, that changes its mind about `staff.jail`: its first answer (once
+/// `jail_answers` is 0) grants and asks for the player's tree again; asked again, in that resend,
+/// it refuses and hides `target` from whom `staff.see` does not grant. `staff.see` grants everyone.
+struct Flipping {
+    jail_answers: Arc<AtomicU32>,
+    target: Arc<Mutex<Option<u128>>>,
+}
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for Flipping {
+    fn permission_gather_nodes(&self, event: &mut mod_api::PermissionGatherNodesEvent<'_>) {
+        for node in [jail(), see()] {
+            event
+                .nodes
+                .add(
+                    node,
+                    mod_api::NodeDefault::Level(mod_api::PermissionLevel::Admins),
+                )
+                .unwrap();
+        }
+    }
+
+    fn register_node_commands(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::RegisterNodeCommandsEvent<'_>,
+    ) {
+        event
+            .commands
+            .push(mod_api::Command::new("jail <who:word>").with_node(&jail()));
+    }
+
+    fn permission_gather_handler(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::PermissionGatherHandlerEvent<'_>,
+    ) {
+        event.handlers.push("staff.flip".to_owned());
+    }
+
+    fn permission_handler_query(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::PermissionHandlerQueryEvent<'_>,
+    ) -> Option<Result<mod_api::PermissionValue, mod_api::PermissionError>> {
+        if event.node.name == see().name {
+            return Some(Ok(mod_api::PermissionValue::Boolean(true)));
+        }
+        if self.jail_answers.fetch_add(1, Ordering::SeqCst) == 0 {
+            if let Some(player) = host.player(event.uuid) {
+                let _ = host.player_resend_command_tree(player);
+            }
+            return Some(Ok(mod_api::PermissionValue::Boolean(true)));
+        }
+        let target = *self.target.lock().unwrap();
+        if let Some(player) = target.and_then(|uuid| host.player(uuid)) {
+            let _ = player.hide_node(host, Some(&see()));
+        }
+        Some(Ok(mod_api::PermissionValue::Boolean(false)))
+    }
+}
+
+/// A changed answer and a sight change a handler makes in one deferred batch both survive: the
+/// resend asked inside the first answer runs only once that answer is kept and the tree's paths
+/// are stored, so its newer answer is not overwritten by the older one, and the hide it brings
+/// stays pending for the next pass instead of being dropped.
+#[test]
+#[ignore = "daily"]
+fn a_changed_answer_and_a_sight_change_in_a_deferred_batch_both_survive() {
+    let jail_answers = Arc::new(AtomicU32::new(1));
+    let target = Arc::new(Mutex::new(None));
+    let flipping = Flipping {
+        jail_answers: jail_answers.clone(),
+        target: target.clone(),
+    };
+    let mods = vec![mod_api::ModEntry::new("flip", Box::new(flipping))];
+    mod_platform::testing::with_mods(mods.into(), || {
+        super::native_guest_turn_tests::with_guests(|game| {
+            game.build_registries();
+            game.gather_permission_nodes("staff.flip");
+            game.register_native_commands();
+            let hidden = game.player(13).unwrap().uuid();
+            *target.lock().unwrap() = Some(hidden);
+            jail_answers.store(0, Ordering::SeqCst);
+            game.forget_node_answers(None);
+            game.native_refresh_node_paths(12);
+            assert_eq!(
+                game.node_answers.get(12, "staff.jail"),
+                Some(false),
+                "the resend's newer answer is kept"
+            );
+            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            assert!(
+                !guest.hidden_command_paths.is_empty(),
+                "the tree follows the newer answer"
+            );
+            // The next pass refreshes the sight the batch's hide asked for.
+            game.run_deferred_tree_resends();
+            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            assert!(
+                guest.tracker.sees_hidden(hidden),
+                "the hide made in the batch reaches the sight"
+            );
+        })
     });
 }
 
@@ -466,6 +629,165 @@ fn a_change_asked_while_waiting_changes_are_done_sees_the_ones_not_done_yet() {
             let on = |pack: &str| game.fns.enabled().iter().any(|id| id == pack);
             assert!(on("file/qa"), "{:?}", game.fns.enabled());
             assert!(!on("file/qb"), "{:?}", game.fns.enabled());
+        })
+    });
+}
+
+/// Gives guest `conn` a new sender and returns what it is sent from now on.
+fn listen(game: &mut Game<'_>, conn: u32) -> std::sync::mpsc::Receiver<horizon_client::lan::Out> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let host = game.lan.as_mut().unwrap();
+    let i = host.hub.guests.iter().position(|g| g.conn == conn).unwrap();
+    host.hub.guests.update(i, |g| {
+        g.sender = horizon_client::lan::PlayerSender::new(tx, Arc::default());
+    });
+    rx
+}
+
+/// The Commands packets sent so far, in order.
+fn trees(rx: &std::sync::mpsc::Receiver<horizon_client::lan::Out>) -> Vec<Vec<u8>> {
+    use horizon_client::lan::Out;
+    let mut bodies = Vec::new();
+    for sent in rx.try_iter() {
+        match sent {
+            Out::Packet(body) => bodies.push(body.to_vec()),
+            Out::Packets(sent) => bodies.extend(sent.into_iter().map(|body| body.to_vec())),
+            Out::Disconnect(_) => panic!("unexpected disconnect"),
+        }
+    }
+    bodies.retain(|body| {
+        horizon_protocol::buf::Reader::new(body).varint().ok()
+            == Some(horizon_protocol::ids::play::clientbound::COMMANDS)
+    });
+    bodies
+}
+
+/// Whether the Commands packet `body` has the `jail` node (a name is written as its length and
+/// its bytes).
+fn has_jail(body: &[u8]) -> bool {
+    body.windows(5).any(|w| w == b"\x04jail")
+}
+
+/// A tree sent with fresh nodes is one publication: a resend the handler asks for while its nodes
+/// are asked waits until that tree is sent. The player gets the tree its first answer decided
+/// (`jail` granted), then the resend's (`jail` refused), not the resend's twice.
+#[test]
+#[ignore = "daily"]
+fn a_resend_asked_while_a_fresh_tree_is_decided_runs_after_its_send() {
+    let jail_answers = Arc::new(AtomicU32::new(1));
+    let flipping = Flipping {
+        jail_answers: jail_answers.clone(),
+        target: Arc::new(Mutex::new(None)),
+    };
+    let mods = vec![mod_api::ModEntry::new("flip", Box::new(flipping))];
+    mod_platform::testing::with_mods(mods.into(), || {
+        super::native_guest_turn_tests::with_guests(|game| {
+            game.build_registries();
+            game.gather_permission_nodes("staff.flip");
+            game.register_native_commands();
+            let rx = listen(game, 12);
+            jail_answers.store(0, Ordering::SeqCst);
+            game.send_tree_with_fresh_nodes(12);
+            let sent = trees(&rx);
+            assert!(
+                jail_answers.load(Ordering::SeqCst) >= 2,
+                "the send's answer and the resend's"
+            );
+            assert_eq!(sent.len(), 2, "the send's tree, then the resend's");
+            assert!(has_jail(&sent[0]), "the send's tree follows its own answer");
+            assert!(
+                !has_jail(&sent[1]),
+                "the resend's tree follows the newer answer"
+            );
+        })
+    });
+}
+
+/// A handler, `staff.relay`, that grants `staff.jail`. Its first answer once `start` is set asks
+/// for `a`'s tree again; answering for `a` (in that resend) it asks for `b`'s.
+struct Relay {
+    start: Arc<AtomicBool>,
+    players: Arc<Mutex<Option<(u128, u128)>>>,
+}
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for Relay {
+    fn permission_gather_nodes(&self, event: &mut mod_api::PermissionGatherNodesEvent<'_>) {
+        event
+            .nodes
+            .add(
+                jail(),
+                mod_api::NodeDefault::Level(mod_api::PermissionLevel::Admins),
+            )
+            .unwrap();
+    }
+
+    fn register_node_commands(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::RegisterNodeCommandsEvent<'_>,
+    ) {
+        event
+            .commands
+            .push(mod_api::Command::new("jail <who:word>").with_node(&jail()));
+    }
+
+    fn permission_gather_handler(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::PermissionGatherHandlerEvent<'_>,
+    ) {
+        event.handlers.push("staff.relay".to_owned());
+    }
+
+    fn permission_handler_query(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::PermissionHandlerQueryEvent<'_>,
+    ) -> Option<Result<mod_api::PermissionValue, mod_api::PermissionError>> {
+        if let Some((a, b)) = *self.players.lock().unwrap() {
+            let ask = if self.start.swap(false, Ordering::SeqCst) {
+                Some(a)
+            } else {
+                (event.uuid == a).then_some(b)
+            };
+            if let Some(player) = ask.and_then(|uuid| host.player(uuid)) {
+                let _ = host.player_resend_command_tree(player);
+            }
+        }
+        Some(Ok(mod_api::PermissionValue::Boolean(true)))
+    }
+}
+
+/// A resend asked for another player while a deferred batch is sent is kept for the next pass:
+/// `a`'s resend asks for `b`'s tree, and `b` gets a fresh one. Only a repeat for a player the batch
+/// served is dropped.
+#[test]
+#[ignore = "daily"]
+fn a_resend_a_batch_asks_for_another_player_is_kept_for_the_next_pass() {
+    let start = Arc::new(AtomicBool::new(false));
+    let players = Arc::new(Mutex::new(None));
+    let relay = Relay {
+        start: start.clone(),
+        players: players.clone(),
+    };
+    let mods = vec![mod_api::ModEntry::new("relay", Box::new(relay))];
+    mod_platform::testing::with_mods(mods.into(), || {
+        super::native_guest_turn_tests::with_guests(|game| {
+            game.build_registries();
+            game.gather_permission_nodes("staff.relay");
+            game.register_native_commands();
+            let a = game.player(12).unwrap().uuid();
+            let b = game.player(13).unwrap().uuid();
+            *players.lock().unwrap() = Some((a, b));
+            let rx = listen(game, 13);
+            start.store(true, Ordering::SeqCst);
+            // The first answer asks for `a`'s tree; `a`'s resend, sent once the query ends, asks
+            // for `b`'s; the pass after it sends `b`'s.
+            let _ = game.permission_query_bool(&jail(), a);
+            game.run_deferred_tree_resends();
+            game.run_deferred_tree_resends();
+            assert!(!trees(&rx).is_empty(), "`b` is sent a fresh tree");
         })
     });
 }

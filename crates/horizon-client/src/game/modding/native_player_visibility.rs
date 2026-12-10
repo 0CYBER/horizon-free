@@ -162,6 +162,13 @@ impl Game<'_> {
         if v.tracker.entity_hidden(t.uuid) {
             return Ok(false);
         }
+        // A target hidden by a permission node is shown to the viewers it grants; not while it
+        // is being sent again.
+        let refreshing = self
+            .lan
+            .as_ref()
+            .is_some_and(|lan| lan.hub.is_refreshing(t.uuid));
+        let hidden = hidden.filter(|_| refreshing || !v.tracker.sees_hidden(t.uuid));
         Ok(player_shown(
             v.spectator(),
             v.permission,

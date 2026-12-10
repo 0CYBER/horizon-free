@@ -43,6 +43,20 @@ pub(in crate::game) struct NativeCommandState {
     /// The connections of held arrivals whose first tree a deferred placement left out: sent at
     /// confirmation whatever the gate is then (`send_held_initial_tree`).
     pub(in crate::game) held_trees: Vec<u32>,
+    /// Whether the mods are being asked what each player's tree keeps (`native_filter_commands`).
+    /// `player_commands_sent` gets a mutable host, so it can resend a tree, which would ask again:
+    /// a resend made meanwhile waits for the pass (`deferred_resends`).
+    pub(in crate::game) filtering: bool,
+    /// The players whose tree a mod asked to resend while a permission query was answered or a
+    /// pass ran: resent once neither does (`run_deferred_tree_resends`).
+    pub(in crate::game) deferred_resends: Vec<mod_api::PlayerRef>,
+    /// The node sight was asked to refresh while a permission query was answered.
+    pub(in crate::game) deferred_sight: bool,
+    /// Whether the deferred resends are being sent.
+    pub(in crate::game) resending: bool,
+    /// How many node decisions are being published (`publishing`): what a handler asks for
+    /// meanwhile waits until the outermost has committed its answers, paths and sight.
+    pub(in crate::game) publishing: u32,
 }
 
 impl NativeCommandState {
@@ -149,6 +163,8 @@ impl Game<'_> {
     pub(in crate::game) fn register_native_commands(&mut self) {
         // A reload asked inside a permission answer is done now, whole (`cmd_reload`).
         self.run_deferred_reload();
+        // What a deferred batch left pending (a sight change asked while it ran) is done now.
+        self.run_deferred_tree_resends();
         let refresh = std::mem::take(&mut self.native_commands.refresh);
         let Some(host) = self.lan.as_ref() else {
             return;

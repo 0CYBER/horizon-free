@@ -10,6 +10,11 @@ impl Game<'_> {
             return None;
         }
         let host = self.lan.as_ref()?;
+        // A node hide is kept in the hub at `Hub::NODE_HIDDEN` (254); it reads as 255, nobody by
+        // level, so a real level-254 hide still reads 254.
+        if self.node_hidden.contains_key(&player.uuid()) {
+            return Some(Some(u8::MAX));
+        }
         Some(host.hub.hidden.get(&player.uuid()).copied())
     }
 }
@@ -39,6 +44,28 @@ mod tests {
                 a.uuid(),
             );
             assert_eq!(game.player_hidden(stale), None);
+        });
+    }
+
+    /// A node hide reads as level 255 (nobody by level), as `player_hide_node` documents; a
+    /// level hide at 254 still reads 254.
+    #[test]
+    #[ignore = "daily"]
+    fn a_node_hide_reads_as_level_255_and_a_level_254_hide_as_254() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            with_guests(|game| {
+                game.build_registries();
+                game.gather_permission_nodes("");
+                let a = game.player(12).unwrap();
+                let node = mod_api::PermissionNode::new(
+                    "staff.see",
+                    mod_api::PermissionValueType::Boolean,
+                );
+                assert!(game.player_hide_node(a, Some(&node)));
+                assert_eq!(game.player_hidden(a), Some(Some(255)));
+                assert!(game.player_hide(a, Some(254)));
+                assert_eq!(game.player_hidden(a), Some(Some(254)));
+            })
         });
     }
 }

@@ -1,6 +1,6 @@
 # arismoko/horizon#1034 (permission nodes): a stale PlayerRef handle is an unknown player; the test reads the prepared 26.3 data.
 horizon-client game::native_permission_player_ref_tests::a_stale_handle_with_the_same_uuid_is_an_unknown_player_and_the_current_one_is_answered lib daily resources
-# horizon-rust/horizon#17822 (permission nodes): operator_level against a server world read the prepared 26.3 data.
+# horizon-rust/horizon#17822 (permission nodes): operator_level and player_hide_node against a server world read the prepared 26.3 data.
 horizon-client game::native_permission_game_tests::operator_level_reads_online_players_live_and_offline_ones_from_the_operator_lists lib daily resources
 # horizon-rust/horizon#17822 (permission nodes): a gather that panics keeps no node; the server world reads the prepared 26.3 data.
 horizon-client game::native_permission_game_tests::a_gather_that_panics_keeps_no_node_and_refuses_every_query lib daily resources
@@ -54,3 +54,21 @@ horizon-client game::native_permission_resend_game_tests::a_change_asked_while_w
 horizon-client game::native_permission_gate_game_tests::a_held_arrival_gets_its_first_tree_after_the_last_gate_goes lib daily resources
 # horizon-rust/horizon#17822 (permission nodes): allowing commands sends the owner the paths its new level grants; the server world reads the prepared 26.3 data.
 horizon-client game::integrated::tests::allowing_commands_sends_the_owner_the_paths_its_new_level_grants lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a node-hidden player is seen by whom the node grants until a resend asks again; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_game_tests::a_node_hidden_player_is_seen_by_whom_the_node_grants_until_a_resend_asks_again lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a handler that resends from its answer keeps its grant; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_handler_that_resends_from_its_answer_keeps_its_grant lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a node hide defers the command tree; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_node_hide_defers_the_command_tree lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): allowing commands refreshes node sight; the server world reads the prepared 26.3 data.
+horizon-client game::integrated::tests::allowing_commands_refreshes_who_sees_a_node_hidden_player lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a changed answer and a sight change in a deferred batch both survive; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_changed_answer_and_a_sight_change_in_a_deferred_batch_both_survive lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a node hide reads as level 255; the server world reads the prepared 26.3 data.
+horizon-client game::native_player_hidden::tests::a_node_hide_reads_as_level_255_and_a_level_254_hide_as_254 lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a resend asked while a fresh tree is decided runs after its send; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_resend_asked_while_a_fresh_tree_is_decided_runs_after_its_send lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a resend a batch asks for another player is kept for the next pass; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_resend_a_batch_asks_for_another_player_is_kept_for_the_next_pass lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): showing a node hide again leaves a plain level hide alone; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_game_tests::showing_a_node_hide_again_leaves_a_plain_level_hide_alone lib daily resources

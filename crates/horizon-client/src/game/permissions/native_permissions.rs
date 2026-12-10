@@ -324,6 +324,7 @@ impl Game<'_> {
         self.permission_service = PermissionService::new();
         self.permission_query_state = QueryState::default();
         self.node_answers.clear();
+        self.node_hidden.clear();
     }
 
     /// Answers `node` for `uuid` through this server's selected handler. Online and offline UUIDs
@@ -334,7 +335,10 @@ impl Game<'_> {
         uuid: u128,
         contexts: &[PermissionContext],
     ) -> Result<PermissionValue, PermissionError> {
-        run_query(self, node, uuid, contexts)
+        let answer = run_query(self, node, uuid, contexts);
+        // What the handler asked for while it answered (a tree resend, a sight refresh) runs now.
+        self.run_deferred_tree_resends();
+        answer
     }
 
     /// `operator_level` (`ServerHost`): the operator level of `uuid`, online or offline. An online
@@ -353,6 +357,9 @@ impl Game<'_> {
         node: &PermissionNode,
         uuid: u128,
     ) -> Result<bool, PermissionError> {
-        run_query_bool(self, node, uuid)
+        let answer = run_query_bool(self, node, uuid);
+        // What the handler asked for while it answered (a tree resend, a sight refresh) runs now.
+        self.run_deferred_tree_resends();
+        answer
     }
 }

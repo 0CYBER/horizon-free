@@ -884,6 +884,9 @@ pub struct Tracker {
     /// The entities (by UUID) hidden from this client since its last sweep: the cells that hold one are
     /// dropped from `verified` at the start of the next sweep (`cells::drop_hidden`).
     hide_added: Vec<u128>,
+    /// Players hidden by a permission node (`Hub::hidden` at `Hub::NODE_HIDDEN`, the game's
+    /// `player_hide_node`) whom this client's player is granted to see: the game sets it.
+    sees_hidden: crate::fast_hash::FxHashSet<u128>,
 }
 
 /// Where the ids of a client's fake entities start: far above any id the level hands out.
@@ -923,6 +926,16 @@ impl Tracker {
     /// Forgets the fake entity `id`; whether this client held it.
     pub fn client_entity_drop(&mut self, id: i32) -> bool {
         self.client_entities.remove(&id)
+    }
+    /// Sets the node-hidden players this client's player may see; true when that changed.
+    pub fn set_sees_hidden(&mut self, players: crate::fast_hash::FxHashSet<u128>) -> bool {
+        let changed = self.sees_hidden != players;
+        self.sees_hidden = players;
+        changed
+    }
+    /// Whether this client's player may see `uuid`, a player hidden by a permission node.
+    pub fn sees_hidden(&self, uuid: u128) -> bool {
+        self.sees_hidden.contains(&uuid)
     }
     /// Hides the entity `uuid` from this client (`false`: it already was), or shows it
     /// again (`false`: it was not hidden). The next sweep pairs or unpairs it.
@@ -3313,6 +3326,31 @@ mod tests {
         c.moved = [true, false];
         c.tick(&mut level, &[&op]);
         assert!(c.trackers[0].is_tracking(9) && !c.trackers[1].is_tracking(9));
+    }
+
+    /// A player hidden by a permission node (the hub's level `u8::MAX - 1`) is tracked by a viewer
+    /// the node grants; a profile refresh (`u8::MAX`, `Hub::tracker_hidden`) takes it out of that
+    /// viewer's world too, so the viewer gets it again with the new profile.
+    #[test]
+    fn a_profile_refresh_unpairs_a_node_granted_viewer_too() {
+        let mut level = Entities::default();
+        let mut c = Clients::new();
+        let mut hidden = state(0.0);
+        (hidden.id, hidden.uuid, hidden.kind) = (9, 9, "minecraft:player".into());
+        hidden.hidden = Some(u8::MAX - 1);
+        c.trackers[1].set_sees_hidden([9].into_iter().collect());
+        c.tick(&mut level, &[&hidden]);
+        c.tick(&mut level, &[&hidden]);
+        assert!(!c.trackers[0].is_tracking(9) && c.trackers[1].is_tracking(9));
+        hidden.hidden = Some(u8::MAX);
+        c.tick(&mut level, &[&hidden]);
+        assert!(
+            !c.trackers[1].is_tracking(9),
+            "the refresh unpairs the granted viewer"
+        );
+        hidden.hidden = Some(u8::MAX - 1);
+        c.tick(&mut level, &[&hidden]);
+        assert!(c.trackers[1].is_tracking(9), "and pairs it again after");
     }
 
     /// `entity_set_visible_to`: an entity hidden from one client is tracked by the other and

@@ -60,9 +60,18 @@ impl Game<'_> {
         if let Some(allowed) = self.node_answers.get(uuid, &node.name) {
             return allowed;
         }
-        let allowed = allows(node, self.permission_query_bool(node, uuid));
-        self.node_answers.insert(uuid, &node.name, allowed);
-        allowed
+        // A resend the handler asks for runs once the answer is kept (`publishing`).
+        self.publishing(|game| {
+            let answer = game.permission_query_bool(node, uuid);
+            // Asked inside another query, the answer fails as recursive: it says nothing of the
+            // player, so it is not kept.
+            let keep = !matches!(answer, Err(PermissionError::Recursive));
+            let allowed = allows(node, answer);
+            if keep {
+                game.node_answers.insert(uuid, &node.name, allowed);
+            }
+            allowed
+        })
     }
 
     /// Drops the kept answers of `uuid`, or of everyone, so the next decision asks the handler.

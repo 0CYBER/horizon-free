@@ -46,7 +46,9 @@ query is refused, and so are command usages that ask a node (see "Commands that 
 A handler can answer independently of operator levels. Its failures are never a grant: an error, a trap or a
 recursive query is an explicit `PermissionError`, and the protected action must treat it as a refusal. A handler
 is synchronous: the server thread waits for its answer, so answer from what the mod already holds in memory, never
-from disk or the network, and load or refresh that data outside the query. Integer,
+from disk or the network, and load or refresh that data outside the query. When a refresh changes an answer for
+a player, call `player_resend_command_tree` for them: their tree and the node-hidden players they see follow. A
+resend or a reload asked from inside an answer waits until the query ends. Integer,
 string and component errors must not be read as a Boolean denial.
 
 ## Querying
@@ -100,13 +102,39 @@ is asked. Commands without a node keep their operator level, and vanilla's comma
 
 What a player's tree leaves out is decided from answers the game keeps per player and node: each node is asked
 once for a player, however many paths it gates, and the answer is kept until that player's tree is resent
-(a join, a respawn, a dimension change) or an operator level changes. Players of
+(`player_resend_command_tree`, a join, a respawn, a dimension change) or an operator level changes. Players of
 one level whose trees leave out the same paths are sent one tree, built once per sending pass. A run of a gated
 path always asks the handler again, so a kept answer never lets a player run what the handler now refuses.
+
+## Refreshing a player's command tree
+
+`host.player_resend_command_tree(player)` sends one player their command tree again, as vanilla does on join,
+respawn, dimension change and an operator change, with the mods' say on it. Call it when a handler's answers for
+that player change: the answers the game kept for that player are dropped first and asked again, for their tree
+and for the node-hidden players they see. Only that player's client is sent a packet. Called from inside `player_commands_sent` it does
+nothing, as the pass that asked that hook sends the trees when it returns. The server checks every command run anyway, so a
+stale tree affects only the suggestions the client shows.
+
+It returns `Result<(), PlayerWorldRefusal>`, refusing with `Client` on a client, `Stale` for a player that is not
+in the server's list (or a handle of an earlier open of the world) and `NoConnection` for a fake player. A
+refusal sends nothing.
+
+A handler that reads `host.player_permission_level` while a clickable sign or a function runs a command sees the
+level that run has (2 for a sign, as in vanilla, where only an operator can write one), not the player's own. A
+handler that needs the player's own level must not rely on it during sign or function commands.
+
+## Hiding a player by a node
+
+`host.player_hide_node(player, Some(&node))` is `player_hide` by a Boolean node: the player is hidden from every
+player the node does not grant, in the Tab list, the world and their joining and leaving, and seen by those it
+grants. `None` shows them again. The answers are the kept ones above, so call `player_resend_command_tree` for a
+viewer whose answer changed; an operator change asks everyone again. A failed answer hides. A `player_hide`
+level replaces a node hide and the other way round; `player_hidden` reads a node hide as level 255. It returns
+false for a node that is not Boolean, a stale handle and on a client.
 
 ## What a node does not do
 
 - A node does not change `/op`, the operator list, or any vanilla command or command-block check.
-- `permission_query` keeps nothing: each query asks the handler again. Only a player's command tree uses kept
-  answers.
+- `permission_query` keeps nothing: each query asks the handler again. Only a player's command tree and what
+  they see of node-hidden players use kept answers.
 - A handler cannot be chained with another handler; one answers each node.
