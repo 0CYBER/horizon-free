@@ -47,6 +47,7 @@
     "horizon-anticheat": "platform",
     "horizon-chat-filter": "platform",
     "horizon-chunk-codec": "platform",
+    "horizon-chunk-store": "platform",
     "horizon-dualsense": "platform",
     "horizon-hdr": "platform",
     "horizon-mcp": "platform",

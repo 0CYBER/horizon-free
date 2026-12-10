@@ -24,6 +24,7 @@ members = [
     "crates/horizon-threads",
     "crates/horizon-hdr",
     "crates/horizon-world",
+    "crates/horizon-chunk-store",
     "crates/horizon-client",
     "crates/horizon-engine-slots",
     "crates/horizon-mod-points",
