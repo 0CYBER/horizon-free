@@ -9,7 +9,7 @@ use horizon_core::geometry::Vec3;
 use horizon_protocol::packets::configuration::ClientInformation;
 use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
-const CONN: u32 = 7;
+pub(super) const CONN: u32 = 7;
 const FAR: f64 = 96_000.5;
 
 fn light(game: &mut Game<'_>, around: i32) {
@@ -22,7 +22,7 @@ fn light(game: &mut Game<'_>, around: i32) {
 }
 
 /// A server with one guest standing on lit land at the origin.
-fn server<'a>(
+pub(super) fn server<'a>(
     resources: &'a mut Option<Arc<crate::game::Resources>>,
 ) -> (Game<'a>, mpsc::Receiver<Out>) {
     let mut game = crate::game::game_tests::tests::server_game(resources);

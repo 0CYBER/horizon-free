@@ -413,6 +413,25 @@ impl Game<'_> {
             let Some(host) = self.lan.as_mut() else {
                 return;
             };
+            // A player standing where the last tick left it, in no portal process or cooldown and not on the
+            // credits, with no portal or gateway block in its box, has nothing for `handle_server_portal`:
+            // its block lookups find nothing, `PortalState::handle` of the idle state changes nothing, and the
+            // sweep of a box that did not move is the box itself.
+            let play = host.play.entry(conn).or_default();
+            let idle = play.portal.cooldown == 0 && play.portal.process.is_none() && !play.won_game;
+            let standing = idle
+                .then(|| host.hub.guest(conn))
+                .flatten()
+                .filter(|g| g.previous_position == g.position)
+                .map(|g| Vec3::new(g.position[0], g.position[1], g.position[2]));
+            if let Some(at) = standing
+                && !self.portal_blocks_near(at)
+            {
+                continue;
+            }
+            let Some(host) = self.lan.as_mut() else {
+                return;
+            };
             let mut portal = host.play.entry(conn).or_default().portal;
             std::mem::swap(&mut self.portals.player, &mut portal);
             self.handle_server_portal(conn);
@@ -681,10 +700,11 @@ impl Game<'_> {
         // `LivingEntity.canUsePortal` (arismoko/horizon#943): not a passenger — its vehicle
         // goes through and carries it (`carry_riders_through_portals`) — and
         // not asleep.
-        if g.motion
-            .as_deref()
-            .is_some_and(|p| self.can_use_portal_of(p, riding, sleeping))
-            && let Some(pos) = self.nether_portal_inside(at)
+        // The block lookup comes first: it is the cheaper of the two (no health read) and both are pure.
+        if let Some(pos) = self.nether_portal_inside(at)
+            && g.motion
+                .as_deref()
+                .is_some_and(|p| self.can_use_portal_of(p, riding, sleeping))
         {
             self.portals.player.set_inside(pos, PLAYER_DELAY);
         }
@@ -746,7 +766,7 @@ impl Game<'_> {
         };
         let (end_portal, gateway) =
             horizon_client::end_gateway::end_portals_inside(from, at, WIDTH, HEIGHT, |p| {
-                self.block_name([p.x, p.y, p.z])
+                self.block_name_ref([p.x, p.y, p.z])
             });
         let gateway = gateway.map(|p| [p.x, p.y, p.z]);
         if end_portal && !riding {
@@ -915,13 +935,43 @@ impl Game<'_> {
         for x in lo[0].floor() as i32..=hi[0].floor() as i32 {
             for y in lo[1].floor() as i32..=hi[1].floor() as i32 {
                 for z in lo[2].floor() as i32..=hi[2].floor() as i32 {
-                    if &*self.block_name([x, y, z]) == "minecraft:nether_portal" {
+                    if self.block_name_ref([x, y, z]) == "minecraft:nether_portal" {
                         return Some(BlockPos::new(x, y, z));
                     }
                 }
             }
         }
         None
+    }
+
+    /// Whether a Nether portal, End portal or End gateway block is among the blocks the box of a player at `at`
+    /// reaches. The range is the one `end_portals_inside` scans, and it holds the ones `nether_portal_inside` scans
+    /// (a narrower box) and, for a box that did not move, the blocks `swept_gateway` visits (the deflated box):
+    /// with none of the three there, those three find nothing.
+    fn portal_blocks_near(&self, at: Vec3) -> bool {
+        let w = WIDTH / 2.0;
+        let lo = [at.x - w, at.y, at.z - w];
+        let hi = [at.x + w, at.y + HEIGHT, at.z + w];
+        for x in lo[0].floor() as i32..=hi[0].floor() as i32 {
+            for y in lo[1].floor() as i32..=hi[1].floor() as i32 {
+                for z in lo[2].floor() as i32..=hi[2].floor() as i32 {
+                    let state = self.world.block(x, y, z);
+                    // Air is no portal: most of a standing player's box.
+                    if self.world.is_air(state) {
+                        continue;
+                    }
+                    if matches!(
+                        &*self.res.facts().get(state).name,
+                        "minecraft:nether_portal"
+                            | "minecraft:end_portal"
+                            | "minecraft:end_gateway"
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// The player moves to `target`'s level (opened if nobody was there)
@@ -2722,6 +2772,10 @@ mod spectator_tests;
 #[cfg(test)]
 #[path = "server_travel/hold_tests.rs"]
 mod hold_tests;
+
+#[cfg(test)]
+#[path = "server_travel/idle_tests.rs"]
+mod idle_tests;
 
 #[cfg(test)]
 #[path = "server_travel/changed_dimension_tests.rs"]

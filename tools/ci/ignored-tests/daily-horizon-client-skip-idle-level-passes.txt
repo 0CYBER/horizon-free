@@ -1,0 +1,4 @@
+horizon-client game::piston_push::idle_pass_tests::a_level_pass_skipped_for_idle_pistons_leaves_what_the_full_pass_leaves lib daily resources
+horizon-client game::server_travel::idle_tests::a_cooldown_counts_down_for_a_standing_player_as_the_walk_counts_it lib daily resources
+horizon-client game::server_travel::idle_tests::a_standing_player_is_passed_by_as_the_walk_leaves_it lib daily resources
+horizon-client game::server_travel::idle_tests::portal_blocks_near_finds_the_three_portal_blocks_and_nothing_else lib daily resources
