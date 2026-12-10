@@ -2970,7 +2970,24 @@ impl Renderer {
             }
             (config, caps.present_modes, hdr_output)
         } else {
-            let format = wgpu::TextureFormat::Bgra8Unorm;
+            let bgra_ok = adapter
+                .get_texture_format_features(wgpu::TextureFormat::Bgra8Unorm)
+                .allowed_usages
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT);
+            let format = if bgra_ok {
+                wgpu::TextureFormat::Bgra8Unorm
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            };
+            let view_formats = if adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::VIEW_FORMATS)
+            {
+                vec![format]
+            } else {
+                Vec::new()
+            };
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::COPY_SRC
@@ -2981,7 +2998,7 @@ impl Renderer {
                 present_mode: wgpu::PresentMode::Immediate,
                 desired_maximum_frame_latency: 2,
                 alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-                view_formats: vec![format],
+                view_formats,
                 color_space: wgpu::SurfaceColorSpace::default(),
             };
             let hdr_output = hdr::offscreen_output();
@@ -3005,6 +3022,7 @@ impl Renderer {
                 "Horizon renderer: the device can't draw a float frame; the shader API 0.2 pack runs on the 8-bit one"
             );
         }
+        let frame_gen_supported = frame_gen::FrameGen::supported(&adapter, &device);
         let coverage_ok = hud_coverage::supported(
             device.limits().max_color_attachments,
             adapter.get_downlevel_capabilities().flags,
@@ -5353,7 +5371,7 @@ impl Renderer {
             occlusion: occlusion::Occlusion::new(crate::chunk::MIN_Y, crate::chunk::HEIGHT / 16),
             layout: crate::chunk::ColumnLayout::VANILLA,
             world_post,
-            frame_gen: frame_gen::FrameGen::new(),
+            frame_gen: frame_gen::FrameGen::new(frame_gen_supported),
             entity_atlas: atlas_view.clone(),
             hdr: None,
             hdr_lighting_setting: true,
@@ -8830,6 +8848,7 @@ impl Renderer {
         let fg = !frame.gui_only
             && self.frame_export.is_none()
             && self.frame_gen.on
+            && self.frame_gen.supported
             && !(self.frame_gen.paused || self.frame_gen.refused || self.frame_gen.no_room)
             // Without HDR, the frame is the surface's format, except a native pack's float
             // frame, which draws through a readback stand-in.
@@ -8847,29 +8866,30 @@ impl Renderer {
         // Why frame generation stayed off while the player asked for it, once per
         // condition change: a wrong-looking refusal is otherwise invisible.
         if !fg && self.frame_gen.on && self.frame_export.is_none() && !frame.title {
-            let reason =
-                if self.frame_gen.paused || self.frame_gen.refused || self.frame_gen.no_room {
-                    None // Its own state; it said so when it changed.
-                } else if self.hdr.as_ref().is_some_and(|h| !h.layered()) {
-                    Some("HDR output without the HUD's layer")
-                } else if self.hdr.is_none()
-                    && self.executor.is_none()
-                    && self.output.frame.format != self.config.format.remove_srgb_suffix()
-                {
-                    Some("the float frame HDR was started with")
-                } else if frame.menu_blur.is_some() {
-                    None // Transient: the pause menu's blur.
-                } else if self.pack_post.as_ref().is_some_and(|p| p.1.is_some()) {
-                    Some("a shaders/ pack's own post passes")
-                } else if self.executor.is_some() && !frame_gen::native_pack_allowed() {
-                    Some("HORIZON_FRAMEGEN_NATIVE_PACK=0")
-                } else if !(self.surface.is_none()
-                    || self.config.usage.contains(wgpu::TextureUsages::COPY_DST))
-                {
-                    Some("the surface cannot be copied to")
-                } else {
-                    None
-                };
+            let reason = if !self.frame_gen.supported {
+                Some("this GPU/backend does not support frame generation compute")
+            } else if self.frame_gen.paused || self.frame_gen.refused || self.frame_gen.no_room {
+                None // Its own state; it said so when it changed.
+            } else if self.hdr.as_ref().is_some_and(|h| !h.layered()) {
+                Some("HDR output without the HUD's layer")
+            } else if self.hdr.is_none()
+                && self.executor.is_none()
+                && self.output.frame.format != self.config.format.remove_srgb_suffix()
+            {
+                Some("the float frame HDR was started with")
+            } else if frame.menu_blur.is_some() {
+                None // Transient: the pause menu's blur.
+            } else if self.pack_post.as_ref().is_some_and(|p| p.1.is_some()) {
+                Some("a shaders/ pack's own post passes")
+            } else if self.executor.is_some() && !frame_gen::native_pack_allowed() {
+                Some("HORIZON_FRAMEGEN_NATIVE_PACK=0")
+            } else if !(self.surface.is_none()
+                || self.config.usage.contains(wgpu::TextureUsages::COPY_DST))
+            {
+                Some("the surface cannot be copied to")
+            } else {
+                None
+            };
             if let Some(reason) = reason
                 && self.frame_gen.logged_refusal.as_deref() != Some(reason)
             {

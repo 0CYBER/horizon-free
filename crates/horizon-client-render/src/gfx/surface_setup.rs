@@ -47,7 +47,15 @@ pub(super) fn set_up_surface(
         )
         .ok_or("surface has no supported configuration")?;
     config.format = surface_format(&caps.formats, config.format);
-    config.view_formats = vec![config.format.remove_srgb_suffix()];
+    let supports_view_formats = adapter
+        .get_downlevel_capabilities()
+        .flags
+        .contains(wgpu::DownlevelFlags::VIEW_FORMATS);
+    config.view_formats = if supports_view_formats {
+        vec![config.format.remove_srgb_suffix()]
+    } else {
+        Vec::new()
+    };
     // Screenshots copy the presented frame back from the swapchain, frame
     // generation's present thread copies its frames in.
     if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {

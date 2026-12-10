@@ -125,7 +125,7 @@ impl Run {
             ..Default::default()
         });
         queue.submit([encoder.finish()]);
-        let mut fg = FrameGen::new();
+        let mut fg = FrameGen::new(true);
         let atlas = of::upload(&device, &queue, [1, 1], &[0; 4]);
         fg.track_entities(&device, &atlas, &[], &[], glam::DVec3::ZERO);
         Some(Self {

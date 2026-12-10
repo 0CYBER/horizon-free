@@ -430,12 +430,23 @@ impl NativePack {
         frame.epochs = (kept.as_ref()).map(|_| super::native_post::kept::Epochs::new(reach));
         check_cancelled(cancel)?;
         // `[displacement]`, unless its option is off; nothing to displace without heights.
+        let compute_supported = device.limits().max_compute_invocations_per_workgroup > 0
+            && device.limits().max_storage_textures_per_shader_stage >= 1;
         let displacement = report
             .manifest
             .displacement
             .as_ref()
             .filter(|d| option_on(constants, d.option.as_ref()))
             .filter(|_| terrain.pbr.is_some())
+            .filter(|_| {
+                if !compute_supported {
+                    log::warn!(
+                        "Horizon native shader: skipping [displacement] because compute shaders \
+                         are unsupported on this GPU/backend"
+                    );
+                }
+                compute_supported
+            })
             .map(|d| {
                 // No more cells than the height maps have texels.
                 let texels = terrain.pbr.map_or(16, |p| p[0].width());

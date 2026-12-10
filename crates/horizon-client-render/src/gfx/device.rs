@@ -648,11 +648,14 @@ async fn open_backend(
                 kind: other.get_info().device_type,
                 presents: surface
                     .as_ref()
-                    .is_some_and(|s| !s.get_capabilities(other).formats.is_empty()),
+                    .is_none_or(|s| !s.get_capabilities(other).formats.is_empty()),
                 tried: tried.contains(&other.get_info()),
             })
             .collect();
-        let Some(next) = pick_adapter(&choices, allow_cpu) else {
+        let next = (tried.len() < others.len())
+            .then(|| pick_adapter(&choices, allow_cpu))
+            .flatten();
+        let Some(next) = next else {
             log::warn!(
                 "Horizon renderer: skipping {} on {name}: {what} ({why}), and no other {name} \
                  adapter can stand in",
@@ -671,16 +674,13 @@ async fn open_backend(
         );
     }
 }
-/// Whether `open_backend` tries another adapter of the backend after `failure`; otherwise the
-/// failure ends the backend. One that can't present to the window gives way (#13493). One whose
-/// device failed to open gives way only on the search's last, software-allowed try:
-/// `request_adapter` hands back the same GPU there, and DirectX 12 tries no other backend
-/// (`device_search`), so without this WARP never stands in for a GPU whose DirectX 12 device
-/// fails to open (#18291).
-fn gives_way(failure: &AdapterFailure, allow_cpu: bool) -> bool {
+/// Whether `open_backend` tries another untried adapter of the backend after `failure`.
+/// One that can't present gives way (#13493), and one whose device failed to open also gives
+/// way so a working integrated GPU (or WARP when `allow_cpu` is true, #18291) can stand in
+/// without looping (`tried` tracks failed adapters).
+fn gives_way(failure: &AdapterFailure, _allow_cpu: bool) -> bool {
     match failure {
-        AdapterFailure::CannotPresent(_) => true,
-        AdapterFailure::Failed(_) => allow_cpu,
+        AdapterFailure::CannotPresent(_) | AdapterFailure::Failed(_) => true,
     }
 }
 /// A surface for `window` (none `offscreen`) and the adapter `open_backend`
@@ -765,16 +765,47 @@ const NO_GPU_DRIVER: &str = "No Vulkan or OpenGL graphics driver found: Horizon 
      (libvulkan.so.1) and a Vulkan driver for your GPU (Mesa's, or NVIDIA's), or OpenGL through EGL";
 #[cfg(test)]
 mod tests {
-    use super::{AdapterFailure, gives_way};
-    /// #18291: on DirectX 12's software-allowed last try a GPU whose device fails to open gives way
-    /// to another adapter (WARP); on the GPU tries it ends the backend as before. One that can't
-    /// present always gives way (#13493).
+    use super::{AdapterChoice, AdapterFailure, gives_way, pick_adapter};
+    /// On a hybrid system, a GPU whose device fails to open (or can't present) gives way to an
+    /// untried hardware adapter (iGPU) on the same backend, or to WARP when `allow_cpu` is true.
+    /// Already-tried adapters are skipped so the search cannot loop.
     #[test]
-    fn a_device_that_fails_to_open_gives_way_only_on_the_software_try() {
-        let failed = || AdapterFailure::Failed("E_INVALIDARG".into());
-        assert!(gives_way(&failed(), true));
-        assert!(!gives_way(&failed(), false));
+    fn failed_or_non_presenting_adapter_gives_way_without_retrying_itself() {
+        let failed = AdapterFailure::Failed("E_INVALIDARG".into());
+        assert!(gives_way(&failed, true));
+        assert!(gives_way(&failed, false));
         let cannot_present = AdapterFailure::CannotPresent("no formats".into());
         assert!(gives_way(&cannot_present, false));
+
+        // Discrete GPU failed (`tried = true`), integrated GPU untried -> picks iGPU.
+        let choices = [
+            AdapterChoice {
+                kind: wgpu::DeviceType::DiscreteGpu,
+                presents: true,
+                tried: true,
+            },
+            AdapterChoice {
+                kind: wgpu::DeviceType::IntegratedGpu,
+                presents: true,
+                tried: false,
+            },
+        ];
+        assert_eq!(pick_adapter(&choices, false), Some(1));
+
+        // Only tried dGPU and a CPU adapter when `allow_cpu = false` -> returns None.
+        let no_other_hw = [
+            AdapterChoice {
+                kind: wgpu::DeviceType::DiscreteGpu,
+                presents: true,
+                tried: true,
+            },
+            AdapterChoice {
+                kind: wgpu::DeviceType::Cpu,
+                presents: true,
+                tried: false,
+            },
+        ];
+        assert_eq!(pick_adapter(&no_other_hw, false), None);
+        assert_eq!(pick_adapter(&no_other_hw, true), Some(1));
     }
 }
