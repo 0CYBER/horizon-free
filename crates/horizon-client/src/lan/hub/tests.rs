@@ -3757,3 +3757,52 @@ fn a_moves_turn_still_counts_while_a_teleport_awaits() {
     assert!(hub.guests[0].awaiting_teleport.is_some());
     assert!(hub.guests[0].left_reason.is_empty());
 }
+
+/// `online_players_named` lists what `online_players` filtered by name lists, in the same order, for every name in
+/// any case, with the players not placed and the fake players left out, and for names nobody has.
+#[test]
+fn online_players_named_is_online_players_filtered_by_name() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| g.placed = true);
+    let rows = [
+        // name, placed, fake
+        ("alice", true, false),
+        ("BOB", true, false),
+        ("Carol", false, false),
+        ("carol", true, false),
+        ("Dave", true, true),
+        ("Alice", true, false),
+        ("bob", true, false),
+    ];
+    for (n, (name, placed, fake)) in rows.into_iter().enumerate() {
+        let conn = n as u32 + 2;
+        let (mut other, _rx) = hub_with_a_guest();
+        let mut guest = other.guests.remove(0);
+        guest.conn = conn;
+        guest.uuid = u128::from(conn);
+        guest.entity_id = conn as i32;
+        guest.name = name.into();
+        guest.placed = placed;
+        if fake {
+            guest.kind = super::super::guest::GuestKind::Fake;
+        }
+        hub.guests.push(guest);
+    }
+    for name in [
+        "bob", "BOB", "Bob", "alice", "ALICE", "carol", "dave", "nobody", "",
+    ] {
+        let named: Vec<u32> = hub.online_players_named(name).map(|g| g.conn).collect();
+        let walked: Vec<u32> = hub
+            .online_players()
+            .filter(|g| g.name.eq_ignore_ascii_case(name))
+            .map(|g| g.conn)
+            .collect();
+        assert_eq!(named, walked, "{name}");
+    }
+    let conns =
+        |name: &str| -> Vec<u32> { hub.online_players_named(name).map(|g| g.conn).collect() };
+    assert_eq!(conns("bob"), [1, 3, 8]);
+    assert_eq!(conns("alice"), [2, 7]);
+    assert_eq!(conns("carol"), [5]);
+    assert!(conns("dave").is_empty());
+}

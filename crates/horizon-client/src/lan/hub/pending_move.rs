@@ -231,7 +231,7 @@ impl Hub {
             glide_support,
             ..
         } = m;
-        self.guests.update(i, |g| {
+        self.guests.update_nameless(i, |g| {
             g.client_is_floating = floating;
             g.hover_excused = hover_excused;
             g.glide_support = glide_support;

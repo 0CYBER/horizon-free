@@ -138,8 +138,13 @@ impl Game<'_> {
         {
             return Some(Target::Player);
         }
-        self.command_players()
-            .find(|g| g.name.eq_ignore_ascii_case(name))
+        // `command_players().find(name)`: the players of that name come from the guests' name index, so a
+        // lookup no longer compares every player's name.
+        let acting = self.lan_acting;
+        self.lan
+            .iter()
+            .flat_map(|h| h.hub.online_players_named(name))
+            .find(|g| Some(g.conn) != acting && self.native_command_player_available(g))
             .map(|g| Target::Guest(g.conn))
             .or_else(|| self.player_nicknamed(name))
     }

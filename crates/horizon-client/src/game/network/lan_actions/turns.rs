@@ -210,13 +210,13 @@ impl Game<'_> {
             let initialized = host
                 .hub
                 .guests
-                .update(i, |guest| super::guest_body::initialize(self.motion, guest));
+                .update_nameless(i, |guest| super::guest_body::initialize(self.motion, guest));
             if !initialized {
                 return Err(TurnRefused::Gone);
             }
         }
         // Refusal must leave canonical records and loan state untouched.
-        let Some(mut motion) = host.hub.guests.update(i, |g| g.motion.take()) else {
+        let Some(mut motion) = host.hub.guests.update_nameless(i, |g| g.motion.take()) else {
             return Err(TurnRefused::Gone);
         };
         host.hub.guests[i].residency.extract();
@@ -251,7 +251,7 @@ impl Game<'_> {
             self.guest_combat.remove(&conn).unwrap_or_default()
         };
         let host_combat = std::mem::replace(&mut self.combat, guest_combat);
-        host.hub.guests.update(i, |g| {
+        host.hub.guests.update_nameless(i, |g| {
             self.potions.swap_player(&mut g.effects, &mut play.potions)
         });
         let g = &host.hub.guests[i];
@@ -293,7 +293,7 @@ impl Game<'_> {
         let (yaw, pitch) = (self.yaw, self.pitch);
         self.yaw = g.yaw;
         self.pitch = g.pitch;
-        host.hub.guests.update(i, |g| {
+        host.hub.guests.update_nameless(i, |g| {
             std::mem::swap(&mut self.inventory, &mut g.inventory);
             std::mem::swap(&mut self.armor, &mut g.armor);
             std::mem::swap(&mut self.location_armor, &mut g.location_armor);
@@ -402,7 +402,7 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             unreachable!("LanHost dropped inside a guest turn; closes are deferred");
         };
-        let simulated = host.hub.guests.update(i, |g| {
+        let simulated = host.hub.guests.update_nameless(i, |g| {
             std::mem::swap(&mut self.ender_items, &mut g.ender_items);
             g.participates_in_player_simulation()
         });
@@ -413,7 +413,7 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             unreachable!("LanHost dropped inside a guest turn; closes are deferred");
         };
-        host.hub.guests.update(i, |g| {
+        host.hub.guests.update_nameless(i, |g| {
             std::mem::swap(&mut self.adv.progress, &mut g.advancements);
             std::mem::swap(&mut self.adv.changed, &mut g.advancements_changed);
             std::mem::swap(&mut self.adv.unlocked, &mut g.recipes_unlocked);
@@ -940,7 +940,7 @@ impl Game<'_> {
         let released_vehicle = host.hub.guests[i]
             .vehicle
             .filter(|id| Some(*id) != guest_vehicle);
-        let (stat_events, name, teleport) = host.hub.guests.update(i, |g| {
+        let (stat_events, name, teleport) = host.hub.guests.update_nameless(i, |g| {
             let mut teleport = None;
             g.attachments = std::mem::replace(&mut self.player_state.attachments, attachments);
             let left_vehicle = g.vehicle.filter(|_| guest_vehicle.is_none());
@@ -1091,7 +1091,7 @@ impl Game<'_> {
         }
         // The turn's previous mode, as `Game::set_mode` kept it: the mode left
         // by the turn's last change, when it changed more than once.
-        host.hub.guests.update(i, |g| {
+        host.hub.guests.update_nameless(i, |g| {
             g.previous_game_mode = turn_previous.map(GameMode::id);
             // The turn's abilities: a mode change made in it set the flags first
             // (`Game::set_mode`), then a mod's writes won, as in vanilla.

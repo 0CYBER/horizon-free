@@ -47,6 +47,13 @@ pub struct GuestList {
     entities: FxHashMap<i32, (usize, u32)>,
     identities: FxHashMap<(u128, u32), usize>,
     uuids: FxHashMap<u128, usize>,
+    /// The rows by [`name_key`] (a hash of the name in ASCII lower case), ascending: the rows a name can match in
+    /// any ASCII case (`PlayerList.getPlayerByName`) without a visit of every row. A lookup checks each row's name,
+    /// so two names with one key cost a comparison, never a wrong answer.
+    names: FxHashMap<u64, Vec<usize>>,
+    /// The key each row is filed under in `names` (as long as `rows`): an edit that renames a row is noticed by
+    /// its name's key no longer being this one.
+    name_keys: Vec<u64>,
     residency: Option<(
         crate::join_seq::residency::Journal,
         fn(&str) -> mod_api::DimensionKey,
@@ -67,6 +74,8 @@ impl Default for GuestList {
             entities: FxHashMap::default(),
             identities: FxHashMap::default(),
             uuids: FxHashMap::default(),
+            names: FxHashMap::default(),
+            name_keys: Vec::new(),
             residency: None,
             layout: AtomicU64::new(LAYOUTS.fetch_add(1, Ordering::Relaxed)),
             has_written: AtomicBool::new(false),
@@ -244,6 +253,23 @@ impl GuestList {
     /// again, including when the callback unwinds. Ordinary state writes do
     /// not scan the collection or rebuild its indexes.
     pub fn update<T>(&mut self, index: usize, update: impl FnOnce(&mut Guest) -> T) -> T {
+        self.update_named(index, true, update)
+    }
+
+    /// [`Self::update`] for an edit that does not write the row's `name` (the closure must not touch it, in place
+    /// or by assignment): the edit's end does not look the name up in the name index again (`follow_rename` hashes
+    /// the name and reads its buffer and its filed key). Everything else is `update`: the same guards, the same
+    /// publication. A debug build checks that the name's key is still the one filed.
+    pub fn update_nameless<T>(&mut self, index: usize, update: impl FnOnce(&mut Guest) -> T) -> T {
+        self.update_named(index, false, update)
+    }
+
+    fn update_named<T>(
+        &mut self,
+        index: usize,
+        rename: bool,
+        update: impl FnOnce(&mut Guest) -> T,
+    ) -> T {
         self.mark_written(index);
         let before = index_fields(&self.rows[index]);
         let registration = self.rows[index].attachments.registration();
@@ -259,6 +285,7 @@ impl GuestList {
             registration,
             dimension,
             released,
+            rename,
         };
         update(&mut edit.list.rows[index])
     }
@@ -453,6 +480,35 @@ impl GuestList {
     pub fn uuid_index(&self, uuid: u128) -> Option<usize> {
         self.uuids.get(&uuid).copied()
     }
+    /// The rows whose name is `name` in any ASCII case (`str::eq_ignore_ascii_case`), ascending: what a walk of
+    /// every row comparing names finds, from the name index.
+    pub fn name_indexes(&self, name: &str) -> impl Iterator<Item = usize> {
+        self.names
+            .get(&name_key(name))
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .copied()
+            .filter(move |&row| self.rows[row].name.eq_ignore_ascii_case(name))
+    }
+    /// Row `index` was edited: when its name's key changed, it moves to its new key in `names`.
+    fn follow_rename(&mut self, index: usize) {
+        let key = name_key(&self.rows[index].name);
+        if key == self.name_keys[index] {
+            return;
+        }
+        let old = std::mem::replace(&mut self.name_keys[index], key);
+        if let Some(rows) = self.names.get_mut(&old) {
+            rows.retain(|&row| row != index);
+            if rows.is_empty() {
+                self.names.remove(&old);
+            }
+        }
+        let rows = self.names.entry(key).or_default();
+        if let Err(at) = rows.binary_search(&index) {
+            rows.insert(at, index);
+        }
+    }
     /// Material player bodies in join order, without visiting connectionless actors.
     pub fn simulation_iter(&self) -> impl Iterator<Item = &Guest> {
         self.simulation_indexed_iter().map(|(_, guest)| guest)
@@ -474,6 +530,9 @@ impl GuestList {
             .entry((guest.uuid, guest.entity_id as u32))
             .or_insert(index);
         self.uuids.entry(guest.uuid).or_insert(index);
+        let key = name_key(&guest.name);
+        self.names.entry(key).or_default().push(index);
+        self.name_keys.push(key);
         if guest.participates_in_player_simulation() {
             self.simulation.push(index);
         }
@@ -535,6 +594,8 @@ impl GuestList {
         self.entities.clear();
         self.identities.clear();
         self.uuids.clear();
+        self.names.clear();
+        self.name_keys.clear();
         self.reset_written();
     }
     pub fn reverse(&mut self) {
@@ -548,6 +609,8 @@ impl GuestList {
         self.entities.clear();
         self.identities.clear();
         self.uuids.clear();
+        self.names.clear();
+        self.name_keys.clear();
         for (index, guest) in self.rows.iter().enumerate() {
             if guest.participates_in_player_simulation() {
                 self.simulation.push(index);
@@ -558,6 +621,9 @@ impl GuestList {
                 .entry((guest.uuid, guest.entity_id as u32))
                 .or_insert(index);
             self.uuids.entry(guest.uuid).or_insert(index);
+            let key = name_key(&guest.name);
+            self.names.entry(key).or_default().push(index);
+            self.name_keys.push(key);
         }
     }
 }
@@ -594,6 +660,28 @@ struct Edit<'a> {
     registration: Option<horizon_mod_runtime::attachments::AttachmentRegistration>,
     dimension: Option<mod_api::DimensionKey>,
     released: bool,
+    /// Whether the edit may have changed the name (false: `update_nameless`, which says it did not).
+    rename: bool,
+}
+/// The key a name is filed under in [`GuestList::names`]: a hash of its bytes in ASCII lower case, so every
+/// spelling `str::eq_ignore_ascii_case` takes for it has the same key. It runs at every row edit, so the lower-cased
+/// name goes to the hasher whole (eight bytes a step) from a stack buffer; a name too long for it (not a
+/// player's) is hashed byte by byte.
+fn name_key(name: &str) -> u64 {
+    use std::hash::Hasher;
+    let mut hash = crate::fast_hash::FxHasher::default();
+    let mut lower = [0u8; 32];
+    if let Some(buf) = lower.get_mut(..name.len()) {
+        buf.copy_from_slice(name.as_bytes());
+        buf.make_ascii_lowercase();
+        hash.write(buf);
+    } else {
+        for byte in name.bytes() {
+            hash.write_u8(byte.to_ascii_lowercase());
+        }
+    }
+    hash.write_usize(name.len());
+    hash.finish()
 }
 fn index_fields(guest: &Guest) -> (u32, u128, i32, bool) {
     (
@@ -642,6 +730,14 @@ impl Drop for Edit<'_> {
         }
         if after != self.before {
             self.list.reindex();
+        } else if self.rename {
+            self.list.follow_rename(self.index);
+        } else {
+            debug_assert_eq!(
+                name_key(&self.list.rows[self.index].name),
+                self.list.name_keys[self.index],
+                "update_nameless changed the name"
+            );
         }
     }
 }
@@ -1218,6 +1314,193 @@ mod tests {
         list.clear();
         check_entities(&list);
         assert_eq!(list.entity_row(10, |_| true), None);
+    }
+
+    /// The rows the name index gives for `name`, and what a walk of every row comparing names finds.
+    fn named(list: &GuestList, name: &str) -> (Vec<usize>, Vec<usize>) {
+        let walked = list
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.name.eq_ignore_ascii_case(name))
+            .map(|(index, _)| index)
+            .collect();
+        (list.name_indexes(name).collect(), walked)
+    }
+
+    /// Every row's name, in any case, and some names nobody has, answered as the walk answers.
+    fn check_names(list: &GuestList) {
+        let mut probes: Vec<String> = list.iter().map(|g| g.name.clone()).collect();
+        probes.extend(list.iter().map(|g| g.name.to_ascii_uppercase()));
+        probes.extend(["nobody".to_owned(), String::new(), "GUEST1".to_owned()]);
+        for probe in &probes {
+            let (indexed, walked) = named(list, probe);
+            assert_eq!(indexed, walked, "{probe}");
+        }
+        assert_eq!(list.name_keys.len(), list.len());
+    }
+
+    /// The name index answers as a walk of every row does, in row order, through every way the rows change:
+    /// joins, the last row leaving and coming back, a row leaving from the middle, retain, insert, replace, swap,
+    /// reverse, renames (in case only, to a new name, to another row's name), an edit of an indexed key, and clear.
+    #[test]
+    fn the_name_index_finds_the_rows_a_walk_finds() {
+        let mut list = GuestList::default();
+        for conn in 0..12_u32 {
+            list.push(guest(conn));
+            check_names(&list);
+        }
+        // Two rows with one name.
+        list.push(guest(3));
+        check_names(&list);
+        let last = list.len() - 1;
+        let back = list.take_for_save(last);
+        check_names(&list);
+        list.push(back);
+        check_names(&list);
+        let _ = list.remove(4);
+        check_names(&list);
+        list.retain(|g| g.conn != 7);
+        check_names(&list);
+        list.insert(1, guest(40));
+        check_names(&list);
+        let _ = list.replace(2, guest(41));
+        check_names(&list);
+        list.swap(0, 3);
+        check_names(&list);
+        list.reverse();
+        check_names(&list);
+        list.update(0, |g| g.name = g.name.to_ascii_uppercase());
+        check_names(&list);
+        list.update(1, |g| g.name = "Renamed".into());
+        check_names(&list);
+        let other = list[2].name.to_ascii_lowercase();
+        list.update(3, |g| g.name = other.clone());
+        check_names(&list);
+        let found: Vec<usize> = list.name_indexes(&other.to_ascii_uppercase()).collect();
+        assert!(found.contains(&2) && found.contains(&3), "{found:?}");
+        list.update(1, |g| g.name.make_ascii_lowercase());
+        check_names(&list);
+        list.update(1, |g| g.name.push('x'));
+        check_names(&list);
+        list.update_all(|g| {
+            if g.conn % 2 == 0 {
+                g.name = format!("All{}", g.conn);
+            }
+        });
+        check_names(&list);
+        list.update(0, |g| {
+            g.conn = 900;
+            g.name = "Moved".into();
+        });
+        check_names(&list);
+        list.clear();
+        check_names(&list);
+        assert!(list.names.is_empty());
+        list.push(guest(1));
+        check_names(&list);
+    }
+
+    /// 10 000 joins, each followed by a lookup of the newcomer by name in another case (every join runs commands
+    /// by name): the newcomer is the only row of its name.
+    #[test]
+    fn ten_thousand_joins_find_each_newcomer_by_name() {
+        let mut list = GuestList::default();
+        for conn in 0..10_000_u32 {
+            list.push(guest(conn));
+            let upper = list[conn as usize].name.to_ascii_uppercase();
+            assert!(list.name_indexes(&upper).eq([conn as usize]));
+        }
+    }
+
+    #[test]
+    fn a_name_has_one_key_in_every_ascii_case() {
+        let long = "L".repeat(40);
+        let names: Vec<&str> = vec![
+            "Notch",
+            "x",
+            "",
+            "Steve_1",
+            "a_name_of_exactly_sixteen",
+            &long,
+        ];
+        for name in &names {
+            assert_eq!(
+                name_key(name),
+                name_key(&name.to_ascii_uppercase()),
+                "{name}"
+            );
+            assert_eq!(
+                name_key(name),
+                name_key(&name.to_ascii_lowercase()),
+                "{name}"
+            );
+        }
+        let keys: std::collections::HashSet<u64> = names.iter().map(|n| name_key(n)).collect();
+        assert_eq!(
+            keys.len(),
+            names.len(),
+            "distinct names have distinct keys here"
+        );
+        // A trailing NUL is another name, not padding.
+        assert_ne!(name_key("ab"), name_key("ab\0"));
+    }
+
+    /// An edit that leaves the name alone (`update_nameless`) writes what `update` writes, with the name index and
+    /// every other index as they were.
+    #[test]
+    fn a_nameless_edit_writes_as_update_does_and_leaves_the_name_index_alone() {
+        let mut nameless = GuestList::default();
+        let mut plain = GuestList::default();
+        for conn in 1..=6_u32 {
+            nameless.push(guest(conn));
+            plain.push(guest(conn));
+        }
+        let write = |g: &mut Guest| {
+            g.sneaking = !g.sneaking;
+            g.input = 33;
+            g.last_action_tick = g.last_action_tick.wrapping_add(7);
+        };
+        for _ in 0..5 {
+            for index in [0, 3, 5] {
+                nameless.update_nameless(index, write);
+                plain.update(index, write);
+            }
+            check_names(&nameless);
+            check_names(&plain);
+            for index in 0..nameless.len() {
+                assert_eq!(nameless[index].sneaking, plain[index].sneaking);
+                assert_eq!(nameless[index].input, plain[index].input);
+                assert_eq!(
+                    nameless[index].last_action_tick,
+                    plain[index].last_action_tick
+                );
+            }
+        }
+        // The indexes still find every row, by connection and name.
+        for (index, guest) in nameless.iter().enumerate() {
+            assert_eq!(nameless.connection_index(guest.conn), Some(index));
+            assert!(
+                nameless
+                    .name_indexes(&guest.name.to_ascii_uppercase())
+                    .any(|row| row == index)
+            );
+        }
+        // A nameless edit is a write all the same.
+        nameless.drain_written(|_, _| {});
+        nameless.update_nameless(1, |g| g.sneaking = !g.sneaking);
+        let mut written = Vec::new();
+        nameless.drain_written(|row, _| written.push(row));
+        assert_eq!(written, [1]);
+    }
+
+    /// An edit that renames a row through `update_nameless` is a mistake the debug build catches.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "update_nameless changed the name")]
+    fn a_nameless_edit_that_renames_is_caught() {
+        let mut list = GuestList::default();
+        list.push(guest(1));
+        list.update_nameless(0, |g| g.name = "Renamed".into());
     }
 
     #[test]
