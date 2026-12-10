@@ -285,7 +285,7 @@ class BranchBuilds(unittest.TestCase):
         ("push", "refs/heads/launcher", None),
         # Another branch, which an expression's case-insensitive == would take for main.
         ("push", "refs/heads/Main", None),
-        ("workflow_dispatch", "refs/heads/MAIN", {"dry_run": True, "force": False}),
+        ("workflow_dispatch", "refs/heads/MAIN", {"dry_run": True, "force": False, "hosted_macos": True}),
         ("push", "refs/heads/launcher-anything", None),
         ("workflow_dispatch", "refs/heads/some-branch", {"dry_run": False, "force": True}),
         ("workflow_dispatch", "refs/heads/some-branch", {"dry_run": True, "force": False}),
@@ -390,13 +390,44 @@ class BranchBuilds(unittest.TestCase):
         self.assertEqual([job["job"] for job in jobs if job["writes"]], [])
         self.assertFalse(any(PUBLISH.search(step["run"]) for job in jobs for step in job["steps"]))
 
+    def test_hosted_macos_keeps_the_release_gates(self):
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                inputs = {"dry_run": dry_run, "force": False, "hosted_macos": False}
+                regular_outputs, regular = run("workflow_dispatch", "refs/heads/main", inputs)
+                outputs, hosted = run("workflow_dispatch", "refs/heads/main", {**inputs, "hosted_macos": True})
+                self.assertEqual(regular_outputs["hosted_macos"], "false")
+                self.assertEqual(outputs, {**regular_outputs, "hosted_macos": "true"})
+                regular = {job["job"]: job for job in regular}
+                hosted = {job["job"]: job for job in hosted}
+                for job_name in ("build macos", "build macos-x64"):
+                    normal_job = regular.pop(job_name)
+                    mac = hosted.pop(job_name)
+                    self.assertEqual(mac["runs_on"], "macos-15")
+                    self.assertEqual(mac["environment"], "")
+                    self.assertEqual(mac["writes"], set())
+                    self.assertEqual(mac["secrets"], BRANCH_SECRETS)
+                    steps = {step["name"]: step for step in mac["steps"]}
+                    normal_steps = {step["name"]: step for step in normal_job["steps"]}
+                    self.assertNotIn("The launcher and its tests, compiled in their turn", steps)
+                    self.assertFalse(any("keychain.sh" in step["run"] for step in mac["steps"]))
+                    self.assertFalse(any(saves_cache(step) for step in mac["steps"]))
+                    self.assertEqual(steps["Smoke test"], normal_steps["Smoke test"])
+                    self.assertEqual(steps["Package"], {
+                        **normal_steps["Package"], "env": {"MACOS_SIGN_IDENTITY": ""},
+                    })
+                self.assertEqual(hosted, regular)
+
     def test_the_workflow_has_no_other_way_in(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         triggers = workflow.get("on", workflow.get(True))
         # A new trigger (tags, workflow_call, pull requests) needs its own cases above.
         self.assertEqual(set(triggers), {"push", "schedule", "workflow_dispatch"})
         self.assertEqual(set(triggers["push"]), {"branches", "paths"})
-        self.assertEqual(set(triggers["workflow_dispatch"]["inputs"]), {"dry_run", "force"})
+        inputs = triggers["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"dry_run", "force", "hosted_macos"})
+        self.assertEqual(inputs["hosted_macos"]["type"], "boolean")
+        self.assertIs(inputs["hosted_macos"]["default"], False)
         for job in workflow["jobs"].values():
             self.assertNotIn("uses", job, "a called workflow is not evaluated here")
 
