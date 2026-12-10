@@ -58,6 +58,10 @@ pub struct ServerProperties {
     pub spawn_protection: i32,
     pub op_permission_level: i32,
     pub function_permission_level: i32,
+    /// Id of the permission handler a mod provides (`permission-handler`); empty selects the
+    /// default handler. An id no mod provides is logged, and every permission query then returns
+    /// `HandlerFailed` and every command usage that asks a node is refused.
+    pub permission_handler: String,
     pub max_tick_time: i64,
     pub max_chained_neighbor_updates: i32,
     pub rate_limit: i32,
@@ -323,6 +327,9 @@ impl ServerProperties {
         let spawn_protection = r.int("spawn-protection", 16);
         let op_permission_level = r.permission("op-permission-level", 4);
         let function_permission_level = r.permission("function-permission-level", 2);
+        // Horizon's own key: read, and kept in the file only when it is there (vanilla writes
+        // 71 lines, and an unset handler adds none).
+        let permission_handler = r.raw("permission-handler").unwrap_or_default();
         let max_tick_time = r.long("max-tick-time", 60_000);
         let max_chained_neighbor_updates = r.int("max-chained-neighbor-updates", 1_000_000);
         let rate_limit = r.int("rate-limit", 0);
@@ -447,6 +454,7 @@ impl ServerProperties {
             spawn_protection,
             op_permission_level,
             function_permission_level,
+            permission_handler,
             max_tick_time,
             max_chained_neighbor_updates,
             rate_limit,
@@ -734,9 +742,22 @@ mod tests {
         assert!(secret.bytes().all(|b| b.is_ascii_alphanumeric()));
         assert!(stored.contains(&format!("\nmanagement-server-secret={secret}\n")));
         assert!(stored.ends_with("\nview-distance=10\nwhite-list=true\n"));
+        // Vanilla's 71 lines: Horizon's `permission-handler` is written only when it is set.
+        assert!(!stored.contains("permission-handler"));
         assert_eq!(stored.lines().count(), 71);
         assert!(p.random_seed);
         assert_eq!(p.seed, 7);
+    }
+    /// A set `permission-handler` is read and kept in the file; an absent one stays absent.
+    #[test]
+    fn a_set_permission_handler_is_read_and_kept() {
+        let mut raw = Properties::default();
+        raw.put("permission-handler", "garden.policy".into());
+        let p = ServerProperties::new(raw, &mut Fixed).unwrap();
+        assert_eq!(p.permission_handler, "garden.policy");
+        let stored = p.stored(0).replace(line_separator(), "\n");
+        assert!(stored.contains("\npermission-handler=garden.policy\n"));
+        assert_eq!(stored.lines().count(), 72);
     }
     #[test]
     fn parses_like_vanilla() {

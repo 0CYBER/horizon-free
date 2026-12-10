@@ -6,3 +6,5 @@ horizon-client game::native_permission_game_tests::operator_level_reads_online_p
 horizon-client game::native_permission_game_tests::a_gather_that_panics_keeps_no_node_and_refuses_every_query lib daily resources
 # horizon-rust/horizon#17822 (permission nodes): the world owner is online at its world's level; the server world reads the prepared 26.3 data.
 horizon-client game::native_permission_game_tests::the_world_owner_is_online_at_the_level_its_world_allows lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a handler gather that panics refuses every query; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_game_tests::a_handler_gather_that_panics_refuses_every_query lib daily resources

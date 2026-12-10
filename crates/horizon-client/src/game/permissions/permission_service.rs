@@ -1,4 +1,4 @@
-//! The permission service: typed node declaration, the handler that answers and queries. It lives
+//! The permission service: typed node declaration, handler selection and queries. It lives
 //! with one open server and answers only server-side; every `PermissionError` it returns is an
 //! explicit refusal, and no refusal falls back to a grant.
 
@@ -12,12 +12,50 @@ use std::{
     sync::Arc,
 };
 
-/// The id of the built-in handler, which answers every node from its default.
+/// The id of the built-in handler, which answers every node from its default. No mod can gather a
+/// handler under this id.
 pub(crate) const DEFAULT_HANDLER_ID: &str = "default";
+
+/// The longest accepted handler id, in bytes.
+const MAX_HANDLER_ID_LEN: usize = 128;
 
 /// The operator level of a player, asked by UUID. `online` is the UUID when the player is on this
 /// server. The game supplies it when the server starts; it reads an online player's live level.
 pub(crate) type LevelSource = Arc<dyn Fn(Option<u128>, u128) -> PermissionLevel + Send + Sync>;
+
+/// Builds a handler from the complete, validated set of declared nodes.
+pub(crate) type HandlerFactory =
+    Box<dyn FnOnce(&[PermissionNode]) -> Box<dyn PermissionHandler> + Send>;
+
+/// What a mod answered to one handler query, and the mod that gave the answer.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ModAnswer {
+    /// The `[mod] id` of the mod that answered.
+    pub(crate) mod_id: String,
+    /// Its answer: the node's typed value, or the explicit error it chose.
+    pub(crate) answer: Result<PermissionValue, PermissionError>,
+}
+
+/// Asks the mods for one query of a handler they provide. The answer names the mod that gave
+/// it; `None` means no mod answered. The game implements it by firing `permission_handler_query`,
+/// which hands the mod the game's own server host, so the service never holds the game.
+/// Side: server.
+pub(crate) trait ModAnswers {
+    /// Asks the mod `provider`, which provided handler `handler`, for `node` (declared with
+    /// `default`), for the player
+    /// `uuid` (`online` is the same UUID when the player is on this server, `None` when offline)
+    /// with the supplied `contexts`. No other mod is called, so none sees the UUID or the contexts.
+    fn answer(
+        &mut self,
+        handler: &str,
+        provider: &str,
+        node: &PermissionNode,
+        default: &NodeDefault,
+        online: Option<u128>,
+        uuid: u128,
+        contexts: &[PermissionContext],
+    ) -> Option<ModAnswer>;
+}
 
 /// The one policy that answers every node of a server. It is `Send` because the service that
 /// holds it lives in the game.
@@ -26,7 +64,9 @@ pub(crate) trait PermissionHandler: Send {
     fn id(&self) -> &str;
 
     /// Answers `node`, declared with `default`, for `uuid` (and `online` when the player is on this
-    /// server). Returns the node's declared type or an explicit error. Side: server.
+    /// server). Returns the node's declared type or an explicit error. A handler a mod provides
+    /// asks `answers`, handing it `default`.
+    /// Side: server.
     fn query(
         &mut self,
         node: &PermissionNode,
@@ -34,17 +74,21 @@ pub(crate) trait PermissionHandler: Send {
         online: Option<u128>,
         uuid: u128,
         contexts: &[PermissionContext],
+        answers: &mut dyn ModAnswers,
     ) -> Result<PermissionValue, PermissionError>;
 }
 
 type NodeKey = (String, PermissionValueType);
 
-/// Declared nodes and the handler of one server. A server owns one, created when it starts and
-/// dropped when it closes.
+/// Declared nodes, gathered handler factories and the selected handler of one server. A server
+/// owns one, created when it starts and dropped when it closes.
 pub(crate) struct PermissionService {
     nodes: BTreeMap<NodeKey, (PermissionNode, NodeDefault)>,
+    factories: BTreeMap<String, HandlerFactory>,
     levels: Option<LevelSource>,
     handler: Option<Box<dyn PermissionHandler>>,
+    /// Gathering has finished: nothing more is declared, whether or not a handler answers.
+    gathered: bool,
 }
 
 impl Default for PermissionService {
@@ -58,8 +102,36 @@ impl PermissionService {
     pub(crate) fn new() -> Self {
         Self {
             nodes: BTreeMap::new(),
+            factories: BTreeMap::new(),
             levels: None,
             handler: None,
+            gathered: false,
+        }
+    }
+
+    /// A service whose setup failed (a duplicate node or handler, or a mod that panicked while
+    /// gathering): gathered, with no handler, so every query is `HandlerFailed`.
+    pub(crate) fn failed() -> Self {
+        let mut service = Self::new();
+        service.mark_setup_failed();
+        service
+    }
+
+    /// Ends gathering with no handler selected: every later query is `HandlerFailed`.
+    pub(crate) fn mark_setup_failed(&mut self) {
+        self.gathered = true;
+        self.factories.clear();
+        self.handler = None;
+    }
+
+    /// Why a query is refused while no handler answers: `NotInitialized` before gathering has
+    /// finished, `HandlerFailed` once it has finished with no handler (the setup failed, or
+    /// `permission-handler` names a handler no mod provides).
+    fn unanswered(&self) -> PermissionError {
+        if self.gathered {
+            PermissionError::HandlerFailed
+        } else {
+            PermissionError::NotInitialized
         }
     }
 
@@ -81,7 +153,7 @@ impl PermissionService {
         node: PermissionNode,
         default: NodeDefault,
     ) -> Result<(), PermissionError> {
-        if self.is_initialized() {
+        if self.gathered {
             return Err(PermissionError::InvalidInput);
         }
         check_node_name(&node.name)?;
@@ -94,45 +166,91 @@ impl PermissionService {
         Ok(())
     }
 
-    /// Ends gathering: builds the built-in handler from the declared nodes and starts answering.
-    /// A second call does nothing.
-    pub(crate) fn finish_gathering(&mut self) {
-        if self.is_initialized() {
+    /// Gathers a handler factory under `id`. Refused after gathering has finished, for an empty or
+    /// over-long id, and for an id already gathered or reserved for the built-in handler.
+    /// Side: server.
+    pub(crate) fn register_handler_factory(
+        &mut self,
+        id: &str,
+        factory: HandlerFactory,
+    ) -> Result<(), PermissionError> {
+        if self.gathered {
+            return Err(PermissionError::InvalidInput);
+        }
+        if id.is_empty() || id.len() > MAX_HANDLER_ID_LEN {
+            return Err(PermissionError::InvalidInput);
+        }
+        if id == DEFAULT_HANDLER_ID || self.factories.contains_key(id) {
+            return Err(PermissionError::DuplicateHandler);
+        }
+        self.factories.insert(id.to_owned(), factory);
+        Ok(())
+    }
+
+    /// Ends gathering: selects the configured factory, or the built-in handler when none is
+    /// configured, builds the handler from the declared nodes and starts answering. A configured
+    /// id no mod gathered is logged by name, and no handler answers: every query is refused, as
+    /// the nodes' commands are. A second call does nothing.
+    pub(crate) fn finish_gathering(&mut self, configured_handler: Option<&str>) {
+        if std::mem::replace(&mut self.gathered, true) {
             return;
         }
-        self.handler = Some(Box::new(DefaultHandler {
-            defaults: self
-                .nodes
-                .iter()
-                .map(|(key, (_, default))| (key.clone(), default.clone()))
-                .collect(),
-            levels: self.levels.clone(),
-        }));
+        let nodes: Vec<PermissionNode> = self.nodes.values().map(|(n, _)| n.clone()).collect();
+        let selected = match configured_handler {
+            None | Some(DEFAULT_HANDLER_ID) => None,
+            Some(id) => match self.factories.remove(id) {
+                Some(factory) => Some(factory),
+                None => {
+                    log::warn!(
+                        "permission-handler \"{id}\" is not gathered: every permission query is refused"
+                    );
+                    self.factories.clear();
+                    return;
+                }
+            },
+        };
+        self.factories.clear();
+        let handler: Box<dyn PermissionHandler> = match selected {
+            Some(factory) => factory(&nodes),
+            None => Box::new(DefaultHandler {
+                defaults: self
+                    .nodes
+                    .iter()
+                    .map(|(key, (_, default))| (key.clone(), default.clone()))
+                    .collect(),
+                levels: self.levels.clone(),
+            }),
+        };
+        self.handler = Some(handler);
     }
 
     /// Answers `node` for `uuid`. `online` is the UUID when the player is on this server; an
-    /// offline UUID is answered too. Refused before initialization, for unregistered nodes
+    /// offline UUID is answered too. Refused before initialization (`NotInitialized`), with no
+    /// handler after it (`HandlerFailed`), for unregistered nodes
     /// (before the handler runs), for bad contexts, and for an answer of another type than the
-    /// node's. A handler's failure or panic is `HandlerFailed`. Side: server.
-    pub(crate) fn query(
+    /// node's. A handler's failure or panic is `HandlerFailed`. A query asked again while one is
+    /// answered never reaches this method: the game refuses it (`native_permissions::run_query`).
+    /// Side: server.
+    pub(crate) fn query_with(
         &mut self,
         node: &PermissionNode,
         online: Option<u128>,
         uuid: u128,
         contexts: &[PermissionContext],
+        answers: &mut dyn ModAnswers,
     ) -> Result<PermissionValue, PermissionError> {
         if !self.is_initialized() {
-            return Err(PermissionError::NotInitialized);
+            return Err(self.unanswered());
         }
         check_contexts(contexts)?;
         let Some((_, default)) = self.nodes.get(&(node.name.clone(), node.value_type)) else {
             return Err(PermissionError::Unregistered);
         };
         let Some(handler) = self.handler.as_mut() else {
-            return Err(PermissionError::NotInitialized);
+            return Err(self.unanswered());
         };
         let answer = catch_unwind(AssertUnwindSafe(|| {
-            handler.query(node, default, online, uuid, contexts)
+            handler.query(node, default, online, uuid, contexts, answers)
         }))
         .unwrap_or(Err(PermissionError::HandlerFailed));
         let value = match answer {
@@ -157,6 +275,18 @@ impl PermissionService {
         Ok(value)
     }
 
+    /// `query_with` for a service whose handler asks no mod, as in the tests.
+    #[cfg(test)]
+    pub(crate) fn query(
+        &mut self,
+        node: &PermissionNode,
+        online: Option<u128>,
+        uuid: u128,
+        contexts: &[PermissionContext],
+    ) -> Result<PermissionValue, PermissionError> {
+        self.query_with(node, online, uuid, contexts, &mut NoMods)
+    }
+
     /// `query` for a node that answers Boolean, refused with `WrongType` for any other node before
     /// the handler runs, as in the tests.
     #[cfg(test)]
@@ -173,6 +303,26 @@ impl PermissionService {
             PermissionValue::Boolean(answer) => Ok(answer),
             _ => Err(PermissionError::WrongType),
         }
+    }
+}
+
+/// Answers nothing, for tests of handlers that never ask a mod.
+#[cfg(test)]
+pub(crate) struct NoMods;
+
+#[cfg(test)]
+impl ModAnswers for NoMods {
+    fn answer(
+        &mut self,
+        _handler: &str,
+        _provider: &str,
+        _node: &PermissionNode,
+        _default: &NodeDefault,
+        _online: Option<u128>,
+        _uuid: u128,
+        _contexts: &[PermissionContext],
+    ) -> Option<ModAnswer> {
+        None
     }
 }
 
@@ -221,6 +371,7 @@ impl PermissionHandler for DefaultHandler {
         online: Option<u128>,
         uuid: u128,
         _contexts: &[PermissionContext],
+        _answers: &mut dyn ModAnswers,
     ) -> Result<PermissionValue, PermissionError> {
         let default = self
             .defaults

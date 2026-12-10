@@ -151,9 +151,10 @@ pub trait PlayersServerHost {
     /// The built-in handler answers from the node's default, a custom one from its own policy.
     /// Online and offline UUIDs are both accepted. Refuses with `Unregistered` for a node that is
     /// not declared, `NotInitialized` before the server has gathered its nodes, and `InvalidInput`
-    /// for too many contexts or a badly named one. A handler's failure is `HandlerFailed`, never a
-    /// grant. Writes nothing, changes no operator level and does not fire
-    /// `permissions_changed`.
+    /// for too many contexts or a badly named one. A handler's failure (including its own
+    /// `NotInitialized` or `Unregistered` for a declared node), a failed setup and a configured
+    /// handler no mod provides are `HandlerFailed`, never a grant. Writes nothing, changes no
+    /// operator level and does not fire `permissions_changed`.
     #[access(WorldOnly)]
     fn permission_query(
         &mut self,

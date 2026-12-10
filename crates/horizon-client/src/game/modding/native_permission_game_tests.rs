@@ -54,7 +54,7 @@ fn admin_node(game: &mut super::Game<'_>) -> mod_api::PermissionNode {
             mod_api::NodeDefault::Level(mod_api::PermissionLevel::Admins),
         )
         .unwrap();
-    service.finish_gathering();
+    service.finish_gathering(None);
     game.permission_service = service;
     node
 }
@@ -89,11 +89,46 @@ fn a_gather_that_panics_keeps_no_node_and_refuses_every_query() {
     .into();
     mod_platform::testing::with_mods(mods, || {
         let mut game = super::native_machines::tests::server_game();
-        game.gather_permission_nodes();
+        game.gather_permission_nodes("");
         let half = mod_api::PermissionNode::new("test.half", mod_api::PermissionValueType::Boolean);
         assert_eq!(
             game.permission_query(&half, 0xb0b, &[]),
-            Err(mod_api::PermissionError::NotInitialized)
+            Err(mod_api::PermissionError::HandlerFailed)
+        );
+    });
+}
+
+/// A server mod that names a permission handler, then panics before it returns.
+struct PanicsWhileNamingAHandler;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for PanicsWhileNamingAHandler {
+    fn permission_gather_handler(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::PermissionGatherHandlerEvent<'_>,
+    ) {
+        event.handlers.push("panicky.policy".to_owned());
+        panic!("a mod's handler gather failed after naming one");
+    }
+}
+
+/// A handler gather that panics part-way leaves the server running and every query refused.
+#[test]
+#[ignore = "daily"]
+fn a_handler_gather_that_panics_refuses_every_query() {
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "panicker",
+        Box::new(PanicsWhileNamingAHandler),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        let mut game = super::native_machines::tests::server_game();
+        game.gather_permission_nodes("panicky.policy");
+        let node = mod_api::PermissionNode::new("test.any", mod_api::PermissionValueType::Boolean);
+        assert_eq!(
+            game.permission_query(&node, 0xb0b, &[]),
+            Err(mod_api::PermissionError::HandlerFailed)
         );
     });
 }

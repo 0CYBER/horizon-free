@@ -1,6 +1,6 @@
 # Permission nodes and handlers: proposed design
 
-**Status: the approved design for arismoko/horizon#1034 (merged in arismoko/horizon#2876); layers 1-4 implemented under #17822, in four stacked pull requests starting at #17831.** Implemented so far: node gathering, the query API through the built-in handler, and `operator_level`. Handler gathering and selection, the command-path requirement, the player command-tree resend and `player_hide_node` are the next layers'. Not implemented yet, and described below as the design's contract only: mod-written default resolvers (a node's default is `NodeDefault` data, an operator level for a Boolean node or a value for any other, not code) and declared typed contexts with serialization contracts (a query checks only the number of contexts and the length of their keys). It does not change sound hooks or existing permissions.
+**Status: the approved design for arismoko/horizon#1034 (merged in arismoko/horizon#2876); layers 1-4 implemented under #17822, in four stacked pull requests starting at #17831.** Implemented so far: the two gather hooks, the query API, `operator_level` and handler selection. The command-path requirement, the player command-tree resend and `player_hide_node` are the next layers'. Not implemented yet, and described below as the design's contract only: mod-written default resolvers (a node's default is `NodeDefault` data, an operator level for a Boolean node or a value for any other, not code) and declared typed contexts with serialization contracts (a query checks only the number of contexts and the length of their keys). It does not change sound hooks or existing permissions.
 
 ## Boundary and existing contracts
 
@@ -21,7 +21,7 @@ Each node declares a mod-written default resolver receiving an optional online p
 On every logical server start, after levels load and before server-starting:
 
 1. Gather handler factories, including the built-in default factory. Duplicate handler ids are errors.
-2. Choose a factory by server configuration. No configured id selects the default. An unknown configured id does not fail startup: it is logged, the default handler still answers queries, and command usages that ask a node are refused (a handler was configured and none was selected).
+2. Choose a factory by server configuration. No configured id selects the default. An unknown configured id does not fail startup: it is logged, every query returns `HandlerFailed`, and command usages that ask a node are refused (a handler was configured and none was selected). A failed setup (a duplicate node or handler, or a panicking gather) does the same.
 3. Gather typed nodes. Duplicate typed nodes or invalid mod input fail registration without panicking.
 4. Create the selected handler from the complete validated node set and publish the service atomically.
 
@@ -77,7 +77,7 @@ These are future tests, not claims of implemented behavior. Run equivalent nativ
 | Query online and offline UUIDs | Resolver receives UUID, optional online handle and contexts. |
 | Supply undeclared contexts; omit declared contexts | Undeclared keys ignored; omissions allowed. |
 | Serialize a declared dynamic context | Typed key's serialization contract preserved. |
-| Configure missing handler id | Default factory chosen with diagnostic. |
+| Configure missing handler id | No handler selected, with a diagnostic: every query is refused. |
 | Duplicate handler ids | Registration error, no partial service. |
 | Observe startup callbacks | Factories, selection, nodes, construction after levels load and before server-starting. |
 | Query before initialization or register late | Refused without panic. |

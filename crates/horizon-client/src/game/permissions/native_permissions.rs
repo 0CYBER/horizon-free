@@ -1,8 +1,9 @@
-//! Permission nodes for server mods: gathering them when a server starts, the host's query, and
-//! dropping the service when the server closes.
+//! Permission nodes for server mods: gathering them and the handler when a server starts, the
+//! host's query with its recursion guard, and dropping the service when the server closes.
 
 use super::Game;
-use super::permission_service::{LevelSource, PermissionService};
+use super::handler::gather_handlers;
+use super::permission_service::{LevelSource, ModAnswer, ModAnswers, PermissionService};
 use mod_api::{
     NodeDefault, PermissionContext, PermissionError, PermissionLevel, PermissionNode,
     PermissionNodes, PermissionValue,
@@ -18,14 +19,36 @@ use std::{
 /// world's operators). The built-in handler reads it before its own operator list.
 type LiveLevels = Arc<Mutex<HashMap<u128, u8>>>;
 
-/// The state of the game's queries: the live operator levels the built-in handler reads.
+/// Whether a query is being answered, so one asked again meanwhile is refused as recursive.
 /// Side: server.
 #[derive(Default)]
 pub(crate) struct QueryState {
+    active: bool,
+    tripped: bool,
     live_levels: LiveLevels,
 }
 
 impl QueryState {
+    /// Starts a query. Refused with `Recursive` while another is being answered, and the
+    /// enclosing query is then refused too when it ends (`leave`).
+    fn enter(&mut self) -> Result<(), PermissionError> {
+        if self.active {
+            self.tripped = true;
+            return Err(PermissionError::Recursive);
+        }
+        self.active = true;
+        Ok(())
+    }
+
+    /// Ends the query `enter` started; a query asked again while it was answered fails it too.
+    fn leave<T>(&mut self, result: Result<T, PermissionError>) -> Result<T, PermissionError> {
+        self.active = false;
+        if std::mem::take(&mut self.tripped) {
+            return Err(PermissionError::Recursive);
+        }
+        result
+    }
+
     /// The built-in handler's operator levels: the level the game resolved for the player being
     /// asked about (`run_query`), the same one `operator_level` gives, then `listed` (the
     /// dedicated server's operator list by UUID), else level 0.
@@ -56,10 +79,10 @@ impl QueryState {
     }
 }
 
-/// What a query needs of the game: its service and query state, and who is online. The game
-/// implements it; the tests do with a fake.
-pub(crate) trait PermissionHost {
-    /// The service and the query state of the open server.
+/// What a query needs of the game: its service and guard, who is online, and the mods' answers.
+/// The game implements it; the tests do with a fake that can ask again from inside an answer.
+pub(crate) trait PermissionHost: ModAnswers {
+    /// The service and the guard of the open server.
     fn permission_parts(&mut self) -> (&mut PermissionService, &mut QueryState);
 
     /// The live operator level of `uuid`, or `None` when the player is not on this server.
@@ -72,8 +95,10 @@ pub(crate) trait PermissionHost {
     }
 }
 
-/// Answers `node` for `uuid` through the server's handler. `online` is `uuid` when the player is
-/// on this server. Side: server.
+/// Answers `node` for `uuid` through the server's selected handler. `online` is `uuid` when the
+/// player is on this server. The service is taken out of the host while it answers, because a mod
+/// handler is handed the host: a query it asks again finds the guard set and fails with
+/// `Recursive`, and so does the enclosing query. Side: server.
 pub(crate) fn run_query<H: PermissionHost>(
     host: &mut H,
     node: &PermissionNode,
@@ -83,8 +108,13 @@ pub(crate) fn run_query<H: PermissionHost>(
     let online = host.online_level(uuid).map(|_| uuid);
     let level = host.operator_level_of(uuid);
     let (service, state) = host.permission_parts();
+    state.enter()?;
     state.set_live_level(uuid, level);
-    service.query(node, online, uuid, contexts)
+    let mut taken = std::mem::take(service);
+    let result = taken.query_with(node, online, uuid, contexts, host);
+    let (service, state) = host.permission_parts();
+    *service = taken;
+    state.leave(result)
 }
 
 /// `run_query` for a Boolean node. Refused with `WrongType` for any other node, before any handler
@@ -159,6 +189,35 @@ fn listed_level(
         .map(|entry| entry.level)
 }
 
+impl ModAnswers for Game<'_> {
+    fn answer(
+        &mut self,
+        handler: &str,
+        provider: &str,
+        node: &PermissionNode,
+        default: &NodeDefault,
+        online: Option<u128>,
+        uuid: u128,
+        contexts: &[PermissionContext],
+    ) -> Option<ModAnswer> {
+        let mut answer = None;
+        self.native_permission_handler_query(mod_api::__private::PermissionHandlerQueryCall {
+            handler,
+            provider,
+            node,
+            default,
+            online: online.is_some(),
+            uuid,
+            contexts,
+            answer: &mut answer,
+        });
+        answer.map(|answered| ModAnswer {
+            mod_id: answered.mod_id.to_owned(),
+            answer: answered.answer,
+        })
+    }
+}
+
 impl PermissionHost for Game<'_> {
     fn permission_parts(&mut self) -> (&mut PermissionService, &mut QueryState) {
         (
@@ -167,7 +226,8 @@ impl PermissionHost for Game<'_> {
         )
     }
 
-    /// A guest still joining counts: it is on the server from its login on. The owner of a
+    /// A guest still joining counts: its first command tree is decided while it is not placed yet,
+    /// and must see the same online state as the command it runs right after. The owner of a
     /// single-player or LAN world (`singleplayer_owner`, which a dedicated server never has) plays
     /// on the host with no guest record: it is online at 4 with commands allowed, else 0, as
     /// `owner_allow_commands` lists it in the world's operators.
@@ -202,11 +262,12 @@ impl PermissionHost for Game<'_> {
 }
 
 impl Game<'_> {
-    /// Gathers this server's permission nodes and starts answering through the built-in handler.
-    /// Asked once per server start, after the operator list is read and before `server_starting`.
-    /// The built-in handler reads an online player's live operator level, else the operator list
-    /// by UUID. Side: server.
-    pub(super) fn gather_permission_nodes(&mut self) {
+    /// Gathers this server's permission nodes and handlers and selects the handler
+    /// `configured_handler` names (`permission-handler`; empty selects the built-in one). Asked
+    /// once per server start, after the operator list is read and before `server_starting`. The
+    /// built-in handler reads an online player's live operator level, else the operator list by
+    /// UUID. Side: server.
+    pub(super) fn gather_permission_nodes(&mut self, configured_handler: &str) {
         let lists = self.server_lists.clone();
         let levels = self
             .permission_query_state
@@ -217,15 +278,37 @@ impl Game<'_> {
             Ok(service) => service,
             Err(error) => {
                 // Two mods declared the same node, or one panicked: the gather failed as a whole,
-                // so the service stays empty and uninitialized, refusing every query.
+                // so no handler is selected and the service stays empty, refusing every query
+                // with `HandlerFailed`.
                 log::error!(
                     "permission nodes were not gathered ({error}): no permission query is answered"
                 );
-                self.permission_service = PermissionService::new();
+                self.permission_service = PermissionService::failed();
                 return;
             }
         };
-        service.finish_gathering();
+        let mut handlers = Vec::new();
+        let named = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.native_permission_gather_handler(&mut handlers)
+        }));
+        if named.is_err() {
+            // A mod panicked while naming its handlers: the server starts with no node kept and
+            // every query refused, instead of stopping.
+            log::error!(
+                "permission handlers were not gathered (a mod panicked): no permission query is answered"
+            );
+            self.permission_service = PermissionService::failed();
+            return;
+        }
+        let gathered: Vec<(&str, &str)> = handlers
+            .iter()
+            .map(|handler| (handler.answer.as_str(), handler.mod_id))
+            .collect();
+        if let Err(error) = gather_handlers(&mut service, &gathered, configured_handler) {
+            log::error!(
+                "permission handlers were not gathered ({error}): no permission query is answered"
+            );
+        }
         self.permission_service = service;
     }
 

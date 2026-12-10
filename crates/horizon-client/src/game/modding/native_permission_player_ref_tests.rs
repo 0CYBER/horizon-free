@@ -26,7 +26,7 @@ fn a_stale_handle_with_the_same_uuid_is_an_unknown_player_and_the_current_one_is
         game.permission_service
             .register_node(node.clone(), NodeDefault::Level(PermissionLevel::All))
             .unwrap();
-        game.permission_service.finish_gathering();
+        game.permission_service.finish_gathering(None);
         let player = game.player(13).unwrap();
         assert_eq!(player.permission_bool(game, &node), Ok(true));
         assert_eq!(

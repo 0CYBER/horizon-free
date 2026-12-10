@@ -110,7 +110,9 @@ pub enum PermissionError {
     WrongType,
     /// The player is not known to this server. Side: server.
     UnknownPlayer,
-    /// The selected handler failed, trapped or panicked. Side: server.
+    /// The selected handler failed, trapped or panicked, or no handler could be selected: the
+    /// setup failed, or `permission-handler` names a handler no mod provides. Never a reason to
+    /// fall back to operator levels. Side: server.
     HandlerFailed,
     /// The query asked for itself while it was being answered. Side: server.
     Recursive,
