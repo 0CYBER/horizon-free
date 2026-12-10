@@ -105,6 +105,11 @@ macro_rules! checks {
             /// The players' kicks by check ([`Strikes`]), relative to the server's folder; empty: kept
             /// only while the server runs.
             pub strikes: String,
+            /// Spare more players vanilla's floating kick, as the Season 3 server did: one standing on a
+            /// happy ghast, a shulker, a boat or a raft, one riding a flying or levitating mount, and one
+            /// whose vehicle rests on a happy ghast or a shulker. The reach it allows is wider than
+            /// vanilla's collision, so it is off by default: the floating kick is then vanilla's.
+            pub lenient_floating: bool,
             $(pub $field: $Config,)*
             /// `[anticheat.recorder]`: windows of play around each flag, written to files.
             pub recorder: RecorderConfig,
@@ -118,6 +123,7 @@ macro_rules! checks {
                     alert_level: 2,
                     log: "logs/anticheat.log".into(),
                     strikes: "anticheat-strikes.json".into(),
+                    lenient_floating: false,
                     $($field: $Config::default(),)*
                     recorder: RecorderConfig::default(),
                 }

@@ -640,13 +640,26 @@ impl Game<'_> {
         // something on its last move (`verticalCollisionBelow` before this one), and nothing but air is
         // around its box grown by 0.0625 and stretched 0.55 down (water holds a boat up). A flying or
         // no-gravity mount, and a server that allows flight, never float: an adult happy ghast is a
-        // flying vehicle (`HappyGhast.isFlyingVehicle`).
+        // flying vehicle (`HappyGhast.isFlyingVehicle`). With `[anticheat] lenient_floating` (off by
+        // default, the Season 3 server's rule) neither does any flying or levitating mount, nor a
+        // vehicle resting on a happy ghast or a shulker.
+        let lenient = self
+            .lan
+            .as_ref()
+            .and_then(|lan| lan.hub.anticheat.as_ref())
+            .is_some_and(|ac| ac.config.lenient_floating);
         let (gravity, never_floats) = match mount {
             Some(i) => {
                 let m = &self.mobs[i];
                 let flying =
                     m.species() == horizon_client::mobs::Species::HappyGhast && !m.is_baby();
-                (0.08, m.no_gravity || flying)
+                (
+                    0.08,
+                    m.no_gravity
+                        || flying
+                        || (lenient
+                            && (m.kind.flags.flying || m.has_effect("minecraft:levitation"))),
+                )
             }
             None => (0.04, false),
         };
@@ -662,6 +675,27 @@ impl Game<'_> {
             corner(true),
             &self.lan.as_ref().unwrap().hub.encoder,
         );
+        let v_min = corner(false);
+        let v_max = corner(true);
+        let vehicle_on_solid_mob = lenient
+            && self.mobs.iter().enumerate().any(|(mi, m)| {
+                if mount == Some(mi) || !m.alive() {
+                    return false;
+                }
+                let (half, top_lo, top_hi) = match m.species() {
+                    horizon_client::mobs::Species::HappyGhast if !m.is_baby() => (2.0, 4.0, 4.0),
+                    horizon_client::mobs::Species::Shulker => (0.5, 1.0, 1.5),
+                    _ => return false,
+                };
+                let v_cx = (v_min[0] + v_max[0]) * 0.5;
+                let v_cz = (v_min[2] + v_max[2]) * 0.5;
+                let v_half = ((v_max[0] - v_min[0]) * 0.5).max((v_max[2] - v_min[2]) * 0.5);
+                let reach = v_half + half;
+                (v_cx - m.position.x).abs() <= reach
+                    && (v_cz - m.position.z).abs() <= reach
+                    && moved_box.min(Axis::Y) >= m.position.y + top_lo - 0.15
+                    && moved_box.min(Axis::Y) <= m.position.y + top_hi + 0.55
+            });
         self.lan.as_mut().unwrap().hub.guests.update(gi, |g| {
             // `ServerChunkCache.move` after `absSnapTo` of the accepted move.
             g.release_tickets();
@@ -670,8 +704,12 @@ impl Game<'_> {
                 &mut g.vehicle_rests,
                 wanted.y < 0.0 && resolved.y != wanted.y,
             );
-            g.vehicle_floating =
-                wanted.y >= -0.03125 && !rested && !allow_flight && !never_floats && no_blocks;
+            g.vehicle_floating = wanted.y >= -0.03125
+                && !rested
+                && !allow_flight
+                && !never_floats
+                && no_blocks
+                && !vehicle_on_solid_mob;
             g.vehicle_gravity = gravity;
             // handleMoveVehicle's `handlePlayerKnownMovement(clientDeltaMovement)`:
             // a rider sends no position of its own, so the move it gave its vehicle

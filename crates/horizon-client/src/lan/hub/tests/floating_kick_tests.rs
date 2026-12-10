@@ -53,6 +53,11 @@ fn a_teleport_or_a_respawn_ends_the_floating_of_the_move_before() {
 
 /// `run` with a level of air, the chunks at (0, 0) and (2, 2) held by the server.
 fn in_air<T>(run: impl FnOnce(&mut TickCtx<'_>) -> T) -> T {
+    in_air_among(&[], run)
+}
+
+/// `in_air` with these entities in the level.
+fn in_air_among<T>(entities: &[EntityState], run: impl FnOnce(&mut TickCtx<'_>) -> T) -> T {
     let (registry, table) = air_only();
     let cached = CachedCollisionRegistry::from_nbt(&table, &registry).unwrap();
     let collision = BlockCollisionRegistry::new(Arc::new(cached)).unwrap();
@@ -66,7 +71,7 @@ fn in_air<T>(run: impl FnOnce(&mut TickCtx<'_>) -> T) -> T {
     run(&mut TickCtx {
         sea_level: 63,
         world: &mut world,
-        entities: &[],
+        entities,
         next_entity: &mut next_entity,
         spawn: [0.5, 64.0, 0.5],
         spawn_angle: [0.0; 2],
@@ -314,4 +319,47 @@ fn an_excused_hover_floats_once_its_deadline_passes_with_no_new_move() {
         let kicked = silent(&mut hub, ctx);
         assert!(kicked - at > 100, "while its chunks came: {kicked}");
     });
+}
+
+#[test]
+fn standing_on_a_shulker_floats_unless_lenient_floating_is_on() {
+    // A survival guest whose feet rest on the top of a shulker (at y 64, one block tall) over air:
+    // vanilla's floating kick as the hub judges it (blocks only) by default, spared with
+    // `[anticheat] lenient_floating`.
+    let shulker = EntityState {
+        kind: "minecraft:shulker".into(),
+        position: [0.5, 64.0, 0.5],
+        ..Default::default()
+    };
+    for (lenient, floating) in [(false, true), (true, false)] {
+        in_air_among(std::slice::from_ref(&shulker), |ctx| {
+            let (mut hub, _rx) = hub_with_a_guest();
+            hub.set_anticheat(horizon_anticheat::Config {
+                lenient_floating: lenient,
+                ..Default::default()
+            });
+            let at = [0.5, 65.0, 0.5];
+            hub.respawn(0, at, None, ctx);
+            hub.guests.update(0, |g| {
+                g.position = at;
+                g.loading = false;
+                g.sent_chunks.insert((0, 0));
+            });
+            let mut events = Vec::new();
+            hub.position_change(
+                0,
+                at,
+                (0.0, 0.0),
+                0,
+                (true, true),
+                Hearing::Heard,
+                ctx,
+                &mut events,
+            );
+            assert_eq!(
+                hub.guests[0].client_is_floating, floating,
+                "lenient_floating {lenient}"
+            );
+        });
+    }
 }

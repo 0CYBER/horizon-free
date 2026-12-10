@@ -15,6 +15,7 @@ alerts = true              # tell online operators (alert_level, default 2) in t
 alert_level = 2
 log = "logs/anticheat.log" # every flag, one line each; "" writes none
 strikes = "anticheat-strikes.json" # each player's kicks by check, kept across restarts
+lenient_floating = false   # true: no floating kick on a happy ghast, shulker, boat or raft (below)
 
 [anticheat.timer]          # each check has a table like this one; every key is optional
 enabled = true             # false turns this check off
@@ -41,6 +42,12 @@ horizon-server checks the section before every start: with a wrong one, `horizon
 start and print the error, which names the key. The game reads it from `server.toml` when it starts
 (`horizon-client --dedicated` run by hand reads the same file from its folder, if there is one); a wrong section
 there turns the anticheat off, with an error in the log.
+
+`lenient_floating = true` spares more players vanilla's floating kick ("Flying is not enabled on this
+server"), as the Season 3 server did: a player whose feet are within reach of the top of a happy ghast, a
+shulker, a boat or a raft, a rider whose mount flies or levitates, and a rider whose vehicle rests on a
+happy ghast or a shulker. Its reach is wider than vanilla's collision with those entities, so it is off by
+default, and the floating kick is then vanilla's. It needs the anticheat on.
 
 ## How a check acts
 
