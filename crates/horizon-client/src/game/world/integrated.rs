@@ -1073,11 +1073,27 @@ impl Game<'_> {
         let owner = launch.owner;
         let published = flags.clone();
         let local_players = flags.clone();
+        let online = horizon_client::lan::OnlineMode::lan();
+        // Services.profileKeySignatureValidator: the integrated server checks its players'
+        // chat keys against the services' keys, so signed chat stays signed when the world
+        // is opened to the LAN. IntegratedServer keeps MinecraftServer.enforceSecureProfile's
+        // false: unsigned chat is still relayed. Offline, no login is the account's profile,
+        // so no chat key could validate and nothing is fetched.
+        let secure_chat = online.is_some().then(|| {
+            Arc::new(horizon_client::lan::SecureChat::new(false, || {
+                use horizon_server_files::profiles;
+                profiles::fetch_profile_key_keys(&profiles::discovery_url()).unwrap_or_else(|e| {
+                    log::error!("{e}");
+                    Vec::new()
+                })
+            }))
+        });
         let net = NetConfig {
             // No network until it is opened to the LAN; the memory connection
             // is not compressed (`Connection.isMemoryConnection`).
             listen: false,
-            online: horizon_client::lan::OnlineMode::lan(),
+            online,
+            secure_chat,
             // Registered local seats share this computer; the vanilla LAN capacity still
             // applies to other connections when the world is published.
             bypasses_limit: Some(Arc::new(move |uuid| {

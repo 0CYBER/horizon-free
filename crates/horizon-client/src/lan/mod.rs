@@ -266,7 +266,7 @@ pub struct NetConfig {
     pub hide_online_players: bool,
     /// server-icon.png (64x64 PNG bytes).
     pub favicon: Option<Vec<u8>>,
-    /// Secure chat (a dedicated server; none on a LAN world).
+    /// Secure chat: a dedicated server's, or a signed-in host's integrated server (not enforced).
     pub secure_chat: Option<Arc<SecureChat>>,
     pub accepts_transfers: bool,
     /// LanServerPinger: announce the world on the local network.
@@ -419,7 +419,7 @@ impl OwnerProfile {
     }
 }
 
-/// A dedicated server's secure chat (DedicatedServer.enforceSecureProfile,
+/// A server's secure chat (DedicatedServer.enforceSecureProfile,
 /// Services.profileKeySignatureValidator): the services' profile-key keys,
 /// fetched in the background from startup and waited for by their first
 /// use, as authlib's RetryableFetch does.
