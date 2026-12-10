@@ -8263,13 +8263,9 @@ impl Game<'_> {
         self.rendered_mobs.set(0);
         let (skinning, hooks) = (self.skinning(), self.mob_render_listened());
         let mob_data = self.res.mob_data();
+        let mob_packs = horizon_client::mobs::render::packs(mob_data);
         // What custom entity model animations read of the frame (only when CEM packs are loaded).
-        if !mob_data
-            .cem
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
-        {
+        if mob_packs.has_cem() {
             horizon_client::mobs::cem_anim::set_frame(horizon_client::mobs::cem_anim::Frame {
                 time: self.world.game_time as f64 + alpha,
                 day_time: self.world.day_time as f64 + alpha,
@@ -8315,7 +8311,8 @@ impl Game<'_> {
                 rays: false,
             };
             if beam.is_none() {
-                let (lo, hi) = super::entity_culling::cull_box(mob, alpha);
+                let (lo, hi) =
+                    horizon_client_gameplay::entity_occlusion::cull_box_with_dims(mob, alpha, w, h);
                 let (lo, hi) = (
                     (lo - camera - glam::DVec3::splat(0.5)).as_vec3(),
                     (hi - camera + glam::DVec3::splat(0.5)).as_vec3(),
@@ -8474,13 +8471,14 @@ impl Game<'_> {
                 let mut frame = self.skin_frame.borrow_mut();
                 let mark = frame.mark();
                 let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame);
-                horizon_client::mobs::render::render_skinned(
+                horizon_client::mobs::render::render_skinned_with_packs(
                     mob,
                     alpha as f32,
                     camera,
                     &lookup,
                     packed,
-                    self.res.mob_data(),
+                    mob_data,
+                    &mob_packs,
                     &worn,
                     hidden,
                     want_parts.then_some(&mut parts),

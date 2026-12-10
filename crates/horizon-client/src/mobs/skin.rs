@@ -14,14 +14,21 @@ use crate::gfx::entity_skin::{SkinFrame, SkinJob, SkinPart, SkinVertex};
 use horizon_assets::item_bake::BakedItemModel;
 use std::sync::Arc;
 
+/// Unique ID for each [`Stored`] model's precomputed pose table.
+static NEXT_STORED_TABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// A stored model: where its vertices start, and per part (pre-order) its
 /// own vertices and the end of its subtree, for the walk.
 struct Stored {
     first: u32,
+    table_id: u64,
     parts: Vec<StoredPart>,
-    /// The model's bounds in its parts' own space, per part: min and max of
-    /// its own vertices (none: no polygons).
-    bounds: Vec<Option<([f32; 3], [f32; 3])>>,
+    /// Deduplicated `putIfAbsent` pose table for `Poses::reset_from_table`.
+    default_keys: Vec<u64>,
+    default_poses: Vec<[f32; 9]>,
+    /// The model's bounds in its parts' own space, per part: precomputed
+    /// `(center, half_extent)` of its own vertices (none: no polygons).
+    bounds: Vec<Option<(glam::Vec3, glam::Vec3)>>,
     /// The model's render type culls back faces (the bat, the baby turtle).
     cull: bool,
 }
@@ -33,6 +40,12 @@ struct StoredPart {
     count: u32,
     /// One past the last part of its subtree.
     end: u32,
+    /// Precomputed `anim::key(&part.name)` for zero-hash fallback lookups.
+    key: u64,
+    /// Slot index inside `Stored::default_keys` / `default_poses` (for direct O(1) lookup).
+    slot: u16,
+    /// Part's rest pose (`part.pose`).
+    pose: [f32; 9],
 }
 
 /// The models on the GPU, by the `Arc` they are drawn from. An entry holds
@@ -77,7 +90,9 @@ const STORE_LIMIT: u32 = 4 << 20;
 
 /// Local rotations repeat across bones, entities and frames. Exact input bits
 /// keep signed zero and animation precision; collisions only replace an entry.
-struct Rotations([Option<Rotation>; 64]);
+/// Slots start pre-filled with the valid identity rotation `[0; 3]`, removing
+/// `Option` tags and avoiding sentinel collisions.
+struct Rotations(Box<[Rotation; 256]>);
 
 #[derive(Clone, Copy)]
 struct Rotation {
@@ -88,34 +103,29 @@ struct Rotation {
 
 impl Default for Rotations {
     fn default() -> Self {
-        Self([None; 64])
+        Self(Box::new(
+            [Rotation {
+                key: [0; 3],
+                matrix: glam::Mat4::IDENTITY,
+                normal: glam::Mat3::IDENTITY,
+            }; 256],
+        ))
     }
 }
 
 impl Rotations {
     #[inline]
     fn get(&mut self, p: [f32; 9]) -> &Rotation {
-        use std::hash::Hasher;
         let key = [p[3].to_bits(), p[4].to_bits(), p[5].to_bits()];
-        // Positive zero produces these exact matrices on both original paths.
-        // Keep it outside the table so a stream of animated misses cannot evict it.
-        if key == [0; 3] {
-            return &Rotation {
-                key: [0; 3],
-                matrix: glam::Mat4::IDENTITY,
-                normal: glam::Mat3::IDENTITY,
-            };
-        }
-        let mut hash = crate::fast_hash::FxHasher::default();
-        // Hash each angle separately: packing two into a u64 makes opposite
-        // signs collide in common mirrored limb poses.
-        for angle in key {
-            hash.write_u32(angle);
-        }
-        let index = hash.finish() as usize & (self.0.len() - 1);
+        // Mix each angle with a distinct odd constant so mirrored limb poses
+        // (opposite signs) spread across buckets without FxHasher loop overhead.
+        let h = key[0].wrapping_mul(0x9E37_79B1)
+            ^ key[1].wrapping_mul(0x85EB_CA77)
+            ^ key[2].wrapping_mul(0xC2B2_AE3D);
+        let index = ((h ^ (h >> 16)) as usize) & 255;
         let slot = &mut self.0[index];
-        if slot.as_ref().is_none_or(|rotation| rotation.key != key) {
-            *slot = Some(Rotation {
+        if slot.key != key {
+            *slot = Rotation {
                 key,
                 matrix: glam::Mat4::from_quat(glam::Quat::from_euler(
                     glam::EulerRot::ZYX,
@@ -124,9 +134,9 @@ impl Rotations {
                     p[3],
                 )),
                 normal: ModelNormals::rotation(p[3], p[4], p[5]),
-            });
+            };
         }
-        slot.as_ref().unwrap()
+        slot
     }
 }
 
@@ -158,6 +168,19 @@ impl SkinModels {
         frame.new_model.clear();
         frame.base = 0;
         frame.reset = true;
+    }
+
+    /// Returns the precomputed `Poses` reset table for `model` when it is
+    /// already stored on the GPU, avoiding tree traversal and part-name hashing.
+    #[inline]
+    pub(crate) fn cached_default_poses(
+        &self,
+        model: &Arc<Part>,
+    ) -> Option<(u64, &[u64], &[[f32; 9]])> {
+        let key = Arc::as_ptr(model) as usize;
+        let (_, stored) = self.stored.get(&key)?;
+        let stored = stored.as_ref()?;
+        Some((stored.table_id, &stored.default_keys, &stored.default_poses))
     }
 
     fn entry(
@@ -288,19 +311,36 @@ fn flatten(model: &Part, first: u32, out: &mut Vec<SkinVertex>) -> Option<Stored
     let start = out.len();
     let mut parts = Vec::new();
     let mut bounds = Vec::new();
+    let mut default_keys = Vec::new();
+    let mut default_poses = Vec::new();
     fn walk(
         part: &Part,
         start: usize,
         out: &mut Vec<SkinVertex>,
         parts: &mut Vec<StoredPart>,
-        bounds: &mut Vec<Option<([f32; 3], [f32; 3])>>,
+        bounds: &mut Vec<Option<(glam::Vec3, glam::Vec3)>>,
+        default_keys: &mut Vec<u64>,
+        default_poses: &mut Vec<[f32; 9]>,
     ) -> bool {
         let index = parts.len();
         let own = (out.len() - start) as u32;
+        let k = super::anim::key(&part.name);
+        let slot = match default_keys.iter().position(|&x| x == k) {
+            Some(pos) => pos,
+            None => {
+                let pos = default_keys.len();
+                default_keys.push(k);
+                default_poses.push(part.pose);
+                pos
+            }
+        };
         parts.push(StoredPart {
             first: own,
             count: 0,
             end: 0,
+            key: k,
+            slot: u16::try_from(slot).unwrap_or(u16::MAX),
+            pose: part.pose,
         });
         bounds.push(None);
         let mut lo = [f32::INFINITY; 3];
@@ -325,23 +365,49 @@ fn flatten(model: &Part, first: u32, out: &mut Vec<SkinVertex>) -> Option<Stored
         }
         parts[index].count = (out.len() - start) as u32 - own;
         if !part.polygons.is_empty() {
-            bounds[index] = Some((lo, hi));
+            let lo = glam::Vec3::from_array(lo);
+            let hi = glam::Vec3::from_array(hi);
+            bounds[index] = Some(((lo + hi) * 0.5, (hi - lo) * 0.5));
         }
         for child in &part.children {
-            if !walk(child, start, out, parts, bounds) {
+            if !walk(
+                child,
+                start,
+                out,
+                parts,
+                bounds,
+                default_keys,
+                default_poses,
+            ) {
                 return false;
             }
         }
         parts[index].end = parts.len() as u32;
         true
     }
-    if !walk(model, start, out, &mut parts, &mut bounds) {
+    if !walk(
+        model,
+        start,
+        out,
+        &mut parts,
+        &mut bounds,
+        &mut default_keys,
+        &mut default_poses,
+    ) {
         out.truncate(start);
         return None;
     }
+    let table_id = if default_keys.len() <= u16::MAX as usize {
+        NEXT_STORED_TABLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    } else {
+        0
+    };
     Some(Stored {
         first,
+        table_id,
         parts,
+        default_keys,
+        default_poses,
         bounds,
         cull: has_cull(model),
     })
@@ -464,11 +530,13 @@ impl<'a> Skin<'a> {
             self.frame.parts.len() + stored.parts.len(),
             bytemuck::Zeroable::zeroed(),
         );
+        let direct = stored.table_id != 0 && poses.table_id() == stored.table_id;
         if cache_enabled {
             let mut walk = CachedWalk {
                 rotations,
                 stored,
                 poses,
+                direct,
                 parts: &mut self.frame.parts[first_part as usize..],
                 jobs: &mut self.frame.jobs,
                 vertices: &mut self.frame.vertices,
@@ -482,6 +550,7 @@ impl<'a> Skin<'a> {
             let mut walk = Walk {
                 stored,
                 poses,
+                direct,
                 parts: &mut self.frame.parts[first_part as usize..],
                 jobs: &mut self.frame.jobs,
                 vertices: &mut self.frame.vertices,
@@ -529,6 +598,7 @@ impl Paint {
 struct Walk<'a> {
     stored: &'a Stored,
     poses: &'a Poses,
+    direct: bool,
     parts: &'a mut [SkinPart],
     jobs: &'a mut Vec<SkinJob>,
     vertices: &'a mut u32,
@@ -545,9 +615,20 @@ impl Walk<'_> {
     fn part(&mut self, part: &Part, base: glam::Mat4, normals: ModelNormals) {
         let index = self.index;
         let stored = self.stored.parts[index as usize];
-        let p = self.poses.pose(part);
+        let (p, hidden) = if self.direct {
+            let slot = stored.slot as usize;
+            (
+                self.poses.value_at(slot),
+                self.poses.is_hidden_slot(slot, stored.key),
+            )
+        } else {
+            (
+                self.poses.pose_by_key(stored.key, stored.pose),
+                self.poses.is_hidden_key(stored.key),
+            )
+        };
         let m = super::render::posed(base, p);
-        if self.poses.is_hidden(part) || p[6] == 0.0 && p[7] == 0.0 && p[8] == 0.0 {
+        if hidden || p[6] == 0.0 && p[7] == 0.0 && p[8] == 0.0 {
             // The whole subtree is left out.
             self.index = stored.end;
             return;
@@ -566,12 +647,15 @@ impl Walk<'_> {
             matrix: m.to_cols_array(),
             normal: n.to_cols_array(),
         };
-        if !self.poses.skips(part) && stored.count > 0 {
+        let skipped = if self.direct {
+            self.poses.is_skipped_slot(stored.slot as usize, stored.key)
+        } else {
+            self.poses.is_skipped_key(stored.key)
+        };
+        if !skipped && stored.count > 0 {
             self.emit(stored);
-            if let Some((lo, hi)) = self.stored.bounds[index as usize] {
-                let (lo, hi) = (glam::Vec3::from_array(lo), glam::Vec3::from_array(hi));
-                let center = m.transform_point3((lo + hi) * 0.5);
-                let half = (hi - lo) * 0.5;
+            if let Some((center_local, half)) = self.stored.bounds[index as usize] {
+                let center = m.transform_point3(center_local);
                 let r = glam::Mat3::from_mat4(m);
                 let extent =
                     r.x_axis.abs() * half.x + r.y_axis.abs() * half.y + r.z_axis.abs() * half.z;
@@ -617,6 +701,7 @@ struct CachedWalk<'a> {
     stored: &'a Stored,
     rotations: &'a mut Rotations,
     poses: &'a Poses,
+    direct: bool,
     parts: &'a mut [SkinPart],
     jobs: &'a mut Vec<SkinJob>,
     vertices: &'a mut u32,
@@ -633,15 +718,36 @@ impl CachedWalk<'_> {
     fn part(&mut self, part: &Part, base: glam::Mat4, normals: ModelNormals) {
         let index = self.index;
         let stored = self.stored.parts[index as usize];
-        let p = self.poses.pose(part);
-        if self.poses.is_hidden(part) || p[6] == 0.0 && p[7] == 0.0 && p[8] == 0.0 {
+        let (p, hidden) = if self.direct {
+            let slot = stored.slot as usize;
+            (
+                self.poses.value_at(slot),
+                self.poses.is_hidden_slot(slot, stored.key),
+            )
+        } else {
+            (
+                self.poses.pose_by_key(stored.key, stored.pose),
+                self.poses.is_hidden_key(stored.key),
+            )
+        };
+        if hidden || p[6] == 0.0 && p[7] == 0.0 && p[8] == 0.0 {
             // The whole subtree is left out.
             self.index = stored.end;
             return;
         }
-        let rotation = self.rotations.get(p);
-        let m = super::render::posed_rotated(base, p, rotation.matrix);
-        let normals = normals.part_rotated(p, rotation.normal);
+        let identity_rot = (p[3].to_bits() | p[4].to_bits() | p[5].to_bits()) == 0;
+        let (m, normals) = if identity_rot {
+            (
+                super::render::posed_rotated(base, p, glam::Mat4::IDENTITY, true),
+                normals.part_rotated(p, glam::Mat3::IDENTITY, true),
+            )
+        } else {
+            let rotation = self.rotations.get(p);
+            (
+                super::render::posed_rotated(base, p, rotation.matrix, false),
+                normals.part_rotated(p, rotation.normal, false),
+            )
+        };
         let n = if normals.trusted {
             normals.matrix
         } else {
@@ -655,12 +761,15 @@ impl CachedWalk<'_> {
             matrix: m.to_cols_array(),
             normal: n.to_cols_array(),
         };
-        if !self.poses.skips(part) && stored.count > 0 {
+        let skipped = if self.direct {
+            self.poses.is_skipped_slot(stored.slot as usize, stored.key)
+        } else {
+            self.poses.is_skipped_key(stored.key)
+        };
+        if !skipped && stored.count > 0 {
             self.emit(stored);
-            if let Some((lo, hi)) = self.stored.bounds[index as usize] {
-                let (lo, hi) = (glam::Vec3::from_array(lo), glam::Vec3::from_array(hi));
-                let center = m.transform_point3((lo + hi) * 0.5);
-                let half = (hi - lo) * 0.5;
+            if let Some((center_local, half)) = self.stored.bounds[index as usize] {
+                let center = m.transform_point3(center_local);
                 let r = glam::Mat3::from_mat4(m);
                 let extent =
                     r.x_axis.abs() * half.x + r.y_axis.abs() * half.y + r.z_axis.abs() * half.z;
@@ -744,17 +853,11 @@ mod tests {
                 paint.overlay,
                 &mut expected,
             );
-            let before = models
-                .rotations
-                .0
-                .map(|entry| entry.map(|rotation| rotation.key));
+            let before: Vec<_> = models.rotations.0.iter().map(|r| r.key).collect();
             models.set_rotation_cache_enabled(enabled);
             models.begin(&mut frame, store.len() as u32);
             assert!(Skin::new(&mut models, &mut frame).draw(&model, base, &poses, paint));
-            let after = models
-                .rotations
-                .0
-                .map(|entry| entry.map(|rotation| rotation.key));
+            let after: Vec<_> = models.rotations.0.iter().map(|r| r.key).collect();
             if enabled {
                 assert_ne!(before, after, "enabled cache must record the new rotation");
             } else {

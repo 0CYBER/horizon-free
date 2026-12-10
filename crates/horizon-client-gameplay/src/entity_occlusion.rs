@@ -480,6 +480,15 @@ fn grown_box(
 /// position, including renderer-specific growth for mirrors, riders and heads.
 pub fn cull_box(mob: &horizon_client::mobs::Mob, alpha: f64) -> (glam::DVec3, glam::DVec3) {
     let (width, height, _) = mob.dims();
+    cull_box_with_dims(mob, alpha, width, height)
+}
+
+pub fn cull_box_with_dims(
+    mob: &horizon_client::mobs::Mob,
+    alpha: f64,
+    width: f64,
+    height: f64,
+) -> (glam::DVec3, glam::DVec3) {
     let grow = CullGrow::of(
         mob.species(),
         height,

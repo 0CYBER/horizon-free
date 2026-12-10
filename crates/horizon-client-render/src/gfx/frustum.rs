@@ -19,18 +19,22 @@ pub trait Cull {
     }
 }
 impl Cull for Frustum {
+    #[inline]
     fn intersects(&self, min: Vec3, max: Vec3) -> bool {
         Frustum::intersects(self, min, max)
     }
+    #[inline]
     fn contains(&self, min: Vec3, max: Vec3) -> bool {
         Frustum::contains(self, min, max)
     }
 }
 impl Cull for Frusta {
+    #[inline]
     fn intersects(&self, min: Vec3, max: Vec3) -> bool {
         self.0.intersects(min, max) || self.1.is_some_and(|f| f.intersects(min, max))
     }
     /// Entirely inside one of them is entirely inside the union.
+    #[inline]
     fn contains(&self, min: Vec3, max: Vec3) -> bool {
         self.0.contains(min, max) || self.1.is_some_and(|f| f.contains(min, max))
     }

@@ -9739,24 +9739,44 @@ impl Renderer {
             }
             section_visibility(uploaded.get(&key), fade_ms, now)
         };
-        self.origins.extend(
-            visible
-                .iter()
-                .map(|v| {
-                    let code = fade_code(sections.get(v.slot), &v.key);
-                    section_instance(v.origin, code, visibility(v.key))
-                })
-                .chain(visible_lods.iter().map(|v| lod::instance(v.origin, v.fade)))
-                .chain(
-                    shadow_visible
-                        .iter()
-                        .map(|v| section_instance(v.origin, 0, visibility(v.key))),
-                )
-                .chain(self.world_views.sections.sections().map(|v| {
-                    let code = fade_code(sections.get(v.slot), &v.key);
-                    section_instance(v.origin, code, visibility(v.key))
-                })),
+        self.origins.reserve(
+            visible.len()
+                + visible_lods.len()
+                + shadow_visible.len()
+                + self.world_views.sections.sections().size_hint().0,
         );
+        if !fading_in && !fading_over_lods {
+            for v in &visible {
+                self.origins.push(section_instance(v.origin, 0, 1.0));
+            }
+            for v in &visible_lods {
+                self.origins.push(lod::instance(v.origin, v.fade));
+            }
+            for v in &shadow_visible {
+                self.origins.push(section_instance(v.origin, 0, 1.0));
+            }
+            for v in self.world_views.sections.sections() {
+                self.origins.push(section_instance(v.origin, 0, 1.0));
+            }
+        } else {
+            for v in &visible {
+                let code = fade_code(sections.get(v.slot), &v.key);
+                self.origins
+                    .push(section_instance(v.origin, code, visibility(v.key)));
+            }
+            for v in &visible_lods {
+                self.origins.push(lod::instance(v.origin, v.fade));
+            }
+            for v in &shadow_visible {
+                self.origins
+                    .push(section_instance(v.origin, 0, visibility(v.key)));
+            }
+            for v in self.world_views.sections.sections() {
+                let code = fade_code(sections.get(v.slot), &v.key);
+                self.origins
+                    .push(section_instance(v.origin, code, visibility(v.key)));
+            }
+        }
         if !self.origins.is_empty() {
             self.uploads.buffer(
                 &mut encoder,
@@ -9892,6 +9912,49 @@ impl Renderer {
             };
             let instances = u32::from(first_phase);
             let mut indices = 0;
+            if !split_solid {
+                let start = draws.len();
+                facing_runs_from(
+                    &s.sides,
+                    eye,
+                    mirror_low,
+                    v.origin,
+                    Quads::All,
+                    |first, quads| {
+                        indices += quads * 6;
+                        let base = s.solid_base() + first * 4;
+                        draws.push([quads * 6, instances, 0, base, i as u32]);
+                        pages.push((s.page, None));
+                    },
+                );
+                let len = draws.len() - start;
+                if first_phase {
+                    opaque_draws += len;
+                    self.solid_runs
+                        .push_in(0, v.distance, s.page, start, len, [0; 3]);
+                    if let Some(c) = &mut cull {
+                        c.drawn(
+                            i,
+                            v.slot,
+                            indices,
+                            cull::section_box(self.sections.bounds(v.slot)),
+                        );
+                    }
+                } else if let Some(c) = &mut cull
+                    && let Some(test) = c.deferred(
+                        i,
+                        v.slot,
+                        len,
+                        indices,
+                        cull::section_box(self.sections.bounds(v.slot)),
+                    )
+                {
+                    phase2_opaque += len;
+                    self.phase2_runs
+                        .push_in(0, v.distance, s.page, start, len, [test, 0, 0]);
+                }
+                continue;
+            }
             let parts = parts(fade_code(s, &v.key) != 0);
             // Each part's (group, first draw, draws).
             let mut runs = [(0, 0, 0); 2];
@@ -14430,6 +14493,7 @@ fn facing_runs(sides: &Sides, eye: Option<Vec3>, origin: [f32; 3], draw: impl Fn
 }
 /// `facing_runs` for the eye and, with `low`, every eye straight below it down to that
 /// camera-relative height (the water mirror's eye).
+#[inline]
 fn facing_runs_from(
     sides: &Sides,
     eye: Option<Vec3>,

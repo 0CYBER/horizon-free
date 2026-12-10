@@ -17,59 +17,186 @@ impl Frustum {
         });
         Self { planes }
     }
+    /// Evaluates the four planes `[p0, p1, p2, p3]` against the box corners chosen
+    /// by each plane normal's sign (`positive_for_ge == true` picks `max` for `n >= 0`,
+    /// `false` picks `min` for `n >= 0`). Matches `p.truncate().dot(v) + p.w` bit-for-bit.
+    #[inline(always)]
+    fn eval4(planes: [Vec4; 4], min: Vec3, max: Vec3, positive_for_ge: bool) -> Vec4 {
+        let t = glam::Mat4::from_cols(planes[0], planes[1], planes[2], planes[3]).transpose();
+        let (nx, ny, nz, w) = (t.x_axis, t.y_axis, t.z_axis, t.w_axis);
+        let (hi_x, lo_x) = if positive_for_ge {
+            (Vec4::splat(max.x), Vec4::splat(min.x))
+        } else {
+            (Vec4::splat(min.x), Vec4::splat(max.x))
+        };
+        let (hi_y, lo_y) = if positive_for_ge {
+            (Vec4::splat(max.y), Vec4::splat(min.y))
+        } else {
+            (Vec4::splat(min.y), Vec4::splat(max.y))
+        };
+        let (hi_z, lo_z) = if positive_for_ge {
+            (Vec4::splat(max.z), Vec4::splat(min.z))
+        } else {
+            (Vec4::splat(min.z), Vec4::splat(max.z))
+        };
+        let vx = Vec4::select(nx.cmpge(Vec4::ZERO), hi_x, lo_x);
+        let vy = Vec4::select(ny.cmpge(Vec4::ZERO), hi_y, lo_y);
+        let vz = Vec4::select(nz.cmpge(Vec4::ZERO), hi_z, lo_z);
+        (((nx * vx) + (ny * vy)) + (nz * vz)) + w
+    }
+    /// Evaluates the four planes `[p0, p1, p2, p3]` at `point`.
+    #[inline(always)]
+    fn eval4_point(planes: [Vec4; 4], point: Vec3) -> Vec4 {
+        let t = glam::Mat4::from_cols(planes[0], planes[1], planes[2], planes[3]).transpose();
+        let (nx, ny, nz, w) = (t.x_axis, t.y_axis, t.z_axis, t.w_axis);
+        (((nx * Vec4::splat(point.x)) + (ny * Vec4::splat(point.y))) + (nz * Vec4::splat(point.z)))
+            + w
+    }
     /// Whether the camera-relative box `min..max` is at least partly inside.
+    #[inline]
     pub fn intersects(&self, min: Vec3, max: Vec3) -> bool {
-        !self.planes.iter().any(|p| {
-            let sign = p.truncate().cmpge(Vec3::ZERO);
-            let v = Vec3::select(sign, max, min);
-            p.truncate().dot(v) + p.w < 0.0
-        })
+        let d03 = Self::eval4(
+            [
+                self.planes[0],
+                self.planes[1],
+                self.planes[2],
+                self.planes[3],
+            ],
+            min,
+            max,
+            true,
+        );
+        if d03.cmplt(Vec4::ZERO).any() {
+            return false;
+        }
+        let d45 = Self::eval4(
+            [
+                self.planes[4],
+                self.planes[5],
+                self.planes[4],
+                self.planes[5],
+            ],
+            min,
+            max,
+            true,
+        );
+        !d45.cmplt(Vec4::ZERO).any()
     }
     /// Whether a camera-relative sphere is at least partly inside. Frustum
     /// planes are normalized, so each test needs only one dot product and a
     /// radius comparison.
+    #[inline]
     pub fn intersects_sphere(&self, center: Vec3, radius: f32) -> bool {
         if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
             return true;
         }
-        !self
-            .planes
-            .iter()
-            .any(|plane| plane.truncate().dot(center) + plane.w < -radius)
+        let limit = Vec4::splat(-radius);
+        let d03 = Self::eval4_point(
+            [
+                self.planes[0],
+                self.planes[1],
+                self.planes[2],
+                self.planes[3],
+            ],
+            center,
+        );
+        if d03.cmplt(limit).any() {
+            return false;
+        }
+        let d45 = Self::eval4_point(
+            [
+                self.planes[4],
+                self.planes[5],
+                self.planes[4],
+                self.planes[5],
+            ],
+            center,
+        );
+        !d45.cmplt(limit).any()
     }
     /// Depth clip planes alone: X/Y projection jitter cannot change this test.
     /// Retaining side-of-screen geometry makes this safe before TAA selects a phase.
+    #[inline]
     pub fn intersects_depth(&self, min: Vec3, max: Vec3) -> bool {
         if !min.is_finite() || !max.is_finite() || !min.cmple(max).all() {
             return true;
         }
-        !self.planes[4..].iter().any(|p| {
-            let sign = p.truncate().cmpge(Vec3::ZERO);
-            let v = Vec3::select(sign, max, min);
-            p.truncate().dot(v) + p.w < 0.0
-        })
+        let d45 = Self::eval4(
+            [
+                self.planes[4],
+                self.planes[5],
+                self.planes[4],
+                self.planes[5],
+            ],
+            min,
+            max,
+            true,
+        );
+        !d45.cmplt(Vec4::ZERO).any()
     }
     /// Whether the camera-relative box `min..max` is entirely inside. Then
     /// `intersects` accepts every box within it: each plane's distance only
     /// grows from this box's nearest corner to the inner box's farthest, and
     /// rounding keeps that order.
+    #[inline]
     pub fn contains(&self, min: Vec3, max: Vec3) -> bool {
-        self.planes.iter().all(|p| {
-            let sign = p.truncate().cmpge(Vec3::ZERO);
-            let v = Vec3::select(sign, min, max);
-            p.truncate().dot(v) + p.w >= 0.0
-        })
+        let d03 = Self::eval4(
+            [
+                self.planes[0],
+                self.planes[1],
+                self.planes[2],
+                self.planes[3],
+            ],
+            min,
+            max,
+            false,
+        );
+        if !d03.cmpge(Vec4::ZERO).all() {
+            return false;
+        }
+        let d45 = Self::eval4(
+            [
+                self.planes[4],
+                self.planes[5],
+                self.planes[4],
+                self.planes[5],
+            ],
+            min,
+            max,
+            false,
+        );
+        d45.cmpge(Vec4::ZERO).all()
     }
     /// Whether the camera-relative `point` is on or inside every plane (vanilla's
     /// `Frustum.pointInFrustum`). A point that is not finite is kept: a test that cannot
     /// tell must not hide the particle.
+    #[inline]
     pub fn contains_point(&self, point: Vec3) -> bool {
         if !point.is_finite() {
             return true;
         }
-        self.planes
-            .iter()
-            .all(|plane| plane.truncate().dot(point) + plane.w >= 0.0)
+        let d03 = Self::eval4_point(
+            [
+                self.planes[0],
+                self.planes[1],
+                self.planes[2],
+                self.planes[3],
+            ],
+            point,
+        );
+        if !d03.cmpge(Vec4::ZERO).all() {
+            return false;
+        }
+        let d45 = Self::eval4_point(
+            [
+                self.planes[4],
+                self.planes[5],
+                self.planes[4],
+                self.planes[5],
+            ],
+            point,
+        );
+        d45.cmpge(Vec4::ZERO).all()
     }
     /// The same frustum seen from a camera moved `blocks` back along the view direction
     /// (vanilla's `Frustum.offset`): the sides open up near the camera and the near plane

@@ -2,7 +2,6 @@
 //! (quadrupeds, humanoids, creepers, spiders, chickens...) applied to a map of
 //! part poses before the model is drawn.
 use super::{Mob, Part, keyframes::AnimationState, living::wrap};
-use crate::fast_hash::{FxHashMap, FxHashSet};
 use crate::first_person::SwingAnimation;
 use horizon_core::geometry::trig::Mth;
 use horizon_core::use_animation::UseAnimation;
@@ -120,23 +119,67 @@ pub(crate) fn key(name: &str) -> u64 {
     h.finish()
 }
 /// Part poses for one draw, keyed by part name.
-#[derive(Clone, Default)]
+///
+/// Vanilla mob models have ~6–25 parts, so storing parallel dense vectors keeps
+/// the entire key table in 1–2 cache lines and avoids hash-table probing and
+/// clearing on every mob each frame.
+#[derive(Default)]
 pub struct Poses {
-    map: FxHashMap<u64, [f32; 9]>,
+    keys: Vec<u64>,
+    values: Vec<[f32; 9]>,
+    /// Non-zero when `keys` matches a `skin::Stored` model's precomputed slot
+    /// order, enabling O(1) indexed reads during GPU skinning walks.
+    table_id: u64,
     dummy: [f32; 9],
     /// Parts with `skipDraw` set: their own cubes are not drawn, children are.
-    skipped: FxHashSet<u64>,
+    /// Slots `< 64` live in `skipped_mask`; higher slots or keys absent from
+    /// `keys` spill to `skipped_overflow`.
+    skipped_mask: u64,
+    skipped_overflow: Vec<u64>,
     /// Parts with `visible` cleared: neither they nor their children draw.
-    hidden: FxHashSet<u64>,
+    /// Slots `< 64` live in `hidden_mask`; higher slots spill to `hidden_overflow`.
+    hidden_mask: u64,
+    hidden_overflow: Vec<u64>,
     /// Names this content: a fresh number at each change, kept by copies
-    /// ([`Poses::version`]).
-    version: u64,
+    /// ([`Poses::version`]). Materialized lazily so per-bone setters avoid
+    /// atomic increments.
+    version: std::cell::Cell<u64>,
+    dirty: std::cell::Cell<bool>,
 }
-/// The next [`Poses::version`].
-static NEXT_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+impl Clone for Poses {
+    fn clone(&self) -> Self {
+        let version = self.version();
+        Self {
+            keys: self.keys.clone(),
+            values: self.values.clone(),
+            table_id: self.table_id,
+            dummy: self.dummy,
+            skipped_mask: self.skipped_mask,
+            skipped_overflow: self.skipped_overflow.clone(),
+            hidden_mask: self.hidden_mask,
+            hidden_overflow: self.hidden_overflow.clone(),
+            version: std::cell::Cell::new(version),
+            dirty: std::cell::Cell::new(false),
+        }
+    }
+}
+/// Per-thread base for [`Poses::version`] so version bumps need no atomics.
+static NEXT_THREAD_BASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 thread_local! {
     /// Spare `Poses` for [`Poses::pooled`].
     static POOL: std::cell::RefCell<Vec<Poses>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Thread-local monotonic version counter seeded with a unique high prefix.
+    static LOCAL_VERSION: std::cell::Cell<u64> = std::cell::Cell::new(
+        NEXT_THREAD_BASE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 40
+    );
+}
+#[inline]
+fn next_version() -> u64 {
+    LOCAL_VERSION.with(|cell| {
+        let v = cell.get().wrapping_add(1);
+        cell.set(v);
+        v
+    })
 }
 /// A [`Poses`] from this thread's pool, given back when dropped.
 pub struct PooledPoses(Poses);
@@ -169,9 +212,21 @@ impl Poses {
         poses.reset(model);
         poses
     }
+    #[cfg(test)]
+    fn from_entries<'a>(entries: impl IntoIterator<Item = (&'a str, [f32; 9])>) -> Self {
+        let mut poses = Self::default();
+        for (name, pose) in entries {
+            let k = key(name);
+            if !poses.keys.contains(&k) {
+                poses.keys.push(k);
+                poses.values.push(pose);
+            }
+        }
+        poses
+    }
     /// Spare `Poses` of an earlier draw on this thread, to fill with `reset` or
     /// `copy_from` before use: a mob farm poses every mob each frame, and fresh
-    /// maps grow (and rehash) part by part.
+    /// buffers grow part by part.
     pub fn pooled() -> PooledPoses {
         PooledPoses(
             POOL.try_with(|pool| pool.borrow_mut().pop())
@@ -184,92 +239,263 @@ impl Poses {
     /// alike (one is a copy of the other, neither changed since). A draw of
     /// the same model under the same matrix with the same version can reuse
     /// the first's part matrices (`skin::Skin::draw`).
+    #[inline]
     pub fn version(&self) -> u64 {
-        self.version
+        if self.dirty.get() {
+            self.version.set(next_version());
+            self.dirty.set(false);
+        }
+        self.version.get()
     }
+    #[inline]
     fn changed(&mut self) {
-        self.version = NEXT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.dirty.set(true);
+    }
+    #[inline]
+    fn find(&self, k: u64) -> Option<usize> {
+        self.keys.iter().position(|&x| x == k)
     }
     /// Makes this a copy of `other`, keeping this one's capacity.
     pub fn copy_from(&mut self, other: &Poses) {
-        self.map.clone_from(&other.map);
+        let v = other.version();
+        self.keys.clear();
+        self.keys.extend_from_slice(&other.keys);
+        self.values.clear();
+        self.values.extend_from_slice(&other.values);
+        self.table_id = other.table_id;
         self.dummy = other.dummy;
-        self.skipped.clone_from(&other.skipped);
-        self.hidden.clone_from(&other.hidden);
-        self.version = other.version;
+        self.skipped_mask = other.skipped_mask;
+        self.skipped_overflow.clear();
+        self.skipped_overflow
+            .extend_from_slice(&other.skipped_overflow);
+        self.hidden_mask = other.hidden_mask;
+        self.hidden_overflow.clear();
+        self.hidden_overflow
+            .extend_from_slice(&other.hidden_overflow);
+        self.version.set(v);
+        self.dirty.set(false);
     }
-    /// Refills this for another model, keeping the map and the sets' capacity:
+    /// Refills this from a `skin::Stored` model's precomputed `putIfAbsent`
+    /// table, avoiding tree traversal and part-name hashing.
+    #[inline]
+    pub(crate) fn reset_from_table(&mut self, table_id: u64, keys: &[u64], values: &[[f32; 9]]) {
+        self.keys.clear();
+        self.keys.extend_from_slice(keys);
+        self.values.clear();
+        self.values.extend_from_slice(values);
+        self.table_id = table_id;
+        self.dummy = [0.0; 9];
+        self.skipped_mask = 0;
+        self.skipped_overflow.clear();
+        self.hidden_mask = 0;
+        self.hidden_overflow.clear();
+        self.changed();
+    }
+    #[inline]
+    pub(crate) fn table_id(&self) -> u64 {
+        self.table_id
+    }
+    #[inline]
+    pub(crate) fn value_at(&self, slot: usize) -> [f32; 9] {
+        self.values[slot]
+    }
+    #[inline]
+    pub(crate) fn pose_by_key(&self, k: u64, default: [f32; 9]) -> [f32; 9] {
+        match self.find(k) {
+            Some(i) => self.values[i],
+            None => default,
+        }
+    }
+    #[inline]
+    pub(crate) fn is_hidden_slot(&self, slot: usize, k: u64) -> bool {
+        if self.hidden_mask == 0 && self.hidden_overflow.is_empty() {
+            return false;
+        }
+        if slot < 64 {
+            (self.hidden_mask & (1u64 << slot)) != 0
+        } else {
+            self.hidden_overflow.contains(&k)
+        }
+    }
+    #[inline]
+    pub(crate) fn is_hidden_key(&self, k: u64) -> bool {
+        if self.hidden_mask == 0 && self.hidden_overflow.is_empty() {
+            return false;
+        }
+        match self.find(k) {
+            Some(slot) if slot < 64 => (self.hidden_mask & (1u64 << slot)) != 0,
+            _ => self.hidden_overflow.contains(&k),
+        }
+    }
+    #[inline]
+    pub(crate) fn is_skipped_slot(&self, slot: usize, k: u64) -> bool {
+        if self.skipped_mask == 0 && self.skipped_overflow.is_empty() {
+            return false;
+        }
+        if slot < 64 {
+            (self.skipped_mask & (1u64 << slot)) != 0
+        } else {
+            self.skipped_overflow.contains(&k)
+        }
+    }
+    #[inline]
+    pub(crate) fn is_skipped_key(&self, k: u64) -> bool {
+        if self.skipped_mask == 0 && self.skipped_overflow.is_empty() {
+            return false;
+        }
+        if let Some(slot) = self.find(k)
+            && slot < 64
+        {
+            return (self.skipped_mask & (1u64 << slot)) != 0;
+        }
+        self.skipped_overflow.contains(&k)
+    }
+    /// Refills this for another model, keeping the buffers' capacity:
     /// a mob draws its body and every equipment layer each frame.
     pub fn reset(&mut self, model: &Part) {
-        fn walk(p: &Part, map: &mut FxHashMap<u64, [f32; 9]>) {
+        fn walk(p: &Part, keys: &mut Vec<u64>, values: &mut Vec<[f32; 9]>) {
             // ModelPart.createPartLookup fills its map with putIfAbsent: the first part keeps a name.
-            map.entry(key(&p.name)).or_insert(p.pose);
+            let k = key(&p.name);
+            if !keys.contains(&k) {
+                keys.push(k);
+                values.push(p.pose);
+            }
             for c in &p.children {
-                walk(c, map);
+                walk(c, keys, values);
             }
         }
-        self.map.clear();
+        self.keys.clear();
+        self.values.clear();
+        self.table_id = 0;
         self.dummy = [0.0; 9];
-        self.skipped.clear();
-        self.hidden.clear();
-        walk(model, &mut self.map);
+        self.skipped_mask = 0;
+        self.skipped_overflow.clear();
+        self.hidden_mask = 0;
+        self.hidden_overflow.clear();
+        walk(model, &mut self.keys, &mut self.values);
         self.changed();
     }
+    #[inline]
     pub fn get(&mut self, name: &str) -> &mut [f32; 9] {
         self.changed();
-        match self.map.get_mut(&key(name)) {
-            Some(p) => p,
+        match self.find(key(name)) {
+            Some(i) => &mut self.values[i],
             None => &mut self.dummy,
         }
     }
     /// The pose of the part named `name`, when the model has one.
+    #[inline]
     pub fn pose_of(&self, name: &str) -> Option<[f32; 9]> {
-        self.map.get(&key(name)).copied()
+        self.find(key(name)).map(|i| self.values[i])
     }
+    #[inline]
     pub fn pose(&self, part: &Part) -> [f32; 9] {
-        self.map.get(&key(&part.name)).copied().unwrap_or(part.pose)
+        self.pose_by_key(key(&part.name), part.pose)
     }
     pub fn skip_draw(&mut self, name: &str) {
-        if self.skipped.insert(key(name)) {
-            self.changed();
-        }
-    }
-    pub fn skips(&self, part: &Part) -> bool {
-        self.skips_named(&part.name)
-    }
-    /// `skips` by the part's name.
-    pub fn skips_named(&self, name: &str) -> bool {
-        !self.skipped.is_empty() && self.skipped.contains(&key(name))
-    }
-    pub fn has(&self, name: &str) -> bool {
-        self.map.contains_key(&key(name))
-    }
-    pub fn xrot(&mut self, n: &str, v: f32) {
-        self.get(n)[3] = v;
-    }
-    pub fn yrot(&mut self, n: &str, v: f32) {
-        self.get(n)[4] = v;
-    }
-    pub fn zrot(&mut self, n: &str, v: f32) {
-        self.get(n)[5] = v;
-    }
-    /// `ModelPart.visible = v`; a hidden part and its children do not draw.
-    pub fn visible(&mut self, n: &str, v: bool) {
-        let changed = if v {
-            self.hidden.remove(&key(n))
-        } else {
-            self.map.contains_key(&key(n)) && self.hidden.insert(key(n))
+        let k = key(name);
+        let changed = match self.find(k) {
+            Some(slot) if slot < 64 => {
+                let bit = 1u64 << slot;
+                let fresh = (self.skipped_mask & bit) == 0;
+                self.skipped_mask |= bit;
+                fresh
+            }
+            _ => {
+                if self.skipped_overflow.contains(&k) {
+                    false
+                } else {
+                    self.skipped_overflow.push(k);
+                    true
+                }
+            }
         };
         if changed {
             self.changed();
         }
     }
+    #[inline]
+    pub fn skips(&self, part: &Part) -> bool {
+        self.skips_named(&part.name)
+    }
+    /// `skips` by the part's name.
+    #[inline]
+    pub fn skips_named(&self, name: &str) -> bool {
+        if self.skipped_mask == 0 && self.skipped_overflow.is_empty() {
+            return false;
+        }
+        self.is_skipped_key(key(name))
+    }
+    #[inline]
+    pub fn has(&self, name: &str) -> bool {
+        self.find(key(name)).is_some()
+    }
+    #[inline]
+    pub fn xrot(&mut self, n: &str, v: f32) {
+        self.get(n)[3] = v;
+    }
+    #[inline]
+    pub fn yrot(&mut self, n: &str, v: f32) {
+        self.get(n)[4] = v;
+    }
+    #[inline]
+    pub fn zrot(&mut self, n: &str, v: f32) {
+        self.get(n)[5] = v;
+    }
+    /// `ModelPart.visible = v`; a hidden part and its children do not draw.
+    pub fn visible(&mut self, n: &str, v: bool) {
+        let k = key(n);
+        let changed = if v {
+            match self.find(k) {
+                Some(slot) if slot < 64 => {
+                    let bit = 1u64 << slot;
+                    let was = (self.hidden_mask & bit) != 0;
+                    self.hidden_mask &= !bit;
+                    was
+                }
+                _ => {
+                    if let Some(pos) = self.hidden_overflow.iter().position(|&x| x == k) {
+                        self.hidden_overflow.swap_remove(pos);
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+        } else {
+            match self.find(k) {
+                Some(slot) if slot < 64 => {
+                    let bit = 1u64 << slot;
+                    let fresh = (self.hidden_mask & bit) == 0;
+                    self.hidden_mask |= bit;
+                    fresh
+                }
+                Some(_) => {
+                    if self.hidden_overflow.contains(&k) {
+                        false
+                    } else {
+                        self.hidden_overflow.push(k);
+                        true
+                    }
+                }
+                None => false,
+            }
+        };
+        if changed {
+            self.changed();
+        }
+    }
+    #[inline]
     pub fn is_hidden(&self, part: &Part) -> bool {
         self.is_hidden_named(&part.name)
     }
     /// `is_hidden` by the part's name.
+    #[inline]
     pub fn is_hidden_named(&self, name: &str) -> bool {
-        !self.hidden.is_empty() && self.hidden.contains(&key(name))
+        if self.hidden_mask == 0 && self.hidden_overflow.is_empty() {
+            return false;
+        }
+        self.is_hidden_key(key(name))
     }
 }
 /// The LivingEntityRenderState values setupAnim reads.
@@ -904,7 +1130,7 @@ fn body_pose(over: &dyn BodyPose, age: f32, rest: [Option<[f32; 9]>; 6], p: &mut
     // Read without `get`, which marks the poses changed: `over` may pose nothing.
     let mut poses: [[f32; 9]; 6] = std::array::from_fn(|i| {
         rest[i]
-            .and_then(|_| p.map.get(&key(BODY_PARTS[i])).copied())
+            .and_then(|_| p.pose_of(BODY_PARTS[i]))
             .unwrap_or(IDENTITY)
     });
     if !over.pose(age, &at_rest, &mut poses) {
@@ -1181,16 +1407,7 @@ mod body_pose_tests {
     #[test]
     fn a_body_pose_sees_the_rest_and_the_animation_and_writes_only_the_parts_the_model_has() {
         let rest = |x: f32, y: f32| [x, y, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-        let mut p = Poses {
-            map: [("head", rest(0.0, 0.0)), ("right_arm", rest(-5.0, 2.0))]
-                .into_iter()
-                .map(|(n, pose)| (key(n), pose))
-                .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
-        };
+        let mut p = Poses::from_entries([("head", rest(0.0, 0.0)), ("right_arm", rest(-5.0, 2.0))]);
         let at_rest = BODY_PARTS.map(|b| p.has(b).then(|| *p.get(b)));
         // What the walk animation did: the head looks aside, the arm swings.
         p.get("head")[4] = 0.4;
@@ -1209,7 +1426,7 @@ mod body_pose_tests {
         assert_eq!((arm[3], arm[5]), (0.7, 1.5));
         assert_eq!(p.get("head")[4], 0.4);
         // Nothing was added for the parts the model lacks.
-        assert_eq!(p.map.len(), 2);
+        assert_eq!(p.keys.len(), 2);
         // Posing nothing leaves the poses, their version too.
         let version = p.version();
         body_pose(&raise, 30.0, at_rest, &mut p);
@@ -1226,8 +1443,8 @@ mod flight_pose_tests {
 
     #[test]
     fn spectators_show_only_the_head_and_its_hat() {
-        let mut p = Poses {
-            map: [
+        let mut p = Poses::from_entries(
+            [
                 "head",
                 "hat",
                 "body",
@@ -1238,22 +1455,17 @@ mod flight_pose_tests {
                 "left_leg",
             ]
             .into_iter()
-            .map(|n| (key(n), [0.0; 9]))
-            .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
-        };
+            .map(|n| (n, [0.0; 9])),
+        );
         player_model_visibility(&mut p, 0, true);
         for part in ["body", "right_arm", "left_arm", "right_leg", "left_leg"] {
-            assert!(p.hidden.contains(&key(part)), "{part}");
+            assert!(p.is_hidden_named(part), "{part}");
         }
-        assert!(!p.hidden.contains(&key("head")) && !p.hidden.contains(&key("hat")));
+        assert!(!p.is_hidden_named("head") && !p.is_hidden_named("hat"));
         // Back in another mode they all show, but for the layers the player hid.
         player_model_visibility(&mut p, 1 << 6, false);
-        assert!(!p.hidden.contains(&key("body")) && !p.hidden.contains(&key("left_leg")));
-        assert!(p.hidden.contains(&key("hat")));
+        assert!(!p.is_hidden_named("body") && !p.is_hidden_named("left_leg"));
+        assert!(p.is_hidden_named("hat"));
     }
     #[test]
     fn blocking_arm_follows_the_head_with_limits_in_both_hands() {
@@ -1263,16 +1475,11 @@ mod flight_pose_tests {
                 (2.0, 2.0, -0.306_145_58, FRAC_PI_6),
                 (-2.0, -2.0, -2.138_741_3, -FRAC_PI_6),
             ] {
-                let mut p = Poses {
-                    map: ["head", "right_arm", "left_arm"]
+                let mut p = Poses::from_entries(
+                    ["head", "right_arm", "left_arm"]
                         .into_iter()
-                        .map(|n| (key(n), [0.0; 9]))
-                        .collect(),
-                    dummy: [0.0; 9],
-                    skipped: Default::default(),
-                    hidden: Default::default(),
-                    version: 0,
-                };
+                        .map(|n| (n, [0.0; 9])),
+                );
                 let arm = if right { "right_arm" } else { "left_arm" };
                 p.xrot("head", pitch);
                 p.yrot("head", yaw);
@@ -1303,16 +1510,11 @@ mod flight_pose_tests {
                 // Looking up: limited to -2.4.
                 (-1.5, 0.0, false, -2.4),
             ] {
-                let mut p = Poses {
-                    map: ["head", "right_arm", "left_arm"]
+                let mut p = Poses::from_entries(
+                    ["head", "right_arm", "left_arm"]
                         .into_iter()
-                        .map(|n| (key(n), [0.0; 9]))
-                        .collect(),
-                    dummy: [0.0; 9],
-                    skipped: Default::default(),
-                    hidden: Default::default(),
-                    version: 0,
-                };
+                        .map(|n| (n, [0.0; 9])),
+                );
                 let arm = if right { "right_arm" } else { "left_arm" };
                 p.xrot("head", pitch);
                 p.yrot("head", yaw);
@@ -1331,16 +1533,11 @@ mod flight_pose_tests {
     /// holding a spyglass still, and bobs the other one.
     #[test]
     fn a_spyglass_arm_keeps_still_while_the_other_bobs() {
-        let mut p = Poses {
-            map: ["head", "right_arm", "left_arm"]
+        let mut p = Poses::from_entries(
+            ["head", "right_arm", "left_arm"]
                 .into_iter()
-                .map(|n| (key(n), [0.0; 9]))
-                .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
-        };
+                .map(|n| (n, [0.0; 9])),
+        );
         let s = State {
             pos: 0.0,
             speed: 0.0,
@@ -1386,8 +1583,8 @@ mod flight_pose_tests {
             baby: false,
             partial: 0.0,
         };
-        let mut poses = Poses {
-            map: [
+        let mut poses = Poses::from_entries(
+            [
                 "head",
                 "hat",
                 "body",
@@ -1397,13 +1594,8 @@ mod flight_pose_tests {
                 "left_leg",
             ]
             .into_iter()
-            .map(|n| (key(n), [0.0; 9]))
-            .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
-        };
+            .map(|n| (n, [0.0; 9])),
+        );
         enderman::anim(&seated, &state, &mut poses);
         let right = *poses.get("right_leg");
         let left = *poses.get("left_leg");
@@ -1443,22 +1635,19 @@ mod flight_pose_tests {
             baby: false,
             partial: 0.0,
         };
-        let make = || Poses {
-            map: [
-                "head",
-                "right_arm",
-                "left_arm",
-                "right_leg",
-                "left_leg",
-                "body",
-            ]
-            .into_iter()
-            .map(|n| (key(n), [0.0; 9]))
-            .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
+        let make = || {
+            Poses::from_entries(
+                [
+                    "head",
+                    "right_arm",
+                    "left_arm",
+                    "right_leg",
+                    "left_leg",
+                    "body",
+                ]
+                .into_iter()
+                .map(|n| (n, [0.0; 9])),
+            )
         };
         let mut ground = make();
         let mut flight = make();
@@ -1492,15 +1681,12 @@ mod flight_pose_tests {
             baby: false,
             partial: 0.0,
         };
-        let make = || Poses {
-            map: ["head", "right_arm", "left_arm", "right_leg", "left_leg"]
-                .into_iter()
-                .map(|n| (key(n), [0.0; 9]))
-                .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
+        let make = || {
+            Poses::from_entries(
+                ["head", "right_arm", "left_arm", "right_leg", "left_leg"]
+                    .into_iter()
+                    .map(|n| (n, [0.0; 9])),
+            )
         };
         let same_angle = |a: f32, b: f32| ((a - b + PI).rem_euclid(PI * 2.0) - PI).abs() < 1e-5;
         let mut h = Hum::new(ArmPose::Empty, ArmPose::Empty);
@@ -1599,16 +1785,11 @@ mod flight_pose_tests {
             baby: false,
             partial: 0.0,
         };
-        let mut p = Poses {
-            map: ["head", "right_arm", "left_arm"]
+        let mut p = Poses::from_entries(
+            ["head", "right_arm", "left_arm"]
                 .into_iter()
-                .map(|n| (key(n), [0.0; 9]))
-                .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
-        };
+                .map(|n| (n, [0.0; 9])),
+        );
         let mut m = player();
         m.extra.set_slot_id(
             horizon_items::equipment::MAINHAND,
@@ -1627,16 +1808,11 @@ mod flight_pose_tests {
             Some("minecraft:stick".into()),
         );
         m.extra.using_item = 20;
-        let mut p = Poses {
-            map: ["head", "right_arm", "left_arm"]
+        let mut p = Poses::from_entries(
+            ["head", "right_arm", "left_arm"]
                 .into_iter()
-                .map(|n| (key(n), [0.0; 9]))
-                .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
-        };
+                .map(|n| (n, [0.0; 9])),
+        );
         setup(&m, &state, &mut p, &HashMap::new());
         assert!((p.get("right_arm")[3] + PI / 10.0).abs() < 1e-6);
     }
@@ -1656,15 +1832,12 @@ mod flight_pose_tests {
             baby: false,
             partial: 0.0,
         };
-        let make = || Poses {
-            map: ["head", "right_arm", "left_arm"]
-                .into_iter()
-                .map(|n| (key(n), [0.0; 9]))
-                .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
+        let make = || {
+            Poses::from_entries(
+                ["head", "right_arm", "left_arm"]
+                    .into_iter()
+                    .map(|n| (n, [0.0; 9])),
+            )
         };
         let mut m = player();
         m.extra
@@ -1723,15 +1896,12 @@ mod flight_pose_tests {
             baby: false,
             partial: 0.0,
         };
-        let make = || Poses {
-            map: ["head", "right_arm", "left_arm", "right_leg", "left_leg"]
-                .into_iter()
-                .map(|n| (key(n), [0.0; 9]))
-                .collect(),
-            dummy: [0.0; 9],
-            skipped: Default::default(),
-            hidden: Default::default(),
-            version: 0,
+        let make = || {
+            Poses::from_entries(
+                ["head", "right_arm", "left_arm", "right_leg", "left_leg"]
+                    .into_iter()
+                    .map(|n| (n, [0.0; 9])),
+            )
         };
         let mut m = player();
         m.extra.set_slot_id(
@@ -1785,18 +1955,19 @@ mod flight_pose_tests {
             m.extra.held_arm_pose = [Some(pose), None];
             for left in [false, true] {
                 m.extra.main_hand_left = left;
-                let mut p = Poses::default();
                 // The test model only needs these parts; no prepared assets or GPU.
-                for part in [
-                    "head",
-                    "body",
-                    "right_arm",
-                    "left_arm",
-                    "right_leg",
-                    "left_leg",
-                ] {
-                    p.map.insert(key(part), [0.0; 9]);
-                }
+                let mut p = Poses::from_entries(
+                    [
+                        "head",
+                        "body",
+                        "right_arm",
+                        "left_arm",
+                        "right_leg",
+                        "left_leg",
+                    ]
+                    .into_iter()
+                    .map(|part| (part, [0.0; 9])),
+                );
                 setup(&m, &state, &mut p, &HashMap::new());
                 let arm = if left { "left_arm" } else { "right_arm" };
                 assert!((p.get(arm)[3] - expected).abs() < 1e-6, "{anim:?} {left}");
@@ -1825,17 +1996,18 @@ mod flight_pose_tests {
         );
         for left in [false, true] {
             m.extra.main_hand_left = left;
-            let mut p = Poses::default();
-            for part in [
-                "head",
-                "body",
-                "right_arm",
-                "left_arm",
-                "right_leg",
-                "left_leg",
-            ] {
-                p.map.insert(key(part), [0.0; 9]);
-            }
+            let mut p = Poses::from_entries(
+                [
+                    "head",
+                    "body",
+                    "right_arm",
+                    "left_arm",
+                    "right_leg",
+                    "left_leg",
+                ]
+                .into_iter()
+                .map(|part| (part, [0.0; 9])),
+            );
             let state = State {
                 pos: 0.0,
                 speed: 0.0,

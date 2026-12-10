@@ -158,14 +158,54 @@ impl Sides {
     /// `visible` for every eye from `eye` straight down to the height `low`: the camera and
     /// its water mirror's eye below the plane, which differ only in y. Only the quads of
     /// `part`, but every quad of a mesh whose parts are not split.
-    pub fn visible_from(&self, eye: [f32; 3], low: f32, part: Part, draw: impl FnMut(u32, u32)) {
-        let seen = |i: usize| match BUCKETS[i] {
-            Bucket::Side(axis, true) => eye[axis] > self.planes[i] - MARGIN,
-            Bucket::Side(1, false) => low < self.planes[i] + MARGIN,
-            Bucket::Side(axis, false) => eye[axis] < self.planes[i] + MARGIN,
-            Bucket::Other => true,
-        };
-        self.runs(seen, part, draw);
+    #[inline]
+    pub fn visible_from(
+        &self,
+        eye: [f32; 3],
+        low: f32,
+        part: Part,
+        mut draw: impl FnMut(u32, u32),
+    ) {
+        // BUCKETS order: 0:+X, 1:+Z, 2:Other, 3:+Y, 4:-Z, 5:-X, 6:-Y.
+        let seen_mask: u8 = u8::from(eye[0] > self.planes[0] - MARGIN)
+            | (u8::from(eye[2] > self.planes[1] - MARGIN) << 1)
+            | (1u8 << 2)
+            | (u8::from(eye[1] > self.planes[3] - MARGIN) << 3)
+            | (u8::from(eye[2] < self.planes[4] + MARGIN) << 4)
+            | (u8::from(eye[0] < self.planes[5] + MARGIN) << 5)
+            | (u8::from(low < self.planes[6] + MARGIN) << 6);
+
+        if !self.grouped && (matches!(part, Part::All) || !self.split) {
+            if seen_mask == 0x7f {
+                let total = self.ends[13];
+                if total > 0 {
+                    draw(0, total);
+                }
+                return;
+            }
+            let mut start = 0u32;
+            let mut run = u32::MAX;
+            for b in 0..7usize {
+                let end = self.ends[b * 2 + 1];
+                if end == start {
+                    continue;
+                }
+                if (seen_mask & (1u8 << b)) != 0 {
+                    if run == u32::MAX {
+                        run = start;
+                    }
+                } else if run != u32::MAX {
+                    draw(run, start - run);
+                    run = u32::MAX;
+                }
+                start = end;
+            }
+            if run != u32::MAX {
+                draw(run, start - run);
+            }
+            return;
+        }
+        self.runs_mask(seen_mask, part, draw);
     }
 
     /// For GPU culling's copy of `visible_from` with every part (`gfx::gpu_culling`),
@@ -189,12 +229,20 @@ impl Sides {
     }
 
     /// The runs of `part`'s quads facing every way.
-    pub fn every(&self, part: Part, draw: impl FnMut(u32, u32)) {
-        self.runs(|_| true, part, draw);
+    #[inline]
+    pub fn every(&self, part: Part, mut draw: impl FnMut(u32, u32)) {
+        if !self.grouped && (matches!(part, Part::All) || !self.split) {
+            let total = self.ends[13];
+            if total > 0 {
+                draw(0, total);
+            }
+            return;
+        }
+        self.runs_mask(0x7f, part, draw);
     }
 
-    /// Calls `draw` for each run of `part`'s quads in the buckets `seen` keeps.
-    fn runs(&self, seen: impl Fn(usize) -> bool, part: Part, mut draw: impl FnMut(u32, u32)) {
+    /// Calls `draw` for each run of `part`'s quads in the buckets `seen_mask` keeps.
+    fn runs_mask(&self, seen_mask: u8, part: Part, mut draw: impl FnMut(u32, u32)) {
         let mut start = 0;
         let mut run: Option<u32> = None;
         for (n, &end) in self.ends.iter().enumerate() {
@@ -208,7 +256,7 @@ impl Sides {
                 Part::Opaque => !cutout,
                 Part::Cutout => cutout,
             };
-            match (wanted && seen(bucket), run) {
+            match (wanted && (seen_mask & (1u8 << bucket)) != 0, run) {
                 (true, None) => run = Some(start),
                 (false, Some(first)) => {
                     draw(first, start - first);

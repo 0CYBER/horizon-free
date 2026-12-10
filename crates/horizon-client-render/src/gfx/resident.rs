@@ -490,18 +490,18 @@ fn section_oy(
     }
 }
 
-/// In-place 512-bucket American Flag Sort on `Visible::distance` followed by
+/// In-place 2048-bucket American Flag Sort on `Visible::distance` followed by
 /// L1-resident comparison sorts per bucket, preserving exact `(distance, key)` order.
 ///
-/// `256.0_f64.to_bits() >> 47 == 32_992` (16 blocks = 1 chunk); 512 bins span
+/// `256.0_f64.to_bits() >> 45 == 131_968` (16 blocks = 1 chunk); 2048 bins span
 /// 16 powers of two in squared distance (`[16, 4096]` blocks = RD 1..256), with
-/// 64 bins across the outer half of any render distance.
-const SORT_BUCKETS: usize = 512;
-const BUCKET_BASE: u64 = 32_992;
+/// 256 bins across the outer half of any render distance so each bucket stays tiny.
+const SORT_BUCKETS: usize = 2048;
+const BUCKET_BASE: u64 = 131_968;
 
 #[inline(always)]
 fn distance_bucket(bits: u64) -> usize {
-    (bits >> 47)
+    (bits >> 45)
         .saturating_sub(BUCKET_BASE)
         .min((SORT_BUCKETS - 1) as u64) as usize
 }
@@ -511,16 +511,16 @@ fn sort_visible(out: &mut [Visible]) {
     if out.len() <= 1 {
         return;
     }
-    if out.len() < 256 {
+    if out.len() < 256 || out.len() > u32::MAX as usize {
         out.sort_unstable_by(|a, b| a.distance.cmp(&b.distance).then_with(|| a.key.cmp(&b.key)));
         return;
     }
-    let mut ends = [0usize; SORT_BUCKETS];
+    let mut ends = [0u32; SORT_BUCKETS];
     for v in &*out {
         ends[distance_bucket(v.distance)] += 1;
     }
-    let mut offsets = [0usize; SORT_BUCKETS];
-    let mut sum = 0usize;
+    let mut offsets = [0u32; SORT_BUCKETS];
+    let mut sum = 0u32;
     for (offset, end) in offsets.iter_mut().zip(&mut ends) {
         let c = *end;
         *offset = sum;
@@ -528,20 +528,22 @@ fn sort_visible(out: &mut [Visible]) {
         *end = sum;
     }
     for b in 0..SORT_BUCKETS {
-        while offsets[b] < ends[b] {
-            let cur = offsets[b];
+        let end = ends[b];
+        while offsets[b] < end {
+            let cur = offsets[b] as usize;
             let target = distance_bucket(out[cur].distance);
             if target == b {
-                offsets[b] = cur + 1;
+                offsets[b] = (cur + 1) as u32;
             } else {
-                let dst = offsets[target];
-                offsets[target] = dst + 1;
+                let dst = offsets[target] as usize;
+                offsets[target] = (dst + 1) as u32;
                 out.swap(cur, dst);
             }
         }
     }
     let mut start = 0usize;
     for &end in &ends {
+        let end = end as usize;
         if end - start > 1 {
             out[start..end].sort_unstable_by(|a, b| {
                 a.distance.cmp(&b.distance).then_with(|| a.key.cmp(&b.key))

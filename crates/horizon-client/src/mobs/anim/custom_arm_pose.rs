@@ -16,13 +16,7 @@ mod tests {
     use super::*;
     #[test]
     fn nonfinite_components_preserve_the_original_angles() {
-        let mut poses = Poses::default();
-        poses
-            .map
-            .insert(crate::mobs::anim::key("right_arm"), [0.25; 9]);
-        poses
-            .map
-            .insert(crate::mobs::anim::key("left_arm"), [0.5; 9]);
+        let mut poses = Poses::from_entries([("right_arm", [0.25; 9]), ("left_arm", [0.5; 9])]);
         apply(
             &mut poses,
             [
