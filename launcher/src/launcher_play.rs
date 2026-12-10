@@ -5,25 +5,22 @@ impl Launcher {
     /// After a native crash with no report (`backend::native_crash_exit`): when the game's output
     /// ends while its Vulkan or OpenGL renderer started, a crash in the graphics driver
     /// (arismoko/horizon#746, #18291), switches the game to `backend::start_crash_fallback`
-    /// (DirectX 12 on Windows, OpenGL after Vulkan on Linux; only where the crashed run left the
-    /// graphics API on Auto, `backend::switch_after_start_crash`). The crashed API's label and the
-    /// new one's when it did.
-    pub(crate) fn switched_after_start_crash(&self) -> Option<(&'static str, &'static str)> {
-        let crashed = backend::renderer_start_crash(&self.prepare_log)?;
-        let (api, label) = backend::start_crash_fallback(crashed, std::env::consts::OS)?;
+    /// when on Auto, or reports [`backend::StartCrashAction::Manual`] when the player chose the
+    /// crashed API explicitly.
+    pub(crate) fn start_crash_action(&self) -> Option<backend::StartCrashAction> {
         let game_home = backend::game_home();
         let run_home = self
             .client_home
             .clone()
             .unwrap_or_else(|| game_home.clone());
         let build = self.client_build.as_deref().unwrap_or_default();
-        match backend::switch_after_start_crash(&run_home, &game_home, api, build) {
-            Ok(switched) => switched.then_some((crashed.label(), label)),
-            Err(e) => {
-                eprintln!("Horizon launcher: could not switch to {label}: {e}");
-                None
-            }
-        }
+        backend::start_crash_action(
+            &self.prepare_log,
+            std::env::consts::OS,
+            &run_home,
+            &game_home,
+            build,
+        )
     }
 
     /// The version Play starts. A Horizon instance with a missing pin has no playable build.

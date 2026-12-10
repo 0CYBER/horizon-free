@@ -2896,6 +2896,214 @@ pub fn start_crash_fallback(crashed: StartCrash, os: &str) -> Option<(&'static s
     }
 }
 
+/// Where a manual graphics API selection lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManualApiSource {
+    HorizonGraphics,
+    OptionsTxt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfiguredApi {
+    Auto,
+    Manual {
+        source: ManualApiSource,
+        api: &'static str,
+        label: &'static str,
+    },
+}
+
+/// What the launcher tells the player after a native crash at the renderer's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartCrashAction {
+    /// `graphicsApi` was `auto` (or unset) and has been switched to `api_label`.
+    Switched {
+        crashed: &'static str,
+        api_label: &'static str,
+    },
+    /// An environment variable (`HORIZON_GRAPHICS_API` or `WGPU_BACKEND`) overrides config files.
+    EnvOverride {
+        crashed: &'static str,
+        var_name: &'static str,
+    },
+    /// The player explicitly chose a graphics API, so settings were left untouched.
+    Manual {
+        crashed: &'static str,
+        chosen: &'static str,
+        source: ManualApiSource,
+        fallback: Option<(&'static str, &'static str)>,
+    },
+}
+
+fn env_graphics_override(horizon_api: Option<&str>, wgpu_backend: bool) -> Option<&'static str> {
+    let horizon_active = horizon_api.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "auto" | "vulkan" | "dx12" | "opengl"
+        )
+    });
+    match (wgpu_backend, horizon_active) {
+        (true, true) => Some("WGPU_BACKEND and HORIZON_GRAPHICS_API"),
+        (true, false) => Some("WGPU_BACKEND"),
+        (false, true) => Some("HORIZON_GRAPHICS_API"),
+        (false, false) => None,
+    }
+}
+
+fn options_manual_api(home: &Path) -> Option<(&'static str, &'static str)> {
+    let text = crate::instances::read_text_capped(
+        &home.join("options.txt"),
+        crate::instances::MAX_TEXT_FILE,
+    )
+    .ok()?;
+    let mut last = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if key.trim() == "preferredGraphicsBackend" {
+            last = match value.trim().trim_matches('"') {
+                "opengl" => Some(("opengl", "OpenGL")),
+                "vulkan" => Some(("vulkan", "Vulkan")),
+                _ => None,
+            };
+        }
+    }
+    last
+}
+
+fn configured_api(home: &Path) -> ConfiguredApi {
+    if let Ok(text) = crate::instances::read_text_capped(
+        &home.join(GRAPHICS_FILE),
+        crate::instances::MAX_TEXT_FILE,
+    ) {
+        let mut last = None;
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            if key.trim() == "graphicsApi" {
+                let val = value.trim();
+                last = if val.eq_ignore_ascii_case("opengl") {
+                    Some((ManualApiSource::HorizonGraphics, "opengl", "OpenGL"))
+                } else if val.eq_ignore_ascii_case("vulkan") {
+                    Some((ManualApiSource::HorizonGraphics, "vulkan", "Vulkan"))
+                } else if val.eq_ignore_ascii_case("dx12") {
+                    Some((ManualApiSource::HorizonGraphics, "dx12", "DirectX 12"))
+                } else {
+                    None
+                };
+            }
+        }
+        if let Some((source, api, label)) = last {
+            return ConfiguredApi::Manual { source, api, label };
+        }
+    }
+    if let Some((api, label)) = options_manual_api(home) {
+        return ConfiguredApi::Manual {
+            source: ManualApiSource::OptionsTxt,
+            api,
+            label,
+        };
+    }
+    ConfiguredApi::Auto
+}
+
+fn manual_crash_fallback(
+    crashed: StartCrash,
+    os: &str,
+    chosen_api: &str,
+) -> Option<(&'static str, &'static str)> {
+    match os {
+        "macos" => None,
+        "windows" => {
+            if chosen_api != "dx12" {
+                Some(("dx12", "DirectX 12"))
+            } else {
+                None
+            }
+        }
+        _ => match (chosen_api, crashed) {
+            ("opengl", StartCrash::OpenGl) => Some(("vulkan", "Vulkan")),
+            ("vulkan", StartCrash::Vulkan) => Some(("opengl", "OpenGL")),
+            ("dx12", StartCrash::Vulkan) => Some(("opengl", "OpenGL")),
+            ("dx12", StartCrash::OpenGl) => Some(("vulkan", "Vulkan")),
+            // Chosen API failed cleanly and the other API fallback crashed.
+            ("opengl", StartCrash::Vulkan) | ("vulkan", StartCrash::OpenGl) => None,
+            _ => None,
+        },
+    }
+}
+
+/// Resolves a renderer start crash in `lines` on `os`: switches `run_home` (and `game_home` when
+/// also on Auto) to the fallback API, reports [`StartCrashAction::EnvOverride`] when an
+/// environment variable overrides settings, or reports [`StartCrashAction::Manual`] when the
+/// player explicitly chose an API.
+pub fn start_crash_action<S: AsRef<str>>(
+    lines: impl IntoIterator<Item = S>,
+    os: &str,
+    run_home: &Path,
+    game_home: &Path,
+    build: &str,
+) -> Option<StartCrashAction> {
+    let horizon_api = std::env::var("HORIZON_GRAPHICS_API").ok();
+    let wgpu_backend = std::env::var_os("WGPU_BACKEND").is_some();
+    start_crash_action_with_env(
+        lines,
+        os,
+        run_home,
+        game_home,
+        build,
+        horizon_api.as_deref(),
+        wgpu_backend,
+    )
+}
+
+fn start_crash_action_with_env<S: AsRef<str>>(
+    lines: impl IntoIterator<Item = S>,
+    os: &str,
+    run_home: &Path,
+    game_home: &Path,
+    build: &str,
+    horizon_api_env: Option<&str>,
+    wgpu_backend_env: bool,
+) -> Option<StartCrashAction> {
+    let crashed = renderer_start_crash(lines)?;
+    if let Some(var_name) = env_graphics_override(horizon_api_env, wgpu_backend_env) {
+        return Some(StartCrashAction::EnvOverride {
+            crashed: crashed.label(),
+            var_name,
+        });
+    }
+    match configured_api(run_home) {
+        ConfiguredApi::Manual { source, api, label } => {
+            if os == "macos" {
+                return None;
+            }
+            Some(StartCrashAction::Manual {
+                crashed: crashed.label(),
+                chosen: label,
+                source,
+                fallback: manual_crash_fallback(crashed, os, api),
+            })
+        }
+        ConfiguredApi::Auto => {
+            let (api, label) = start_crash_fallback(crashed, os)?;
+            match switch_after_start_crash(run_home, game_home, api, build) {
+                Ok(true) => Some(StartCrashAction::Switched {
+                    crashed: crashed.label(),
+                    api_label: label,
+                }),
+                Ok(false) => None,
+                Err(e) => {
+                    eprintln!("Horizon launcher: could not switch to {label}: {e}");
+                    None
+                }
+            }
+        }
+    }
+}
+
 /// Whether a game's exit can be a native crash in a graphics driver. On Windows, an NTSTATUS error
 /// code such as 0xC0000005; Stop's `TerminateProcess` leaves exit code 1. On Unix, a signal other
 /// than the SIGKILL Stop sends to the game's group or the SIGTERM and SIGINT of a shutdown; or
@@ -2984,7 +3192,7 @@ pub fn switch_from_auto(home: &Path, api: &str) -> Result<bool, String> {
     for line in text.lines() {
         match line.split_once(':') {
             Some((key, value)) if key.trim() == "graphicsApi" => {
-                if value.trim() != "auto" {
+                if !value.trim().eq_ignore_ascii_case("auto") {
                     return Ok(false);
                 }
                 found = true;
@@ -6360,6 +6568,139 @@ pub fn {f}("
         // The next crash (OpenGL had no GPU either and Vulkan ran again) leaves it: no loop.
         assert_eq!(switch_from_auto(&home, api), Ok(false));
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn start_crash_action_guides_players_who_chose_their_own_api() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-manual-crash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let gl_log = [
+            "Horizon renderer: Intel(R) HD Graphics 4000 (Gl, IntegratedGpu)",
+            "Horizon renderer: creating the pipelines",
+        ];
+        let vk_log = [
+            "Horizon renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)",
+            "Horizon renderer: creating the pipelines",
+        ];
+
+        // Manual graphicsApi:opengl keeps the setting and returns Manual guidance.
+        fs::write(root.join(GRAPHICS_FILE), "graphicsApi:opengl\n").unwrap();
+        assert_eq!(
+            start_crash_action_with_env(gl_log, "windows", &root, &root, "", None, false),
+            Some(StartCrashAction::Manual {
+                crashed: "OpenGL",
+                chosen: "OpenGL",
+                source: ManualApiSource::HorizonGraphics,
+                fallback: Some(("dx12", "DirectX 12")),
+            })
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(GRAPHICS_FILE)).unwrap(),
+            "graphicsApi:opengl\n"
+        );
+
+        // Chosen API differs from crashed adapter: graphicsApi:opengl on Linux, OpenGL fails cleanly,
+        // fallback Vulkan crashes -> reports OpenGL as chosen, Vulkan as crashed, no OpenGL loop.
+        assert_eq!(
+            start_crash_action_with_env(vk_log, "linux", &root, &root, "", None, false),
+            Some(StartCrashAction::Manual {
+                crashed: "Vulkan",
+                chosen: "OpenGL",
+                source: ManualApiSource::HorizonGraphics,
+                fallback: None,
+            })
+        );
+
+        // Manual OpenGL on Linux guides the player to Vulkan, while Auto OpenGL stays None.
+        assert_eq!(
+            start_crash_action_with_env(gl_log, "linux", &root, &root, "", None, false),
+            Some(StartCrashAction::Manual {
+                crashed: "OpenGL",
+                chosen: "OpenGL",
+                source: ManualApiSource::HorizonGraphics,
+                fallback: Some(("vulkan", "Vulkan")),
+            })
+        );
+
+        // options.txt guidance when graphicsApi is Auto (case-insensitive) and last preferredGraphicsBackend is manual.
+        fs::write(root.join(GRAPHICS_FILE), "graphicsApi:AUTO\n").unwrap();
+        fs::write(
+            root.join("options.txt"),
+            "version:4790\npreferredGraphicsBackend:\"default\"\npreferredGraphicsBackend:\"opengl\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            start_crash_action_with_env(gl_log, "windows", &root, &root, "", None, false),
+            Some(StartCrashAction::Manual {
+                crashed: "OpenGL",
+                chosen: "OpenGL",
+                source: ManualApiSource::OptionsTxt,
+                fallback: Some(("dx12", "DirectX 12")),
+            })
+        );
+        // Last options.txt entry wins when it returns to "default".
+        fs::write(
+            root.join("options.txt"),
+            "version:4790\npreferredGraphicsBackend:\"opengl\"\npreferredGraphicsBackend:\"default\"\n",
+        )
+        .unwrap();
+        assert_eq!(configured_api(&root), ConfiguredApi::Auto);
+        assert_eq!(
+            fs::read_to_string(root.join(GRAPHICS_FILE)).unwrap(),
+            "graphicsApi:AUTO\n"
+        );
+
+        // Inherited environment override (single and both variables) leaves files untouched and names them.
+        fs::remove_file(root.join("options.txt")).unwrap();
+        assert_eq!(
+            start_crash_action_with_env(gl_log, "windows", &root, &root, "", Some("opengl"), false),
+            Some(StartCrashAction::EnvOverride {
+                crashed: "OpenGL",
+                var_name: "HORIZON_GRAPHICS_API",
+            })
+        );
+        assert_eq!(
+            start_crash_action_with_env(gl_log, "windows", &root, &root, "", None, true),
+            Some(StartCrashAction::EnvOverride {
+                crashed: "OpenGL",
+                var_name: "WGPU_BACKEND",
+            })
+        );
+        assert_eq!(
+            start_crash_action_with_env(gl_log, "windows", &root, &root, "", Some("vulkan"), true),
+            Some(StartCrashAction::EnvOverride {
+                crashed: "OpenGL",
+                var_name: "WGPU_BACKEND and HORIZON_GRAPHICS_API",
+            })
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(GRAPHICS_FILE)).unwrap(),
+            "graphicsApi:AUTO\n"
+        );
+
+        // Auto (case-insensitive) switches to DirectX 12 on Windows and returns Switched.
+        assert_eq!(
+            start_crash_action_with_env(gl_log, "windows", &root, &root, "", None, false),
+            Some(StartCrashAction::Switched {
+                crashed: "OpenGL",
+                api_label: "DirectX 12",
+            })
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(GRAPHICS_FILE)).unwrap(),
+            "graphicsApi:dx12\n"
+        );
+
+        // Auto OpenGL on Linux keeps one-way fallback (None).
+        fs::write(root.join(GRAPHICS_FILE), "graphicsApi:auto\n").unwrap();
+        assert_eq!(
+            start_crash_action_with_env(gl_log, "linux", &root, &root, "", None, false),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
