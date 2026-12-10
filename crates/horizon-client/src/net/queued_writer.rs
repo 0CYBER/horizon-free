@@ -40,6 +40,8 @@ pub(crate) struct Inner {
     retired: AtomicBool,
     terminal: AtomicBool,
     version: ServerVersion,
+    /// The older release this writer's client is on (`ConnWriter::older_client`).
+    client: Option<ServerVersion>,
     secure_chat: Box<dyn Fn() -> Option<bool> + Send + Sync>,
     phase: Mutex<(u64, Phase)>,
 }
@@ -158,6 +160,7 @@ impl QueuedWriter {
         let closer = Arc::new(writer.closer()?);
         let alive = Arc::new(AtomicBool::new(true));
         let version = writer.server_version();
+        let client = writer.older_client();
         let secure_chat = Box::new(writer.legacy_secure_chat_observer());
         let (sender, receiver) = byte_channel::channel(CAPACITY).expect("nonzero writer capacity");
         #[cfg(any(test, feature = "test-payload-probe"))]
@@ -215,6 +218,7 @@ impl QueuedWriter {
             closer,
             alive,
             version,
+            client,
             secure_chat,
             phase: Mutex::new((0, Phase::Configuration)),
         })))
@@ -248,6 +252,9 @@ impl QueuedWriter {
     }
     pub(crate) fn server_version(&self) -> ServerVersion {
         self.version
+    }
+    pub(crate) fn older_client(&self) -> Option<ServerVersion> {
+        self.client
     }
     pub(crate) fn legacy_secure_chat_enforcement(&self) -> Option<bool> {
         (self.secure_chat)()

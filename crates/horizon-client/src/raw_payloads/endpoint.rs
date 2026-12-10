@@ -168,9 +168,15 @@ impl Endpoint {
             }
             Target::Server(sender) => {
                 preflight(sender.payload_framing(), sender.payload_capacity(), len, id)?;
-                sender
-                    .prepare_payload(encode(epoch.phase, self.side(), id, bytes), id)
-                    .map(Prepared::Server)
+                let state = match epoch.phase {
+                    Phase::Configuration => horizon_protocol::State::Configuration,
+                    Phase::Play => horizon_protocol::State::Play,
+                };
+                // Framed here, not by the connection's session: an older client takes it under its own id.
+                let body = sender
+                    .body_for_client(state, encode(epoch.phase, self.side(), id, bytes))
+                    .ok_or_else(|| PayloadSendError::WrongProtocol(id.clone()))?;
+                sender.prepare_payload(body, id).map(Prepared::Server)
             }
             Target::Configuration(sender) => {
                 preflight(sender.framing(), sender.payload_capacity(), len, id)?;

@@ -399,6 +399,22 @@ impl ServerVersion {
         self.inverse(state, Direction::Serverbound, id)
     }
 
+    /// A body a Horizon server sends (VarInt id, then the payload) under the id a client of this version knows
+    /// the packet by: [`Self::clientbound_id_down`] for a body that has not passed the client's session (a mod's
+    /// plugin message, framed ahead). `None` when that client has no such packet or the body has no id.
+    pub fn clientbound_body_down(self, state: State, body: Vec<u8>) -> Option<Vec<u8>> {
+        let mut r = Reader::new(&body);
+        let id = r.varint().ok()?;
+        let mapped = self.clientbound_id_down(state, id)?;
+        if mapped == id {
+            return Some(body);
+        }
+        let mut out = Vec::with_capacity(body.len() + 1);
+        write_varint(&mut out, mapped);
+        out.extend_from_slice(&body[r.position()..]);
+        Some(out)
+    }
+
     fn inverse(self, state: State, direction: Direction, id: i32) -> Option<i32> {
         if self == Self::Current {
             return Some(id);
@@ -513,6 +529,44 @@ mod tests {
                 "{version:?}"
             );
         }
+    }
+
+    /// 1.21.4 and older still have add_experience_orb at id 2, so their custom_payload is one id up from 26.3's
+    /// (25, not 24): a plugin message under 26.3's id reads there as custom_chat_completions and drops the client.
+    #[test]
+    fn a_plugin_message_body_takes_the_older_clients_id() {
+        let mut body = Vec::new();
+        write_varint(&mut body, ids::play::clientbound::CUSTOM_PAYLOAD);
+        body.extend_from_slice(b"\x0bhorizon:abc\x07");
+        let payload = &body[1..];
+        for (version, id) in [
+            (ServerVersion::V1_21_4, 25),
+            (ServerVersion::V1_20_6, 25),
+            (ServerVersion::V1_21_5, 24),
+            (ServerVersion::V26_2, 24),
+        ] {
+            let down = version
+                .clientbound_body_down(State::Play, body.clone())
+                .unwrap();
+            let mut r = Reader::new(&down);
+            assert_eq!(r.varint().unwrap(), id, "{version:?}");
+            assert_eq!(r.rest(), payload, "{version:?}");
+        }
+        assert_eq!(
+            ServerVersion::Current.clientbound_body_down(State::Play, body.clone()),
+            Some(body)
+        );
+        // A packet the client has no id for, and a body with no id, are not sent.
+        let mut swing = Vec::new();
+        write_varint(&mut swing, ids::play::clientbound::SWING_ANIMATION);
+        assert_eq!(
+            ServerVersion::V26_2.clientbound_body_down(State::Play, swing),
+            None
+        );
+        assert_eq!(
+            ServerVersion::V1_21_4.clientbound_body_down(State::Play, Vec::new()),
+            None
+        );
     }
 
     #[test]

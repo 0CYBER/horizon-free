@@ -750,6 +750,10 @@ impl ConnWriter {
                 .collect()),
         }
     }
+    /// The older release this connection's client is on ([`Connection::serve_older`]), `None` for the pinned one.
+    pub fn older_client(&self) -> Option<crate::adapter::ServerVersion> {
+        self.older_client.as_ref().map(|s| s.version)
+    }
     /// The client is of this release: its bodies go out as they are ([`Self::for_client`]).
     pub fn for_client_is_plain(&self) -> bool {
         self.older_client.is_none()

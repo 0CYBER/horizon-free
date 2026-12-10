@@ -29,6 +29,14 @@ impl ConfigSender {
         body: Vec<u8>,
         id: &PayloadId,
     ) -> Result<PreparedPayload, PayloadSendError> {
+        // Framed ahead, so it skips the client's session: an older client's id for the packet, as
+        // `PlayerSender::body_for_client`. One without the packet gets nothing.
+        let body = match self.writer.older_client() {
+            Some(version) => version
+                .clientbound_body_down(horizon_protocol::State::Configuration, body)
+                .ok_or_else(|| PayloadSendError::WrongProtocol(id.clone()))?,
+            None => body,
+        };
         self.writer.prepare_payload(body, id)
     }
     pub(super) fn send_packet(&self, body: &[u8]) -> horizon_protocol::Result<()> {
