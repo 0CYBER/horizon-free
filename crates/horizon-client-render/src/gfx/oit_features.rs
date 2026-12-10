@@ -177,6 +177,13 @@ impl Features {
             slope_scale: 1.0,
             clamp: 0.0,
         };
+        // The entities' (gfx.rs `entity_bias`): a layer on a model (the eyes, horse markings)
+        // ties with the opaque model under it only when lifted as much.
+        let entity_bias = wgpu::DepthBiasState {
+            constant: 128,
+            slope_scale: 0.0,
+            clamp: 0.0,
+        };
         let shadow_bias = wgpu::DepthBiasState {
             constant: 128,
             slope_scale: 0.015,
@@ -187,7 +194,7 @@ impl Features {
                 &entity_module,
                 entities,
                 &entity_buffers,
-                kind("entities", "entity", None, PLAIN),
+                kind("entities", "entity", None, entity_bias),
             ),
             text: set(
                 &entity_module,
@@ -238,7 +245,7 @@ impl Features {
                     "additive entities",
                     "lightning",
                     Some(wgpu::Face::Back),
-                    PLAIN,
+                    entity_bias,
                 ),
             ),
             weather: set(

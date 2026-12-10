@@ -3947,6 +3947,8 @@ impl Game<'_> {
             v.layer = 2
                 | horizon_client::gfx::OIT_ENTITY
                 | u32::from(horizon_client::mesher::BRIGHT) << 16;
+            // rendertype_eyes has no face shading: normal w 0 keeps the colour as it is.
+            v.normal = [0; 4];
         }
         additive.extend(eye_quads);
         if death > 0.0 {
