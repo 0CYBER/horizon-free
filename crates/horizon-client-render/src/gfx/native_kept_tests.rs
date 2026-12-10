@@ -705,6 +705,32 @@ fn post_view_direction_ignores_bob_translation_and_keeps_view_rotation() {
     eprintln!("post ray direction and legacy near-point control pixels checked");
 }
 
+/// A chain whose targets find no video memory at a new size drops them and
+/// its groups, so no later frame binds a group left invalid; the next frame makes them again.
+#[test]
+fn a_chain_without_room_for_its_targets_makes_them_again_next_frame() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let frame = Chain::frame(&device, &queue);
+    let two = "fn post(input: PostInput) -> vec4<f32> { return vec4<f32>(0.5, 0.25, 1.0, 1.0); }\n";
+    let post = Chain::post(
+        &device,
+        &frame,
+        "[[post]]\nfile = \"a.wgsl\"\n[[post]]\nfile = \"b.wgsl\"\n",
+        &[("a.wgsl", two), ("b.wgsl", two)],
+    );
+    let mut chain = Chain::new(&device, frame, post);
+    let drawn = chain.run(&device, &queue, [4, 4]);
+    crate::gfx::frame_targets::NO_ROOM.set(1);
+    chain.run(&device, &queue, [2, 2]);
+    let p = &chain.post;
+    assert!(p.groups.is_none() && p.targets.is_none() && p.display.scene.is_none());
+    crate::gfx::frame_targets::begin_frame();
+    assert_eq!(chain.run(&device, &queue, [2, 2]), drawn);
+    assert!(chain.post.groups.is_some());
+}
+
 /// A pass writing `hist` (R-relative, adding a quarter to last frame's), one writing the
 /// `r32float` `acc`, and the last showing `hist_previous`, `hist`'s alpha (the pass's, not 1)
 /// and `acc` as red, green, blue.

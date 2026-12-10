@@ -768,14 +768,25 @@ impl NativeFrame {
         if depth_fits && color_fits {
             return false;
         }
-        if !color_fits {
-            self.opaque_color = color_copy(device, color_size);
+        // Each under `made`: without room the old copy stays, the frame that can't copy into it
+        // is given up, and the next tries again. A texture that failed, kept at the right
+        // size, would never be made again and would fail every bind group after.
+        use super::frame_targets::{Kind, made};
+        let mut changed = false;
+        if !color_fits
+            && let Some(copy) = made(device, Kind::Pack, || color_copy(device, color_size))
+        {
+            self.opaque_color = copy;
+            changed = true;
         }
-        if !depth_fits {
-            self.opaque_depth = depth_copy(device, size);
+        if !depth_fits && let Some(copy) = made(device, Kind::Pack, || depth_copy(device, size)) {
+            self.opaque_depth = copy;
+            changed = true;
         }
-        self.regroup(device);
-        true
+        if changed {
+            self.regroup(device);
+        }
+        changed
     }
 
     fn opaque_views(&self) -> (wgpu::TextureView, wgpu::TextureView) {
@@ -814,7 +825,20 @@ impl NativeFrame {
         let size = [view.texture().width(), view.texture().height()];
         let fits = |m: &wgpu::TextureView| [m.texture().width(), m.texture().height()] == size;
         if !self.mirror.as_ref().is_some_and(fits) {
-            self.mirror = Some(intermediate(device, "Water mirror, linear", size));
+            // Under `made`, as `fit_opaque`'s: without room the water has no reflection this frame.
+            let made =
+                super::frame_targets::made(device, super::frame_targets::Kind::Mirror, || {
+                    intermediate(device, "Water mirror, linear", size)
+                });
+            let Some(mirror) = made else {
+                self.mirror = None;
+                // `write` already gave this frame `has_reflection` 1: zeroed after it, so the
+                // material takes its path without a mirror rather than reading the blank.
+                let at = std::mem::offset_of!(FrameInputs, has_reflection) as u64;
+                encoder.clear_buffer(&self.buffer, at, Some(4));
+                return self.blank.clone();
+            };
+            self.mirror = Some(mirror);
         }
         let mirror = self.mirror.clone().unwrap();
         self.decoder.run(device, encoder, &view, &mirror);
@@ -823,9 +847,16 @@ impl NativeFrame {
 
     /// Sizes the surface target: the world's while a material stage writes it, else a blank.
     pub fn fit_surface(&mut self, device: &wgpu::Device, size: [u32; 2]) {
-        if [self.surface.width(), self.surface.height()] != size {
-            self.surface = surface_target(device, size);
-            self.surface_view = self.surface.create_view(&Default::default());
+        // Under `made`, as `fit_opaque`'s: without room the old target stays and the frame that
+        // can't draw into it is given up.
+        if [self.surface.width(), self.surface.height()] != size
+            && let Some(surface) =
+                super::frame_targets::made(device, super::frame_targets::Kind::Pack, || {
+                    surface_target(device, size)
+                })
+        {
+            self.surface_view = surface.create_view(&Default::default());
+            self.surface = surface;
         }
     }
 
@@ -1333,7 +1364,29 @@ impl NativePost {
         }
     }
 
+    /// Makes what the chain draws into and its groups (`make`), where they are missing or of
+    /// another size. Without the video memory for them, all of it is dropped and the chain draws
+    /// nothing this frame: kept, a texture that found no room would leave its groups invalid, and
+    /// a later frame binding them would panic. A later frame makes them again.
     fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        world: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
+        size: [u32; 2],
+        display: [u32; 2],
+        window: [u32; 2],
+        scene: Option<&trace::Traced<'_>>,
+    ) {
+        let made = super::frame_targets::made(device, super::frame_targets::Kind::Pack, || {
+            self.make(device, world, size, display, window, scene)
+        });
+        if made.is_none() {
+            (self.display.scene, self.display.picture) = (None, None);
+            (self.named, self.targets, self.groups) = (None, None, None);
+        }
+    }
+
+    fn make(
         &mut self,
         device: &wgpu::Device,
         world: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
@@ -2290,6 +2343,47 @@ api = \"0.2\"
         };
         queue.write_buffer(&frame.buffer, 0, bytemuck::bytes_of(&inputs));
         frame
+    }
+
+    /// The world-sized targets a frame fits : where there is no room, the old ones stay
+    /// (a failed texture kept at the right size would be bound, invalid, by every frame after)
+    /// and the next call makes them; the mirror falls back to the blank.
+    #[test]
+    fn targets_without_room_keep_the_old_ones_and_are_made_on_the_next_call() {
+        use crate::gfx::frame_targets::NO_ROOM;
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = device(false) else {
+            return;
+        };
+        let mut frame = sdr_frame(&device, &queue);
+        frame.reads_opaque = true;
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
+        let depth = texture(&device, wgpu::TextureFormat::Depth32Float, usage);
+        let color = texture(&device, INTERMEDIATE, usage);
+        let side = |t: &wgpu::Texture| [t.width(), t.height()];
+        let mirror = texture(&device, INTERMEDIATE, usage).create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
+
+        NO_ROOM.set(4);
+        assert!(!frame.fit_opaque(&device, &depth, Some(&color)));
+        assert_ne!(side(&frame.opaque_depth), [4, 4]);
+        assert_ne!(side(&frame.opaque_color), [4, 4]);
+        frame.fit_surface(&device, [4, 4]);
+        assert_ne!(side(&frame.surface), [4, 4]);
+        assert!(frame.linear_mirror(&device, &mut encoder, mirror.clone()) == frame.blank);
+        assert_eq!(NO_ROOM.get(), 0);
+
+        assert!(frame.fit_opaque(&device, &depth, Some(&color)));
+        assert_eq!(side(&frame.opaque_depth), [4, 4]);
+        assert_eq!(side(&frame.opaque_color), [4, 4]);
+        frame.fit_surface(&device, [4, 4]);
+        assert_eq!(side(&frame.surface), [4, 4]);
+        let linear = frame.linear_mirror(&device, &mut encoder, mirror);
+        assert!(linear != frame.blank);
+        assert_eq!(side(linear.texture()), [4, 4]);
+        queue.submit([encoder.finish()]);
     }
 
     fn texture(
