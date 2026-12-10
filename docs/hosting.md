@@ -375,22 +375,10 @@ on the running server, through its control API; `ban`, `pardon`, `ban-ip` and `p
 is running and edit the vanilla files directly while it is stopped. `players` reads the
 lists from the files when the server is stopped. Any console command works through
 `cmd`: `horizon-server cmd ban Griefer`, `horizon-server cmd say Restarting in 5 minutes`.
-#### Temporary bans
+#### Mutes and temporary bans
 
-`tempban PLAYER DURATION [REASON]` is a Horizon extra for dedicated servers (vanilla has only `ban`, which is
-permanent). Operators of level 3 (`/ban`'s level) run it in game as `/tempban`; the console takes the same words
-without the slash, and `horizon-server cmd tempban Griefer 12h griefing` runs it through the control API. The
-duration is a whole number and `s`, `m`, `h`, `d` or `w`: `30m`, `12h`, `7d`. It writes an entry with `expires` set
-to `banned-players.json`, the way vanilla writes a ban, so it
-survives a restart, `banlist` shows it, `pardon` lifts it and the entry goes away once it has ended. A player who
-is online is kicked with the reason and the time the ban ends, and the same message is what they read when they
-try to join. A player who is already banned (and whose ban has not ended) is left as they are: `pardon` first to
-change a ban. The player may be offline if the server has seen them. The console logs it as
-`[tempban] <operator> banned <player> for <duration>`, and the event stream (`GET /api/v1/events`) gets a `ban`
-event with `reason`, `by` and `until`. `tempbanlist` lists the bans that end by themselves, soonest first, with
-who banned, the time left, the end and the reason. Both are in operators' command tree (level 3 and above), so
-their clients complete them. Mutes come from the `punishments` server mod ([mutes](mutes.md)). Horizon filters no chat: to refuse slurs and spam, install the `chat_guard` server mod
-([mutes](mutes.md#filtering-chat)).
+Vanilla's `ban` is permanent and vanilla has no mutes; Horizon adds neither. Install the `punishments` server
+mod for them, and `chat_guard` to refuse slurs and spam ([mutes and temporary bans](mutes.md)).
 
 To generate the world around spawn ahead of the players, Horizon has its own `pregen` command, off until
 `server.toml` has `horizon-pregen = true` under `[properties]`: `horizon-server cmd pregen start 2500`

@@ -253,24 +253,7 @@ fn the_filter_never_shortens_an_operators_mute() {
 }
 
 #[test]
-fn durations_read_and_print() {
-    assert_eq!(parse_duration("10m"), Some(10 * MIN));
-    assert_eq!(parse_duration("2h"), Some(120 * MIN));
-    assert_eq!(parse_duration("1d"), Some(24 * 60 * MIN));
-    assert_eq!(parse_duration("1w"), Some(7 * 24 * 60 * MIN));
-    assert_eq!(parse_duration("30s"), Some(30_000));
-    for bad in [
-        "",
-        "m",
-        "0m",
-        "-1m",
-        "1.5h",
-        "10",
-        "10x",
-        "99999999999999999w",
-    ] {
-        assert_eq!(parse_duration(bad), None, "{bad}");
-    }
+fn durations_print() {
     assert_eq!(duration_text(61_000), "2 minutes");
     assert_eq!(duration_text(MIN), "1 minute");
     assert_eq!(duration_text(2 * 60 * MIN), "2 hours");
@@ -358,22 +341,6 @@ fn an_allow_line_without_letters_allows_nothing() {
     for line in ["!*", "!-*", "!", "!-"] {
         let f = Filter::new(&format!("nigger\n{line}\n"));
         assert!(f.matches("nigger"), "{line}");
-    }
-}
-
-#[test]
-fn duration_parts_preserve_rounding_without_overflow() {
-    for (millis, expected) in [
-        (1, (1, DurationUnit::Minute)),
-        (60_000, (1, DurationUnit::Minute)),
-        (61_000, (2, DurationUnit::Minute)),
-        (3_600_000, (60, DurationUnit::Minute)),
-        (3_600_001, (2, DurationUnit::Hour)),
-        (172_800_000, (48, DurationUnit::Hour)),
-        (172_800_001, (3, DurationUnit::Day)),
-        (i64::MAX, (106_751_991_168, DurationUnit::Day)),
-    ] {
-        assert_eq!(duration_parts(millis), expected);
     }
 }
 

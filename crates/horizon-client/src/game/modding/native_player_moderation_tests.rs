@@ -143,68 +143,6 @@ fn text_allowed_refuses_a_listed_word_without_a_filter_mod() {
     });
 }
 
-/// What the temporary-ban mod heard run.
-struct Tempbanner(Arc<Mutex<Vec<String>>>);
-
-#[mod_api::__subscriptions]
-impl Hooks for Tempbanner {
-    fn register_commands(
-        &self,
-        _: &mut dyn ServerHost,
-        event: &mut mod_api::RegisterCommandsEvent<'_>,
-    ) {
-        event
-            .commands
-            .push(mod_api::Command::op("tempban <who:word> <time:word>", 3));
-    }
-
-    fn run_mod_command(
-        &self,
-        _: &mut dyn ServerHost,
-        event: &mut mod_api::RunModCommandEvent<'_>,
-    ) -> Flow {
-        self.0
-            .lock()
-            .unwrap()
-            .push(event.command.literals.join(" "));
-        Flow::Cancel
-    }
-}
-
-/// A mod that registers `tempban` takes it from Horizon's built-in one: an operator's `/tempban`
-/// runs the mod's command, and the built-in one bans no one. (Mutes left the engine in M4a; the
-/// built-in `/tempban` stays until M4b.)
-#[test]
-#[ignore = "daily"]
-fn a_mods_tempban_command_replaces_the_built_in_one() {
-    let heard = Arc::new(Mutex::new(Vec::new()));
-    let mods: mod_api::Mods = vec![ModEntry::new(
-        "tempbanner",
-        Box::new(Tempbanner(heard.clone())),
-    )]
-    .into();
-    mod_platform::testing::with_mods(mods, || {
-        with_guests(|game| {
-            game.build_registries();
-            game.register_native_commands();
-            let dir = scratch("mod-tempban");
-            let lists = lists(&dir);
-            game.server_lists = Some(lists.clone());
-            let hub = &mut game.lan.as_mut().unwrap().hub;
-            let i = hub.guests.iter().position(|g| g.conn == 12).unwrap();
-            hub.guests.update(i, |g| g.permission = 4);
-            game.guest_command(12, "tempban guest13 1h", None);
-            game.run_guest_commands();
-            assert!(
-                lists.lock().unwrap().bans.entries().is_empty(),
-                "the built-in /tempban did not run"
-            );
-            assert_eq!(*heard.lock().unwrap(), ["tempban"]);
-            std::fs::remove_dir_all(dir).unwrap();
-        })
-    });
-}
-
 type Heard = Arc<Mutex<Vec<(Vec<String>, Option<String>)>>>;
 
 /// Keeps what it hears, and refuses a signing titled "no".

@@ -5,8 +5,7 @@
 
 use super::permission_gate::{self, NodeGate};
 use super::{
-    CommandArguments, Game, command_arguments, command_tree, command_tree_accepting,
-    register_dispatcher,
+    CommandArguments, Game, command_arguments, command_tree_accepting, register_dispatcher,
 };
 use serde_json::Value;
 use std::{
@@ -23,7 +22,7 @@ pub(in crate::game) struct NativeCommands {
     /// The mods' tree, without Horizon's moderation commands.
     pub(super) tree: Value,
     pub(super) arguments: CommandArguments,
-    /// The usages the mods registered, for the hub's tree with the moderation commands.
+    /// The usages the mods registered, for `command_info`.
     usages: Vec<mod_api::Command>,
     /// The command paths a permission node decides for each player (empty without a custom
     /// permission handler).
@@ -71,14 +70,6 @@ impl NativeCommandState {
     /// typed.
     pub(in crate::game) fn root(line: &str) -> &str {
         line.split(' ').next().unwrap_or_default()
-    }
-
-    /// Whether a mod registered `root`, one of Horizon's own moderation commands (`/tempban`,
-    /// `/tempbanlist`): the built-in one yields to it, in the tree and when it runs.
-    pub(in crate::game) fn builtin_yields(&self, root: &str) -> bool {
-        self.registered
-            .as_ref()
-            .is_some_and(|registered| registered.levels.contains_key(root))
     }
 
     /// The traversal level of a mod's root (`line`, without its slash), when registered.
@@ -201,14 +192,6 @@ impl Game<'_> {
             }
             kept
         });
-        if self.server_lists.is_some() {
-            for root in super::super::tempban::TEMPBAN_COMMANDS
-                .iter()
-                .filter(|root| levels.contains_key(**root))
-            {
-                log::info!("Horizon: /{root} is a mod's; Horizon's built-in /{root} yields to it");
-            }
-        }
         let state = &mut self.native_commands;
         state.generation = state.generation.wrapping_add(1);
         state.registered = Some(NativeCommands {
@@ -225,9 +208,8 @@ impl Game<'_> {
         self.restore_native_commands();
     }
 
-    /// Gives the hub the session's mod commands, with Horizon's moderation commands, when it
-    /// lacks them; first asks the mods again when one asked (`native_refresh_commands`), and then
-    /// sends every player their tree.
+    /// Gives the hub the session's mod commands when it lacks them; first asks the mods again
+    /// when one asked (`native_refresh_commands`), and then sends every player their tree.
     pub(in crate::game) fn register_native_commands(&mut self) {
         // A reload asked inside a permission answer is done now, whole (`cmd_reload`).
         self.run_deferred_reload();
@@ -246,23 +228,7 @@ impl Game<'_> {
         else {
             return;
         };
-        // Horizon's own moderation commands go in the same tree, so operators' clients complete
-        // them instead of showing them as unknown; the game still runs them itself
-        // (`run_guest_command`). A root a mod registered is the mod's (`builtin_yields`).
-        let extras: Vec<mod_api::Command> =
-            super::super::tempban::moderation_commands(self.server_lists.is_some())
-                .into_iter()
-                .filter(|usage| {
-                    let root = usage.usage.split(' ').next().unwrap_or_default();
-                    !commands.levels.contains_key(root)
-                })
-                .collect();
-        let usages = [commands.usages.as_slice(), &extras].concat();
-        let (tree, _, _) = command_tree(
-            &usages,
-            |name| !commands.taken.contains_key(name) && host.hub.vanilla_command(name),
-            &commands.arguments,
-        );
+        let tree = commands.tree.clone();
         let replacing = host.native_commands_sent.is_some();
         host.native_commands_sent = Some(self.native_commands.generation);
         host.hub
@@ -522,6 +488,7 @@ fn vanilla_command_info(
 
 #[cfg(test)]
 mod tests {
+    use super::super::command_tree;
     use super::*;
 
     #[test]

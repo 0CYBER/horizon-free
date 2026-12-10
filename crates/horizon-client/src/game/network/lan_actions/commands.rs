@@ -59,14 +59,6 @@ impl Game<'_> {
             );
             return;
         }
-        // Horizon's `/tempban` (game/administration/tempban.rs), on dedicated servers.
-        if crate::game::tempban::TEMPBAN_COMMANDS.contains(&words[0])
-            && self.server_lists.is_some()
-            && !self.native_commands.builtin_yields(words[0])
-        {
-            self.with_lan_lifted(|game, host| game.guest_tempban_command(host, conn, &words));
-            return;
-        }
         // A native mod's command, for every player its level allows,
         // whether the world allows commands or not (game/modding/native_server.rs).
         let allowed = self.options.dedicated.is_some() || self.allow_commands();

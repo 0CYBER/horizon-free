@@ -1,16 +1,27 @@
-# Mutes
+# Mutes and temporary bans
 
-Horizon has no mutes: vanilla has none, and on a dedicated server they come from the `punishments` server
-mod in [horizon-mods](https://github.com/horizon-rust/horizon-mods), a native mod built into the server
-([native server export](hosting.md#native-server-export)). LAN worlds and single player have none.
+Horizon has no mutes and no `/tempban`: vanilla has neither, and on a dedicated server they come from the
+`punishments` server mod in [horizon-mods](https://github.com/horizon-rust/horizon-mods), a native mod built
+into the server ([native server export](hosting.md#native-server-export)). LAN worlds and single player have
+neither.
 
 ## Data from the built-in commands
 
-Horizon used to have `/mute`, `/tempmute`, `/mutelist` and `/unmute`. What they wrote stays in the server
-folder for `punishments` to import: `chat-filter-mutes.json`, beside `server.properties`. Nobody in it is
-muted until the mod has imported it. The mod renames the file only after a successful import, so a failed
-one leaves it in place. While the file holds a mute that hasn't ended, or can't be read, the server warns about
-it at each start, whether the mod is installed or not.
+Horizon used to have `/mute`, `/tempmute`, `/mutelist`, `/unmute`, `/tempban` and `/tempbanlist`. What they
+wrote stays in the server folder for `punishments` to import:
+
+- `chat-filter-mutes.json`, beside `server.properties`: the mutes. Nobody in it is muted until the mod has
+  imported it. The mod renames the file only after a successful import, so a failed one leaves it in place.
+- `banned-players.json`: temporary bans are ordinary vanilla entries with `expires` set. They still keep their
+  players out and end on time without the mod, `banlist` shows them and `pardon` lifts them.
+
+The server warns at each start while the mutes file holds a mute that hasn't ended or can't be read, whether the
+mod is installed or not, and while temporary bans are still running and the mod isn't installed.
+
+## Server mods
+
+A server mod can ban a player for a time with `player_ban_until`, which writes such an entry under the mod's
+id. The event stream (`GET /api/v1/events`) gets a `ban` event with `reason`, `by` and `until`.
 
 ## Filtering chat
 

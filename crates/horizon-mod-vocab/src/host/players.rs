@@ -883,7 +883,7 @@ pub trait PlayersBackendMut {
     fn player_disconnect(&mut self, player: PlayerRef, reason: Text)
     -> Result<bool, TextFormError>;
     /// Side: server.
-    /// Bans that player until `until` (milliseconds since the Unix epoch), as `/tempban` does:
+    /// Bans that player until `until` (milliseconds since the Unix epoch):
     /// an entry with that expiry in `banned-players.json`, by the calling mod's id, with `reason`
     /// (empty: vanilla's default), and the ban's disconnect screen. The connection closes when
     /// the server next polls it, so the calling hook finishes first. Bans are a dedicated
