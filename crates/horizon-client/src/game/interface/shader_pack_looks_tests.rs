@@ -233,6 +233,35 @@ fn terrain_looks_go_with_the_world_to_a_new_renderer() {
     });
 }
 
+/// The same with Improved Transparency on: the frames drawn before the pack is back run no pack,
+/// so they would take the transparency path, whose group 2 the pages' looks take (a wgpu
+/// validation panic, "Terrain quad looks" against "Improved transparency"). They draw the
+/// ordinary way until the pack is back.
+#[test]
+#[ignore = "daily"]
+fn a_world_held_with_looks_draws_without_improved_transparency() {
+    let name = "game::shader_pack_looks_tests::a_world_held_with_looks_draws_without_improved_transparency";
+    if run_fresh_cases(name, "HORIZON_TERRAIN_LOOKS", &["1"]) {
+        return;
+    }
+    with_client_game(|game| {
+        let (event_loop, key) = scene(game);
+        install_and_upload(game, key, true);
+        make_again(game, &event_loop);
+        game.settings.improved_transparency = true;
+        game.renderer.as_mut().unwrap().improved_transparency = true;
+        frame(game);
+        frame(game);
+        assert!(
+            game.renderer.as_ref().unwrap().terrain_looks(),
+            "held for the pack"
+        );
+        install(game, true);
+        frame(game);
+        held_as_handed(game, key, "the pack back");
+    });
+}
+
 /// The game's renderer made again on the same device, taking the world (`rebuild_renderer`).
 fn make_again(game: &mut super::Game<'_>, event_loop: &winit::event_loop::EventLoop<()>) {
     #[allow(deprecated)]

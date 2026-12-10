@@ -65,11 +65,14 @@ pub fn supported(device: &wgpu::Device) -> bool {
 
 impl super::Renderer {
     /// Improved Transparency is on and nothing keeps the world off its path (but a world warp,
-    /// decided per frame).
+    /// decided per frame). Not while the sections carry a pack's quad looks: they are bound at
+    /// `looks::GROUP`, where its pipelines have their own group, as in the frames a renderer made
+    /// again holds the world for its pack (`world_held`) before the game loads it again.
     pub(super) fn improved_transparency_runs(&self) -> bool {
         self.improved_transparency
             && self.pack_post.as_ref().is_none_or(|p| p.1.is_none())
             && self.executor.is_none()
+            && self.look_groups.is_none()
             && supported(&self.device)
             && self.oit.as_ref().is_none_or(|oit| !oit.no_room)
     }
