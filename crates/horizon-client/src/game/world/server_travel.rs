@@ -1622,6 +1622,16 @@ impl Game<'_> {
                 continue;
             };
             let source = self.dim;
+            // ServerPlayer.teleportTo wakes a sleeper before the move, in the
+            // level they leave (`stopSleepInBed(true, true)`): their own sleep
+            // counter stays 0 and their client fades from the animate packet
+            // `Hub::wake` sends, so a command into another level wakes them too.
+            if host.hub.guests[i].bed.is_some() {
+                self.wake_guest(i, true, true);
+            }
+            let Some(host) = self.lan.as_mut() else {
+                return;
+            };
             if t.dim != source {
                 drop_hook(host, t.conn);
             }
@@ -1631,6 +1641,16 @@ impl Game<'_> {
             }
             let Some(host) = self.lan.as_mut() else {
                 return;
+            };
+            // The wake and the level opening run mod listeners, and one may
+            // have removed a guest (`player.remove_fake`): this connection's
+            // index is found again, and a connection that left has nothing
+            // left to move.
+            let Some(i) = host.hub.guests.iter().position(|g| g.conn == t.conn) else {
+                if let Err(e) = self.enter_level(source) {
+                    log::error!("could not reopen {}: {e}", source.id());
+                }
+                continue;
             };
             let (uuid, name) = (host.hub.guests[i].uuid, host.hub.guests[i].name.clone());
             let (yaw, pitch, origin, passenger_body) = host.hub.guests.update(i, |g| {
@@ -1662,6 +1682,9 @@ impl Game<'_> {
             self.bind_player_attachments(t.conn, false);
             self.as_guest(t.conn, |g| {
                 g.trigger_dimension(source, t.dim, origin);
+                // ServerPlayer.teleport: stopUsingItem after the dimension change
+                // triggers (the portal path does the same).
+                g.stop_active_item_use();
                 // The mods hear the teleport into another level, with the
                 // player's state swapped in.
                 g.teleported_because(uuid, &name, origin, t.at, t.dim.id(), "command");
