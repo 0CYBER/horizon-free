@@ -1060,3 +1060,43 @@ fn a_loaded_orbs_duplicate_tags_save_once() {
         assert_eq!(tags, ["a", "b", "c"]);
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn entity_chunks_keep_stack_ids_while_the_network_tick_has_the_hub_out() {
+    // A panic in the network tick saves the world with the hub out of the game
+    // (`stop_after_crash`): the entities saved then still carry their anti-dupe IDs,
+    // as the chunks' block entities do, or the next start mints them again.
+    use horizon_client::{chunk::Chunk, items::ItemStack};
+    use horizon_core::provenance::StackId;
+    crate::game::native_guest_turn_tests::with_guests(|game| {
+        game.save.set_provenance(true);
+        game.world
+            .chunks
+            .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+        let mut sword = ItemStack::new("minecraft:diamond_sword", 1);
+        sword.stack_id = StackId::from_raw(77);
+        game.dropped.push(crate::game::ItemEntity::new(
+            71,
+            sword,
+            horizon_core::geometry::Vec3::new(4.5, 64.0, 4.5),
+            horizon_core::geometry::Vec3::ZERO,
+            0.0,
+        ));
+        let hub = game.lan.take();
+        let saved = game.entity_chunks(&std::collections::HashSet::from([(0, 0)]), false);
+        game.lan = hub;
+        let item = saved
+            .iter()
+            .flat_map(|(_, tags)| tags)
+            .find_map(|tag| tag.get("Item"))
+            .expect("the dropped item is saved");
+        assert!(
+            matches!(
+                item.get(horizon_core::provenance::STACK_ID_NBT_KEY),
+                Some(horizon_core::nbt::Tag::Long(77))
+            ),
+            "{item:?}"
+        );
+    });
+}

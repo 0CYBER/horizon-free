@@ -1,0 +1,2 @@
+# The anti-dupe ledger's crash-save test boots a game with prepared resources (Season 3 port, #21543).
+horizon-client game::persist::tests::entity_chunks_keep_stack_ids_while_the_network_tick_has_the_hub_out lib daily game-boot

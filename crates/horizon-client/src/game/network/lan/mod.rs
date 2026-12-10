@@ -31,6 +31,7 @@ use horizon_client::{
         EffectInstance, ModifiedEffectParticles, ShownEffect, effect_particle,
         visible_effect_particles,
     },
+    items::ItemStack,
     lan::{
         self, Lan, NetConfig,
         chunks::ChunkEncoder,
@@ -1413,6 +1414,7 @@ impl Game<'_> {
         let Some(mut host) = self.lan.take() else {
             return;
         };
+        host.hub.drain_provenance_alerts();
         host.hub.disconnect_all();
         // Give the network threads a moment to flush the disconnect packets.
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1572,6 +1574,16 @@ impl Game<'_> {
         // A proxy released this record to another server, which now owns saving it.
         if guest.placed && !guest.released {
             let _ = self.finish_player_autosaves(true);
+            use horizon_core::provenance::{Pass, Place};
+            let max_stack = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
+            let census = self.lan.as_mut().and_then(|host| {
+                let tick = host.hub.ticks;
+                let provenance = host.hub.provenance_host_mut()?;
+                let mut view = provenance.census_view(&max_stack);
+                view.player(guest, true, false);
+                view.saved_vehicle(guest);
+                Some((tick, view.finish()))
+            });
             let saved = if self
                 .lan
                 .as_ref()
@@ -1580,9 +1592,20 @@ impl Game<'_> {
             {
                 playerdata::save_owner(guest, &mut self.level, &self.world_root)
             } else {
-                self.player_autosaves.save_after(guest, &self.world_root).1
+                self.player_autosaves
+                    .save_after_disk(guest, &self.world_root, census.is_some())
+                    .1
             };
             if let Some(host) = self.lan.as_mut() {
+                if let Some((tick, held)) = census
+                    && let Some(provenance) = host.hub.provenance_host_mut()
+                {
+                    let place = Place::Player(guest.uuid);
+                    if saved {
+                        provenance.census(tick, Pass::Save, place, &held);
+                    }
+                    provenance.census(tick, Pass::Unload, place, &held);
+                }
                 host.hub.record_player_logout_save(guest.uuid, saved);
             }
             if let Some(players) = self.stop_players.as_mut() {
@@ -1643,7 +1666,14 @@ impl Game<'_> {
             return None;
         }
         let found = if self.dim == theirs {
-            self.parent_vehicle_tag(vehicle, others)
+            let active = remove
+                && self
+                    .lan
+                    .as_ref()
+                    .is_some_and(|host| host.hub.provenance_on());
+            horizon_client::lan::provenance::maybe_disk_codec(active, || {
+                self.parent_vehicle_tag(vehicle, others)
+            })
         } else {
             None
         };
@@ -1713,9 +1743,11 @@ impl Game<'_> {
             let Some(host) = self.lan.as_ref() else {
                 return;
             };
-            let raw = host.hub.guests[i].saved.clone();
-            let entity = host.hub.guests[i].entity_id as u32;
-            let Some(id) = self.restore_saved_vehicle(uuid, raw.as_ref()) else {
+            let guest = &host.hub.guests[i];
+            let raw = guest.saved.clone();
+            let entity = guest.entity_id as u32;
+            let Some(id) = self.restore_saved_vehicle_from(uuid, raw.as_ref(), Some(guest.uuid))
+            else {
                 continue;
             };
             let order = self.boarding_order(id, entity, true);
@@ -2868,6 +2900,13 @@ impl Game<'_> {
         // What the tick sends a guest goes to its connection at the end.
         let holding = lan::Holding::start();
         self.register_native_commands();
+        if !self.is_dedicated_server()
+            && let Some(host) = self.lan.as_mut()
+        {
+            host.hub.drain_provenance_alerts();
+            host.hub
+                .drain_provenance_reports(|line| log::info!("{line}"));
+        }
         // The host's own commands' (and command blocks') players moving
         // to another level, and their broadcastToAdmins lines.
         if !self.level_teleports.is_empty() {
@@ -3183,6 +3222,7 @@ impl Game<'_> {
     ) {
         // The player's stacks are built against this world's item prototypes.
         let prototypes = self.items().component_defaults.clone();
+        let max_stack = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -3192,13 +3232,23 @@ impl Game<'_> {
         let in_place = host.hub.config.dimension.clone();
         let levels = host.hub.config.levels;
         let owner = host.owner.as_mut();
-        let Some((known, uuid, name)) = host.hub.update_guest(conn, |g| {
+        let tick = host.hub.ticks;
+        let (guests, provenance) = host.hub.provenance_parts();
+        let Some((known, uuid, name)) = guests.update_connection(conn, |g| {
             // PlayerList.loadPlayerData: the owner gets the world's player file,
             // everyone else their own.
             let known = match owner.filter(|o| o.uuid == g.uuid) {
                 Some(o) => playerdata::load_owner(g, &root, o.saved.take().as_deref(), &prototypes),
-                None => playerdata::load(g, &root, &prototypes),
+                None => playerdata::load_disk(g, &root, &prototypes, provenance.is_some()),
             };
+            if let Some(provenance) = provenance {
+                use horizon_core::provenance::{Pass, Place};
+                let mut view = provenance.census_view(&max_stack);
+                view.player(g, true, false);
+                view.saved_vehicle(g);
+                let held = view.finish();
+                provenance.census(tick, Pass::Load, Place::Player(g.uuid), &held);
+            }
             // `PlayerList.placeNewPlayer`: a saved level the world no longer has is the Overworld.
             if !levels.has(&g.dimension) {
                 g.dimension = "minecraft:overworld".to_owned();
@@ -3484,6 +3534,30 @@ impl Game<'_> {
         stack: &horizon_client::items::ItemStack,
     ) {
         use horizon_core::equipment_slot::EquipmentSlot;
+        if stack.stack_id.is_tracked() && self.provenance_player_destruction_on() {
+            let saved_slot = match slot {
+                EquipmentSlot::MainHand => Some(self.selected as u16),
+                EquipmentSlot::OffHand => Some(150),
+                EquipmentSlot::Head => Some(103),
+                EquipmentSlot::Chest => Some(102),
+                EquipmentSlot::Legs => Some(101),
+                EquipmentSlot::Feet => Some(100),
+                EquipmentSlot::Body => {
+                    horizon_client::save::saved_slot(horizon_items::equipment::BODY).map(u16::from)
+                }
+                EquipmentSlot::Saddle => {
+                    horizon_client::save::saved_slot(horizon_items::equipment::SADDLE)
+                        .map(u16::from)
+                }
+            };
+            if let Some(slot) = saved_slot {
+                self.provenance_record_gone(
+                    slot,
+                    stack.clone(),
+                    horizon_core::provenance::Destroy::Broke,
+                );
+            }
+        }
         self.award_stat("broken", &stack.item, 1);
         let event = match slot {
             EquipmentSlot::MainHand => 47,
@@ -6313,6 +6387,98 @@ pub(super) mod mob_swing_sync_tests {
         );
     }
 }
+#[cfg(test)]
+mod provenance_vehicle_tests {
+    use super::*;
+    use horizon_core::provenance::{Census, Held, Loaded, Location, Origin, Pass, Place, StackId};
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_login_restores_watched_vehicle_into_a_sealed_empty_chunk() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.world_root = game.save.root.clone();
+            game.options.dedicated = Some(Vec::new());
+            game.native_level_opened(super::super::Dim::Overworld);
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            game.block_ticks
+                .add_empty_chunk(horizon_core::position::BlockPos::new(0, 0, 0).chunk())
+                .unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\ntrack='valuables'\nlog=''",
+                &game.world_root,
+            ) else {
+                panic!("expected ledger")
+            };
+            let wrapper = horizon_core::nbt::parse_snbt(r#"{RootVehicle:{Attach:[I;0,0,0,51],Entity:{id:"minecraft:oak_chest_boat",UUID:[I;0,0,0,51],Pos:[3.5d,64.0d,5.5d],Items:[{Slot:0b,id:"minecraft:diamond",count:6}]}}}"#).unwrap().0;
+            let host = game.lan.as_mut().unwrap();
+            host.hub.set_provenance(Some(sink.clone()));
+            host.hub
+                .update_guest(12, |guest| {
+                    guest.saved = Some(wrapper);
+                    guest.saved_vehicle = Some([0, 0, 0, 51]);
+                    playerdata::save_now_disk(guest, &game.world_root, true).unwrap();
+                    guest.saved = None;
+                    guest.saved_vehicle = None;
+                    guest.placed = false;
+                })
+                .unwrap();
+            let dim = horizon_client::lan::provenance::dimension_id(game.dim.id());
+            let chunk = Place::EntityChunk { dim, cx: 0, cz: 0 };
+            let cargo = [Held {
+                at: Location::Entity { uuid: 51, slot: 0 },
+                id: StackId::NONE,
+                item: "minecraft:diamond".into(),
+                count: 6,
+                max: 64,
+                origin: Origin::Kept,
+            }];
+            for pass in [Pass::Save, Pass::Unload] {
+                sink.census(&Census {
+                    tick: 0,
+                    pass,
+                    place: chunk,
+                    held: &[],
+                });
+                sink.census(&Census {
+                    tick: 0,
+                    pass,
+                    place: Place::Player(12),
+                    held: &cargo,
+                });
+            }
+            game.lan_guest_joined(12, &[], [3.0, 64.0, 5.0]);
+            assert!(game.boats.is_empty() && game.world.loaded_entities.is_empty());
+            let guest = game
+                .lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |guest| {
+                    assert_eq!(guest.saved_vehicle, Some([0, 0, 0, 51]));
+                    guest.sent_chunks.insert((0, 0));
+                    guest.placed
+                })
+                .unwrap();
+            assert!(guest);
+            game.restore_guest_vehicles();
+            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            assert!(guest.saved_vehicle.is_none() && guest.vehicle.is_some());
+            let census = game
+                .collect_entity_provenance(&std::collections::HashSet::from([(0, 0)]))
+                .unwrap();
+            assert!(census.iter().flat_map(|(_, held)| held).any(|stack| {
+                stack.at.same_slot(cargo[0].at) && stack.item == cargo[0].item && stack.count == 6
+            }));
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "{alerts:?}");
+        });
+    }
+}
+
 #[cfg(test)]
 mod owner_attachment_save_tests {
     use super::*;

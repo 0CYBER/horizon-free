@@ -516,6 +516,16 @@ pub(super) fn game_forwarders(root: &Path) -> Result<String, String> {
                 } else {
                     call
                 };
+                let call = if matches!(
+                    &entry.sig.output,
+                    syn::ReturnType::Type(_, ty) if contains_value(ty, &["ItemStack", "ItemResource"])
+                ) {
+                    format!(
+                        "{{ let held = self.native_provenance_held(); crate::game::api_values::with_mod_held(held, || {{ {call} }}) }}"
+                    )
+                } else {
+                    call
+                };
                 let typed_access_error = result_error(&entry.sig.output).filter(|error| {
                     outer_type(error, "LevelReadError") || outer_type(error, "LevelWriteError")
                 });

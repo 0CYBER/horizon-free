@@ -1160,6 +1160,7 @@ pub(super) fn make_streaming(
     // One section palette budget per world, not one per level.
     if let Some(open) = same_world {
         save.share_section_palettes(open);
+        save.set_provenance(open.provenance_on());
     }
     let save = Arc::new(save);
     if dim == Dim::End {

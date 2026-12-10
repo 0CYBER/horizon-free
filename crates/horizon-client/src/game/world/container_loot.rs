@@ -205,6 +205,10 @@ impl Game<'_> {
         );
         self.world.random = random;
         self.rand_sequences = sequences;
+        if let Some(mint) = super::provenance_mint::MintHost::new(self.lan.as_ref(), self.dim) {
+            let actor = self.provenance_player_actor(player.map(|player| player.uuid()));
+            mint.loot_slots(world_items!(self), &mut slots, actor, [pos.0, pos.1, pos.2]);
+        }
         match target {
             LootTarget::Block(key) => {
                 if let Some(e) = self.world.block_entities.get_mut(&key) {
@@ -395,6 +399,7 @@ impl super::GameLevel<'_> {
             );
             self.world.random = random;
             *self.rand_sequences = sequences;
+            self.provenance_loot_slots(&mut slots, [pos.0, pos.1, pos.2]);
             self.carts.update(i, |cart| cart.items = slots);
             if let Some(BlockEntity::Chest(open)) = self.world.block_entities.get_mut(&key) {
                 open.clone_from(&self.carts[i].items);
@@ -449,6 +454,7 @@ impl super::GameLevel<'_> {
         );
         self.world.random = random;
         *self.rand_sequences = sequences;
+        self.provenance_loot_slots(&mut slots, [key.0, key.1, key.2]);
         if let Some(entity) = self.world.block_entities.get_mut(&key) {
             entity.slots_mut().clone_from_slice(&slots);
         }

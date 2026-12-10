@@ -8,6 +8,7 @@ use horizon_core::nbt::{JavaString, Tag};
 pub(crate) use horizon_gameplay::api_values::{
     BlockEntitySnapshotError, StackReadError, TryIntoApi, TryIntoEngine,
     TryIntoEnginePreservingCount, block_metadata_table, finish_block_entity_writeback, stack_value,
+    with_mod_held,
 };
 use horizon_items::items::{ItemStack as EngineStack, Items};
 use mod_api::item::item_stack::{ItemStack as ApiStack, StackWriteError};

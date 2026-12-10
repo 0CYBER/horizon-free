@@ -283,6 +283,7 @@ impl Game<'_> {
                 .viewed
                 .mesh_frame(|| streaming.viewed_mesh_source(), std::time::Instant::now());
         }
+        let census = self.collect_chunk_provenance(unloaded.iter().map(|c| (c.x, c.z)));
         let dirty: Vec<_> = unloaded
             .iter()
             .filter(|c| self.world.modified.remove(&(c.x, c.z)))
@@ -290,13 +291,34 @@ impl Game<'_> {
             .collect();
         let modified = horizon_client::spans::time("with_entities", || self.with_entities(&dirty));
         self.native_full_chunk_snapshots(&modified);
-        if !modified.is_empty()
-            && let Err(e) = horizon_client::spans::time("save_chunks", || {
+        let saved: Result<()> = if modified.is_empty() {
+            Ok(())
+        } else {
+            horizon_client::spans::time("save_chunks", || {
                 self.save
-                    .save_later(&modified, self.pack.assets.registry, world_biomes!(self))
+                    .save_later(&modified, self.pack.assets.registry, world_biomes!(self))?;
+                if census.is_some() {
+                    self.save.flush()?;
+                }
+                Ok(())
             })
-        {
+        };
+        if let Err(e) = &saved {
             log::warn!("Horizon: failed to save unloaded chunks: {e}");
+        }
+        if let Some(census) = census {
+            use horizon_core::provenance::{Pass, Place};
+            if saved.is_ok() {
+                let saved_chunks: std::collections::HashSet<_> =
+                    modified.iter().map(|chunk| (chunk.x, chunk.z)).collect();
+                for entry in &census {
+                    if matches!(entry.0, Place::Chunk { cx, cz, .. } if saved_chunks.contains(&(cx, cz)))
+                    {
+                        self.publish_provenance_census(Pass::Save, std::slice::from_ref(entry));
+                    }
+                }
+            }
+            self.publish_provenance_census(Pass::Unload, &census);
         }
         horizon_client::spans::time("spawn_fresh_chunks", || self.spawn_fresh_chunks());
         self.ask_loaded_light_emission();

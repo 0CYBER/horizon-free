@@ -1,0 +1,2 @@
+horizon-client game::levels::tests::provenance_parked_dimension_close_seals_block_and_entity_holders lib daily resources
+horizon-client game::lan::provenance_vehicle_tests::provenance_login_restores_watched_vehicle_into_a_sealed_empty_chunk lib daily resources

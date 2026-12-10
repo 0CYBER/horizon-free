@@ -31,3 +31,11 @@ impl ClientHost for Game<'_> {
 impl Backend for Game<'_> {}
 impl BackendMut for Game<'_> {}
 impl ClientBackendMut for Game<'_> {}
+
+impl Game<'_> {
+    pub(in crate::game) fn native_provenance_held(
+        &self,
+    ) -> Option<std::sync::Arc<horizon_client::fast_hash::FxHashSet<u64>>> {
+        self.lan.as_ref()?.hub.provenance_host()?.mod_held()
+    }
+}
