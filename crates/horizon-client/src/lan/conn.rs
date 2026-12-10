@@ -1916,8 +1916,17 @@ fn login_and_configure(
     }
     send(c, cfg::Clientbound::UpdateTags(sync.tags.clone()))?;
     // addOptionalTasks: the code of conduct task comes first.
+    // A client before 1.21.9 has no such packet (its session drops it) and could never answer: it is skipped.
     if let Some(text) =
         super::code_of_conduct::pick(&shared.config.code_of_conducts, &info.language)
+        && c.older_client().is_none_or(|version| {
+            version
+                .clientbound_id_down(
+                    horizon_protocol::State::Configuration,
+                    horizon_protocol::ids::configuration::clientbound::CODE_OF_CONDUCT,
+                )
+                .is_some()
+        })
     {
         accept_code_of_conduct(
             c,
