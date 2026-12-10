@@ -3273,6 +3273,7 @@ impl Game<'_> {
             entities
         };
         let clock_rate = self.network_clock_rate();
+        let defer = self.defers_command_tree();
         let mut ctx = TickCtx {
             sea_level: self.end.locator().map_or(63, |terrain| terrain.sea_level()),
             world: &mut self.world,
@@ -3294,7 +3295,8 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
-        host.hub.place_new_player(conn, &mut ctx);
+        host.hub.place_new_player_with(conn, &mut ctx, !defer);
+        self.send_or_hold_initial_tree(conn, defer);
         self.bind_player_attachments(conn, false);
         if elsewhere && let Err(e) = self.enter_level(back) {
             log::error!("could not reopen {}: {e}", back.id());

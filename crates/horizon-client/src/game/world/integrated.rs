@@ -1446,7 +1446,8 @@ impl Game<'_> {
                 host.hub.config.force_game_mode = settings.force_game_mode;
                 // IntegratedServer.setGuestCommandAccess, then updatePermissions.
                 host.hub.config.guest_commands = settings.guest_commands && allow_commands;
-                host.hub.resend_commands();
+                // The levels and the kept node answers follow, as on any op change.
+                self.resend_commands_filtered();
             }
             Publish::Close => {
                 host.hub.lan.stop_listening();
@@ -1524,7 +1525,8 @@ impl Game<'_> {
             if published {
                 host.hub.config.guest_commands = allow && host.settings.guest_commands;
             }
-            host.hub.resend_commands();
+            // The levels and the kept node answers follow, as on any op change.
+            self.resend_commands_filtered();
         }
     }
 }
@@ -1704,6 +1706,92 @@ pub(super) fn with_export_clock(test: impl FnOnce(&Integrated)) {
 pub(super) mod tests {
     use super::*;
     use mod_api::prelude::*;
+
+    fn jail() -> mod_api::PermissionNode {
+        mod_api::PermissionNode::new("test.jail", mod_api::PermissionValueType::Boolean)
+    }
+
+    /// `jail <who:word>` asks `test.jail`, granted from admins.
+    struct Gated;
+
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for Gated {
+        fn permission_gather_nodes(&self, event: &mut mod_api::PermissionGatherNodesEvent<'_>) {
+            event
+                .nodes
+                .add(
+                    jail(),
+                    mod_api::NodeDefault::Level(mod_api::PermissionLevel::Admins),
+                )
+                .unwrap();
+        }
+
+        fn register_node_commands(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::RegisterNodeCommandsEvent<'_>,
+        ) {
+            event
+                .commands
+                .push(mod_api::Command::new("jail <who:word>").with_node(&jail()));
+        }
+    }
+
+    /// Whether the last command tree `rx` was sent offers the literal `jail`; None if none was.
+    fn last_tree_offers_jail(
+        rx: &std::sync::mpsc::Receiver<horizon_client::lan::Out>,
+    ) -> Option<bool> {
+        let mut offers = None;
+        for sent in rx.try_iter() {
+            let bodies = match sent {
+                horizon_client::lan::Out::Packet(body) => vec![body.to_vec()],
+                horizon_client::lan::Out::Packets(bodies) => {
+                    bodies.iter().map(|b| b.to_vec()).collect()
+                }
+                horizon_client::lan::Out::Disconnect(_) => Vec::new(),
+            };
+            for body in bodies {
+                let mut r = horizon_protocol::buf::Reader::new(&body);
+                if r.varint().ok() == Some(horizon_protocol::ids::play::clientbound::COMMANDS) {
+                    offers = Some(body.windows(5).any(|w| w == b"\x04jail"));
+                }
+            }
+        }
+        offers
+    }
+
+    /// `setWorldAllowCommands` sends the owner a tree its new level decides: a path a node grants
+    /// from admins is offered once commands are allowed and left out again once they are not.
+    #[test]
+    #[ignore = "daily"]
+    fn allowing_commands_sends_the_owner_the_paths_its_new_level_grants() {
+        let mods = vec![mod_api::ModEntry::new("gated", Box::new(Gated))];
+        mod_platform::testing::with_mods(mods.into(), || {
+            crate::game::native_guest_turn_tests::with_guests(|game| {
+                game.build_registries();
+                game.gather_permission_nodes("");
+                game.register_native_commands();
+                let (_tasks, receiver) = channel::<Task>();
+                game.serving = Some(Serving {
+                    flags: Arc::new(Flags::default()),
+                    tasks: receiver,
+                    owner: 13,
+                    pending: None,
+                    load: LoadPhase::default(),
+                });
+                let (tx, rx) = std::sync::mpsc::channel();
+                let host = game.lan.as_mut().unwrap();
+                let i = host.hub.guests.iter().position(|g| g.conn == 13).unwrap();
+                host.hub.guests.update(i, |g| {
+                    g.sender = horizon_client::lan::PlayerSender::new(tx, Arc::default())
+                });
+                game.owner_allow_commands(true);
+                assert_eq!(last_tree_offers_jail(&rx), Some(true), "commands allowed");
+                game.owner_allow_commands(false);
+                assert_eq!(last_tree_offers_jail(&rx), Some(false), "commands off");
+            })
+        });
+    }
 
     #[test]
     fn failed_server_ticks_record_the_reason_and_request_shutdown() {

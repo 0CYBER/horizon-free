@@ -151,6 +151,12 @@ pub(super) struct FnState {
     schedule_loaded: bool,
     /// A dedicated server's `function-permission-level`.
     pub permission: Option<u8>,
+    /// A `/reload` asked inside a permission answer, done at the next tick
+    /// (`run_deferred_reload`).
+    pub(in crate::game) reload_deferred: bool,
+    /// The `/datapack enable` and `disable` commands asked inside a permission answer, in order:
+    /// done against the live selection at the next tick (`run_deferred_reload`).
+    pack_changes_waiting: Vec<(String, Context)>,
 }
 impl FnState {
     /// Installs a reloaded store; what was resolved from the old one is dropped.
@@ -1256,12 +1262,60 @@ impl Game<'_> {
         self.sync_schedule_registry();
         Ok((tick_time.rem_euclid(i64::from(i32::MAX))) as i32)
     }
-    /// ReloadCommand: the message, then the (asynchronous) reload; returns 0.
+    /// ReloadCommand: the message, then the (asynchronous) reload; returns 0. Asked inside a
+    /// permission answer (a handler that reloads), the handler's service is out of the game: the
+    /// mods' commands could not be rebuilt, and the functions would be admitted against the old
+    /// ones. The whole reload waits for the next tick then (`run_deferred_reload`).
     pub(super) fn cmd_reload(&mut self) -> R<i32> {
         self.feedback(Text::translate("commands.reload.success", &[]));
+        if self.permission_query_state.is_active() {
+            log::warn!(
+                "Horizon: a reload asked inside a permission answer is done at the next tick"
+            );
+            self.fns.reload_deferred = true;
+            return Ok(0);
+        }
         self.reload_datapacks(true, &self.level.enabled_features.clone())
             .map_err(Self::reload_failure)?;
         Ok(0)
+    }
+
+    /// The reload `cmd_reload` and the pack change `finish_pack_change` left for the next tick,
+    /// once no permission answer runs. A failure is logged: the command that asked for it has
+    /// already answered. Only the changes waiting when the drain starts are done, each taken off
+    /// the front as it is done, so a change asked while one is applied is checked with the ones
+    /// not done yet (`cmd_datapack`) and waits for the next drain.
+    pub(in crate::game) fn run_deferred_reload(&mut self) {
+        if self.permission_query_state.is_active() {
+            return;
+        }
+        let quiet = Source {
+            silent: true,
+            ..self.server_source()
+        };
+        let waiting = self.fns.pack_changes_waiting.len();
+        for _ in 0..waiting {
+            if self.fns.pack_changes_waiting.is_empty() {
+                break;
+            }
+            let (id, ctx) = self.fns.pack_changes_waiting.remove(0);
+            if let Err(error) = self.with_source(quiet, |game| game.datapack_command(&id, &ctx)) {
+                log::warn!(
+                    "Horizon: the datapack change asked inside a permission answer failed: {}",
+                    error.message.plain()
+                );
+            }
+        }
+        if !self.fns.reload_deferred {
+            return;
+        }
+        self.fns.reload_deferred = false;
+        if let Err(error) = self.reload_datapacks(true, &self.level.enabled_features.clone()) {
+            log::warn!(
+                "Horizon: the reload asked inside a permission answer failed: {}",
+                Self::reload_failure(error).message.plain()
+            );
+        }
     }
     /// `PackLocationInfo.createChatLink`: the id decorated with its source
     /// (`pack.nameAndSource`, grey) in brackets, green when enabled.
@@ -1404,7 +1458,39 @@ impl Game<'_> {
             })
             .unwrap_or_default()
     }
+    /// `/datapack`. An `enable` or `disable` asked inside a permission answer waits for the next
+    /// tick, as `cmd_reload` does: its functions would be admitted against the old commands now.
+    /// It is checked and answered now against the selection the changes already waiting make,
+    /// while the live selection, which `list` shows, stays as it is.
     pub(super) fn cmd_datapack(&mut self, id: &str, ctx: &Context) -> R<i32> {
+        if !matches!(id, "datapack.enable" | "datapack.disable")
+            || !self.permission_query_state.is_active()
+        {
+            return self.datapack_command(id, ctx);
+        }
+        let live = (self.fns.enabled.clone(), self.cmds.vanilla_disabled);
+        let waiting = std::mem::take(&mut self.fns.pack_changes_waiting);
+        let quiet = Source {
+            silent: true,
+            ..self.command_source.unwrap_or_else(|| self.server_source())
+        };
+        for (id, ctx) in &waiting {
+            let _ = self.with_source(quiet, |game| game.datapack_command(id, ctx));
+        }
+        let answer = self.datapack_command(id, ctx);
+        self.fns.pack_changes_waiting = waiting;
+        if answer.is_ok() {
+            log::warn!(
+                "Horizon: a datapack change asked inside a permission answer is done at the next tick"
+            );
+            self.fns
+                .pack_changes_waiting
+                .push((id.to_owned(), ctx.clone()));
+        }
+        (self.fns.enabled, self.cmds.vanilla_disabled) = live;
+        answer
+    }
+    fn datapack_command(&mut self, id: &str, ctx: &Context) -> R<i32> {
         let name = match ctx.get("name") {
             Some(Arg::Str(n)) => Some(n.clone()),
             _ => None,
@@ -1520,8 +1606,7 @@ impl Game<'_> {
                     "commands.datapack.modify.enable",
                     &[self.pack_link(&name, true)],
                 ));
-                self.apply_pack_change(previous_enabled, previous_vanilla_disabled)?;
-                Ok(self.selected_packs().len() as i32)
+                self.finish_pack_change(previous_enabled, previous_vanilla_disabled)
             }
             _ => {
                 let name = name.unwrap_or_default();
@@ -1567,8 +1652,7 @@ impl Game<'_> {
                     "commands.datapack.modify.disable",
                     &[self.pack_link(&name, true)],
                 ));
-                self.apply_pack_change(previous_enabled, previous_vanilla_disabled)?;
-                Ok(self.selected_packs().len() as i32)
+                self.finish_pack_change(previous_enabled, previous_vanilla_disabled)
             }
         }
     }
@@ -1605,6 +1689,18 @@ impl Game<'_> {
     /// `ReloadCommand.reloadPacks`: no message of its own. It reloads the
     /// server's data as `/reload` does (`reload_datapacks`), the content
     /// tables with the functions.
+    /// Applies the selection a `/datapack enable` or `disable` just made and answers the selected
+    /// packs' count. Inside a permission answer the change is only checked (`cmd_datapack`).
+    fn finish_pack_change(
+        &mut self,
+        previous_enabled: Vec<String>,
+        previous_vanilla_disabled: bool,
+    ) -> R<i32> {
+        if !self.permission_query_state.is_active() {
+            self.apply_pack_change(previous_enabled, previous_vanilla_disabled)?;
+        }
+        Ok(self.selected_packs().len() as i32)
+    }
     fn apply_pack_change(
         &mut self,
         previous_enabled: Vec<String>,

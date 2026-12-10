@@ -2,7 +2,8 @@
 //! contexts, online and offline UUIDs, initialization, handler selection and failures.
 
 use super::permission_service::{
-    HandlerFactory, LevelSource, ModAnswers, PermissionHandler, PermissionService,
+    DEFAULT_HANDLER_ID, HandlerFactory, LevelSource, ModAnswers, NodePolicy, PermissionHandler,
+    PermissionService,
 };
 use mod_api::{
     NodeDefault, PermissionContext, PermissionError, PermissionLevel, PermissionNode,
@@ -600,6 +601,45 @@ fn the_collector_declares_nodes_like_register_node() {
 }
 
 #[test]
+fn the_node_policy_follows_the_selection_and_a_missing_handler_is_its_own_state() {
+    let built_in = ready(vec![(
+        boolean("a.flag"),
+        NodeDefault::Level(PermissionLevel::All),
+    )]);
+    assert_eq!(built_in.node_policy(), NodePolicy::Handler);
+    // Not gathered (a rebuild asked while the handler is out answering, or before the gather):
+    // a usage with a node is refused, never published at its operator level.
+    assert_eq!(PermissionService::new().node_policy(), NodePolicy::Refused);
+
+    let mut unknown = PermissionService::new();
+    unknown
+        .register_handler_factory(
+            "policy",
+            fixed(
+                Ok(PermissionValue::Boolean(true)),
+                Arc::new(AtomicU32::new(0)),
+            ),
+        )
+        .unwrap();
+    unknown.finish_gathering(Some("missing"));
+    // A handler id no mod gathered is not the built-in handler: node usages are refused.
+    assert_eq!(unknown.node_policy(), NodePolicy::Refused);
+
+    let mut selected = PermissionService::new();
+    selected
+        .register_handler_factory(
+            "policy",
+            fixed(
+                Ok(PermissionValue::Boolean(true)),
+                Arc::new(AtomicU32::new(0)),
+            ),
+        )
+        .unwrap();
+    selected.finish_gathering(Some("policy"));
+    assert_eq!(selected.node_policy(), NodePolicy::Handler);
+}
+
+#[test]
 fn a_second_gathering_changes_nothing() {
     let calls = Arc::new(AtomicU32::new(0));
     let mut service = ready(vec![(
@@ -608,6 +648,7 @@ fn a_second_gathering_changes_nothing() {
     )]);
     // A join or a resource reload must not select a handler or declare a node afterwards.
     service.finish_gathering(Some("policy"));
+    assert_eq!(service.node_policy(), NodePolicy::Handler);
     assert_eq!(
         service.register_handler_factory(
             "policy",
@@ -624,6 +665,40 @@ fn a_second_gathering_changes_nothing() {
         Ok(true)
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_failed_setup_and_a_service_not_yet_gathered_are_refused() {
+    let pending = PermissionService::new();
+    assert_eq!(pending.node_policy(), NodePolicy::Refused);
+
+    let mut failed = PermissionService::failed();
+    assert_eq!(failed.node_policy(), NodePolicy::Refused);
+    // No handler answers: every query is refused too, as a handler failure.
+    assert!(!failed.is_initialized());
+    assert_eq!(
+        failed.query_bool(&boolean("a.flag"), None, CAROL),
+        Err(PermissionError::HandlerFailed)
+    );
+}
+
+#[test]
+fn a_missing_configured_handler_refuses_node_usages_and_queries() {
+    let mut service = PermissionService::new();
+    service.set_level_source(levels());
+    service
+        .register_node(boolean("a.flag"), NodeDefault::Level(PermissionLevel::All))
+        .unwrap();
+    service.finish_gathering(Some("missing"));
+    assert_eq!(service.node_policy(), NodePolicy::Refused);
+    assert_eq!(
+        service.query_bool(&boolean("a.flag"), None, CAROL),
+        Err(PermissionError::HandlerFailed)
+    );
+    // Naming the built-in handler is not a missing handler.
+    let mut named = PermissionService::new();
+    named.finish_gathering(Some(DEFAULT_HANDLER_ID));
+    assert_eq!(named.node_policy(), NodePolicy::Handler);
 }
 
 #[test]

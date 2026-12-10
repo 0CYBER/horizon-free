@@ -142,10 +142,24 @@ impl Game<'_> {
             (yaw, pitch, g.position)
         });
         let cooldown = host.play.get(&conn).map_or(0, |p| p.portal.cooldown);
+        let defer = self.defers_command_tree();
         let ctx = server_ctx!(self);
         if let Some(host) = self.lan.as_mut() {
-            host.hub
-                .change_level(gi, at, yaw, Some(pitch), portal.is_some(), cooldown, &ctx);
+            host.hub.change_level_with(
+                gi,
+                at,
+                yaw,
+                Some(pitch),
+                portal.is_some(),
+                cooldown,
+                &ctx,
+                !defer,
+            );
+        }
+        // A deferred tree: the permission nodes are asked with the spectator in the new level,
+        // then its tree is sent.
+        if defer {
+            self.send_tree_with_fresh_nodes(conn);
         }
         self.bind_player_attachments(conn, false);
         self.as_guest(conn, |g| g.trigger_dimension(source, along.to, origin));

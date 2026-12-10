@@ -117,9 +117,9 @@ pub(crate) enum ConfiguredHandler {
     BuiltIn,
     /// A handler some mod gathered.
     Gathered(String),
-    /// A handler id no mod gathered (a typo, or the handler mod missing or disabled): a custom
-    /// handler was configured and none could be selected, so no handler answers and every query
-    /// is refused.
+    /// A handler id no mod gathered (a typo, or the handler mod missing or disabled). It is not
+    /// the built-in handler: a custom handler was configured and none could be selected, so no
+    /// handler answers, every query is refused and command usages with a node are refused.
     Missing(String),
 }
 
@@ -133,16 +133,17 @@ pub(crate) fn configured_handler(configured: &str, gathered: &[(&str, &str)]) ->
         return ConfiguredHandler::Gathered(configured.to_owned());
     }
     log::warn!(
-        "permission-handler \"{configured}\" names no gathered handler; every permission query is refused"
+        "permission-handler \"{configured}\" names no gathered handler; every permission query and command usages with a permission node are refused"
     );
     ConfiguredHandler::Missing(configured.to_owned())
 }
 
 /// Registers each gathered handler factory (`(id, providing mod)` pairs), selects one and publishes the service through
 /// `finish_gathering`. A duplicate or empty id returns its error before anything is selected, so
-/// the service stays uninitialized and refuses every query. A configured id no mod gathered
-/// selects no handler, so every query is refused. The node set must already be gathered.
-/// Side: server.
+/// the service stays uninitialized, refuses every query and is marked failed (`node_policy` is
+/// `Refused`). A configured id no mod gathered selects no handler: every query is refused and
+/// `node_policy` is `Refused` for command usages with a node. The node set must already be
+/// gathered. Side: server.
 pub(crate) fn gather_handlers(
     service: &mut PermissionService,
     gathered: &[(&str, &str)],

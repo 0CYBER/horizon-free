@@ -3,7 +3,9 @@
 use super::handler::{
     ConfiguredHandler, ModPermissionHandler, configured_handler, gather_handlers,
 };
-use super::permission_service::{ModAnswer, ModAnswers, PermissionHandler, PermissionService};
+use super::permission_service::{
+    ModAnswer, ModAnswers, NodePolicy, PermissionHandler, PermissionService,
+};
 use mod_api::{
     NodeDefault, PermissionContext, PermissionError, PermissionLevel, PermissionNode,
     PermissionValue, PermissionValueType,
@@ -100,11 +102,28 @@ fn an_unknown_setting_is_a_configured_handler_that_is_missing_not_the_built_in_o
 }
 
 #[test]
+fn a_configured_handler_no_mod_gathered_refuses_node_usages() {
+    let ids = gathered(&[("garden.policy", "garden")]);
+    let mut service = PermissionService::new();
+    assert!(gather_handlers(&mut service, &ids, "missing.policy").is_ok());
+    assert_eq!(service.node_policy(), NodePolicy::Refused);
+    // The setting is the one that decides, not the gathered set: none configured is the built-in.
+    let mut built_in = PermissionService::new();
+    assert!(gather_handlers(&mut built_in, &ids, "").is_ok());
+    assert_eq!(built_in.node_policy(), NodePolicy::Handler);
+    let mut selected = PermissionService::new();
+    assert!(gather_handlers(&mut selected, &ids, "garden.policy").is_ok());
+    assert_eq!(selected.node_policy(), NodePolicy::Handler);
+}
+
+#[test]
 fn duplicate_handler_ids_fail_and_publish_nothing() {
     let mut service = PermissionService::new();
     let ids = gathered(&[("garden.policy", "garden"), ("garden.policy", "shop")]);
     let result = gather_handlers(&mut service, &ids, "");
     assert!(matches!(result, Err(PermissionError::DuplicateHandler)));
+    // A failed setup is its own state: node usages are refused, not run at their levels.
+    assert_eq!(service.node_policy(), NodePolicy::Refused);
     let query = service.query(&node(PermissionValueType::Boolean), None, 1, &[]);
     assert!(matches!(query, Err(PermissionError::HandlerFailed)));
 }
@@ -115,6 +134,7 @@ fn empty_handler_id_is_invalid_input() {
     let ids = gathered(&[("", "garden")]);
     let result = gather_handlers(&mut service, &ids, "");
     assert!(matches!(result, Err(PermissionError::InvalidInput)));
+    assert_eq!(service.node_policy(), NodePolicy::Refused);
 }
 
 #[test]

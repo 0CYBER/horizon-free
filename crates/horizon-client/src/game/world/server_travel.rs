@@ -1039,14 +1039,28 @@ impl Game<'_> {
             None => scaled,
         };
         let at = [destination.x, destination.y, destination.z];
+        let defer = self.defers_command_tree();
         let ctx = server_ctx!(self);
         // Through a portal: the client waits on its loading screen until
         // the exit is found (`arrive_server_trips`). The cooldown is the one
         // Entity.handlePortal set before the teleport.
         if let Some(host) = self.lan.as_mut() {
             host.hub
-                .change_level(i, at, yaw, None, true, PLAYER_DELAY, &ctx);
+                .change_level_with(i, at, yaw, None, true, PLAYER_DELAY, &ctx, !defer);
         }
+        // A deferred tree: the permission nodes are asked with the player in the new level, then
+        // its tree is sent.
+        if defer {
+            self.send_tree_with_fresh_nodes(conn);
+        }
+        // A handler may have changed the guest list: the guest's index is found again.
+        let Some(i) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guests.iter().position(|g| g.conn == conn))
+        else {
+            return;
+        };
         if credits_respawn && let Some(host) = self.lan.as_mut() {
             host.hub.guests.update(i, |g| {
                 g.load_timeout = horizon_client::lan::guest::CLIENT_LOADED_TIMEOUT;
@@ -1717,10 +1731,19 @@ impl Game<'_> {
                 (yaw, pitch, origin, passenger_body)
             });
             let cooldown = host.play.get(&t.conn).map_or(0, |p| p.portal.cooldown);
+            let defer = self.defers_command_tree();
             let ctx = server_ctx!(self);
             if let Some(host) = self.lan.as_mut() {
-                host.hub
-                    .change_level(i, t.at, yaw, Some(pitch), false, cooldown, &ctx);
+                host.hub.change_level_with(
+                    i,
+                    t.at,
+                    yaw,
+                    Some(pitch),
+                    false,
+                    cooldown,
+                    &ctx,
+                    !defer,
+                );
                 host.hub.guests.update(i, |g| {
                     g.vehicle = t.vehicle;
                     if let Some(mut body) = passenger_body {
@@ -1728,6 +1751,11 @@ impl Game<'_> {
                         g.motion = Some(body);
                     }
                 });
+            }
+            // A deferred tree: the permission nodes are asked with the player in the new level,
+            // then its tree is sent.
+            if defer {
+                self.send_tree_with_fresh_nodes(t.conn);
             }
             self.bind_player_attachments(t.conn, false);
             self.as_guest(t.conn, |g| {

@@ -3,7 +3,11 @@
 //! before its functions load, and on each `/reload`. The tree lives on `Game`, so a function
 //! line naming a mod command parses with no hub; a hub, once there is one, takes that same tree.
 
-use super::{CommandArguments, Game, command_arguments, command_tree, register_dispatcher};
+use super::permission_gate::{self, NodeGate};
+use super::{
+    CommandArguments, Game, command_arguments, command_tree, command_tree_accepting,
+    register_dispatcher,
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -21,6 +25,9 @@ pub(in crate::game) struct NativeCommands {
     pub(super) arguments: CommandArguments,
     /// The usages the mods registered, for the hub's tree with the moderation commands.
     usages: Vec<mod_api::Command>,
+    /// The command paths a permission node decides for each player (empty without a custom
+    /// permission handler).
+    pub(super) gate: NodeGate,
 }
 
 /// The session's state of the mods' commands.
@@ -33,24 +40,35 @@ pub(in crate::game) struct NativeCommandState {
     generation: u64,
     /// The command sources mods kept to answer later (`Commands::detach_reply`).
     pub(super) replies: super::command_reply::ReplyBook,
+    /// The connections of held arrivals whose first tree a deferred placement left out: sent at
+    /// confirmation whatever the gate is then (`send_held_initial_tree`).
+    pub(in crate::game) held_trees: Vec<u32>,
 }
 
 impl NativeCommandState {
+    /// The root a mod's command `line` (without its slash) is looked up by: its first word, as
+    /// typed.
+    pub(in crate::game) fn root(line: &str) -> &str {
+        line.split(' ').next().unwrap_or_default()
+    }
+
     /// The traversal level of a mod's root (`line`, without its slash), when registered.
     /// The parsed executable node enforces its own usage level separately.
     pub(in crate::game) fn level(&self, line: &str) -> Option<u8> {
-        let name = line.split(' ').next().unwrap_or_default();
-        self.registered.as_ref()?.levels.get(name).copied()
+        self.registered
+            .as_ref()?
+            .levels
+            .get(Self::root(line))
+            .copied()
     }
 
     /// The text a player below the level of `line`'s root is answered with, when a usage of that
     /// root set one (`Command::denied_message`); `None` keeps vanilla's unknown-command answer.
     pub(in crate::game) fn denied(&self, line: &str) -> Option<&str> {
-        let name = line.split(' ').next().unwrap_or_default();
         self.registered
             .as_ref()?
             .denied
-            .get(name)
+            .get(Self::root(line))
             .map(String::as_str)
     }
 
@@ -74,15 +92,33 @@ impl Game<'_> {
         if !self.is_logical_server() {
             return;
         }
-        let mut usages = Vec::new();
-        self.native_register_commands(&mut usages);
+        // Inside a permission answer (a handler that reloads) the handler's service is out of the
+        // game and reads as not gathered: a rebuild would leave every gated usage out. It is
+        // asked again for the next tick instead.
+        if self.permission_query_state.is_active() {
+            log::warn!(
+                "Horizon: the mods' commands are not rebuilt inside a permission answer; they are rebuilt at the next tick"
+            );
+            self.native_commands.refresh = true;
+            return;
+        }
+        let mut registered = Vec::new();
+        self.native_register_commands(&mut registered);
+        let mut with_nodes = Vec::new();
+        self.native_register_node_commands(&mut with_nodes);
+        let policy = self.permission_service.node_policy();
+        let arguments = command_arguments();
+        let (usages, mut gate, gate_problems) =
+            permission_gate::split_usages(&registered, &with_nodes, policy, &arguments);
+        for p in gate_problems {
+            log::warn!("Horizon: a native mod's command was left out: {p}");
+        }
         let vanilla = horizon_client::command::vanilla::session_dispatcher(
             &self.level.rule_registry,
             features,
         );
-        let arguments = command_arguments();
         let hub = self.lan.as_ref().map(|host| &host.hub);
-        let (tree, levels, problems) = command_tree(
+        let (tree, levels, problems, rejected) = command_tree_accepting(
             &usages,
             |name| hub.is_some_and(|hub| hub.vanilla_command(name)) || vanilla.find(name).is_some(),
             &arguments,
@@ -90,6 +126,9 @@ impl Game<'_> {
         for p in problems {
             log::warn!("Horizon: a native mod's command was left out: {p}");
         }
+        // A usage the tree refused (a vanilla name, another kind, a usage that does not parse)
+        // must not leave its paths gated or hidden.
+        gate.without_usages(&rejected);
         let state = &mut self.native_commands;
         state.generation = state.generation.wrapping_add(1);
         state.registered = Some(NativeCommands {
@@ -98,6 +137,7 @@ impl Game<'_> {
             tree,
             arguments,
             usages,
+            gate,
         });
         self.ui.dispatcher.0 = Arc::new(vanilla);
         self.restore_native_commands();
@@ -107,6 +147,8 @@ impl Game<'_> {
     /// lacks them; first asks the mods again when one asked (`native_refresh_commands`), and then
     /// sends every player their tree.
     pub(in crate::game) fn register_native_commands(&mut self) {
+        // A reload asked inside a permission answer is done now, whole (`cmd_reload`).
+        self.run_deferred_reload();
         let refresh = std::mem::take(&mut self.native_commands.refresh);
         let Some(host) = self.lan.as_ref() else {
             return;
@@ -277,6 +319,7 @@ mod tests {
                 tree: Value::Null,
                 arguments: CommandArguments::default(),
                 usages: Vec::new(),
+                gate: NodeGate::default(),
             }),
             ..NativeCommandState::default()
         };

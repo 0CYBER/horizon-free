@@ -2134,6 +2134,9 @@ struct Game<'a> {
     /// The operator levels the built-in permission handler reads for the player a query asks
     /// about, and whether a query is being answered, so one asked again is refused as recursive.
     permission_query_state: native_permissions::QueryState,
+    /// Boolean node answers kept per player for their command tree and what they see of players
+    /// hidden by a node, until a resend or an operator change drops them.
+    node_answers: node_answers::NodeAnswerCache,
     /// State of `/spectate`, `/posteffect`, `/debug`, `/waypoint` and friends.
     cmds: commands::extra::CommandExtras,
     /// The retained server reload listeners of the last successful reload.
@@ -12008,6 +12011,7 @@ impl<'a> Game<'a> {
             server_lists: None,
             permission_service: Default::default(),
             permission_query_state: Default::default(),
+            node_answers: Default::default(),
             world_tables: None,
             server_loot: Default::default(),
             server_items: None,

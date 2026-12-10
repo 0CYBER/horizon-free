@@ -8,3 +8,49 @@ horizon-client game::native_permission_game_tests::a_gather_that_panics_keeps_no
 horizon-client game::native_permission_game_tests::the_world_owner_is_online_at_the_level_its_world_allows lib daily resources
 # horizon-rust/horizon#17822 (permission nodes): a handler gather that panics refuses every query; the server world reads the prepared 26.3 data.
 horizon-client game::native_permission_game_tests::a_handler_gather_that_panics_refuses_every_query lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): the built-in handler decides a node usage by its node; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::the_built_in_handler_decides_a_node_usage_by_its_node lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a refused node refuses an owner directly, through execute and in completions; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_refused_node_refuses_an_owner_directly_through_execute_and_in_completions lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a function or command block runs a gated path at its usage level; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_source_with_no_player_runs_a_gated_path_at_its_usage_level lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a handler error refuses the player; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_handler_error_refuses_the_player lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a function a player runs asks the player's node; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_function_a_player_runs_asks_the_players_node lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): the raw listener is not offered a refused path; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::the_raw_listener_is_not_offered_a_refused_path lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a leaving player drops their kept node answers; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_leaving_player_drops_their_kept_node_answers lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): with no node a respawn sends the tree where vanilla does; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::with_no_node_a_respawn_sends_the_tree_right_after_the_level_event lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): with no node a dimension change sends the tree where vanilla does; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::with_no_node_a_dimension_change_sends_the_tree_right_after_the_level_event lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): with no node a spectator taken along gets the tree where vanilla sends it; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::with_no_node_a_spectator_taken_along_gets_the_tree_right_after_the_level_event lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a rebuild asked inside a permission answer waits; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_rebuild_asked_inside_a_permission_answer_waits lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): under a root with a refused path only a line that runs an allowed usage is offered to the raw listener; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_partial_line_with_a_refused_candidate_is_not_offered_raw lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a player refused nothing under a root keeps the raw route; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_player_refused_nothing_under_a_root_keeps_the_raw_route lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a node's first answer decides a line's route, so a handler that errors and then grants keeps it from the raw listener; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_handler_that_errors_then_grants_keeps_the_line_from_the_raw_listener lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a reload asked inside a permission answer is done whole at the next tick; the world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_reload_asked_inside_a_permission_answer_is_done_whole_at_the_next_tick lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a line that doesn't run under a root with a refused path is withheld, a refused literal in another case included; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_refused_literal_in_another_case_is_not_offered_raw lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a line that runs an allowed usage keeps the raw route; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_line_that_runs_an_allowed_usage_keeps_the_raw_route lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a datapack enable asked inside a permission answer is done whole at the next tick; the world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_datapack_enable_asked_inside_a_permission_answer_is_done_whole_at_the_next_tick lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a waiting datapack enable is not listed before it is done; the world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_waiting_datapack_enable_is_not_listed_before_it_is_done lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): waiting datapack changes are done in order; the world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::waiting_datapack_changes_are_done_in_order lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a datapack change asked while waiting changes are done is checked with the ones not done yet; the world reads the prepared 26.3 data.
+horizon-client game::native_permission_resend_game_tests::a_change_asked_while_waiting_changes_are_done_sees_the_ones_not_done_yet lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): a held arrival gets its first tree after the last gate goes; the server world reads the prepared 26.3 data.
+horizon-client game::native_permission_gate_game_tests::a_held_arrival_gets_its_first_tree_after_the_last_gate_goes lib daily resources
+# horizon-rust/horizon#17822 (permission nodes): allowing commands sends the owner the paths its new level grants; the server world reads the prepared 26.3 data.
+horizon-client game::integrated::tests::allowing_commands_sends_the_owner_the_paths_its_new_level_grants lib daily resources

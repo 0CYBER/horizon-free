@@ -80,6 +80,19 @@ pub(crate) trait PermissionHandler: Send {
 
 type NodeKey = (String, PermissionValueType);
 
+/// Who decides the command usages that ask a permission node, as the service stands after its
+/// setup. Side: server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NodePolicy {
+    /// A handler answers, the built-in one or a mod's: the node decides for a player, and the
+    /// usage's level is asked only of a source with no player behind it.
+    Handler,
+    /// No handler answers: the nodes are not gathered (yet, or the service is out answering a
+    /// query), the setup failed (a node or a handler declared twice) or `permission-handler`
+    /// names a handler no mod provides. A usage with a node is refused, never run at its level.
+    Refused,
+}
+
 /// Declared nodes, gathered handler factories and the selected handler of one server. A server
 /// owns one, created when it starts and dropped when it closes.
 pub(crate) struct PermissionService {
@@ -110,14 +123,16 @@ impl PermissionService {
     }
 
     /// A service whose setup failed (a duplicate node or handler, or a mod that panicked while
-    /// gathering): gathered, with no handler, so every query is `HandlerFailed`.
+    /// gathering): gathered, with no handler, so every query is `HandlerFailed`, and
+    /// `node_policy` is `Refused`. A service that merely has not gathered yet is a different state.
     pub(crate) fn failed() -> Self {
         let mut service = Self::new();
         service.mark_setup_failed();
         service
     }
 
-    /// Ends gathering with no handler selected: every later query is `HandlerFailed`.
+    /// Records that gathering failed (a node or a handler declared twice, or a panicking
+    /// gather) and ends it with no handler selected: every later query is `HandlerFailed`.
     pub(crate) fn mark_setup_failed(&mut self) {
         self.gathered = true;
         self.factories.clear();
@@ -189,8 +204,9 @@ impl PermissionService {
 
     /// Ends gathering: selects the configured factory, or the built-in handler when none is
     /// configured, builds the handler from the declared nodes and starts answering. A configured
-    /// id no mod gathered is logged by name, and no handler answers: every query is refused, as
-    /// the nodes' commands are. A second call does nothing.
+    /// id no mod gathered is logged by name, and no handler answers: every query is refused, and
+    /// `node_policy` is `Refused`, so a command usage with a node does not run at an operator
+    /// level either. A second call does nothing.
     pub(crate) fn finish_gathering(&mut self, configured_handler: Option<&str>) {
         if std::mem::replace(&mut self.gathered, true) {
             return;
@@ -202,7 +218,7 @@ impl PermissionService {
                 Some(factory) => Some(factory),
                 None => {
                     log::warn!(
-                        "permission-handler \"{id}\" is not gathered: every permission query is refused"
+                        "permission-handler \"{id}\" is not gathered: every permission query and command usages with a permission node are refused"
                     );
                     self.factories.clear();
                     return;
@@ -222,6 +238,17 @@ impl PermissionService {
             }),
         };
         self.handler = Some(handler);
+    }
+
+    /// Who decides the command usages that ask a node: the selected handler, the built-in one or
+    /// a mod's, or nobody (`Refused`): a failed setup, a configured handler no mod provided and
+    /// a service that has not gathered. Side: server.
+    pub(crate) fn node_policy(&self) -> NodePolicy {
+        if self.is_initialized() {
+            NodePolicy::Handler
+        } else {
+            NodePolicy::Refused
+        }
     }
 
     /// Answers `node` for `uuid`. `online` is the UUID when the player is on this server; an

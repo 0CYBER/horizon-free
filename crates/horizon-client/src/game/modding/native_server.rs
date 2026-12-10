@@ -11,6 +11,11 @@
 mod argument_kinds;
 #[path = "native_server/command_reply.rs"]
 mod command_reply;
+#[path = "native_server/permission_gate.rs"]
+mod permission_gate;
+#[cfg(test)]
+#[path = "native_server/permission_gate_tests.rs"]
+mod permission_gate_tests;
 #[path = "native_server/registered_commands.rs"]
 mod registered_commands;
 #[cfg(test)]
@@ -181,6 +186,13 @@ fn usage_nodes(
     Ok(out)
 }
 
+/// Whether the node at `index` of a usage's nodes (`usage_nodes`) ends a runnable path: nothing
+/// follows it, or only optional nodes do. The command tree and the permission gate both ask it of
+/// the same nodes, so a gated path is the very path the tree makes executable.
+pub(super) fn runs_at(nodes: &[(String, Value, bool)], index: usize) -> bool {
+    nodes.get(index + 1).is_none_or(|next| next.2)
+}
+
 /// Native mods' commands as a root in the commands report's format
 /// (`lan::commands`, which sends each player what their level allows), and
 /// each command's traversal level: the lowest of its usages. A node is runnable where
@@ -192,19 +204,32 @@ pub(super) fn command_tree(
     vanilla: impl Fn(&str) -> bool,
     custom: &CommandArguments,
 ) -> (Value, HashMap<String, u8>, Vec<String>) {
+    let (tree, levels, problems, _) = command_tree_accepting(commands, vanilla, custom);
+    (tree, levels, problems)
+}
+
+/// [`command_tree`], and the indexes in `commands` of the usages it left out.
+pub(super) fn command_tree_accepting(
+    commands: &[mod_api::Command],
+    vanilla: impl Fn(&str) -> bool,
+    custom: &CommandArguments,
+) -> (Value, HashMap<String, u8>, Vec<String>, Vec<usize>) {
     let mut root: Map<String, Value> = Map::new();
     let mut levels: HashMap<String, u8> = HashMap::new();
     let mut problems = Vec::new();
-    for command in commands {
+    let mut rejected = Vec::new();
+    for (index, command) in commands.iter().enumerate() {
         let nodes = match usage_nodes(&command.usage, custom) {
             Ok(n) => n,
             Err(e) => {
                 problems.push(e);
+                rejected.push(index);
                 continue;
             }
         };
         if vanilla(&nodes[0].0) {
             problems.push(format!("`{}`: vanilla has /{}", command.usage, nodes[0].0));
+            rejected.push(index);
             continue;
         }
         // A rejected usage must not open an earlier executable prefix or lower its level.
@@ -234,11 +259,12 @@ pub(super) fn command_tree(
                 "`{}`: `{name}` is another kind in an earlier usage",
                 command.usage
             ));
+            rejected.push(index);
             continue;
         }
         let mut children = &mut root;
         for (i, (name, node, _)) in nodes.iter().enumerate() {
-            let runnable = nodes.get(i + 1).is_none_or(|n| n.2);
+            let runnable = runs_at(&nodes, i);
             let entry = children.entry(name.clone()).or_insert_with(|| {
                 let mut n = node.clone();
                 n["executable"] = false.into();
@@ -273,7 +299,7 @@ pub(super) fn command_tree(
     } else {
         json!({"type": "root", "children": root})
     };
-    (tree, levels, problems)
+    (tree, levels, problems, rejected)
 }
 
 /// Turns the working `level` into the report's `permissions`, and drops
@@ -2078,6 +2104,7 @@ impl Game<'_> {
             .map(|g| (g.conn, g.uuid, g.name.clone()))
             .collect();
         for (conn, uuid, name) in players {
+            let hidden_paths = self.node_hidden_paths(uuid);
             let Some(host) = self.lan.as_ref() else {
                 return;
             };
@@ -2097,9 +2124,123 @@ impl Game<'_> {
             if let Some(host) = self.lan.as_mut() {
                 let _ = host.hub.update_guest(conn, |g| {
                     g.hidden_commands = names.into_iter().filter(|n| !kept.contains(n)).collect();
+                    g.hidden_command_paths = hidden_paths;
                 });
             }
         }
+    }
+
+    /// Asks the permission nodes again for the connection `conn` and stores what they refuse, so the
+    /// next tree it is sent (a dimension change, a respawn) does not reuse an earlier decision.
+    pub(super) fn native_refresh_node_paths(&mut self, conn: u32) {
+        let Some(uuid) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .map(|g| g.uuid)
+        else {
+            return;
+        };
+        let hidden_paths = self.node_hidden_paths(uuid);
+        if let Some(host) = self.lan.as_mut() {
+            let _ = host
+                .hub
+                .update_guest(conn, |g| g.hidden_command_paths = hidden_paths);
+        }
+    }
+
+    /// Whether players' command trees wait for their permission nodes, asked with the player
+    /// placed (`send_tree_with_fresh_nodes`): only while a node gates a mod command path.
+    /// Otherwise the hub sends the tree where vanilla does.
+    pub(super) fn defers_command_tree(&self) -> bool {
+        self.native_commands
+            .registered
+            .as_ref()
+            .is_some_and(|registered| !registered.gate.is_empty())
+    }
+
+    /// Sends the guest on connection `conn` its command tree with the permission nodes asked
+    /// again first, for a tree a join (`Hub::place_new_player_with`), `Hub::change_level_with`
+    /// or `Hub::respawn_with` left out while the tree is deferred (`defers_command_tree`):
+    /// the nodes see the player placed, in its new level. The guest is looked up again after
+    /// the nodes answered, since a handler may change the guest list (a fake player removed).
+    pub(super) fn send_tree_with_fresh_nodes(&mut self, conn: u32) {
+        if let Some(uuid) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .map(|g| g.uuid)
+        {
+            self.forget_node_answers(Some(uuid));
+        }
+        self.native_refresh_node_paths(conn);
+        if let Some(host) = self.lan.as_ref()
+            && let Some(i) = host.hub.guests.iter().position(|g| g.conn == conn)
+        {
+            host.hub.send_commands(i);
+        }
+    }
+
+    /// After `Hub::place_new_player_with` left a join's tree out (`deferred`, as
+    /// `defers_command_tree` was): the nodes are asked now that the player is placed and
+    /// `host.player` finds it, then the tree is sent. A held arrival is not placed yet: it gets
+    /// its tree once `confirm_arrival` places it (`send_held_initial_tree`).
+    pub(super) fn send_or_hold_initial_tree(&mut self, conn: u32, deferred: bool) {
+        if !deferred {
+            return;
+        }
+        let placed = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .is_some_and(|g| g.placed);
+        if placed {
+            self.send_tree_with_fresh_nodes(conn);
+        } else if !self.native_commands.held_trees.contains(&conn) {
+            self.native_commands.held_trees.push(conn);
+        }
+    }
+
+    /// A held arrival on connection `conn` was placed (`confirm_arrival`): the tree its placement
+    /// left out is sent, even when no gate is left by now, since nothing else sends a tree to a
+    /// player not yet placed; so is it while the tree is deferred. The nodes are asked while the
+    /// player can be found.
+    pub(super) fn send_held_initial_tree(&mut self, conn: u32) {
+        let held = &mut self.native_commands.held_trees;
+        let left_out = held.contains(&conn);
+        held.retain(|&other| other != conn);
+        if left_out || self.defers_command_tree() {
+            self.send_tree_with_fresh_nodes(conn);
+        }
+    }
+
+    /// The gated command paths a permission node refuses this player (empty before a handler is
+    /// selected): their tree leaves them out. The answers the game keeps for the player
+    /// are used; a node it has no answer for is asked once (`kept_node_answer`).
+    fn node_hidden_paths(&mut self, uuid: u128) -> Vec<Vec<String>> {
+        let Some(registered) = self.native_commands.registered.as_ref() else {
+            return Vec::new();
+        };
+        if registered.gate.is_empty() {
+            return Vec::new();
+        }
+        let gate = registered.gate.clone();
+        gate.denied_for(&mut permission_gate::KeptGameNodes(self), uuid)
+    }
+
+    /// Whether a gated command path refuses the run. A player's node is asked afresh; an error
+    /// refuses. A source with no player runs it at the usage's level (`permission_gate::refuses`).
+    fn native_gate_refuses(&mut self, path: &[String], origin: &mod_api::CommandSource) -> bool {
+        let Some((node, level)) = self
+            .native_commands
+            .registered
+            .as_ref()
+            .and_then(|registered| registered.gate.node(path))
+            .map(|(node, level)| (node.clone(), level))
+        else {
+            return false;
+        };
+        permission_gate::refuses(&mut permission_gate::GameNodes(self), &node, level, origin)
     }
 
     /// `Hub::resend_commands` with the mods' say on each tree.
@@ -2108,10 +2249,79 @@ impl Game<'_> {
             return;
         };
         host.hub.refresh_permissions();
+        // A level changed: every kept node answer may have too.
+        self.forget_node_answers(None);
         self.native_filter_commands(None);
         if let Some(host) = self.lan.as_mut() {
             host.hub.resend_commands();
         }
+    }
+
+    /// The dispatcher names of a parsed command (`Context::nodes`) when a permission node gates
+    /// them; None for an ungated path, and without naming it while nothing is gated.
+    fn native_gated_path<R>(&self, parsed: &[(usize, R)]) -> Option<Vec<String>> {
+        let gate = &self.native_commands.registered.as_ref()?.gate;
+        if gate.is_empty() {
+            return None;
+        }
+        let path = permission_gate::path_names(&self.ui.dispatcher.0, parsed);
+        gate.node(&path).is_some().then_some(path)
+    }
+
+    /// The source a gated path's node is asked about: the player behind the command when there
+    /// is one (`origin_player`: they typed it, or it runs in a function or an advancement reward
+    /// of theirs), else the command's own origin (`native_command_origin`): a function no player
+    /// runs, a command block, a minecart or the console, which run at the usage's level. The mod
+    /// still hears the command's own origin.
+    fn native_gate_subject(
+        &mut self,
+        permission: u8,
+    ) -> super::commands::R<mod_api::CommandSource> {
+        let source = self.command_source.unwrap_or_else(|| self.player_source());
+        if !source.origin_player {
+            return self.native_command_origin(permission);
+        }
+        let player = self
+            .native_acting_player()
+            .ok_or_else(|| super::commands::err("argument.entity.notfound.player", &[]))?;
+        Ok(mod_api::CommandSource::Player {
+            player,
+            permission: mod_api::PermissionLevel::from_level(i32::from(permission)),
+        })
+    }
+
+    /// Whether the acting player's `line` is kept from the raw listeners. Where a node refuses the
+    /// player a gated path under the line's root (`NativeCommandState::root`), only a line that
+    /// runs goes raw: the dispatcher's parse of the whole line is a complete usage whose path the
+    /// player is not refused. Any other line goes to the run, which answers it, so a raw listener
+    /// never sees words it could take as a refused path. A player refused nothing under the root
+    /// keeps the raw route for every line. Each node is asked once per line, so a handler's first
+    /// answer decides: a complete usage asks only its own node (none for an ungated one), and only
+    /// a line that doesn't run asks every node under the root.
+    fn native_line_refused(&mut self, line: &str, permission: u8) -> bool {
+        let Some(registered) = self.native_commands.registered.as_ref() else {
+            return false;
+        };
+        let nodes = registered.gate.nodes_under(NativeCommandState::root(line));
+        if nodes.is_empty() {
+            return false;
+        }
+        let Some(player) = self.native_acting_player() else {
+            return false;
+        };
+        let origin = mod_api::CommandSource::Player {
+            player,
+            permission: mod_api::PermissionLevel::from_level(i32::from(permission)),
+        };
+        let dispatcher = &self.ui.dispatcher.0;
+        let parsed = dispatcher.parse(line, &self.ui.registries);
+        if let Ok((context, _)) = parsed.executable() {
+            let path = permission_gate::path_names(dispatcher, &context.nodes);
+            return self.native_gate_refuses(&path, &origin);
+        }
+        nodes.iter().any(|node| {
+            permission_gate::refuses(&mut permission_gate::GameNodes(self), node, 0, &origin)
+        })
     }
 
     /// Resolve the source once at the command boundary, retaining its output origin.
@@ -2159,6 +2369,14 @@ impl Game<'_> {
     /// The shared command-node executor, also reached by functions and `execute`.
     pub(super) fn run_native_command(&mut self, context: Context) -> super::commands::R<i32> {
         use super::commands::err;
+        // A refused gated path answers as an unknown command, as its tree leaves it out. It is
+        // asked before the arguments resolve, so a refused player never sees an argument error.
+        if let Some(path) = self.native_gated_path(&context.nodes) {
+            let subject = self.native_gate_subject(self.ui.registries.permission)?;
+            if self.native_gate_refuses(&path, &subject) {
+                return Err(err("command.unknown.command", &[]));
+            }
+        }
         let start = context.range.0;
         let command = self.resolve_native_command(context)?;
         let raw = self
@@ -2351,7 +2569,10 @@ impl Game<'_> {
             return false;
         }
         let previous = std::mem::replace(&mut self.ui.registries.permission, permission);
-        if !self.run_registered_player_command(line, permission) {
+        // A gated path the node refuses goes to the run, which answers it as an unknown command.
+        if self.native_line_refused(line, permission)
+            || !self.run_registered_player_command(line, permission)
+        {
             self.run_command(line);
         }
         self.ui.registries.permission = previous;

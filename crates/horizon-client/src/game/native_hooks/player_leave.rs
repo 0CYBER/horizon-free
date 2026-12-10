@@ -6,6 +6,11 @@ use horizon_client::{lan::guest::Guest, text::Text};
 impl Game<'_> {
     /// Report a normal leave after the hub removed the guest and broadcast its leave line.
     pub(in crate::game) fn native_guest_left(&mut self, guest: &Guest) {
+        // The node answers kept for the player's tree and visibility go with them.
+        self.forget_node_answers(Some(guest.uuid));
+        self.native_commands
+            .held_trees
+            .retain(|&conn| conn != guest.conn);
         // A fake silently displaced by a real login was never announced as online.
         if guest.is_fake() && !guest.disconnect_pending {
             return;

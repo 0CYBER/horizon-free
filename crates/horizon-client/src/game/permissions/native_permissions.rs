@@ -6,7 +6,7 @@ use super::handler::gather_handlers;
 use super::permission_service::{LevelSource, ModAnswer, ModAnswers, PermissionService};
 use mod_api::{
     NodeDefault, PermissionContext, PermissionError, PermissionLevel, PermissionNode,
-    PermissionNodes, PermissionValue,
+    PermissionNodes, PermissionValue, PermissionValueType,
 };
 use std::{
     collections::HashMap,
@@ -38,6 +38,11 @@ impl QueryState {
         }
         self.active = true;
         Ok(())
+    }
+
+    /// Whether a query is being answered.
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
     }
 
     /// Ends the query `enter` started; a query asked again while it was answered fails it too.
@@ -119,13 +124,12 @@ pub(crate) fn run_query<H: PermissionHost>(
 
 /// `run_query` for a Boolean node. Refused with `WrongType` for any other node, before any handler
 /// runs. Side: server.
-#[cfg(test)]
 pub(crate) fn run_query_bool<H: PermissionHost>(
     host: &mut H,
     node: &PermissionNode,
     uuid: u128,
 ) -> Result<bool, PermissionError> {
-    if node.value_type != mod_api::PermissionValueType::Boolean {
+    if node.value_type != PermissionValueType::Boolean {
         return Err(PermissionError::WrongType);
     }
     match run_query(host, node, uuid, &[])? {
@@ -279,9 +283,10 @@ impl Game<'_> {
             Err(error) => {
                 // Two mods declared the same node, or one panicked: the gather failed as a whole,
                 // so no handler is selected and the service stays empty, refusing every query
-                // with `HandlerFailed`.
+                // with `HandlerFailed`. It is marked failed, so command usages with a node are
+                // refused too, not run at their operator levels.
                 log::error!(
-                    "permission nodes were not gathered ({error}): no permission query is answered"
+                    "permission nodes were not gathered ({error}): no permission query is answered and command usages with a permission node are refused"
                 );
                 self.permission_service = PermissionService::failed();
                 return;
@@ -293,9 +298,10 @@ impl Game<'_> {
         }));
         if named.is_err() {
             // A mod panicked while naming its handlers: the server starts with no node kept and
-            // every query refused, instead of stopping.
+            // every query refused, instead of stopping. It is marked failed, so command usages
+            // with a node are refused too.
             log::error!(
-                "permission handlers were not gathered (a mod panicked): no permission query is answered"
+                "permission handlers were not gathered (a mod panicked): no permission query is answered and command usages with a permission node are refused"
             );
             self.permission_service = PermissionService::failed();
             return;
@@ -306,7 +312,7 @@ impl Game<'_> {
             .collect();
         if let Err(error) = gather_handlers(&mut service, &gathered, configured_handler) {
             log::error!(
-                "permission handlers were not gathered ({error}): no permission query is answered"
+                "permission handlers were not gathered ({error}): no permission query is answered and command usages with a permission node are refused"
             );
         }
         self.permission_service = service;
@@ -317,6 +323,7 @@ impl Game<'_> {
     pub(super) fn reset_permission_service(&mut self) {
         self.permission_service = PermissionService::new();
         self.permission_query_state = QueryState::default();
+        self.node_answers.clear();
     }
 
     /// Answers `node` for `uuid` through this server's selected handler. Online and offline UUIDs
@@ -338,5 +345,14 @@ impl Game<'_> {
             return None;
         }
         Some(self.operator_level_of(uuid).unwrap_or(0))
+    }
+
+    /// `permission_query` for a Boolean node. Side: server.
+    pub(super) fn permission_query_bool(
+        &mut self,
+        node: &PermissionNode,
+        uuid: u128,
+    ) -> Result<bool, PermissionError> {
+        run_query_bool(self, node, uuid)
     }
 }

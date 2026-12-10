@@ -1,5 +1,7 @@
 //! Commands and their authority.
 
+use crate::permission::PermissionNode;
+
 /// Literal words use ASCII letters, digits, `_` and `-`, matched with their case as Brigadier's
 /// (`cu callItemClear`). Only the first word may additionally begin with one `/`: register
 /// `/set <x:word>` and type `//set stone` in chat.
@@ -66,6 +68,33 @@ impl Command {
         self.denied = Some(text.to_owned());
         self
     }
+    /// This usage asking a Boolean permission node instead of its level when a custom permission
+    /// handler is selected. Register the result with `register_node_commands`; `register_commands`
+    /// takes only plain [`Command`]s, so a mod built for API 0.2 keeps its payload. See
+    /// [`NodeCommand`]. Side: server.
+    pub fn with_node(self, node: &PermissionNode) -> NodeCommand {
+        NodeCommand {
+            command: self,
+            node: node.clone(),
+        }
+    }
+}
+
+/// A [`Command`] usage whose permission is a Boolean permission node, pushed by
+/// `register_node_commands` beside the plain commands of `register_commands`.
+///
+/// The selected permission handler's answer for `node` decides which players see and run the
+/// usage, the built-in handler's included, and a handler error refuses the command without
+/// falling back to the level. `command.level` is what a source with no player must meet.
+/// A node that is not Boolean refuses the usage. Side: server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct NodeCommand {
+    /// The usage, and the operator level a source with no player must have to run it.
+    pub command: Command,
+    /// The Boolean permission node this usage asks.
+    pub node: PermissionNode,
 }
 
 /// Which `Game` observes the phase; a mirror `Game` never fires.
