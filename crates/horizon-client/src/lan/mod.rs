@@ -30,6 +30,7 @@ mod effect_meta;
 pub mod entity;
 pub mod equipment_cache;
 pub mod far;
+mod flood;
 pub mod forwarding;
 pub mod guest;
 pub mod guest_list;
@@ -490,6 +491,16 @@ pub struct Shared {
     closing: AtomicUsize,
     /// Connections turned away since the last report of them, and when that was.
     turned_away: Mutex<(usize, Option<Instant>)>,
+    /// How long configuration may wait on a client ([`conn::ConfigurationLimits`]).
+    configuration_limits: Mutex<conn::ConfigurationLimits>,
+    /// Public addresses by their connections waiting before a verified login or play.
+    reserved: Mutex<HashMap<IpAddr, usize>>,
+    /// How connections end before play, since the last report of them.
+    tally: Mutex<flood::Tally>,
+    /// Public addresses whose sockets keep closing without a byte (counted, not blocked).
+    flood: Mutex<flood::Guard>,
+    /// The time [`Self::tally`] and [`Self::flood`] read.
+    clock: flood::Clock,
     /// A stop waits for a proxy to move the players out (`arrivals::StopWait`): no login comes in.
     shutting_down: AtomicBool,
     /// Whether a mod listens to `server_list_ping`: the game sets it each tick, and a status
@@ -573,6 +584,19 @@ impl Shared {
         uuid: u128,
         name: &str,
     ) -> Option<horizon_core::nbt::Tag> {
+        self.try_admit_counted(address, uuid, name, None)
+    }
+
+    /// [`Self::try_admit`] for a network connection counted as `counted`: it takes the place and
+    /// leaves the waiting list in one step under the lock [`Self::make_room`] closes connections
+    /// under, so a full server can't close it in between. One make_room closed first gets no place.
+    fn try_admit_counted(
+        &self,
+        address: SocketAddr,
+        uuid: u128,
+        name: &str,
+        counted: Option<&Counted>,
+    ) -> Option<horizon_core::nbt::Tag> {
         if self.shutting_down.load(Ordering::Relaxed) {
             return Some(translatable("multiplayer.disconnect.server_shutdown", &[]));
         }
@@ -606,6 +630,9 @@ impl Shared {
                     return Some(translatable("multiplayer.disconnect.server_full", &[]));
                 }
                 if !online.iter().any(|(u, _, _)| *u == uuid) {
+                    if counted.is_some_and(|counted| !self.leave_waiting(counted)) {
+                        return Some(translatable("multiplayer.disconnect.server_full", &[]));
+                    }
                     online.push((uuid, name.to_owned(), true));
                     return None;
                 }
@@ -906,6 +933,11 @@ impl Lan {
             next_connection: AtomicU64::new(0),
             closing: AtomicUsize::new(0),
             turned_away: Mutex::new((0, None)),
+            configuration_limits: Mutex::default(),
+            reserved: Mutex::new(HashMap::new()),
+            tally: Mutex::default(),
+            flood: Mutex::default(),
+            clock: flood::Clock::default(),
             shutting_down: AtomicBool::new(false),
             status_hook: AtomicBool::new(false),
             status_asks: Mutex::new(std::collections::VecDeque::new()),
@@ -1026,6 +1058,11 @@ const SPARE_CONNECTIONS: usize = 64;
 /// one of those.
 const PER_ADDRESS: usize = 10;
 
+/// Of those, the connections one public address may have waiting before a verified login or
+/// play: a client opens one to join and one to ping, a household a few. Past it a new one is
+/// closed at once. Not for a local or private address, as [`PER_ADDRESS`].
+const BEFORE_PLAY_PER_ADDRESS: usize = 3;
+
 /// Whether connections from `ip` may be many: it is this machine or the local network's.
 fn shared_address(ip: IpAddr) -> bool {
     match ip {
@@ -1047,27 +1084,62 @@ const TURNED_AWAY_EVERY: Duration = Duration::from_secs(60);
 /// How long a connection may wait before a full server closes it for a new one.
 const MAKE_ROOM_AFTER: Duration = Duration::from_secs(2);
 
-/// A network connection not playing yet.
+#[cfg(test)]
+thread_local! {
+    /// Run by [`Shared::make_room`] right after it closes a socket: a test's stand-in for the
+    /// worker the close wakes.
+    static AFTER_CLOSE: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn after_close() {
+    if let Some(worker) = AFTER_CLOSE.take() {
+        worker();
+    }
+}
+
+#[cfg(not(test))]
+fn after_close() {}
+
+/// A network connection not admitted as a player yet ([`Shared::admitted`]).
 struct Waiting {
-    id: u64,
+    pending: Arc<Pending>,
     since: Instant,
     stream: TcpStream,
 }
 
-thread_local! {
-    /// The [`Waiting`] connection this thread serves.
-    static WAITING: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+/// A network connection's time before play: its place among its public address's waiting ones
+/// ([`BEFORE_PLAY_PER_ADDRESS`]), given back at a verified login, at play or at its end, and its
+/// outcome ([`flood::Outcome`]), counted once.
+struct Pending {
+    id: u64,
+    ip: IpAddr,
+    reserved: AtomicBool,
+    open: AtomicBool,
+    /// It sent a byte.
+    first_byte: AtomicBool,
+}
+
+/// Held by a connection's worker: an exit that recorded no outcome (a panic) is counted as
+/// other, so the minute's counts and the waiting gauge stay right.
+struct Unrecorded(Arc<Shared>, Arc<Pending>);
+impl Drop for Unrecorded {
+    fn drop(&mut self) {
+        self.0.close_before_play(&self.1, flood::Outcome::Other);
+    }
 }
 
 /// An accepted connection, uncounted once its thread ends (or couldn't start).
-struct Counted(Arc<Shared>, IpAddr, u64);
+struct Counted(Arc<Shared>, IpAddr, u64, Arc<Pending>);
 impl Drop for Counted {
     fn drop(&mut self) {
+        self.0.give_back(&self.3);
         self.0
             .waiting
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|w| w.id != self.2);
+            .retain(|w| w.pending.id != self.2);
         let mut by = self.0.by_address.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(n) = by.get_mut(&self.1) {
             *n -= 1;
@@ -1080,33 +1152,63 @@ impl Drop for Counted {
 }
 
 impl Shared {
-    /// Counts a connection from `ip`, or None when `ip` holds its own most, or the server its
-    /// most and no connection that waits could be closed to make room ([`Shared::make_room`]).
+    /// Counts a connection from `ip`, or None when `ip` holds its own most (in all, or waiting),
+    /// or the server its most and no connection that waits could be closed to make room
+    /// ([`Shared::make_room`]).
     fn count(self: &Arc<Self>, ip: IpAddr) -> Option<Counted> {
         let most = self.max_players().saturating_add(SPARE_CONNECTIONS);
+        let public = !shared_address(ip);
         let here = |by: &HashMap<IpAddr, usize>| by.get(&ip).copied().unwrap_or(0);
         let by = self.by_address.lock().unwrap_or_else(|e| e.into_inner());
-        if here(&by) >= PER_ADDRESS && !shared_address(ip) {
+        if here(&by) >= PER_ADDRESS && public {
+            drop(by);
+            self.ended_before_play(flood::Outcome::PerAddressRefused, false, false);
             return None;
         }
         // make_room logs, which reads by_address: never call it holding that lock.
         drop(by);
+        let reserved = |r: &HashMap<IpAddr, usize>| r.get(&ip).copied().unwrap_or(0);
+        if public
+            && reserved(&self.reserved.lock().unwrap_or_else(|e| e.into_inner()))
+                >= BEFORE_PLAY_PER_ADDRESS
+        {
+            self.ended_before_play(flood::Outcome::CapRefused, false, false);
+            return None;
+        }
         if self.connections.load(Ordering::Acquire) >= most && !self.make_room() {
+            self.ended_before_play(flood::Outcome::FullRefused, false, false);
             return None;
         }
         let mut by = self.by_address.lock().unwrap_or_else(|e| e.into_inner());
         let n = here(&by) + 1;
         by.insert(ip, n);
+        drop(by);
+        if public {
+            let mut r = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
+            let n = reserved(&r) + 1;
+            r.insert(ip, n);
+        }
+        self.tally
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .opened();
         self.connections.fetch_add(1, Ordering::AcqRel);
         let id = self.next_connection.fetch_add(1, Ordering::Relaxed);
-        Some(Counted(self.clone(), ip, id))
+        let pending = Arc::new(Pending {
+            id,
+            ip,
+            reserved: AtomicBool::new(public),
+            open: AtomicBool::new(true),
+            first_byte: AtomicBool::new(false),
+        });
+        Some(Counted(self.clone(), ip, id, pending))
     }
 
     /// Notes `stream`, counted as `counted`, as waiting until its login is admitted.
     fn wait(&self, counted: &Counted, stream: &TcpStream) {
         if let Ok(stream) = stream.try_clone() {
             let w = Waiting {
-                id: counted.2,
+                pending: counted.3.clone(),
                 since: Instant::now(),
                 stream,
             };
@@ -1117,15 +1219,126 @@ impl Shared {
         }
     }
 
-    /// The connection this thread serves was admitted ([`Self::try_admit`]) and holds a
-    /// player's place now, through configuration and play: a full server no longer closes it.
-    pub(crate) fn admitted(&self) {
-        if let Some(id) = WAITING.take() {
-            self.waiting
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .retain(|w| w.id != id);
+    /// Gives back `pending`'s place among its address's waiting connections, once.
+    fn give_back(&self, pending: &Pending) {
+        if !pending.reserved.swap(false, Ordering::AcqRel) {
+            return;
         }
+        let mut r = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = r.get_mut(&pending.ip) {
+            *n -= 1;
+            if *n == 0 {
+                r.remove(&pending.ip);
+            }
+        }
+    }
+
+    /// `counted`'s session verified: the player no longer takes a place among its address's
+    /// waiting connections while it configures (a resource pack may take minutes).
+    fn verified(&self, counted: &Counted) {
+        self.give_back(&counted.3);
+    }
+
+    /// `counted`'s login is being admitted ([`Shared::try_admit_counted`], which holds the player
+    /// list): it leaves the waiting list, so it holds a player's place through configuration and
+    /// play and a full server no longer closes it. False when [`Self::make_room`] closed it
+    /// already: that claims it under the same lock. Its time before play still ends only at play
+    /// ([`Self::reached_play`]).
+    fn leave_waiting(&self, counted: &Counted) -> bool {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        if !counted.3.open.load(Ordering::Acquire) {
+            return false;
+        }
+        waiting.retain(|w| w.pending.id != counted.2);
+        true
+    }
+
+    /// `pending`'s player was handed to the game: its time before play ends. A minute's report
+    /// that came due is the caller's to write, once the socket is posted.
+    #[must_use]
+    fn reached_play(&self, pending: &Pending) -> Option<flood::Report> {
+        self.give_back(pending);
+        self.claim_before_play(pending, flood::Outcome::ReachedPlay)
+    }
+
+    /// `pending`'s time before play ended with `outcome`, unless it already had: counted once.
+    fn close_before_play(&self, pending: &Pending, outcome: flood::Outcome) {
+        if let Some(report) = self.claim_before_play(pending, outcome) {
+            self.write_report(report);
+        }
+    }
+
+    /// [`Self::close_before_play`], leaving a report that came due to the caller.
+    fn claim_before_play(
+        &self,
+        pending: &Pending,
+        outcome: flood::Outcome,
+    ) -> Option<flood::Report> {
+        if !pending.open.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        let crossed = outcome == flood::Outcome::Silent && !shared_address(pending.ip) && {
+            let mut guard = self.flood.lock().unwrap_or_else(|e| e.into_inner());
+            let now = self.clock.now();
+            guard.strike(pending.ip, now)
+        };
+        self.tally_before_play(outcome, true, crossed)
+    }
+
+    /// Counts `outcome` and writes the minute's report when it is due.
+    fn ended_before_play(&self, outcome: flood::Outcome, place: bool, crossed: bool) {
+        if let Some(report) = self.tally_before_play(outcome, place, crossed) {
+            self.write_report(report);
+        }
+    }
+
+    /// Counts `outcome` (`place`: of a connection that held a place; `crossed`: its address
+    /// crossed the would-block mark); the minute's report when it is due.
+    fn tally_before_play(
+        &self,
+        outcome: flood::Outcome,
+        place: bool,
+        crossed: bool,
+    ) -> Option<flood::Report> {
+        let mut tally = self.tally.lock().unwrap_or_else(|e| e.into_inner());
+        tally.closed(outcome, place);
+        if crossed {
+            tally.crossed();
+        }
+        tally.due(self.clock.now())
+    }
+
+    /// Writes `report`: the counts since the last, and at this moment the open connections
+    /// whose first byte wasn't seen and the public addresses by how many connections they have
+    /// waiting. No addresses.
+    fn write_report(&self, report: flood::Report) {
+        let Some(log) = &self.config.log else {
+            return;
+        };
+        let mut waiting = [0; 3];
+        for &n in self
+            .reserved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+        {
+            waiting[n.clamp(1, 3) - 1] += 1;
+        }
+        let silent = self
+            .waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|w| {
+                w.pending.open.load(Ordering::Acquire)
+                    && !w.pending.first_byte.load(Ordering::Acquire)
+            })
+            .count();
+        (log.write)(
+            "Server Connection Thread",
+            "INFO",
+            &report.line(waiting, silent),
+        );
     }
 
     /// The server is full: closes the connection that has waited longest, if for more than
@@ -1140,9 +1353,23 @@ impl Shared {
         else {
             return false;
         };
+        // Claimed before the close wakes its worker, which then finds it counted. Its place
+        // among its address's waiting ones is given back at once: the socket is gone, though
+        // its worker may still wait for the session check, and a retry must not wait for it.
+        let claimed = oldest.pending.open.swap(false, Ordering::AcqRel);
+        let outcome = if oldest.pending.first_byte.load(Ordering::Acquire) {
+            flood::Outcome::Evicted
+        } else {
+            flood::Outcome::EvictedSilent
+        };
         let _ = oldest.stream.shutdown(std::net::Shutdown::Both);
-        waiting.remove(0);
+        after_close();
+        let pending = waiting.remove(0).pending;
         drop(waiting);
+        self.give_back(&pending);
+        if claimed {
+            self.ended_before_play(outcome, true, false);
+        }
         self.turned_away();
         true
     }
@@ -1163,7 +1390,7 @@ impl Shared {
             return;
         };
         let most = self.max_players().saturating_add(SPARE_CONNECTIONS);
-        let before_play = self.waiting.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let not_admitted = self.waiting.lock().unwrap_or_else(|e| e.into_inner()).len();
         let closing = self.closing.load(Ordering::Acquire);
         let mut held: Vec<(IpAddr, usize)> = self
             .by_address
@@ -1191,7 +1418,7 @@ impl Shared {
             "WARN",
             &format!(
                 "Turned away {count} connection(s), or closed one that waited to make room: {} of \
-                 {most} places taken ({before_play} not yet admitted, {closing} closing), by \
+                 {most} places taken ({not_admitted} not yet admitted, {closing} closing), by \
                  {addresses} address(es), most by {top} (at most {PER_ADDRESS} an address)",
                 self.connections.load(Ordering::Acquire)
             ),
@@ -1235,28 +1462,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, stop: &AtomicBool) {
     while !shared.stop.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, addr)) => {
-                let addr = canonical(addr);
-                // `connection_accepted`: the mods may turn a socket away before anything is
-                // read from it, or a thread or a place is spent on it.
-                if conn::refused_on_accept(addr.ip()) {
-                    drop(stream);
-                    continue;
-                }
-                // A thread a connection, where vanilla's Netty has a few for all: past the players
-                // the server takes and [`SPARE_CONNECTIONS`] more (logins, server-list pings), a
-                // new one is closed at once, so that a flood of sockets can't use up the threads a
-                // container allows and crash the server.
-                let Some(counted) = shared.count(addr.ip()) else {
-                    drop(stream);
-                    shared.turned_away();
-                    continue;
-                };
-                shared.wait(&counted, &stream);
-                // Configuration payload handlers of wasm mods run on this thread.
-                let _ = horizon_guest_stack::spawn("horizon-lan-conn".into(), move || {
-                    WAITING.set(Some(counted.2));
-                    handle(stream, addr, counted);
-                });
+                admit(&shared, stream, canonical(addr));
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(25));
@@ -1265,13 +1471,56 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, stop: &AtomicBool) {
         }
     }
 }
+/// Serves an accepted connection on a thread of its own, or closes it at once; the thread's
+/// handle, when it started.
+fn admit(
+    shared: &Arc<Shared>,
+    stream: TcpStream,
+    addr: SocketAddr,
+) -> Option<std::thread::JoinHandle<()>> {
+    // A thread a connection, where vanilla's Netty has a few for all: past the players the
+    // server takes and [`SPARE_CONNECTIONS`] more (logins, server-list pings), a new one is
+    // closed at once, so that a flood of sockets can't use up the threads a container allows
+    // and crash the server.
+    // `connection_accepted`: the mods may turn a socket away before anything is read from it, or
+    // a thread or a place is spent on it.
+    if conn::refused_on_accept(addr.ip()) {
+        drop(stream);
+        return None;
+    }
+    let Some(counted) = shared.count(addr.ip()) else {
+        drop(stream);
+        shared.turned_away();
+        return None;
+    };
+    shared.wait(&counted, &stream);
+    let pending = counted.3.clone();
+    // Configuration payload handlers of wasm mods run on this thread.
+    let thread = horizon_guest_stack::spawn("horizon-lan-conn".into(), move || {
+        let _unrecorded = Unrecorded(counted.0.clone(), counted.3.clone());
+        handle(stream, addr, counted);
+    });
+    if thread.is_err() {
+        shared.close_before_play(&pending, flood::Outcome::Other);
+    }
+    thread.ok()
+}
+
 fn handle(stream: TcpStream, addr: SocketAddr, counted: Counted) {
     let _ = stream.set_nonblocking(false);
     let shared = counted.0.clone();
-    if let Err(e) = conn::serve(stream, addr, shared, counted)
+    let pending = counted.3.clone();
+    let result = conn::serve(stream, addr, shared.clone(), counted);
+    // Counted once: not again if it played, or a full server closed it to make room.
+    shared.close_before_play(&pending, flood::outcome(&result));
+    if let Err(e) = result
         && std::env::var_os("HORIZON_NET_DEBUG").is_some()
     {
-        log::warn!("[lan] {addr}: {e}");
+        let peer = match &shared.config.log {
+            Some(log) if !log.log_ips => "<ip address withheld>".to_owned(),
+            _ => addr.to_string(),
+        };
+        log::warn!("[lan] {peer}: {e}");
     }
 }
 
@@ -1502,6 +1751,53 @@ mod tests {
         let second = finished.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(second, None);
         assert_eq!(shared.online(), 1);
+    }
+
+    /// Logins as one profile at the same moment, with no old session to wait for: one place each.
+    /// Checking for the profile and taking its place under two locks let several in at once.
+    #[test]
+    fn simultaneous_logins_as_one_profile_take_one_place() {
+        const PROFILES: u128 = 64;
+        const EACH: usize = 4;
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "Burst".into(), 1000)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let start = Arc::new(std::sync::Barrier::new(PROFILES as usize * EACH));
+        let (done, admitted) = std::sync::mpsc::channel();
+        for uuid in 1..=PROFILES {
+            for _ in 0..EACH {
+                let (shared, start, done) = (lan.shared.clone(), start.clone(), done.clone());
+                // The losers wait for the winner's session to go, for up to 30 s: left running.
+                std::thread::spawn(move || {
+                    start.wait();
+                    if shared.try_admit(MEMORY_ADDRESS, uuid, "Burst").is_none() {
+                        let _ = done.send(uuid);
+                    }
+                });
+            }
+        }
+        drop(done);
+        let mut places = std::collections::HashMap::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while places.len() < PROFILES as usize && Instant::now() < deadline {
+            if let Ok(uuid) = admitted.recv_timeout(Duration::from_millis(100)) {
+                *places.entry(uuid).or_insert(0) += 1;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        while let Ok(uuid) = admitted.try_recv() {
+            *places.entry(uuid).or_insert(0) += 1;
+        }
+        assert_eq!(places.len(), PROFILES as usize, "every profile got in");
+        let twice: Vec<_> = places.iter().filter(|(_, n)| **n > 1).collect();
+        assert!(
+            twice.is_empty(),
+            "profiles admitted more than once: {twice:?}"
+        );
+        assert_eq!(lan.shared.online(), PROFILES as usize);
     }
 
     /// `IntegratedPlayerList.canPlayerLogin`: a login whose name is the
@@ -1743,8 +2039,13 @@ mod tests {
         };
         let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        // Verified logins: past the address's waiting ones (BEFORE_PLAY_PER_ADDRESS).
         let mut one: Vec<Counted> = (0..PER_ADDRESS)
-            .map(|_| lan.shared.count(ip("203.0.113.7")).unwrap())
+            .map(|_| {
+                let counted = lan.shared.count(ip("203.0.113.7")).unwrap();
+                lan.shared.verified(&counted);
+                counted
+            })
             .collect();
         assert!(lan.shared.count(ip("203.0.113.7")).is_none());
         assert!(lan.shared.count(ip("198.51.100.2")).is_some());
@@ -1757,6 +2058,1171 @@ mod tests {
         drop((one, local));
         assert!(lan.shared.by_address.lock().unwrap().is_empty());
         assert_eq!(lan.shared.connections.load(Ordering::Acquire), 0);
+    }
+
+    fn flood_lan(log_ips: bool) -> (Lan, Arc<Mutex<Vec<String>>>) {
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let into = lines.clone();
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            log: Some(NetLog {
+                write: Arc::new(move |_, _, line| into.lock().unwrap().push(line.to_owned())),
+                lang: Arc::new(Default::default()),
+                log_ips,
+            }),
+            ..NetConfig::loopback(0, "Flood".into(), 20)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        (lan, lines)
+    }
+
+    /// A connected pair of sockets: the client's end and the server's.
+    fn socket_pair() -> (TcpStream, TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (client, listener.accept().unwrap().0)
+    }
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    /// Sends a status handshake and request from `client` and reads the answer.
+    fn status_request(client: TcpStream) -> horizon_protocol::connection::Connection {
+        use horizon_protocol::packets::{Empty, handshake, status};
+        let mut c = horizon_protocol::connection::Connection::from_stream(client).unwrap();
+        c.send(
+            &handshake::Serverbound::Intention(handshake::Intention {
+                protocol: horizon_protocol::PROTOCOL_VERSION,
+                host: "play.example".into(),
+                port: 25565,
+                intent: handshake::STATUS,
+            })
+            .encode(),
+        )
+        .unwrap();
+        c.send(&status::Serverbound::StatusRequest(Empty).encode())
+            .unwrap();
+        let (id, payload) = c.recv().unwrap();
+        assert!(matches!(
+            status::Clientbound::decode(id, &payload).unwrap(),
+            status::Clientbound::StatusResponse(_)
+        ));
+        c
+    }
+
+    fn counted_outcome(shared: &Shared, outcome: flood::Outcome) -> usize {
+        shared.tally.lock().unwrap().count(outcome)
+    }
+
+    /// As `conn::play` does: out of the waiting list, then handed to the game.
+    fn played(shared: &Shared, counted: &Counted) {
+        assert!(shared.leave_waiting(counted));
+        if let Some(report) = shared.reached_play(&counted.3) {
+            shared.write_report(report);
+        }
+    }
+
+    /// A refusal past [`BEFORE_PLAY_PER_ADDRESS`] is no strike, and in this build nothing is
+    /// refused for strikes: an address that would be blocked still gets in.
+    #[test]
+    fn a_cap_refusal_is_no_strike_and_strikes_refuse_nothing() {
+        let (lan, _) = flood_lan(true);
+        let shared = &lan.shared;
+        let public = ip("203.0.113.7");
+        let held: Vec<Counted> = (0..BEFORE_PLAY_PER_ADDRESS)
+            .map(|_| shared.count(public).unwrap())
+            .collect();
+        for _ in 0..20 {
+            assert!(shared.count(public).is_none());
+        }
+        assert_eq!(shared.flood.lock().unwrap().len(), 0, "no strike recorded");
+        assert_eq!(counted_outcome(shared, flood::Outcome::CapRefused), 20);
+        drop(held);
+        for _ in 0..flood::STRIKES * 2 {
+            let counted = shared.count(public).unwrap();
+            shared.close_before_play(&counted.3, flood::Outcome::Silent);
+        }
+        assert_eq!(
+            shared.flood.lock().unwrap().would_block(shared.clock.now()),
+            1
+        );
+        let (client, server) = socket_pair();
+        let thread = admit(shared, server, SocketAddr::new(public, 25565)).expect("served");
+        drop(client);
+        thread.join().unwrap();
+    }
+
+    /// Six joins at once from one public address: three wait, three are refused at once, and a
+    /// retry gets in as soon as one of the three verifies its session or plays. A private
+    /// address (a proxy hands everyone over from it) waits with as many as it has.
+    #[test]
+    fn six_joins_from_one_address_and_retries() {
+        let (lan, _) = flood_lan(true);
+        let shared = &lan.shared;
+        let public = ip("203.0.113.8");
+        let joins: Vec<Option<Counted>> = (0..6).map(|_| shared.count(public)).collect();
+        assert!(joins[..3].iter().all(Option::is_some));
+        assert!(joins[3..].iter().all(Option::is_none));
+        shared.verified(joins[0].as_ref().unwrap());
+        let _retry = shared.count(public).expect("after a verified session");
+        assert!(shared.count(public).is_none());
+        played(shared, joins[1].as_ref().unwrap());
+        let _again = shared.count(public).expect("after one plays");
+        assert!(shared.count(public).is_none());
+        let _local: Vec<Counted> = (0..PER_ADDRESS + 2)
+            .map(|_| shared.count(ip("10.0.0.5")).expect("a private address"))
+            .collect();
+    }
+
+    /// The place among an address's waiting connections is the connection's own: held without a
+    /// socket noted for a full server to close (its clone failed), given back once when it ends.
+    #[test]
+    fn a_waiting_place_is_given_back_once() {
+        let (lan, _) = flood_lan(true);
+        let shared = &lan.shared;
+        let public = ip("203.0.113.9");
+        let mut held: Vec<Counted> = (0..BEFORE_PLAY_PER_ADDRESS)
+            .map(|_| shared.count(public).unwrap())
+            .collect();
+        assert!(shared.waiting.lock().unwrap().is_empty());
+        assert!(
+            shared.count(public).is_none(),
+            "held without a noted socket"
+        );
+        // Verified, then ended: given back once, not twice.
+        shared.verified(&held[0]);
+        held.remove(0);
+        assert_eq!(shared.reserved.lock().unwrap().get(&public), Some(&2));
+        held.pop();
+        assert!(shared.count(public).is_some(), "given back as it ends");
+        drop(held);
+        assert!(shared.reserved.lock().unwrap().is_empty());
+    }
+
+    /// Each connection's time before play is counted once: one a full server closed is not
+    /// counted again as its thread ends, one that played not again as it leaves. Only a silent
+    /// socket is a strike.
+    #[test]
+    fn each_outcome_is_counted_once() {
+        let (lan, _) = flood_lan(true);
+        let shared = &lan.shared;
+        let public = ip("203.0.113.10");
+        let most = shared.max_players() + SPARE_CONNECTIONS;
+        let (_client, server) = socket_pair();
+        let evicted = shared.count(public).unwrap();
+        shared.wait(&evicted, &server);
+        let mut rest: Vec<Counted> = (1..most)
+            .map(|_| shared.count(ip("127.0.0.1")).unwrap())
+            .collect();
+        shared.waiting.lock().unwrap()[0].since -= MAKE_ROOM_AFTER * 2;
+        let newcomer = shared.count(ip("198.51.100.3")).expect("room made");
+        shared.close_before_play(&evicted.3, flood::Outcome::LoginTimeout);
+        played(shared, &newcomer);
+        shared.close_before_play(&newcomer.3, flood::Outcome::Other);
+        rest.drain(..4);
+        for outcome in [
+            flood::Outcome::LoginTimeout,
+            flood::Outcome::ConfigTimeout,
+            flood::Outcome::VerifyFailed,
+        ] {
+            let counted = shared.count(public).unwrap();
+            shared.close_before_play(&counted.3, outcome);
+        }
+        for (outcome, n) in [
+            (flood::Outcome::EvictedSilent, 1),
+            (flood::Outcome::ReachedPlay, 1),
+            (flood::Outcome::LoginTimeout, 1),
+            (flood::Outcome::ConfigTimeout, 1),
+            (flood::Outcome::VerifyFailed, 1),
+            (flood::Outcome::Other, 0),
+        ] {
+            assert_eq!(counted_outcome(shared, outcome), n, "{outcome:?}");
+        }
+        assert_eq!(shared.flood.lock().unwrap().strikes(public), 0);
+        drop((rest, evicted, newcomer));
+    }
+
+    /// The worker of a connection a full server closes wakes as its socket closes and records its
+    /// own end: the eviction, claimed before the close, is what is counted.
+    #[test]
+    fn an_eviction_is_counted_before_its_worker_wakes() {
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "Race".into(), 1)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        let most = shared.max_players() + SPARE_CONNECTIONS;
+        let _rest: Vec<Counted> = (1..most)
+            .map(|_| shared.count(ip("127.0.0.1")).unwrap())
+            .collect();
+        let (_client, server) = socket_pair();
+        let evicted = shared.count(ip("203.0.113.16")).unwrap();
+        shared.wait(&evicted, &server);
+        shared.waiting.lock().unwrap()[0].since -= MAKE_ROOM_AFTER * 2;
+        let (pending, worker) = (evicted.3.clone(), lan.shared.clone());
+        // The woken worker, at its earliest: right after the close.
+        AFTER_CLOSE.set(Some(Box::new(move || {
+            worker.close_before_play(&pending, flood::Outcome::Other);
+        })));
+        let _newcomer = shared.count(ip("198.51.100.3")).expect("room made");
+        assert!(AFTER_CLOSE.take().is_none(), "the worker ran");
+        assert_eq!(counted_outcome(shared, flood::Outcome::EvictedSilent), 1);
+        assert_eq!(counted_outcome(shared, flood::Outcome::Other), 0);
+    }
+
+    /// A connection a full server closes gives back its place among its address's waiting ones at
+    /// once: a retry from the address gets in while the evicted worker still runs (it may be
+    /// inside the session check), and its end gives nothing back twice.
+    #[test]
+    fn an_eviction_gives_back_its_place_at_once() {
+        let (lan, _) = flood_lan(true);
+        let shared = &lan.shared;
+        let public = ip("203.0.113.17");
+        let most = shared.max_players() + SPARE_CONNECTIONS;
+        let (_client, server) = socket_pair();
+        let mut held: Vec<Counted> = (0..BEFORE_PLAY_PER_ADDRESS)
+            .map(|_| shared.count(public).unwrap())
+            .collect();
+        shared.wait(&held[0], &server);
+        let mut rest: Vec<Counted> = (BEFORE_PLAY_PER_ADDRESS..most)
+            .map(|_| shared.count(ip("127.0.0.1")).unwrap())
+            .collect();
+        shared.waiting.lock().unwrap()[0].since -= MAKE_ROOM_AFTER * 2;
+        let newcomer = shared.count(ip("198.51.100.4")).expect("room made");
+        assert_eq!(counted_outcome(shared, flood::Outcome::EvictedSilent), 1);
+        assert_eq!(shared.reserved.lock().unwrap().get(&public), Some(&2));
+        // The pool has room again; the evicted worker (held[0]) still runs.
+        drop(newcomer);
+        rest.pop();
+        let retry = shared.count(public).expect("a retry gets in");
+        assert_eq!(shared.reserved.lock().unwrap().get(&public), Some(&3));
+        held.remove(0);
+        assert_eq!(shared.reserved.lock().unwrap().get(&public), Some(&3));
+        drop(retry);
+    }
+
+    /// Once a minute, when anything ended before play, one line counts the outcomes (refusals
+    /// by limit among them), the peak of waiting connections, and at that moment the open
+    /// connections whose first byte wasn't seen, the public addresses by how many they have waiting and
+    /// those that crossed the would-block mark in the minute: no address.
+    #[test]
+    fn the_minute_report_counts_without_addresses() {
+        let (lan, lines) = flood_lan(true);
+        let shared = &lan.shared;
+        let (_client, server) = socket_pair();
+        let one = shared.count(ip("203.0.113.20")).unwrap();
+        shared.wait(&one, &server);
+        let _three: Vec<Counted> = (0..3)
+            .map(|_| shared.count(ip("203.0.113.21")).unwrap())
+            .collect();
+        for _ in 0..flood::STRIKES {
+            let counted = shared.count(ip("203.0.113.22")).unwrap();
+            shared.close_before_play(&counted.3, flood::Outcome::Silent);
+        }
+        assert!(shared.count(ip("203.0.113.21")).is_none(), "cap");
+        let _ten: Vec<Counted> = (0..PER_ADDRESS)
+            .map(|_| {
+                let counted = shared.count(ip("203.0.113.23")).unwrap();
+                shared.verified(&counted);
+                counted
+            })
+            .collect();
+        assert!(shared.count(ip("203.0.113.23")).is_none(), "per address");
+        let most = shared.max_players() + SPARE_CONNECTIONS;
+        let fill: Vec<Counted> = (shared.connections.load(Ordering::Acquire)..most)
+            .map(|_| shared.count(ip("127.0.0.1")).unwrap())
+            .collect();
+        assert!(shared.count(ip("203.0.113.24")).is_none(), "full");
+        for counted in &fill {
+            played(shared, counted);
+        }
+        drop(fill);
+        assert!(lines.lock().unwrap().is_empty(), "within the first minute");
+        shared.clock.advance(flood::REPORT_EVERY);
+        let player = shared.count(ip("198.51.100.30")).unwrap();
+        played(shared, &player);
+        shared.clock.advance(flood::REPORT_EVERY);
+        let counted = shared.count(ip("203.0.113.22")).unwrap();
+        shared.close_before_play(&counted.3, flood::Outcome::Silent);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            [
+                "[lan] before play last minute: timeout with first byte not seen 8, login timeout 0, \
+                 configuration timeout 0, verification failed 0, verification unavailable 0, \
+                 cap refused 1, per-address refused 1, full refused 1, evicted with first byte not \
+                 seen 0, evicted after bytes 0, status answered 0, reached play 71, other 0; peak \
+                 84 waiting; now 1 with first byte not seen, public addresses waiting with 1/2/3: \
+                 1/0/1; 1 address(es) crossed the would-block mark",
+                "[lan] before play last minute: timeout with first byte not seen 1, login timeout 0, \
+                 configuration timeout 0, verification failed 0, verification unavailable 0, \
+                 cap refused 0, per-address refused 0, full refused 0, evicted with first byte not \
+                 seen 0, evicted after bytes 0, status answered 0, reached play 0, other 0; peak \
+                 15 waiting; now 1 with first byte not seen, public addresses waiting with 1/2/3: \
+                 2/0/1; 0 address(es) crossed the would-block mark",
+            ]
+        );
+    }
+
+    /// As on the live server: a fourth connection from one public address while three wait,
+    /// through the listener, is refused at once and counted as a cap refusal.
+    #[test]
+    fn a_cap_refusal_through_the_listener_is_counted() {
+        let (lan, lines) = flood_lan(true);
+        let public = SocketAddr::new(ip("203.0.113.25"), 40000);
+        let held: Vec<_> = (0..BEFORE_PLAY_PER_ADDRESS)
+            .map(|_| {
+                let (client, server) = socket_pair();
+                (client, admit(&lan.shared, server, public).expect("served"))
+            })
+            .collect();
+        let (mut client, server) = socket_pair();
+        assert!(admit(&lan.shared, server, public).is_none());
+        assert_eq!(client.read(&mut [0u8; 1]).unwrap(), 0, "closed at once");
+        assert_eq!(counted_outcome(&lan.shared, flood::Outcome::CapRefused), 1);
+        assert!(
+            lines
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.starts_with("Turned away 1 connection(s)")),
+        );
+        for (client, thread) in held {
+            drop(client);
+            thread.join().unwrap();
+        }
+    }
+
+    /// An eviction says whether the connection had sent a byte.
+    #[test]
+    fn an_eviction_says_whether_a_byte_came() {
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "Bytes".into(), 1)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        let most = shared.max_players() + SPARE_CONNECTIONS;
+        let _rest: Vec<Counted> = (1..most)
+            .map(|_| shared.count(ip("127.0.0.1")).unwrap())
+            .collect();
+        for byte in [true, false] {
+            let (_client, server) = socket_pair();
+            let evicted = shared.count(ip("203.0.113.26")).unwrap();
+            shared.wait(&evicted, &server);
+            evicted.3.first_byte.store(byte, Ordering::Release);
+            shared.waiting.lock().unwrap()[0].since -= MAKE_ROOM_AFTER * 2;
+            let newcomer = shared.count(ip("198.51.100.5")).expect("room made");
+            drop((evicted, newcomer));
+        }
+        assert_eq!(counted_outcome(shared, flood::Outcome::Evicted), 1);
+        assert_eq!(counted_outcome(shared, flood::Outcome::EvictedSilent), 1);
+    }
+
+    /// A login that leaves the waiting list but fails before the game takes the player (no id,
+    /// no outbox, the server closing) didn't reach play: its end counts as it is.
+    #[test]
+    fn leaving_the_waiting_list_is_not_reaching_play() {
+        let (lan, _) = flood_lan(true);
+        let shared = &lan.shared;
+        let counted = shared.count(ip("203.0.113.28")).unwrap();
+        assert!(shared.leave_waiting(&counted));
+        shared.close_before_play(&counted.3, flood::Outcome::Other);
+        assert_eq!(counted_outcome(shared, flood::Outcome::ReachedPlay), 0);
+        assert_eq!(counted_outcome(shared, flood::Outcome::Other), 1);
+    }
+
+    /// Reaching play writes no report itself: one that came due is written by `conn::play` once
+    /// the socket is posted to the I/O pool.
+    #[test]
+    fn reaching_play_leaves_the_report_to_its_caller() {
+        let (lan, lines) = flood_lan(true);
+        let shared = &lan.shared;
+        let first = shared.count(ip("203.0.113.29")).unwrap();
+        shared.close_before_play(&first.3, flood::Outcome::Other);
+        shared.clock.advance(flood::REPORT_EVERY);
+        let player = shared.count(ip("198.51.100.31")).unwrap();
+        assert!(shared.leave_waiting(&player));
+        let report = shared.reached_play(&player.3).expect("a report came due");
+        assert!(
+            lines.lock().unwrap().is_empty(),
+            "before the socket is posted"
+        );
+        shared.write_report(report);
+        assert_eq!(lines.lock().unwrap().len(), 1);
+    }
+
+    /// A worker that panics before recording how its connection ended is still counted, and
+    /// gives back its place in the waiting gauge.
+    #[test]
+    fn a_worker_that_panics_is_counted() {
+        let (lan, _) = flood_lan(true);
+        let counted = lan.shared.count(ip("203.0.113.27")).unwrap();
+        assert_eq!(lan.shared.tally.lock().unwrap().places(), 1);
+        let worker = std::thread::spawn(move || {
+            let _unrecorded = Unrecorded(counted.0.clone(), counted.3.clone());
+            let _counted = counted;
+            panic!("a worker panics");
+        });
+        assert!(worker.join().is_err());
+        assert_eq!(counted_outcome(&lan.shared, flood::Outcome::Other), 1);
+        assert_eq!(lan.shared.tally.lock().unwrap().places(), 0);
+        assert!(lan.shared.reserved.lock().unwrap().is_empty());
+    }
+
+    /// Server-list pings, however many, are answered and never strikes.
+    #[test]
+    fn twenty_status_pings_in_a_minute_are_answered() {
+        use horizon_protocol::packets::status;
+        let (lan, _) = flood_lan(true);
+        let public = SocketAddr::new(ip("203.0.113.11"), 40000);
+        for n in 0..20 {
+            let (client, server) = socket_pair();
+            let thread = admit(&lan.shared, server, public).expect("a ping is served");
+            let mut c = status_request(client);
+            // Half ping, half leave once the list has its entry.
+            if n % 2 == 0 {
+                c.send(&status::Serverbound::PingRequest(status::Ping { time: n }).encode())
+                    .unwrap();
+                c.recv().unwrap();
+            }
+            drop(c);
+            thread.join().unwrap();
+        }
+        assert_eq!(
+            counted_outcome(&lan.shared, flood::Outcome::StatusAnswered),
+            20
+        );
+        assert_eq!(lan.shared.flood.lock().unwrap().strikes(public.ip()), 0);
+    }
+
+    /// A pinger that read its answer and then idles until the timeout closes it counts as
+    /// answered, not as a timeout.
+    #[test]
+    #[ignore = "daily"]
+    fn a_status_answer_then_silence_counts_as_answered() {
+        let (lan, _) = flood_lan(true);
+        let public = SocketAddr::new(ip("203.0.113.13"), 40000);
+        let pingers: Vec<_> = (0..BEFORE_PLAY_PER_ADDRESS)
+            .map(|_| {
+                let (client, server) = socket_pair();
+                let thread = admit(&lan.shared, server, public).expect("a ping is served");
+                (status_request(client), thread)
+            })
+            .collect();
+        for (c, thread) in pingers {
+            thread.join().unwrap();
+            drop(c);
+        }
+        assert_eq!(
+            counted_outcome(&lan.shared, flood::Outcome::StatusAnswered),
+            3
+        );
+        assert_eq!(
+            counted_outcome(&lan.shared, flood::Outcome::LoginTimeout),
+            0
+        );
+    }
+
+    /// A socket that sent part of a handshake and then nothing is closed by the same timeout, as
+    /// a login timeout: it isn't silent, and no strike. With status off as with it on.
+    #[test]
+    #[ignore = "daily"]
+    fn a_partial_handshake_is_no_silent_socket() {
+        use std::io::Write;
+        let runs: Vec<_> = [true, false]
+            .into_iter()
+            .map(|status| {
+                let (lan, _) = flood_lan(true);
+                lan.shared.set_enable_status(status);
+                let public = SocketAddr::new(ip("203.0.113.15"), 40000);
+                let (mut client, server) = socket_pair();
+                client.write_all(&[0x10]).unwrap();
+                let thread = admit(&lan.shared, server, public).expect("served");
+                (lan, client, thread, public)
+            })
+            .collect();
+        for (lan, client, thread, public) in runs {
+            thread.join().unwrap();
+            drop(client);
+            assert_eq!(
+                counted_outcome(&lan.shared, flood::Outcome::LoginTimeout),
+                1
+            );
+            assert_eq!(counted_outcome(&lan.shared, flood::Outcome::Silent), 0);
+            assert_eq!(lan.shared.flood.lock().unwrap().strikes(public.ip()), 0);
+        }
+    }
+
+    /// A minute's report that comes due as a player reaches play is written once the socket is
+    /// posted to the I/O pool: while the log blocks, the player's socket is already served.
+    #[test]
+    #[ignore = "daily"]
+    fn a_blocked_report_leaves_the_players_socket_served() {
+        use horizon_protocol::{
+            connection::Connection,
+            crypto::offline_uuid,
+            packets::{Empty, configuration as cfg, handshake, login, play},
+        };
+        use std::sync::{Condvar, mpsc};
+        let (blocked, writing) = mpsc::channel();
+        let blocked = Mutex::new(blocked);
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let held = gate.clone();
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            log: Some(NetLog {
+                write: Arc::new(move |_, _, line| {
+                    if line.contains("before play last minute") {
+                        let _ = blocked.lock().unwrap().send(());
+                        let (open, wake) = &*held;
+                        let mut open = open.lock().unwrap();
+                        while !*open {
+                            open = wake.wait(open).unwrap();
+                        }
+                    }
+                }),
+                lang: Arc::new(Default::default()),
+                log_ips: true,
+            }),
+            ..NetConfig::loopback(0, "Flood".into(), 20)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        // Something ended and a minute went by: the next end, the player's, makes the report due.
+        let first = lan.shared.count(ip("203.0.113.41")).unwrap();
+        lan.shared
+            .close_before_play(&first.3, flood::Outcome::Other);
+        lan.shared.clock.advance(flood::REPORT_EVERY);
+        let (client, server) = socket_pair();
+        let thread = admit(
+            &lan.shared,
+            server,
+            SocketAddr::new(ip("198.51.100.41"), 40000),
+        )
+        .expect("served");
+        let mut c = Connection::from_stream(client).unwrap();
+        c.reader
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        for packet in [
+            handshake::Serverbound::Intention(handshake::Intention {
+                protocol: horizon_protocol::PROTOCOL_VERSION,
+                host: "127.0.0.1".into(),
+                port: 0,
+                intent: handshake::LOGIN,
+            })
+            .encode(),
+            login::Serverbound::Hello(login::ServerHello {
+                name: "Guest".into(),
+                uuid: offline_uuid("Guest"),
+            })
+            .encode(),
+        ] {
+            c.send(&packet).unwrap();
+        }
+        loop {
+            let (id, body) = c.recv().unwrap();
+            match login::Clientbound::decode(id, &body).unwrap() {
+                login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+                login::Clientbound::LoginFinished(_) => break,
+                other => panic!("unexpected login packet {other:?}"),
+            }
+        }
+        c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+            .unwrap();
+        loop {
+            let (id, body) = c.recv().unwrap();
+            match cfg::Clientbound::decode(id, &body).unwrap() {
+                cfg::Clientbound::SelectKnownPacks(p) => {
+                    c.send(&cfg::Serverbound::SelectKnownPacks(p).encode())
+                        .unwrap();
+                }
+                cfg::Clientbound::FinishConfiguration(_) => {
+                    c.send(&cfg::Serverbound::FinishConfiguration(Empty).encode())
+                        .unwrap();
+                    break;
+                }
+                cfg::Clientbound::Disconnect(d) => panic!("refused: {d:?}"),
+                _ => {}
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let joined = 'joined: loop {
+            assert!(Instant::now() < deadline, "the player never reached play");
+            for receipt in lan.poll() {
+                if let (NetEvent::Joined(joined), _) = receipt.into_parts() {
+                    break 'joined joined;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        writing
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the report is being written");
+        joined
+            .sender
+            .send(play::Clientbound::KeepAlive(cfg::KeepAlive { id: 41 }).encode());
+        c.reader
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let served = c.recv();
+        let (open, wake) = &*gate;
+        *open.lock().unwrap() = true;
+        wake.notify_all();
+        let (id, body) = served.expect("the player's socket is served while the log blocks");
+        assert!(matches!(
+            play::Clientbound::decode(id, &body).unwrap(),
+            play::Clientbound::KeepAlive(cfg::KeepAlive { id: 41 })
+        ));
+        drop((joined, c));
+        thread.join().unwrap();
+    }
+
+    /// A socket that never sends its first byte is closed by the handshake's timeout, as a slow
+    /// handshake is, instead of holding its thread until a full server makes room; it counts as
+    /// silent, a strike against its address.
+    #[test]
+    #[ignore = "daily"]
+    fn a_silent_socket_times_out() {
+        let (lan, _) = flood_lan(true);
+        let public = SocketAddr::new(ip("203.0.113.14"), 40000);
+        let (_silent, server) = socket_pair();
+        let thread = admit(&lan.shared, server, public).expect("served");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !thread.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "the silent socket is still served"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(counted_outcome(&lan.shared, flood::Outcome::Silent), 1);
+        assert_eq!(lan.shared.flood.lock().unwrap().strikes(public.ip()), 1);
+    }
+
+    /// An admitted login holds a player's place through configuration (a resource pack may take
+    /// minutes): a full server doesn't close it to make room, and it goes on configuring.
+    #[test]
+    #[ignore = "daily"]
+    fn a_full_server_never_closes_an_admitted_login() {
+        use horizon_protocol::{
+            connection::Connection,
+            crypto::offline_uuid,
+            packets::{Empty, configuration as cfg, handshake, login},
+        };
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "Admitted".into(), 1)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        let (client, server) = socket_pair();
+        let thread =
+            admit(shared, server, SocketAddr::new(ip("198.51.100.42"), 40000)).expect("served");
+        let most = shared.max_players() + SPARE_CONNECTIONS;
+        let rest: Vec<Counted> = (1..most)
+            .map(|_| shared.count(ip("127.0.0.1")).unwrap())
+            .collect();
+        let mut c = Connection::from_stream(client).unwrap();
+        c.reader
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        for packet in [
+            handshake::Serverbound::Intention(handshake::Intention {
+                protocol: horizon_protocol::PROTOCOL_VERSION,
+                host: "127.0.0.1".into(),
+                port: 0,
+                intent: handshake::LOGIN,
+            })
+            .encode(),
+            login::Serverbound::Hello(login::ServerHello {
+                name: "Guest".into(),
+                uuid: offline_uuid("Guest"),
+            })
+            .encode(),
+        ] {
+            c.send(&packet).unwrap();
+        }
+        loop {
+            let (id, body) = c.recv().unwrap();
+            match login::Clientbound::decode(id, &body).unwrap() {
+                login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+                login::Clientbound::LoginFinished(_) => break,
+                other => panic!("unexpected login packet {other:?}"),
+            }
+        }
+        c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+            .unwrap();
+        let packs = loop {
+            let (id, body) = c.recv().unwrap();
+            match cfg::Clientbound::decode(id, &body).unwrap() {
+                cfg::Clientbound::SelectKnownPacks(p) => break p,
+                cfg::Clientbound::Disconnect(d) => panic!("refused: {d:?}"),
+                _ => {}
+            }
+        };
+        // Configuring, and long enough that a waiting connection would be closed.
+        for w in shared.waiting.lock().unwrap().iter_mut() {
+            w.since -= MAKE_ROOM_AFTER * 2;
+        }
+        assert!(
+            shared.count(ip("203.0.113.42")).is_none(),
+            "a full server closed an admitted login to make room"
+        );
+        c.send(&cfg::Serverbound::SelectKnownPacks(packs).encode())
+            .unwrap();
+        let (id, body) = c.recv().expect("still configuring");
+        assert!(!matches!(
+            cfg::Clientbound::decode(id, &body).unwrap(),
+            cfg::Clientbound::Disconnect(_)
+        ));
+        drop((c, rest));
+        thread.join().unwrap();
+    }
+
+    /// An admitted login whose client sends a configuration frame a byte at a time is closed at
+    /// the configuration limit, and its player's place is given back: a byte now and then no
+    /// longer keeps a stalled session in a place for good.
+    #[test]
+    fn a_login_that_trickles_bytes_is_closed_and_its_place_given_back() {
+        use horizon_protocol::{
+            connection::Connection,
+            crypto::offline_uuid,
+            packets::{Empty, configuration as cfg, handshake, login},
+        };
+        use std::io::Write;
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "Trickle".into(), 1)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        shared.configuration_limits.lock().unwrap().automatic = Duration::from_millis(500);
+        let (client, server) = socket_pair();
+        let mut raw = client.try_clone().unwrap();
+        let thread =
+            admit(shared, server, SocketAddr::new(ip("198.51.100.43"), 40000)).expect("served");
+        let mut c = Connection::from_stream(client).unwrap();
+        c.reader
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        for packet in [
+            handshake::Serverbound::Intention(handshake::Intention {
+                protocol: horizon_protocol::PROTOCOL_VERSION,
+                host: "127.0.0.1".into(),
+                port: 0,
+                intent: handshake::LOGIN,
+            })
+            .encode(),
+            login::Serverbound::Hello(login::ServerHello {
+                name: "Slow".into(),
+                uuid: offline_uuid("Slow"),
+            })
+            .encode(),
+        ] {
+            c.send(&packet).unwrap();
+        }
+        loop {
+            let (id, body) = c.recv().unwrap();
+            match login::Clientbound::decode(id, &body).unwrap() {
+                login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+                login::Clientbound::LoginFinished(_) => break,
+                other => panic!("unexpected login packet {other:?}"),
+            }
+        }
+        c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+            .unwrap();
+        loop {
+            let (id, body) = c.recv().unwrap();
+            if let cfg::Clientbound::SelectKnownPacks(_) =
+                cfg::Clientbound::decode(id, &body).unwrap()
+            {
+                break;
+            }
+        }
+        assert_eq!(shared.online(), 1, "admitted: the place is taken");
+        // The known packs' answer, as a frame of 200 bytes sent a byte every 20 ms.
+        let trickle = std::thread::spawn(move || {
+            let _ = raw.write_all(&[200, 1]);
+            for _ in 0..400 {
+                if raw.write_all(&[0]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let start = Instant::now();
+        while shared.online() > 0 && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            shared.online(),
+            0,
+            "the place is still held after {:?}",
+            start.elapsed()
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            start.elapsed()
+        );
+        thread.join().unwrap();
+        drop(c);
+        trickle.join().unwrap();
+    }
+
+    /// A login whose client stops reading in configuration (a small receive window it never
+    /// drains) leaves the server's writes blocked, each renewing its write timeout with any
+    /// progress: the configuration's deadline still closes it and gives its place back.
+    #[test]
+    fn a_login_that_stops_reading_in_configuration_loses_its_place_at_the_deadline() {
+        use horizon_protocol::{
+            connection::Connection,
+            crypto::offline_uuid,
+            packets::{
+                Empty,
+                configuration::{self, ServerLink, ServerLinkKind},
+                handshake, login,
+            },
+        };
+        // Half a megabyte of links, sent uncompressed before the client's first answer.
+        let links = (0..32)
+            .map(|n| ServerLink {
+                kind: ServerLinkKind::Known(n % 9),
+                link: format!("https://example.invalid/{n}/{}", "x".repeat(16_000)),
+            })
+            .collect();
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            compression_threshold: -1,
+            server_links: links,
+            ..NetConfig::loopback(0, "Stall".into(), 1)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        shared.configuration_limits.lock().unwrap().automatic = Duration::from_secs(1);
+        // A small window on each side: the server's writes block once a few kilobytes wait.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        socket
+            .connect(&listener.local_addr().unwrap().into())
+            .unwrap();
+        let client: TcpStream = socket.into();
+        let server = listener.accept().unwrap().0;
+        socket2::SockRef::from(&server)
+            .set_send_buffer_size(4096)
+            .unwrap();
+        let thread =
+            admit(shared, server, SocketAddr::new(ip("198.51.100.45"), 40000)).expect("served");
+        let mut c = Connection::from_stream(client).unwrap();
+        c.reader
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        for packet in [
+            handshake::Serverbound::Intention(handshake::Intention {
+                protocol: horizon_protocol::PROTOCOL_VERSION,
+                host: "127.0.0.1".into(),
+                port: 0,
+                intent: handshake::LOGIN,
+            })
+            .encode(),
+            login::Serverbound::Hello(login::ServerHello {
+                name: "Stall".into(),
+                uuid: offline_uuid("Stall"),
+            })
+            .encode(),
+        ] {
+            c.send(&packet).unwrap();
+        }
+        loop {
+            let (id, body) = c.recv().unwrap();
+            match login::Clientbound::decode(id, &body).unwrap() {
+                login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+                login::Clientbound::LoginFinished(_) => break,
+                other => panic!("unexpected login packet {other:?}"),
+            }
+        }
+        assert_eq!(shared.online(), 1, "admitted: the place is taken");
+        // It answers blind and reads nothing more: the server sends all it has, then hands its
+        // writer over to play, which drains what the client never reads.
+        for packet in [
+            login::Serverbound::LoginAcknowledged(Empty).encode(),
+            configuration::Serverbound::SelectKnownPacks(configuration::SelectKnownPacks {
+                packs: Vec::new(),
+            })
+            .encode(),
+            configuration::Serverbound::FinishConfiguration(Empty).encode(),
+        ] {
+            c.send(&packet).unwrap();
+        }
+        let start = Instant::now();
+        while shared.online() > 0 && start.elapsed() < Duration::from_secs(8) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let held = start.elapsed();
+        drop(c);
+        let _ = thread.join();
+        assert!(
+            held < Duration::from_secs(4),
+            "a client that reads nothing held the place for {held:?} past a 1 s limit"
+        );
+    }
+
+    /// What a client of this release downloads in configuration from a server of the real data,
+    /// in bytes on the wire and before compression, with the core pack known (vanilla) and with
+    /// none: a slow line moves it far within the 120 s configuration limit. Needs the prepared
+    /// resources (`HORIZON_TEST_RESOURCES`, or the checkout's `.local`); prints its numbers.
+    #[test]
+    fn the_configuration_payload_of_the_real_data() {
+        use horizon_protocol::{
+            connection::Connection,
+            crypto::offline_uuid,
+            packets::{Empty, configuration as cfg, handshake, login},
+        };
+        use std::path::{Path, PathBuf};
+        let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/horizon-client")
+                    .join(horizon_core::VANILLA_VERSION)
+            });
+        if !root.join("registries.json").exists() {
+            return;
+        }
+        let none = &horizon_world::loot::PackOverlay::NONE;
+        let sync = Arc::new(
+            data::SyncData::load(
+                &root,
+                none,
+                &horizon_world::item_defaults::read(&root).unwrap(),
+                &crate::test_resources::server_sources(&root, none),
+            )
+            .unwrap(),
+        );
+        for known in [true, false] {
+            let config = NetConfig {
+                announce: false,
+                listen: false,
+                ..NetConfig::loopback(0, "Measure".into(), 1)
+            };
+            let lan = Lan::start_with(sync.clone(), config).unwrap();
+            let (client, server) = socket_pair();
+            let thread = admit(
+                &lan.shared,
+                server,
+                SocketAddr::new(ip("198.51.100.46"), 40000),
+            )
+            .expect("served");
+            let mut c = Connection::from_stream(client).unwrap();
+            c.reader
+                .set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            c.send(
+                &handshake::Serverbound::Intention(handshake::Intention {
+                    protocol: horizon_protocol::PROTOCOL_VERSION,
+                    host: "127.0.0.1".into(),
+                    port: 0,
+                    intent: handshake::LOGIN,
+                })
+                .encode(),
+            )
+            .unwrap();
+            c.send(
+                &login::Serverbound::Hello(login::ServerHello {
+                    name: "Measure".into(),
+                    uuid: offline_uuid("Measure"),
+                })
+                .encode(),
+            )
+            .unwrap();
+            loop {
+                let (id, body) = c.recv().unwrap();
+                match login::Clientbound::decode(id, &body).unwrap() {
+                    login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+                    login::Clientbound::LoginFinished(_) => break,
+                    other => panic!("unexpected login packet {other:?}"),
+                }
+            }
+            c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+                .unwrap();
+            let wire = c
+                .reader
+                .counters
+                .bytes_in
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let (mut plain, mut packets, started) = (0usize, 0usize, Instant::now());
+            loop {
+                let (id, body) = c.recv().unwrap();
+                plain += body.len();
+                packets += 1;
+                match cfg::Clientbound::decode(id, &body) {
+                    Ok(cfg::Clientbound::SelectKnownPacks(p)) => {
+                        let packs = if known { p.packs } else { Vec::new() };
+                        c.send(
+                            &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs })
+                                .encode(),
+                        )
+                        .unwrap();
+                    }
+                    Ok(cfg::Clientbound::FinishConfiguration(_)) => break,
+                    _ => {}
+                }
+            }
+            let wire = c
+                .reader
+                .counters
+                .bytes_in
+                .load(std::sync::atomic::Ordering::Relaxed)
+                - wire;
+            println!(
+                "configuration payload ({}): {wire} bytes on the wire, {plain} before compression, \
+                 {packets} packets, {:?} on loopback",
+                if known {
+                    "core pack known"
+                } else {
+                    "no pack known"
+                },
+                started.elapsed()
+            );
+            assert!(wire < 16 << 20);
+            drop(c);
+            let _ = thread.join();
+        }
+    }
+
+    /// An admitted login whose client sends its login acknowledgment a byte at a time is closed at
+    /// the configuration limit, and its player's place is given back: the acknowledgment is the
+    /// first of the steps the client completes by itself, under the same limit.
+    #[test]
+    fn a_login_that_trickles_its_acknowledgment_is_closed_and_its_place_given_back() {
+        use horizon_protocol::{
+            connection::Connection,
+            crypto::offline_uuid,
+            packets::{handshake, login},
+        };
+        use std::io::Write;
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "Trickle".into(), 1)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        shared.configuration_limits.lock().unwrap().automatic = Duration::from_millis(500);
+        let (client, server) = socket_pair();
+        let mut raw = client.try_clone().unwrap();
+        let thread =
+            admit(shared, server, SocketAddr::new(ip("198.51.100.44"), 40000)).expect("served");
+        let mut c = Connection::from_stream(client).unwrap();
+        c.reader
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        for packet in [
+            handshake::Serverbound::Intention(handshake::Intention {
+                protocol: horizon_protocol::PROTOCOL_VERSION,
+                host: "127.0.0.1".into(),
+                port: 0,
+                intent: handshake::LOGIN,
+            })
+            .encode(),
+            login::Serverbound::Hello(login::ServerHello {
+                name: "Ack".into(),
+                uuid: offline_uuid("Ack"),
+            })
+            .encode(),
+        ] {
+            c.send(&packet).unwrap();
+        }
+        loop {
+            let (id, body) = c.recv().unwrap();
+            match login::Clientbound::decode(id, &body).unwrap() {
+                login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+                login::Clientbound::LoginFinished(_) => break,
+                other => panic!("unexpected login packet {other:?}"),
+            }
+        }
+        assert_eq!(shared.online(), 1, "admitted: the place is taken");
+        // The acknowledgment, as a frame of 200 bytes sent a byte every 20 ms.
+        let trickle = std::thread::spawn(move || {
+            let _ = raw.write_all(&[200, 1]);
+            for _ in 0..400 {
+                if raw.write_all(&[0]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let start = Instant::now();
+        while shared.online() > 0 && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            shared.online(),
+            0,
+            "the place is still held after {:?}",
+            start.elapsed()
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            start.elapsed()
+        );
+        thread.join().unwrap();
+        drop(c);
+        trickle.join().unwrap();
+    }
+
+    /// Admission and making room never interleave: a connection a full server closed first gets
+    /// no place, and one admitted first has left the waiting list with its place, so there is
+    /// nothing to close.
+    #[test]
+    fn admission_and_making_room_never_interleave() {
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "Race".into(), 1)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        let (_client, server) = socket_pair();
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let most = shared.max_players() + SPARE_CONNECTIONS;
+        let held: Vec<Counted> = (0..most).map(|_| shared.count(local).unwrap()).collect();
+        let address = SocketAddr::new(local, 40000);
+        shared.wait(&held[0], &server);
+        shared.waiting.lock().unwrap()[0].since -= MAKE_ROOM_AFTER * 2;
+        assert!(
+            shared.make_room(),
+            "the oldest waiting connection is closed"
+        );
+        assert!(
+            shared
+                .try_admit_counted(address, 7, "Closed", Some(&held[0]))
+                .is_some(),
+            "a connection closed to make room took a player's place"
+        );
+        assert_eq!(shared.online(), 0);
+        shared.wait(&held[1], &server);
+        shared.waiting.lock().unwrap()[0].since -= MAKE_ROOM_AFTER * 2;
+        assert!(
+            shared
+                .try_admit_counted(address, 8, "First", Some(&held[1]))
+                .is_none()
+        );
+        assert!(!shared.make_room(), "an admitted login is never closed");
+        assert_eq!(shared.online(), 1);
+        drop(held);
     }
 
     #[test]
@@ -1808,8 +3274,7 @@ mod tests {
         // Its thread ends and uncounts it; an admitted connection is never closed.
         held.remove(1);
         shared.wait(&newcomer, &server_side);
-        WAITING.set(Some(newcomer.2));
-        shared.admitted();
+        assert!(shared.leave_waiting(&newcomer));
         assert!(shared.waiting.lock().unwrap().is_empty());
         drop((held, newcomer));
         assert_eq!(shared.connections.load(Ordering::Acquire), 0);

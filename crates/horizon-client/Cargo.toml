@@ -181,6 +181,7 @@ path = "tests/it/main.rs"
 workspace = true
 
 [dev-dependencies]
+socket2 = "0.5"
 horizon-client-core = { path = "../horizon-client-core", features = ["test-language-publication"] }
 horizon-client-lib = { path = "../horizon-client-lib", default-features = false, features = ["test-payload-probe", "test-publication-scope", "test-residency-observer"] }
 horizon-mod-wasm = { path = "../horizon-mod-wasm", features = ["runtime-fixture", "listener-fixture", "test-copy-probe"] }

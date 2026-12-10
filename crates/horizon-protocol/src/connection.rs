@@ -115,6 +115,8 @@ pub struct ConnReader {
     adapter: Option<Arc<crate::adapter::Session>>,
     /// Set on a server for a client of an older release: what arrives is renumbered.
     older_client: Option<Arc<crate::adapter::ClientSession>>,
+    /// The moment reads give up by, and the read timeout outside it ([`Self::set_deadline`]).
+    deadline: Option<(Instant, Duration)>,
 }
 /// Closes a connection from another thread: a read or a write blocked on it fails.
 pub struct Closer(Stream);
@@ -293,6 +295,7 @@ impl Connection {
                 counters: counters.clone(),
                 adapter: None,
                 older_client: None,
+                deadline: None,
             },
             writer: ConnWriter {
                 memory,
@@ -587,6 +590,13 @@ impl ConnReader {
     /// Read once from the stream into the buffer, with room for at least
     /// `frame` bytes of unconsumed data (a whole frame, once its length is known).
     fn fill(&mut self, frame: usize) -> Result<()> {
+        if let Some((at, read)) = self.deadline {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Error::timed_out());
+            }
+            self.stream.set_read_timeout(Some(left.min(read)))?;
+        }
         let mut stream = std::mem::replace(&mut self.stream, Stream::Detached);
         let read = self.fill_from(&mut stream, frame);
         self.stream = stream;
@@ -642,6 +652,18 @@ impl ConnReader {
     }
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> Result<()> {
         Ok(self.stream.set_read_timeout(timeout)?)
+    }
+    /// Reads give up at `deadline`, however slowly the bytes come: each read of the socket waits
+    /// no longer than what is left of it (nor than `read`, the timeout outside it), and one that
+    /// would start after it fails as a read timeout. A plain read timeout restarts with every
+    /// byte, so a frame sent a byte at a time could keep a read going for good. None ends the
+    /// deadline and puts `read` back.
+    pub fn set_deadline(&mut self, deadline: Option<Instant>, read: Duration) -> Result<()> {
+        self.deadline = deadline.map(|at| (at, read));
+        if deadline.is_none() {
+            self.stream.set_read_timeout(Some(read))?;
+        }
+        Ok(())
     }
 }
 /// Immutable post-login packet framing for a connection.
@@ -848,6 +870,51 @@ impl ConnWriter {
     }
     pub fn shutdown(&self) {
         self.stream.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    /// A frame that comes a byte at a time never completes past the reader's deadline: each byte
+    /// would restart a plain read timeout, the deadline doesn't move.
+    #[test]
+    fn a_frame_trickled_a_byte_at_a_time_ends_at_the_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let sender = std::thread::spawn(move || {
+            let mut client = TcpStream::connect(address).unwrap();
+            // A frame of 200 bytes announced, its body sent a byte every 20 ms.
+            let _ = client.write_all(&[200, 1]);
+            for _ in 0..400 {
+                if client.write_all(&[0]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let mut connection = Connection::from_stream(stream).unwrap();
+        let read = Duration::from_secs(30);
+        let start = Instant::now();
+        connection
+            .reader
+            .set_deadline(Some(start + Duration::from_millis(300)), read)
+            .unwrap();
+        let err = connection
+            .reader
+            .recv()
+            .expect_err("no frame within the deadline");
+        assert_eq!(err.to_string(), Error::timed_out().to_string());
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        connection.reader.set_deadline(None, read).unwrap();
+        drop(connection);
+        sender.join().unwrap();
     }
 }
 

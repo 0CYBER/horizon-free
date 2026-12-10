@@ -160,6 +160,7 @@ windows-segment-heap = []
 workspace = true
 
 [dev-dependencies]
+socket2 = "0.5"
 horizon-threads = { path = "../horizon-threads", features = ["test-allocation-probe", "test-game-dir"] }
 horizon-mod-wasm = { path = "../horizon-mod-wasm", features = ["listener-fixture", "test-copy-probe"] }
 tempfile = "3"

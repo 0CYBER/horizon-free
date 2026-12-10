@@ -61,6 +61,179 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 /// pings or sent stray packets would hold it for good. The steps that wait on the player (the
 /// code of conduct, the resource pack prompt) and the server's own work don't count.
 const CONFIGURATION_LIMIT: Duration = Duration::from_secs(120);
+/// How long each prompt the player answers in configuration (the code of conduct, the resource
+/// pack: its download can take minutes) may wait on them. Vanilla has no limit, but here an
+/// admitted login holds a player's place from `try_admit` on; this bounds a client that never
+/// answers.
+const PROMPT_LIMIT: Duration = Duration::from_secs(300);
+/// How long a resource pack may take to download and load once the client reports progress
+/// (accepted, downloaded), in all from that first report: [`PROMPT_LIMIT`] bounds only the
+/// player's answer. A large pack on a slow line can take minutes; this still ends a client that
+/// never finishes.
+const PACK_LOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// Configuration's limits ([`CONFIGURATION_LIMIT`], [`PROMPT_LIMIT`], [`PACK_LOAD_LIMIT`]): a
+/// test shortens them.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ConfigurationLimits {
+    pub(super) automatic: Duration,
+    pub(super) prompt: Duration,
+    pub(super) pack_load: Duration,
+}
+
+impl Default for ConfigurationLimits {
+    fn default() -> Self {
+        Self {
+            automatic: CONFIGURATION_LIMIT,
+            prompt: PROMPT_LIMIT,
+            pack_load: PACK_LOAD_LIMIT,
+        }
+    }
+}
+/// Closes a configuring connection when its deadline passes, from a thread of its own: a write
+/// to a client that doesn't read (a registry burst into a full window, the queued writer's drain
+/// at the hand-off) blocks where no read deadline reaches, and each bit of progress renews
+/// [`WRITE_TIMEOUT`]. The steps the client completes by itself share [`CONFIGURATION_LIMIT`] in
+/// wall time; a prompt holds its own deadline instead ([`Self::pause`]), the server's own work
+/// none. A memory connection (the integrated server's own player) has no watch.
+struct ConfigurationWatch {
+    shared: Option<Arc<(std::sync::Mutex<WatchState>, std::sync::Condvar)>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    /// What is left of the automatic steps' allowance, and since when it runs.
+    left: Duration,
+    since: Option<Instant>,
+    /// Closes the connection from the configuring thread, for a deadline that passed before the
+    /// watch thread woke to it ([`Self::expired`]).
+    closer: Option<horizon_protocol::connection::Closer>,
+}
+
+#[derive(Default)]
+struct WatchState {
+    deadline: Option<Instant>,
+    done: bool,
+    fired: bool,
+}
+
+impl ConfigurationWatch {
+    /// Starts the watch with the automatic steps' allowance running.
+    fn start(c: &Connection, automatic: Duration) -> Result<Self, String> {
+        let mut watch = Self {
+            shared: None,
+            thread: None,
+            left: automatic,
+            since: None,
+            closer: None,
+        };
+        if c.is_memory() {
+            return Ok(watch);
+        }
+        let closer = c.reader.closer().map_err(|e| e.to_string())?;
+        watch.closer = Some(c.reader.closer().map_err(|e| e.to_string())?);
+        let shared = Arc::new((
+            std::sync::Mutex::new(WatchState::default()),
+            std::sync::Condvar::new(),
+        ));
+        let watched = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("horizon-configuration-watch".into())
+            .spawn(move || {
+                let (state, wake) = &*watched;
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                while !s.done {
+                    s = match s.deadline {
+                        Some(at) if Instant::now() >= at => {
+                            s.fired = true;
+                            closer.close();
+                            return;
+                        }
+                        Some(at) => {
+                            let left = at.saturating_duration_since(Instant::now());
+                            wake.wait_timeout(s, left)
+                                .unwrap_or_else(|e| e.into_inner())
+                                .0
+                        }
+                        None => wake.wait(s).unwrap_or_else(|e| e.into_inner()),
+                    };
+                }
+            })
+            .map_err(|e| format!("cannot watch configuration: {e}"))?;
+        watch.shared = Some(shared);
+        watch.thread = Some(thread);
+        watch.resume();
+        Ok(watch)
+    }
+
+    /// Whether the deadline fired: one that passed fires here, under the watch's lock, should the
+    /// watch thread not have woken to it yet. A phase change or the stop checks it first, so a
+    /// deadline missed while the configuring thread worked never gives way to a later one.
+    fn expired(&self, s: &mut WatchState) -> bool {
+        if !s.fired && s.deadline.is_some_and(|at| Instant::now() >= at) {
+            s.fired = true;
+            if let Some(closer) = &self.closer {
+                closer.close();
+            }
+        }
+        s.fired
+    }
+
+    fn set(&self, deadline: Option<Instant>) {
+        if let Some(shared) = &self.shared {
+            let (state, wake) = &**shared;
+            let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+            if self.expired(&mut s) {
+                return;
+            }
+            s.deadline = deadline;
+            wake.notify_one();
+        }
+    }
+
+    /// The automatic steps' allowance stops running; `limit` from now holds instead, or no
+    /// deadline at all.
+    fn pause(&mut self, limit: Option<Duration>) {
+        if let Some(since) = self.since.take() {
+            self.left = self.left.saturating_sub(since.elapsed());
+        }
+        self.set(limit.map(|limit| Instant::now() + limit));
+    }
+
+    /// The automatic steps' allowance runs again, from what is left of it.
+    fn resume(&mut self) {
+        let now = Instant::now();
+        self.since = Some(now);
+        self.set(Some(now + self.left));
+    }
+
+    /// Stops the watch: whether a deadline passed first, and it closed the connection.
+    fn finish(mut self) -> bool {
+        self.stop()
+    }
+
+    fn stop(&mut self) -> bool {
+        let Some(shared) = self.shared.take() else {
+            return false;
+        };
+        let fired = {
+            let (state, wake) = &*shared;
+            let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+            let fired = self.expired(&mut s);
+            s.done = true;
+            wake.notify_one();
+            fired
+        };
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        fired
+    }
+}
+
+impl Drop for ConfigurationWatch {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// Vanilla's server-side disconnect during login is a JSON component.
 fn login_disconnect(c: &mut Connection, reason: &horizon_core::nbt::Tag) {
     let json = component_json(reason);
@@ -826,6 +999,7 @@ fn serve_legacy(mut stream: TcpStream, shared: &Shared) -> Result<(), String> {
         out.extend_from_slice(&u.to_be_bytes());
     }
     stream.write_all(&out).map_err(|e| e.to_string())?;
+    super::flood::reached(super::flood::Stage::Answered);
     let _ = stream.shutdown(std::net::Shutdown::Both);
     Ok(())
 }
@@ -839,13 +1013,45 @@ pub(super) fn serve(
     counted: super::Counted,
 ) -> Result<(), String> {
     let e = |e: horizon_protocol::Error| e.to_string();
-    // LegacyQueryHandler, ahead of the frame decoder while status is on.
-    // A socket that sends nothing would otherwise hold the peek, and its thread and place, for
-    // good: the login's own timeout is set before it.
-    let _ = stream.set_read_timeout(Some(LOGIN_TIMEOUT));
+    // The first byte, waited for as long as the handshake may: without a timeout a silent
+    // socket would hold its thread and its place until the server, full, closed it to make
+    // room. Only a socket that sent none is silent; one that sent part of a handshake isn't.
+    // LegacyQueryHandler, ahead of the frame decoder while status is on, reads it too. A
+    // socket whose timeout can't be set is closed: the peek would wait for good.
+    let timeout = |stream: &TcpStream, wait| stream.set_read_timeout(Some(wait));
+    timeout(&stream, LOGIN_TIMEOUT).map_err(|err| err.to_string())?;
+    let deadline = Instant::now() + LOGIN_TIMEOUT;
     let mut first = [0u8; 1];
-    if shared.enable_status() && stream.peek(&mut first).is_ok_and(|n| n == 1) && first[0] == 0xFE {
-        return serve_legacy(stream, &shared);
+    let peeked = loop {
+        match stream.peek(&mut first) {
+            // A signal cut the wait short: wait out what is left of it.
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break Err(std::io::ErrorKind::TimedOut.into());
+                }
+                timeout(&stream, left).map_err(|err| err.to_string())?;
+            }
+            peeked => break peeked,
+        }
+    };
+    match peeked {
+        Ok(1) => {
+            counted.3.first_byte.store(true, Ordering::Release);
+            super::flood::reached(super::flood::Stage::FirstByte);
+            if first[0] == 0xFE && shared.enable_status() {
+                return serve_legacy(stream, &shared);
+            }
+        }
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            return Err(horizon_protocol::Error::timed_out().to_string());
+        }
+        _ => {}
     }
     // A peer that stops reading (a frozen game, a dropped network) would otherwise hold
     // its writer in a full send buffer for good, or until TCP gives up minutes later, and
@@ -880,7 +1086,14 @@ fn serve_connection(
 ) -> Result<(), String> {
     let e = |e: horizon_protocol::Error| e.to_string();
     c.reader.set_read_timeout(Some(LOGIN_TIMEOUT)).map_err(e)?;
-    let (id, payload) = c.recv().map_err(e)?;
+    let (id, payload) = c.recv().map_err(|err| {
+        // Whatever the peek saw: a byte read means the socket wasn't silent.
+        if c.reader.counters.bytes_in.load(Ordering::Relaxed) > 0 {
+            super::flood::reached(super::flood::Stage::FirstByte);
+        }
+        e(err)
+    })?;
+    super::flood::reached(super::flood::Stage::Login);
     // Proxy forwarding carries data after the host (for example Floodgate's).
     let forwarding = shared.config.forwarding_secret.is_some()
         && shared.config.online.is_none()
@@ -1005,6 +1218,8 @@ fn serve_status(
                     &status::Clientbound::StatusResponse(status::StatusResponse { json }).encode(),
                 )
                 .map_err(e)?;
+                // The list got its entry: what the ping came for, however it ends now.
+                super::flood::reached(super::flood::Stage::Answered);
             }
             status::Serverbound::PingRequest(p) => {
                 c.send(&status::Clientbound::PongResponse(p).encode())
@@ -1152,6 +1367,7 @@ fn authenticate(
             Ok(Ok((profile.uuid, profile.properties)))
         }
         Ok(None) => {
+            super::flood::reached(super::flood::Stage::VerifyFailed);
             let text = refuse(
                 c,
                 shared,
@@ -1166,6 +1382,7 @@ fn authenticate(
             Ok(Err(text))
         }
         Err(_) => {
+            super::flood::reached(super::flood::Stage::VerifyUnavailable);
             let text = refuse(
                 c,
                 shared,
@@ -1405,7 +1622,12 @@ fn serve_login(
     let (uuid, mut properties) = match (online, forwarding) {
         (Some(online), _) => {
             match authenticate(&mut c, shared, online, &hello.name, address, &user) {
-                Ok(Ok(profile)) => profile,
+                Ok(Ok(profile)) => {
+                    if let Some(counted) = &counted {
+                        shared.verified(counted);
+                    }
+                    profile
+                }
                 Ok(Err(refused)) => {
                     lost(shared, &user, &refused);
                     return Ok(());
@@ -1463,13 +1685,14 @@ fn serve_login(
     };
     // verifyLoginAndFinishConnectionSetup: PlayerList.canPlayerLogin, then
     // duplicates and a full server.
-    if let Some(reason) = shared.try_admit(address, uuid, &name) {
+    // The place, taken as the connection leaves the waiting list, in one step: a full server no
+    // longer closes it to make room while it configures. Configuration's own limits end one
+    // that stalls there.
+    if let Some(reason) = shared.try_admit_counted(address, uuid, &name, counted.as_ref()) {
         let text = refuse(&mut c, shared, "Server thread", &user, &reason);
         lost(shared, &user, &text);
         return Ok(());
     }
-    // A player's place now: a full server no longer closes this connection to make room.
-    shared.admitted();
     // Holds the admitted uuid until the login reaches play. A panic in a mod listener or in a
     // later login step drops it, which releases the uuid.
     let mut admitted = Admission::new(shared.as_ref(), uuid);
@@ -1585,7 +1808,39 @@ fn login_and_configure(
     user: &str,
     properties: Vec<login::Property>,
 ) -> Result<Option<Parts>, String> {
+    let limits = *shared
+        .configuration_limits
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // The place is taken already (`try_admit`): from here each step runs to a deadline, its
+    // writes included, and the watch closes the connection when one passes.
+    let mut watch = ConfigurationWatch::start(c, limits.automatic)?;
+    let result = configure(
+        c,
+        shared,
+        (uuid, name, user),
+        properties,
+        limits,
+        &mut watch,
+    );
+    if watch.finish() {
+        return Err(horizon_protocol::Error::timed_out().to_string());
+    }
+    result
+}
+
+fn configure(
+    c: &mut Connection,
+    shared: &Arc<Shared>,
+    (uuid, name, user): (u128, &str, &str),
+    properties: Vec<login::Property>,
+    limits: ConfigurationLimits,
+    watch: &mut ConfigurationWatch,
+) -> Result<Option<Parts>, String> {
     let e = |e: horizon_protocol::Error| e.to_string();
+    // The steps the client completes by itself, its login acknowledgment first, share one
+    // allowance: the watch holds them to it in wall time, and each read to what is left of it.
+    let mut automatic = limits.automatic;
     // ServerLoginPacketListenerImpl: memory connections are not compressed.
     let threshold = shared.config.compression_threshold;
     if threshold >= 0 && !c.is_memory() {
@@ -1605,7 +1860,7 @@ fn login_and_configure(
         .encode(),
     )
     .map_err(e)?;
-    let (id, payload) = c.recv().map_err(e)?;
+    let (id, payload) = recv_acknowledgment(c, &mut automatic)?;
     match login::Serverbound::decode(id, &payload).map_err(e)? {
         login::Serverbound::LoginAcknowledged(_) => {}
         // handleCustomQueryPacket and handleCookieResponse: this server sends no query and no
@@ -1619,6 +1874,7 @@ fn login_and_configure(
         _ => return Err("unexpected packet during login".into()),
     }
     c.reader.set_read_timeout(Some(READ_TIMEOUT)).map_err(e)?;
+    super::flood::reached(super::flood::Stage::Configuration);
     // Configuration.
     let payload_transport = Transport::new(shared.payload_local.clone(), Side::Server);
     let mut config_io =
@@ -1696,7 +1952,6 @@ fn login_and_configure(
     let mut info = ClientInformation::new(10);
     // Empty until the client names itself, as `PlayerRef::client_brand` says.
     let mut brand = String::new();
-    let mut automatic = CONFIGURATION_LIMIT;
     let known_pack = loop {
         let (id, payload) = recv_within(c, &mut automatic)?;
         let Some(packet) = receive_configuration(
@@ -1942,31 +2197,47 @@ fn login_and_configure(
                 .is_some()
         })
     {
+        // The player's own time: the prompt's limit holds, not the automatic steps'.
+        watch.pause(Some(limits.prompt));
         accept_code_of_conduct(
             c,
             text,
             &mut info,
             &payload_transport,
             &mut payload_negotiation,
+            limits.prompt,
         )?;
+        watch.resume();
     }
-    if let Some(pack) = &shared.config.resource_pack
-        && let Some(rejected) = offer_pack(
-            c,
-            pack,
-            &mut info,
-            &payload_transport,
-            &mut payload_negotiation,
-        )?
-    {
+    let rejected = match &shared.config.resource_pack {
+        Some(pack) => {
+            // The answer, then the download and load: the reads hold each stage to its own
+            // limit, the watch the offer to both.
+            watch.pause(Some(limits.prompt + limits.pack_load));
+            let rejected = offer_pack(
+                c,
+                pack,
+                &mut info,
+                &payload_transport,
+                &mut payload_negotiation,
+                limits,
+            )?;
+            watch.resume();
+            rejected
+        }
+        None => None,
+    };
+    if let Some(rejected) = rejected {
         let (reason, text) = pack_rejected(shared, name, rejected);
         let _ = send(c, cfg::Clientbound::Disconnect(cfg::Disconnect { reason }));
         lost(shared, &format!("{name} ({})", uuid_string(uuid)), &text);
         return Ok(None);
     }
-    if let Some(epoch) = payload_transport.epoch()
-        && !epoch.wait_main()
-    {
+    // The server's own work holds no deadline.
+    watch.pause(None);
+    let ended = (payload_transport.epoch()).is_some_and(|epoch| !epoch.wait_main());
+    watch.resume();
+    if ended {
         return Err("configuration payload epoch ended".into());
     }
     send(c, cfg::Clientbound::FinishConfiguration(Empty))?;
@@ -2013,28 +2284,52 @@ fn login_and_configure(
     }))
 }
 
-/// The next packet of a configuration step the client completes by itself, its wait taken from
-/// `left`, what is left of [`CONFIGURATION_LIMIT`]: the read waits no longer than that. The
-/// integrated server's own player, over memory, has no limit.
-fn recv_within(c: &mut ConfigIo<'_>, left: &mut Duration) -> Result<(i32, Vec<u8>), String> {
+/// The login acknowledgment, its wait taken from `left` as [`recv_within`] takes it: the reader's
+/// deadline ends the wait however slowly the frame's bytes come. A plain read timeout would
+/// restart with every byte while the login holds its place.
+fn recv_acknowledgment(c: &mut Connection, left: &mut Duration) -> Result<(i32, Vec<u8>), String> {
     let e = |e: horizon_protocol::Error| e.to_string();
     if c.is_memory() {
         return c.recv().map_err(e);
     }
     if left.is_zero() {
-        return Err("configuration took too long".into());
-    }
-    let shortened = *left < READ_TIMEOUT;
-    if shortened {
-        c.reader.set_read_timeout(Some(*left)).map_err(e)?;
+        return Err(e(horizon_protocol::Error::timed_out()));
     }
     let start = Instant::now();
+    c.reader
+        .set_deadline(Some(start + *left), LOGIN_TIMEOUT)
+        .map_err(e)?;
     let packet = c.recv();
     *left = left.saturating_sub(start.elapsed());
-    if shortened {
-        c.reader.set_read_timeout(Some(READ_TIMEOUT)).map_err(e)?;
+    let cleared = c.reader.set_deadline(None, LOGIN_TIMEOUT).map_err(e);
+    let packet = packet.map_err(e)?;
+    cleared?;
+    Ok(packet)
+}
+
+/// The next packet of a configuration step the client completes by itself, its wait taken from
+/// `left`, what is left of [`CONFIGURATION_LIMIT`]: the reader's deadline ends the wait then,
+/// however slowly the frame's bytes come. The integrated server's own player, over memory, has no
+/// limit.
+fn recv_within(c: &mut ConfigIo<'_>, left: &mut Duration) -> Result<(i32, Vec<u8>), String> {
+    let e = |e: horizon_protocol::Error| e.to_string();
+    if c.is_memory() {
+        return c.recv().map_err(e);
     }
-    packet.map_err(e)
+    // Ended as a read timeout, so the flood report counts it as a configuration timeout.
+    if left.is_zero() {
+        return Err(e(horizon_protocol::Error::timed_out()));
+    }
+    let start = Instant::now();
+    c.reader
+        .set_deadline(Some(start + *left), READ_TIMEOUT)
+        .map_err(e)?;
+    let packet = c.recv();
+    *left = left.saturating_sub(start.elapsed());
+    let cleared = c.reader.set_deadline(None, READ_TIMEOUT).map_err(e);
+    let packet = packet.map_err(e)?;
+    cleared?;
+    Ok(packet)
 }
 
 fn send_payload_control(
@@ -2221,6 +2516,7 @@ fn offer_pack(
     info: &mut ClientInformation,
     transport: &Transport,
     negotiation: &mut horizon_protocol::payload_negotiation::Negotiation,
+    limits: ConfigurationLimits,
 ) -> Result<Option<u128>, String> {
     let e = |e: horizon_protocol::Error| e.to_string();
     let push = cfg::ResourcePackPush {
@@ -2232,18 +2528,46 @@ fn offer_pack(
     };
     c.send(&cfg::Clientbound::ResourcePackPush(push).encode())
         .map_err(e)?;
-    wait_alive(c, transport, negotiation, |packet| match packet {
-        Ok(cfg::Serverbound::ResourcePack(r)) if !matches!(r.action, 3 | 4) => {
-            let rejected = r.action == PACK_DECLINED && pack.required;
-            Some(Ok(rejected.then_some(r.id)))
-        }
-        Ok(cfg::Serverbound::ClientInformation(i)) => {
-            *info = i;
-            None
-        }
-        Ok(_) => None,
-        Err(err) => Some(Err(err)),
-    })
+    // The player's answer within the prompt's limit: a final one (declined, failed, loaded), or
+    // the client's first progress (accepted, downloaded).
+    let answer = wait_alive(
+        c,
+        transport,
+        negotiation,
+        limits.prompt,
+        |packet| match packet {
+            Ok(cfg::Serverbound::ResourcePack(r)) if matches!(r.action, 3 | 4) => Some(Ok(None)),
+            Ok(cfg::Serverbound::ResourcePack(r)) => Some(Ok(Some(r))),
+            Ok(cfg::Serverbound::ClientInformation(i)) => {
+                *info = i;
+                None
+            }
+            Ok(_) => None,
+            Err(err) => Some(Err(err)),
+        },
+    )?;
+    // Then the download and load, within their own limit from that first report: a later
+    // progress report doesn't renew it.
+    let last = match answer {
+        Some(last) => last,
+        None => wait_alive(
+            c,
+            transport,
+            negotiation,
+            limits.pack_load,
+            |packet| match packet {
+                Ok(cfg::Serverbound::ResourcePack(r)) if !matches!(r.action, 3 | 4) => Some(Ok(r)),
+                Ok(cfg::Serverbound::ClientInformation(i)) => {
+                    *info = i;
+                    None
+                }
+                Ok(_) => None,
+                Err(err) => Some(Err(err)),
+            },
+        )?,
+    };
+    let rejected = last.action == PACK_DECLINED && pack.required;
+    Ok(rejected.then_some(last.id))
 }
 
 /// ServerCodeOfConductConfigurationTask: send the text, then wait for
@@ -2257,11 +2581,12 @@ fn accept_code_of_conduct(
     info: &mut ClientInformation,
     transport: &Transport,
     negotiation: &mut horizon_protocol::payload_negotiation::Negotiation,
+    limit: Duration,
 ) -> Result<(), String> {
     let e = |e: horizon_protocol::Error| e.to_string();
     c.send(&cfg::Clientbound::CodeOfConduct(cfg::CodeOfConduct { text: text.into() }).encode())
         .map_err(e)?;
-    wait_alive(c, transport, negotiation, |packet| match packet {
+    wait_alive(c, transport, negotiation, limit, |packet| match packet {
         Ok(cfg::Serverbound::AcceptCodeOfConduct(_)) => Some(Ok(())),
         Ok(cfg::Serverbound::FinishConfiguration(_)) => {
             Some(Err("Unexpected configuration task".to_owned()))
@@ -2277,8 +2602,31 @@ fn accept_code_of_conduct(
 
 /// Read configuration packets until `answer` has a result, sending a
 /// keep-alive every `KEEP_ALIVE_EVERY` meanwhile
-/// (ServerConfigurationPacketListenerImpl.tick).
+/// (ServerConfigurationPacketListenerImpl.tick), for at most `limit` over the
+/// network: the reader's deadline ends a wait the player never answers.
 fn wait_alive<T>(
+    c: &mut ConfigIo<'_>,
+    transport: &Transport,
+    negotiation: &mut horizon_protocol::payload_negotiation::Negotiation,
+    limit: Duration,
+    answer: impl FnMut(Result<cfg::Serverbound, String>) -> Option<Result<T, String>>,
+) -> Result<T, String> {
+    let e = |e: horizon_protocol::Error| e.to_string();
+    if c.is_memory() {
+        return wait_alive_unbounded(c, transport, negotiation, answer);
+    }
+    c.reader
+        .set_deadline(Some(Instant::now() + limit), READ_TIMEOUT)
+        .map_err(e)?;
+    let result = wait_alive_unbounded(c, transport, negotiation, answer);
+    let cleared = c.reader.set_deadline(None, READ_TIMEOUT).map_err(e);
+    let result = result?;
+    cleared?;
+    Ok(result)
+}
+
+/// [`wait_alive`]'s reads, with whatever deadline the reader has.
+fn wait_alive_unbounded<T>(
     c: &mut ConfigIo<'_>,
     transport: &Transport,
     negotiation: &mut horizon_protocol::payload_negotiation::Negotiation,
@@ -2416,6 +2764,8 @@ fn play(
         shared.release(parts.uuid);
         return;
     };
+    // Counted as reaching play once the game has the player, below.
+    let before_play = counted.as_ref().map(|counted| counted.3.clone());
     let pending = Arc::new(AtomicUsize::new(0));
     let outbox = match io_pool::Outbox::new(pending.clone(), !c.is_memory()) {
         Ok(outbox) => outbox,
@@ -2496,8 +2846,15 @@ fn play(
         session.closed();
         return;
     }
+    let report = before_play
+        .as_ref()
+        .and_then(|before_play| shared.reached_play(before_play));
     let (socket, reader, writer) = c.detach();
     io_pool::adopt(socket, (reader, writer), outbox, session, READ_TIMEOUT);
+    // The minute's report, if reaching play made it due, waits until the socket is posted.
+    if let Some(report) = report {
+        shared.write_report(report);
+    }
 }
 
 /// A player's play state on its network thread.
@@ -3351,10 +3708,193 @@ mod tests {
             transport.local.manifest.clone(),
         );
         let mut info = ClientInformation::new(10);
-        accept_code_of_conduct(&mut io, "Be kind.", &mut info, &transport, &mut negotiation)
-            .unwrap();
+        accept_code_of_conduct(
+            &mut io,
+            "Be kind.",
+            &mut info,
+            &transport,
+            &mut negotiation,
+            PROMPT_LIMIT,
+        )
+        .unwrap();
         let announced = io.channels.announced.as_ref().map(|list| list.list());
         assert_eq!(announced, Some(vec!["voicechat:secret".to_owned()]));
+    }
+
+    /// A client that keeps the connection alive but never answers a prompt (here the code of
+    /// conduct) is closed at the prompt's limit, however often it sends.
+    #[test]
+    fn a_prompt_never_answered_ends_at_its_limit() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut client = Connection::from_stream(TcpStream::connect(address).unwrap()).unwrap();
+            let pong = cfg::Serverbound::Pong(cfg::Ping { id: 1 }).encode();
+            while client.send(&pong).is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let mut server = Connection::from_stream(stream).unwrap();
+        server.reader.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
+        let transport = Transport::empty();
+        let (events, _receiver) = super::super::event_channel_with_capacity(1 << 20);
+        let mut io = ConfigIo::new(&mut server, transport.clone(), events).unwrap();
+        let mut negotiation = horizon_protocol::payload_negotiation::Negotiation::new(
+            transport.local.manifest.clone(),
+        );
+        let mut info = ClientInformation::new(10);
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let start = Instant::now();
+                let answer = accept_code_of_conduct(
+                    &mut io,
+                    "Be kind.",
+                    &mut info,
+                    &transport,
+                    &mut negotiation,
+                    Duration::from_millis(300),
+                );
+                let _ = done.send((answer, start.elapsed()));
+            });
+            let (answer, took) = result
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the prompt was still waiting after 5 s");
+            assert_eq!(
+                answer.unwrap_err(),
+                horizon_protocol::Error::timed_out().to_string()
+            );
+            assert!(took < Duration::from_secs(2), "{took:?}");
+        });
+    }
+
+    /// A configuration deadline that passed while the configuring thread worked, before the watch
+    /// thread woke to it, fires at the next phase change or at the stop: the connection closes
+    /// and the login counts as timed out. The watch here has no thread, so only those checks can
+    /// fire it.
+    #[test]
+    fn a_passed_configuration_deadline_fires_before_a_phase_change() {
+        use std::io::Read;
+        let passed = |listener: &std::net::TcpListener| {
+            let peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            let server = Connection::from_stream(stream).unwrap();
+            let state = WatchState {
+                deadline: Some(Instant::now()),
+                ..WatchState::default()
+            };
+            let watch = ConfigurationWatch {
+                shared: Some(std::sync::Arc::new((
+                    std::sync::Mutex::new(state),
+                    std::sync::Condvar::new(),
+                ))),
+                thread: None,
+                left: Duration::from_secs(60),
+                since: None,
+                closer: Some(server.reader.closer().unwrap()),
+            };
+            (peer, server, watch)
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // A prompt's pause, then the stop.
+        let (mut peer, _server, mut watch) = passed(&listener);
+        watch.pause(Some(Duration::from_secs(60)));
+        let fired = watch.finish();
+        let read = peer.read(&mut [0; 16]).map_err(|e| e.kind());
+        assert!(fired, "the pause replaced a deadline that had passed");
+        assert_eq!(read, Ok(0), "the connection stayed open");
+        // The stop alone.
+        let (_peer, _server, watch) = passed(&listener);
+        assert!(watch.finish(), "the stop missed a deadline that had passed");
+    }
+
+    /// The resource pack prompt: the player's answer within the prompt's limit; once the client
+    /// reports progress, the download and load within a limit of their own, counted from that
+    /// first report, which a later report doesn't renew. A client that never answers ends at the
+    /// prompt's limit.
+    #[test]
+    fn a_resource_pack_gets_its_answer_then_its_download_limit() {
+        for progress in [false, true] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                let mut client =
+                    Connection::from_stream(TcpStream::connect(address).unwrap()).unwrap();
+                let report = |action| {
+                    cfg::Serverbound::ResourcePack(cfg::ResourcePackResponse { id: 7, action })
+                        .encode()
+                };
+                if progress {
+                    let _ = client.send(&report(3));
+                }
+                let pong = cfg::Serverbound::Pong(cfg::Ping { id: 1 }).encode();
+                let mut sent = 0;
+                while client.send(&pong).is_ok() {
+                    sent += 1;
+                    if progress && sent == 25 {
+                        let _ = client.send(&report(4));
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let (stream, _) = listener.accept().unwrap();
+            let mut server = Connection::from_stream(stream).unwrap();
+            server.reader.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
+            let transport = Transport::empty();
+            let (events, _receiver) = super::super::event_channel_with_capacity(1 << 20);
+            let mut io = ConfigIo::new(&mut server, transport.clone(), events).unwrap();
+            let mut negotiation = horizon_protocol::payload_negotiation::Negotiation::new(
+                transport.local.manifest.clone(),
+            );
+            let mut info = ClientInformation::new(10);
+            let pack = crate::server::properties::ResourcePackInfo {
+                id: 7,
+                url: "http://pack.invalid/pack.zip".into(),
+                hash: String::new(),
+                required: true,
+                prompt: None,
+            };
+            let limits = ConfigurationLimits {
+                automatic: Duration::from_secs(5),
+                prompt: Duration::from_millis(300),
+                pack_load: Duration::from_millis(900),
+            };
+            let (done, result) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let start = Instant::now();
+                    let answer = offer_pack(
+                        &mut io,
+                        &pack,
+                        &mut info,
+                        &transport,
+                        &mut negotiation,
+                        limits,
+                    );
+                    let _ = done.send((answer, start.elapsed()));
+                });
+                let (answer, took) = result
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("the pack was still waiting after 5 s");
+                assert_eq!(
+                    answer.unwrap_err(),
+                    horizon_protocol::Error::timed_out().to_string()
+                );
+                if progress {
+                    assert!(
+                        took >= Duration::from_millis(800) && took < Duration::from_millis(1300),
+                        "the download's own limit, from the first report: {took:?}"
+                    );
+                } else {
+                    assert!(
+                        took < Duration::from_millis(800),
+                        "the answer's limit: {took:?}"
+                    );
+                }
+            });
+        }
     }
 
     /// A client that keeps sending packets but never finishes a configuration step it completes
@@ -3378,12 +3918,19 @@ mod tests {
         let mut left = Duration::from_millis(300);
         let start = Instant::now();
         let mut read = 0;
-        while recv_within(&mut io, &mut left).is_ok() {
-            read += 1;
+        let ended = loop {
+            match recv_within(&mut io, &mut left) {
+                Ok(_) => read += 1,
+                Err(ended) => break ended,
+            }
             assert!(start.elapsed() < Duration::from_secs(5), "never ran out");
-        }
+        };
         assert!(read > 1, "the packets were read: {read}");
         assert!(left.is_zero());
+        assert_eq!(ended, horizon_protocol::Error::timed_out().to_string());
+        // A used-up allowance ends at once, as a read timeout too.
+        let again = recv_within(&mut io, &mut left).unwrap_err();
+        assert_eq!(again, horizon_protocol::Error::timed_out().to_string());
     }
 
     #[test]
@@ -4979,6 +5526,35 @@ mod outgoing_budget_tests {
 #[cfg(test)]
 #[path = "datapack_offer_tests.rs"]
 mod datapack_offer_tests;
+
+#[cfg(test)]
+mod first_byte_tests {
+    use super::*;
+
+    /// Past the peek (a fallback), a timeout after some bytes is still no silent socket: the
+    /// reader's byte count says so.
+    #[test]
+    #[ignore = "daily"]
+    fn a_timeout_after_bytes_read_is_no_silent_socket() {
+        use crate::lan::flood;
+        use std::io::Write;
+        let config = crate::lan::NetConfig {
+            announce: false,
+            listen: false,
+            ..crate::lan::NetConfig::loopback(0, "Bytes".into(), 8)
+        };
+        let lan =
+            crate::lan::Lan::start_with(Arc::new(crate::lan::data::SyncData::empty()), config)
+                .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, peer) = listener.accept().unwrap();
+        client.write_all(&[0x10]).unwrap();
+        let c = Connection::from_stream(server).unwrap();
+        let result = serve_connection(c, peer, lan.shared.clone(), None);
+        assert_eq!(flood::outcome(&result), flood::Outcome::LoginTimeout);
+    }
+}
 
 #[cfg(test)]
 mod handshake_hook_tests {

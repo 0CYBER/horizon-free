@@ -1,0 +1,2 @@
+# The connection-flood defence's full-server login test opens real sockets (Season 3 port, #21543).
+horizon-client-lib lan::tests::a_full_server_never_closes_an_admitted_login lib daily network
