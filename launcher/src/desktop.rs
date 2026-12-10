@@ -64,10 +64,15 @@ pub fn data_home() -> Option<PathBuf> {
         .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
 }
 
-/// Quotes a path for an `Exec` key: inside double quotes, `"`, `` ` ``, `$` and `\` are escaped.
+/// Quotes a path for an `Exec` key: inside double quotes, `"`, `` ` ``, `$` and `\` are escaped,
+/// and `%` is doubled (`%%`) so FreeDesktop menus do not treat `%20` or similar as field codes.
 pub(crate) fn quote(path: &Path) -> String {
     let mut out = String::from("\"");
     for c in path.to_string_lossy().chars() {
+        if c == '%' {
+            out.push_str("%%");
+            continue;
+        }
         if matches!(c, '"' | '`' | '$' | '\\') {
             out.push('\\');
         }
@@ -75,6 +80,18 @@ pub(crate) fn quote(path: &Path) -> String {
     }
     out.push('"');
     out
+}
+
+const PERCENT_EXEC_PREFIX: &str = "sh -c 'exec \"$1\"' _ ";
+
+/// Formats `exe` for an `Exec` key. When `exe` contains `%`, GLib checks `argv[0]` on disk before
+/// expanding `%%` field codes, so we invoke `sh` and pass the `%%`-escaped path as `$1`.
+fn exec_value(exe: &Path) -> String {
+    if exe.to_string_lossy().contains('%') {
+        format!("{PERCENT_EXEC_PREFIX}{}", quote(exe))
+    } else {
+        quote(exe)
+    }
 }
 
 /// The launcher's entry, starting the binary at `exe`.
@@ -91,7 +108,7 @@ pub fn launcher_entry(exe: &Path) -> String {
          Terminal=false\n\
          Categories=Game;\n\
          StartupWMClass=horizon-launcher\n",
-        quote(exe),
+        exec_value(exe),
         exe.display(),
         minecraft = horizon_platform::version::VANILLA_VERSION,
     )
@@ -177,6 +194,12 @@ fn entry_target(entry: &str) -> Option<String> {
         return Some(program.to_string());
     }
     let exec = exec?;
+    let exec_arg = exec.strip_prefix(PERCENT_EXEC_PREFIX).unwrap_or(exec);
+    let program = unquote_exec_first_word(exec_arg)?;
+    (!program.is_empty()).then_some(program)
+}
+
+fn unquote_exec_first_word(exec: &str) -> Option<String> {
     let program = match exec.strip_prefix('"') {
         Some(rest) => {
             let (mut out, mut chars) = (String::new(), rest.chars());
@@ -184,6 +207,10 @@ fn entry_target(entry: &str) -> Option<String> {
                 match c {
                     '"' => break,
                     '\\' => out.extend(chars.next()),
+                    '%' if chars.as_str().starts_with('%') => {
+                        chars.next();
+                        out.push('%');
+                    }
                     c => out.push(c),
                 }
             }
@@ -192,6 +219,29 @@ fn entry_target(entry: &str) -> Option<String> {
         None => exec.split_whitespace().next()?.to_string(),
     };
     (!program.is_empty()).then_some(program)
+}
+
+/// Whether a Horizon-generated `.desktop` entry has a broken `Exec` `argv[0]` containing `%`
+/// (either unescaped `%20` or `%%20` which GLib rejects before field-code expansion).
+fn has_broken_percent_exec(entry: &str) -> bool {
+    let mut in_main = false;
+    let (mut name, mut exec) = (None, None);
+    for line in entry.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_main = line == "[Desktop Entry]";
+        } else if let Some((key, value)) = line.split_once('=').filter(|_| in_main) {
+            match key.trim() {
+                "Name" if name.is_none() => name = Some(value.trim()),
+                "Exec" if exec.is_none() => exec = Some(value.trim()),
+                _ => {}
+            }
+        }
+    }
+    name == Some("Horizon")
+        && exec.is_some_and(|e| {
+            !e.starts_with(PERCENT_EXEC_PREFIX)
+                && unquote_exec_first_word(e).is_some_and(|argv0| argv0.contains('%'))
+        })
 }
 
 /// Whether an entry's program is there: a path that exists, or a bare name found on `path`
@@ -204,11 +254,14 @@ fn target_exists(program: &str, path: Option<&OsStr>) -> bool {
 }
 
 /// Whether the launcher may write its entry by itself: there is none under `data`, or the one
-/// there starts a program that no longer exists. An entry pointing at another launcher that
-/// still works is left alone.
+/// there starts a program that no longer exists (or has a broken `%` `Exec` line). An entry
+/// pointing at another launcher that still works is left alone.
 pub fn needs_repair_in(data: &Path, path: Option<&OsStr>) -> bool {
     match fs::read_to_string(data.join("applications").join(LAUNCHER_ENTRY)) {
-        Ok(entry) => !entry_target(&entry).is_some_and(|p| target_exists(&p, path)),
+        Ok(entry) => {
+            has_broken_percent_exec(&entry)
+                || !entry_target(&entry).is_some_and(|p| target_exists(&p, path))
+        }
         Err(e) => e.kind() == io::ErrorKind::NotFound,
     }
 }
@@ -263,6 +316,45 @@ mod tests {
         assert!(entry.contains("Exec=\"/home/a b/Horizon \\\"x\\\"/horizon-launcher\"\n"));
         assert!(entry.contains("TryExec=/home/a b/Horizon \"x\"/horizon-launcher\n"));
         assert!(entry.contains("Icon=horizon\n"));
+
+        let percent = launcher_entry(Path::new("/home/u/Downloads/Horizon%20Launcher.AppImage"));
+        assert!(
+            percent.contains(
+                "Exec=sh -c 'exec \"$1\"' _ \"/home/u/Downloads/Horizon%%20Launcher.AppImage\"\n"
+            ),
+            "{percent}"
+        );
+        let without_try = percent.replace("TryExec=", "X-Old=");
+        assert_eq!(
+            entry_target(&without_try).as_deref(),
+            Some("/home/u/Downloads/Horizon%20Launcher.AppImage")
+        );
+
+        // An old Horizon entry with a valid TryExec but broken % Exec is flagged for repair,
+        // whereas a custom third-party entry is left alone.
+        let data = std::env::temp_dir().join(format!(
+            "horizon-desktop-percent-repair-{}",
+            std::process::id()
+        ));
+        let apps = data.join("applications");
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(&apps).unwrap();
+        let target_bin = data.join("Horizon%20Launcher.AppImage");
+        fs::write(&target_bin, b"").unwrap();
+        let target_unix = target_bin.to_string_lossy().replace('\\', "/");
+        let broken_entry = format!(
+            "[Desktop Entry]\nName=Horizon\nExec=\"{}\"\nTryExec={target_unix}\n",
+            target_unix.replace('%', "%%"),
+        );
+        fs::write(apps.join(LAUNCHER_ENTRY), broken_entry).unwrap();
+        assert!(needs_repair_in(&data, None));
+
+        let custom_entry = format!(
+            "[Desktop Entry]\nName=My Custom Launcher\nExec=\"/opt/other\"\nTryExec={target_unix}\n",
+        );
+        fs::write(apps.join(LAUNCHER_ENTRY), custom_entry).unwrap();
+        assert!(!needs_repair_in(&data, None));
+        let _ = fs::remove_dir_all(&data);
     }
 
     #[test]
