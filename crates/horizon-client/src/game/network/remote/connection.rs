@@ -755,6 +755,15 @@ impl Game<'_> {
         Ok(())
     }
 
+    /// The window's streaming keeps the world's generator alive (and through
+    /// it the shared worldgen bundle) after a close. Replace it with the empty
+    /// generator a disconnected client keeps, so the bundle's last reference
+    /// goes and the streaming source leaves the worker pool (#19332).
+    pub(in crate::game) fn forget_streaming_terrain(&mut self) {
+        self.streaming = Streaming::new(Arc::new(NoTerrain), self.worker_context(), 1);
+        self.streaming.paused = true;
+    }
+
     /// Disconnect: with a reason to DisconnectedScreen, whose Back leads to the server list,
     /// the Realms screen or the title; without one to the server list, or Realms after a Realm
     /// (`Minecraft.disconnectFromWorld`).
@@ -910,6 +919,7 @@ impl Game<'_> {
         }
         // The world is gone; a screen is next, not another world. (A transfer keeps its pages:
         // the next connection follows at once and would only commit them again.)
+        // The peak's pages, the worldgen bundle and the loot tables go here (#19332).
         self.give_back_memory_after_world_close();
         let saves = std::env::current_dir()?.join("saves");
         let mut title = self

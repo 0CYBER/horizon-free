@@ -3,7 +3,22 @@
 //! and block entities saved out first); and far terrain (`prepare_lod`, `clear_lod`).
 use super::*;
 
+/// How long the unloads after a render distance shrink must stay over before the memory is released.
+const RELEASE_QUIET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether a pending release (`pending`) is due at `now`: armed by an unload (`last_unload`), and
+/// [`RELEASE_QUIET`] has passed since the last one. Without an unload nothing was freed yet, so
+/// nothing is released however settled the smaller view looks.
+fn release_settled(pending: bool, last_unload: Option<Instant>, now: Instant) -> bool {
+    pending && last_unload.is_some_and(|last| now.saturating_duration_since(last) >= RELEASE_QUIET)
+}
+
 impl Game<'_> {
+    /// Whether a pending release (`release_when_settled`) has seen unloads and then a quiet spell of
+    /// [`RELEASE_QUIET`] since the last one.
+    fn release_settled_now(&self, now: Instant) -> bool {
+        release_settled(self.release_when_settled, self.release_last_unload, now)
+    }
     /// A saved stack as this world takes it in (`ItemStack.CODEC`, `applyPatch`):
     /// a value equal to its item's prototype in this world's item table leaves the
     /// patch.
@@ -244,6 +259,12 @@ impl Game<'_> {
         let (uploads, unloaded) = horizon_client::spans::time("streaming", || {
             self.streaming.complete_commit(&mut self.world, commit)
         });
+        // A render distance shrink releases its memory only once the unloads it causes are over:
+        // the smaller view is resident already, so the first update after the change has nothing
+        // left to wait for, and the unloads come later (remotely, only when the server sends them).
+        if self.release_when_settled && !unloaded.is_empty() {
+            self.release_last_unload = Some(Instant::now());
+        }
         self.streaming.extra.truncate(areas);
         // Its saved stacks are built against this world's item prototypes as the
         // chunk arrives: the worker that decoded it had no item table.
@@ -363,6 +384,7 @@ impl Game<'_> {
         let view = (self.streaming.center, radius);
         let has = |column: (i32, i32)| self.world.chunks.contains_key(&column);
         let now = Instant::now();
+        let release_due = self.release_settled_now(now);
         let view_arriving = {
             let _span = horizon_client::spans::guard("view_arrival");
             self.view_arrival.arriving(view, now, has)
@@ -455,6 +477,17 @@ impl Game<'_> {
             renderer.set_terrain_loading(
                 arriving || (meshing && self.view_arrival.recent(now)) || sampling,
             );
+            // The smaller view a render distance drop asked for has settled:
+            // give the peak's memory back once more, now the freed sections
+            // and meshes have left every thread's heap (#19332).
+            if release_due && !arriving && !meshing && !sampling {
+                self.release_when_settled = false;
+                self.release_last_unload = None;
+                self.streaming.shrink_to_fit();
+                self.pending_uploads.shrink_to_fit();
+                horizon_threads::release_everywhere();
+                log::info!("{}", horizon_threads::release_summary());
+            }
             if let (Some(lod), Some(player)) = (&mut self.lod, &self.player) {
                 let lod_distance = far_distance.min(horizon_client::lod::MAX_CHUNKS);
                 lod.set_near_loading(self.streaming.terrain_loading());
@@ -495,6 +528,19 @@ impl Game<'_> {
                     renderer.upload_lods(std::time::Duration::from_millis(2))
                 });
             }
+        }
+        // A headless server has no renderer block above: its own view settled
+        // after a render-distance drop (`follow_distances`), so shrink its
+        // streaming maps and collect its heap, as the window does (#19332).
+        if self.renderer.is_none()
+            && self.release_settled_now(Instant::now())
+            && !self.streaming.busy()
+        {
+            self.release_when_settled = false;
+            self.release_last_unload = None;
+            self.streaming.shrink_to_fit();
+            horizon_threads::release_everywhere();
+            log::info!("{}", horizon_threads::release_summary());
         }
     }
     /// Run `f` inside a local player block-edit scope so writes record `World::immediate_sections`.
@@ -573,6 +619,38 @@ pub(in crate::game) fn view_center(own: (i32, i32), cache: (i32, i32)) -> (i32, 
         .abs()
         .max((i64::from(cache.1) - i64::from(own.1)).abs());
     if away > 2 { cache } else { own }
+}
+
+#[cfg(test)]
+mod release_settled_tests {
+    use super::release_settled;
+    use std::time::{Duration, Instant};
+
+    /// A render distance shrink is released only after its unloads: a smaller view already
+    /// resident, with nothing unloaded yet, is not settled; an unload arms it, and the release
+    /// waits three quiet seconds after the last one (#19332).
+    #[test]
+    fn a_shrink_releases_only_after_its_unloads_go_quiet() {
+        let start = Instant::now();
+        assert!(!release_settled(
+            false,
+            Some(start),
+            start + Duration::from_secs(60)
+        ));
+        assert!(
+            !release_settled(true, None, start + Duration::from_secs(60)),
+            "nothing unloaded yet: nothing has been freed to give back"
+        );
+        assert!(
+            !release_settled(true, Some(start), start + Duration::from_millis(2999)),
+            "unloads may still be coming"
+        );
+        assert!(release_settled(
+            true,
+            Some(start),
+            start + Duration::from_secs(3)
+        ));
+    }
 }
 
 #[cfg(test)]

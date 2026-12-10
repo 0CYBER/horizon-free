@@ -1051,6 +1051,12 @@ struct Game<'a> {
     /// server, as the last `update_world` saw them (`ViewArrival::arriving`):
     /// `Streaming` cannot see columns the server has not sent yet.
     view_arriving: bool,
+    /// A render distance went down: once the view settles (`update_world`),
+    /// ask every thread's heap to give back the memory the peak held (#19332).
+    release_when_settled: bool,
+    /// The last update that unloaded columns while `release_when_settled` is set: the release
+    /// waits for a quiet spell after it (`update_world`, #19332).
+    release_last_unload: Option<Instant>,
     options: Options,
     /// Command parity uses the oracle's 5x5 ticking area for scheduled ticks too. Vanilla's
     /// normal simulation ticket intentionally leaves scheduled ticks one chunk farther out.
@@ -6894,7 +6900,7 @@ impl Game<'_> {
     /// the calling thread's heap and no other's), and nothing asks a worker that is between jobs.
     /// A quit to the title therefore kept the closed world's pages: measured on this machine,
     /// +576 MB of committed memory over a fresh title, of which the heap census could name only
-    /// 2.4 MB — the pages were free and nobody's thread had looked at them.
+    /// 2.4 MB - the pages were free and nobody's thread had looked at them.
     ///
     /// Asked at the close: every worker gives back what its own heap holds free within
     /// `horizon_threads::RELEASE_POLL`, and this thread's forced collect frees the free spans of
@@ -6905,7 +6911,20 @@ impl Game<'_> {
     /// three seconds, +593 with one repeat after ten): the forced collect on this thread pulls
     /// the abandoned segments into its own heap, where they stop being reclaimable. One ask, at
     /// the close, is both the cheaper and the better point.
-    fn give_back_memory_after_world_close(&mut self) {
+    ///
+    /// The world also holds things a fresh title does not: the shared worldgen bundle, the loot
+    /// tables (the next world's preload reads both again), the light scratch pool, and the End
+    /// state's locator, which is the last live reference to the bundle after the streaming and the
+    /// server thread let go. They are dropped here, before the heaps collect (#19332).
+    pub(super) fn give_back_memory_after_world_close(&mut self) {
+        self.release_when_settled = false;
+        self.release_last_unload = None;
+        // Dropped before forgetting the cache, or the bundle outlives the world.
+        self.end.set_locator(None);
+        horizon_client::vanillagen::forget_shared_data();
+        horizon_client::structure_blocks::forget_loot_data();
+        world_loading::world_data_released();
+        horizon_client::light::release_scratch();
         horizon_threads::release_everywhere();
     }
     fn finish_close_world(&mut self) -> Result<()> {
@@ -6934,7 +6953,9 @@ impl Game<'_> {
         self.kept_block_entities.get_mut().clear();
         self.mod_view_distances.take();
         self.bosses = Default::default();
-        self.streaming.paused = true;
+        // The window's streaming keeps the world's generator (and the shared
+        // worldgen bundle) alive; the empty generator lets them go (#19332).
+        self.forget_streaming_terrain();
         self.world = Game::world_for_mods(self.res.facts().air, 0);
         self.player = None;
         // `LocalPlayer`'s constructor: `KeyMapping.resetToggleKeys`, so a sneak or sprint toggled
@@ -11414,6 +11435,8 @@ impl<'a> Game<'a> {
             lod_covered_at: None,
             view_arrival: Default::default(),
             view_arriving: false,
+            release_when_settled: false,
+            release_last_unload: None,
             options,
             command_harness_scheduled_tick_range: false,
             player: None,

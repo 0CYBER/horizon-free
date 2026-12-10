@@ -167,9 +167,13 @@ impl Game<'_> {
         // LocalPlayer.refreshChatAbilities: the chat shows what the Chat option allows.
         let abilities = self.chat_abilities();
         self.ui.chat.set_abilities(&self.gui.atlas.font, abilities);
+        let old_radius = self.streaming.radius;
         // The streaming sweep and LOD plan resize their views around resident terrain.
         self.streaming.radius =
             self.streaming_render_distance(self.remote.as_ref().map(|remote| remote.view_distance));
+        // Measured on the effective radius, not on the setting: a server's view distance can cap
+        // it, and then lowering the setting changes nothing that is resident (#19332).
+        let render_distance_changed = old_radius != self.streaming.radius;
         // These settings change the mesh itself, so resident sections need rebuilding.
         let leaf_culling = self.effective_leaf_culling();
         let (s, st) = (&self.settings, &self.streaming);
@@ -196,6 +200,15 @@ impl Game<'_> {
         self.streaming.leaf_culling = leaf_culling;
         if reload {
             self.all_sections_changed();
+        }
+        // A render distance that went down frees the peak view's sections and
+        // meshes: ask every thread's heap to give the memory back now, and
+        // again once the smaller view has settled (`update_world`, #19332).
+        if render_distance_changed && self.settings.render_distance < old_radius {
+            self.release_when_settled = true;
+            // Armed afresh: only the unloads this shrink causes count (`update_world`).
+            self.release_last_unload = None;
+            horizon_threads::release_everywhere();
         }
         self.audio.master = self.settings.master_volume;
         if self.settings.sound_device != self.audio.device() {

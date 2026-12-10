@@ -650,6 +650,9 @@ pub fn heap_tag(name: &'static str) -> Option<heap_census::Tag> {
 /// `mi_option_purge_delay` in mimalloc.h (index 15 in v2 and v3); the bindings
 /// don't name it.
 const PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
+/// `mi_option_page_commit_on_demand` in mimalloc.h (index 40 in v3): commit a page's memory as its
+/// blocks are touched instead of all of it when the page is made.
+const PAGE_COMMIT_ON_DEMAND: libmimalloc_sys::mi_option_t = 40;
 /// `mi_option_allow_thp` in mimalloc.h (index 43 in v3); unnamed in the bindings too.
 #[cfg(target_os = "linux")]
 const ALLOW_THP: libmimalloc_sys::mi_option_t = 43;
@@ -659,15 +662,25 @@ const ALLOW_THP: libmimalloc_sys::mi_option_t = 43;
 /// quarter more memory than with the system heap; without it a few percent,
 /// and generation keeps most of its speed-up.
 ///
+/// It also commits a page's memory as its blocks are used rather than whole when the page is made.
+/// A page of the larger size classes is up to 512 KiB and a heap that grows by a block or two into
+/// each new class otherwise pays for the whole page: after a render distance cycle (#19332) the
+/// committed memory no thread has touched was 622 MB in the arenas with eager commit and 133 MB
+/// with this, and the process's own committed bytes at the same resident set fell by about 500 MB.
+/// What it costs is a page fault per block first touched; on the game's flight benchmark at
+/// render distance 128, median frame time was unchanged (15.29 against 15.44 ms with eager
+/// commit), and filling the view took 123 s against 122 s on this machine.
+///
 /// On Linux it also turns transparent huge pages off for the process.
 /// mimalloc asks for them on its arenas (`MADV_HUGEPAGE`, so `madvise` systems
 /// give them too), and a 2 MiB huge page stays resident whole while one
 /// 64 KiB mimalloc page in it is used: in a world at render distance 12 the
 /// game held 200 MiB more that way, at the same load time and frame rate.
 pub fn configure_allocator() {
-    // SAFETY: sets one integer option, which mimalloc reads at each purge.
+    // SAFETY: sets integer options, which mimalloc reads at each purge and each new page.
     unsafe {
         libmimalloc_sys::mi_option_set(PURGE_DELAY, 0);
+        libmimalloc_sys::mi_option_set(PAGE_COMMIT_ON_DEMAND, 1);
     }
     #[cfg(target_os = "linux")]
     // SAFETY: an integer option mimalloc reads at each new mapping, and a prctl
@@ -743,6 +756,146 @@ pub fn release_seen() -> u64 {
 pub fn release_asked(seen: &mut u64) -> bool {
     let now = release_seen();
     std::mem::replace(seen, now) != now
+}
+
+/// A long-lived thread that answers [`release_everywhere`], as [`release_summary`] reports it: which
+/// thread, and the ask it last answered.
+struct Answer {
+    thread: std::thread::ThreadId,
+    name: String,
+    answered: u64,
+}
+
+static ANSWERS: std::sync::Mutex<Vec<Answer>> = std::sync::Mutex::new(Vec::new());
+
+/// A thread's own view of [`ANSWERS`]: the ask it last answered, and the id it registered under,
+/// kept here because `std::thread::current` may no longer be usable in a thread-local destructor.
+struct AnswerWatched {
+    answered: Option<u64>,
+    thread: Option<std::thread::ThreadId>,
+}
+
+impl Drop for AnswerWatched {
+    fn drop(&mut self) {
+        if let Some(thread) = self.thread {
+            ANSWERS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|entry| entry.thread != thread);
+        }
+    }
+}
+
+thread_local! {
+    /// The ask this thread last answered, for [`release_if_asked`]: `None` until its first call, as
+    /// an ask nobody saw is not this thread's. When the thread exits, its destructor forgets the
+    /// entry in [`ANSWERS`] so [`release_summary`] does not list exited workers as silent.
+    static ASK_ANSWERED: std::cell::RefCell<AnswerWatched> =
+        const { std::cell::RefCell::new(AnswerWatched { answered: None, thread: None }) };
+}
+
+fn record_answer(ask: u64) {
+    let current = std::thread::current();
+    let thread = current.id();
+    let mut answers = ANSWERS.lock().unwrap_or_else(|e| e.into_inner());
+    match answers.iter_mut().find(|entry| entry.thread == thread) {
+        Some(entry) => entry.answered = ask,
+        None => answers.push(Answer {
+            thread,
+            name: current.name().unwrap_or("unnamed").to_owned(),
+            answered: ask,
+        }),
+    }
+}
+
+/// For a long-lived thread between jobs: give back this thread's free pages if
+/// [`release_everywhere`] was asked since its last call, and say whether it was. mimalloc collects
+/// only the calling thread's heap, so a thread that never calls this keeps them however long it
+/// idles: call it once per loop, or on a wait's timeout, and its heap follows the settle too.
+///
+/// The first call registers the thread for [`release_summary`] and answers nothing: an ask made
+/// before the thread looked is not its own.
+pub fn release_if_asked() -> bool {
+    answer_ask(release_seen())
+}
+
+/// [`release_if_asked`] for the ask `ask` (the value [`release_seen`] returned): the thread answers
+/// it unless it answered it already, or it is the thread's first look.
+fn answer_ask(ask: u64) -> bool {
+    let asked = ASK_ANSWERED.with(|watched| {
+        let mut watched = watched.borrow_mut();
+        match watched.answered {
+            Some(seen) if seen == ask => false,
+            Some(_) => {
+                watched.answered = Some(ask);
+                true
+            }
+            None => {
+                watched.answered = Some(ask);
+                watched.thread = Some(std::thread::current().id());
+                record_answer(ask);
+                false
+            }
+        }
+    });
+    if asked {
+        record_answer(ask);
+        release_free_memory();
+    }
+    asked
+}
+
+/// What a settle can put in the log, one line: the allocator's pages, its address space and commit,
+/// what it has given back, and which threads answered the last [`release_everywhere`] ask. A thread
+/// that never answers is one whose heap keeps the peak's pages, which `mi_collect` cannot reach
+/// from another thread.
+pub fn release_summary() -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let ask = release_seen();
+    // A thread answers within `RELEASE_POLL` of an ask, so at the ask itself most have not yet:
+    // the count for the ask before it is what says whether the wiring reaches them.
+    let (watchers, now, previous, stale) = {
+        let answers = ANSWERS.lock().unwrap_or_else(|e| e.into_inner());
+        let now = answers.iter().filter(|entry| entry.answered == ask).count();
+        let previous = answers
+            .iter()
+            .filter(|entry| entry.answered + 1 >= ask)
+            .count();
+        let mut stale: Vec<&str> = answers
+            .iter()
+            .filter(|entry| entry.answered + 1 < ask)
+            .map(|entry| entry.name.as_str())
+            .collect();
+        stale.sort_unstable();
+        stale.dedup();
+        (answers.len(), now, previous, stale.join(", "))
+    };
+    let (commit, peak) = allocator_commit();
+    let resident = process_memory::resident_bytes();
+    let arenas = allocator_stats::arenas();
+    let allocator = match arenas {
+        Some(arenas) => format!(
+            "resident {:.0} MB, arenas reserved {:.0} MB of {} arenas, committed {:.0} MB, \
+             purged {:.0} MB since start",
+            resident.map_or(0.0, |bytes| bytes as f64 / MB),
+            arenas.reserved as f64 / MB,
+            arenas.count,
+            arenas.committed as f64 / MB,
+            arenas.purged as f64 / MB,
+        ),
+        None => "no allocator statistics".to_owned(),
+    };
+    let stale = if stale.is_empty() {
+        String::new()
+    } else {
+        format!("; silent for two asks: {stale}")
+    };
+    format!(
+        "Horizon: release ask {ask}, answered by {now} of {watchers} watchers now and {previous} \
+         within a poll{stale}; commit {:.0} MB (peak {:.0} MB), {allocator}",
+        commit as f64 / MB,
+        peak as f64 / MB,
+    )
 }
 
 /// Give back to the OS the memory the allocator holds free, after something
@@ -888,6 +1041,62 @@ pub fn keep_stdio_from_children() {
 
 #[cfg(test)]
 mod tests {
+    /// A thread answers an ask once, and only when it looks: the first look registers it and answers
+    /// nothing, and an ask it already answered is not answered again. Asks are passed in, not read
+    /// from the process-wide counter, which other tests in this binary bump. A thread that exits is
+    /// forgotten by `release_summary` instead of being listed as silent.
+    #[test]
+    fn a_release_ask_is_answered_once_and_only_by_a_thread_that_looks() {
+        let id = std::thread::current().id();
+        let registered = || {
+            super::ANSWERS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .find(|entry| entry.thread == id)
+                .map(|entry| entry.answered)
+        };
+        assert!(
+            !super::answer_ask(100),
+            "the first look registers the thread, it does not answer an ask made before it looked"
+        );
+        assert_eq!(registered(), Some(100));
+        assert!(
+            !super::answer_ask(100),
+            "no ask since the one it registered at"
+        );
+        assert!(
+            super::answer_ask(101),
+            "an ask since it last looked is answered"
+        );
+        assert_eq!(registered(), Some(101));
+        assert!(!super::answer_ask(101), "and answered once");
+        assert!(super::answer_ask(102));
+        assert_eq!(registered(), Some(102));
+    }
+
+    /// A worker that exits drops out of the summary's watchers and its silence: it answered ask 0,
+    /// and the asks have since moved on by several, so without the exit it would be listed silent.
+    #[test]
+    fn an_exited_thread_is_forgotten_by_the_release_summary() {
+        std::thread::Builder::new()
+            .name("test-exited-watcher".into())
+            .spawn(|| {
+                assert!(!super::answer_ask(0), "the first look registers at ask 0");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        // Asks only grow (other tests may add more): at least five since the exited thread's.
+        super::RELEASE_ASKED.fetch_add(5, std::sync::atomic::Ordering::SeqCst);
+        let summary = super::release_summary();
+        assert!(summary.contains("watchers"), "{summary}");
+        assert!(
+            !summary.contains("test-exited-watcher"),
+            "an exited thread is forgotten and not reported as silent: {summary}"
+        );
+    }
+
     /// Without `HORIZON_WORKER_THREADS`, the count is the machine's.
     #[test]
     fn worker_count_defaults_to_the_machine() {

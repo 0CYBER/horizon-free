@@ -2711,6 +2711,96 @@ struct Shared {
     /// it is in.
     near_loading: AtomicBool,
 }
+/// Pops the next far-terrain mesh job from `shared.mesh_jobs`, waiting up to
+/// `poll` when none is ready or meshing is held, and calling `release` only
+/// after dropping the queue lock so `Lod` callers on the render thread never
+/// wait on a worker's heap collection (#19332).
+fn take_mesh_job(
+    shared: &Shared,
+    poll: std::time::Duration,
+    mut release: impl FnMut() -> bool,
+) -> Option<MeshJob> {
+    let mut jobs = shared.mesh_jobs.lock().unwrap();
+    loop {
+        if shared.stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        if shared.mesh_held.load(Ordering::Relaxed) {
+            let guard = shared.mesh_wake.wait_timeout(jobs, poll).unwrap().0;
+            drop(guard);
+            release();
+            jobs = shared.mesh_jobs.lock().unwrap();
+            continue;
+        }
+        if let Some(job) = jobs.pop() {
+            return Some(job.job);
+        }
+        let guard = shared.mesh_wake.wait_timeout(jobs, poll).unwrap().0;
+        drop(guard);
+        release();
+        jobs = shared.mesh_jobs.lock().unwrap();
+    }
+}
+
+/// Pops the next sample job from `shared.jobs`, releasing the queue lock
+/// before calling `release` on a wait return (#19332).
+fn take_sample_job(
+    shared: &Shared,
+    poll: std::time::Duration,
+    mut release: impl FnMut() -> bool,
+) -> Option<TileKey> {
+    let mut jobs = shared.jobs.lock().unwrap();
+    loop {
+        if shared.stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        if let Some(index) = jobs.iter().position(|job| matches!(job, Job::Sample(_))) {
+            let Some(Job::Sample(key)) = jobs.remove(index) else {
+                unreachable!()
+            };
+            return Some(key);
+        }
+        let guard = shared.wake.wait_timeout(jobs, poll).unwrap().0;
+        drop(guard);
+        release();
+        jobs = shared.jobs.lock().unwrap();
+    }
+}
+
+/// Pops the next coordinator job from `shared.jobs` (summaries and detail
+/// requests first, or sample jobs when `has_samplers` is false), waiting up to
+/// `poll` when nothing is eligible and calling `release` outside the lock (#19332).
+/// Returns `Err(())` when `shared.stop` is set.
+fn take_worker_job(
+    shared: &Shared,
+    has_samplers: bool,
+    poll: std::time::Duration,
+    mut release: impl FnMut() -> bool,
+) -> std::result::Result<Option<Job>, ()> {
+    let mut jobs = shared.jobs.lock().unwrap();
+    if (jobs.is_empty() || (has_samplers && jobs.iter().all(|job| matches!(job, Job::Sample(_)))))
+        && !shared.stop.load(Ordering::Relaxed)
+    {
+        let guard = shared.wake.wait_timeout(jobs, poll).unwrap().0;
+        drop(guard);
+        release();
+        jobs = shared.jobs.lock().unwrap();
+    }
+    if shared.stop.load(Ordering::Relaxed) {
+        return Err(());
+    }
+    // Summaries and detail requests first: they would otherwise wait behind a
+    // whole queue of samples where no sampling threads take them.
+    let other = jobs.iter().position(|job| !matches!(job, Job::Sample(_)));
+    Ok(if let Some(index) = other {
+        jobs.remove(index)
+    } else if !has_samplers {
+        jobs.pop_front()
+    } else {
+        None
+    })
+}
+
 /// Puts the calling far terrain thread behind the near terrain while it
 /// loads, and back once it is in. `behind`: where the thread is now.
 fn step_behind(shared: &Shared, behind: &mut bool) {
@@ -2929,21 +3019,12 @@ impl Lod {
                             let mut behind = true;
                             let mut mesher = mesh::Mesher::default();
                             loop {
-                                let job = {
-                                    let mut jobs = shared.mesh_jobs.lock().unwrap();
-                                    loop {
-                                        if shared.stop.load(Ordering::Relaxed) {
-                                            return;
-                                        }
-                                        if shared.mesh_held.load(Ordering::Relaxed) {
-                                            jobs = shared.mesh_wake.wait(jobs).unwrap();
-                                            continue;
-                                        }
-                                        if let Some(job) = jobs.pop() {
-                                            break job.job;
-                                        }
-                                        jobs = shared.mesh_wake.wait(jobs).unwrap();
-                                    }
+                                let Some(job) = take_mesh_job(
+                                    &shared,
+                                    horizon_threads::RELEASE_POLL,
+                                    horizon_threads::release_if_asked,
+                                ) else {
+                                    return;
                                 };
                                 if job.canceled.load(Ordering::Acquire) {
                                     if tx
@@ -3006,6 +3087,10 @@ impl Lod {
                                 {
                                     return;
                                 }
+                                // The mesher keeps its scratch between tiles, and a tile's
+                                // buffers are large: an ask between two of them is when this
+                                // worker can give the peak's pages back (#19332).
+                                horizon_threads::release_if_asked();
                             }
                         })
                         .expect("far meshing worker"),
@@ -3034,26 +3119,12 @@ impl Lod {
                                         horizon_threads::far_terrain_current();
                                         let mut behind = true;
                                         loop {
-                                            let key = {
-                                                let mut jobs = shared.jobs.lock().unwrap();
-                                                loop {
-                                                    if shared.stop.load(Ordering::Relaxed) {
-                                                        return;
-                                                    }
-                                                    if let Some(index) =
-                                                        jobs.iter().position(|job| {
-                                                            matches!(job, Job::Sample(_))
-                                                        })
-                                                    {
-                                                        let Some(Job::Sample(key)) =
-                                                            jobs.remove(index)
-                                                        else {
-                                                            unreachable!()
-                                                        };
-                                                        break key;
-                                                    }
-                                                    jobs = shared.wake.wait(jobs).unwrap();
-                                                }
+                                            let Some(key) = take_sample_job(
+                                                &shared,
+                                                horizon_threads::RELEASE_POLL,
+                                                horizon_threads::release_if_asked,
+                                            ) else {
+                                                return;
                                             };
                                             step_behind(&shared, &mut behind);
                                             let [x, _, z] = key.origin();
@@ -3070,6 +3141,7 @@ impl Lod {
                                             if tx.send(Done::Sample { key, tile }).is_err() {
                                                 return;
                                             }
+                                            horizon_threads::release_if_asked();
                                         }
                                     })
                                     .expect("far sampling worker"),
@@ -3090,34 +3162,13 @@ impl Lod {
                                     break 'work;
                                 }
                             }
-                            let job = {
-                                let mut jobs = worker.jobs.lock().unwrap();
-                                if (jobs.is_empty()
-                                    || (!sampling.is_empty()
-                                        && jobs.iter().all(|job| matches!(job, Job::Sample(_)))))
-                                    && !worker.stop.load(Ordering::Relaxed)
-                                {
-                                    jobs = worker
-                                        .wake
-                                        .wait_timeout(jobs, std::time::Duration::from_millis(100))
-                                        .unwrap()
-                                        .0;
-                                }
-                                if worker.stop.load(Ordering::Relaxed) {
-                                    break;
-                                }
-                                // Summaries and detail requests first: they
-                                // would otherwise wait behind a whole queue of
-                                // samples where no sampling threads take them.
-                                let other =
-                                    jobs.iter().position(|job| !matches!(job, Job::Sample(_)));
-                                if let Some(index) = other {
-                                    jobs.remove(index)
-                                } else if sampling.is_empty() {
-                                    jobs.pop_front()
-                                } else {
-                                    None
-                                }
+                            let Ok(job) = take_worker_job(
+                                &worker,
+                                !sampling.is_empty(),
+                                std::time::Duration::from_millis(100),
+                                horizon_threads::release_if_asked,
+                            ) else {
+                                break;
                             };
                             let Some(job) = job else { continue };
                             step_behind(&worker, &mut behind);
@@ -3154,6 +3205,7 @@ impl Lod {
                             if tx.send(done).is_err() {
                                 break;
                             }
+                            horizon_threads::release_if_asked();
                         }
                         let jobs = worker.jobs.lock();
                         worker.stop.store(true, Ordering::Relaxed);
@@ -9422,5 +9474,74 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A far-terrain worker collecting its heap on a wait timeout drops the queue
+    /// lock first, so `Lod::observe` on the render thread does not wait on the
+    /// collection, and re-checks the queue after collecting (#19332).
+    #[test]
+    fn worker_wait_collects_outside_the_job_queue_locks() {
+        let lod = Lod::scheduler_for_test();
+        let shared = &lod.shared;
+        let poll = std::time::Duration::from_millis(1);
+        let key = TileKey {
+            x: 3,
+            z: -4,
+            level: 0,
+        };
+
+        let mut mesh_releases = 0;
+        shared.mesh_held.store(true, Ordering::Relaxed);
+        let got_mesh = take_mesh_job(shared, poll, || {
+            mesh_releases += 1;
+            if mesh_releases == 1 {
+                assert!(
+                    shared.mesh_jobs.try_lock().is_ok(),
+                    "mesh_jobs must be unlocked while release runs during mesh_held"
+                );
+                shared.mesh_held.store(false, Ordering::Relaxed);
+            } else {
+                let mut queue = shared
+                    .mesh_jobs
+                    .try_lock()
+                    .expect("mesh_jobs must be unlocked while release runs on idle wait");
+                queue.push(MeshQueued {
+                    priority: 0,
+                    order: 0,
+                    job: MeshJob {
+                        key,
+                        version: 7,
+                        snapshot: Arc::new(lod.snapshot()),
+                        finer: Vec::new(),
+                        covered: Arc::default(),
+                        bounds: None,
+                        canceled: Arc::new(AtomicBool::new(false)),
+                    },
+                });
+            }
+            true
+        })
+        .expect("re-checking mesh_jobs after release finds the queued job");
+        assert_eq!((got_mesh.key, got_mesh.version, mesh_releases), (key, 7, 2));
+
+        let sample = take_sample_job(shared, poll, || {
+            let mut queue = shared
+                .jobs
+                .try_lock()
+                .expect("jobs must be unlocked while a sampler collects");
+            queue.push_back(Job::Sample(key));
+            true
+        });
+        assert_eq!(sample, Some(key));
+
+        let observed = take_worker_job(shared, true, poll, || {
+            let mut queue = shared
+                .jobs
+                .try_lock()
+                .expect("jobs must be unlocked while the coordinator collects");
+            queue.push_back(Job::Observe((5, -6)));
+            true
+        });
+        assert!(matches!(observed, Ok(Some(Job::Observe((5, -6))))));
     }
 }
