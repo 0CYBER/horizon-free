@@ -41,7 +41,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(action, "open")
         self.assertIn("| `horizon-light` | 2 | 5 h | [claim](https://x/claim) |", text)
         self.assertIn("SELF_HOSTED_CI", text)  # the fix for the light pool is named
-        self.assertIn("no Nightly is published", text)  # and what the Mac pool stops
+        self.assertIn("old Mac Nightly runner", text)  # and what the Mac pool stops
         self.assertNotIn("parity job waits", text)  # pools with nothing waiting are left out
         self.assertEqual(rw.plan(waiting, 42, NOW)[0], "update")
         self.assertEqual(rw.plan([], 42, NOW)[0], "close")

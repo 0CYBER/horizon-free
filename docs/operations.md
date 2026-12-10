@@ -74,7 +74,7 @@ is waiting, and closes it once the runners are back.
 | `horizon-checks` | `verify` of pull requests ending in 0, approved forks' included | Same switch (`off` or `light`), then re-run the waiting checks. Forks' pull requests see no repository variable, so they wait for these runners |
 | `horizon-game` | A pull request's own parity job | It isn't required: merge on `verify`, and label pull requests that touch gameplay `needs-proof` |
 | `horizon-parity-main` | parity-main on main | Nothing can be done on GitHub. Nightlies wait for the last commit it passed on |
-| `horizon-nightly`, `horizon-release` | The Nightly's and the launcher's macOS builds | Nothing can be done on GitHub. No Nightly or launcher release until the Mac is back |
+| `horizon-release` | The launcher's macOS release builds | Nothing can be done on GitHub. No launcher release until a Mac is back (the game's macOS builds run on GitHub's `macos-15`) |
 
 What keeps working without them: `verify` and merging, triage and labels (once `SELF_HOSTED_CI=off`), Kira, the
 website, the mods registry and its checks, the official server.

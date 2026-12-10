@@ -398,18 +398,68 @@ class UntrustedBuildTests(unittest.TestCase):
         self.assertIn("save-if: ${{ inputs.trusted }}", self.game)
         self.assertEqual(self.game.count("Swatinem/rust-cache"), 1)
 
-    def test_an_untrusted_build_never_runs_on_the_release_runner(self):
-        runs_on = [line for line in self.game.splitlines() if "runs-on:" in line]
-        self.assertEqual(len(runs_on), 4)
-        # The host-independent wasm member and the Polytone tests run on credential-free hosted runners.
-        hosted = [line for line in runs_on if line.strip() in ("runs-on: ubuntu-22.04", "runs-on: windows-latest")]
-        self.assertEqual(len(hosted), 2)
-        # The nightly's own runner: never the release runner, and never behind pull requests' parity queue.
-        nightly_runner = "fromJSON('[\"self-hosted\", \"macOS\", \"horizon-nightly\"]')"
-        for line in runs_on:
-            if line in hosted:
-                continue
-            self.assertIn(f"inputs.trusted && vars.MAC_RUNNER || {nightly_runner}", line)
+    def test_every_build_job_runs_on_githubs_own_runners(self):
+        # No machine of ours or a partner's, which keeps what an earlier job left behind (the Mac mini, gone since
+        # 2026-12): each job, and each build leg, names one of GitHub's hosted images, never a label or variable.
+        hosted = {"ubuntu-22.04", "ubuntu-24.04", "windows-latest", "windows-11-vs2026-arm", "macos-15"}
+
+        def problems(game):
+            found = []
+            for name, job in game["jobs"].items():
+                runs_on = job.get("runs-on")
+                legs = [entry.get("os") for entry in job.get("strategy", {}).get("matrix", {}).get("include", [])]
+                labels = legs if runs_on == "${{ matrix.os }}" else [runs_on]
+                found += [(name, label) for label in labels if not (isinstance(label, str) and label in hosted)]
+            return found
+        game = yaml.safe_load(self.game)
+        self.assertEqual(problems(game), [])
+        # Both Mac builds: Apple Silicon, and Intel cross-built on the same runner.
+        legs = {entry["name"]: entry for entry in game["jobs"]["build"]["strategy"]["matrix"]["include"]}
+        self.assertEqual((legs["macos"]["os"], legs["macos"].get("target")), ("macos-15", None))
+        self.assertEqual((legs["macos-x64"]["os"], legs["macos-x64"]["target"]), ("macos-15", "x86_64-apple-darwin"))
+        for change in ({"runs-on": ["self-hosted", "macOS", "horizon-nightly"]}, {"runs-on": "${{ vars.MAC_RUNNER }}"}):
+            with self.subTest(change=change):
+                mutated = copy.deepcopy(game)
+                mutated["jobs"]["exporters"].update(change)
+                self.assertEqual(problems(mutated), [("exporters", change["runs-on"])])
+        mutated = copy.deepcopy(game)
+        legs = {entry["name"]: entry for entry in mutated["jobs"]["build"]["strategy"]["matrix"]["include"]}
+        legs["macos"]["os"] = "${{ vars.MAC_RUNNER }}"
+        self.assertEqual(problems(mutated), [("build", "${{ vars.MAC_RUNNER }}")])
+
+    def test_both_mac_builds_are_signed_ad_hoc_without_developer_id(self):
+        build = yaml.safe_load(self.game)["jobs"]["build"]
+        names = [step.get("name") for step in build["steps"]]
+        adhoc = build["steps"][names.index("Signed ad hoc")]
+        developer_id = "vars.MACOS_SIGN_IDENTITY != '' && inputs.developer_id"
+        self.assertEqual(adhoc["if"], f"runner.os == 'macOS' && !({developer_id})")
+        self.assertIn('codesign --force --sign - --identifier "dev.horizon.${binary#horizon-}" "$BIN/$binary"',
+                      adhoc["run"])
+        self.assertIn('codesign --verify --strict --verbose=2 "$BIN/$binary"', adhoc["run"])
+        # Before the programs are run or packaged, and still signed once packaged.
+        self.assertLess(names.index("Signed ad hoc"), names.index("Every program starts"))
+        kept = build["steps"][names.index("The packaged programs keep their signatures")]
+        self.assertEqual(kept["if"], "runner.os == 'macOS'")
+        self.assertLess(names.index("Package"), names.index("The packaged programs keep their signatures"))
+        # The Nightly never asks for Developer ID, so its Mac builds always take the ad hoc step.
+        nightly_build = yaml.safe_load((WORKFLOWS / "nightly-build.yml").read_text())
+        self.assertIs(nightly_build["jobs"]["build"]["with"]["developer_id"], False)
+
+    def test_the_smoke_report_comes_from_the_linux_build_drawing_a_world(self):
+        # The callers' publish job refuses a Nightly without a passing smoke-test.json (release_train.py gate).
+        game = yaml.safe_load(self.game)
+        smoke = game["jobs"]["smoke"]
+        self.assertEqual(smoke["needs"], ["plan", "build"])
+        steps = {step.get("name"): step for step in smoke["steps"]}
+        self.assertEqual(steps["The game runs (offscreen, a new world, 1500 frames)"],
+                         {"name": "The game runs (offscreen, a new world, 1500 frames)",
+                          "env": {"BIN": "${{ runner.temp }}/linux/horizon-linux-x86_64"},
+                          "run": "bash tools/ci/game_smoke.sh"})
+        uploads = [step for job in game["jobs"].values() for step in job["steps"]
+                   if step.get("with", {}).get("name") == "smoke-test.json"]
+        self.assertEqual(uploads, [step for step in smoke["steps"] if step.get("with", {}).get("name") == "smoke-test.json"])
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0]["with"]["path"], "${{ runner.temp }}/smoke-test.json")
 
     def test_the_polytone_tests_hold_the_nightly_as_the_windows_build_does(self):
         # Their own job beside the Windows build: whatever it was given, a failure must still fail the called
@@ -436,18 +486,15 @@ class UntrustedBuildTests(unittest.TestCase):
                 {"step": polytone["steps"][-1], "job": polytone}.get(where, mutated_build["jobs"].get(where)).update(change)
                 self.assertNotEqual(polytone_gate_bypasses(mutated_game, mutated_build), [])
 
-    def test_mac_jobs_read_no_machine_shared_cache(self):
-        # Whatever `trusted` says; a job or workflow added to the route later is held to it too.
+    def test_self_hosted_build_jobs_read_no_machine_shared_cache(self):
+        # The route has none today (test_every_build_job_runs_on_githubs_own_runners); a self-hosted job or workflow
+        # added to it later is held to these protections, whatever `trusted` says.
         route = route_workflows("release.yml", "nightly-build.yml")
         self.assertIn("game-build.yml", route)
         for name in route:
             with self.subTest(workflow=name):
                 self.assertEqual(machine_cache_problems(yaml.safe_load((WORKFLOWS / name).read_text())), [])
         game = yaml.safe_load(self.game)
-        covered = {job for job, _ in machine_cache_problems(
-            {"jobs": {name: {**job, "steps": job["steps"][:1] + [{"run": "cargo build"}]}
-                      for name, job in game["jobs"].items() if "steps" in job}})}
-        self.assertLessEqual({"exporters", "build"}, covered)
         # No caller can switch the protections off: none of them reads an input, and callers pass only declared ones.
         inputs = set(game[True]["workflow_call"]["inputs"])
         for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -455,6 +502,19 @@ class UntrustedBuildTests(unittest.TestCase):
                 if job.get("uses", "").endswith("/game-build.yml"):
                     with self.subTest(caller=path.name):
                         self.assertLessEqual(set(job.get("with", {})), inputs)
+        # A protected self-hosted job, as the Mac mini's were, against which each way around them is caught.
+        protected = {
+            "runs-on": ["self-hosted", "macOS"],
+            "env": {"RUSTC_WRAPPER": "", "RUSTC_WORKSPACE_WRAPPER": ""},
+            "steps": [{"uses": "actions/checkout@x"},
+                      {"name": "guard", "if": "runner.environment == 'self-hosted'", "run": SETUP_RUN},
+                      {"run": "bash tools/ci/runner-env.sh", "env": {"HORIZON_NO_SCCACHE": "1"}},
+                      {"run": "bash tools/ci/vanilla-data.sh"},
+                      {"run": "cargo build --release --locked -p horizon-prepare"},
+                      {"run": CLEANUP_RUN, "if": "always()"}],
+        }
+        self.assertEqual(machine_cache_problems({"jobs": {"mac": protected}}), [])
+        game = {"jobs": {"mac": protected}}
 
         def setup(job):
             return next(step for step in job["steps"] if "cargo_isolation.py" in step.get("run", ""))
@@ -505,16 +565,18 @@ class UntrustedBuildTests(unittest.TestCase):
             "export of a family name": lambda job: later(job).update(run="export CARGO_REGISTRIES_X_TOKEN\ncargo build"),
             "declare -x": lambda job: later(job).update(run="declare -x RUSTC=/x\ncargo build"),
         }
-        for name in ("exporters", "build"):
-            for label, change in breaks.items():
-                with self.subTest(job=name, change=label):
-                    mutated = copy.deepcopy(game)
-                    change(mutated["jobs"][name])
-                    self.assertIn(name, {job for job, _ in machine_cache_problems(mutated)})
-        mutated = copy.deepcopy(game)
-        mac = next(entry for entry in mutated["jobs"]["build"]["strategy"]["matrix"]["include"] if entry.get("mac"))
-        mac["rustflags"] = "-C x"
-        self.assertEqual({job for job, _ in machine_cache_problems(mutated)}, {"build"})
+        for label, change in breaks.items():
+            with self.subTest(change=label):
+                mutated = copy.deepcopy(game)
+                change(mutated["jobs"]["mac"])
+                self.assertIn("mac", {job for job, _ in machine_cache_problems(mutated)})
+        # A matrix's RUSTFLAGS reach a self-hosted job only from legs that aren't the Mac's.
+        for legs, flagged in (([{"name": "linux", "rustflags": "-C x"}, {"name": "macos", "mac": True}], set()),
+                              ([{"name": "macos", "mac": True, "rustflags": "-C x"}], {"mac"})):
+            mutated = copy.deepcopy(game)
+            mutated["jobs"]["mac"]["env"]["RUSTFLAGS"] = "${{ matrix.rustflags }}"
+            mutated["jobs"]["mac"]["strategy"] = {"matrix": {"include": legs}}
+            self.assertEqual({job for job, _ in machine_cache_problems(mutated)}, flagged)
         for new in ({"runs-on": ["self-hosted", "macOS"], "steps": [{"run": "bash tools/ci/runner-env.sh"}]},
                     {"runs-on": "${{ vars.MAC_RUNNER }}", "steps": [{"run": "cargo build"}]}):
             mutated = copy.deepcopy(game)
@@ -922,10 +984,16 @@ class OffMainDryRunTests(unittest.TestCase):
                     steps += 1
                     self.assertIn(dry, str(s.get("if", "")) + str(job.get("if", "")), (name, s.get("name")))
         self.assertEqual(steps, 1)  # the publish step; prune-builds runs on a schedule only (no schedule now)
-        # Every secret and the `release` environment only off a dry run, and sdk-publish only publishes then.
+        # Every secret and the `release` environment only off a dry run, and sdk-publish only publishes then. The
+        # one exception is the vanilla data, which a dry run needs to build at all: its two secrets go to the game
+        # build alone, which gives them only to its data jobs, and only for main's commit or a dry-run/* branch's
+        # (game-build.yml's plan; tests/test_ci_parity_fuzz.py).
+        data = {f"      {name}: ${{{{ secrets.{name} }}}}" for name in ("VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE")}
+        self.assertLessEqual(data, set(build.splitlines()))
         for line in build.splitlines():
-            if "secrets." in line or "'release'" in line:
+            if ("secrets." in line or "'release'" in line) and line not in data:
                 self.assertIn(dry, line)
+        self.assertEqual(set(jobs["build"]["secrets"]), {"VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE"})
         self.assertEqual(set(jobs["sdk-publish"]["secrets"]), {"RELEASE_SIGNING_KEY", "RELEASE_SIGNING_KEY_NEXT"})
         self.assertIn(dry, jobs["sdk-publish"]["with"]["publish"])
         sdk = yaml.safe_load((WORKFLOWS / "sdk-publish.yml").read_text())["jobs"]
@@ -947,9 +1015,9 @@ class OffMainDryRunTests(unittest.TestCase):
         self.assertIn('[[ "$NAME" =~ ^nightly/dry-run-${GITHUB_RUN_ID}-[0-9]+$ ]] ||', clean["run"])
         self.assertIn('gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$NAME"', clean["run"])
         self.assertNotIn("*", clean["run"].replace("[0-9]+", ""))
-        # The build legs, which run the commit's code, get no secrets at all.
-        for name in ("build", "sdk"):
-            self.assertNotIn("secrets", jobs[name])
+        # The build legs, which run the commit's code, get no signing key: the SDK's none at all, the game build's
+        # only the vanilla data's two (asserted above).
+        self.assertNotIn("secrets", jobs["sdk"])
 
 
 class PrebuiltGameSecretsTests(unittest.TestCase):

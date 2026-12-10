@@ -9,7 +9,8 @@ name: nightly command
 # - It checks out main and runs main's nightly_set.py. The comment's text and author reach it as env vars, never in
 #   a shell line.
 # - It never checks out, fetches or merges a pull request: it reads their file lists through the API. The merge
-#   happens in nightly-build.yml's `pick`, with git objects only; their code runs in its `build`, without secrets.
+#   happens in nightly-build.yml's `pick`, with git objects only; their code runs in its `build`, whose
+#   data jobs only accept main's commit or a dry-run/* branch's.
 on:
   issue_comment:
     types: [created]

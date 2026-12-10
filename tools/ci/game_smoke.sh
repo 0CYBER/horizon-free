@@ -15,7 +15,7 @@ fi
   HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_LAUNCHER_TRASH="$home/trash" \
   HORIZON_LAUNCHER_CLIPBOARD="$home/clipboard" HORIZON_LAUNCHER_DESKTOP="$home/desktop" \
   "${display[@]}" "$client" --resources "$resources" --offscreen \
-  --world smoke --seed 1 --render-distance 4 --world-frames 1500 --timeout-seconds 180 \
+  --world smoke --seed 1 --render-distance 4 --world-frames 1500 --timeout-seconds 600 \
   --smoke-report "$home/smoke.json" > "$home/client.log" 2>&1) || { tail -40 "$home/client.log"; exit 1; }
 python3 - "$home/smoke.json" <<'PY'
 import json

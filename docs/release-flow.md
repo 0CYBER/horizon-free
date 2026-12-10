@@ -349,7 +349,7 @@ There is no daily run: `daily.yml` and the workflows it called (`ignored-tests.y
 | `telemetry-server.yml` | Pull requests and pushes to main that change `crates/horizon-telemetry/`, `crates/horizon-telemetry-server/` or the workflow itself | On Linux: `horizon-telemetry-server`'s tests |
 | `parity.yml`, from `ci.yml` (`parity`) and `run-parity.yml` | A pull request from this repository that changes a harness, an oracle, a probe or the runner, or carries the `run-parity` or `frame-identity` label; the `run-parity` label being added | On the self-hosted `horizon-game` runners: the harnesses the change can affect (`tools/parity.py --changed`) |
 | `parity-main.yml` | Pushes to main; manual dispatch | On the self-hosted macOS `horizon-parity-main` runner: the harnesses the push can affect |
-| `nightly.yml` (`audit`) | Once a day (03:07 in Paris); manual dispatch | On the self-hosted macOS `horizon-game` runners: every harness (`tools/parity.py --all`) |
+| `nightly.yml` (`audit`) | Manual dispatch only (no schedule since the Mac mini left in 2026-12) | On a self-hosted macOS `horizon-game` runner, which no machine provides now: every harness (`tools/parity.py --all`) |
 
 An `#[ignore]`d test also runs when something else starts it:
 
@@ -447,14 +447,21 @@ the notes.
 | `horizon-server-linux-x86_64.tar.gz` | the same Linux job, after the client archive: `horizon-server`, `horizon-prepare` and the game built with `--no-default-features` as `horizon-engine` (docs/server.md) | as above, and neither `libasound.so.2` nor `libudev.so.1` (`tools/check_imports.py --server`) |
 | `horizon-windows-x64.zip` | GitHub `windows-latest`, C runtime linked in | system DLLs only (`tools/check_imports.py`); PE machine is x64 |
 | `horizon-windows-arm64.zip` | GitHub `windows-11-vs2026-arm`, built for `aarch64-pc-windows-msvc`, C runtime linked in | system DLLs only (`tools/check_imports.py`); PE machine is ARM64 and binaries start on the native runner |
-| `horizon-macos-arm64.zip` | The Mac mini's runner (`vars.MAC_RUNNER=macos-latest` sends it to GitHub) | system libraries only (`otool -L`); a 1500-frame offscreen run of a new world (about 12 s; 300 frames end before the world has loaded) with resources prepared from the runner's own Minecraft (`--offscreen --world smoke --frames 1500 --smoke-report`: frames drawn, chunks generated and meshed, a player, no error) |
-| `horizon-macos-x64.zip` | The same runner, cross-built for `x86_64-apple-darwin` (#1161) | as `horizon-macos-arm64.zip`, every program and the 1500-frame run under Rosetta 2; only the arm64 build's `smoke-test.json` is published |
+| `horizon-macos-arm64.zip` | GitHub `macos-15` (Apple Silicon), every program signed ad hoc | system libraries only (`otool -L`); signatures verified before the checks and again in the packaged folder |
+| `horizon-macos-x64.zip` | the same GitHub `macos-15`, cross-built for `x86_64-apple-darwin` (#1161), signed ad hoc | as `horizon-macos-arm64.zip`, every program's checks run under Rosetta 2 |
 
 Each builds `horizon-client`, `horizon-ctl`, `horizon-prepare` and `horizon-server` in release mode, checks they
 exist, verifies Windows PE architectures, checks the `--help` and `--version` entry points, packages the folder with
-`cargo run -p xtask -- package` and archives it. The
-GitHub jobs keep their Cargo caches (`Swatinem/rust-cache`); the Mac mini keeps its `target/`. Only the Mac
-runs the game: GitHub's runners have neither a GPU worth the name nor the game files.
+`cargo run -p xtask -- package` and archives it. Every leg runs on GitHub's own runners since the Mac mini left
+(2026-12); none saves a Cargo cache for a Nightly.
+
+**The smoke test** (`smoke-test.json`, which `publish` checks before it publishes anything) is the `smoke` job's, after
+the builds: the Linux archive draws a new world offscreen for 1500 frames (about 12 s on a GPU; 300 frames end before
+the world has loaded) on hosted `ubuntu-24.04`, on the CPU (Xvfb and Mesa's lavapipe), with resources its own
+`horizon-prepare` makes from the vanilla data (`tools/ci/game_smoke.sh`: frames drawn, chunks generated and meshed, a
+player, no error). The Mac builds no longer draw a world before they ship, as the Mac mini's did: GitHub's Macs have
+no game files of their own, and the data's secret steps run on Linux only. `exporters`, which every leg packages,
+takes the same data the same way. Both follow [hosted parity's rules](ci-runners.md#hosted-parity).
 
 The musl archive is an optional manual download for musl-based Linux desktops; see
 [installation and updates](native-client.md#musl-linux-manual-installation). The launcher still selects the
@@ -974,18 +981,16 @@ comment on any issue or pull request (`.github/workflows/nightly-command.yml`, `
   previous `nightly` pre-release to `nightly-<its date>`, publishes the new one as the `nightly` pre-release (never
   GitHub's latest), and deletes the `nightly-<date>` pre-releases and tags older than 7 days, nothing else.
 - **The signing key never meets the pull requests' code.** Every workflow file and script runs from main's copy (a
-  schedule and `issue_comment` run the default branch; `uses: ./…` takes the caller's commit), never a pull
+  schedule and `issue_comment` run the default branch; `uses: ./…` takes the caller's commit), never a merge
   request's `.github/`, and a pull request that changes `.github/` or `tools/ci/` is refused. `build` compiles the
-  merge with a read-only token that isn't kept in the checkout and no secrets; the runner's Developer ID keychain
-  stays locked. `sign` is the only job with the key, and checks out only main's `tools/ci/sign_release.sh`, which
+  merge with a read-only token that isn't kept in the checkout and no signing key or Developer ID. Its `exporters` and
+  `smoke` jobs alone get the vanilla data's two secrets, by hosted parity's rules, and only when the build is main's
+  commit or an off-main dry run's (below). `sign` is the only job with the key, and checks out only main's `tools/ci/sign_release.sh`, which
   hashes the archives with the runner's `sha256sum` and signs with its OpenSSL: it never runs what `build` made.
   `publish` runs main's `horizon-release-sign`, never the archives.
 - **Where it builds.** `release.yml` starts `nightly-build.yml`, which calls `game-build.yml` with `trusted: false`
-  and `developer_id: false`, so releases build as Nightlies do. The macOS jobs run on the Mac mini's nightly runner
-  (`horizon-nightly`), never the release runner (`MAC_RUNNER`), and the Rust cache has its own key and is never
-  saved. They don't read machine-shared caches: no sccache (`HORIZON_NO_SCCACHE`, `tools/ci/runner-env.sh`) and no
-  cargo configuration from outside the checkout (`tools/ci/cargo_isolation.py` fails the job and names it), and
-  each run starts from a fresh cargo home.
+  and `developer_id: false`, so releases build as Nightlies do. Every job runs on GitHub's own runners, the macOS
+  builds on `macos-15`, and the Rust cache has its own key and is never saved.
 - **Players.** Every launcher and `horizon-server update` install the `nightly` pre-release
   ([Nightly only](#nightly-only)). It is never GitHub's latest: the last `vX.Y.Z` stays that, for launchers,
   servers and `install.sh` from before the switch.
@@ -1010,21 +1015,24 @@ git push origin --delete dry-run/<name>          # once the run is over
 holds it. Any other branch doesn't count (some hold outside code nobody reviewed: fork snapshots, Dependabot's
 bumps), nor does a pull request's `refs/pull/*` head: GitHub hands out a fork's commits by SHA here too, so having
 the commit proves nothing. `off_main` with a base on main stops too, so the run's name (`(off main)`) and summary
-never say it wrongly. Such a run gets no repository secrets (the signing keys reach `sign` jobs on a real run only),
-and nothing publishes. Every dry run's own `nightly/dry-run-<run id>-<attempt>` branch is deleted when it ends,
+never say it wrongly. Such a run gets no signing key (those reach `sign` jobs on a real run only), and nothing
+publishes. It does get the vanilla data for its `exporters` and `smoke` jobs, as main's commit does: a dry-run/*
+branch is pushed only by people with push rights, who can read those secrets anyway. Every dry run's own `nightly/dry-run-<run id>-<attempt>` branch is deleted when it ends,
 failed or cancelled too (`dry-run-cleanup`, by that exact name).
 
 What it proves: the candidate's build, smoke test and SDK indexing. It still runs main's `nightly-build.yml`, the
 reusable workflows and `nightly.py pick`, so a fix to those can't be proven this way.
 
-An off-main dry run builds with `trusted: false` on the Mac mini's nightly runner (`ludovics-mac-mini-nightly`):
-it never uses the release runner, never saves the GitHub Actions Rust cache, doesn't read machine-shared caches
-(no sccache: `HORIZON_NO_SCCACHE`, `tools/ci/runner-env.sh`) and starts from a fresh cargo home.
+An off-main dry run builds with `trusted: false` on GitHub's own runners, as every Nightly does, and never saves
+the Rust cache.
 
 ## Nightly audit
 
-`.github/workflows/nightly.yml` runs every harness from scratch (`tools/parity.py --all`) on main at 03:00 Paris
-time, on the Mac mini's runner, after preparing the resources again if the preparer or its exporters changed.
+`.github/workflows/nightly.yml` runs every harness from scratch (`tools/parity.py --all`) on main, on a self-hosted
+macOS `horizon-game` runner, after preparing the resources again if the preparer or its exporters changed. It ran at
+03:00 Paris time on the Mac mini's runner until the Mac mini left (2026-12); it has no schedule now and runs only
+by hand, where such a runner exists. Hosted parity's runs of main ([ci-runners.md](ci-runners.md#hosted-parity))
+run every harness hosted runners can run, but file no `parity-regression` issues.
 `tools/ci/parity_issues.py` then compares the results with the previous audit
 (`.local/parity-runner/audit.json` in the runner's checkout):
 

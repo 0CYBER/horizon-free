@@ -1,10 +1,16 @@
 name: game build
-# Builds the game for every platform from `ref`: the Java exporters, then Linux and the Linux server, Windows x64
-# and ARM64 on GitHub, and macOS on the Mac mini's runner with a 1500-frame offscreen run of a new world (smoke-test.json): Apple
-# Silicon, and Intel cross-built there for x86_64-apple-darwin and checked under Rosetta 2 (#1161). Called by
-# nightly-build.yml (the Nightly, which release.yml starts), always from main's copy of this file: the caller's
-# commit, never the one being built. It holds no secrets: signing the checksums is the callers' own job,
-# which never runs what this one built. See docs/release-flow.md.
+# Builds the game for every platform from `ref` on GitHub's runners: the Java exporters, then Linux and the Linux
+# server, Windows x64 and ARM64, and macOS: Apple Silicon, and Intel cross-built there for x86_64-apple-darwin and
+# checked under Rosetta 2 (#1161), both signed ad hoc. Then the Linux build draws a new world offscreen for 1500
+# frames (smoke-test.json). Called by nightly-build.yml (the Nightly, which release.yml starts), always from main's
+# copy of this file: the caller's commit, never the one being built.
+# Two jobs need the maintainers' vanilla data: `exporters` (the pinned jars) and `smoke` (resources prepared from
+# them). Only they receive its two secrets, and they take the data by hosted parity's rules
+# (docs/ci-runners.md#hosted-parity): `plan` first checks that `ref` is main's own commit or one a dry-run/* branch
+# holds; the one step that holds a secret is hosted parity's, line for line (tests/test_ci_parity_fuzz.py); no
+# cache is read or written there and no Cargo runs there; only our exporter classes and the smoke report leave them.
+# No job holds a signing key: signing the checksums is the callers' own job, which never runs what this one built.
+# See docs/release-flow.md.
 on:
   workflow_call:
     inputs:
@@ -22,22 +28,23 @@ on:
         default: ''
       trusted:
         # No caller passes true today: release.yml starts nightly-build.yml, which passes false here and for
-        # developer_id. With false, the build never runs on the release runner and never saves the Rust cache (its
-        # key is its own anyway). Mac jobs, true or false, don't read machine-shared caches or cargo configuration
-        # from outside the checkout (tools/ci/cargo_isolation.py; tests/test_nightly.py pins all of it).
+        # developer_id. With false, the build never saves the Rust cache (its key is its own anyway).
         description: The source is main (a release); false for anything else (a nightly)
         type: boolean
         default: false
       developer_id:
         description: Sign the macOS programs with Developer ID and notarize the zip (the runner's keychain)
         type: boolean
-        default: true
+        # Hosted Macs have no keychain with the identity, so a caller has to ask for it.
+        default: false
+    secrets:
+      # The maintainers' vanilla data (docs/ci-runners.md#hosted-parity), for `exporters` and `smoke` only.
+      VANILLA_DATA_DEPLOY_KEY:
+        required: false
+      VANILLA_DATA_PASSPHRASE:
+        required: false
 permissions:
   contents: read
-env:
-  # The Mac compiles' class in the turns at compiling on the self-hosted Mac (tools/compile_lock.py), also for
-  # tools/ci/vanilla-data.sh's preparer build. Elsewhere the turn is a no-op.
-  HORIZON_COMPILE_LOCK_ROLE: build
 jobs:
   wasm-std:
     # One shared std member, built without credentials or shared caches. Its symbol names don't depend on the host
@@ -67,81 +74,242 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  exporters:
-    # This runner holds the maintainer's own pinned Minecraft jars. Only our classes leave it. An untrusted build
-    # goes to the Mac mini's nightly runner (macOS + horizon-nightly: ludovics-mac-mini-nightly, beside the one that
-    # runs pull requests' parity jobs, so a nightly never waits behind their queue), never the release runner
-    # (MAC_RUNNER: ludovics-mac-mini-release) nor parity-main's.
-    runs-on: ${{ inputs.trusted && vars.MAC_RUNNER || fromJSON('["self-hosted", "macOS", "horizon-nightly"]') }}
-    # Three full preparations (two isolated, one batched) besides the compile, and up to 60 min of waiting for turns
-    # at compiling on the Mac (tools/compile_lock.py), shared by the job's compiles.
-    timeout-minutes: 150
-    env:
-      # An empty RUSTC_WRAPPER also overrides a build.rustc-wrapper in any cargo config. The variables cargo_isolation.py
-      # refuses may be set here only empty.
-      RUSTC_WRAPPER: ''
-      RUSTC_WORKSPACE_WRAPPER: ''
+  # Whether the vanilla data's secrets were passed (only that, never a value), the default branch's commit whose fetch
+  # script the data jobs run, and that `ref` is one they may run beside the data: main's own commit, or one a
+  # dry-run/* branch holds (only people with push rights create those: nightly.py's off-main dry run). Without the
+  # secrets, or for any other commit, it fails and nothing is built: no exporters and no smoke test, no Nightly.
+  plan:
+    name: vanilla data plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      java: ${{ steps.java.outputs.java }}
+      trusted: ${{ steps.trusted.outputs.sha }}
+    steps:
+      # As hosted parity's plan job, line for line.
+      - name: Access to the vanilla data
+        id: access
+        env:
+          SET: ${{ secrets.VANILLA_DATA_DEPLOY_KEY != '' && secrets.VANILLA_DATA_PASSPHRASE != '' }}
+        run: echo "data=$SET" >> "$GITHUB_OUTPUT"
+      - name: No run without the data
+        env:
+          DATA: ${{ steps.access.outputs.data }}
+        run: |
+          [ "$DATA" = true ] || { echo "::error::no access to the vanilla data: no exporters and no smoke test"; exit 1; }
+      - name: The commit of the trusted scripts
+        id: trusted
+        if: steps.access.outputs.data == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # The branch by its explicit ref: a tag or another ref of the same name never stands in for it.
+          [[ "$DEFAULT" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::bad default branch name"; exit 1; }
+          ref="repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT"
+          sha=$(gh api "$ref" --jq 'select(.object.type == "commit") | .object.sha')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit for heads/$DEFAULT"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/ci/fetch-vanilla-data.sh?ref=$sha" --silent ||
+            { echo "::error::no tools/ci/fetch-vanilla-data.sh on $DEFAULT"; exit 1; }
+          sealed=true
+          if ! gh api "repos/$GITHUB_REPOSITORY/contents/tools/ci/sealed-cache.sh?ref=$sha" --silent 2> /dev/null; then
+            sealed=false
+            echo "::warning::no tools/ci/sealed-cache.sh on $DEFAULT: no sealed cache this run"
+          fi
+          { echo "sha=$sha"; echo "sealed=$sealed"; } >> "$GITHUB_OUTPUT"
+      # Main's commit (what every Nightly builds), or an off-main dry run's (tools/ci/nightly.py `off_main_base`),
+      # asked of the API by SHA: no checkout, nothing of `ref` runs here.
+      - name: The commit to build, on main or a dry-run/* branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+          MAIN: ${{ steps.trusted.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::ref is not a full commit"; exit 1; }
+          # holds BRANCH_SHA: ref is that commit or an ancestor of it.
+          holds() {
+            local status
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$REF...$1?per_page=1" --jq .status) || return 1
+            [ "$status" = identical ] || [ "$status" = ahead ]
+          }
+          if holds "$MAIN"; then echo "main holds ${REF:0:9}"; exit 0; fi
+          heads=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/dry-run/" \
+            --jq '.[] | select(.object.type == "commit") | .object.sha')
+          for sha in $heads; do
+            if holds "$sha"; then echo "a dry-run/* branch holds ${REF:0:9}"; exit 0; fi
+          done
+          echo "::error::${REF:0:9} is on neither main nor a dry-run/* branch: it gets no vanilla data"
+          exit 1
+      - name: The JDK, for the data jobs
+        id: java
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          lock=$(gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/research-lock.json?ref=$REF")
+          java=$(sed -n 's/.*"java_major": *\([0-9]*\).*/\1/p' <<< "$lock" | head -1)
+          [[ "$java" =~ ^[0-9]+$ ]] || { echo "::error::no java_major in research-lock.json"; exit 1; }
+          echo "java=$java" >> "$GITHUB_OUTPUT"
+
+  # The preparer (horizon-prepare), built from `ref` with no secret, no data and no cache, as parity-fuzz builds
+  # it: the data jobs run this program and build nothing, so no build script runs beside the maintainers' files.
+  preparer:
+    name: preparer (no secret, no data)
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-          clean: true
+      - id: rust
+        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
         with:
-          toolchain: stable
-      - name: A fresh cargo home and no cargo configuration from outside the checkout
-        # The guard comes from this workflow's commit (GITHUB_WORKFLOW_SHA: the caller's, whose ./ copy of this file
-        # runs), never from the checkout it checks, which may be an older commit without it. It is fetched into a new
-        # folder and run by the system's own curl and Python (curl -q: no curlrc; python3 -I -S: no environment, no
-        # site), and the step passes only when its last line says it finished.
+          toolchain: ${{ steps.rust.outputs.version }}
+      - name: The preparer
         run: |
           set -euo pipefail
-          [ -x /usr/bin/python3 ] || { echo "::error::/usr/bin/python3 is missing"; exit 1; }
-          dir="$(/usr/bin/mktemp -d "$RUNNER_TEMP/workflow-tools.XXXXXX")"
-          url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_WORKFLOW_SHA/tools/ci/cargo_isolation.py"
-          /usr/bin/curl -q --fail --silent --show-error --proto '=https' --proto-redir '=https' --max-redirs 0 \
-            --noproxy '*' --max-time 60 --retry 5 -o "$dir/cargo_isolation.py" "$url"
-          out="$(/usr/bin/python3 -I -S "$dir/cargo_isolation.py" "$GITHUB_WORKSPACE")" || { printf '%s\n' "$out"; exit 1; }
-          printf '%s\n' "$out"
-          [ "${out##*$'\n'}" = "cargo isolation: clean" ] || { echo "::error::the cargo guard did not finish"; exit 1; }
-      - run: bash tools/ci/runner-env.sh
+          cargo build --release --locked -p horizon-prepare
+          mkdir "$RUNNER_TEMP/built"
+          cp target/release/horizon-prepare "$RUNNER_TEMP/built/"
+      # Not named horizon-*: the callers' sign and publish jobs take every horizon-* artifact as a release file.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preparer-built
+          path: ${{ runner.temp }}/built/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Our exporters, compiled and validated against the pinned jars of the vanilla data (see the top of the file):
+  # before the step with a secret the runner has only pinned actions' work (the JDK) and no file of `ref`, of
+  # another job or of a cache. Only our classes and their manifest leave this runner.
+  exporters:
+    needs: [plan, preparer]
+    runs-on: ubuntu-24.04
+    # Four full preparations (two isolated, two batched) besides the compile: 252 s on 4 cores (Detroit, 2026-12-10).
+    timeout-minutes: 45
+    env:
+      DATASET: 26.3-linux-x64
+    steps:
+      - name: Folders for the data, outside the checkout
+        run: |
+          {
+            echo "HORIZON_SHARED_SOURCE=$RUNNER_TEMP/vanilla/shared-local"
+            echo "HORIZON_PREPARED_CACHE=$RUNNER_TEMP/vanilla/prepared"
+            echo "PARITY_SHARED=$RUNNER_TEMP/vanilla/parity-shared"
+            echo "VANILLA_DATA_CACHE=$RUNNER_TEMP/vanilla-encrypted"
+            echo "SEALED=$RUNNER_TEMP/sealed"
+            echo "UNSEALED=$RUNNER_TEMP/unsealed"
+            # The oracle shim's memo of JDK file hashes, guarded by this machine's stat data (tools/parity_shim.py):
+            # never sealed, restored or placed.
+            echo "RUNTIME_MEMO=$GITHUB_WORKSPACE/.local/parity-runner/runtime-memo"
+            # This run's harness logs: one restored from an earlier run would read as this run's (a first-run log as
+            # an unfinished retry).
+            echo "PARITY_LOGS=$GITHUB_WORKSPACE/.local/parity-runner/logs"
+          } >> "$GITHUB_ENV"
+      # The JDK, by a pinned action, before anything of the tested commit is on the runner.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ needs.plan.outputs.java }}
+      # The plan job's value comes from the tested tree: checked, though the action above has already read it.
+      - name: The plan's JDK is a number
         env:
-          # Nightly, dry-run and release Mac jobs don't read machine-shared caches: no sccache, and a fresh cargo home
-          # per run (rustup's toolchains stay the machine's).
-          HORIZON_NO_SCCACHE: '1'
-      - run: bash tools/ci/vanilla-data.sh
-      - name: The preparer, compiled in its turn
-        shell: bash
-        # target/ is gone after the clean checkout, and vanilla-data.sh builds the preparer only when it prepares
-        # afresh. Its own step, exec'd, so a cancelled job's signals reach the turn's holder (tools/compile_lock.py).
+          JAVA_MAJOR: ${{ needs.plan.outputs.java }}
         run: |
-          [ -f tools/ci/compile-lock.sh ] || { echo "  compile lock: this ref has no tools/ci/compile-lock.sh: compiling without a turn"; exec cargo build --release --locked -p horizon-prepare; }
-          exec bash tools/ci/compile-lock.sh build -- cargo build --release --locked -p horizon-prepare
+          [[ "$JAVA_MAJOR" =~ ^[0-9]+$ ]] || { echo "::error::the plan's JDK is not what it computes"; exit 1; }
+      - name: Fetch the vanilla data
+        id: fetch
+        shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+        env:
+          VANILLA_DATA_DEPLOY_KEY: ${{ secrets.VANILLA_DATA_DEPLOY_KEY }}
+          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+          TRUSTED_SHA: ${{ needs.plan.outputs.trusted }}
+          BASH_ENV: ''
+          ENV: ''
+        run: |
+          # The trusted script in a fixed environment (see the run job's comment).
+          export PATH=/usr/bin:/bin
+          unset BASH_ENV ENV CDPATH
+          if [ -w /usr/bin ] || [ -w /bin ]; then echo "::error::/usr/bin is writable: no step with a secret"; exit 1; fi
+          [[ "$TRUSTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no trusted commit"; exit 1; }
+          private=$(mktemp -d /tmp/trusted.XXXXXXXX)
+          trap 'rm -rf "$private"' EXIT
+          mkdir "$private/home"
+          api() {  # api ACCEPT PATH FILE; the token goes on stdin, never on a command line
+            printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
+              env -i HOME="$private/home" PATH=/usr/bin:/bin curl -q -fsS --proto =https --retry 3 --max-time 120 -K - \
+                -H "Accept: $1" -o "$3" "https://api.github.com/repos/$GITHUB_REPOSITORY/$2"
+          }
+          # verified FILE ID: FILE is not empty and its git blob id, sha1 of "blob <length>\0" and its bytes, is ID.
+          verified() {
+            [[ "$2" =~ ^[0-9a-f]{40}$ ]] && [ -s "$1" ] &&
+              [ "$({ printf 'blob %d\0' "$(stat -c %s "$1")"; cat "$1"; } | sha1sum | cut -c1-40)" = "$2" ]
+          }
+          # fetched NAME: tools/ci/NAME at the trusted commit into the private folder, its bytes checked against the
+          # blob id the API names for that path at that commit, asked for separately.
+          fetched() {
+            api application/vnd.github+json "contents/tools/ci/$1?ref=$TRUSTED_SHA" "$private/$1.json" &&
+              api application/vnd.github.raw "contents/tools/ci/$1?ref=$TRUSTED_SHA" "$private/$1" &&
+              verified "$private/$1" "$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha"])' \
+                "$private/$1.json" 2> /dev/null)"
+          }
+          isolated() {
+            local secrets=$1 name extra=()
+            shift
+            while [ "$1" != -- ]; do extra+=("$1"); shift; done
+            shift
+            for name in $secrets; do printf '%s\0' "${!name}"; done |
+              env -i PATH=/usr/bin:/bin HOME="$private/home" GITHUB_WORKSPACE="$GITHUB_WORKSPACE" RUNNER_TEMP="$RUNNER_TEMP" \
+                GITHUB_OUTPUT="$GITHUB_OUTPUT" "${extra[@]}" bash --noprofile --norc -c \
+                'for name in $1; do IFS= read -r -d "" "$name"; export "$name"; done; shift; exec bash --noprofile --norc "$@"' \
+                isolated "$secrets" "$@"
+          }
+          fetched fetch-vanilla-data.sh || {
+            echo "::error::tools/ci/fetch-vanilla-data.sh at $TRUSTED_SHA did not download, or is not the blob the API" \
+              "names: no data, the shard stops"
+            exit 1
+          }
+          isolated "VANILLA_DATA_DEPLOY_KEY VANILLA_DATA_PASSPHRASE" VANILLA_DATA_CACHE="$VANILLA_DATA_CACHE" -- \
+            "$private/fetch-vanilla-data.sh" "$HORIZON_SHARED_SOURCE" "$DATASET"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preparer-built
+          path: ${{ runner.temp }}/built
       - name: Compile and validate original exporters against the pinned jars
-        shell: bash
         run: |
           set -euo pipefail
-          # Compiled here, never taken from the runner's shared preparations: pull requests' parity jobs
-          # write those (vanilla-data.sh links .local/exporters to them).
-          rm -rf .local/exporters
-          bundle=$(target/release/horizon-prepare compile-exporters --root "$PWD" | tail -1)
+          preparer="$RUNNER_TEMP/built/horizon-prepare"
+          chmod +x "$preparer"
+          # The data, linked from outside the checkout as tools/ci/vanilla-data.sh links it.
+          mkdir -p .local
+          for name in minecraft tools; do
+            [ ! -e "$HORIZON_SHARED_SOURCE/$name" ] || ln -sfn "$HORIZON_SHARED_SOURCE/$name" ".local/$name"
+          done
+          bundle=$("$preparer" compile-exporters --root "$PWD" | tail -1)
           mkdir -p exporters
           cp -R "$bundle/server" "$bundle/client" "$bundle/manifest.json" exporters/
           # Only our classes and their manifest leave this runner.
-          stray=$(find exporters -type f ! -path exporters/manifest.json \
-            ! \( -name '*.class' \( -path 'exporters/server/dev/horizonlab/parity/*' -o -path 'exporters/client/dev/horizonlab/parity/*' \) \))
+          stray=$(find exporters ! -type d ! -path exporters/manifest.json \
+            ! \( -type f -name '*.class' \( -path 'exporters/server/dev/horizonlab/parity/*' -o -path 'exporters/client/dev/horizonlab/parity/*' \) \))
           [ -z "$stray" ] || { echo "::error::not one of our classes: $stray"; exit 1; }
-          python3 tools/check_prepare_exporters.py --binary target/release/horizon-prepare
+          python3 tools/check_prepare_exporters.py --binary "$preparer"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: original-exporters
           path: exporters/
           if-no-files-found: error
           retention-days: 3
-      - name: The run's cargo home removed
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/cargo-home"
 
   polytone-windows:
     # The Polytone path regressions (#18051): resource paths joined with `\` list nothing on Windows. A job of its own
@@ -216,22 +384,24 @@ jobs:
             # The ARM64 runner builds and runs native ARM64 executables; keep the C runtime in the archive.
             rustflags: -C target-feature=+crt-static
           - name: macos
+            os: macos-15
             mac: true
             dir: horizon-macos-arm64
             asset: horizon-macos-arm64.zip
-          # Intel Macs: built on the same runner for another target; its checks and smoke test run the x86_64
-          # programs under Rosetta 2.
+          # Intel Macs: built on the same Apple Silicon runner for another target, as launcher.yml builds the
+          # launcher; its checks run the x86_64 programs under Rosetta 2.
           - name: macos-x64
+            os: macos-15
             mac: true
             target: x86_64-apple-darwin
             dir: horizon-macos-x64
             asset: horizon-macos-x64.zip
-    runs-on: ${{ matrix.mac && (inputs.trusted && vars.MAC_RUNNER || fromJSON('["self-hosted", "macOS", "horizon-nightly"]')) || matrix.os }}
+    runs-on: ${{ matrix.os }}
     # Notarizing the zip can take a few minutes. The hosted Windows and Linux release builds alone took 35–40 min
     # on 2026-11-18 (run 44227464218), past the old 40. Windows x64 took 76-77 min on 2026-11-19/20 with the Polytone
-    # tests in it (runs 44424401791, 44515830051); they run in `polytone-windows` beside it now. The Mac legs also wait
-    # up to 60 min in all for their turns at compiling (tools/compile_lock.py), and build without a compiler cache.
-    timeout-minutes: ${{ matrix.mac && 180 || startsWith(matrix.name, 'windows') && 90 || 75 }}
+    # tests in it (runs 44424401791, 44515830051); they run in `polytone-windows` beside it now. The Mac legs build
+    # cold on GitHub's 3-core Macs: the SDK's macOS leg, a bigger build, took 66 min there (run 45061110667).
+    timeout-minutes: ${{ matrix.mac && 120 || startsWith(matrix.name, 'windows') && 90 || 75 }}
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
       # The release's version, built in (horizon_core::release): --version, user agents, crash reports and
@@ -241,9 +411,6 @@ jobs:
       HORIZON_NIGHTLY: ${{ inputs.nightly }}
       # Where cargo puts the programs: target/release, or target/<target>/release for another target.
       BIN: ${{ matrix.target && format('target/{0}/release', matrix.target) || 'target/release' }}
-      # As in `exporters`.
-      RUSTC_WRAPPER: ''
-      RUSTC_WORKSPACE_WRAPPER: ''
     defaults:
       run:
         shell: bash
@@ -252,10 +419,6 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-          # Always from a clean checkout, the Mac mini's runner too: its work folder is shared with pull requests'
-          # parity jobs, and nothing they leave (target/, an untracked .cargo/config.toml, a build script's output)
-          # may end up in a release. target/ is rebuilt from scratch; .local/ is relinked by vanilla-data.sh, which
-          # keeps its preparations outside the checkout.
           clean: true
       - id: rust
         run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
@@ -263,22 +426,6 @@ jobs:
         with:
           toolchain: ${{ steps.rust.outputs.version }}
           targets: ${{ matrix.target }}
-      - name: A fresh cargo home and no cargo configuration from outside the checkout
-        if: runner.environment == 'self-hosted'
-        # The guard comes from this workflow's commit (GITHUB_WORKFLOW_SHA: the caller's, whose ./ copy of this file
-        # runs), never from the checkout it checks, which may be an older commit without it. It is fetched into a new
-        # folder and run by the system's own curl and Python (curl -q: no curlrc; python3 -I -S: no environment, no
-        # site), and the step passes only when its last line says it finished.
-        run: |
-          set -euo pipefail
-          [ -x /usr/bin/python3 ] || { echo "::error::/usr/bin/python3 is missing"; exit 1; }
-          dir="$(/usr/bin/mktemp -d "$RUNNER_TEMP/workflow-tools.XXXXXX")"
-          url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_WORKFLOW_SHA/tools/ci/cargo_isolation.py"
-          /usr/bin/curl -q --fail --silent --show-error --proto '=https' --proto-redir '=https' --max-redirs 0 \
-            --noproxy '*' --max-time 60 --retry 5 -o "$dir/cargo_isolation.py" "$url"
-          out="$(/usr/bin/python3 -I -S "$dir/cargo_isolation.py" "$GITHUB_WORKSPACE")" || { printf '%s\n' "$out"; exit 1; }
-          printf '%s\n' "$out"
-          [ "${out##*$'\n'}" = "cargo isolation: clean" ] || { echo "::error::the cargo guard did not finish"; exit 1; }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.environment == 'github-hosted' && !matrix.musl
         with:
@@ -290,15 +437,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
       - name: Build the official game, horizon-ctl, horizon-prepare and horizon-server
         if: ${{ !matrix.musl }}
-        run: |
-          # Turns at compiling on the self-hosted Mac (tools/compile_lock.py), exec'd so a cancelled job's signals
-          # reach the turn's holder.
-          lock=""
-          if [ "${{ matrix.mac }}" = true ]; then
-            if [ -f tools/ci/compile-lock.sh ]; then lock="bash tools/ci/compile-lock.sh build --"
-            else echo "  compile lock: this ref has no tools/ci/compile-lock.sh: compiling without a turn"; fi
-          fi
-          exec $lock cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} -p horizon-official --bin horizon-official -p horizon-client-lib --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
+        run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} -p horizon-official --bin horizon-official -p horizon-client-lib --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
       - name: The official game is the game players get, under its name
         # horizon-official: horizon-client's game with Horizon's own parts plugged in (docs/layers.md, "How a
         # Horizon crate plugs in"). Everything below, the launcher and players know it as horizon-client.
@@ -323,6 +462,15 @@ jobs:
           python tools/check_pe_arch.py "${{ matrix.pe_arch }}" \
             "$BIN/horizon-client${{ matrix.exe }}" "$BIN/horizon-ctl${{ matrix.exe }}" \
             "$BIN/horizon-prepare${{ matrix.exe }}" "$BIN/horizon-server${{ matrix.exe }}"
+      - name: Signed ad hoc
+        # Every Nightly (no Developer ID): each program gets an ad hoc signature, the Intel build's as well as Apple
+        # Silicon's (whose linker signs arm64 programs ad hoc anyway). Before the checks below, which run them signed.
+        if: runner.os == 'macOS' && !(vars.MACOS_SIGN_IDENTITY != '' && inputs.developer_id)
+        run: |
+          for binary in horizon-client horizon-ctl horizon-prepare horizon-server; do
+            codesign --force --sign - --identifier "dev.horizon.${binary#horizon-}" "$BIN/$binary"
+            codesign --verify --strict --verbose=2 "$BIN/$binary"
+          done
       - name: The signing keychain, unlocked
         if: runner.os == 'macOS' && vars.MACOS_SIGN_IDENTITY != '' && inputs.developer_id
         env:
@@ -376,45 +524,6 @@ jobs:
             echo "$out"
             [[ "$out" == "$binary $HORIZON_VERSION" ]] || { echo "::error::expected $binary $HORIZON_VERSION"; exit 1; }
           done
-      - name: Tools from the runner
-        if: runner.environment == 'self-hosted'
-        env:
-          HORIZON_NO_SCCACHE: '1' # as in `exporters`
-        run: bash tools/ci/runner-env.sh
-      - name: Resources prepared from the runner's own Minecraft
-        if: runner.environment == 'self-hosted'
-        run: bash tools/ci/vanilla-data.sh
-      - name: The game runs (offscreen, a new world, 1500 frames)
-        if: runner.environment == 'self-hosted'
-        run: |
-          set -euo pipefail
-          # From a scratch folder: the game keeps its saves and options in the folder it starts in.
-          home="$RUNNER_TEMP/horizon-smoke"
-          rm -rf "$home" && mkdir -p "$home"
-          version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' research-lock.json | head -1)
-          client="$PWD/$BIN/horizon-client"
-          resources="$PWD/.local/horizon-client/$version"
-          (cd "$home" && HORIZON_HOME="$home" HORIZON_NO_AUDIO=1 "$client" --resources "$resources" --offscreen \
-            --world smoke --seed 1 --render-distance 4 --world-frames 1500 --timeout-seconds 180 \
-            --smoke-report "$home/smoke.json" > "$home/client.log" 2>&1) || { tail -40 "$home/client.log"; exit 1; }
-          python3 - "$home/smoke.json" <<'EOF'
-          import json, sys
-          report = json.load(open(sys.argv[1]))
-          print(json.dumps(report))
-          if report.get("error") is not None or report.get("frames", 0) < 1500 or not report.get("chunks") \
-                  or not report.get("meshed_sections") or not report.get("player"):
-              sys.exit("the smoke run did not draw a world")
-          EOF
-          # Published with the release; the publish job checks it again before it publishes anything.
-          cp "$home/smoke.json" "$RUNNER_TEMP/smoke-test.json"
-      # One smoke-test.json per build, the Apple Silicon one's; the Intel build must pass its own run too.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.environment == 'self-hosted' && !matrix.target
-        with:
-          name: smoke-test.json
-          path: ${{ runner.temp }}/smoke-test.json
-          if-no-files-found: error
-          retention-days: 3
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: original-exporters
@@ -426,12 +535,6 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work \
             -e HORIZON_VERSION -e HORIZON_NIGHTLY \
             rust:alpine3.22 sh tools/ci/build-musl.sh
-      - name: The packaging tool, compiled in its turn
-        if: matrix.mac
-        # What `Package` compiles on the Mac, compiled here first, so that step's cargo run only runs it.
-        run: |
-          [ -f tools/ci/compile-lock.sh ] || { echo "  compile lock: this ref has no tools/ci/compile-lock.sh: compiling without a turn"; exec cargo build --locked -p xtask; }
-          exec bash tools/ci/compile-lock.sh build -- cargo build --locked -p xtask
       - name: Package
         if: ${{ !matrix.musl }}
         run: |
@@ -457,6 +560,12 @@ jobs:
                fi ;;
           esac
           ls -l "${{ matrix.asset }}"
+      - name: The packaged programs keep their signatures
+        if: runner.os == 'macOS'
+        run: |
+          for binary in horizon-client horizon-ctl horizon-prepare horizon-server; do
+            codesign --verify --strict "dist/${{ matrix.dir }}/$binary"
+          done
       - name: Notarized
         # A zip of programs can't be stapled: Gatekeeper asks Apple the first time each one runs.
         if: runner.os == 'macOS' && vars.MACOS_SIGN_IDENTITY != '' && inputs.developer_id
@@ -496,7 +605,133 @@ jobs:
       - name: The signing keychain, locked again
         if: always() && runner.os == 'macOS' && vars.MACOS_SIGN_IDENTITY != '' && inputs.developer_id
         run: packaging/macos/keychain.sh lock
-      - name: The run's cargo home removed
-        if: always() && runner.environment == 'self-hosted'
-        run: rm -rf "$RUNNER_TEMP/cargo-home"
 
+  # The release smoke test (smoke-test.json, which the callers' publish job checks before it publishes anything): the
+  # Linux build draws a new world offscreen for 1500 frames on the CPU (Xvfb and Mesa's software Vulkan), with
+  # resources its own preparer makes from the vanilla data, taken as in `exporters`. No Cargo runs here, and only
+  # the smoke report leaves the runner. The Mac builds no longer draw a world: GitHub's runners have no data of
+  # their own, and the data's secret steps run on Linux only.
+  # On 4 cores the world took 105 s to draw 1500 frames (Detroit, 2026-12-10); game_smoke.sh allows 600.
+  smoke:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DATASET: 26.3-linux-x64
+      # Test runs never reach the telemetry server: no live-count ping, no uploads (docs/telemetry.md).
+      HORIZON_TELEMETRY_URL: "off"
+    steps:
+      - name: Folders for the data, outside the checkout
+        run: |
+          {
+            echo "HORIZON_SHARED_SOURCE=$RUNNER_TEMP/vanilla/shared-local"
+            echo "HORIZON_PREPARED_CACHE=$RUNNER_TEMP/vanilla/prepared"
+            echo "PARITY_SHARED=$RUNNER_TEMP/vanilla/parity-shared"
+            echo "VANILLA_DATA_CACHE=$RUNNER_TEMP/vanilla-encrypted"
+            echo "SEALED=$RUNNER_TEMP/sealed"
+            echo "UNSEALED=$RUNNER_TEMP/unsealed"
+            # The oracle shim's memo of JDK file hashes, guarded by this machine's stat data (tools/parity_shim.py):
+            # never sealed, restored or placed.
+            echo "RUNTIME_MEMO=$GITHUB_WORKSPACE/.local/parity-runner/runtime-memo"
+            # This run's harness logs: one restored from an earlier run would read as this run's (a first-run log as
+            # an unfinished retry).
+            echo "PARITY_LOGS=$GITHUB_WORKSPACE/.local/parity-runner/logs"
+          } >> "$GITHUB_ENV"
+      # The JDK, by a pinned action, before anything of the tested commit is on the runner.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ needs.plan.outputs.java }}
+      # The plan job's value comes from the tested tree: checked, though the action above has already read it.
+      - name: The plan's JDK is a number
+        env:
+          JAVA_MAJOR: ${{ needs.plan.outputs.java }}
+        run: |
+          [[ "$JAVA_MAJOR" =~ ^[0-9]+$ ]] || { echo "::error::the plan's JDK is not what it computes"; exit 1; }
+      - name: Fetch the vanilla data
+        id: fetch
+        shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+        env:
+          VANILLA_DATA_DEPLOY_KEY: ${{ secrets.VANILLA_DATA_DEPLOY_KEY }}
+          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+          TRUSTED_SHA: ${{ needs.plan.outputs.trusted }}
+          BASH_ENV: ''
+          ENV: ''
+        run: |
+          # The trusted script in a fixed environment (see the run job's comment).
+          export PATH=/usr/bin:/bin
+          unset BASH_ENV ENV CDPATH
+          if [ -w /usr/bin ] || [ -w /bin ]; then echo "::error::/usr/bin is writable: no step with a secret"; exit 1; fi
+          [[ "$TRUSTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no trusted commit"; exit 1; }
+          private=$(mktemp -d /tmp/trusted.XXXXXXXX)
+          trap 'rm -rf "$private"' EXIT
+          mkdir "$private/home"
+          api() {  # api ACCEPT PATH FILE; the token goes on stdin, never on a command line
+            printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
+              env -i HOME="$private/home" PATH=/usr/bin:/bin curl -q -fsS --proto =https --retry 3 --max-time 120 -K - \
+                -H "Accept: $1" -o "$3" "https://api.github.com/repos/$GITHUB_REPOSITORY/$2"
+          }
+          # verified FILE ID: FILE is not empty and its git blob id, sha1 of "blob <length>\0" and its bytes, is ID.
+          verified() {
+            [[ "$2" =~ ^[0-9a-f]{40}$ ]] && [ -s "$1" ] &&
+              [ "$({ printf 'blob %d\0' "$(stat -c %s "$1")"; cat "$1"; } | sha1sum | cut -c1-40)" = "$2" ]
+          }
+          # fetched NAME: tools/ci/NAME at the trusted commit into the private folder, its bytes checked against the
+          # blob id the API names for that path at that commit, asked for separately.
+          fetched() {
+            api application/vnd.github+json "contents/tools/ci/$1?ref=$TRUSTED_SHA" "$private/$1.json" &&
+              api application/vnd.github.raw "contents/tools/ci/$1?ref=$TRUSTED_SHA" "$private/$1" &&
+              verified "$private/$1" "$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha"])' \
+                "$private/$1.json" 2> /dev/null)"
+          }
+          isolated() {
+            local secrets=$1 name extra=()
+            shift
+            while [ "$1" != -- ]; do extra+=("$1"); shift; done
+            shift
+            for name in $secrets; do printf '%s\0' "${!name}"; done |
+              env -i PATH=/usr/bin:/bin HOME="$private/home" GITHUB_WORKSPACE="$GITHUB_WORKSPACE" RUNNER_TEMP="$RUNNER_TEMP" \
+                GITHUB_OUTPUT="$GITHUB_OUTPUT" "${extra[@]}" bash --noprofile --norc -c \
+                'for name in $1; do IFS= read -r -d "" "$name"; export "$name"; done; shift; exec bash --noprofile --norc "$@"' \
+                isolated "$secrets" "$@"
+          }
+          fetched fetch-vanilla-data.sh || {
+            echo "::error::tools/ci/fetch-vanilla-data.sh at $TRUSTED_SHA did not download, or is not the blob the API" \
+              "names: no data, the shard stops"
+            exit 1
+          }
+          isolated "VANILLA_DATA_DEPLOY_KEY VANILLA_DATA_PASSPHRASE" VANILLA_DATA_CACHE="$VANILLA_DATA_CACHE" -- \
+            "$private/fetch-vanilla-data.sh" "$HORIZON_SHARED_SOURCE" "$DATASET"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Screen packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libasound2t64 libudev1 \
+            mesa-vulkan-drivers libvulkan1 xvfb x11-utils libx11-6 libxcursor1 libxrandr2 libxi6 libxinerama1 \
+            libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 > /dev/null
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          [ -n "$icd" ] || { echo "::error::no lavapipe driver file"; exit 1; }
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: horizon-linux-x86_64.tar.gz
+          path: ${{ runner.temp }}/linux
+      - name: The Linux build, unpacked
+        run: tar xzf "$RUNNER_TEMP/linux/horizon-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/linux"
+      # The resources, prepared here from the data by the build's own preparer: no Cargo build beside the data.
+      - name: Vanilla data, and resources prepared by the build's preparer
+        run: HORIZON_PREPARE_BINARY="$RUNNER_TEMP/linux/horizon-linux-x86_64/horizon-prepare" bash tools/ci/vanilla-data.sh
+      - name: The game runs (offscreen, a new world, 1500 frames)
+        env:
+          BIN: ${{ runner.temp }}/linux/horizon-linux-x86_64
+        run: bash tools/ci/game_smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-test.json
+          path: ${{ runner.temp }}/smoke-test.json
+          if-no-files-found: error
+          retention-days: 3

@@ -14,7 +14,7 @@ we have to the max") every job that can runs on our own machines, and GitHub's p
 | `playhorizon-light-1`…`-12` | playhorizon (partner's server, 8 vCPU) | `horizon-light`, `playhorizon-light` | The bots that run main's own scripts: `pr labels`, `overlap note`, `cancel-on-close`, `claim command`, `triage command`, `mojang republish`, `nightly build`'s `answer`, and `checks`' `parity-scope` |
 | `playhorizon-ci-1`, `playhorizon-ci-2` | playhorizon | `playhorizon-ci` | Nothing routed since 2026-11-03 (they took `checks` of this repository's own pull requests with the old `SELF_HOSTED_CI=all`) |
 | `playhorizon-horizon` | playhorizon | `horizon-game` | Parity ([release-flow.md](release-flow.md#the-parity-job)) |
-| `ludovics-mac-mini*` | Mac mini | `horizon-game`, `horizon-parity-main`, `horizon-release`, `horizon-nightly` | Parity, parity-main, macOS builds, releases |
+| `ludovics-mac-mini*` | Mac mini, gone since 2026-12 | `horizon-game`, `horizon-parity-main`, `horizon-release`, `horizon-nightly` | Parity, parity-main and the launcher's macOS release builds wait for a Mac; the game's macOS builds run on GitHub's `macos-15` |
 
 ludodesktop (the maintainer's desktop) runs no Horizon CI since 2026-11-17 (his decision): its runners were removed.
 playhorizon's runners are installed by `tools/ci/checks-runners.sh`. Every persistent checkout (playhorizon's, the Mac
@@ -37,8 +37,9 @@ maintainers' vanilla data.
   Not on GitHub's own runners, as the one exception: [hosted parity](#hosted-parity)'s fetch step, on Blacksmith's,
   holds the vanilla data's two secrets. It decides, signs and publishes nothing, and its token only reads.
 - **Release builds**: Linux on `ubuntu-22.04` (players' binaries must link against its older glibc; our Linux
-  machines have newer ones), Windows on `windows-latest` (no Windows machine). macOS builds already run on the Mac
-  mini.
+  machines have newer ones), Windows on `windows-latest` (no Windows machine), macOS on `macos-15` (no Mac since
+  2026-12). The game build's `exporters` and `smoke` jobs hold the vanilla data's two secrets on GitHub's
+  `ubuntu-24.04`, by [hosted parity](#hosted-parity)'s rules ([the game build's data](#the-game-builds-data)).
 
 - **Native Clippy**: `checks` lints `horizon-client --no-default-features`, `horizon-threads`, `horizon-perf-format`,
   `horizon-perf-share` and `horizon-server` on `windows-latest` and `macos-latest`, with all targets and warnings denied.
@@ -281,6 +282,26 @@ gh workflow run parity-hosted.yml --ref <branch> -f full=true                   
   - From main's caches, the builds take seconds, or what a change touches. The cached state serves the probes'
     prebuild and the oracle results' reuse, not the selection: the plan job holds no secret, and its dependency
     lists are still to come from a hosted full run on main.
+
+### The game build's data
+
+`.github/workflows/game-build.yml` (the Nightly's builds) needs the data twice: `exporters` compiles our exporter
+classes against the pinned jars, and `smoke` prepares resources for the Linux build's 1500-frame smoke run. Both run on
+GitHub's own `ubuntu-24.04`, not Blacksmith's, and take the data by the rules above, as the fuzzer's workflow does:
+
+- **Same access.** `plan` asks whether the secrets are set and resolves the default branch's commit (hosted parity's
+  steps, line for line), then checks through the API, by SHA, that the commit to build is main's or one a
+  `dry-run/*` branch holds (what `tools/ci/nightly.py` builds: a Nightly of this repository never holds a merge
+  request's head). Anything else, or no secrets, fails the plan, and nothing is built. The secrets reach the build only
+  from `nightly-build.yml`, by name; the one step that holds them is hosted parity's fetch step, line for line, and
+  the runner has only the JDK's pinned action before it and the checkout right after it.
+- **No cache, no Cargo.** Neither job restores or saves a cache entry. `horizon-prepare` is built by `preparer`, with
+  no secret and no data; `smoke` runs the Linux archive's own. The built commit's preparer, game and Python tools
+  run beside the data, as in hosted parity.
+- **What leaves the runner.** `exporters` uploads only our classes and their manifest (anything else fails the job);
+  `smoke` uploads `smoke-test.json`.
+
+`tests/test_ci_parity_fuzz.py` pins all of it.
 
 ### The fuzzer's workflow
 
