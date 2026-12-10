@@ -200,7 +200,7 @@ impl Game<'_> {
                     if self.world.chunks.contains_key(&column) {
                         continue;
                     }
-                    lod.observe(chunk, self.res.facts());
+                    lod.observe(&chunk, self.res.facts());
                 }
             }
         }
@@ -300,11 +300,11 @@ impl Game<'_> {
             // Unloaded columns first (their summaries are all that remains),
             // then resident ones that left the full-detail area (their
             // sections are held until their summary is drawn), then a few
-            // other resident ones (an edit copies a chunk the worker still
-            // holds). The worker summarizes them.
+            // other resident ones (the snapshot shares sections, so an edit
+            // copies only the touched section). The worker summarizes them.
             horizon_client::spans::time("lod_observe", || {
                 for chunk in &unloaded {
-                    lod.observe(chunk.clone(), self.res.facts());
+                    lod.observe(chunk, self.res.facts());
                 }
                 let mut remaining =
                     horizon_client::lod::OBSERVE_AHEAD.saturating_sub(lod.observing());
@@ -316,7 +316,7 @@ impl Game<'_> {
                     for key in asks {
                         if let Some(chunk) = self.world.chunks.get(&key) {
                             self.lod_observe.remove(&key);
-                            lod.observe(chunk.clone(), self.res.facts());
+                            lod.observe(chunk, self.res.facts());
                             remaining -= 1;
                         }
                     }
@@ -326,7 +326,7 @@ impl Game<'_> {
                 {
                     self.lod_observe.remove(&key);
                     if let Some(chunk) = self.world.chunks.get(&key) {
-                        lod.observe(chunk.clone(), self.res.facts());
+                        lod.observe(chunk, self.res.facts());
                     }
                 }
             });

@@ -2,10 +2,10 @@
 //! Far tiles never enter World, lighting, simulation or the section cave graph.
 use crate::{
     blocks::BlockFacts,
-    chunk::{Chunk, MIN_Y},
+    chunk::{Chunk, MIN_Y, Section, biome_in_sections},
     fast_hash::{FxHashMap, FxHashSet},
     mesher::SectionMesh,
-    streaming::{LodSource, WorkerContext},
+    streaming::{LodSampler, LodSource, WorkerContext},
 };
 pub mod bake;
 pub mod cache;
@@ -1376,11 +1376,15 @@ fn unpack_section_light<'a>(
 }
 
 #[inline]
-fn below_boundary<'a>(chunk: &'a Chunk, sy: usize, buf: &'a mut [u8; 256]) -> BoundaryLight<'a> {
+fn below_boundary<'a>(
+    sections: &'a [Arc<Section>],
+    sy: usize,
+    buf: &'a mut [u8; 256],
+) -> BoundaryLight<'a> {
     if sy == 0 {
         BoundaryLight::Uniform(0)
     } else {
-        match &chunk.sections[sy - 1].light {
+        match &sections[sy - 1].light {
             crate::chunk::Light::Uniform(v) => BoundaryLight::Uniform(*v),
             crate::chunk::Light::Full(a) => BoundaryLight::Slice(&a.as_chunks::<256>().0[15]),
             light => {
@@ -1392,11 +1396,15 @@ fn below_boundary<'a>(chunk: &'a Chunk, sy: usize, buf: &'a mut [u8; 256]) -> Bo
 }
 
 #[inline]
-fn above_boundary<'a>(chunk: &'a Chunk, sy: usize, buf: &'a mut [u8; 256]) -> BoundaryLight<'a> {
-    if sy + 1 >= chunk.sections.len() {
+fn above_boundary<'a>(
+    sections: &'a [Arc<Section>],
+    sy: usize,
+    buf: &'a mut [u8; 256],
+) -> BoundaryLight<'a> {
+    if sy + 1 >= sections.len() {
         BoundaryLight::Uniform(0xF0)
     } else {
-        match &chunk.sections[sy + 1].light {
+        match &sections[sy + 1].light {
             crate::chunk::Light::Uniform(v) => BoundaryLight::Uniform(*v),
             crate::chunk::Light::Full(a) => BoundaryLight::Slice(&a.as_chunks::<256>().0[0]),
             light => {
@@ -1408,12 +1416,16 @@ fn above_boundary<'a>(chunk: &'a Chunk, sy: usize, buf: &'a mut [u8; 256]) -> Bo
 }
 
 #[inline]
-fn below_light_slice<'a>(chunk: &'a Chunk, sy: usize, buf: &'a mut [u8; 256]) -> &'a [u8; 256] {
+fn below_light_slice<'a>(
+    sections: &'a [Arc<Section>],
+    sy: usize,
+    buf: &'a mut [u8; 256],
+) -> &'a [u8; 256] {
     if sy == 0 {
         buf.fill(0);
         buf
     } else {
-        match &chunk.sections[sy - 1].light {
+        match &sections[sy - 1].light {
             crate::chunk::Light::Full(a) => &a.as_chunks::<256>().0[15],
             light => {
                 light.copy_run(15 << 8, buf);
@@ -1424,12 +1436,16 @@ fn below_light_slice<'a>(chunk: &'a Chunk, sy: usize, buf: &'a mut [u8; 256]) ->
 }
 
 #[inline]
-fn above_light_slice<'a>(chunk: &'a Chunk, sy: usize, buf: &'a mut [u8; 256]) -> &'a [u8; 256] {
-    if sy + 1 >= chunk.sections.len() {
+fn above_light_slice<'a>(
+    sections: &'a [Arc<Section>],
+    sy: usize,
+    buf: &'a mut [u8; 256],
+) -> &'a [u8; 256] {
+    if sy + 1 >= sections.len() {
         buf.fill(0xF0);
         buf
     } else {
-        match &chunk.sections[sy + 1].light {
+        match &sections[sy + 1].light {
             crate::chunk::Light::Full(a) => &a.as_chunks::<256>().0[0],
             light => {
                 light.copy_run(0, buf);
@@ -1568,14 +1584,15 @@ fn sweep_nonuniform_light(
 
 #[inline(never)]
 fn summarize_global_section(
-    chunk: &Chunk,
+    sections: &[Arc<Section>],
+    min_y: i32,
     sy: usize,
     kinds: &[u8],
     water: Option<BlockStateId>,
     columns: &mut [Column; 256],
 ) {
-    let section = &chunk.sections[sy];
-    let min = chunk.min_y() + sy as i32 * 16;
+    let section = &sections[sy];
+    let min = min_y + sy as i32 * 16;
     let mut blocks = [0u32; 4096];
     let mut biomes = [0u32; 64];
     let mut below_buf = [0u8; 256];
@@ -1584,16 +1601,16 @@ fn summarize_global_section(
     section.biomes.unpack(&mut biomes);
     let block_layers = blocks.as_chunks::<256>().0;
     if let crate::chunk::Light::Uniform(v) = section.light {
-        let below = below_boundary(chunk, sy, &mut below_buf);
-        let above = above_boundary(chunk, sy, &mut above_buf);
+        let below = below_boundary(sections, sy, &mut below_buf);
+        let above = above_boundary(sections, sy, &mut above_buf);
         sweep_uniform_light(columns, min, &biomes, v, [below, above], |dy, col| {
             resolve_kept(block_layers[dy][col], kinds, water)
         });
     } else {
         let mut light_buf = [0u8; 4096];
         let light_slice = unpack_section_light(&section.light, &mut light_buf);
-        let below = below_light_slice(chunk, sy, &mut below_buf);
-        let above = above_light_slice(chunk, sy, &mut above_buf);
+        let below = below_light_slice(sections, sy, &mut below_buf);
+        let above = above_light_slice(sections, sy, &mut above_buf);
         let light_layers = light_slice.as_chunks::<256>().0;
         sweep_nonuniform_light(
             columns,
@@ -1606,8 +1623,25 @@ fn summarize_global_section(
     }
 }
 
-/// A chunk's 256 columns, summarized section by section on the far-terrain worker.
-pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
+/// The parts of a chunk a queued summary reads: the outer `Chunk` stays
+/// uniquely owned by the chunk map while the worker holds this snapshot.
+struct ObservedChunk {
+    min_y: i32,
+    sections: Box<[Arc<Section>]>,
+}
+
+impl ObservedChunk {
+    fn from_chunk(chunk: &Chunk) -> Self {
+        Self {
+            min_y: chunk.min_y(),
+            sections: chunk.sections.iter().cloned().collect(),
+        }
+    }
+}
+
+/// A column snapshot's 256 columns, summarized section by section on the
+/// far-terrain worker.
+fn summarize_sections(min_y: i32, sections: &[Arc<Section>], kinds: &[u8]) -> Arc<[Column; 256]> {
     let water = water_source(kinds);
     let mut columns: [Column; 256] = std::array::from_fn(|_| Column::default());
     let mut pal_state = [BlockStateId(0); 256];
@@ -1618,8 +1652,7 @@ pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
     let mut below_buf = [0u8; 256];
     let mut above_buf = [0u8; 256];
 
-    let min_y = chunk.min_y();
-    for (sy, section) in chunk.sections.iter().enumerate() {
+    for (sy, section) in sections.iter().enumerate() {
         let min = min_y + sy as i32 * 16;
         let section_blocks = if section.blocks.bits() == 0 {
             match resolve_kept(section.blocks.get(0), kinds, water) {
@@ -1673,8 +1706,8 @@ pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
             SectionBlocks::Empty => continue,
             SectionBlocks::Uniform { state, emission } => {
                 if let crate::chunk::Light::Uniform(v) = section.light {
-                    let below = below_boundary(chunk, sy, &mut below_buf);
-                    let above = above_boundary(chunk, sy, &mut above_buf);
+                    let below = below_boundary(sections, sy, &mut below_buf);
+                    let above = above_boundary(sections, sy, &mut above_buf);
                     let lm = pack_span_light(v, emission);
                     if let Some(biome) = section.biomes.uniform() {
                         let biome = biome as u16;
@@ -1748,8 +1781,8 @@ pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
                 } else {
                     section.biomes.unpack(&mut biomes);
                     let light_slice = unpack_section_light(&section.light, &mut light_buf);
-                    let below = below_light_slice(chunk, sy, &mut below_buf);
-                    let above = above_light_slice(chunk, sy, &mut above_buf);
+                    let below = below_light_slice(sections, sy, &mut below_buf);
+                    let above = above_light_slice(sections, sy, &mut above_buf);
                     let light_layers = light_slice.as_chunks::<256>().0;
                     sweep_nonuniform_light(
                         &mut columns,
@@ -1766,8 +1799,8 @@ pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
                 section.biomes.unpack(&mut biomes);
                 let id_layers = ids.as_chunks::<256>().0;
                 if let crate::chunk::Light::Uniform(v) = section.light {
-                    let below = below_boundary(chunk, sy, &mut below_buf);
-                    let above = above_boundary(chunk, sy, &mut above_buf);
+                    let below = below_boundary(sections, sy, &mut below_buf);
+                    let above = above_boundary(sections, sy, &mut above_buf);
                     sweep_uniform_light(
                         &mut columns,
                         min,
@@ -1786,8 +1819,8 @@ pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
                     );
                 } else {
                     let light_slice = unpack_section_light(&section.light, &mut light_buf);
-                    let below = below_light_slice(chunk, sy, &mut below_buf);
-                    let above = above_light_slice(chunk, sy, &mut above_buf);
+                    let below = below_light_slice(sections, sy, &mut below_buf);
+                    let above = above_light_slice(sections, sy, &mut above_buf);
                     let light_layers = light_slice.as_chunks::<256>().0;
                     sweep_nonuniform_light(
                         &mut columns,
@@ -1808,7 +1841,7 @@ pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
                 }
             }
             SectionBlocks::Global => {
-                summarize_global_section(chunk, sy, kinds, water, &mut columns);
+                summarize_global_section(sections, min_y, sy, kinds, water, &mut columns);
             }
         }
     }
@@ -1839,11 +1872,22 @@ pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
                 height: min_y,
                 state: air,
                 water: Some((height, state)),
-                biome: chunk.biome((col & 15) as i32, height - 1, (col >> 4) as i32),
+                biome: biome_in_sections(
+                    min_y,
+                    sections,
+                    (col & 15) as i32,
+                    height - 1,
+                    (col >> 4) as i32,
+                ),
             });
         }
     }
     Arc::new(columns)
+}
+
+/// A chunk's 256 columns, summarized section by section on the far-terrain worker.
+pub(crate) fn summarize(chunk: &Chunk, kinds: &[u8]) -> Arc<[Column; 256]> {
+    summarize_sections(chunk.min_y(), &chunk.sections, kinds)
 }
 /// The water source state: the first plain kept fluid without light
 /// (`minecraft:water` comes before lava, and its level 0 first).
@@ -2635,7 +2679,7 @@ struct Shared {
     mesh_jobs: Mutex<std::collections::BinaryHeap<MeshQueued>>,
     /// The latest chunk to summarize per column, queued as `Job::Observe`
     /// once: edits made before the worker gets to it are summarized once.
-    observed: Mutex<FxHashMap<(i32, i32), Arc<Chunk>>>,
+    observed: Mutex<FxHashMap<(i32, i32), ObservedChunk>>,
     /// `state_kinds`, from the first observed chunk's facts.
     kinds: std::sync::OnceLock<Vec<u8>>,
     wake: Condvar,
@@ -2675,6 +2719,26 @@ fn step_behind(shared: &Shared, behind: &mut bool) {
         horizon_threads::far_terrain_behind(loading);
         *behind = loading;
     }
+}
+
+fn summarize_observed(
+    shared: &Shared,
+    sampler: &mut dyn LodSampler,
+    key: (i32, i32),
+) -> Option<Done> {
+    let observed = shared.observed.lock().unwrap().remove(&key)?;
+    let kinds = shared.kinds.get()?;
+    // Release the snapshot's section handles before I/O or pyramid reduction
+    // extends their lifetime.
+    let columns = {
+        let observed = observed;
+        summarize_sections(observed.min_y, &observed.sections, kinds)
+    };
+    sampler.observed(key, &columns);
+    Some(Done::Observed(
+        key,
+        ReducedColumns::new(columns).warm(shared.detail_widths.load(Ordering::Relaxed)),
+    ))
 }
 /// A background worker, sampling and meshing threads, and a bounded queue of
 /// sample jobs (`sample_jobs`). Only the current view's quadtree and a
@@ -3059,18 +3123,12 @@ impl Lod {
                             step_behind(&worker, &mut behind);
                             let done = match job {
                                 Job::Observe(key) => {
-                                    let chunk = worker.observed.lock().unwrap().remove(&key);
-                                    let (Some(chunk), Some(kinds)) = (chunk, worker.kinds.get())
+                                    let Some(done) =
+                                        summarize_observed(&worker, sampler.as_mut(), key)
                                     else {
                                         continue;
                                     };
-                                    let columns = summarize(&chunk, kinds);
-                                    sampler.observed(key, &columns);
-                                    Done::Observed(
-                                        key,
-                                        ReducedColumns::new(columns)
-                                            .warm(worker.detail_widths.load(Ordering::Relaxed)),
-                                    )
+                                    done
                                 }
                                 Job::RequestDetail {
                                     chunks,
@@ -3584,18 +3642,15 @@ impl Lod {
     /// keeps it. Called for a chunk leaving the near area (unloaded, or
     /// asked for by `take_summary_asks`), not for every chunk that arrives,
     /// unless `summarizes_arrivals`.
-    pub fn observe(&mut self, chunk: Arc<Chunk>, facts: &BlockFacts) {
+    pub fn observe(&mut self, chunk: &Chunk, facts: &BlockFacts) {
         self.shared.kinds.get_or_init(|| state_kinds(facts));
         let key = (chunk.x, chunk.z);
         self.summary_asks.remove(&key);
-        if self
-            .shared
-            .observed
-            .lock()
-            .unwrap()
-            .insert(key, chunk)
-            .is_none()
-        {
+        let snapshot = ObservedChunk::from_chunk(chunk);
+        let replaced = self.shared.observed.lock().unwrap().insert(key, snapshot);
+        let already_queued = replaced.is_some();
+        drop(replaced);
+        if !already_queued {
             // One `Done::Observed` comes back per job queued here.
             *self.summarizing.entry(key).or_default() += 1;
             self.shared
@@ -3647,9 +3702,9 @@ impl Lod {
     fn summary_on_its_way(&self, column: (i32, i32)) -> bool {
         self.summary_asks.contains(&column) || self.summarizing.contains_key(&column)
     }
-    /// Chunks waiting for the worker to summarize them. A resident chunk
-    /// held here is copied by its next edit (`Arc::make_mut`), so callers
-    /// hand over a few at a time (`OBSERVE_AHEAD`).
+    /// Chunks waiting for the worker to summarize them. The snapshot shares
+    /// sections but not the outer `Chunk`, so callers hand over a few at a
+    /// time (`OBSERVE_AHEAD`) to bound how long those sections stay pinned.
     pub fn observing(&self) -> usize {
         self.shared.observed.lock().unwrap().len()
     }
@@ -5397,6 +5452,142 @@ mod tests {
         lod.cover(Some([(2, 0), (3, 0)].into_iter().collect()));
         assert!(lod.take_summary_asks(OBSERVE_AHEAD).is_empty());
     }
+    fn no_block_facts() -> BlockFacts {
+        BlockFacts {
+            states: Vec::new(),
+            air: BlockStateId(0),
+            woods: Default::default(),
+            sign_texts: Default::default(),
+        }
+    }
+    /// A queued summary shares sections, not the chunk map's outer `Chunk`:
+    /// the next edit reaches the resident chunk without copy-on-write.
+    #[test]
+    fn observing_keeps_the_resident_chunk_uniquely_owned() {
+        use crate::chunk_map::ChunkMap;
+
+        let mut lod = Lod::scheduler_for_test();
+        let facts = no_block_facts();
+        let key = (1, 0);
+        let mut chunks = ChunkMap::default();
+        chunks.insert(key, Arc::new(Chunk::empty(key.0, key.1)));
+        lod.observe(chunks.get(&key).unwrap(), &facts);
+        assert!(
+            chunks
+                .mutate_chunk(key, |chunk| Arc::get_mut(chunk).is_some())
+                .unwrap(),
+            "the queued summary must not keep the outer chunk shared"
+        );
+    }
+    /// The handoff is a snapshot: a later edit and the source chunk's drop do
+    /// not change what the queued worker would summarize.
+    #[test]
+    fn observed_snapshot_survives_source_changes_and_drop() {
+        let mut lod = Lod::scheduler_for_test();
+        let facts = no_block_facts();
+        let key = (2, 3);
+        let mut chunk = Chunk::empty(key.0, key.1);
+        chunk.set(0, 70, 0, 1);
+        lod.observe(&chunk, &facts);
+        let snapshot = lod.shared.observed.lock().unwrap().remove(&key).unwrap();
+
+        chunk.set(0, 70, 0, 2);
+        drop(chunk);
+
+        let kinds = [0, KEPT, KEPT];
+        let columns = summarize_sections(snapshot.min_y, &snapshot.sections, &kinds);
+        assert_eq!(columns[0].surface.unwrap().state, BlockStateId(1));
+    }
+    /// The worker releases its section snapshot before handing the summary to
+    /// the sampler, whose storage and reduction work can be slow.
+    #[test]
+    fn worker_releases_observed_snapshot_before_sampler_observed() {
+        struct ReleaseCheck {
+            section: std::sync::Weak<Section>,
+            released: bool,
+        }
+        impl LodSampler for ReleaseCheck {
+            fn observed(&mut self, _key: (i32, i32), _columns: &Arc<[Column; 256]>) {
+                self.released = self.section.upgrade().is_none();
+            }
+            fn sample(&mut self, _x: i32, _z: i32) -> Option<Surface> {
+                None
+            }
+        }
+
+        let mut lod = Lod::scheduler_for_test();
+        let facts = no_block_facts();
+        let key = (8, 9);
+        let mut chunk = Chunk::empty(key.0, key.1);
+        chunk.set(0, 70, 0, 1);
+        let section = chunk
+            .sections
+            .iter()
+            .find(|section| section.blocks.bits() != 0)
+            .unwrap();
+        let section = Arc::downgrade(section);
+        lod.observe(&chunk, &facts);
+        drop(chunk);
+
+        let mut sampler = ReleaseCheck {
+            section,
+            released: false,
+        };
+        assert!(summarize_observed(&lod.shared, &mut sampler, key).is_some());
+        assert!(sampler.released);
+    }
+    /// Re-observing one column replaces the queued snapshot and keeps one
+    /// completion: the worker summarizes only the latest handoff once.
+    #[test]
+    fn reobserving_replaces_the_snapshot_without_queueing_twice() {
+        let mut lod = Lod::scheduler_for_test();
+        let facts = no_block_facts();
+        let key = (4, 5);
+        let mut first = Chunk::empty(key.0, key.1);
+        first.set(0, 70, 0, 1);
+        lod.observe(&first, &facts);
+        let mut latest = Chunk::empty(key.0, key.1);
+        latest.set(0, 70, 0, 2);
+        lod.observe(&latest, &facts);
+
+        assert_eq!(lod.summarizing[&key], 1);
+        assert_eq!(lod.shared.jobs.lock().unwrap().len(), 1);
+        let snapshot = lod.shared.observed.lock().unwrap().remove(&key).unwrap();
+        let kinds = [0, KEPT, KEPT];
+        let columns = summarize_sections(snapshot.min_y, &snapshot.sections, &kinds);
+        assert_eq!(columns[0].surface.unwrap().state, BlockStateId(2));
+    }
+    /// A new observation while the worker already has one in flight queues a
+    /// second completion; both results must drain `summarizing` to zero.
+    #[test]
+    fn reobserving_while_summarizing_keeps_both_completions() {
+        let mut lod = Lod::scheduler_for_test();
+        let facts = no_block_facts();
+        let key = (6, 7);
+        let mut first = Chunk::empty(key.0, key.1);
+        first.set(0, 70, 0, 1);
+        lod.observe(&first, &facts);
+        let first_snapshot = lod.shared.observed.lock().unwrap().remove(&key).unwrap();
+
+        let mut latest = Chunk::empty(key.0, key.1);
+        latest.set(0, 70, 0, 2);
+        lod.observe(&latest, &facts);
+        assert_eq!(lod.summarizing[&key], 2);
+        assert_eq!(lod.shared.jobs.lock().unwrap().len(), 2);
+
+        let kinds = [0, KEPT, KEPT];
+        let first_columns =
+            summarize_sections(first_snapshot.min_y, &first_snapshot.sections, &kinds);
+        lod.finish_observed(key, ReducedColumns::new(first_columns));
+        assert_eq!(lod.summarizing[&key], 1);
+
+        let latest_snapshot = lod.shared.observed.lock().unwrap().remove(&key).unwrap();
+        let latest_columns =
+            summarize_sections(latest_snapshot.min_y, &latest_snapshot.sections, &kinds);
+        lod.finish_observed(key, ReducedColumns::new(latest_columns));
+        assert!(!lod.summarizing.contains_key(&key));
+        assert_eq!(lod.observing(), 0);
+    }
     /// Leaving the same column a second time after a replan discarded its fine
     /// tile and detail mask still restores the cached summary into the new
     /// covered stand-in, so retiring sections do not wait indefinitely.
@@ -6699,7 +6890,7 @@ mod tests {
         chunk.set(6, 91, 6, powder_snow.0);
         chunk.set(10, 54, 10, stone.0);
         chunk.set(10, 55, 10, stair.0);
-        lod.observe(Arc::new(chunk.clone()), &facts);
+        lod.observe(&chunk, &facts);
         receive_observed(&mut lod);
         let observed = &lod.saved[&(-1, -1)];
         assert_eq!(observed.surface(0).unwrap().height, 121);
@@ -6766,11 +6957,11 @@ mod tests {
         // this single-column build survives the cached two-block reduction.
         assert_eq!(reduced_spans(&lod), vec![(120, 121, stone)]);
         let old = lod.saved[&(-1, -1)].clone();
-        lod.observe(Arc::new(chunk.clone()), &facts);
+        lod.observe(&chunk, &facts);
         receive_observed(&mut lod);
         assert!(Arc::ptr_eq(&lod.saved[&(-1, -1)], &old));
         chunk.set(0, 130, 0, stone.0);
-        lod.observe(Arc::new(chunk.clone()), &facts);
+        lod.observe(&chunk, &facts);
         receive_observed(&mut lod);
         assert_eq!(lod.ready[&fine].surface(0).unwrap().height, 131);
         assert!(Arc::ptr_eq(
@@ -7926,7 +8117,7 @@ mod tests {
             for i in 0..256 {
                 chunk.set(i % 16, 70, i / 16, self.stone.0);
             }
-            self.lod.observe(Arc::new(chunk), &self.facts);
+            self.lod.observe(&chunk, &self.facts);
         }
         /// Updates until nothing is left to sample, summarize or mesh (`settle`:
         /// for a while), or only a few times.
