@@ -178,6 +178,41 @@ class EggTests(unittest.TestCase):
             self.assertEqual((server / "server.toml").read_text(), "port = 1\n")
             self.assertTrue((server / "horizon-start.sh").is_file())
 
+    def test_the_install_script_falls_back_to_a_second_host_for_the_installer(self):
+        """When dl.playhorizon.dev can't serve install.sh, the egg fetches it from GitHub and still installs."""
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("no bash")
+        script = self.egg["scripts"]["installation"]["script"]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "install.sh").write_text(script)
+            fake = tmp / "bin"
+            fake.mkdir()
+            (tmp / "served.sh").write_text(
+                '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --dir) d=$2 ;; esac; shift 2; done\n'
+                'mkdir -p "$d/releases/x"\nln -s "$d/releases/x" "$d/current"\n'
+            )
+            # dl.playhorizon.dev answers an error; any other host serves the installer. Every address asked is logged.
+            (fake / "curl").write_text(
+                '#!/bin/sh\nfor a; do url=$a; done\necho "$url" >> "$CURL_LOG"\n'
+                'case "$url" in https://dl.playhorizon.dev/*) exit 22 ;; esac\n'
+                'while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\ncp "$SERVED" "$out"\n'
+            )
+            (fake / "curl").chmod(0o755)
+            (fake / "openssl").write_text("#!/bin/sh\nexit 0\n")
+            (fake / "openssl").chmod(0o755)
+            log = tmp / "curl.log"
+            env = {"PATH": f"{fake}:/usr/bin:/bin", "SERVED": str(tmp / "served.sh"), "CURL_LOG": str(log),
+                   "HORIZON_INSTALL_DIR": str(tmp / "srv")}
+            done = subprocess.run([bash, str(tmp / "install.sh")], capture_output=True, text=True, env=env)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            asked = log.read_text().split()
+            self.assertEqual(len(asked), 2, asked)
+            self.assertTrue(asked[0].startswith("https://dl.playhorizon.dev/"), asked)
+            self.assertTrue(asked[1].startswith("https://raw.githubusercontent.com/"), asked)
+            self.assertTrue((tmp / "srv" / "horizon").is_dir())
+
 
 def read_kvp(path):
     """AMP's `Key=Value` lines (the value may itself hold `=`)."""

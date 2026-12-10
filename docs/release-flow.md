@@ -527,15 +527,17 @@ turns:
    to the roles' `releases` keys (a roles file the root signs: upload the lists re-signed for its epoch first and
    the new `roles-<n>.json` last, then build it in as one more line of `BUILT_IN_CHAIN` in
    `crates/horizon-release-sign/src/dist_store.rs`), to `packaging/server/releases-list-keys.txt` and to the installers' copies
-   (`packaging/server/install.sh`, `install.ps1`) beside the old one. From then on
+   (`packaging/server/install.sh`, `install.ps1`) beside the old one, then upload both scripts from main to
+   `dl.playhorizon.dev/install/`. From then on
    every release is signed with both keys (one line each).
 2. Wait until launchers and servers built with both keys are in use (a few weeks: launchers update themselves).
 3. Delete the old key's secret (`gh secret delete <its name> --env release`) and its line in release-keys.txt,
-   releases-list-keys.txt and the installers.
+   releases-list-keys.txt and the installers, and upload the installers to `dl.playhorizon.dev/install/` again.
    The next rotation makes its new key under the name just freed.
 
 If the old key may have leaked, skip the wait: stop publishing, remove its public key from release-keys.txt (and
-releases-list-keys.txt and the installers' copies) at once and delete its secret. Removing a key from the source doesn't untrust it in
+releases-list-keys.txt and the installers' copies) at once, upload the installers from main to
+`dl.playhorizon.dev/install/` (new installs fetch that copy first) and delete its secret. Removing a key from the source doesn't untrust it in
 binaries already installed, so ship new launchers, servers and installers through a channel players can check.
 Launchers built before the new key cannot check releases signed only with it: they refuse to install them with a
 clear message, and players download the launcher again from the website once.

@@ -3,7 +3,7 @@
 # SHA-256 it pins. The list must carry a signature by a Horizon release key, checked with OpenSSL 3, which is looked
 # for on the PATH and in Git for Windows (which ships it); without it nothing is installed.
 #
-#   irm https://raw.githubusercontent.com/horizon-rust/horizon/main/packaging/server/install.ps1 | iex
+#   irm https://dl.playhorizon.dev/install/install.ps1 | iex
 #   & ([scriptblock]::Create((irm .../install.ps1))) -Version nightly-2026-12-06-11cd443 -Dir D:\Horizon
 #
 # Releases go to <Dir>\releases\<version>, <Dir>\current points at the one in use, and <Dir>\bin (added to

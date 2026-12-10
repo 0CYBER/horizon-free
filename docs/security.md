@@ -211,11 +211,13 @@ For version-pinned records of what a source review actually covered, see
   not a deliberate attack. The protection is review: only agents and maintainers push to this repository, and a
   maintainer reads a fork's change before labelling it.
 - **The first install** with `install.sh` or `install.ps1` (and the panels' install, which runs `install.sh`)
-  installs only what Horizon's signed releases list pins. The scripts are a second bootstrap path: fetched from
-  GitHub main over TLS on each use, they pin the release keys directly rather than walking the roles, and check the
+  installs only what Horizon's signed releases list pins. The scripts are a second bootstrap path: fetched over TLS on
+  each use from `dl.playhorizon.dev/install/` (the panels fall back to GitHub main when the file isn't there), where
+  maintainers upload them from reviewed main. They come from the same host as the list, so their key pin guards
+  against a tampered list or archive, not against someone who can write to that host. They pin the release keys directly rather than walking the roles, and check the
   list's signature against them with OpenSSL 3. `install.ps1` looks for OpenSSL on the PATH and in Git for Windows,
   which ships it. Without OpenSSL 3 (macOS ships LibreSSL: `brew install openssl@3`) nothing is installed. A
-  rotation of the release keys must also update the scripts' copies (`tests/test_release_key_copies.py`). They
+  rotation of the release keys must also update the scripts' copies and re-upload them to `dl.playhorizon.dev/install/` (`tests/test_release_key_copies.py`). They
   check that the signed list is a format 2 releases list, but keep no record, so they have no rollback floor: a
   host can serve a fresh install an older list still signed by a pinned key, and with it an older Nightly. The
   server's own `update` then moves forward from its stored records.
