@@ -622,6 +622,10 @@ pub struct PlayerMotion {
     pub border: Option<horizon_core::geometry::border::BorderGeometry>,
     /// A mod's boxes in which the level's blocks don't stop this player (arismoko/horizon#3717).
     pub collision_exclusions: horizon_world::collision_exclusions::CollisionExclusions,
+    /// Where its moves' collisions looked for blocks while something keeps them (the anticheat's
+    /// recorder, whose window has the blocks a replay read): a move's swept box, and an edge
+    /// back-off's probes as one box.
+    pub collision_reads: Option<Vec<Aabb>>,
 }
 impl PlayerMotion {
     /// `ServerGamePacketListenerImpl.handleMovePlayer`: the movement the client
@@ -2749,6 +2753,9 @@ impl EdgeBackoffWorld for MotionWorld<'_, '_, '_> {
         Ok(self.player.ground.on_ground)
     }
     fn no_collision(&mut self, bounds: Aabb) -> Result<bool> {
+        if let Some(reads) = &mut self.player.collision_reads {
+            reads.push(bounds);
+        }
         self.no_player_collision(bounds)
     }
 }
@@ -2808,18 +2815,34 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
             fall_distance: self.player.fall_distance,
             query_budget: 1_000_000,
         };
-        edge_backoff::back_off_from_edge(self, input)
-            .map_err(|e| io::Error::other(e.to_string()).into())
+        let kept = self.player.collision_reads.as_ref().map(Vec::len);
+        let backed = edge_backoff::back_off_from_edge(self, input)
+            .map_err(|e| io::Error::other(e.to_string()).into());
+        // Up to one probe per 0.05 blocks of the move: kept as the box around them all.
+        if let (Some(kept), Some(reads)) = (kept, &mut self.player.collision_reads) {
+            let probes = reads.drain(kept..).reduce(Aabb::union_bounds);
+            reads.extend(probes);
+        }
+        backed
     }
     fn collide(&mut self, movement: Vec3) -> Result<Vec3> {
         let max_step = self.player.attribute("minecraft:step_height")? as f32;
+        let bounds = self.player.bounds();
+        if let Some(reads) = &mut self.player.collision_reads {
+            // What `resolve_world_movement` scans at most: the sweep, and a step's raised box.
+            reads.push(bounds.expand_towards(movement).expand_towards(Vec3::new(
+                0.0,
+                f64::from(max_step.max(0.0)),
+                0.0,
+            )));
+        }
         Ok(collision_exclusions::resolve_world_movement(
             &mut self.movement_collisions(),
             &self.player.collision_exclusions,
             MovementRequest {
                 entity: EntityIdentity(0),
                 context: self.context(),
-                bounds: self.player.bounds(),
+                bounds,
                 movement,
                 max_step,
                 on_ground: self.player.ground.on_ground,

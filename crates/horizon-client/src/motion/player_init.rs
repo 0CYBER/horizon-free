@@ -148,6 +148,7 @@ impl PlayerMotion {
             attack_log: Vec::new(),
             border: None,
             collision_exclusions: Default::default(),
+            collision_reads: None,
         })
     }
 }

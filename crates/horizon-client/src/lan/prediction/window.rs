@@ -12,11 +12,22 @@
 //! The file is gzip over little-endian fields ([`codec`]); [`FORMAT`] changes with its layout and a
 //! build refuses a file of another one.
 
+pub mod codec;
+
 use super::excuse;
 use super::record::{Change, Record, Worn};
+use super::turn::{Turn, Turned, turn};
+use super::{Over, Played, Replay};
+use crate::motion::PlayerMotion;
+use crate::sprint::Keys;
+use codec::{R, Result, W};
+use horizon_core::geometry::Vec3;
+use std::io::{Read, Write};
 
 /// The layout of the file. A build reads only its own.
 pub const FORMAT: u32 = 3;
+
+const MAGIC: &[u8; 8] = b"HZACWIN\0";
 
 /// A window file's name ends so.
 pub const EXTENSION: &str = "acw";
@@ -76,6 +87,223 @@ impl Op {
             Self::Lost => {}
         }
     }
+
+    fn put(&self, w: &mut W) {
+        match self {
+            Self::Moved(p, r, f) => {
+                w.u8(0);
+                w.opt(*p, W::three);
+                w.opt(*r, |w, (yaw, pitch)| {
+                    w.f32(yaw);
+                    w.f32(pitch);
+                });
+                w.u8(*f);
+            }
+            Self::Pong(a, b) => {
+                w.u8(1);
+                w.u64(*a);
+                w.u64(*b);
+            }
+            Self::Pinged(t) => {
+                w.u8(2);
+                w.u64(*t);
+            }
+            Self::TickEnd(i, s) => {
+                w.u8(3);
+                w.u8(*i);
+                w.bool(*s);
+            }
+            Self::Used(sequence) => {
+                w.u8(4);
+                w.i32(*sequence);
+            }
+            Self::Changed(t, c) => {
+                w.u8(5);
+                w.u64(*t);
+                codec::put_change(w, *c);
+            }
+            Self::Wore(worn) => {
+                w.u8(6);
+                codec::put_worn(w, worn);
+            }
+            Self::Start(worn) => {
+                w.u8(7);
+                codec::put_worn(w, worn);
+            }
+            Self::MadeAnew => w.u8(8),
+            Self::ChangedNear(t, p) => {
+                w.u8(9);
+                w.u64(*t);
+                w.pos(*p);
+            }
+            Self::EntityGone(t) => {
+                w.u8(10);
+                w.u64(*t);
+            }
+            Self::Teleported(at, kept) => {
+                w.u8(11);
+                w.three(*at);
+                w.bool(*kept);
+            }
+            Self::Clear => w.u8(12),
+            Self::Lost => w.u8(13),
+            Self::Launched(level, lift) => {
+                w.u8(14);
+                w.u8(*level);
+                w.bool(*lift);
+            }
+            Self::Released => w.u8(15),
+            Self::Judged(sequence, slowed) => {
+                w.u8(16);
+                w.i32(*sequence);
+                w.opt(*slowed, |w, (speed, slows)| {
+                    w.f32(speed);
+                    w.bool(slows);
+                });
+            }
+        }
+    }
+
+    fn get(r: &mut R, template: &codec::Attributes) -> Result<Self> {
+        Ok(match r.u8()? {
+            0 => Self::Moved(
+                r.opt(R::three)?,
+                r.opt(|r| Ok((r.f32()?, r.f32()?)))?,
+                r.u8()?,
+            ),
+            1 => Self::Pong(r.u64()?, r.u64()?),
+            2 => Self::Pinged(r.u64()?),
+            3 => Self::TickEnd(r.u8()?, r.bool()?),
+            4 => Self::Used(r.i32()?),
+            5 => Self::Changed(r.u64()?, codec::get_change(r)?),
+            6 => Self::Wore(codec::get_worn(r, template)?),
+            7 => Self::Start(codec::get_worn(r, template)?),
+            8 => Self::MadeAnew,
+            9 => Self::ChangedNear(r.u64()?, r.pos()?),
+            10 => Self::EntityGone(r.u64()?),
+            11 => Self::Teleported(r.three()?, r.bool()?),
+            12 => Self::Clear,
+            13 => Self::Lost,
+            14 => Self::Launched(r.u8()?, r.bool()?),
+            15 => Self::Released,
+            16 => Self::Judged(r.i32()?, r.opt(|r| Ok((r.f32()?, r.bool()?)))?),
+            o => return Err(format!("no record call {o}")),
+        })
+    }
+}
+
+/// What the replay reads of the server's copy of the player on every tick it plays (`sync`, and
+/// the attributes, effects and flight of a change whose own aren't known).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sync {
+    pub flags: [bool; 10],
+    pub flying_speed: f32,
+    pub item_use_speed: Option<f32>,
+    pub border: Option<([f64; 2], f64, i32)>,
+    pub status: Vec<u8>,
+    /// The attributes as [`codec::put_attributes`] wrote them; None in a step: as at the last one.
+    pub attributes: Option<Vec<u8>>,
+}
+
+impl Sync {
+    pub fn of(server: &PlayerMotion) -> Self {
+        let (mut sync, mut attributes) = (Self::default(), W::default());
+        sync.read(server, &mut attributes);
+        sync.attributes = Some(attributes.0);
+        sync
+    }
+
+    /// [`Sync::of`] into this one, whose buffers it keeps, the attributes into `attributes`
+    /// instead (emptied first; None here).
+    pub fn read(&mut self, server: &PlayerMotion, attributes: &mut W) {
+        let s = server;
+        self.flags = [
+            s.may_fly,
+            s.flying,
+            s.invulnerable,
+            s.spectator,
+            s.sleeping,
+            s.glider,
+            s.item_use_slows_sprint,
+            s.leather_boots,
+            s.freeze_immune,
+            s.burn_from_stepping_immune,
+        ];
+        self.flying_speed = s.flying_speed;
+        self.item_use_speed = s.item_use_speed;
+        self.border = s
+            .border
+            .as_ref()
+            .map(|b| (b.center(), b.size(), b.absolute_max()));
+        let mut status = W(std::mem::take(&mut self.status));
+        status.0.clear();
+        codec::put_status(&mut status, &s.status);
+        self.status = status.0;
+        attributes.0.clear();
+        codec::put_attributes(attributes, &s.attributes);
+        self.attributes = None;
+    }
+
+    /// Onto `server`, the copy a replay of the window reads.
+    pub fn apply(&self, server: &mut PlayerMotion) -> Result<()> {
+        [
+            server.may_fly,
+            server.flying,
+            server.invulnerable,
+            server.spectator,
+            server.sleeping,
+            server.glider,
+            server.item_use_slows_sprint,
+            server.leather_boots,
+            server.freeze_immune,
+            server.burn_from_stepping_immune,
+        ] = self.flags;
+        server.flying_speed = self.flying_speed;
+        server.item_use_speed = self.item_use_speed;
+        server.border = match self.border {
+            Some((center, size, max)) => Some(
+                horizon_core::geometry::border::BorderGeometry::new(center, size, max)
+                    .map_err(|e| format!("border: {e:?}"))?,
+            ),
+            None => None,
+        };
+        server.status = codec::get_status(&mut R::new(&self.status))?;
+        if let Some(attributes) = &self.attributes {
+            let mut fresh = server.attributes.clone();
+            codec::get_attributes(&mut R::new(attributes), &mut fresh)?;
+            server.attributes = fresh;
+        }
+        Ok(())
+    }
+
+    fn put(&self, w: &mut W) {
+        self.flags.iter().for_each(|&f| w.bool(f));
+        w.f32(self.flying_speed);
+        w.opt(self.item_use_speed, W::f32);
+        w.opt(self.border, |w, ([x, z], size, max)| {
+            w.f64(x);
+            w.f64(z);
+            w.f64(size);
+            w.i32(max);
+        });
+        w.bytes(&self.status);
+        w.opt(self.attributes.as_deref(), W::bytes);
+    }
+
+    fn get(r: &mut R) -> Result<Self> {
+        let mut flags = [false; 10];
+        for f in &mut flags {
+            *f = r.bool()?;
+        }
+        Ok(Self {
+            flags,
+            flying_speed: r.f32()?,
+            item_use_speed: r.opt(R::f32)?,
+            border: r.opt(|r| Ok(([r.f64()?, r.f64()?], r.f64()?, r.i32()?)))?,
+            status: r.bytes()?.to_vec(),
+            attributes: r.opt(|r| Ok(r.bytes()?.to_vec()))?,
+        })
+    }
 }
 
 /// What the game's excuse rules read for a turn ([`super::excuse`]), and what it made of it. Lists
@@ -109,6 +337,80 @@ pub struct Excuse<K = String> {
     pub excused: bool,
 }
 
+impl<K: AsRef<str>> Excuse<K> {
+    fn put(&self, w: &mut W) {
+        w.three(self.at);
+        w.three(self.previous);
+        w.i32(self.own);
+        for f in [self.loading, self.firework, self.fall_flying] {
+            w.bool(f);
+        }
+        w.i32(self.riptide);
+        w.u32(self.chunks);
+        for list in [&self.unsent, &self.pistons] {
+            w.len(list.len());
+            list.iter().for_each(|&p| w.pos(p));
+        }
+        w.len(self.entities.len());
+        for (id, kind, at) in &self.entities {
+            w.i32(*id);
+            w.str(kind.as_ref());
+            w.three(*at);
+        }
+        w.len(self.players.len());
+        for &(at, spectator) in &self.players {
+            w.three(at);
+            w.bool(spectator);
+        }
+        for f in [self.cut, self.surroundings, self.excused] {
+            w.bool(f);
+        }
+    }
+}
+
+impl Excuse {
+    fn get(r: &mut R) -> Result<Self> {
+        let at = r.three()?;
+        let previous = r.three()?;
+        let own = r.i32()?;
+        let (loading, firework, fall_flying) = (r.bool()?, r.bool()?, r.bool()?);
+        let riptide = r.i32()?;
+        let chunks = r.u32()?;
+        let mut lists = [Vec::new(), Vec::new()];
+        for list in &mut lists {
+            for _ in 0..r.count()? {
+                list.push(r.pos()?);
+            }
+        }
+        let [unsent, pistons] = lists;
+        let mut entities = Vec::new();
+        for _ in 0..r.count()? {
+            entities.push((r.i32()?, r.str()?, r.three()?));
+        }
+        let mut players = Vec::new();
+        for _ in 0..r.count()? {
+            players.push((r.three()?, r.bool()?));
+        }
+        Ok(Self {
+            at,
+            previous,
+            own,
+            loading,
+            firework,
+            fall_flying,
+            riptide,
+            chunks,
+            unsent,
+            pistons,
+            entities,
+            players,
+            cut: r.bool()?,
+            surroundings: r.bool()?,
+            excused: r.bool()?,
+        })
+    }
+}
+
 /// How the runner judges a turn's excuse: this build's rules run again on what the window holds,
 /// or the verdict they gave live on the surroundings (`ANTICHEAT_WINDOWS_VERDICT=recorded`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -127,4 +429,598 @@ impl Verdict {
             _ => e.surroundings,
         }
     }
+}
+
+/// One server tick's replay turn of the player.
+#[derive(Clone, Debug)]
+pub struct Step {
+    /// Its place among the turns and the block changes the recorder heard.
+    pub seq: u64,
+    pub tick: u64,
+    /// The record's calls since the last turn.
+    pub ops: Vec<Op>,
+    pub turn: Turn,
+    pub sync: Sync,
+    /// The server's copy of the player whole ([`codec::put_body`]), where the turn made a replay
+    /// anew from it.
+    pub server: Option<Vec<u8>>,
+    /// What the turn made of the ticks live: the ticks that counted, and the ticks it played.
+    pub over: Option<Over>,
+    pub turned: Turned,
+    pub played: Vec<Played>,
+    pub excuse: Option<Excuse>,
+}
+
+/// A step's own bytes, as the recorder keeps them while the window is open.
+pub fn put_step(w: &mut W, step: &Step) {
+    w.u8(1);
+    w.u64(step.seq);
+    w.u64(step.tick);
+    w.len(step.ops.len());
+    step.ops.iter().for_each(|op| op.put(w));
+    let Turn {
+        held,
+        waiting,
+        position,
+        tolerance,
+        blatant_speed,
+    } = step.turn;
+    w.bool(held);
+    w.bool(waiting);
+    w.three(position);
+    w.f64(tolerance);
+    w.f64(blatant_speed);
+    step.sync.put(w);
+    w.opt(step.server.as_deref(), W::bytes);
+    w.opt(step.over.as_ref(), codec::put_over);
+    w.bool(step.turned.fresh);
+    w.u64(step.turned.plays);
+    w.len(step.played.len());
+    step.played.iter().for_each(|p| codec::put_played(w, p));
+}
+
+/// The excuse of the step before it.
+pub fn put_excuse<K: AsRef<str>>(w: &mut W, excuse: &Excuse<K>) {
+    w.u8(2);
+    excuse.put(w);
+}
+
+fn get_steps(r: &mut R, template: &codec::Attributes) -> Result<Vec<Step>> {
+    let mut steps: Vec<Step> = Vec::new();
+    while !r.done() {
+        match r.u8()? {
+            1 => {
+                let seq = r.u64()?;
+                let tick = r.u64()?;
+                let mut ops = Vec::new();
+                for _ in 0..r.count()? {
+                    ops.push(Op::get(r, template)?);
+                }
+                let turn = Turn {
+                    held: r.bool()?,
+                    waiting: r.bool()?,
+                    position: r.three()?,
+                    tolerance: r.f64()?,
+                    blatant_speed: r.f64()?,
+                };
+                let sync = Sync::get(r)?;
+                let server = r.opt(|r| Ok(r.bytes()?.to_vec()))?;
+                let over = r.opt(codec::get_over)?;
+                let turned = Turned {
+                    fresh: r.bool()?,
+                    plays: r.u64()?,
+                };
+                let mut played = Vec::new();
+                for _ in 0..r.count()? {
+                    played.push(codec::get_played(r)?);
+                }
+                steps.push(Step {
+                    seq,
+                    tick,
+                    ops,
+                    turn,
+                    sync,
+                    server,
+                    over,
+                    turned,
+                    played,
+                    excuse: None,
+                });
+            }
+            2 => {
+                let excuse = Excuse::get(r)?;
+                if let Some(step) = steps.last_mut() {
+                    step.excuse = Some(excuse);
+                }
+            }
+            k => return Err(format!("no step entry {k}")),
+        }
+    }
+    Ok(steps)
+}
+
+/// The replay, the record and the server's copy of the player at a turn, before the turn.
+#[derive(Clone, Debug, Default)]
+pub struct Keyframe {
+    pub seq: u64,
+    pub tick: u64,
+    pub replay: Option<Vec<u8>>,
+    pub record: Vec<u8>,
+    pub server: Vec<u8>,
+}
+
+impl Keyframe {
+    pub fn of(
+        seq: u64,
+        tick: u64,
+        replay: Option<&Replay>,
+        record: &Record,
+        server: &PlayerMotion,
+    ) -> Self {
+        let replay = replay.map(|replay| {
+            let mut w = W::default();
+            codec::put_replay(&mut w, replay);
+            w.0
+        });
+        let mut w = W::default();
+        codec::put_record(&mut w, record);
+        let record = w.0;
+        let mut w = W::default();
+        codec::put_body(&mut w, server);
+        Self {
+            seq,
+            tick,
+            replay,
+            record,
+            server: w.0,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.replay.as_ref().map_or(0, Vec::len) + self.record.len() + self.server.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// A flag the anticheat raised on the player while the window was open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flag {
+    pub tick: u64,
+    pub check: String,
+    pub weight: f32,
+    pub vl: f32,
+    pub setback: bool,
+    pub kick: bool,
+}
+
+/// A block, by name and properties (in name order).
+pub type BlockName = (String, Vec<(String, String)>);
+
+/// The blocks around the player's path at the window's start, and the changes to them after it.
+#[derive(Clone, Debug, Default)]
+pub struct Blocks {
+    /// Every change to them was heard: false where the log lost some, or a chunk had gone.
+    pub complete: bool,
+    pub palette: Vec<BlockName>,
+    pub start: Vec<([i32; 3], u32)>,
+    /// Later changes: their place among the turns ([`Step::seq`]), where, and the new block.
+    pub changes: Vec<(u64, [i32; 3], u32)>,
+}
+
+/// One window file.
+#[derive(Clone, Debug, Default)]
+pub struct Window {
+    /// The build that wrote it (`HORIZON_COMMIT`), empty when unknown.
+    pub commit: String,
+    pub dimension: String,
+    /// The server's `[anticheat]` section, as TOML.
+    pub config: String,
+    pub uuid: u128,
+    pub name: String,
+    /// What opened it: a check's name, or `sample`.
+    pub trigger: String,
+    pub trigger_tick: u64,
+    pub flags: Vec<Flag>,
+    pub keyframe: Keyframe,
+    pub blocks: Blocks,
+    /// The steps' bytes ([`put_step`], [`put_excuse`]), read with [`Window::steps`].
+    pub steps: Vec<u8>,
+}
+
+impl Window {
+    /// The file's bytes: gzip over the fields.
+    pub fn to_bytes(&self) -> std::io::Result<Vec<u8>> {
+        let mut w = W::default();
+        w.0.extend_from_slice(MAGIC);
+        w.u32(FORMAT);
+        w.str(&self.commit);
+        w.str(&self.dimension);
+        w.str(&self.config);
+        w.u64((self.uuid >> 64) as u64);
+        w.u64(self.uuid as u64);
+        w.str(&self.name);
+        w.str(&self.trigger);
+        w.u64(self.trigger_tick);
+        w.len(self.flags.len());
+        for f in &self.flags {
+            w.u64(f.tick);
+            w.str(&f.check);
+            w.f32(f.weight);
+            w.f32(f.vl);
+            w.bool(f.setback);
+            w.bool(f.kick);
+        }
+        let k = &self.keyframe;
+        w.u64(k.seq);
+        w.u64(k.tick);
+        w.opt(k.replay.as_deref(), W::bytes);
+        w.bytes(&k.record);
+        w.bytes(&k.server);
+        let b = &self.blocks;
+        w.bool(b.complete);
+        w.len(b.palette.len());
+        for (name, properties) in &b.palette {
+            w.str(name);
+            w.len(properties.len());
+            for (k, v) in properties {
+                w.str(k);
+                w.str(v);
+            }
+        }
+        w.len(b.start.len());
+        for &(p, s) in &b.start {
+            w.pos(p);
+            w.u32(s);
+        }
+        w.len(b.changes.len());
+        for &(seq, p, s) in &b.changes {
+            w.u64(seq);
+            w.pos(p);
+            w.u32(s);
+        }
+        w.bytes(&self.steps);
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&w.0)?;
+        gz.finish()
+    }
+
+    /// A file's bytes read back. A file of another [`FORMAT`] is refused.
+    pub fn from_bytes(file: &[u8]) -> Result<Self> {
+        let mut bytes = Vec::new();
+        flate2::read::GzDecoder::new(file)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("not a gzip file: {e}"))?;
+        let r = &mut R::new(&bytes);
+        let magic: Vec<u8> = (0..MAGIC.len()).map(|_| r.u8()).collect::<Result<_>>()?;
+        if magic != MAGIC {
+            return Err("not an anticheat window".into());
+        }
+        let format = r.u32()?;
+        if format != FORMAT {
+            return Err(format!(
+                "window format {format}; this build reads format {FORMAT}"
+            ));
+        }
+        let commit = r.str()?;
+        let dimension = r.str()?;
+        let config = r.str()?;
+        let uuid = (u128::from(r.u64()?) << 64) | u128::from(r.u64()?);
+        let name = r.str()?;
+        let trigger = r.str()?;
+        let trigger_tick = r.u64()?;
+        let mut flags = Vec::new();
+        for _ in 0..r.count()? {
+            flags.push(Flag {
+                tick: r.u64()?,
+                check: r.str()?,
+                weight: r.f32()?,
+                vl: r.f32()?,
+                setback: r.bool()?,
+                kick: r.bool()?,
+            });
+        }
+        let keyframe = Keyframe {
+            seq: r.u64()?,
+            tick: r.u64()?,
+            replay: r.opt(|r| Ok(r.bytes()?.to_vec()))?,
+            record: r.bytes()?.to_vec(),
+            server: r.bytes()?.to_vec(),
+        };
+        let complete = r.bool()?;
+        let mut palette = Vec::new();
+        for _ in 0..r.count()? {
+            let name = r.str()?;
+            let mut properties = Vec::new();
+            for _ in 0..r.count()? {
+                properties.push((r.str()?, r.str()?));
+            }
+            palette.push((name, properties));
+        }
+        let mut start = Vec::new();
+        for _ in 0..r.count()? {
+            start.push((r.pos()?, r.u32()?));
+        }
+        let mut changes = Vec::new();
+        for _ in 0..r.count()? {
+            changes.push((r.u64()?, r.pos()?, r.u32()?));
+        }
+        let steps = r.bytes()?.to_vec();
+        if !r.done() {
+            return Err("bytes after the window's end".into());
+        }
+        Ok(Self {
+            commit,
+            dimension,
+            config,
+            uuid,
+            name,
+            trigger,
+            trigger_tick,
+            flags,
+            keyframe,
+            blocks: Blocks {
+                complete,
+                palette,
+                start,
+                changes,
+            },
+            steps,
+        })
+    }
+
+    /// The steps, their attributes read onto `template` (a new body's).
+    pub fn steps(&self, template: &codec::Attributes) -> Result<Vec<Step>> {
+        get_steps(&mut R::new(&self.steps), template)
+    }
+}
+
+/// Where a window is played again: a new body, the blocks, and the movement code.
+pub trait Scene {
+    /// A new body at `at`, for what a body read back doesn't hold.
+    fn body(&self, at: Vec3) -> PlayerMotion;
+    /// The state with this name and these properties in this build.
+    fn state(&self, block: &BlockName) -> Option<u32>;
+    fn set(&mut self, at: [i32; 3], state: u32);
+    /// One client tick of `body` with these keys and sprinting, as `Game::guest_replay` plays it:
+    /// the push out of a wall the body is in (`motion::closest_space`) read from the blocks first,
+    /// then `MotionWorld::replayed_tick`.
+    fn run(&mut self, body: &mut PlayerMotion, keys: Keys, sprinting: bool) -> crate::Result<()>;
+}
+
+/// A [`Scene`] of the test data's blocks and movement code, with no block but the window's.
+#[cfg(test)]
+pub(crate) mod test_scene {
+    use super::{BlockName, Scene};
+    use crate::motion::{MotionWorld, PlayerMotion};
+    use crate::sprint::Keys;
+    use crate::test_fixtures::Vanilla;
+    use crate::{chunk::Chunk, world::World};
+    use horizon_core::geometry::Vec3;
+    use horizon_world::registry::BlockStateId;
+
+    pub struct FixtureScene {
+        pub f: &'static Vanilla,
+        pub world: World,
+    }
+
+    impl FixtureScene {
+        pub fn new(f: &'static Vanilla) -> Self {
+            let air = f
+                .assets
+                .registry
+                .default_state("minecraft:air")
+                .expect("air");
+            Self {
+                f,
+                world: World::new(air, 0),
+            }
+        }
+    }
+
+    impl Scene for FixtureScene {
+        fn body(&self, at: Vec3) -> PlayerMotion {
+            PlayerMotion::new(&self.f.motion, at).expect("a new body")
+        }
+
+        fn state(&self, (name, properties): &BlockName) -> Option<u32> {
+            let p: Vec<(&str, &str)> = properties
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let registry = &self.f.assets.registry;
+            registry
+                .id_by_properties(name, &p)
+                .or_else(|| p.is_empty().then(|| registry.default_state(name)).flatten())
+                .map(|s| s.0)
+        }
+
+        fn set(&mut self, [x, y, z]: [i32; 3], state: u32) {
+            if !self.world.loaded(x, z) {
+                let mut chunk = Chunk::empty(x >> 4, z >> 4);
+                chunk.lit = true;
+                self.world
+                    .chunks
+                    .insert((x >> 4, z >> 4), std::sync::Arc::new(chunk));
+            }
+            let _ = self.world.set(x, y, z, BlockStateId(state as _));
+        }
+
+        fn run(
+            &mut self,
+            body: &mut PlayerMotion,
+            keys: Keys,
+            sprinting: bool,
+        ) -> crate::Result<()> {
+            let f = self.f;
+            body.nudge =
+                crate::motion::closest_space::closest_space_nudge(body, &self.world, &f.facts);
+            MotionWorld {
+                entities: &[],
+                player: body,
+                scene: &mut self.world,
+                assets: &f.assets,
+                collision_binding: &f.collision,
+                resources: &f.motion,
+                health: &f.motion.health,
+                tag_items: None,
+                block_registries: None,
+                loop_context: crate::test_resources::server_loop_context(),
+                damage_hooks: &crate::health::DamageHooks::NONE,
+            }
+            .replayed_tick(keys, sprinting)
+        }
+    }
+}
+
+/// One turn played again: what it made live and what it makes now.
+#[derive(Clone, Debug)]
+pub struct Again {
+    pub tick: u64,
+    pub live: Option<Over>,
+    pub now: Option<Over>,
+    pub live_turned: Turned,
+    pub now_turned: Turned,
+    pub live_played: Vec<Played>,
+    pub now_played: Vec<Played>,
+    /// Whether the game excused it live, and whether it does now (from what it read live).
+    pub live_excused: bool,
+    pub now_excused: bool,
+    /// Its excuse's lists were cut: the surroundings' verdict now is the one given live.
+    pub cut: bool,
+}
+
+impl Again {
+    /// It counted against the player: ticks that landed off and weren't excused.
+    pub fn flagged(over: Option<&Over>, excused: bool) -> bool {
+        over.is_some() && !excused
+    }
+
+    /// Whether it played the same, bit for bit.
+    pub fn same(&self) -> bool {
+        let bits = |o: Option<&Over>| {
+            o.map(|o| {
+                let mut w = W::default();
+                codec::put_over(&mut w, o);
+                w.0
+            })
+        };
+        let played = |p: &[Played]| {
+            let mut w = W::default();
+            p.iter().for_each(|p| codec::put_played(&mut w, p));
+            w.0
+        };
+        bits(self.live.as_ref()) == bits(self.now.as_ref())
+            && self.live_turned == self.now_turned
+            && played(&self.live_played) == played(&self.now_played)
+            && self.live_excused == self.now_excused
+    }
+}
+
+/// The window's turns played again in `scene`, through this build's replay, each with what it
+/// made live, its excuse judged as `verdict` says. Some changes of a step's record calls are a lie
+/// to measure the replay against:
+/// `lie` may change a step's [`Op::Moved`] positions before they are applied.
+pub fn play(
+    window: &Window,
+    scene: &mut dyn Scene,
+    verdict: Verdict,
+    mut lie: impl FnMut(usize, &mut Op),
+) -> Result<Vec<Again>> {
+    let k = &window.keyframe;
+    let template = scene.body(Vec3::ZERO);
+    let steps = window.steps(&template.attributes)?;
+    let mut record = codec::get_record(&mut R::new(&k.record), &template.attributes)?;
+    let mut server = scene.body(Vec3::ZERO);
+    codec::get_body(&mut R::new(&k.server), &mut server)?;
+    let mut replay = match &k.replay {
+        Some(bytes) => Some(Box::new(codec::get_replay(
+            &mut R::new(bytes),
+            scene.body(Vec3::ZERO),
+        )?)),
+        None => None,
+    };
+    let b = &window.blocks;
+    let states: Vec<u32> = b
+        .palette
+        .iter()
+        .map(|block| {
+            scene
+                .state(block)
+                .ok_or_else(|| format!("no block {} {:?} in this build", block.0, block.1))
+        })
+        .collect::<Result<_>>()?;
+    let state = |i: u32| {
+        states
+            .get(i as usize)
+            .copied()
+            .ok_or_else(|| format!("no palette entry {i}"))
+    };
+    for &(at, s) in &b.start {
+        scene.set(at, state(s)?);
+    }
+    let mut changes = b.changes.iter().peekable();
+    let mut again = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        while let Some(&&(seq, at, s)) = changes.peek()
+            && seq < step.seq
+        {
+            scene.set(at, state(s)?);
+            changes.next();
+        }
+        // The keyframe was taken after its own turn's calls.
+        if i > 0 {
+            for op in &step.ops {
+                let mut op = op.clone();
+                lie(i, &mut op);
+                op.apply(&mut record);
+            }
+        }
+        match &step.server {
+            Some(bytes) => {
+                let mut whole = scene.body(Vec3::ZERO);
+                codec::get_body(&mut R::new(bytes), &mut whole)?;
+                server = whole;
+            }
+            None => step.sync.apply(&mut server)?,
+        }
+        let (now, now_turned) = turn(
+            &mut record,
+            &mut replay,
+            &server,
+            step.turn,
+            |body: &mut PlayerMotion, keys, sprinting| scene.run(body, keys, sprinting),
+        );
+        let n = usize::try_from(now_turned.plays).unwrap_or(usize::MAX);
+        let now_played = replay.as_deref().map_or(Vec::new(), |r| {
+            r.ticks.iter().rev().take(n).rev().copied().collect()
+        });
+        let live_excused = step.excuse.as_ref().is_some_and(|e| e.excused);
+        let now_excused = match (&now, &step.excuse) {
+            (Some(over), Some(e)) => {
+                let around = || verdict.surroundings(e);
+                excuse::excuses(over, e.loading, e.firework, e.fall_flying, around)
+            }
+            _ => false,
+        };
+        // As the game does with a turn it excuses.
+        if now_excused && let Some(replay) = replay.as_deref_mut() {
+            replay.excuse();
+        }
+        again.push(Again {
+            tick: step.tick,
+            live: step.over,
+            now,
+            live_turned: step.turned,
+            now_turned,
+            live_played: step.played.clone(),
+            now_played,
+            live_excused,
+            now_excused,
+            cut: step.excuse.as_ref().is_some_and(|e| e.cut),
+        });
+    }
+    Ok(again)
 }
