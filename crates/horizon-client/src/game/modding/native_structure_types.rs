@@ -16,7 +16,7 @@ use mod_api::{
 use mod_api::{BlockKey, BlockMetadata, BlockState};
 use std::sync::Arc;
 
-fn engine_heightmap(kind: HeightmapType) -> horizon_world::heightmap::HeightmapType {
+pub(super) fn engine_heightmap(kind: HeightmapType) -> horizon_world::heightmap::HeightmapType {
     use horizon_world::heightmap::HeightmapType as Engine;
     match kind {
         HeightmapType::WorldSurfaceWg => Engine::WorldSurfaceWg,

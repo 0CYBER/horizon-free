@@ -479,29 +479,39 @@ impl DatapackRegistryDeclaration {
         let Value::Object(object) = json else {
             return Err(DatapackDecodeError::NotAnObject);
         };
-        if let Some(unknown) = object
-            .keys()
-            .find(|key| !self.fields.iter().any(|field| &field.name == *key))
-        {
-            return Err(DatapackDecodeError::UnknownField {
-                field: unknown.clone(),
-            });
-        }
-        let mut values = Vec::with_capacity(self.fields.len());
-        for field in &self.fields {
-            let value = match object.get(&field.name) {
-                Some(json) => decode_value(field, json)?,
-                None => field
-                    .default
-                    .clone()
-                    .ok_or_else(|| DatapackDecodeError::MissingField {
-                        field: field.name.clone(),
-                    })?,
-            };
-            values.push((field.name.clone(), value));
-        }
-        Ok(DatapackEntry { values })
+        decode_record(&self.fields, &object)
     }
+}
+
+/// Decodes one JSON object against a flat field list: the shared body of an entry file's
+/// decoding and of a mod feature's config. Every key must be a declared field, and every
+/// required field must be present.
+pub(crate) fn decode_record(
+    fields: &[DatapackField],
+    object: &serde_json::Map<String, Value>,
+) -> Result<DatapackEntry, DatapackDecodeError> {
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !fields.iter().any(|field| &field.name == *key))
+    {
+        return Err(DatapackDecodeError::UnknownField {
+            field: unknown.clone(),
+        });
+    }
+    let mut values = Vec::with_capacity(fields.len());
+    for field in fields {
+        let value = match object.get(&field.name) {
+            Some(json) => decode_value(field, json)?,
+            None => field
+                .default
+                .clone()
+                .ok_or_else(|| DatapackDecodeError::MissingField {
+                    field: field.name.clone(),
+                })?,
+        };
+        values.push((field.name.clone(), value));
+    }
+    Ok(DatapackEntry { values })
 }
 
 fn decode_value(field: &DatapackField, json: &Value) -> Result<DatapackValue, DatapackDecodeError> {

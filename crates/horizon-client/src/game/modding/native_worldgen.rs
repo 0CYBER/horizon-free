@@ -20,6 +20,16 @@ impl WorkerResources {
             .and_then(|resource| resource.downcast_ref())
             .ok_or(PlacementQueryError::Unavailable)
     }
+    /// [`get`](Self::get) as a handle of its own, for a caller that keeps using the world the
+    /// registry was borrowed from.
+    pub fn shared(registry: &BlockRegistry) -> Result<Arc<Self>, PlacementQueryError> {
+        registry
+            .mod_worker_resource
+            .get()
+            .cloned()
+            .and_then(|resource| resource.downcast().ok())
+            .ok_or(PlacementQueryError::Unavailable)
+    }
     pub fn state(&self, block: BlockKey) -> BlockState {
         BlockState::of(self.metadata, block, &[]).unwrap_or(self.air)
     }

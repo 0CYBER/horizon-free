@@ -231,6 +231,10 @@ impl LiveFeatures {
     }
     /// Registry identities are admitted by the same codecs used for live placement,
     /// not by the presence of source JSON in the worldgen bundle.
+    /// The block registry the live features were decoded over.
+    pub(crate) fn block_registry(&self) -> &crate::registry::BlockRegistry {
+        self.bindings.registry()
+    }
     pub fn registry_ids(&self, registry: &str) -> Option<&BTreeSet<String>> {
         Some(match registry {
             "minecraft:worldgen/feature" => self.configured_ids.get_or_init(|| {

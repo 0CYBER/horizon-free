@@ -77,6 +77,25 @@ pub struct DatapackLoadError {
     pub reason: DatapackLoadReason,
 }
 
+impl DatapackLoadError {
+    /// A refused candidate from `registry`'s entry `entry`, read from `file` of `pack`.
+    pub fn new(
+        registry: impl Into<String>,
+        entry: impl Into<String>,
+        file: impl Into<String>,
+        pack: impl Into<String>,
+        reason: DatapackLoadReason,
+    ) -> Self {
+        Self {
+            registry: registry.into(),
+            entry: entry.into(),
+            file: file.into(),
+            pack: pack.into(),
+            reason,
+        }
+    }
+}
+
 /// Every entry of every declared registry, decoded and checked, not yet published.
 #[derive(Clone, Debug, PartialEq)]
 // no wire: the game's candidate; a mod reads the published set through handles

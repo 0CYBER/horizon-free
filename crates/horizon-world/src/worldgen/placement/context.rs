@@ -343,6 +343,11 @@ pub trait PlacementContext {
         Ok(())
     }
     fn generation(&self) -> WorldGenerationContext;
+    /// The block registry this world's state ids belong to, for code that reads state ids by
+    /// name or attaches per-registry data; `None` where the world doesn't carry one.
+    fn block_registry(&self) -> Option<&crate::registry::BlockRegistry> {
+        None
+    }
     /// Recreate the generation bounds for a block-predicate invocation. World
     /// adapters may perform fallible level/generator queries here; ordinary
     /// placement retains its already-created immutable generation context.

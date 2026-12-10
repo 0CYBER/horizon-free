@@ -1,0 +1,374 @@
+use super::*;
+use crate::game::api_values::install_parts;
+use horizon_world::registry::{BlockRegistry, BlockStateId};
+use mod_api::{
+    DatapackFieldKind, DatapackValue, FeatureError, Hooks, ModEntry, Registrar, RegistrationContext,
+};
+
+/// `{"type": "test:pillar", "height": h, "lean": l}`: a column of `block`, h high, standing on
+/// the heightmap's surface at the origin, written only where the world has air; it leans by
+/// one draw of the random when `lean` (default `true`) is set.
+struct Pillar {
+    block: BlockKey,
+}
+fn pillar_config() -> Vec<DatapackField> {
+    vec![
+        DatapackField::required("height", DatapackFieldKind::Int { min: 1, max: 16 }),
+        DatapackField::with_default("lean", DatapackFieldKind::Bool, DatapackValue::Bool(true)),
+    ]
+}
+impl FeatureType for Pillar {
+    fn place(
+        &self,
+        context: &mut dyn FeatureContext,
+        [x, _, z]: [i32; 3],
+    ) -> Result<bool, FeatureError> {
+        let Some(DatapackValue::Int(height)) = context.config().get("height").cloned() else {
+            return Ok(false);
+        };
+        let lean = matches!(
+            context.config().get("lean"),
+            Some(DatapackValue::Bool(true))
+        );
+        let Some(ground) = context.height(HeightmapType::WorldSurfaceWg, x, z) else {
+            return Ok(false);
+        };
+        let state = context.state(self.block);
+        let lean = if lean {
+            context.random().next_int_bound(2)
+        } else {
+            0
+        };
+        let mut placed = false;
+        for dy in 0..height as i32 {
+            let pos = [x + lean, ground + dy, z];
+            if context.block(pos).is_some_and(|s| context.is_air(s)) {
+                let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
+                placed |= context.set_block(pos, state, flags);
+            }
+        }
+        Ok(placed)
+    }
+}
+
+/// The engine's side of placement: air everywhere except a stone at (1, 65, 0), a surface at 64,
+/// and every write recorded.
+struct World {
+    registry: &'static BlockRegistry,
+    air: BlockStateId,
+    stone: BlockStateId,
+    writes: Vec<([i32; 3], BlockStateId)>,
+}
+impl World {
+    fn new(registry: &'static BlockRegistry) -> Self {
+        Self {
+            registry,
+            air: registry.default_state("minecraft:air").unwrap(),
+            stone: registry.default_state("minecraft:stone").unwrap(),
+            writes: Vec::new(),
+        }
+    }
+}
+impl ModFeatureWorld for World {
+    fn registry(&self) -> Option<&BlockRegistry> {
+        Some(self.registry)
+    }
+    fn block(&mut self, position: [i32; 3]) -> Option<BlockStateId> {
+        Some(if position == [1, 65, 0] {
+            self.stone
+        } else {
+            self.air
+        })
+    }
+    fn block_in_tag(&mut self, _: [i32; 3], _: &str) -> Option<bool> {
+        None
+    }
+    fn ensure_can_write(&mut self, _: [i32; 3]) -> bool {
+        true
+    }
+    fn set_block(&mut self, position: [i32; 3], state: BlockStateId, flags: i32) -> bool {
+        assert_eq!(flags, 3);
+        self.writes.push((position, state));
+        true
+    }
+    fn height(
+        &mut self,
+        _: horizon_world::heightmap::HeightmapType,
+        _: i32,
+        _: i32,
+    ) -> Option<i32> {
+        Some(64)
+    }
+    fn seed(&mut self) -> Option<i64> {
+        Some(0)
+    }
+    fn min_y(&mut self) -> Option<i32> {
+        Some(-64)
+    }
+    fn max_y(&mut self) -> Option<i32> {
+        Some(319)
+    }
+}
+
+/// A random whose bounded draws are always `next`.
+struct Fixed(i32);
+impl ModFeatureRandom for Fixed {
+    fn next_int(&mut self) -> i32 {
+        self.0
+    }
+    fn next_int_bound(&mut self, _: i32) -> i32 {
+        self.0
+    }
+    fn next_long(&mut self) -> i64 {
+        0
+    }
+    fn next_float(&mut self) -> f32 {
+        0.0
+    }
+    fn next_double(&mut self) -> f64 {
+        0.0
+    }
+    fn next_boolean(&mut self) -> bool {
+        false
+    }
+    fn next_gaussian(&mut self) -> f64 {
+        0.0
+    }
+}
+
+/// Air and stone, before the game has bound the mods' block snapshot to them.
+fn unbound_registry() -> &'static BlockRegistry {
+    let facts = serde_json::json!({
+        "states": [
+            ["air", true, false, "", {"id":"minecraft:air","properties":{}}],
+            ["stone", false, false, "", {"id":"minecraft:stone","properties":{}}]
+        ],
+        "defaults":{"minecraft:air":0,"minecraft:stone":1}
+    });
+    Box::leak(Box::new(
+        BlockRegistry::from_facts_json(facts.to_string().as_bytes()).unwrap(),
+    ))
+}
+
+/// Air and stone, resolved for the mods as the game resolves a world's blocks.
+fn registry() -> &'static BlockRegistry {
+    let registry = unbound_registry();
+    crate::game::api_values::resolve_block_definitions(registry).unwrap();
+    registry
+}
+
+/// The `test:pillar` type as the engine sees it, without a mod's registration.
+fn pillar_adapter() -> TypeAdapter {
+    TypeAdapter {
+        owner: Owner {
+            mod_id: "test",
+            id: "test:pillar",
+        },
+        config: pillar_config().into(),
+        feature_type: Arc::new(Pillar {
+            block: mod_api::__private::block_key("minecraft:stone").unwrap(),
+        }),
+    }
+}
+
+/// The engine finds the mod's type under its namespaced id; the decoded feature places the
+/// mod's block where the mod said, in the engine's state ids, through the engine's world and
+/// random.
+#[test]
+fn a_registered_feature_type_decodes_and_places_through_the_engine_world() {
+    struct Registers;
+    #[mod_api::__subscriptions]
+    impl Hooks for Registers {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            let block = r.block_key("minecraft:stone");
+            r.register_feature_type("pillar", pillar_config(), Pillar { block });
+        }
+    }
+    install_parts(&[ModEntry::new("test", Box::new(Registers))]).unwrap();
+    let registry = registry();
+    let types = installed_feature_types();
+    let pillar = types["test:pillar"]
+        .decode(r#"{"type":"test:pillar","height":3}"#)
+        .unwrap();
+    let mut world = World::new(registry);
+    assert_eq!(
+        pillar.place(&mut world, &mut Fixed(1), [0, 70, 0]),
+        Ok(true)
+    );
+    // Leaning by the draw (x + 1), from the surface up; (1, 65, 0) is stone already.
+    let stone = world.stone;
+    assert_eq!(world.writes, [([1, 64, 0], stone), ([1, 66, 0], stone)]);
+}
+
+/// The game reads a feature's config against the type's schema: a field the JSON leaves out
+/// takes its default, and a value out of its field's bounds, a key the schema lacks or a
+/// missing required field leaves the feature undecoded, naming the field.
+#[test]
+fn a_features_config_is_decoded_against_the_types_schema() {
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let registry = registry();
+    let pillar = pillar_adapter();
+    // `lean` defaults to true: the column leans by the draw.
+    let leaning = pillar
+        .decode(r#"{"type":"test:pillar","height":1}"#)
+        .unwrap();
+    let mut world = World::new(registry);
+    assert_eq!(
+        leaning.place(&mut world, &mut Fixed(1), [4, 70, 0]),
+        Ok(true)
+    );
+    assert_eq!(world.writes, [([5, 64, 0], world.stone)]);
+    let upright = pillar
+        .decode(r#"{"type":"test:pillar","height":1,"lean":false}"#)
+        .unwrap();
+    let mut world = World::new(registry);
+    assert_eq!(
+        upright.place(&mut world, &mut Fixed(1), [4, 70, 0]),
+        Ok(true)
+    );
+    assert_eq!(world.writes, [([4, 64, 0], world.stone)]);
+
+    let refused = |json: &str| pillar.decode(json).err().unwrap_or_default();
+    let too_tall = refused(r#"{"type":"test:pillar","height":99}"#);
+    assert!(
+        too_tall.contains("OutOfRange") && too_tall.contains("height"),
+        "{too_tall}"
+    );
+    let unknown = refused(r#"{"type":"test:pillar","height":2,"width":2}"#);
+    assert!(
+        unknown.contains("UnknownField") && unknown.contains("width"),
+        "{unknown}"
+    );
+    let missing = refused(r#"{"type":"test:pillar"}"#);
+    assert!(
+        missing.contains("MissingField") && missing.contains("height"),
+        "{missing}"
+    );
+}
+
+/// A feature decoded before the game has bound its mod block snapshot to the world's registry
+/// (as worldgen data can load first) fails a placement made while it is unbound, rather than
+/// placing nothing silently, and places normally once the registry is bound.
+#[test]
+fn a_feature_decoded_before_the_block_snapshot_is_bound_places_once_it_is() {
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    // The mod's block keys come from registration, before any world's registry exists; another
+    // registry's resolution stands in for that here.
+    registry();
+    let adapter = pillar_adapter();
+    let registry = unbound_registry();
+    let pillar = adapter
+        .decode(r#"{"type":"test:pillar","height":1,"lean":false}"#)
+        .unwrap();
+    let mut world = World::new(registry);
+    let unbound = pillar.place(&mut world, &mut Fixed(0), [0, 70, 0]);
+    assert!(
+        unbound.as_ref().is_err_and(|e| e.contains("not bound")),
+        "{unbound:?}"
+    );
+    assert!(world.writes.is_empty());
+
+    crate::game::api_values::resolve_block_definitions(registry).unwrap();
+    let mut world = World::new(registry);
+    assert_eq!(
+        pillar.place(&mut world, &mut Fixed(0), [0, 70, 0]),
+        Ok(true)
+    );
+    assert_eq!(world.writes, [([0, 64, 0], world.stone)]);
+}
+
+/// `{"type": "breaker:boulder"}`: its `place` panics, saying which mod call the thread was in.
+struct Breaks;
+impl FeatureType for Breaks {
+    fn place(&self, _: &mut dyn FeatureContext, _: [i32; 3]) -> Result<bool, FeatureError> {
+        let call = mod_api::content::crash::current_native_call().expect("inside a mod call");
+        panic!(
+            "{} {} {}",
+            call.id,
+            call.hook,
+            call.part.unwrap_or_default()
+        )
+    }
+}
+
+/// A panic in the mod's `place` is not caught: it leaves the adapter as a panic, for the game's
+/// crash path, while the thread is marked as inside that mod's call of that type. The mark ends
+/// with the call.
+#[test]
+fn a_panic_in_a_mod_feature_propagates_naming_the_mod_and_type() {
+    drop(mod_platform::content::crash::enter_native_mod(
+        mod_api::content::crash::ModCall {
+            id: "test",
+            hook: "setup",
+            part: None,
+        },
+    ));
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let registry = registry();
+    let breaks = TypeAdapter {
+        owner: Owner {
+            mod_id: "breaker",
+            id: "breaker:boulder",
+        },
+        config: Arc::new([]),
+        feature_type: Arc::new(Breaks),
+    };
+    let broken = breaks.decode(r#"{"type":"breaker:boulder"}"#).unwrap();
+    let mut world = World::new(registry);
+    let placed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        broken.place(&mut world, &mut Fixed(0), [0, 0, 0])
+    }));
+    let payload = placed.expect_err("place panics");
+    assert_eq!(
+        payload.downcast_ref::<String>().map(String::as_str),
+        Some("breaker place breaker:boulder")
+    );
+    assert!(mod_api::content::crash::current_native_call().is_none());
+}
+
+/// Each type a mod may not register is refused at startup, naming the mod.
+#[test]
+fn invalid_feature_types_refuse_registration() {
+    struct Invalid;
+    #[mod_api::__subscriptions]
+    impl Hooks for Invalid {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            let block = r.block_key("minecraft:stone");
+            r.register_feature_type("pillar", pillar_config(), Pillar { block });
+            r.register_feature_type("pillar", pillar_config(), Pillar { block });
+            r.register_feature_type("other:pillar", pillar_config(), Pillar { block });
+            r.register_feature_type("Pillar", pillar_config(), Pillar { block });
+            let inverted = vec![DatapackField::required(
+                "height",
+                DatapackFieldKind::Int { min: 9, max: 1 },
+            )];
+            r.register_feature_type("inverted", inverted, Pillar { block });
+        }
+    }
+    let errors = install_parts(&[ModEntry::new("test", Box::new(Invalid))]).unwrap_err();
+    let expected = [
+        "test registered feature type test:pillar twice",
+        "test declares \"other:pillar\" in unowned namespace \"other\"",
+        "test declares invalid identifier \"test:Pillar\"",
+        "test registered feature type test:inverted with an invalid config schema",
+    ];
+    assert_eq!(errors.len(), expected.len(), "{errors:?}");
+    for (error, expected) in errors.iter().zip(expected) {
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+/// A wasm mod's registrar has only the operations that cross to wasm; its registration of a
+/// feature type stops loading, naming the type.
+#[test]
+#[should_panic(expected = "feature type \"boulder\": a wasm mod cannot register a feature type")]
+fn a_wasm_mods_feature_type_is_refused_by_name() {
+    struct Guest;
+    impl mod_api::FeaturesRegistrar for Guest {}
+    mod_api::FeaturesRegistrar::add_feature_type(
+        &mut Guest,
+        "boulder",
+        Vec::new(),
+        Arc::new(Breaks),
+    );
+}

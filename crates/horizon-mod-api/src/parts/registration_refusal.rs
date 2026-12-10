@@ -75,6 +75,7 @@ impl PartRegistrar {
             level_generators,
             biome_sources,
             density_function_types,
+            feature_types,
             refused
         )
     }

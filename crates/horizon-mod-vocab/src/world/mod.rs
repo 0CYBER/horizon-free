@@ -26,10 +26,12 @@ pub(crate) mod dimension;
 pub(crate) mod dimension_transition;
 pub(crate) mod explosion_settings;
 pub(crate) mod feature_refusal;
+pub(crate) mod feature_type;
 pub(crate) mod game_rule_value;
 pub(crate) mod generate_refusal;
 pub(crate) mod item_use_refusal;
 pub(crate) mod profiling;
+pub(crate) mod random;
 pub(crate) mod regen_refusal;
 pub(crate) mod structure_refusal;
 // hidden: a module of game-side types; mods use their re-exports
