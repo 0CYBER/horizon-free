@@ -12175,7 +12175,7 @@ pub(crate) fn run_with(
     if options.execution_role.is_client() {
         if unclean_start_recovery(&mut early_settings) {
             log::warn!(
-                "Detected unexpected shutdown during last game startup: resetting fullscreen mode"
+                "Detected unexpected shutdown during last game startup: resetting fullscreen mode and MSAA"
             );
         }
         early_settings.file.set(

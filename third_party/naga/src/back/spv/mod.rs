@@ -542,6 +542,9 @@ enum LocalType {
     },
     AccelerationStructure,
     RayQuery,
+    /// A 1-element `u32` array (`[1 x u32]`) used for `BuiltIn::SampleMask`
+    /// interface variables (`VUID-SampleMask-SampleMask-04359`).
+    SampleMaskArray,
 }
 
 /// A type encountered during SPIR-V generation.

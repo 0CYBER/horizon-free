@@ -1310,10 +1310,11 @@ impl Writer {
                         binding,
                     )?;
                     iface.varying_ids.push(varying_id);
-                    let id = self.load_io_with_f16_polyfill(
+                    let id = self.load_entry_point_input_varying(
                         &mut prelude.body,
                         varying_id,
                         argument_type_id,
+                        binding,
                     );
                     if binding == &crate::Binding::BuiltIn(crate::BuiltIn::LocalInvocationIndex) {
                         local_invocation_index_id = Some(id);
@@ -1339,8 +1340,12 @@ impl Writer {
                             binding,
                         )?;
                         iface.varying_ids.push(varying_id);
-                        let id =
-                            self.load_io_with_f16_polyfill(&mut prelude.body, varying_id, type_id);
+                        let id = self.load_entry_point_input_varying(
+                            &mut prelude.body,
+                            varying_id,
+                            type_id,
+                            binding,
+                        );
                         constituent_ids.push(id);
                         if binding == &crate::Binding::BuiltIn(crate::BuiltIn::LocalInvocationIndex)
                         {
@@ -2183,6 +2188,11 @@ impl Writer {
             }
             LocalType::AccelerationStructure => Instruction::type_acceleration_structure(id),
             LocalType::RayQuery => Instruction::type_ray_query(id),
+            LocalType::SampleMaskArray => {
+                let u32_ty = self.get_u32_type_id();
+                let const_1_id = self.get_constant_scalar(crate::Literal::U32(1));
+                Instruction::type_array(id, u32_ty, const_1_id)
+            }
         };
 
         instruction.to_words(&mut self.logical_layout.declarations);
@@ -2983,7 +2993,10 @@ impl Writer {
         let ty_inner = &ir_module.types[ty].inner;
         let needs_polyfill = self.needs_f16_polyfill(ty_inner);
 
-        let pointer_type_id = if needs_polyfill {
+        let pointer_type_id = if *binding == crate::Binding::BuiltIn(crate::BuiltIn::SampleMask) {
+            let array_type_id = self.get_localtype_id(LocalType::SampleMaskArray);
+            self.get_pointer_type_id(array_type_id, class)
+        } else if needs_polyfill {
             let f32_value_local =
                 super::f16_polyfill::F16IoPolyfill::create_polyfill_type(ty_inner)
                     .expect("needs_polyfill returned true but create_polyfill_type returned None");
@@ -3356,6 +3369,38 @@ impl Writer {
                 }
                 Ok(BindingDecorations::BuiltIn(built_in, others))
             }
+        }
+    }
+
+    /// Load an entry-point `Input` varying, indexing element 0 for
+    /// `BuiltIn::SampleMask` (which is declared as `[1 x u32]`).
+    fn load_entry_point_input_varying(
+        &mut self,
+        body: &mut Vec<Instruction>,
+        varying_id: Word,
+        target_type_id: Word,
+        binding: &crate::Binding,
+    ) -> Word {
+        if *binding == crate::Binding::BuiltIn(crate::BuiltIn::SampleMask) {
+            let elem_ptr_ty = self.get_pointer_type_id(target_type_id, spirv::StorageClass::Input);
+            let zero_id = self.get_index_constant(0);
+            let elem_ptr_id = self.id_gen.next();
+            body.push(Instruction::access_chain(
+                elem_ptr_ty,
+                elem_ptr_id,
+                varying_id,
+                &[zero_id],
+            ));
+            let load_id = self.id_gen.next();
+            body.push(Instruction::load(
+                target_type_id,
+                load_id,
+                elem_ptr_id,
+                None,
+            ));
+            load_id
+        } else {
+            self.load_io_with_f16_polyfill(body, varying_id, target_type_id)
         }
     }
 
@@ -3976,4 +4021,176 @@ fn test_write_physical_layout() {
     assert_eq!(writer.physical_layout.bound, 0);
     writer.write_physical_layout();
     assert_eq!(writer.physical_layout.bound, 3);
+}
+
+#[cfg(all(test, feature = "wgsl-in"))]
+mod sample_mask_tests {
+    use alloc::{collections::BTreeMap, vec::Vec};
+
+    use crate::valid::{Capabilities, ValidationFlags, Validator};
+
+    fn assert_sample_mask_spv(wgsl: &str, expect_input: bool, expect_output: bool) {
+        let module = crate::front::wgsl::parse_str(wgsl).expect("WGSL should parse");
+        let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("module should validate");
+        let words = crate::back::spv::write_vec(
+            &module,
+            &info,
+            &crate::back::spv::Options::default(),
+            None,
+        )
+        .expect("SPIR-V emission should succeed");
+
+        assert!(words.len() >= 5);
+        assert_eq!(words[0], 0x0723_0203);
+
+        let mut sample_mask_vars = Vec::new();
+        let mut type_ints = BTreeMap::new();
+        let mut type_arrays = BTreeMap::new();
+        let mut type_pointers = BTreeMap::new();
+        let mut constants = BTreeMap::new();
+        let mut variables = BTreeMap::new();
+        let mut access_chains = Vec::new();
+        let mut loads = Vec::new();
+        let mut stores = Vec::new();
+
+        let mut idx = 5;
+        while idx < words.len() {
+            let word0 = words[idx];
+            let wc = (word0 >> 16) as usize;
+            let op = (word0 & 0xffff) as u16;
+            assert!(wc >= 1 && idx + wc <= words.len());
+            let operands = &words[idx + 1..idx + wc];
+            idx += wc;
+
+            match op {
+                x if x == spirv::Op::Decorate as u16 => {
+                    if operands.len() >= 3
+                        && operands[1] == spirv::Decoration::BuiltIn as u32
+                        && operands[2] == spirv::BuiltIn::SampleMask as u32
+                    {
+                        sample_mask_vars.push(operands[0]);
+                    }
+                }
+                x if x == spirv::Op::TypeInt as u16 => {
+                    type_ints.insert(operands[0], (operands[1], operands[2]));
+                }
+                x if x == spirv::Op::TypeArray as u16 => {
+                    type_arrays.insert(operands[0], (operands[1], operands[2]));
+                }
+                x if x == spirv::Op::TypePointer as u16 => {
+                    type_pointers.insert(operands[0], (operands[1], operands[2]));
+                }
+                x if x == spirv::Op::Constant as u16 && operands.len() >= 3 => {
+                    constants.insert(operands[1], (operands[0], operands[2]));
+                }
+                x if x == spirv::Op::Variable as u16 => {
+                    variables.insert(operands[1], (operands[0], operands[2]));
+                }
+                x if x == spirv::Op::AccessChain as u16 => {
+                    access_chains.push((operands[1], operands[2], operands[3..].to_vec()));
+                }
+                x if x == spirv::Op::Load as u16 => {
+                    loads.push(operands[2]);
+                }
+                x if x == spirv::Op::Store as u16 => {
+                    stores.push(operands[0]);
+                }
+                _ => {}
+            }
+        }
+
+        let expected_vars = usize::from(expect_input) + usize::from(expect_output);
+        assert_eq!(
+            sample_mask_vars.len(),
+            expected_vars,
+            "expected {expected_vars} BuiltIn SampleMask variables"
+        );
+
+        let mut saw_input = false;
+        let mut saw_output = false;
+
+        for var_id in sample_mask_vars {
+            let &(ptr_ty_id, storage_class) = variables
+                .get(&var_id)
+                .expect("SampleMask variable must have OpVariable");
+            let &(ptr_sc, pointee_ty) = type_pointers
+                .get(&ptr_ty_id)
+                .expect("SampleMask pointer type must have OpTypePointer");
+            assert_eq!(ptr_sc, storage_class);
+            assert!(
+                !type_ints.contains_key(&pointee_ty),
+                "SampleMask must not point to bare scalar OpTypeInt"
+            );
+            let &(elem_ty, len_id) = type_arrays
+                .get(&pointee_ty)
+                .expect("SampleMask must point to OpTypeArray");
+            assert_eq!(
+                type_ints.get(&elem_ty),
+                Some(&(32, 0)),
+                "SampleMask array element must be u32"
+            );
+            let &(const_ty, len_val) = constants
+                .get(&len_id)
+                .expect("SampleMask array length must be OpConstant");
+            assert_eq!(const_ty, elem_ty);
+            assert_eq!(len_val, 1, "SampleMask array length must be 1");
+
+            let &(elem_ptr_id, _, ref indices) = access_chains
+                .iter()
+                .find(|(_, base_id, _)| *base_id == var_id)
+                .expect("SampleMask access must use OpAccessChain");
+            assert_eq!(indices.len(), 1);
+            assert_eq!(
+                constants.get(&indices[0]).map(|c| c.1),
+                Some(0),
+                "SampleMask OpAccessChain must index element 0"
+            );
+
+            if storage_class == spirv::StorageClass::Input as u32 {
+                saw_input = true;
+                assert!(
+                    loads.contains(&elem_ptr_id),
+                    "SampleMask input must OpLoad from element 0 pointer"
+                );
+            } else if storage_class == spirv::StorageClass::Output as u32 {
+                saw_output = true;
+                assert!(
+                    stores.contains(&elem_ptr_id),
+                    "SampleMask output must OpStore to element 0 pointer"
+                );
+            }
+        }
+
+        assert_eq!(saw_input, expect_input);
+        assert_eq!(saw_output, expect_output);
+    }
+
+    #[test]
+    fn sample_mask_uses_one_element_u32_array() {
+        let wgsl = "
+            @fragment
+            fn fs_main(@builtin(sample_mask) mask_in: u32) -> @builtin(sample_mask) u32 {
+                return mask_in;
+            }
+        ";
+        assert_sample_mask_spv(wgsl, true, true);
+    }
+
+    #[test]
+    fn sample_mask_struct_output_uses_one_element_u32_array() {
+        let wgsl = "
+            struct FragmentOut {
+                @location(0) color: vec4<f32>,
+                @builtin(sample_mask) coverage: u32,
+            }
+
+            @fragment
+            fn fs_main() -> FragmentOut {
+                return FragmentOut(vec4<f32>(1.0, 0.0, 0.0, 1.0), 0xfu);
+            }
+        ";
+        assert_sample_mask_spv(wgsl, false, true);
+    }
 }
