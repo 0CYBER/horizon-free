@@ -568,7 +568,9 @@ impl Component {
                 let bytes = r.since(start);
                 let mut ids = Reader::new(bytes);
                 match ids.varint() {
-                    Ok(id @ 1..) if ids.remaining() == 0 => Self::Instrument(id - 1),
+                    Ok(id @ 1..) if ids.remaining() == 0 => {
+                        Self::Instrument(ids::synced_up("minecraft:instrument", id - 1))
+                    }
                     _ => Self::Raw(bytes.to_vec()),
                 }
             }
@@ -668,7 +670,9 @@ impl Component {
                 material.write(w, TrimMaterial::write);
                 pattern.write(w, TrimPattern::write);
             }
-            Self::Instrument(id) => w.varint(id + 1),
+            Self::Instrument(id) => {
+                w.varint(ids::synced_down_or_first("minecraft:instrument", *id) + 1)
+            }
             Self::PaintingVariant(id) => {
                 w.varint(ids::synced_down_or_first("minecraft:painting_variant", *id) + 1)
             }

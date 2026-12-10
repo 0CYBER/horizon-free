@@ -21,6 +21,10 @@ pub(super) const BIOMES: &str = "minecraft:worldgen/biome";
 pub(super) const DAMAGE_TYPE: &str = "minecraft:damage_type";
 pub(super) const ENCHANTMENT: &str = "minecraft:enchantment";
 pub(super) const PAINTING_VARIANT: &str = "minecraft:painting_variant";
+pub(super) const CAT_VARIANT: &str = "minecraft:cat_variant";
+pub(super) const FROG_VARIANT: &str = "minecraft:frog_variant";
+pub(super) const INSTRUMENT: &str = "minecraft:instrument";
+pub(super) const JUKEBOX_SONG: &str = "minecraft:jukebox_song";
 
 /// The core pack names a client on `version`'s protocol may have (one protocol can be several releases;
 /// the client answers with the one it has). Empty: no own core pack (the pinned version, and releases
@@ -220,18 +224,74 @@ const PAINTING_VARIANTS_1_20_5: &[&str] = &[
     "minecraft:fire",
     "minecraft:donkey_kong",
 ];
+/// Cats and frogs are built in until 1.21.4 (data-driven from 1.21.5): `registries.json` of 1.20.6, 1.21.1,
+/// 1.21.3 and 1.21.4 agree.
+const CAT_VARIANTS_1_20_5: &[&str] = &[
+    "minecraft:tabby",
+    "minecraft:black",
+    "minecraft:red",
+    "minecraft:siamese",
+    "minecraft:british_shorthair",
+    "minecraft:calico",
+    "minecraft:persian",
+    "minecraft:ragdoll",
+    "minecraft:white",
+    "minecraft:jellie",
+    "minecraft:all_black",
+];
+const FROG_VARIANTS_1_20_5: &[&str] = &["minecraft:temperate", "minecraft:warm", "minecraft:cold"];
+/// Instruments are built in until 1.21.1 (a synchronised registry from 1.21.2): `registries.json` of 1.20.6 and
+/// 1.21.1 agree.
+const INSTRUMENTS_1_20_5: &[&str] = &[
+    "minecraft:ponder_goat_horn",
+    "minecraft:sing_goat_horn",
+    "minecraft:seek_goat_horn",
+    "minecraft:feel_goat_horn",
+    "minecraft:admire_goat_horn",
+    "minecraft:call_goat_horn",
+    "minecraft:yearn_goat_horn",
+    "minecraft:dream_goat_horn",
+];
 
 /// For a registry `version` has built in: the pinned ids (the order of the entries the server names in
 /// `payload`, a `registry_data`) as the client numbers them, -1 for an entry it lacks. A 1.20.6 client
 /// left with "No value with id 42" over the first item that named an enchantment in 26.3's order.
 pub(super) fn built_in(version: ServerVersion, payload: &[u8]) -> Result<Option<(String, IdMap)>> {
-    if version != ServerVersion::V1_20_6 {
+    use ServerVersion::{V1_20_6, V1_21_1, V1_21_3, V1_21_4};
+    if !matches!(version, V1_20_6 | V1_21_1 | V1_21_3 | V1_21_4) {
         return Ok(None);
     }
     let p = configuration::RegistryData::read(&mut Reader::new(payload))?;
     let own = match p.registry.as_str() {
-        ENCHANTMENT => ENCHANTMENTS_1_20_5,
-        PAINTING_VARIANT => PAINTING_VARIANTS_1_20_5,
+        ENCHANTMENT if version == V1_20_6 => ENCHANTMENTS_1_20_5,
+        PAINTING_VARIANT if version == V1_20_6 => PAINTING_VARIANTS_1_20_5,
+        CAT_VARIANT => CAT_VARIANTS_1_20_5,
+        FROG_VARIANT => FROG_VARIANTS_1_20_5,
+        INSTRUMENT if matches!(version, V1_20_6 | V1_21_1) => INSTRUMENTS_1_20_5,
+        // 1.20.6 has no jukebox songs: level event 1010 names the record item (`Item.byId`).
+        JUKEBOX_SONG if version == V1_20_6 => {
+            let down = p
+                .entries
+                .iter()
+                .map(|e| {
+                    let disc = format!(
+                        "minecraft:music_disc_{}",
+                        e.id.trim_start_matches("minecraft:")
+                    );
+                    crate::adapter::v1_20_6_ids::ITEM_NAMES
+                        .iter()
+                        .position(|n| *n == disc)
+                        .map_or(-1, |i| i as i32)
+                })
+                .collect();
+            return Ok(Some((
+                p.registry,
+                IdMap {
+                    down,
+                    up: Vec::new(),
+                },
+            )));
+        }
         _ => return Ok(None),
     };
     let down = p
@@ -397,7 +457,10 @@ pub(super) fn tags(
     maps: &IdMaps,
     registries: &mut Vec<configuration::RegistryTags>,
 ) {
-    registries.retain(|r| !absent(version, &r.registry));
+    // The instrument registry is built in until 1.21.1, and its tags (the goat horns) are still sent.
+    registries.retain(|r| {
+        !absent(version, &r.registry) || (r.registry == INSTRUMENT && maps.contains_key(INSTRUMENT))
+    });
     for (registry, old, new) in renamed_tags(version) {
         let Some(r) = registries.iter_mut().find(|r| r.registry == *registry) else {
             continue;
@@ -777,5 +840,37 @@ mod tests {
             .unwrap(),
             None
         );
+    }
+
+    /// An older client's built-in instrument registry still gets its tags (the goat horns of the creative tab),
+    /// in its own numbering; a registry it has no map for is left out as before.
+    #[test]
+    fn the_goat_horn_tags_of_a_1_21_1_client_are_kept_in_its_numbering() {
+        let instruments = [
+            "minecraft:admire_goat_horn",
+            "minecraft:call_goat_horn",
+            "minecraft:ponder_goat_horn",
+        ];
+        let mut maps = IdMaps::new();
+        let (_, map) = built_in(ServerVersion::V1_21_1, &registry(INSTRUMENT, &instruments))
+            .unwrap()
+            .unwrap();
+        maps.insert(INSTRUMENT.into(), map);
+        let regs = || {
+            vec![configuration::RegistryTags {
+                registry: INSTRUMENT.into(),
+                tags: vec![configuration::TagEntry {
+                    name: "minecraft:goat_horns".into(),
+                    ids: vec![0, 1, 2],
+                }],
+            }]
+        };
+        let mut kept = regs();
+        tags(ServerVersion::V1_21_1, &maps, &mut kept);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].tags[0].ids, vec![4, 5, 0]);
+        let mut none = regs();
+        tags(ServerVersion::V1_21_1, &IdMaps::new(), &mut none);
+        assert!(none.is_empty());
     }
 }

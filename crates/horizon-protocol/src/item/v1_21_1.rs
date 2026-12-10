@@ -163,7 +163,10 @@ fn write_potion(value: &Component, w: &mut Writer) -> Result<()> {
 fn read_instrument(r: &mut Reader) -> Result<Component> {
     let holder = r.varint()?;
     if holder != 0 {
-        return Ok(Component::Instrument(holder.wrapping_sub(1)));
+        return Ok(Component::Instrument(ids::synced_up(
+            "minecraft:instrument",
+            holder.wrapping_sub(1),
+        )));
     }
     let mut w = Writer::new();
     w.varint(0);
