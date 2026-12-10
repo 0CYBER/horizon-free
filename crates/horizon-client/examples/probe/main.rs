@@ -41,6 +41,7 @@ mod conversion_tags_fixture;
 mod creative_mining_probe;
 mod creative_search_fixture;
 mod cushion_placement_probe;
+mod dialog_text_hover_probe;
 mod emitter_particles_probe;
 mod enchant_durability_fixture;
 mod enchanting_fixture;
@@ -243,6 +244,7 @@ probes! {
     tooltip_display_fixture,
     text_display_fixture,
     text_display_render_fixture,
+    dialog_text_hover_probe,
     trading_fixture,
     trade_components_probe,
     trident_probe,

@@ -1,0 +1,1 @@
+horizon-client game::dialogs::hover_tests::a_dialog_keeps_hover_tooltip_and_hand_cursor_under_overlaid_plain_text lib daily resources
