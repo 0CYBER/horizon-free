@@ -8,7 +8,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::Sender,
     },
     time::{Duration, Instant},
@@ -234,6 +234,38 @@ pub fn dial(
     }
 }
 
+/// Inbound streams being authenticated at once in [`accept`]: the most
+/// `session::settle` would keep from the race afterwards, so a connect flood
+/// meeting the listener during the race parks at most this many threads (each
+/// also holding a deadline thread) instead of one per connection.
+const MAX_PENDING_AUTHS: usize = 16;
+
+/// One of [`MAX_PENDING_AUTHS`], given back when dropped (a failed spawn
+/// included).
+struct PendingAuth(Arc<AtomicUsize>);
+impl PendingAuth {
+    fn take(counter: &Arc<AtomicUsize>) -> Option<Self> {
+        let mut held = counter.load(Ordering::Relaxed);
+        while held < MAX_PENDING_AUTHS {
+            match counter.compare_exchange_weak(
+                held,
+                held + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self(counter.clone())),
+                Err(current) => held = current,
+            }
+        }
+        None
+    }
+}
+impl Drop for PendingAuth {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// Accept on the listeners until the deadline or `stop`; inbound streams for
 /// `session` are answered and sent on.
 pub fn accept(
@@ -243,6 +275,7 @@ pub fn accept(
     stop: Arc<AtomicBool>,
     found: Sender<TcpStream>,
 ) {
+    let pending = Arc::new(AtomicUsize::new(0));
     let _ = std::thread::Builder::new()
         .name("horizon-friends-accept".into())
         .spawn(move || {
@@ -251,12 +284,19 @@ pub fn accept(
                 for l in &listeners {
                     if let Ok((mut s, _)) = l.accept() {
                         idle = false;
+                        // Past the cap the stream is dropped unspawned: a stranger
+                        // who connects and says nothing occupies a slot for at
+                        // most the 2 s deadline below, never a fresh thread.
+                        let Some(slot) = PendingAuth::take(&pending) else {
+                            continue;
+                        };
                         // Each on its own thread, within one deadline: a stranger dripping a byte
                         // at a time must not hold the only accept thread past the race.
                         let found = found.clone();
                         let _ = std::thread::Builder::new()
                             .name("horizon-friends-accept-one".into())
                             .spawn(move || {
+                                let _slot = slot;
                                 let _ = s.set_nonblocking(false);
                                 let Ok(limit) = crate::deadline(&s, Duration::from_secs(2)) else {
                                     return;
@@ -281,6 +321,23 @@ pub fn accept(
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn pending_auths_are_capped_and_slots_come_back() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let mut held: Vec<_> = (0..MAX_PENDING_AUTHS)
+            .map(|_| PendingAuth::take(&counter).expect("a slot under the cap"))
+            .collect();
+        // At the cap a flood gets no thread; freeing one lets the next in.
+        assert!(PendingAuth::take(&counter).is_none());
+        held.remove(0);
+        assert_eq!(counter.load(Ordering::Relaxed), MAX_PENDING_AUTHS - 1);
+        let _extra = PendingAuth::take(&counter).expect("the freed slot");
+        assert_eq!(counter.load(Ordering::Relaxed), MAX_PENDING_AUTHS);
+        drop(held);
+        drop(_extra);
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn candidates_have_the_port_and_the_observed_address() {

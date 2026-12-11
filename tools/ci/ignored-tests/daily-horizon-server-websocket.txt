@@ -1,0 +1,5 @@
+# The management WebSocket's idle-timeout socket tests: each binds loopback sockets and waits on
+# millisecond ping/idle deadlines, so they run in the daily run rather than verify.
+horizon-server websocket::tests::a_frame_queued_while_processing_is_not_idle lib daily network
+horizon-server websocket::tests::a_silent_client_times_out_instead_of_parking_the_reader lib daily network
+horizon-server websocket::tests::pongs_keep_an_idle_client_alive_past_the_timeout lib daily network
