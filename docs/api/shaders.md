@@ -311,6 +311,11 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
 
 ## Changelog
 
+- 2026-12-10: API 0.2 (addition, experimental): `Frame` gets `camera_block` and `camera_fraction` (the camera's
+  block as integers and its place in it, for world-anchored noise far from the origin), `has_skylight`,
+  `has_ceiling`, `min_y`, `world_height` and `logical_height`, and `darkness_factor`, the Darkness effect's
+  strength without its pulse, times the Darkness Effect option (#21385). Only a pack whose files name them has
+  them, so other packs' `Frame` is unchanged.
 - 2026-12-07: API 0.2 (fix, experimental): `frame.dimension` is where the camera is, as documented: 2 in a
   dimension a data pack or a mod adds, and 1 in the End with Horizon's sky off. Before, it followed which sky and
   lighting Horizon drew: 1 under an End sky, -1 under the Nether's lighting and 0 otherwise, so a mod's

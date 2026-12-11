@@ -49,6 +49,7 @@ wgsl_types! {
     i32 => "i32",
     [f32; 2] => "vec2<f32>",
     [f32; 3] => "vec3<f32>",
+    [i32; 3] => "vec3<i32>",
     [f32; 4] => "vec4<f32>",
     [[f32; 4]; 4] => "mat4x4<f32>",
     [[f32; 4]; 8] => "array<vec4<f32>, 8>",
@@ -255,10 +256,17 @@ uniform! {
         @pad padding: [u32; 1],
         /// Vanilla's light colour at full block and sky light (15 and 15) this frame, linear: what
         /// `MaterialInput.lightmap` and `EntityInput.lightmap` are where light is full. Its
-        /// brightest channel is 1 unless something dims all light (the Darkness effect, a
-        /// wither's bar). Only a pack whose files name `full_lightmap` has this field.
+        /// brightest channel is 1 unless a boss's bar darkens the world (a wither's). The
+        /// Darkness effect leaves it at 1: vanilla takes its pulse off the light and clamps, so
+        /// full light stays full; `darkness` has the pulse. Only a pack whose files name
+        /// `full_lightmap` or `darkness_factor` has this field.
         full_lightmap: [f32; 3],
-        @pad full_lightmap_padding: [u32; 1],
+        /// The Darkness effect's own strength, 0..1, without its pulse: it fades in and out with
+        /// the effect and holds while the effect lasts, as vanilla's fog does, times the Darkness
+        /// Effect accessibility option (`darkness` is the pulsing light factor, which is 0 for
+        /// half of each beat). Only a pack whose files name `full_lightmap` or `darkness_factor`
+        /// has this field.
+        darkness_factor: f32,
         /// This frame's sub-pixel offset of the world, added to clip `xy / w` (y up): the offset
         /// `projection` leaves out. Rebuilding a point from the depth subtracts it before
         /// `projection_inverse` (`vec4<f32>(ndc.xy - frame.jitter, depth, 1.0)`); projecting a
@@ -271,6 +279,26 @@ uniform! {
         /// (the first frame, after a pause or a reset) and while the world isn't jittered. Only a
         /// pack whose files name `jitter` or `previous_jitter` has this field.
         previous_jitter: [f32; 2],
+        /// The block the camera is in: `floor(camera_position)` as integers, exact at any
+        /// distance from the origin. World-anchored noise takes `camera_block` and
+        /// `camera_fraction` apart (wrapping the block by the noise's period first) instead of
+        /// `camera_position`, whose float loses steps far out. Only a pack whose files name one
+        /// of `camera_block`, `camera_fraction`, `has_skylight`, `has_ceiling`, `min_y`,
+        /// `world_height` or `logical_height` has them.
+        camera_block: [i32; 3],
+        /// 1 when the dimension has sky light (the Overworld's), else 0 (the Nether's or the End's).
+        has_skylight: u32,
+        /// The camera's place in its block, 0..1 each (`camera_position - floor(camera_position)`).
+        camera_fraction: [f32; 3],
+        /// 1 when the dimension has a bedrock ceiling (the Nether's), else 0.
+        has_ceiling: u32,
+        /// The dimension's lowest block y.
+        min_y: i32,
+        /// How many blocks tall the dimension is, from `min_y`.
+        world_height: i32,
+        /// How tall the dimension is for portals and chorus fruit (vanilla's `logical_height`).
+        logical_height: i32,
+        @pad world_padding: [u32; 1],
     }
 }
 
@@ -287,23 +315,29 @@ impl Frame {
     /// uploaded struct keeps its size and no field moves.
     pub const MOON_FIELDS: std::ops::Range<usize> = 61..62;
 
-    /// Where `full_lightmap` is among the fields: the last, on 16 bytes of its own after the
-    /// struct it had before, so no other field moves.
-    pub const FULL_LIGHTMAP_FIELDS: std::ops::Range<usize> = 62..63;
+    /// Where `full_lightmap` and `darkness_factor` are among the fields: on 16 bytes of their
+    /// own after the struct it had before, so no other field moves.
+    pub const FULL_LIGHTMAP_FIELDS: std::ops::Range<usize> = 62..64;
 
-    /// Where `jitter` and `previous_jitter` are among the fields: the last, on 16 bytes of their
-    /// own after `full_lightmap`'s, so no other field moves.
-    pub const JITTER_FIELDS: std::ops::Range<usize> = 63..65;
+    /// Where `jitter` and `previous_jitter` are among the fields: on 16 bytes of their own after
+    /// `full_lightmap`'s, so no other field moves.
+    pub const JITTER_FIELDS: std::ops::Range<usize> = 64..66;
+
+    /// Where the camera block/fraction, skylight/ceiling and world height fields sit: on 48
+    /// bytes of their own after `previous_jitter`, so no earlier field moves.
+    pub const WORLD_FIELDS: std::ops::Range<usize> = 66..73;
 
     /// The fields the prelude declares, by index, for a pack that asks for the scene
     /// (`[ray_tracing]`) or not, keeps resources (`[[resource]]`) or not, and whose files name
-    /// `moon_phase` or not, `full_lightmap` or not, and the jitter's (`JITTER_FIELDS`) or not.
+    /// `moon_phase` or not, `full_lightmap`/`darkness_factor` or not, the jitter's
+    /// (`JITTER_FIELDS`) or not, and the world's (`WORLD_FIELDS`) or not.
     fn declared_at(
         ray_tracing: bool,
         kept: bool,
         moon_phase: bool,
         full_lightmap: bool,
         jitter: bool,
+        world: bool,
     ) -> Vec<usize> {
         let skipped = |i: usize| {
             (!ray_tracing && Self::RAY_FIELDS.contains(&i))
@@ -311,6 +345,7 @@ impl Frame {
                 || (!moon_phase && Self::MOON_FIELDS.contains(&i))
                 || (!full_lightmap && Self::FULL_LIGHTMAP_FIELDS.contains(&i))
                 || (!jitter && Self::JITTER_FIELDS.contains(&i))
+                || (!world && Self::WORLD_FIELDS.contains(&i))
         };
         (0..Self::WGSL.fields.len())
             .filter(|&i| !skipped(i))
@@ -324,26 +359,27 @@ impl Frame {
         moon_phase: bool,
         full_lightmap: bool,
         jitter: bool,
+        world: bool,
     ) -> Vec<Field> {
-        let at = Self::declared_at(ray_tracing, kept, moon_phase, full_lightmap, jitter);
+        let at = Self::declared_at(ray_tracing, kept, moon_phase, full_lightmap, jitter, world);
         let at = at.into_iter();
         at.map(|i| Self::WGSL.fields[i]).collect()
     }
 
     /// `declared` as WGSL, each field at the offset the uploaded struct has it: a field followed
     /// by bytes WGSL's layout wouldn't leave (a removed field's, or the epochs' without
-    /// `[[resource]]`, or `full_lightmap`'s without it) keeps them (`@size`). Without the jitter's
-    /// fields the struct ends where it did before them, 16 bytes short of the uploaded one, and
-    /// without `full_lightmap` too, 32 bytes short.
+    /// `[[resource]]`, or `full_lightmap`'s without it) keeps them (`@size`). Without the world's
+    /// fields the struct ends where it did before them, 48 bytes short of the uploaded one.
     pub fn declared_wgsl(
         ray_tracing: bool,
         kept: bool,
         moon_phase: bool,
         full_lightmap: bool,
         jitter: bool,
+        world: bool,
     ) -> String {
         let mut out = format!("struct {} {{\n", Self::WGSL.name);
-        let at = Self::declared_at(ray_tracing, kept, moon_phase, full_lightmap, jitter);
+        let at = Self::declared_at(ray_tracing, kept, moon_phase, full_lightmap, jitter, world);
         for (n, &i) in at.iter().enumerate() {
             let f = Self::WGSL.fields[i];
             out += "    ";
@@ -366,7 +402,7 @@ fn layout(ty: &str) -> (usize, usize) {
     match ty {
         "f32" | "u32" | "i32" => (4, 4),
         "vec2<f32>" => (8, 8),
-        "vec3<f32>" => (12, 16),
+        "vec3<f32>" | "vec3<i32>" => (12, 16),
         "vec4<f32>" => (16, 16),
         "mat4x4<f32>" => (64, 16),
         "array<vec4<f32>, 8>" => (128, 16),
@@ -680,27 +716,31 @@ mod tests {
     #[test]
     fn frame_fields_carry_their_docs() {
         let wgsl = Frame::WGSL;
-        assert_eq!(wgsl.fields.len(), 65);
+        assert_eq!(wgsl.fields.len(), 73);
         assert!(wgsl.fields.iter().all(|f| !f.doc.trim().is_empty()));
         // `luminance` is a `vec3`, on the next 16 bytes, the epochs after it, then the fog's
-        // two pairs and the moon's phase, to the end of the next 16; the full light's colour on
-        // the 16 after them, and the two jitters on the 16 after that.
+        // two pairs and the moon's phase, to the end of the next 16; the full light's colour and
+        // `darkness_factor` on the 16 after them, the two jitters on the 16 after that, and the
+        // world/camera fields on the 48 after that.
         let size = std::mem::size_of::<Frame>();
-        assert_eq!(size, 864);
+        assert_eq!(size, 912);
         assert_eq!(
             Frame::OFFSETS[55..],
-            [784, 796, 800, 804, 808, 816, 824, 832, 848, 856]
+            [
+                784, 796, 800, 804, 808, 816, 824, 832, 844, 848, 856, 864, 876, 880, 892, 896,
+                900, 904
+            ]
         );
         // The scene's two fields are only a `[ray_tracing]` pack's, the epochs only a
-        // `[[resource]]` pack's; the fog's every pack's; the moon's phase, last, only a pack's
-        // that names it.
+        // `[[resource]]` pack's; the fog's every pack's; the moon's phase, full light/darkness,
+        // jitters and world fields only a pack's that names them.
         let names = |s: Vec<Field>| s.iter().map(|f| f.name).collect::<Vec<_>>();
-        let traced = names(Frame::declared(true, false, false, false, false));
+        let traced = names(Frame::declared(true, false, false, false, false, false));
         assert_eq!(
             traced[Frame::RAY_FIELDS],
             ["has_ray_tracing", "ray_distance"]
         );
-        let untraced = names(Frame::declared(false, false, false, false, false));
+        let untraced = names(Frame::declared(false, false, false, false, false, false));
         assert_eq!(untraced.len(), 56);
         assert!(!untraced.iter().any(|n| n.contains("ray")));
         assert!(
@@ -711,23 +751,81 @@ mod tests {
         let epochs = ["view_epoch", "world_epoch", "reset_reasons"];
         let fog = ["fog_environment", "fog_render"];
         for ray_tracing in [false, true] {
-            let kept = names(Frame::declared(ray_tracing, true, false, false, false));
+            let kept = names(Frame::declared(
+                ray_tracing,
+                true,
+                false,
+                false,
+                false,
+                false,
+            ));
             assert_eq!(kept[kept.len() - 5..kept.len() - 2], epochs);
-            let plain = names(Frame::declared(ray_tracing, false, false, false, false));
+            let plain = names(Frame::declared(
+                ray_tracing,
+                false,
+                false,
+                false,
+                false,
+                false,
+            ));
             assert_eq!(plain[plain.len() - 3..], ["luminance", fog[0], fog[1]]);
-            let mooned = names(Frame::declared(ray_tracing, false, true, false, false));
+            let mooned = names(Frame::declared(
+                ray_tracing,
+                false,
+                true,
+                false,
+                false,
+                false,
+            ));
             assert_eq!(mooned[mooned.len() - 3..], [fog[0], fog[1], "moon_phase"]);
-            let full = names(Frame::declared(ray_tracing, false, false, true, false));
-            assert_eq!(full[full.len() - 3..], [fog[0], fog[1], "full_lightmap"]);
-            let jittered = names(Frame::declared(ray_tracing, false, false, false, true));
+            let full = names(Frame::declared(
+                ray_tracing,
+                false,
+                false,
+                true,
+                false,
+                false,
+            ));
+            assert_eq!(
+                full[full.len() - 3..],
+                [fog[1], "full_lightmap", "darkness_factor"]
+            );
+            let jittered = names(Frame::declared(
+                ray_tracing,
+                false,
+                false,
+                false,
+                true,
+                false,
+            ));
             assert_eq!(
                 jittered[jittered.len() - 3..],
                 [fog[1], "jitter", "previous_jitter"]
             );
+            let world = names(Frame::declared(
+                ray_tracing,
+                false,
+                false,
+                false,
+                false,
+                true,
+            ));
+            assert_eq!(
+                world[world.len() - 7..],
+                [
+                    "camera_block",
+                    "has_skylight",
+                    "camera_fraction",
+                    "has_ceiling",
+                    "min_y",
+                    "world_height",
+                    "logical_height"
+                ]
+            );
         }
         assert_eq!(
             names(Frame::WGSL.fields.to_vec())[Frame::FULL_LIGHTMAP_FIELDS],
-            ["full_lightmap"]
+            ["full_lightmap", "darkness_factor"]
         );
         assert_eq!(
             names(Frame::WGSL.fields.to_vec())[Frame::KEPT_FIELDS],
@@ -736,6 +834,18 @@ mod tests {
         assert_eq!(
             names(Frame::WGSL.fields.to_vec())[Frame::MOON_FIELDS],
             ["moon_phase"]
+        );
+        assert_eq!(
+            names(Frame::WGSL.fields.to_vec())[Frame::WORLD_FIELDS],
+            [
+                "camera_block",
+                "has_skylight",
+                "camera_fraction",
+                "has_ceiling",
+                "min_y",
+                "world_height",
+                "logical_height"
+            ]
         );
         assert!(wgsl.wgsl().contains(
             "    camera_position: vec3<f32>,

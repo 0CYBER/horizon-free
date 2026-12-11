@@ -1823,6 +1823,7 @@ pub fn frame_inputs(
     shadow: Option<&horizon_shaders::Shadow>,
     tilt: f32,
 ) -> FrameInputs {
+    let block = frame.camera.floor();
     let view = crate::camera::view_matrix(frame.yaw, frame.pitch);
     let projection = lens * frame.bob * frame.spin;
     // A celestial body's direction at `angle` degrees (SkyRenderer: Y -90°, then X by the
@@ -1926,10 +1927,18 @@ pub fn frame_inputs(
         padding: [0; 1],
         // `NativeFrame::write` sets it from the renderer's lightmap.
         full_lightmap: [0.0; 3],
-        full_lightmap_padding: [0; 1],
+        darkness_factor: frame.darkness.0.clamp(0.0, 1.0),
         // `NativeFrame::next_inputs` sets them from the world's jitter.
         jitter: [0.0; 2],
         previous_jitter: [0.0; 2],
+        camera_block: block.as_ivec3().to_array(),
+        has_skylight: u32::from(pack.has_skylight),
+        camera_fraction: (frame.camera - block).as_vec3().to_array(),
+        has_ceiling: u32::from(pack.has_ceiling),
+        min_y: pack.min_y,
+        world_height: pack.height,
+        logical_height: pack.logical_height,
+        world_padding: [0; 1],
     }
 }
 
@@ -2087,6 +2096,29 @@ mod tests {
         );
         assert!(Vec3::from(tilted.moon_direction).abs_diff_eq(-sun, 1e-5));
     }
+    #[test]
+    fn world_and_darkness_fields_fill_from_frame() {
+        let hud = crate::hud::HudBatch::scratch([4, 4]);
+        let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        frame.camera = glam::DVec3::new(-100_000.25, 64.75, 500_000.5);
+        frame.darkness = (0.65, 0.0);
+        frame.pack.min_y = -64;
+        frame.pack.height = 384;
+        frame.pack.logical_height = 256;
+        frame.pack.has_skylight = true;
+        frame.pack.has_ceiling = false;
+        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, 0.0);
+        assert_eq!(inputs.camera_block, [-100_001, 64, 500_000]);
+        assert_eq!(inputs.camera_fraction, [0.75, 0.75, 0.5]);
+        assert_eq!(inputs.darkness_factor, 0.65);
+        assert_eq!(inputs.darkness, 0.0);
+        assert_eq!(inputs.min_y, -64);
+        assert_eq!(inputs.world_height, 384);
+        assert_eq!(inputs.logical_height, 256);
+        assert_eq!(inputs.has_skylight, 1);
+        assert_eq!(inputs.has_ceiling, 0);
+    }
+
     #[test]
     fn eased_values_start_at_the_target_and_halve_the_distance() {
         use super::eased;
