@@ -9,9 +9,9 @@
 //! the service fails, and a change made offline waits there until the service answers again.
 //!
 //! The service learns who the player is the way an online-mode server does: it hands out a
-//! one-time server id, the launcher tells Mojang's session server that the account joins it
-//! (`account::session::join_server`), and the service asks Mojang. The Minecraft token goes to
-//! Mojang only; the service gives back a session of its own, kept in memory here.
+//! one-time challenge, the launcher derives the v2 value and tells Mojang's session server that
+//! the account joins it (`account::session::join_server`), and the service asks Mojang. The
+//! Minecraft token goes to Mojang only; the service gives back a session of its own, kept in memory here.
 use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -506,8 +506,8 @@ impl Service {
         Ok(bytes)
     }
 
-    /// Sign `name` in: `join` tells Mojang the account joins the server id the service chose
-    /// (`account::session::join_server` for a real account).
+    /// Sign `name` in: `join` tells Mojang the account joins the v2 value derived from the
+    /// service's challenge (`account::session::join_server` for a real account).
     pub fn sign_in(
         &self,
         name: &str,
@@ -515,7 +515,8 @@ impl Service {
     ) -> Result<Session, Error> {
         #[derive(Deserialize)]
         struct Start {
-            server_id: String,
+            nonce: String,
+            v: u8,
         }
         #[derive(Deserialize)]
         struct Finish {
@@ -525,8 +526,13 @@ impl Service {
             expires_in: u64,
         }
         let start: Start = parse(self.call("POST", "/v1/auth/start", None, Some(json!({})))?)?;
-        join(&start.server_id).map_err(Error::Account)?;
-        let body = json!({ "server_id": start.server_id, "name": name });
+        if start.v != 2 {
+            return Err(Error::Service(426));
+        }
+        let server_id = horizon_cosmetics::account::derive_server_id(&start.nonce)
+            .ok_or(Error::Service(400))?;
+        join(&server_id).map_err(Error::Account)?;
+        let body = json!({ "nonce": start.nonce, "name": name, "v": 2 });
         let finish: Finish = match self.call("POST", "/v1/auth/finish", None, Some(body)) {
             Err(Error::SignedOut) => {
                 return Err(Error::Account(

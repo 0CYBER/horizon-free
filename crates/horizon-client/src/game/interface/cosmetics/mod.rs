@@ -540,7 +540,7 @@ impl Seat {
                 Err(_) => o.retry = backoff(o.retry),
             }
         }
-        // One sign-in at a time: Mojang keeps one joined server id per account.
+        // One sign-in at a time: Mojang keeps one joined challenge per account.
         let due = !o.known && o.retry.is_none_or(|(at, _)| Instant::now() >= at);
         if due && o.asking.is_none() && self.mine.sending.is_none() && self.listed.sending.is_none()
         {

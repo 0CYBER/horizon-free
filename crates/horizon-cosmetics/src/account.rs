@@ -4,11 +4,11 @@
 //! Horizon player" (`POST /v1/presence`, also sent every `PRESENCE_EVERY` while on), and the
 //! emote its player plays (`POST /v1/emote`, with a session kept for it: `Kept`).
 //!
-//! The game signs in the way an online-mode server checks a player: the service hands out a
-//! one-time server id, the game tells Mojang's session server it joins it (`join`, with the
-//! player's own Minecraft session), and the service asks Mojang. The Minecraft token goes to
-//! Mojang only; the service's session lives for this one call and is never kept.
+//! The game signs in through the service's v2 challenge, using the player's own Minecraft
+//! session. The Minecraft token goes to Mojang only; the service's session lives for this one
+//! call and is never kept.
 use serde_json::{Value, json};
+use sha1::Digest;
 
 /// A request to the service: `method` on `path`, with the service's session if any.
 pub trait Call {
@@ -45,6 +45,51 @@ impl Call for crate::Http {
 /// `PRESENCE_EVERY`; it forgets them some hours after the last time).
 pub const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
+const AUTH_DOMAIN: &[u8] = b"horizon-cosmetics-auth/v2\0";
+
+/// Derives the signed hexadecimal SHA-1 value used by cosmetics authentication v2.
+pub fn derive_server_id(nonce: &str) -> Option<String> {
+    if nonce.len() != 40
+        || !nonce
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let nonce = (0..nonce.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&nonce[i..i + 2], 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let mut sha = sha1::Sha1::new();
+    sha.update(AUTH_DOMAIN);
+    sha.update(nonce);
+    Some(java_hex_digest(&sha.finalize()))
+}
+
+fn java_hex_digest(digest: &[u8]) -> String {
+    let negative = digest.first().is_some_and(|b| b & 0x80 != 0);
+    let mut magnitude = digest.to_vec();
+    if negative {
+        let mut carry = true;
+        for b in magnitude.iter_mut().rev() {
+            *b = !*b;
+            if carry {
+                let (v, c) = b.overflowing_add(1);
+                *b = v;
+                carry = c;
+            }
+        }
+    }
+    let hex: String = magnitude.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = hex.trim_start_matches('0');
+    let hex = if hex.is_empty() { "0" } else { hex };
+    if negative {
+        format!("-{hex}")
+    } else {
+        hex.to_owned()
+    }
+}
+
 /// "Show me as a Horizon player": listed, other Horizon players see the mark by `name`'s name for
 /// a while (sent again every `PRESENCE_EVERY`); not listed, the service forgets it at once.
 pub fn set_listed(
@@ -64,7 +109,7 @@ pub fn set_listed(
 }
 
 /// A session of the service's own for the account `name`; `join` tells Mojang that account joins
-/// the server id the service chose.
+/// the v2 value derived from the service's challenge.
 fn sign_in(
     service: &impl Call,
     name: &str,
@@ -84,13 +129,17 @@ fn sign_in_for(
     join: &mut impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(String, u64), String> {
     let start = service.call("POST", "/v1/auth/start", None, &json!({}))?;
-    let server_id = start["server_id"].as_str().ok_or("no server id")?;
-    join(server_id)?;
+    if start["v"].as_u64() != Some(2) {
+        return Err("unsupported auth version".into());
+    }
+    let nonce = start["nonce"].as_str().ok_or("no nonce")?;
+    let server_id = derive_server_id(nonce).ok_or("invalid nonce")?;
+    join(&server_id)?;
     let finish = service.call(
         "POST",
         "/v1/auth/finish",
         None,
-        &json!({ "server_id": server_id, "name": name }),
+        &json!({ "nonce": nonce, "name": name, "v": 2 }),
     )?;
     let session = finish["session"].as_str().ok_or("no session")?.to_owned();
     Ok((session, finish["expires_in"].as_u64().unwrap_or(3600)))
@@ -209,7 +258,7 @@ pub fn owns(
 }
 
 /// Turns "Show my cosmetics" on or off for the account `name`; `join` tells Mojang that account
-/// joins the server id the service chose. Returns what the service now keeps.
+/// joins the v2 value derived from the service's challenge. Returns what the service now keeps.
 pub fn set_visible(
     service: &impl Call,
     name: &str,
@@ -231,6 +280,8 @@ pub fn set_visible(
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    const NONCE: &str = "000102030405060708090a0b0c0d0e0f10111213";
 
     /// The service, as far as this call goes: what it was sent, and whether the id was joined.
     #[derive(Default)]
@@ -256,8 +307,17 @@ mod tests {
                 body.clone(),
             ));
             match path {
-                "/v1/auth/start" => Ok(json!({"server_id": "id-1"})),
-                "/v1/auth/finish" if self.joined.borrow().as_deref() == Some("id-1") => {
+                "/v1/auth/start" => Ok(json!({
+                    "server_id": "chosen-by-service",
+                    "nonce": NONCE,
+                    "v": 2
+                })),
+                "/v1/auth/finish"
+                    if body["nonce"] == NONCE
+                        && body["v"] == 2
+                        && self.joined.borrow().as_deref()
+                            == derive_server_id(NONCE).as_deref() =>
+                {
                     Ok(json!({"session": "svc"}))
                 }
                 "/v1/auth/finish" => Err("HTTP 401".into()),
@@ -274,6 +334,43 @@ mod tests {
                 "/v1/emote" if s == Some("svc") => Ok(json!({"emote": body["emote"]})),
                 _ => Err("HTTP 401".into()),
             }
+        }
+    }
+
+    struct StartOnly(Value);
+
+    impl Call for StartOnly {
+        fn call(
+            &self,
+            _method: &str,
+            path: &str,
+            _session: Option<&str>,
+            _body: &Value,
+        ) -> Result<Value, String> {
+            (path == "/v1/auth/start")
+                .then(|| self.0.clone())
+                .ok_or_else(|| "unexpected call".into())
+        }
+    }
+
+    #[test]
+    fn refuses_unsupported_or_malformed_start_before_joining() {
+        for start in [
+            json!({"server_id": "chosen-by-service", "v": 1}),
+            json!({"server_id": "chosen-by-service", "nonce": "bad", "v": 2}),
+        ] {
+            let joins = std::cell::Cell::new(0);
+            let result = set_visible(
+                &StartOnly(start),
+                "Alex",
+                |_| {
+                    joins.set(joins.get() + 1);
+                    Ok(())
+                },
+                false,
+            );
+            assert!(result.is_err());
+            assert_eq!(joins.get(), 0);
         }
     }
 
@@ -294,9 +391,34 @@ mod tests {
         let paths: Vec<&str> = sent.iter().map(|(_, p, ..)| p.as_str()).collect();
         assert_eq!(paths, ["/v1/auth/start", "/v1/auth/finish", "/v1/visible"]);
         assert_eq!(sent[1].3["name"], "Alex");
+        assert_eq!(
+            service.joined.borrow().as_deref(),
+            derive_server_id(NONCE).as_deref()
+        );
+        assert_ne!(
+            service.joined.borrow().as_deref(),
+            Some("chosen-by-service")
+        );
         // Only the last call carries a session, and it is the service's own.
         let sessions: Vec<Option<&str>> = sent.iter().map(|(.., s, _)| s.as_deref()).collect();
         assert_eq!(sessions, [None, None, Some("svc")]);
+    }
+
+    #[test]
+    fn server_id_derivation_matches_vanilla_signed_sha1() {
+        assert_eq!(
+            derive_server_id(NONCE).as_deref(),
+            Some("3a2531b13b97a069ba697f0ef0c618e5a6c66ec6")
+        );
+        assert_eq!(
+            java_hex_digest(&sha1::Sha1::digest(b"Notch")),
+            "4ed1f46bbe04bc756bcb17c0c7ce3e4632f06a48"
+        );
+        assert_eq!(
+            java_hex_digest(&sha1::Sha1::digest(b"jeb_")),
+            "-7c9d5b0044c130109a5d7b5fb5c317c02b4e28c1"
+        );
+        assert!(derive_server_id("chosen-by-service").is_none());
     }
 
     #[test]
