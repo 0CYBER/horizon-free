@@ -10,6 +10,7 @@ installing. The packager copies `horizon-wasm-std.wasm` from the game's folder f
 base, whether the mods you build are native or wasm; the command names it if it is missing:
 
 ```sh
+cargo build -p horizon-game
 cargo run --locked -p cargo-horizon-mod -- wasm-std CHECKOUT/target/debug/horizon-wasm-std.wasm
 horizon-launcher developer-install CHECKOUT --program CHECKOUT/target/debug/horizon-client --trust-unsigned
 ```
