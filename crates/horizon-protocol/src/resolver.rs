@@ -19,7 +19,7 @@ pub(crate) fn resolve(host: &str, port: u16) -> Result<Resolved> {
         (host, port)
             .to_socket_addrs()
             .map(|addrs| addrs.collect())
-            .map_err(|e| Error::new(format!("Unknown host {host}: {e}")))
+            .map_err(|e| Error::unknown_host(host, Some(&e)))
     })
 }
 

@@ -45,6 +45,10 @@ pub enum Ping {
         version: Text,
     },
     Failed(String),
+    /// The address resolved to no host: `ServerStatusPinger.pingServer`'s empty
+    /// resolution goes through `onPingFailed`, so the row shows `cannot_connect`
+    /// like any other failed ping (no legacy ping follows it).
+    Unresolved,
 }
 impl Ping {
     /// ServerStatusPinger.formatPlayerCount: dark grey with grey numbers,
@@ -466,6 +470,9 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path) 
                             }
                         }
                     }
+                    // ServerStatusPinger.pingServer: an empty resolution calls
+                    // onPingFailed and attempts no connection, so no legacy ping.
+                    Err(e) if e.is_unknown_host() => Ping::Unresolved,
                     // ClientStatusPacketListener.onDisconnect without a
                     // status: pingLegacyServer.
                     Err(e) => match crate::net::ping_legacy(&address, Duration::from_secs(5)) {
@@ -478,7 +485,7 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path) 
                             player_list: Vec::new(),
                             version: Text::literal(legacy.version),
                         },
-                        Err(_) => Ping::Failed(e),
+                        Err(_) => Ping::Failed(e.to_string()),
                     },
                 };
                 pings.lock().unwrap().insert(address, result);
@@ -705,7 +712,7 @@ fn ping_tooltip(
             "multiplayer.status.incompatible",
             "Incompatible version!",
         )),
-        Some(Ping::Failed(_)) => Text::literal(crate::lang::get_or(
+        Some(Ping::Failed(_) | Ping::Unresolved) => Text::literal(crate::lang::get_or(
             "multiplayer.status.no_connection",
             "(no connection)",
         )),
@@ -1182,7 +1189,9 @@ impl Screen {
                 ));
                 parts.push(t("multiplayer.status.motd.narration", &[&motd.plain()]));
             }
-            Some(Ping::Failed(_)) => parts.push(t("multiplayer.status.no_connection", &[])),
+            Some(Ping::Failed(_) | Ping::Unresolved) => {
+                parts.push(t("multiplayer.status.no_connection", &[]));
+            }
             _ => parts.push(t("multiplayer.status.pinging", &[])),
         }
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
@@ -1369,7 +1378,7 @@ impl Screen {
                                     version.clone().with_color(crate::text::RED),
                                     "gui/sprites/server_list/incompatible".to_owned(),
                                 ),
-                                Some(Ping::Failed(_)) => (
+                                Some(Ping::Failed(_) | Ping::Unresolved) => (
                                     Text::translate("multiplayer.status.cannot_connect", &[])
                                         .with_color(0xFF0000),
                                     Text::empty(),

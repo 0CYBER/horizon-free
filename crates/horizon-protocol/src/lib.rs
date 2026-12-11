@@ -53,13 +53,18 @@ pub enum Direction {
     Serverbound,
 }
 
-/// A malformed or unsupported packet.
+/// A malformed or unsupported packet, or a failed connection. The second field
+/// classifies the failures callers act on; a unit variant costs no size, which
+/// matters here: `Error` rides in every recursive decode frame, and growing it
+/// overflowed `deeply_nested_bundles_still_decode`'s network stack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error(pub String, Option<SizeRefusal>);
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SizeRefusal {
     Payload(packets::custom_payload::PayloadTooLarge),
     Frame(frame::FrameTooLarge),
+    /// The server's host name has no addresses (`ServerNameResolver.resolveAddress` empty).
+    UnknownHost,
 }
 impl Error {
     const TIMED_OUT: &str = "Timed out";
@@ -115,6 +120,20 @@ impl Error {
     }
     pub fn is_end_of_stream(&self) -> bool {
         self.0 == Self::END_OF_STREAM
+    }
+    /// A host name that resolved to no address: vanilla's empty
+    /// `ServerNameResolver.resolveAddress`, which a join shows as
+    /// `disconnect.unknownHost` and the server list as `cannot_connect` (via
+    /// `ServerStatusPinger.onPingFailed`). `detail` is the resolver's message, for logs.
+    pub fn unknown_host(host: &str, detail: Option<&dyn std::fmt::Display>) -> Self {
+        let text = match detail {
+            Some(detail) => format!("Unknown host {host}: {detail}"),
+            None => format!("Unknown host {host}"),
+        };
+        Self(text, Some(SizeRefusal::UnknownHost))
+    }
+    pub fn is_unknown_host(&self) -> bool {
+        matches!(self.1, Some(SizeRefusal::UnknownHost))
     }
 }
 impl std::fmt::Display for Error {
