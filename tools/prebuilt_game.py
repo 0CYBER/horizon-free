@@ -7,8 +7,8 @@ native trait mods against it with rustc alone, in seconds, without the game's so
     python3 tools/prebuilt_game.py start OUT              # start smoke's executable, as installed, as far as no game data allows
     python3 tools/prebuilt_game.py exports OUT            # each DLL's exported names, toward Windows' limit
     python3 tools/prebuilt_game.py pack OUT DIST          # the SDK's assets from OUT: runtime-, api- and
-                                                          # engine-<target>[-server].tar.xz, build-data.tar.xz
-                                                          # and surface.json, in DIST
+                                                          # engine-<target>[-server].tar.xz, build-data.tar.xz,
+                                                          # surface.json and calls.json, in DIST
     python3 tools/prebuilt_game.py gather LEGS DIST       # the release folder from every packing leg's DIST, once
                                                           # their build data and surface are checked equal
     python3 tools/prebuilt_game.py index DIST [--nightly NAME] [--previous BUILD DIFF]  # DIST/sdk.json
@@ -104,6 +104,8 @@ BUILD_DATA_SCHEMA = 1
 BUILD_DATA_ARCHIVE = "build-data.tar.xz"
 # The surface export (`horizon-stage surface`), an SDK asset of its own.
 SURFACE = "surface.json"
+# The wasm boundary export used to compare SDK builds during publication.
+CALLS = "calls.json"
 # xz's default preset: the dictionary covers the large metadata files; the publish legs' time is measured by PR 5.
 XZ_PRESET = 6
 
@@ -981,7 +983,7 @@ def archives(out: Path, sliced: dict[str, list[str]]) -> dict[str, list[str]]:
 
 def pack(out: Path, dist: Path, stage_tool: Path | None = None) -> None:
     """The SDK release's assets from a checked folder OUT, into DIST: the package as its `runtime`, `api` and `engine`
-    archives for its target and side ([`archives`]), the build data, and the surface export of this source."""
+    archives for its target and side ([`archives`]), the build data, and the surface and calls exports of this source."""
     check(out)
     identity = json.loads((out / IDENTITY).read_text())
     if identity.get("package_format") != package_format(ROOT) or identity.get("commit") != head():
@@ -1000,7 +1002,7 @@ def pack(out: Path, dist: Path, stage_tool: Path | None = None) -> None:
         sys.exit("SDK archive compression failed: " + "; ".join(failures))
     command, env = ([str(stage_tool.resolve())], None) if stage_tool is not None else surface_tool()
     started = time.monotonic()
-    run(command + ["surface", str(ROOT), str(dist / SURFACE)], cwd=ROOT, env=env)
+    run(command + ["surface", str(ROOT), str(dist / SURFACE), "--calls", str(dist / CALLS)], cwd=ROOT, env=env)
     print(f"Surface export: {time.monotonic() - started:.3f}s", flush=True)
     for asset in sorted(dist.iterdir()):
         print(f"{asset.name}: {asset.stat().st_size} bytes")
@@ -1019,9 +1021,9 @@ def members(archive: Path, names: tuple[str, ...]) -> dict[str, str]:
 
 def gather(legs: Path, dist: Path) -> None:
     """The release folder DIST from the packing legs' folders under LEGS (one per OS and side, each `pack`'s DIST):
-    every slice archive once, and one `build-data.tar.xz` and `surface.json`, after checking that every copy of the
+    every slice archive once, and one build-data, surface and calls export, after checking that every copy of the
     build data is the same: each leg's `build-data.tar.xz`, and the copy inside each leg's `api` slice. A leg whose
-    surface or build data differs, or two legs with the same archive, stop it before anything is signed."""
+    surface, calls or build data differs, or two legs with the same archive, stop it before anything is signed."""
     folders = sorted(path for path in legs.iterdir() if path.is_dir())
     if not folders:
         sys.exit(f"{legs} holds no packing leg")
@@ -1030,23 +1032,28 @@ def gather(legs: Path, dist: Path) -> None:
     for folder in folders:
         data = folder / BUILD_DATA_ARCHIVE
         surface = folder / SURFACE
-        if not data.is_file() or not surface.is_file():
-            sys.exit(f"{folder.name} has no {BUILD_DATA_ARCHIVE} or {SURFACE}")
+        calls = folder / CALLS
+        if not data.is_file() or not surface.is_file() or not calls.is_file():
+            sys.exit(f"{folder.name} has no {BUILD_DATA_ARCHIVE}, {SURFACE} or {CALLS}")
         copies = {BUILD_DATA_ARCHIVE: members(data, BUILD_DATA)}
         if set(copies[BUILD_DATA_ARCHIVE]) != set(BUILD_DATA):
             sys.exit(f"{folder.name}'s {BUILD_DATA_ARCHIVE} does not hold {', '.join(BUILD_DATA)}")
         for archive in sorted(folder.glob("api-*.tar.xz")):
             copies[archive.name] = members(archive, API_BUILD_DATA)
-        seen = (hashlib.sha256(surface.read_bytes()).hexdigest(), copies[BUILD_DATA_ARCHIVE])
+        seen = (hashlib.sha256(surface.read_bytes()).hexdigest(), hashlib.sha256(calls.read_bytes()).hexdigest(),
+                copies[BUILD_DATA_ARCHIVE])
         if reference is None:
             reference = (folder.name, *seen)
             shutil.copy2(data, dist / BUILD_DATA_ARCHIVE)
             shutil.copy2(surface, dist / SURFACE)
+            shutil.copy2(calls, dist / CALLS)
         if seen[0] != reference[1]:
             sys.exit(f"{folder.name}'s {SURFACE} differs from {reference[0]}'s")
+        if seen[1] != reference[2]:
+            sys.exit(f"{folder.name}'s {CALLS} differs from {reference[0]}'s")
         for name, hashes in copies.items():
             differ = sorted(file for file in (BUILD_DATA if name == BUILD_DATA_ARCHIVE else API_BUILD_DATA)
-                            if hashes.get(file) != reference[2][file])
+                            if hashes.get(file) != reference[3][file])
             if differ:
                 sys.exit(f"{folder.name}/{name}: {', '.join(differ)} differ from {reference[0]}'s build data")
         for archive in sorted(folder.glob("*.tar.xz")):
@@ -1055,7 +1062,7 @@ def gather(legs: Path, dist: Path) -> None:
             if (dist / archive.name).exists():
                 sys.exit(f"{archive.name} comes from two legs")
             shutil.copy2(archive, dist / archive.name)
-    print(f"gather: {len(folders)} legs, one build data ({', '.join(f'{name} {digest[:12]}' for name, digest in sorted(reference[2].items()))})")
+    print(f"gather: {len(folders)} legs, one build data ({', '.join(f'{name} {digest[:12]}' for name, digest in sorted(reference[3].items()))})")
 
 
 def index(dist: Path, nightly: str | None, previous: tuple[str, Path] | None = None) -> None:

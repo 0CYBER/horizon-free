@@ -154,6 +154,8 @@ pub struct Asset {
 pub enum Kind {
     /// `surface.json`: what an API-only mod can name.
     Surface,
+    /// `calls.json`: the wasm boundary used while comparing SDK builds.
+    Calls,
     /// `build-data.tar.xz`: `points.json`, `internals.json`, `loops.json`, `functions.json`.
     BuildData,
     /// The API crates with their generated code written out.
@@ -170,8 +172,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [
+    const ALL: [Kind; 7] = [
         Kind::Surface,
+        Kind::Calls,
         Kind::BuildData,
         Kind::ApiSource,
         Kind::Runtime,
@@ -183,6 +186,7 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Surface => "surface",
+            Kind::Calls => "calls",
             Kind::BuildData => "build-data",
             Kind::ApiSource => "api-source",
             Kind::Runtime => "runtime",
@@ -217,12 +221,15 @@ pub enum Side {
 
 impl Asset {
     /// The kind, codec, target and side an asset's file name states:
-    /// `surface.json`, `build-data.tar.xz`, `api-source.tar.xz` and
+    /// `surface.json`, `calls.json`, `build-data.tar.xz`, `api-source.tar.xz` and
     /// `<runtime|api|engine>-<target>[-server].tar.xz`, where a target is made of `a-z`, `0-9`,
     /// `_` and `-` only. `None` for any other name, so a name this accepts is a plain file name.
     pub fn parts_of(name: &str) -> Option<(Kind, Codec, Option<String>, Option<Side>)> {
         if name == "surface.json" {
             return Some((Kind::Surface, Codec::None, None, None));
+        }
+        if name == "calls.json" {
+            return Some((Kind::Calls, Codec::None, None, None));
         }
         let stem = name.strip_suffix(".tar.xz")?;
         let kind = Kind::ALL.into_iter().find(|kind| {

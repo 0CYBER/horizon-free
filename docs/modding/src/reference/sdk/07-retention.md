@@ -2,7 +2,7 @@
 
 An SDK release is never deleted whole. Pruning deletes only the assets whose `kind` in the release's signed
 `sdk.json` is `runtime`, `api` or `engine`. A pruned build keeps `sdk.json`, `surface.json`, `build-data.tar.xz`,
-`api-source.tar.xz`, `SHA256SUMS` and `SHA256SUMS.sig`, so for it:
+`api-source.tar.xz`, `calls.json`, `SHA256SUMS` and `SHA256SUMS.sig`, so for it:
 
 - `cargo horizon-mod sdk diff` and `fits`, and the launcher's fit test, keep working;
 - a mod project pinned to it still fetches its `.horizon/sdk/`;

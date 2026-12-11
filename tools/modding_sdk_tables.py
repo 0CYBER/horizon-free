@@ -26,6 +26,7 @@ INPUTS = ROOT / "crates/horizon-mod-package/src/sdk/inputs.json"
 KINDS = {
     "surface": "The stable surface: everything an API-only mod can name, each item with its fingerprint "
                "([`surface.json`](02-surface.md)).",
+    "calls": "The wasm boundary used while comparing this SDK with its previous build (`calls.json`).",
     "build-data": "`points.json`, `internals.json`, `loops.json` and `functions.json`: data pinned to this build, "
                   "with no compatibility promise.",
     "api-source": "The mod API's crates with their generated code written out: what a mod project's "
@@ -94,6 +95,8 @@ def kind_of(name):
         return BESIDE[name], None, None
     if name == "surface.json":
         return "surface", None, None
+    if name == "calls.json":
+        return "calls", None, None
     stem = name.removesuffix(".tar.xz")
     if stem in ("build-data", "api-source"):
         return stem, None, None

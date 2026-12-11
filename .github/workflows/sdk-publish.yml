@@ -76,7 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "phase sdk-previous start $(date -u +%T)"
-          previous=$(python3 tools/ci/nightly.py sdk-previous "$COMMIT" previous-surface.json)
+          previous=$(python3 tools/ci/nightly.py sdk-previous "$COMMIT" previous-surface.json previous-calls.json)
           echo "phase sdk-previous end $(date -u +%T)"
           echo "build=$previous" >> "$GITHUB_OUTPUT"
           if [[ -n "$previous" ]]; then
@@ -86,7 +86,8 @@ jobs:
               git archive "$previous" crates/horizon-mod-vocab/changes | tar -x -C base
             fi
             cargo run --locked --release -q -p horizon-mod-api-gen --bin horizon-stage -- surface-diff \
-              previous-surface.json dist/surface.json --notes crates/horizon-mod-vocab/changes \
+              previous-surface.json dist/surface.json --calls previous-calls.json dist/calls.json \
+              --notes crates/horizon-mod-vocab/changes \
               --base-notes base/crates/horizon-mod-vocab/changes --json surface-diff.json | tee -a "$GITHUB_STEP_SUMMARY"
             test -s surface-diff.json
             echo "phase surface-diff end $(date -u +%T)"

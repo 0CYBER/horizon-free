@@ -752,7 +752,7 @@ class SdkPairTests(unittest.TestCase):
     def test_only_complete_published_exact_pair_is_eligible(self):
         # Written out, not taken from the module: the release a Nightly needs, signed index and sums included.
         assets = [{"name": name} for name in (
-            "sdk.json", "SHA256SUMS", "SHA256SUMS.sig", "api-source.tar.xz", "build-data.tar.xz", "surface.json",
+            "sdk.json", "SHA256SUMS", "SHA256SUMS.sig", "api-source.tar.xz", "build-data.tar.xz", "surface.json", "calls.json",
             *(f"{kind}-{leg}.tar.xz" for kind in ("runtime", "api", "engine") for leg in (
                 "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu-server", "x86_64-pc-windows-gnu",
                 "aarch64-apple-darwin")))]
@@ -824,7 +824,7 @@ class SdkPairTests(unittest.TestCase):
         for why, document in (
                 ("for build", {**good, "build": {"commit": "b" * 40}}),
                 ("package format", {**good, "package_format": 0}),
-                ("does not list surface.json", {**good, "assets": {name: {} for name in nightly.SDK_ARCHIVES[:-1]}}),
+                ("does not list surface.json", {**good, "assets": {name: {} for name in nightly.SDK_ARCHIVES if name != "surface.json"}}),
                 ("not an SDK index", {"build": {}})):
             with self.subTest(why), self.assertRaisesRegex(SystemExit, why):
                 nightly.checked_index(sha, json.dumps(document).encode())
@@ -847,11 +847,20 @@ class SdkPairTests(unittest.TestCase):
         a, b, c, d = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
         # c is not on d's history; b is nearer than a.
         with mock.patch.object(nightly, "ready_sdk_shas", return_value={a, b, c, d}), \
+                mock.patch.object(nightly, "legacy_sdk_shas", return_value=set()), \
                 mock.patch.object(nightly, "is_ancestor", side_effect=lambda x, y: x in (a, b)), \
                 mock.patch.object(nightly, "git", side_effect=lambda *args: {f"{a}..{d}": "9", f"{b}..{d}": "2"}[args[-1]]):
             self.assertEqual(nightly.previous_sdk(d), b)
-        with mock.patch.object(nightly, "ready_sdk_shas", return_value={d}):
+        with mock.patch.object(nightly, "ready_sdk_shas", return_value={d}), \
+                mock.patch.object(nightly, "legacy_sdk_shas", return_value=set()):
             self.assertEqual(nightly.previous_sdk(d), "")
+
+    def test_a_legacy_sdk_reconstructs_calls_when_the_asset_is_missing(self):
+        build = "f1bb66f353cf67f2aa4665293fc75c8d91186fc7"
+        with mock.patch.object(nightly, "release_asset_names", return_value=set()), \
+                mock.patch.object(nightly, "reconstruct_calls", return_value=b"reconstructed") as reconstruct:
+            self.assertEqual(nightly.previous_calls(build), b"reconstructed")
+            reconstruct.assert_called_once_with(build)
 
     def test_fork_pick_refuses_explicit_prs_ignores_saved_prs_and_upstream_keeps_both(self):
         main = nightly.Ref("main", "a" * 40, T)

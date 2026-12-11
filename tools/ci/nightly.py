@@ -10,8 +10,9 @@
     nightly.py sdk-archives        the assets the SDK's packing legs make (tools/prebuilt_game.py gather), one per line
     nightly.py sdk-assets          every asset a complete sdk-<sha> release holds: those, sdk.json and the signed sums
     nightly.py sdk-index <sha> <out>     writes sdk-<sha>'s sdk.json to <out>, checked against its SHA256SUMS
-    nightly.py sdk-previous <sha> <out>  prints the SDK published before <sha> on its history, and writes its
-                                   surface.json to <out>, checked; prints nothing when there is none
+    nightly.py sdk-previous <sha> <surface> <calls>  prints the SDK published before <sha> on its history, and writes its
+                                   surface.json and calls.json to the outputs, reconstructing calls for an older
+                                   SDK that predates calls.json; prints nothing when there is none
     nightly.py base <sha>          checks <sha> by the Nightly's base rule (green_base, with DRY_RUN and
                                    NIGHTLY_OFF_MAIN) and prints it in full: prebuilt-game.yml's commit gets that rule
 
@@ -242,20 +243,32 @@ SDK_LEGS = (("x86_64-unknown-linux-gnu", ""), ("x86_64-unknown-linux-gnu", "-ser
 # tools/prebuilt_game.py gather) and the API source (tools/sdk_api_source.py). What the publish job refuses to
 # release without (`nightly.py sdk-archives`), and what a mod tool's fetch needs.
 SDK_ARCHIVES = tuple(f"{kind}-{target}{side}.tar.xz" for target, side in SDK_LEGS
-                     for kind in ("runtime", "api", "engine")) + ("api-source.tar.xz", "build-data.tar.xz", "surface.json")
+                     for kind in ("runtime", "api", "engine")) + ("api-source.tar.xz", "build-data.tar.xz", "surface.json", "calls.json")
+# SDKs published before the calls boundary became an asset remain usable as historical baselines. Their calls are
+# reconstructed from the source commit when a surface comparison needs them.
+LEGACY_SDK_ARCHIVES = tuple(name for name in SDK_ARCHIVES if name != "calls.json")
 # Beside them in the release: the index and the signed sums (`horizon_mod_package::sdk::BESIDE_ASSETS`).
 SDK_INDEX = "sdk.json"
 SDK_ASSETS = SDK_ARCHIVES + (SDK_INDEX, "SHA256SUMS", "SHA256SUMS.sig")
+LEGACY_SDK_ASSETS = LEGACY_SDK_ARCHIVES + (SDK_INDEX, "SHA256SUMS", "SHA256SUMS.sig")
 
 
-def ready_sdk_shas() -> set[str]:
+def sdk_shas(required: tuple[str, ...]) -> set[str]:
     """Snapshot of the complete published `sdk-<sha>` releases; API failures fail closed."""
     releases = train.gh_json("api", "--paginate", "--slurp",
                              f"repos/{train.REPO}/releases?per_page=100")
     return {release["tag_name"].removeprefix("sdk-")
             for page in releases for release in page
             if not release["draft"] and re.fullmatch(r"sdk-[0-9a-f]{40}", release["tag_name"])
-            and set(SDK_ASSETS) <= {asset["name"] for asset in release["assets"]}}
+            and set(required) <= {asset["name"] for asset in release["assets"]}}
+
+
+def ready_sdk_shas() -> set[str]:
+    return sdk_shas(SDK_ASSETS)
+
+
+def legacy_sdk_shas() -> set[str]:
+    return sdk_shas(LEGACY_SDK_ASSETS)
 
 
 def sdk_ready(sha: str) -> bool:
@@ -296,6 +309,38 @@ def released(sha: str, name: str) -> bytes:
         return data
 
 
+def release_asset_names(sha: str) -> set[str]:
+    """The names in a published SDK release, used to identify a pre-calls.json baseline."""
+    document = json.loads(gh("release", "view", f"sdk-{sha}", "--repo", train.REPO, "--json", "assets"))
+    return {asset["name"] for asset in document["assets"]}
+
+
+def reconstruct_calls(sha: str) -> bytes:
+    """Recreate calls.json for an SDK published before the boundary was released as an asset."""
+    root = Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory(prefix="sdk-calls-") as temporary:
+        folder = Path(temporary)
+        archive = folder / "source.tar"
+        with archive.open("wb") as output:
+            subprocess.run(["git", "archive", sha, "Cargo.toml", "Cargo.lock", "crates", "docs", "tools/layering"],
+                           cwd=root, stdout=output, check=True)
+        source = folder / "source"
+        source.mkdir()
+        subprocess.run(["tar", "-xf", str(archive)], cwd=source, check=True)
+        calls = folder / "calls.json"
+        subprocess.run(["cargo", "run", "--locked", "--release", "-q", "-p", "horizon-mod-api-gen", "--bin",
+                        "horizon-stage", "--", "surface", str(source), str(folder / "surface.json"), "--calls",
+                        str(calls)], cwd=root, check=True)
+        return calls.read_bytes()
+
+
+def previous_calls(sha: str) -> bytes:
+    """Fetch a published calls boundary, or reconstruct it for a legacy SDK."""
+    if "calls.json" in release_asset_names(sha):
+        return released(sha, "calls.json")
+    return reconstruct_calls(sha)
+
+
 def checked_index(sha: str, index: bytes) -> dict:
     """sdk-<sha>'s sdk.json, once it names this build, this package format and every asset the release must hold;
     anything else stops the Nightly, naming why."""
@@ -324,8 +369,9 @@ def published_index(sha: str) -> bytes:
 def previous_sdk(sha: str) -> str:
     """The build id of the newest complete SDK published before `sha` on its history (the fewest commits behind
     it), or "" when there is none: what this build's surface is compared with."""
+    complete = ready_sdk_shas() | legacy_sdk_shas()
     behind = {}
-    for other in ready_sdk_shas() - {sha}:
+    for other in complete - {sha}:
         if is_ancestor(other, sha):
             behind[other] = int(git("rev-list", "--count", f"{other}..{sha}"))
     return min(behind, key=behind.get) if behind else ""
@@ -571,7 +617,8 @@ def main() -> None:
     index.add_argument("out", type=Path)
     previous = sub.add_parser("sdk-previous")
     previous.add_argument("sha")
-    previous.add_argument("out", type=Path)
+    previous.add_argument("surface", type=Path)
+    previous.add_argument("calls", type=Path)
     sub.add_parser("prune").add_argument("--days", type=int, default=7)
     sub.add_parser("prune-builds").add_argument("--days", type=int, default=7)
     keep = sub.add_parser("keep-source")
@@ -592,7 +639,8 @@ def main() -> None:
         args.out.write_bytes(published_index(args.sha))
     elif args.cmd == "sdk-previous":
         if build := previous_sdk(args.sha):
-            args.out.write_bytes(released(build, "surface.json"))
+            args.surface.write_bytes(released(build, "surface.json"))
+            args.calls.write_bytes(previous_calls(build))
             print(build)
     elif args.cmd == "rotate":
         rotate()
