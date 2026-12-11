@@ -53,7 +53,7 @@ mod tests {
         fs::create_dir_all(root.join("data/minecraft/loot_table")).unwrap();
         fs::write(
             root.join("items.json"),
-            r#"{"minecraft:stick":{},"minecraft:diamond_pickaxe":{"minecraft:max_damage":1561}}"#,
+            r#"{"minecraft:stick":{},"minecraft:diamond_pickaxe":{"minecraft:max_damage":1561,"minecraft:damage":0},"test:max_only":{"minecraft:max_damage":20},"test:damaged":{"minecraft:max_damage":20,"minecraft:damage":3}}"#,
         )
         .unwrap();
         let defaults = horizon_world::item_defaults::read(&root).unwrap();
@@ -98,6 +98,13 @@ mod tests {
         assert_eq!(saved.get("minecraft:damage"), None);
         assert_eq!(saved.get("minecraft:max_damage"), Some(&Tag::Int(20)));
         assert_eq!(stack_max_damage(&items, &pickaxe), 20);
+        // Neither prototype's DAMAGE is 0, so the explicit zero is the stack's own.
+        for id in ["test:max_only", "test:damaged"] {
+            let mut stack = ItemStack::new(id, 1);
+            (stack.damage, stack.extra) = decode_components(Some(&zero));
+            let saved = encode_components_with_items(&stack, &items).unwrap();
+            assert_eq!(saved.get("minecraft:damage"), Some(&Tag::Int(0)), "{id}");
+        }
 
         // MAX_DAMAGE alone does not supply DAMAGE.
         let only = command_components("[max_damage=20]").unwrap();

@@ -1784,8 +1784,13 @@ pub fn encode_components_with_items(stack: &ItemStack, items: &crate::items::Ite
             if *size > 0 && *size as u32 == prototype.max_stack);
     // A durable prototype carries DAMAGE 0 (`Item.Properties.durability`), so the
     // explicit zero `components_tag` keeps for a stack-declared MAX_DAMAGE equals it.
-    let same_damage =
-        prototype.max_damage > 0 && matches!(components.get("minecraft:damage"), Some(Tag::Int(0)));
+    // A pack's MAX_DAMAGE-only or pre-damaged prototype has no such value.
+    let same_damage = prototype.damage == 0
+        && prototype
+            .components
+            .iter()
+            .any(|id| id == "minecraft:damage")
+        && matches!(components.get("minecraft:damage"), Some(Tag::Int(0)));
     if let Tag::Compound(entries) = &mut components {
         if same_stack_size {
             entries.remove(&JavaString::from("minecraft:max_stack_size"));
