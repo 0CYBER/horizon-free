@@ -489,6 +489,28 @@ impl Mob {
             );
         }
         let (mut w, mut h, mut e) = (k.width as f32, k.height as f32, k.eye_height as f32);
+        // Most mobs have no state-dependent box: an adult at its natural scale, standing, with
+        // no slime, phantom or cube size. Their box is the type's, as vanilla's cached
+        // `EntityDimensions` is; skip the state checks below on every `bounds` call.
+        if pose == mod_api::Pose::Standing
+            && scale == 1.0
+            && !self.is_baby()
+            && self.extra.size <= 0
+            && !matches!(
+                k.species,
+                super::Species::Sniffer
+                    | super::Species::Goat
+                    | super::Species::Camel
+                    | super::Species::Warden
+                    | super::Species::Pufferfish
+                    | super::Species::Phantom
+                    | super::Species::Shulker
+                    | super::Species::Salmon
+                    | super::Species::PolarBear
+            )
+        {
+            return (f64::from(w), f64::from(h), f64::from(e));
+        }
         // Sniffer.DIGGING_DIMENSIONS: 0.4 lower, its eyes at 0.81.
         if k.species == super::Species::Sniffer && super::sniffer::digging(self) {
             (h, e) = (h - 0.4, 0.81);
