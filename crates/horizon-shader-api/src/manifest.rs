@@ -542,6 +542,21 @@ pub struct Stage {
     /// and stars Minecraft draws over the sky. Within `SUN_PATH_ROTATIONS`.
     #[serde(default)]
     pub sun_path_rotation: Option<f32>,
+    /// The sky stage only: an int option, or a choice of numbers, whose value replaces
+    /// `sun_path_rotation` (each within `SUN_PATH_ROTATIONS`), if any: the player picks the tilt.
+    #[serde(default)]
+    pub sun_path_rotation_option: Option<String>,
+    /// The sky stage only: the days the moon takes to fall a whole turn behind the sun, for a
+    /// pack whose moon keeps its own orbit (none when absent: Minecraft's moon, opposite the
+    /// sun). Full at noon of day 0 and new, on the sun, at noon of day `moon_period / 2`. It
+    /// moves `moon_direction`, `light_direction` by night and the shadow camera with it. Within
+    /// `MOON_PERIODS`.
+    #[serde(default)]
+    pub moon_period: Option<f32>,
+    /// The sky stage only: an option `moon_period` holds while it is not 0 (a bool on, a number
+    /// other than 0), if any; while it is 0 the moon is Minecraft's.
+    #[serde(default)]
+    pub moon_period_option: Option<String>,
     /// A post pass, or the sky stage: its target's size against the world's, 1, 0.5 or 0.25 (1
     /// when absent); below 1 a post pass writes an `output`, and the sky is drawn that small and
     /// stretched over the world.
@@ -573,6 +588,8 @@ pub struct Stage {
 pub const POST_SCALES: [f32; 3] = [1.0, 0.5, 0.25];
 /// The tilts `[sky] sun_path_rotation` may take, in degrees.
 pub const SUN_PATH_ROTATIONS: std::ops::RangeInclusive<f32> = -90.0..=90.0;
+/// The days `[sky] moon_period` may take.
+pub const MOON_PERIODS: std::ops::RangeInclusive<f32> = 1.0..=1000.0;
 /// The most `[[post]] output`s a pack may write: bindings 32 to 47, below the scene's.
 pub const MAX_POST_TARGETS: usize = 16;
 /// The memory a pack's post targets may take, in render-size `rgba16float` textures: an
@@ -1109,6 +1126,9 @@ impl Manifest {
                 || s.moon.is_some()
                 || s.stars.is_some()
                 || s.sun_path_rotation.is_some()
+                || s.sun_path_rotation_option.is_some()
+                || s.moon_period.is_some()
+                || s.moon_period_option.is_some()
         };
         if raw
             .material
@@ -1122,7 +1142,8 @@ impl Manifest {
             .any(sky_only)
         {
             return Err(err(
-                "`clouds`, `sun`, `moon`, `stars` and `sun_path_rotation` are keys of [sky] only"
+                "`clouds`, `sun`, `moon`, `stars`, `sun_path_rotation`, `sun_path_rotation_option`, \
+                 `moon_period` and `moon_period_option` are keys of [sky] only"
                     .into(),
             ));
         }
@@ -1417,6 +1438,33 @@ impl Manifest {
                     "shadow.distance_option: `{id}` is no int or choice of distances in \
                      {SHADOW_DISTANCES:?}"
                 )));
+            }
+        }
+        if let Some(sky) = &raw.sky {
+            let tilt = |v: f64| SUN_PATH_ROTATIONS.contains(&(v as f32));
+            if let Some(id) = &sky.sun_path_rotation_option
+                && !numbers_in(&options, id, tilt)
+            {
+                return Err(err(format!(
+                    "sky.sun_path_rotation_option: `{id}` is no int or choice of tilts in {}..={}",
+                    SUN_PATH_ROTATIONS.start(),
+                    SUN_PATH_ROTATIONS.end()
+                )));
+            }
+            if let Some(days) = sky.moon_period
+                && !MOON_PERIODS.contains(&days)
+            {
+                return Err(err(format!(
+                    "[sky] moon_period {days} is not in {MOON_PERIODS:?}"
+                )));
+            }
+            if let Some(id) = &sky.moon_period_option {
+                if sky.moon_period.is_none() {
+                    return Err(err("[sky] moon_period_option needs moon_period".into()));
+                }
+                if !options.iter().any(|o| o.id == *id) {
+                    return Err(err(format!("sky.moon_period_option: `{id}` is no option")));
+                }
             }
         }
         let displacement = match raw.displacement {

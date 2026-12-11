@@ -506,17 +506,22 @@ pub fn tilt_matrix(tilt: f32) -> Mat4 {
 
 /// The world direction of the shadow light (7.1): the sun by day, the moon by night.
 pub fn shadow_light(frame: &Frame, shadow: &Shadow) -> Vec3 {
-    body(light_angle(frame), shadow.sun_path_rotation).normalize()
+    moon_light(frame, shadow, frame.sky.moon_angle)
 }
 
-/// The sky angle in degrees of the body that lights the frame: the sun by day, the moon by
-/// night.
-pub fn light_angle(frame: &Frame) -> f32 {
+/// `shadow_light` with the moon at `moon_angle` degrees (a native pack's `[sky] moon_period`).
+pub fn moon_light(frame: &Frame, shadow: &Shadow, moon_angle: f32) -> Vec3 {
+    body(light_angle(frame, moon_angle), shadow.sun_path_rotation).normalize()
+}
+
+/// The sky angle in degrees of the body that lights the frame: the sun by day, the moon (at
+/// `moon_angle`) by night.
+pub fn light_angle(frame: &Frame, moon_angle: f32) -> f32 {
     let sun_angle = (frame.sky.sun_angle / 360.0 + 0.25).rem_euclid(1.0);
     if sun_angle < 0.5 {
         frame.sky.sun_angle
     } else {
-        frame.sky.moon_angle
+        moon_angle
     }
 }
 
@@ -527,11 +532,12 @@ fn day_fraction(degrees: f32) -> f32 {
     (degrees + 90.0) % 360.0 / 360.0
 }
 
-/// The frame's [`WorldLook`](crate::render_slots::WorldLook) for `world_drawn`:
-/// `sun_path_rotation` is the shader pack's, a `shaders/` or a native one (`None`: no pack drew the frame).
-pub fn world_look(frame: &Frame, sun_path_rotation: Option<f32>) -> crate::render_slots::WorldLook {
-    let tilt = sun_path_rotation.unwrap_or(0.0);
+/// The frame's [`WorldLook`](crate::render_slots::WorldLook) for `world_drawn`: `pack` is the
+/// shader pack's sun path rotation and moon angle in degrees, a `shaders/` or a native one (a
+/// native pack's `[sky] moon_period` orbits its moon; `None`: no pack drew the frame).
+pub fn world_look(frame: &Frame, pack: Option<(f32, f32)>) -> crate::render_slots::WorldLook {
     let sky = &frame.sky;
+    let (tilt, moon) = pack.unwrap_or((0.0, sky.moon_angle));
     let (fog_color, fog) = super::fog_uniform(frame);
     let rgb1 = |c: [f32; 3]| [c[0], c[1], c[2], 1.0];
     crate::render_slots::WorldLook {
@@ -539,8 +545,8 @@ pub fn world_look(frame: &Frame, sun_path_rotation: Option<f32>) -> crate::rende
         fog_color,
         fog,
         sun_direction: body(sky.sun_angle, tilt).normalize(),
-        moon_direction: body(sky.moon_angle, tilt).normalize(),
-        light_direction: body(light_angle(frame), tilt).normalize(),
+        moon_direction: body(moon, tilt).normalize(),
+        light_direction: body(light_angle(frame, moon), tilt).normalize(),
         sun_angle: day_fraction(sky.sun_angle),
         sky_light_factor: sky.sky_light_factor,
         sky_light_color: sky.sky_light_color,
@@ -551,7 +557,7 @@ pub fn world_look(frame: &Frame, sun_path_rotation: Option<f32>) -> crate::rende
         underwater: frame.underwater,
         water_fog_color: frame.water_fog,
         night_vision: frame.night_vision,
-        shader_pack: sun_path_rotation.is_some(),
+        shader_pack: pack.is_some(),
     }
 }
 
@@ -2768,10 +2774,21 @@ pub(super) mod initial_history_tests {
         assert!(look.underwater && !look.shader_pack);
         assert_eq!(look.water_fog_color, [0.1, 0.2, 0.6]);
         // A pack's sunPathRotation turns the noon sun toward -Z (north), and says a pack drew.
-        let tilted = world_look(&f, Some(30.0));
+        let tilted = world_look(&f, Some((30.0, 180.0)));
         assert!(tilted.shader_pack);
         assert!(tilted.sun_direction.z < -0.4 && tilted.sun_direction.y > 0.8);
         assert!((tilted.sun_direction.length() - 1.0).abs() < 1e-5);
+        // A native pack's own moon (`[sky] moon_period`): its direction, and by night its light.
+        let orbit = world_look(&f, Some((0.0, 90.0)));
+        assert!(
+            orbit
+                .moon_direction
+                .abs_diff_eq(body(90.0, 0.0).normalize(), 1e-5)
+        );
+        assert_eq!(orbit.sun_direction, look.sun_direction);
+        f.sky.sun_angle = 180.0;
+        let night = world_look(&f, Some((0.0, 90.0)));
+        assert_eq!(night.light_direction, night.moon_direction);
     }
 
     pub(in crate::gfx) fn frame(hud: &HudBatch) -> Frame<'_> {

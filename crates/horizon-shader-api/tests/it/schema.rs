@@ -1017,7 +1017,34 @@ fn the_frame_tonemap_and_entity_keys_are_checked() {
         ),
         (
             format!("{SMALLEST}[entity]\nfile = \"e.wgsl\"\nclouds = false\n"),
-            "`clouds`, `sun`, `moon`, `stars` and `sun_path_rotation` are keys of [sky] only",
+            "`clouds`, `sun`, `moon`, `stars`, `sun_path_rotation`, `sun_path_rotation_option`, \
+             `moon_period` and `moon_period_option` are keys of [sky] only",
+        ),
+        (
+            format!("{SMALLEST}[sky]\nfile = \"s.wgsl\"\nmoon_period = 0.5\n"),
+            "[sky] moon_period 0.5 is not in",
+        ),
+        (
+            format!("{SMALLEST}[sky]\nfile = \"s.wgsl\"\nmoon_period_option = \"orbit\"\n"),
+            "[sky] moon_period_option needs moon_period",
+        ),
+        (
+            format!(
+                "{SMALLEST}[sky]\nfile = \"s.wgsl\"\nmoon_period = 8.0\nmoon_period_option = \"orbit\"\n"
+            ),
+            "sky.moon_period_option: `orbit` is no option",
+        ),
+        (
+            format!("{SMALLEST}[sky]\nfile = \"s.wgsl\"\nsun_path_rotation_option = \"tilt\"\n"),
+            "sky.sun_path_rotation_option: `tilt` is no int or choice of tilts in -90..=90",
+        ),
+        (
+            format!(
+                "{SMALLEST}[sky]\nfile = \"s.wgsl\"\nsun_path_rotation_option = \"tilt\"\n\
+                 [[options]]\nid = \"tilt\"\nname = \"Tilt\"\ntype = \"choice\"\n\
+                 values = [\"0\", \"120\"]\ndefault = \"0\"\n"
+            ),
+            "sky.sun_path_rotation_option: `tilt` is no int or choice of tilts in -90..=90",
         ),
         (
             format!("{SMALLEST}[sky]\nfile = \"s.wgsl\"\nscale = 0.3\n"),

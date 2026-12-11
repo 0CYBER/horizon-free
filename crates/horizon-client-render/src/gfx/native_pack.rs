@@ -156,6 +156,20 @@ fn chosen_cells(
     chosen.unwrap_or(d.cells)
 }
 
+/// `[sky] sun_path_rotation`, or the value its `sun_path_rotation_option` holds, in degrees.
+fn chosen_sun_path_rotation(
+    s: &horizon_shader_api::manifest::Stage,
+    options: &[horizon_shader_api::manifest::PackOption],
+    constants: &[(String, f64)],
+) -> f32 {
+    let chosen = s.sun_path_rotation_option.as_ref().and_then(|id| {
+        let option = options.iter().find(|o| o.id == *id)?;
+        let (_, value) = constants.iter().find(|(k, _)| k == id)?;
+        option.kind.number(*value)
+    });
+    chosen.map_or(s.sun_path_rotation.unwrap_or(0.0), |v| v as f32)
+}
+
 /// `[shadow]` with the option values `constants`: none while its `option` is off, else the
 /// resolution and distance its `resolution_option` and `distance_option` pick.
 fn chosen_shadow(
@@ -417,12 +431,15 @@ impl NativePack {
             terrain.pbr,
             terrain.linear,
         );
-        let sun_path_rotation = report
-            .sky
-            .as_ref()
-            .and_then(|s| s.sun_path_rotation)
-            .unwrap_or(0.0);
+        let sun_path_rotation = report.sky.as_ref().map_or(0.0, |s| {
+            chosen_sun_path_rotation(s, &report.manifest.options, constants)
+        });
         frame.set_sun_path_rotation(sun_path_rotation);
+        // `[sky] moon_period`, unless its option is off.
+        frame.set_moon_period(report.sky.as_ref().and_then(|s| {
+            s.moon_period
+                .filter(|_| option_on(constants, s.moon_period_option.as_ref()))
+        }));
         // One buffer of light sources for every stage of a `[ray_tracing] lights = true` pack
         // whose files name them, on a device that traces: the passes' bind groups take it as
         // they are made. Its sources and worker wait for a pass that reads them (below).
@@ -991,6 +1008,42 @@ file = \"material.wgsl\"
 
     /// Without a pack the sky is not turned and the sun and moon go up as they are; a turn
     /// moves each vertex and keeps the rest of it.
+    #[test]
+    fn chosen_sun_path_rotation_reads_int_and_choice_options() {
+        let parse = |extra: &str| {
+            horizon_shader_api::Manifest::parse(&format!(
+                "schema = 1\nid = \"t\"\nname = \"T\"\nversion = \"1\"\napi = \"0.2\"\n\
+                 [sky]\nfile = \"sky.wgsl\"\nsun_path_rotation = 10.0\n\
+                 sun_path_rotation_option = \"tilt\"\n{extra}"
+            ))
+            .unwrap()
+        };
+        let int_m = parse(
+            "[[options]]\nid = \"tilt\"\nname = \"Tilt\"\ntype = \"int\"\n\
+             min = -90\nmax = 90\ndefault = 0\n",
+        );
+        let sky = int_m.sky.as_ref().unwrap();
+        assert_eq!(
+            super::chosen_sun_path_rotation(sky, &int_m.options, &[("tilt".into(), -35.0)]),
+            -35.0
+        );
+        // Missing constant falls back to the manifest's static `sun_path_rotation`.
+        assert_eq!(
+            super::chosen_sun_path_rotation(sky, &int_m.options, &[]),
+            10.0
+        );
+
+        let choice_m = parse(
+            "[[options]]\nid = \"tilt\"\nname = \"Tilt\"\ntype = \"choice\"\n\
+             values = [\"0\", \"25\", \"-40\"]\ndefault = \"0\"\n",
+        );
+        let sky = choice_m.sky.as_ref().unwrap();
+        assert_eq!(
+            super::chosen_sun_path_rotation(sky, &choice_m.options, &[("tilt".into(), 2.0)]),
+            -40.0
+        );
+    }
+
     #[test]
     fn the_sun_and_moon_turn_only_with_a_tilt() {
         use crate::mesher::Vertex;

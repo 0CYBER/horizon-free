@@ -113,7 +113,8 @@ uniform! {
         sun_direction: [f32; 3],
         /// The time of day, 0..1: 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight.
         day_time: f32,
-        /// Unit vector toward the moon.
+        /// Unit vector toward the moon: Minecraft's, opposite the sun, or the pack's own on
+        /// `[sky] moon_period`.
         moon_direction: [f32; 3],
         /// Vanilla's GameTime: (game time % 24000 + partial tick) / 24000, 0..1.
         game_time: f32,
@@ -250,10 +251,13 @@ uniform! {
         fog_render: [f32; 2],
         /// The moon's phase, as Horizon draws the moon: 0 full, 1 waning gibbous, 2 third
         /// quarter, 3 waning crescent, 4 new, 5 waxing crescent, 6 first quarter, 7 waxing
-        /// gibbous. It moves on by one each day. Only a pack whose files name `moon_phase` has
-        /// this field.
+        /// gibbous. It moves on by one each day. Only a pack whose files name `moon_phase` or
+        /// `day_count` has this field.
         moon_phase: u32,
-        @pad padding: [u32; 1],
+        /// Whole days since the world began: its day time over 24000, as vanilla's day count (0
+        /// before day time 0). It saturates at `u32::MAX` (4294967295) instead of wrapping. Only
+        /// a pack whose files name `moon_phase` or `day_count` has this field.
+        day_count: u32,
         /// Vanilla's light colour at full block and sky light (15 and 15) this frame, linear: what
         /// `MaterialInput.lightmap` and `EntityInput.lightmap` are where light is full. Its
         /// brightest channel is 1 unless a boss's bar darkens the world (a wither's). The
@@ -311,21 +315,21 @@ impl Frame {
     /// `luminance`, so a pack without `[[resource]]` declares a prefix and no other field moves.
     pub const KEPT_FIELDS: std::ops::Range<usize> = 56..59;
 
-    /// Where `moon_phase` is among the fields: the last, in what was padding at the end, so the
-    /// uploaded struct keeps its size and no field moves.
-    pub const MOON_FIELDS: std::ops::Range<usize> = 61..62;
+    /// Where `moon_phase` and `day_count` are among the fields: in what was padding after
+    /// `moon_phase`, so the uploaded struct keeps its size and no field moves.
+    pub const MOON_FIELDS: std::ops::Range<usize> = 61..63;
 
     /// Where `full_lightmap` and `darkness_factor` are among the fields: on 16 bytes of their
     /// own after the struct it had before, so no other field moves.
-    pub const FULL_LIGHTMAP_FIELDS: std::ops::Range<usize> = 62..64;
+    pub const FULL_LIGHTMAP_FIELDS: std::ops::Range<usize> = 63..65;
 
     /// Where `jitter` and `previous_jitter` are among the fields: on 16 bytes of their own after
     /// `full_lightmap`'s, so no other field moves.
-    pub const JITTER_FIELDS: std::ops::Range<usize> = 64..66;
+    pub const JITTER_FIELDS: std::ops::Range<usize> = 65..67;
 
     /// Where the camera block/fraction, skylight/ceiling and world height fields sit: on 48
     /// bytes of their own after `previous_jitter`, so no earlier field moves.
-    pub const WORLD_FIELDS: std::ops::Range<usize> = 66..73;
+    pub const WORLD_FIELDS: std::ops::Range<usize> = 67..74;
 
     /// The fields the prelude declares, by index, for a pack that asks for the scene
     /// (`[ray_tracing]`) or not, keeps resources (`[[resource]]`) or not, and whose files name
@@ -716,19 +720,19 @@ mod tests {
     #[test]
     fn frame_fields_carry_their_docs() {
         let wgsl = Frame::WGSL;
-        assert_eq!(wgsl.fields.len(), 73);
+        assert_eq!(wgsl.fields.len(), 74);
         assert!(wgsl.fields.iter().all(|f| !f.doc.trim().is_empty()));
         // `luminance` is a `vec3`, on the next 16 bytes, the epochs after it, then the fog's
-        // two pairs and the moon's phase, to the end of the next 16; the full light's colour and
-        // `darkness_factor` on the 16 after them, the two jitters on the 16 after that, and the
-        // world/camera fields on the 48 after that.
+        // two pairs and the moon's phase and day count, to the end of the next 16; the full
+        // light's colour and `darkness_factor` on the 16 after them, the two jitters on the 16
+        // after that, and the world/camera fields on the 48 after that.
         let size = std::mem::size_of::<Frame>();
         assert_eq!(size, 912);
         assert_eq!(
             Frame::OFFSETS[55..],
             [
-                784, 796, 800, 804, 808, 816, 824, 832, 844, 848, 856, 864, 876, 880, 892, 896,
-                900, 904
+                784, 796, 800, 804, 808, 816, 824, 828, 832, 844, 848, 856, 864, 876, 880, 892,
+                896, 900, 904
             ]
         );
         // The scene's two fields are only a `[ray_tracing]` pack's, the epochs only a
@@ -777,7 +781,10 @@ mod tests {
                 false,
                 false,
             ));
-            assert_eq!(mooned[mooned.len() - 3..], [fog[0], fog[1], "moon_phase"]);
+            assert_eq!(
+                mooned[mooned.len() - 3..],
+                [fog[1], "moon_phase", "day_count"]
+            );
             let full = names(Frame::declared(
                 ray_tracing,
                 false,
@@ -833,7 +840,7 @@ mod tests {
         );
         assert_eq!(
             names(Frame::WGSL.fields.to_vec())[Frame::MOON_FIELDS],
-            ["moon_phase"]
+            ["moon_phase", "day_count"]
         );
         assert_eq!(
             names(Frame::WGSL.fields.to_vec())[Frame::WORLD_FIELDS],

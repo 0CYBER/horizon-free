@@ -57,12 +57,17 @@ clouds = true              # optional: false when the pack draws its own clouds
 sun = true                 # optional: false when the pack draws its own sun
 moon = true                # optional: false when the pack draws its own moon
 stars = true               # optional: false when the pack draws its own stars
-sun_path_rotation = 0.0    # optional: the sun's and moon's path tilted by this many degrees (-90 to 90), as
-                           # `sunPathRotation`: sun_direction, moon_direction, light_direction, the shadow
-                           # camera and Minecraft's sun, moon and stars turn with it
-scale = 1.0                # optional: 1, 0.5 or 0.25 (1 when absent): draw the sky stage at that share of
-                           # the world's size and stretch it over the world; Minecraft's sun, moon and stars
-                           # stay sharp over it
+sun_path_rotation = 0.0           # optional: the sun's and moon's path tilted by this many degrees (-90 to 90), as
+                                  # `sunPathRotation`: sun_direction, moon_direction, light_direction, the shadow
+                                  # camera and Minecraft's sun, moon and stars turn with it
+sun_path_rotation_option = "tilt" # optional: an int or choice-of-numbers option whose value (-90 to 90) replaces sun_path_rotation
+moon_period = 8.0                 # optional: days (1 to 1000) the moon takes to fall a whole turn behind the sun
+                                  # (full at noon of day 0, new at noon of day moon_period / 2); moves moon_direction,
+                                  # light_direction by night and the shadow camera
+moon_period_option = "moon_orbit" # optional: an option moon_period holds while it is non-zero (needs moon_period)
+scale = 1.0                       # optional: 1, 0.5 or 0.25 (1 when absent): draw the sky stage at that share of
+                                  # the world's size and stretch it over the world; Minecraft's sun, moon and stars
+                                  # stay sharp over it
 
 [material]
 file = "material.wgsl"

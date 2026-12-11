@@ -401,6 +401,8 @@ pub struct NativeFrame {
     shadow_camera: Option<horizon_shaders::Shadow>,
     /// `[sky] sun_path_rotation`, degrees: the tilt of the sun's and moon's path.
     sun_path_rotation: f32,
+    /// `[sky] moon_period`, days, while its option is on: the pack's moon keeps its own orbit.
+    moon_period: Option<f32>,
     /// Whether the pack's material reads `reflection` (`NativePack::new`): else no mirror
     /// is drawn and `has_reflection` stays 0.
     pub reflects: bool,
@@ -677,6 +679,7 @@ impl NativeFrame {
             shadow_map,
             shadow_camera: shadow.map(super::native_shadow::camera),
             sun_path_rotation: 0.0,
+            moon_period: None,
             reflects: false,
             reads_opaque: false,
             linear,
@@ -706,12 +709,25 @@ impl NativeFrame {
         }
     }
 
+    /// Moves the moon onto its own orbit of `days` (`[sky] moon_period`; none: Minecraft's
+    /// moon): `moon_direction`, and the shadow camera and light by night.
+    pub fn set_moon_period(&mut self, days: Option<f32>) {
+        self.moon_period = days;
+    }
+
+    /// The pack's moon's sky angle this frame, on its own orbit while it has one.
+    pub fn moon_angle(&self, frame: &Frame) -> f32 {
+        moon_angle(frame, self.moon_period)
+    }
+
     /// What the shadow camera sees this frame, for the renderer's shadow lists.
     pub fn shadow_view(&self, frame: &Frame) -> Option<super::external::ShadowView> {
         let camera = self.shadow_camera.as_ref()?;
+        let moon = moon_angle(frame, self.moon_period);
+        let light = super::pack_uniforms::moon_light(frame, camera, moon);
         Some(super::external::ShadowView {
-            cull: super::pack_uniforms::shadow_culling(frame, camera),
-            light: super::pack_uniforms::shadow_light(frame, camera),
+            cull: super::pack_uniforms::shadow_culling_at(light, frame.camera, camera),
+            light,
             // The light's box culls: on the ground it reaches further than `distance` along
             // the sun's azimuth while the sun is low.
             distance: None,
@@ -990,8 +1006,8 @@ impl NativeFrame {
         let since = step.unwrap_or_else(|| self.wetness.1.map_or(0.0, |t| (now - t).as_secs_f32()));
         self.wetness = (wetness(self.wetness.0, frame.pack.rain, since), Some(now));
         let shadow = self.shadow_camera.as_ref();
-        let tilt = self.sun_path_rotation;
-        let mut inputs = frame_inputs(frame, size, self.lens, seconds, index, shadow, tilt);
+        let sky = (self.sun_path_rotation, self.moon_period);
+        let mut inputs = frame_inputs(frame, size, self.lens, seconds, index, shadow, sky);
         inputs.wetness = self.wetness.0;
         inputs.full_lightmap = self.full_lightmap;
         inputs.jitter = self.jitter;
@@ -1813,7 +1829,8 @@ fn wetness(wetness: f32, rain: f32, dt: f32) -> f32 {
 /// for a world of `size` drawn through `lens` (`FrameStart::projection`). The lens is the
 /// renderer's own, not one made again from `size`: the world's size is the window's scaled
 /// and rounded, so its aspect can differ from the window's, which the world is drawn with.
-/// `tilt` is the pack's `[sky] sun_path_rotation` in degrees.
+/// `tilt` is the pack's `[sky] sun_path_rotation` in degrees, `moon_period` its `[sky]
+/// moon_period` in days.
 pub fn frame_inputs(
     frame: &Frame,
     size: [u32; 2],
@@ -1821,8 +1838,9 @@ pub fn frame_inputs(
     seconds: f32,
     index: u32,
     shadow: Option<&horizon_shaders::Shadow>,
-    tilt: f32,
+    (tilt, moon_period): (f32, Option<f32>),
 ) -> FrameInputs {
+    let moon = moon_angle(frame, moon_period);
     let block = frame.camera.floor();
     let view = crate::camera::view_matrix(frame.yaw, frame.pitch);
     let projection = lens * frame.bob * frame.spin;
@@ -1851,7 +1869,7 @@ pub fn frame_inputs(
         time: seconds,
         sun_direction: body(frame.sky.sun_angle).to_array(),
         day_time: pack.day_time.rem_euclid(24000) as f32 / 24000.0,
-        moon_direction: body(frame.sky.moon_angle).to_array(),
+        moon_direction: body(moon).to_array(),
         game_time: frame.shader_game_time,
         sky_color: frame.sky.sky_color,
         rain: pack.rain,
@@ -1888,13 +1906,14 @@ pub fn frame_inputs(
         reflection_resolution: reflection_size(size).map(|s| s as f32),
         mods: pack.mod_params,
         light_direction: match shadow {
-            Some(s) => super::pack_uniforms::shadow_light(frame, s),
-            None => body(super::pack_uniforms::light_angle(frame)),
+            Some(s) => super::pack_uniforms::moon_light(frame, s, moon),
+            None => body(super::pack_uniforms::light_angle(frame, moon)),
         }
         .to_array(),
         has_shadow: u32::from(shadow.is_some()),
         shadow_view_proj: m(shadow.map_or(Mat4::IDENTITY, |s| {
-            super::pack_uniforms::shadow_culling(frame, s)
+            let light = super::pack_uniforms::moon_light(frame, s, moon);
+            super::pack_uniforms::shadow_culling_at(light, frame.camera, s)
         })),
         shadow_distance: shadow.map_or(0.0, |s| s.distance),
         shadow_distortion: shadow.map_or(0.0, |s| {
@@ -1924,7 +1943,7 @@ pub fn frame_inputs(
         fog_environment: [fog[0], fog[1]],
         fog_render: [fog[2], fog[3]],
         moon_phase: frame.sky.moon_phase,
-        padding: [0; 1],
+        day_count: day_count(pack.day_time),
         // `NativeFrame::write` sets it from the renderer's lightmap.
         full_lightmap: [0.0; 3],
         darkness_factor: frame.darkness.0.clamp(0.0, 1.0),
@@ -1940,6 +1959,22 @@ pub fn frame_inputs(
         logical_height: pack.logical_height,
         world_padding: [0; 1],
     }
+}
+
+/// Whole days since the world began, for `frame.day_count`: 0 before day time 0, and held at
+/// `u32::MAX` past it, since the uniform is a `u32` and a world's day time is an `i64`.
+fn day_count(day_time: i64) -> u32 {
+    day_time.div_euclid(24000).clamp(0, i64::from(u32::MAX)) as u32
+}
+
+/// The moon's sky angle in degrees: Minecraft's, opposite the sun, or with a `[sky]
+/// moon_period` of `days` one that falls a whole turn behind the sun every `days` days, full at
+/// noon of day 0 and new (on the sun) at noon of day `days / 2`.
+fn moon_angle(frame: &Frame, moon_period: Option<f32>) -> f32 {
+    moon_period.map_or(frame.sky.moon_angle, |days| {
+        let turns = (frame.pack.day_time - 6000) as f64 / 24000.0 / f64::from(days);
+        frame.sky.sun_angle + 180.0 - 360.0 * turns.rem_euclid(1.0) as f32
+    })
 }
 
 /// `frame.full_lightmap` from `lightmap`, the renderer's lightmap as it uploads it
@@ -2091,14 +2126,21 @@ mod tests {
         let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
         frame.sky.sun_angle = 20.0;
         frame.sky.moon_angle = 200.0;
-        let flat = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, 0.0);
+        let flat = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
         assert!(flat.sun_direction[2].abs() < 1e-6);
         let shadow = horizon_shaders::Shadow {
             sun_path_rotation: -40.0,
             ..horizon_shaders::Shadow::default()
         };
-        let tilted =
-            super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, Some(&shadow), -40.0);
+        let tilted = super::frame_inputs(
+            &frame,
+            [4, 4],
+            Mat4::IDENTITY,
+            0.0,
+            0,
+            Some(&shadow),
+            (-40.0, None),
+        );
         let sun = Vec3::from(tilted.sun_direction);
         assert!(sun.abs_diff_eq(Vec3::from(tilted.light_direction), 1e-5));
         assert!(
@@ -2106,6 +2148,74 @@ mod tests {
             "a negative tilt leans the path south (+Z): {sun}"
         );
         assert!(Vec3::from(tilted.moon_direction).abs_diff_eq(-sun, 1e-5));
+    }
+
+    /// `frame.day_count` is 0 before the world began and stops at `u32::MAX` instead of
+    /// wrapping: 4294967295 days is day time 103079215080000.
+    #[test]
+    fn the_day_count_saturates_at_the_u32_range() {
+        assert_eq!(super::day_count(-1), 0);
+        assert_eq!(super::day_count(i64::MIN), 0);
+        assert_eq!(super::day_count(23_999), 0);
+        assert_eq!(super::day_count(24_000), 1);
+        assert_eq!(super::day_count(103_079_215_080_000), 4_294_967_295);
+        assert_eq!(super::day_count(103_079_215_103_999), 4_294_967_295);
+        // u32::MAX + 1 days
+        assert_eq!(super::day_count(103_079_215_104_000), 4_294_967_295);
+        assert_eq!(super::day_count(i64::MAX), 4_294_967_295);
+    }
+
+    /// `[sky] moon_period` 8: the moon is full (opposite the sun) at noon of day 0 and new (on
+    /// the sun) at noon of day 4, and by night the shadow camera and light follow that moon.
+    #[test]
+    fn a_moon_period_moves_the_moon_and_the_night_light_with_it() {
+        use glam::Vec3;
+        let hud = crate::hud::HudBatch::scratch([4, 4]);
+        let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        let shadow = crate::gfx::native_shadow::camera(&Default::default());
+        let inputs = |frame: &Frame| {
+            super::frame_inputs(
+                frame,
+                [4, 4],
+                Mat4::IDENTITY,
+                0.0,
+                0,
+                Some(&shadow),
+                (0.0, Some(8.0)),
+            )
+        };
+        // Noon: the sun overhead, Minecraft's moon straight below.
+        (frame.sky.sun_angle, frame.sky.moon_angle) = (0.0, 180.0);
+        frame.pack.day_time = 6000;
+        let full = inputs(&frame);
+        assert!(Vec3::from(full.moon_direction).abs_diff_eq(Vec3::NEG_Y, 1e-5));
+        assert_eq!(full.day_count, 0);
+        frame.pack.day_time = 4 * 24000 + 6000;
+        let new = inputs(&frame);
+        assert!(Vec3::from(new.moon_direction).abs_diff_eq(Vec3::Y, 1e-5));
+        assert_eq!(new.day_count, 4);
+        // Midnight of day 1, Minecraft's moon overhead: 1.5 days of 8 behind full, 67.5° short
+        // of the anti-sun, so 22.5° above the eastern (+x) horizon.
+        (frame.sky.sun_angle, frame.sky.moon_angle) = (180.0, 0.0);
+        frame.pack.day_time = 24000 + 18000;
+        let night = inputs(&frame);
+        let moon = Vec3::from(night.moon_direction);
+        let east = 22.5f32.to_radians();
+        assert!(
+            moon.abs_diff_eq(Vec3::new(east.cos(), east.sin(), 0.0), 1e-5),
+            "{moon}"
+        );
+        assert!(Vec3::from(night.light_direction).abs_diff_eq(moon, 1e-5));
+        // Shadow camera matrix matches shadow_culling_at(moon, ...) rather than vanilla's moon.
+        let expected_shadow =
+            super::super::pack_uniforms::shadow_culling_at(moon.normalize(), frame.camera, &shadow);
+        let vanilla_shadow = super::super::pack_uniforms::shadow_culling(&frame, &shadow);
+        assert!(
+            Mat4::from_cols_array_2d(&night.shadow_view_proj).abs_diff_eq(expected_shadow, 1e-6)
+        );
+        assert!(
+            !Mat4::from_cols_array_2d(&night.shadow_view_proj).abs_diff_eq(vanilla_shadow, 1e-3)
+        );
     }
     #[test]
     fn world_and_darkness_fields_fill_from_frame() {
@@ -2118,7 +2228,7 @@ mod tests {
         frame.pack.logical_height = 256;
         frame.pack.has_skylight = true;
         frame.pack.has_ceiling = false;
-        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, 0.0);
+        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
         assert_eq!(inputs.camera_block, [-100_001, 64, 500_000]);
         assert_eq!(inputs.camera_fraction, [0.75, 0.75, 0.5]);
         assert_eq!(inputs.darkness_factor, 0.65);
@@ -2152,7 +2262,7 @@ mod tests {
         let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
         let shadow = crate::gfx::native_shadow::camera(&Default::default());
         let light = |frame: &Frame, shadow| {
-            frame_inputs(frame, [4, 4], Mat4::IDENTITY, 0.0, 0, shadow, 0.0)
+            frame_inputs(frame, [4, 4], Mat4::IDENTITY, 0.0, 0, shadow, (0.0, None))
                 .light_direction
                 .map(f32::to_bits)
         };
@@ -2162,7 +2272,7 @@ mod tests {
             (200.0, 20.0, false, [0xbeaf_1d43, 0x3f70_8fb3, 0xb280_6bc8]),
         ] {
             (frame.sky.sun_angle, frame.sky.moon_angle) = (sun, moon);
-            let inputs = frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, 0.0);
+            let inputs = frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
             let body = if by_day {
                 inputs.sun_direction
             } else {
@@ -2193,7 +2303,15 @@ mod tests {
         let redone = drawn[0] as f32 / drawn[1] as f32;
         let at_drawn = crate::gfx::world_projection(frame.fov_degrees, redone, frame.depth_far);
         assert_ne!(at_drawn, renderer.projection, "the sizes' aspects differ");
-        let inputs = frame_inputs(&frame, drawn, renderer.projection, 0.0, 0, None, 0.0);
+        let inputs = frame_inputs(
+            &frame,
+            drawn,
+            renderer.projection,
+            0.0,
+            0,
+            None,
+            (0.0, None),
+        );
         let m = Mat4::from_cols_array_2d;
         let pose = frame.bob * frame.spin;
         let pack = m(&inputs.projection) * m(&inputs.view);
@@ -2221,7 +2339,7 @@ mod tests {
         ] {
             (frame.pack.dimension, frame.end_sky, frame.nether_lighting) =
                 (dimension, end_sky, nether_lighting);
-            let inputs = frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, 0.0);
+            let inputs = frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
             assert_eq!(inputs.dimension, dimension);
         }
     }

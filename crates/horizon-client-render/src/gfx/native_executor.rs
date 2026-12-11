@@ -19,6 +19,10 @@ impl ExternalPipeline for NativePack {
         self.sun_path_rotation
     }
 
+    fn moon_angle(&self, frame: &super::Frame) -> f32 {
+        self.frame.moon_angle(frame)
+    }
+
     /// A rebuild of the pack that ran keeps its kept resources (`NativePack::carry`); else
     /// they go before this pack's are made (`install_kept`), which may find no room for them.
     fn take_over(

@@ -14058,8 +14058,11 @@ impl Renderer {
                     frame,
                     (self.pack_post.as_ref())
                         .and_then(|p| p.1.as_ref())
-                        .map(|p| p.sun_path_rotation())
-                        .or_else(|| self.external.as_ref().map(|p| p.sun_path_rotation())),
+                        .map(|p| (p.sun_path_rotation(), frame.sky.moon_angle))
+                        .or_else(|| {
+                            (self.external.as_ref())
+                                .map(|p| (p.sun_path_rotation(), p.moon_angle(frame)))
+                        }),
                 );
                 native_render::world_drawn(&mut native_render::WorldDrawn {
                     device: &self.device,

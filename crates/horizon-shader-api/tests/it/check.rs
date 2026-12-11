@@ -120,6 +120,48 @@ fn the_options_sizing_the_shadow_map_need_no_override() {
 }
 
 #[test]
+fn sky_orbit_and_tilt_options_need_no_override_and_day_count_compiles() {
+    let manifest = "\
+schema = 1
+id = \"sky_opts\"
+name = \"Sky opts\"
+version = \"1\"
+api = \"0.2\"
+[sky]
+file = \"sky.wgsl\"
+sun_path_rotation_option = \"tilt\"
+moon_period = 8.0
+moon_period_option = \"orbit\"
+[[options]]
+id = \"tilt\"
+name = \"Tilt\"
+type = \"int\"
+min = -90
+max = 90
+default = -20
+[[options]]
+id = \"orbit\"
+name = \"Orbit\"
+type = \"bool\"
+default = true
+";
+    let sky = "\
+fn sky(input: SkyInput) -> vec4<f32> {
+    let day = f32(frame.day_count % 8u) / 8.0;
+    return vec4<f32>(max(input.direction * 0.5 + 0.5, vec3<f32>(day)), 1.0);
+}
+";
+    let files = [(MANIFEST, manifest), ("sky.wgsl", sky)]
+        .map(|(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+        .into();
+    let report = check(&Pack::from_files(files).unwrap()).unwrap();
+    let stage = report.sky.unwrap();
+    assert_eq!(stage.sun_path_rotation_option.as_deref(), Some("tilt"));
+    assert_eq!(stage.moon_period, Some(8.0));
+    assert_eq!(stage.moon_period_option.as_deref(), Some("orbit"));
+}
+
+#[test]
 fn world_and_darkness_frame_fields_compile_when_named() {
     let manifest = "\
 schema = 1

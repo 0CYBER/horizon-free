@@ -2357,15 +2357,15 @@ pub fn lit_entries(entries: &str, argument: Option<&str>) -> String {
 /// each corner, in a varying the check's entry point has no room left for).
 const LIT_TINT_STUB: &str = ", horizon_decode(in.shaded.rgb * in.lightmap)";
 
-/// Whether the files of `pack` name `moon_phase` anywhere outside a comment, dead code included:
-/// only then does its `Frame` have the field, so a pack that doesn't is built from the WGSL it
-/// had before it.
+/// Whether the files of `pack` name `moon_phase` or `day_count` anywhere outside a comment, dead
+/// code included: only then does its `Frame` have the fields, so a pack that doesn't is built from
+/// the WGSL it had before them.
 pub fn names_moon_phase(pack: &Pack) -> bool {
     let named = |file: &str| {
         let text = pack.source(file).unwrap_or_default();
         identifiers(text)
             .iter()
-            .any(|(_, name)| *name == "moon_phase")
+            .any(|(_, name)| *name == "moon_phase" || *name == "day_count")
     };
     pack.manifest.files().into_iter().any(named)
 }

@@ -524,11 +524,14 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
             Err(p) => problems.extend(p),
         }
     }
-    // The options the shadow map's size follows need no `override`: the frame has the size.
+    // The options the shadow map's size, the sun's tilt and the moon's orbit follow need no
+    // `override`: the frame has the size, the directions and the moon.
     let sizes: Vec<&String> = m
         .shadow
         .iter()
         .flat_map(|s| s.resolution_option.iter().chain(&s.distance_option))
+        .chain(m.sky.iter().flat_map(|s| &s.moon_period_option))
+        .chain(m.sky.iter().flat_map(|s| &s.sun_path_rotation_option))
         .collect();
     if problems.is_empty() {
         for option in m.options.iter().filter(|o| !sizes.contains(&&o.id)) {
