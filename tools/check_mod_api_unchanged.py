@@ -101,6 +101,12 @@ NATIVE_ONLY_CFG = '#[cfg(not(target_arch = "wasm32"))]'
 
 # The guest implementation of an area trait begins on its own line and each forwarder occupies one line.
 GUEST_HOST_IMPL = re.compile(r"^impl (?:\w+\s*::\s*)*\w+ for Guest \{\n", re.MULTILINE)
+# A handler trait's two generated places: the line that turns the guest's `Arc<dyn Trait>` into a handler, and one
+# dispatch arm per method, beside the hooks' arms.
+GUEST_HANDLER_VIEW = re.compile(r"^if value\.is::<std::sync::Arc<dyn crate :: (\w+)>>\(\) \{.*\n", re.MULTILINE)
+GUEST_HANDLER_ARM = re.compile(r"\d+ => \{ let receiver = crate::wire::guest::handler::<dyn crate :: (\w+)>\(")
+# A handler a host call takes, in its forwarder's parameters.
+GUEST_HANDLER_PARAM = re.compile(r"std\s*::\s*sync\s*::\s*Arc\s*<\s*dyn\s+crate\s*::\s*(\w+)\s*>")
 
 
 def read_text(path, root_marks):
@@ -382,6 +388,32 @@ def guest_wire_without_calls(guest, base):
     return blank("".join(kept)), blank(base), added
 
 
+def handlers_taken_by_calls(guest, calls):
+    """The handler traits (`Arc<dyn Trait>`) the forwarders of `calls` take as parameters."""
+    return {handler for line in guest.splitlines() if calls.intersection(HOST_IMPORT.findall(line))
+            for handler in GUEST_HANDLER_PARAM.findall(line.partition("host_import!")[0])}
+
+
+def guest_wire_without_handlers(guest, base, taken):
+    """The head's guest wire with the handler traits it adds removed, and the names of those traits.
+
+    A handler is a mod's object the game calls back (`Arc<dyn Trait>`, `handler!` in the vocab); a mod hands one over
+    through a host call, so a trait the base has no handler line for is removed only when it is in `taken`, the traits
+    the added calls take. Any other added trait stays and fails the comparison. Its view line and its methods' dispatch arms go; an existing trait's lines stay and have to match the base,
+    so a method added to or changed in an existing handler still fails. Each method's arm id is a hash of its name and
+    signature, not a position, so no other arm moves; the records an arm names go with it, and the caller compares the
+    retained records by rank, as for an added call."""
+    added = (set(GUEST_HANDLER_VIEW.findall(guest)) - set(GUEST_HANDLER_VIEW.findall(base))) & taken
+    if not added:
+        return guest, added
+    guest = GUEST_HANDLER_VIEW.sub(lambda line: "" if line[1] in added else line[0], guest)
+    arms = [arm for arm in GUEST_ARM.finditer(guest, max(guest.find(GUEST_DISPATCH), 0))
+            if (handler := GUEST_HANDLER_ARM.match(arm[0])) and handler[1] in added]
+    for arm in reversed(arms):
+        guest = guest[:arm.start()] + guest[arm.end():]
+    return guest, added
+
+
 def records_in_order(guest):
     """The guest wire with each record number replaced by its rank among the file's record numbers.
 
@@ -430,8 +462,9 @@ def added_parts_modules(base_root, head_root, diff, base_revision=None):
 
 
 def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_revision=None):
-    """The additive generated changes the head explains, or three empty sets when it does not."""
-    nothing = set(), set(), set()
+    """The catalog hooks, host calls, handler traits and parts modules the head adds, when they explain every
+    generated difference; four empty sets when they don't."""
+    nothing = set(), set(), set(), set()
     changed = {name for name, _ in diffs}
     if not changed or changed - HOOK_FILES - {PARTS_REGISTRATION}:
         return nothing
@@ -451,13 +484,15 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
                 read_text(head_dir / "hook-notes.md", [head_root] if head_root else []),
                 allow_new=bool(hooks), revisions=revisions):
             return nothing
-    calls = set()
+    calls, handlers = set(), set()
     if GUEST_WIRE in changed:
         base = read_text(base_dir / GUEST_WIRE, [base_root] if base_root else [])
         head = read_text(head_dir / GUEST_WIRE, [head_root] if head_root else [])
+        full = head
         head, base, calls = guest_wire_without_calls(head, base)
         if head is None:
             return nothing
+        head, handlers = guest_wire_without_handlers(head, base, handlers_taken_by_calls(full, calls))
         if hooks:
             try:
                 native_records = native_hook_records(head_dir / NATIVE_HOOK_RECORDS)
@@ -478,7 +513,7 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
                 print(f"{GUEST_WIRE} differs after the added hooks and host calls, first at: "
                       + first_difference(explained, base)[:300])
             return nothing
-    return hooks, calls, parts
+    return hooks, calls, handlers, parts
 
 
 def internal_entries(text):
@@ -700,12 +735,14 @@ def compare(base_dir, head_dir, allow_added=False, base_root=None, head_root=Non
     explained = False
     # A new named hook or host call changes its generated files; nothing else may.
     if allow_added and not files_added and not files_removed:
-        hook_additions, call_additions, parts_additions = explained_additions(
+        hook_additions, call_additions, handler_additions, parts_additions = explained_additions(
             base_dir, head_dir, diffs, base_root, head_root, base_revision)
         if hook_additions:
             print("Catalog hooks added (accepted): " + ", ".join(sorted(hook_additions)))
         if call_additions:
             print("Host calls added (accepted): " + ", ".join(sorted(call_additions)))
+        if handler_additions:
+            print("Handler traits added with them (accepted): " + ", ".join(sorted(handler_additions)))
         if parts_additions:
             print("Parts modules added (accepted): " + ", ".join(sorted(parts_additions)))
         explained = bool(hook_additions or call_additions or parts_additions)
