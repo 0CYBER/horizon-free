@@ -619,6 +619,7 @@ dependencies = [
  "toml",
  "tower",
  "ureq",
+ "url",
  "zip",
 ]
 

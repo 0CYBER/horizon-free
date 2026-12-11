@@ -923,6 +923,42 @@ pub fn update_trailer(
     )
 }
 
+/// The project's source address: one https:// URL. The review pull request's body shows it as
+/// inline code in a table cell, so nothing in it may close the code, end the cell or start a line.
+fn check_source(source: &str) -> Result<(), String> {
+    const REFUSED: &str = "the source must be one https:// address of the code";
+    if source
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || "<>|`".contains(c))
+    {
+        return Err(REFUSED.into());
+    }
+    // Lowercase scheme only, as the index's own https check wants it: `Url::parse` would
+    // accept `HTTPS://` and let the submission fail later instead of here.
+    match url::Url::parse(source) {
+        Ok(url)
+            if source.starts_with("https://")
+                && url.scheme() == "https"
+                && url.host_str().is_some_and(|h| !h.is_empty()) =>
+        {
+            Ok(())
+        }
+        _ => Err(REFUSED.into()),
+    }
+}
+
+/// A form field the review pull request's body shows as inline code in a table cell: one line,
+/// with no backtick to close the code and no `|` to end the cell.
+fn check_shown(field: &str, value: &str) -> Result<(), String> {
+    if value
+        .chars()
+        .any(|c| c.is_control() || c == '`' || c == '|')
+    {
+        return Err(format!("the {field} is one line, without ` or |"));
+    }
+    Ok(())
+}
+
 /// The submission, past its checks: the entry written on a new branch and a
 /// pull request opened. Returns the pull request's address.
 pub fn publish(
@@ -940,9 +976,9 @@ pub fn publish(
         return Err(bad("an id is 1 to 64 of a-z, 0-9 and _"));
     }
     page::check_form(form, &kind).map_err(bad)?;
-    if !form.source.trim().starts_with("https://") {
-        return Err(bad("the source must be an https:// address of the code"));
-    }
+    check_source(form.source.trim()).map_err(bad)?;
+    check_shown("version", form.version.trim()).map_err(bad)?;
+    check_shown("game", form.game.trim()).map_err(bad)?;
     if form.name.trim().is_empty() || form.license.trim().is_empty() {
         return Err(bad("a project needs a name and a licence"));
     }
@@ -1095,6 +1131,12 @@ pub fn publish(
         },
     )
     .map_err(|errors| bad(errors.join("; ")))?;
+    // A modpack manifest's dependency versions reach the review body too (the `requires`
+    // list below), and only their being non-empty was checked: hold them to the form
+    // fields' rule, before anything is staged or written.
+    for r in &project.versions[0].requires {
+        check_shown("dependency version", &r.version).map_err(bad)?;
+    }
     let text = entry.to_toml().map_err(bad)?;
     gh.stage(&format!("{sha256}.{extension}"), file)
         .map_err(github_down)?;
@@ -1161,12 +1203,12 @@ pub fn publish(
     let requires: Vec<String> = v
         .requires
         .iter()
-        .map(|r| format!("- needs {} {}", r.id, r.version))
+        .map(|r| format!("- needs {} `{}`", r.id, r.version))
         .collect();
     let body = format!(
         "<!-- submitted-by: {login} -->\n🤖 Submitted through [{site}]({public}/mods/submit) by @{login}. The form opens the pull request for \
          them: no maintainer or reviewer wrote it.\n\n\
-         | | |\n|---|---|\n| Project | `{id}` ({kind}, {new}) |\n| Version | {version} for {game} |\n| File | `{file}`, {size} bytes, SHA-256 `{sha256}` |\n| Signed | {signed} |\n| Source | {source} |\n\n{lists}\n\n\
+         | | |\n|---|---|\n| Project | `{id}` ({kind}, {new}) |\n| Version | `{version}` for `{game}` |\n| File | `{file}`, {size} bytes, SHA-256 `{sha256}` |\n| Signed | {signed} |\n| Source | `{source}` |\n\n{lists}\n\n\
          The checks below run the file's own checks again and, for a mod, a trial run in the sandbox. \
          Reviewers: read the source and the checks' report before you approve.",
         public = config.public_url,
@@ -1584,6 +1626,31 @@ mod tests {
             signed.split_once('.').unwrap().1
         );
         assert_eq!(unsign(key, &forged), None);
+    }
+
+    #[test]
+    fn a_source_or_field_cannot_break_out_of_the_review_body() {
+        assert_eq!(check_source("https://github.com/someone/mod"), Ok(()));
+        for source in [
+            "https://x/ <!--",
+            "https://x/<!--",
+            "https://x/\n| Signed | yes |",
+            "https://x/`[a](https://evil.invalid)`",
+            "https://x/|forged",
+            "http://example.com/",
+            "HTTPS://example.com/",
+            "javascript:alert(1)",
+            "https://",
+        ] {
+            assert!(check_source(source).is_err(), "{source:?} was taken");
+        }
+        assert_eq!(check_shown("game", "26.3"), Ok(()));
+        for game in ["26.3 <!--\n", "`x`", "26.3 | forged"] {
+            assert!(check_shown("game", game).is_err(), "{game:?} was taken");
+        }
+        // A modpack dependency's version is shown in the same body, under the same rule.
+        assert_eq!(check_shown("dependency version", "1.2.3"), Ok(()));
+        assert!(check_shown("dependency version", "1.2.3\n<!-- hidden").is_err());
     }
 
     #[test]
