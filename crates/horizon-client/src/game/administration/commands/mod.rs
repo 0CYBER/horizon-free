@@ -1340,13 +1340,20 @@ impl Game<'_> {
         } else if let Some(head) = horizon_client::item_tooltip::player_head_name(s) {
             head.text()
         } else {
-            // Item.getDescriptionId: a block item's is the block's.
+            // Item.getDescriptionId: a block item's is the block's. With neither key
+            // translated (a content mod item without a lang entry), the item is a block
+            // item when a block shares its id; vanilla then shows the untranslated key.
             let (namespace, path) = item.split_once(':').unwrap_or(("minecraft", item));
-            let key = format!("item.{namespace}.{path}");
-            let key = if self.pack.names.get(&key).is_some() {
-                key
+            let item_key = format!("item.{namespace}.{path}");
+            let block_key = format!("block.{namespace}.{path}");
+            let key = if self.pack.names.get(&item_key).is_some() {
+                item_key
+            } else if self.pack.names.get(&block_key).is_some()
+                || self.pack.assets.registry.default_state(item).is_some()
+            {
+                block_key
             } else {
-                format!("block.{namespace}.{path}")
+                item_key
             };
             Text::translate(&key, &[])
         };
@@ -4297,6 +4304,8 @@ fn difficulty_names(from: u8, to: u8) -> (&'static str, &'static str) {
 
 #[cfg(test)]
 mod clone_writes_tests;
+#[cfg(test)]
+mod untranslated_item_name_tests;
 
 #[cfg(test)]
 mod air_filter_tests;

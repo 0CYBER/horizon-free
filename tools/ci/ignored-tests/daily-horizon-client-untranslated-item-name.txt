@@ -1,0 +1,2 @@
+# An untranslated content mod item is named by its item.* description id in command replies, using prepared vanilla resources.
+horizon-client game::commands::untranslated_item_name_tests::an_untranslated_mod_item_is_named_by_its_item_key lib daily resources
