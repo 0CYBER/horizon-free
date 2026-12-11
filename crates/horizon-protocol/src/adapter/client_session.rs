@@ -1342,7 +1342,8 @@ fn encode_down(ids: &'static Ids, p: &play::Clientbound) -> Vec<u8> {
 /// 26.3's update_recipes in the item ids of an older client (1.21.2 to 26.2 lay it out as 26.3 does): the items
 /// of each recipe property set (an item the client lacks is left out, a stand-in would be a wrong answer to
 /// "may this go in the slot"), and each stonecutter recipe's input and result display. A recipe whose input
-/// has no item left, or whose result the client has nothing to show for, is not sent.
+/// has no item left is not sent; one whose result the client has nothing to show for stays, in place, with an
+/// empty result.
 fn update_recipes(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>> {
     use crate::packets::recipes::{HolderSet, SlotDisplay};
     let mut r = Reader::new(payload);
@@ -1370,16 +1371,14 @@ fn update_recipes(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>> {
                 continue;
             }
         }
-        // A result that shows an item the client lacks, however deep (a composite's, a trim's), is sent as an
-        // empty display and not dropped: the client sends the position of the recipe it picked among those
-        // matching its input, and the server applies it to the full list, so a shorter list would shift
-        // the choice onto another recipe.
+        // The entry keeps its place (the server picks by position); a result the client cannot show is empty.
         let has = |id| down_or_substitute(ids.item, ids.substitutes.item, id).is_some();
-        let result = if result.lacks_item(&has) {
-            SlotDisplay::Empty
+        let mut result = result;
+        if result.lacks_item(&has) {
+            result = SlotDisplay::Empty;
         } else {
-            result
-        };
+            result.retain_available(&has);
+        }
         kept.push((input, result));
     }
     w.varint(kept.len() as i32);
@@ -1570,11 +1569,14 @@ fn renumber(ids: &Ids, p: &mut play::Clientbound) -> Option<()> {
                     items.retain(|&id| ids.item.down(id).is_some());
                 }
             }
+            a.entries
+                .iter_mut()
+                .for_each(|e| e.display.retain_available(&has));
             (a.replace || !a.entries.is_empty()).then_some(())
         }
         play::Clientbound::PlaceGhostRecipe(g) => {
             let has = |id| down_or_substitute(ids.item, ids.substitutes.item, id).is_some();
-            (!g.display.lacks_item(&has)).then_some(())
+            (!g.display.lacks_item(&has)).then(|| g.display.retain_available(&has))
         }
         // Item stacks and recipe displays: their writers renumber items and components (encode_down).
         _ => Some(()),
