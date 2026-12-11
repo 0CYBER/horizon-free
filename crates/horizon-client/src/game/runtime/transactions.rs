@@ -207,7 +207,7 @@ struct Kept {
 impl Kept {
     fn capture(
         world: &horizon_client::world::World,
-        hoppers: &HashMap<Pos, HopperState>,
+        hoppers: &FxHashMap<Pos, HopperState>,
         gateways: &FxHashMap<[i32; 3], EndGateway>,
         pos: Pos,
     ) -> Self {

@@ -176,7 +176,7 @@ pub(super) struct Parked {
     /// their joins (`ordered_tick::TickRestarts`).
     tick_restarts: super::ordered_tick::TickRestarts,
     general: super::general::GeneralStore,
-    hoppers: HashMap<(i32, i32, i32), machines::HopperState>,
+    hoppers: horizon_client::fast_hash::FxHashMap<(i32, i32, i32), machines::HopperState>,
     pub(super) mobs: horizon_client::join_seq::JoinList<Mob>,
     /// The entity ids of the level's fence knots (`knot_ids`).
     knot_ids: HashMap<[i32; 3], u32>,
@@ -853,7 +853,7 @@ impl Game<'_> {
             tnts: Default::default(),
             tick_restarts: Default::default(),
             general: Default::default(),
-            hoppers: HashMap::new(),
+            hoppers: Default::default(),
             mobs: Default::default(),
             knot_ids: HashMap::new(),
             knots: Default::default(),

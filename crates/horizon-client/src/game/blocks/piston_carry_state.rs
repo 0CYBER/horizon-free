@@ -13,7 +13,7 @@ pub(super) struct PositionState<'a> {
         [i32; 3],
         horizon_client::block_entity_anim::EndGateway,
     >,
-    pub(super) hoppers: &'a mut std::collections::HashMap<Pos, super::machines::HopperState>,
+    pub(super) hoppers: &'a mut horizon_client::fast_hash::FxHashMap<Pos, super::machines::HopperState>,
 }
 
 pub(super) enum PositionChange {

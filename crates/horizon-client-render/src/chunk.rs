@@ -1444,7 +1444,7 @@ pub struct ChunkExtras {
     /// Game time written as `LastUpdate`.
     pub last_update: i64,
     /// Unopened tables, owned only here and indexed by absolute block position.
-    pub pending_loot: std::collections::HashMap<(i32, i32, i32), PendingContainerLoot>,
+    pub pending_loot: crate::fast_hash::FxHashMap<(i32, i32, i32), PendingContainerLoot>,
 }
 
 #[cfg(test)]

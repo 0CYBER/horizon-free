@@ -321,10 +321,10 @@ pub fn block_entities(
     chunk: &ProtoChunk,
 ) -> (
     Vec<((i32, i32, i32), BlockEntity)>,
-    std::collections::HashMap<(i32, i32, i32), crate::save::PendingContainerLoot>,
+    crate::fast_hash::FxHashMap<(i32, i32, i32), crate::save::PendingContainerLoot>,
 ) {
     let mut out = Vec::new();
-    let mut pending = std::collections::HashMap::new();
+    let mut pending = crate::fast_hash::FxHashMap::default();
     for (pos, nbt) in &chunk.block_entities {
         let [x, y, z] = *pos;
         let Some(entity) = generated_block_entity(chunk.block_name(x, y, z), nbt) else {

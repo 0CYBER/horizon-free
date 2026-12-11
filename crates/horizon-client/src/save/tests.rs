@@ -1053,7 +1053,7 @@ fn unopened_pending_containers_save_their_loot_table() {
     };
     chunk.block_entities[0].1.slots_mut().fill(None);
     chunk.saved = Some(Arc::new(ChunkExtras {
-        pending_loot: [((1, 64, 2), pending)].into(),
+        pending_loot: [((1, 64, 2), pending)].into_iter().collect(),
         ..ChunkExtras::default()
     }));
     let saved_chest = |chunk: &Chunk| -> Tag {
