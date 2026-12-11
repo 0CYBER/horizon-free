@@ -1,2 +1,3 @@
-# The HUD fixture uses prepared 26.3 resources.
+# The HUD fixtures use prepared 26.3 resources.
 horizon-client game::native_hooks::hotbar_attack_indicator_progress::tests::hotbar_indicator_uses_a_mods_progress_without_changing_the_crosshair_or_charge lib daily resources
+horizon-client game::native_indicator_reads_tests::enhanced_attack_indicator_reads_live_client_play lib daily resources
