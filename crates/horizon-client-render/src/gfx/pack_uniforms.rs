@@ -87,6 +87,9 @@ pub struct PackInputs {
     pub end_flash_direction: Vec3,
     /// The dimension type's `ambient_light` (`ambientLight`).
     pub ambient_light: f32,
+    /// The camera's dimension for a Horizon pack (`Frame.dimension`): 0 the Overworld, -1 the
+    /// Nether, 1 the End, 2 one a data pack or a mod adds.
+    pub dimension: i32,
     /// The player's cave mood, 0..1 (`BiomeAmbientSoundsHandler`'s moodiness):
     /// `playerMood` and `constantMood`.
     pub mood: f32,

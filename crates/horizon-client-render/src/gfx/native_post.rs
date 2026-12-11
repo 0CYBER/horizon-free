@@ -1866,13 +1866,9 @@ pub fn frame_inputs(
         darkness: frame.darkness.1.clamp(0.0, 1.0),
         brightness: pack.brightness,
         eye_in: pack.eye_in as u32,
-        dimension: if frame.end_sky {
-            1
-        } else if frame.nether_lighting {
-            -1
-        } else {
-            0
-        },
+        // Where the camera is, not which sky or lighting draws: a mod's dimension is 2, and the
+        // End is 1 with Horizon's sky off.
+        dimension: pack.dimension,
         frame_index: index,
         hide_gui: u32::from(pack.hide_gui),
         precipitation: pack.biome_precipitation.clamp(0, 2) as u32,
@@ -2163,6 +2159,28 @@ mod tests {
         let inverse = m(&inputs.projection_inverse) * m(&inputs.projection);
         assert!(inverse.abs_diff_eq(Mat4::IDENTITY, 1e-4), "{inverse}");
         assert_eq!(inputs.resolution, [321.0, 181.0]);
+    }
+
+    /// The dimension comes from where the camera is, not from which sky or lighting Horizon
+    /// draws: a mod's dimension is 2 under either, and the End is 1 with Horizon's sky off.
+    #[test]
+    fn the_dimension_is_where_the_camera_is_not_which_sky_draws() {
+        let hud = crate::hud::HudBatch::scratch([4, 4]);
+        let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        for (dimension, end_sky, nether_lighting) in [
+            (2, true, false),
+            (2, false, true),
+            (1, false, false),
+            (0, false, false),
+            (-1, false, true),
+            // The Nether with Horizon's lighting off is still the Nether.
+            (-1, false, false),
+        ] {
+            (frame.pack.dimension, frame.end_sky, frame.nether_lighting) =
+                (dimension, end_sky, nether_lighting);
+            let inputs = frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, 0.0);
+            assert_eq!(inputs.dimension, dimension);
+        }
     }
 
     #[test]
