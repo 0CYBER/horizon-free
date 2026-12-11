@@ -157,21 +157,21 @@ impl Far {
         let asked = Arc::new(Mutex::new(asked));
         for n in 0..READERS {
             let (asked, read, read_one) = (asked.clone(), read.clone(), read_one.clone());
-            let _ = std::thread::Builder::new()
-                .name(format!("Far chunk reader #{n}"))
-                .spawn(move || {
-                    loop {
-                        // The far ring is gone once its sender is.
-                        let Ok((key @ (_, x, z, _), source, view)) = asked.lock().unwrap().recv()
-                        else {
-                            return;
-                        };
-                        let body = read_one(&source, x, z, view.as_ref());
-                        if read.send((key, body)).is_err() {
-                            return;
-                        }
+            // Encoding a chunk asks the mods for their block entities' update tags
+            // (`block_entity_update_tag`), which can enter a wasm mod: it needs the guest stack.
+            let _ = horizon_guest_stack::spawn(format!("Far chunk reader #{n}"), move || {
+                loop {
+                    // The far ring is gone once its sender is.
+                    let Ok((key @ (_, x, z, _), source, view)) = asked.lock().unwrap().recv()
+                    else {
+                        return;
+                    };
+                    let body = read_one(&source, x, z, view.as_ref());
+                    if read.send((key, body)).is_err() {
+                        return;
                     }
-                });
+                }
+            });
         }
         Self {
             max,
@@ -529,13 +529,17 @@ mod tests {
 
     /// Reads (x, z) as a body of x when x is even, none otherwise; counts them.
     fn far(reads: Arc<std::sync::atomic::AtomicUsize>) -> Far {
-        let mut far = Far::reading(
-            16,
-            Arc::new(move |_: &Source, x, _| {
-                reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                (x % 2 == 0).then(|| vec![x as u8])
-            }),
-        );
+        far_reading(Arc::new(move |_: &Source, x, _| {
+            reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            (x % 2 == 0).then(|| vec![x as u8])
+        }))
+    }
+
+    /// A far ring out to 16 over an empty overworld save, reading with `read_one`.
+    fn far_reading(
+        read_one: Arc<dyn Fn(&Source, i32, i32) -> Option<Vec<u8>> + Send + Sync>,
+    ) -> Far {
+        let mut far = Far::reading(16, read_one);
         let save = Arc::new(SaveDir::new(
             std::env::temp_dir().join("horizon-far-ring-test"),
             LevelShape::OVERWORLD,
@@ -595,6 +599,17 @@ mod tests {
         // Advance only this entry's clock, without making the test wait 30 seconds.
         far.missing.insert(key, now - MISSING_FOR);
         assert!(matches!(read(&mut far, 4, 1), Saved::Body(b) if *b == [4]));
+    }
+
+    /// The readers can enter a wasm mod (a block entity's update tag): they run on the guest stack.
+    #[test]
+    fn readers_run_on_the_guest_stack() {
+        let mut far = far_reading(Arc::new(|_: &Source, x, _| {
+            horizon_guest_stack::check_current()
+                .is_ok()
+                .then(|| vec![x as u8])
+        }));
+        assert!(matches!(read(&mut far, 2, 0), Saved::Body(b) if *b == [2]));
     }
 
     /// A read that a change overtook is not kept.
