@@ -50,6 +50,22 @@ fn arrow_family_belongs_to_the_actual_direct_entity_not_the_type() {
     );
 }
 
+/// `DamageSources.fireball(fireball, owner)`: no owner, the unattributed type.
+#[test]
+fn a_fireball_without_a_causing_entity_is_unattributed() {
+    assert_eq!(
+        source_damage_type(Damage::of(DamageKind::Fireball)),
+        "minecraft:unattributed_fireball"
+    );
+    for attacker in [Who::Player, Who::Mob(7)] {
+        let owned = Damage {
+            attacker: Some(attacker),
+            ..Damage::of(DamageKind::Fireball)
+        };
+        assert_eq!(source_damage_type(owned), "minecraft:fireball");
+    }
+}
+
 #[test]
 fn trident_source_identity_does_not_imply_an_abstract_arrow() {
     let trident = Damage::of(DamageKind::Named(crate::mobs::NamedDamage::new(

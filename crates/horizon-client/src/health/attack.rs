@@ -50,7 +50,8 @@ impl Attack {
     }
 }
 /// The damage type id of a Horizon damage kind. `caused`: the source has a
-/// causing entity (only a blast asks).
+/// causing entity (a blast's and a fireball's type depend on it:
+/// `DamageSources.explosion`, `DamageSources.fireball`).
 pub fn damage_type(kind: DamageKind, caused: bool) -> &'static str {
     use crate::mobs::DamageKind as K;
     match kind {
@@ -63,7 +64,8 @@ pub fn damage_type(kind: DamageKind, caused: bool) -> &'static str {
         K::Arrow => "minecraft:arrow",
         K::Trident => "minecraft:trident",
         K::Thrown => "minecraft:thrown",
-        K::Fireball => "minecraft:fireball",
+        K::Fireball if caused => "minecraft:fireball",
+        K::Fireball => "minecraft:unattributed_fireball",
         K::Explosion if caused => "minecraft:player_explosion",
         K::Explosion => "minecraft:explosion",
         K::Fall => "minecraft:fall",
