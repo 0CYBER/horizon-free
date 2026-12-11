@@ -618,6 +618,13 @@ pub(super) fn changes_game(project: &api::Project<'_>) -> Option<&'static str> {
     )
 }
 
+/// Whether `project` depends on `horizon-internals` directly without declaring `[[internals]]`
+/// rows (which are judged by game-code fingerprints instead of exact-build-only).
+pub(super) fn uses_raw_internals(project: &api::Project<'_>) -> bool {
+    project.bundle.manifest.internals.is_empty()
+        && horizon_platform::mod_package::index::native::has_internals_dependency(&project.cargo)
+}
+
 /// Whether `project` depends on a crate that is not one of the game's own packages.
 fn registry_dependency(project: &api::Project<'_>) -> bool {
     project.dependency_tables().any(|(_, dependencies)| {

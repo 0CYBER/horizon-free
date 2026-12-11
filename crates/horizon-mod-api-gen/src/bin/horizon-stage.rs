@@ -11,8 +11,10 @@
 //! how it builds each struct it builds with a literal; with `--json`, write the table a package
 //! carries.
 //!
-//! `horizon-stage fits USES_JSON TARGET_SURFACE`: whether a uses table fits a build's surface,
-//! naming each changed item. Exit 0 fits, 1 does not fit, 2 error.
+//! `horizon-stage fits USES_JSON TARGET_SURFACE [--build-data DIR]`: whether a uses table fits a
+//! build's surface, naming each changed item; `--build-data DIR` (a build-data folder) also judges
+//! `game:*` entries against DIR's fingerprints (without it they count as removed). Exit 0 fits, 1
+//! does not fit, 2 error.
 //!
 //! `horizon-stage surface-diff OLD NEW [--calls OLD_CALLS NEW_CALLS [--layouts OLD_LAYOUTS NEW_LAYOUTS]]
 //! [--notes DIR] [--base-notes DIR]
@@ -27,7 +29,7 @@
 use horizon_mod_api_gen::staging::{self, Mode};
 use mod_source::mod_uses;
 use mod_surface::Surface;
-use mod_surface::uses::{Fit, ManifestFacts, Origin, UsesTable, fits, uses_contained};
+use mod_surface::uses::{Fit, ManifestFacts, Origin, UsesTable, fits_with_game, uses_contained};
 use std::path::PathBuf;
 
 fn surface(root: &std::path::Path, out: &std::path::Path, calls: Option<&std::path::Path>) {
@@ -146,9 +148,23 @@ fn uses_command(entry: mod_surface::child::ChildEntry, args: &[PathBuf]) {
 }
 
 fn fits_command(args: &[PathBuf]) -> ! {
-    let [table, target] = args else {
-        fail("usage: horizon-stage fits USES_JSON TARGET_SURFACE")
+    let [table, target, options @ ..] = args else {
+        fail("usage: horizon-stage fits USES_JSON TARGET_SURFACE [--build-data DIR]")
     };
+    let mut build_data = None;
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        match option.to_str() {
+            Some("--build-data") => {
+                build_data = Some(
+                    options
+                        .next()
+                        .unwrap_or_else(|| fail("--build-data needs a DIR")),
+                )
+            }
+            _ => fail(format!("unknown option {}", option.display())),
+        }
+    }
     // Read at most one byte past the cap, so the reader refuses an oversized table by its size.
     let mut bytes = Vec::new();
     std::fs::File::open(table)
@@ -160,7 +176,12 @@ fn fits_command(args: &[PathBuf]) -> ! {
         .unwrap_or_else(|e| fail(format!("{}: {e}", table.display())));
     let table =
         UsesTable::read(&bytes).unwrap_or_else(|e| fail(format!("{}: {e}", table.display())));
-    match fits(&table.entries, &read_surface(target)) {
+    let game = match build_data {
+        Some(dir) => mod_surface::build_data::game_fingerprints(dir)
+            .unwrap_or_else(|e| fail(format!("{}: {e}", dir.display()))),
+        None => std::collections::BTreeMap::new(),
+    };
+    match fits_with_game(&table.entries, &read_surface(target), &game) {
         Fit::Fits => {
             println!(
                 "fits ({} items, made for {})",
@@ -302,7 +323,7 @@ fn main() {
     }
     let usage = || {
         eprintln!(
-            "usage: horizon-stage ROOT POINTS_JSON INTERNALS_JSON COMMIT [--sync-internals]\n       horizon-stage surface ROOT OUT [--calls CALLS]\n       horizon-stage surface-diff OLD NEW [--calls OLD_CALLS NEW_CALLS] [--notes DIR] [--base-notes DIR] [--json OUT] [--gate]\n       horizon-stage uses SURFACE MOD_DIR [--json OUT --made-for BUILD]\n       horizon-stage fits USES_JSON TARGET_SURFACE"
+            "usage: horizon-stage ROOT POINTS_JSON INTERNALS_JSON COMMIT [--sync-internals]\n       horizon-stage surface ROOT OUT [--calls CALLS]\n       horizon-stage surface-diff OLD NEW [--calls OLD_CALLS NEW_CALLS] [--notes DIR] [--base-notes DIR] [--json OUT] [--gate]\n       horizon-stage uses SURFACE MOD_DIR [--json OUT --made-for BUILD]\n       horizon-stage fits USES_JSON TARGET_SURFACE [--build-data DIR]"
         );
         std::process::exit(2)
     };

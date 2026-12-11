@@ -10,7 +10,7 @@ use horizon_mod_package::{
     sdk::{self, ChangeNote, Index},
 };
 use mod_surface::child::ChildEntry;
-use mod_surface::uses::{Change, Fit, USES_FILE, UsesTable, fits as fit};
+use mod_surface::uses::{Change, Fit, USES_FILE, UsesTable, fits_with_game};
 use mod_surface::{Surface, leaf};
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -269,7 +269,7 @@ fn folder_subject(entry: ChildEntry, root: &Path) -> Result<Subject, String> {
         return Ok(Subject::NotApplicable(exact_text(&name, &why)));
     }
     let sdk = ensure_sdk(root)?;
-    match uses_table::scan(entry, root, &surface_of(&sdk)?)? {
+    match uses_table::scan_for_sdk(entry, root, &sdk)? {
         Scanned::Uses(uses) => Ok(Subject::Table {
             name,
             table: uses.table(sdk.build),
@@ -341,7 +341,12 @@ fn fits_lines(entry: ChildEntry, args: &[String]) -> Result<Answer, String> {
             println!("{}  made for", target.name);
             continue;
         }
-        match fit(&table.entries, &surface_of(&target)?) {
+        let game = uses_table::game_fingerprints_for(
+            project,
+            &target.build,
+            table.entries.iter().map(|e| e.id.as_str()),
+        )?;
+        match fits_with_game(&table.entries, &surface_of(&target)?, &game) {
             Fit::Fits => println!("{}  fits", target.name),
             Fit::DoesNotFit(misfits) => {
                 all = false;
@@ -415,7 +420,7 @@ pub(crate) fn update_report(
     }
     let old = ensure_sdk(root)?;
     let old_surface = surface_of(&old)?;
-    let uses = match uses_table::scan(entry, root, &old_surface)? {
+    let uses = match uses_table::scan_for_sdk(entry, root, &old)? {
         Scanned::Uses(uses) => uses,
         Scanned::Exact(_) => {
             exact_line();
@@ -425,10 +430,21 @@ pub(crate) fn update_report(
     };
     let new = fetch_build(root, to.unwrap_or("nightly"))?;
     let new_surface = surface_of(&new)?;
+    let game =
+        uses_table::game_fingerprints_for(root, &new.build, uses.entries().map(|e| e.id.as_str()))?;
     let notes = migrate_notes(&build_notes(&new)?);
     print!(
         "{}",
-        report(&name, &old, &new, &uses, &old_surface, &new_surface, &notes)
+        report(
+            &name,
+            &old,
+            &new,
+            &uses,
+            &old_surface,
+            &new_surface,
+            &notes,
+            &game
+        )
     );
     Ok(Some(new.build))
 }
@@ -465,9 +481,10 @@ fn report(
     old_surface: &Surface,
     new_surface: &Surface,
     notes: &std::collections::BTreeMap<String, String>,
+    game: &std::collections::BTreeMap<String, String>,
 ) -> String {
     let total = uses.items.len();
-    let misfits = match fit(uses.entries(), new_surface) {
+    let misfits = match fits_with_game(uses.entries(), new_surface, game) {
         Fit::Fits => vec![],
         Fit::DoesNotFit(misfits) => misfits,
     };
@@ -493,6 +510,7 @@ fn report(
             text.push_str(&format!("      {}\n", uses_table::place(&used.origin)));
         }
         if misfit.change == Change::Removed
+            && !mod_surface::uses::is_game_code_id(id)
             && let Some(record) = closest(old_surface, new_surface, id)
         {
             let names = if record.counterparts.is_empty() {
@@ -523,7 +541,6 @@ pub(crate) fn check_mod(entry: ChildEntry, args: &[String]) -> Result<(), String
     }
     // The mod's `horizon-mod-api` is a path into `.horizon/sdk/`: fetch it before Cargo looks.
     let sdk = ensure_sdk(root)?;
-    let surface = surface_of(&sdk)?;
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     for target in [None, Some("wasm32-unknown-unknown")] {
         let mut command = Command::new(&cargo);
@@ -537,7 +554,7 @@ pub(crate) fn check_mod(entry: ChildEntry, args: &[String]) -> Result<(), String
             return Err(format!("cargo check for {on} failed"));
         }
     }
-    let uses = match uses_table::scan(entry, root, &surface)? {
+    let uses = match uses_table::scan_for_sdk(entry, root, &sdk)? {
         Scanned::Uses(uses) => {
             print!(
                 "{}",

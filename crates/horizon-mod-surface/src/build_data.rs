@@ -4,7 +4,11 @@
 //! the game build it describes and a reader refuses a schema it does not know, by name, before
 //! reading the rest.
 //! No compatibility promise beyond that: the data is exact to its build.
+use crate::uses;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// The build-data schema this source writes and reads. A new field does not bump it; a removed
 /// or redefined one does.
@@ -80,6 +84,128 @@ pub fn read<T: DeserializeOwned>(file: &str, text: &str) -> Result<(Build, T), S
     }
     let document: WithBuild<T> = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
     Ok((document.build, document.body))
+}
+
+/// Loads all game-code fingerprints (`game:fn:<path>`, `game:loop:<name>`,
+/// `game:internal:<kind>:<path>`) from an unpacked `build-data` directory (`functions.json`,
+/// `loops.json`, `internals.json`). Missing files are skipped; malformed or schema-mismatched
+/// files return an error.
+pub fn game_fingerprints(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    #[derive(Deserialize)]
+    struct FunctionEntry {
+        sha256: String,
+    }
+    #[derive(Deserialize)]
+    struct FunctionIndex {
+        #[serde(default)]
+        functions: BTreeMap<String, FunctionEntry>,
+    }
+    #[derive(Deserialize)]
+    struct LoopEntry {
+        name: String,
+        entry: String,
+        generic: String,
+        slot: String,
+        side: String,
+    }
+    #[derive(Deserialize)]
+    struct Loops {
+        #[serde(default)]
+        loops: Vec<LoopEntry>,
+    }
+    #[derive(Deserialize)]
+    struct InternalEntry {
+        path: String,
+        kind: String,
+        #[serde(default)]
+        cfg: String,
+        hash: String,
+        #[serde(default)]
+        shape_only: bool,
+    }
+    #[derive(Deserialize)]
+    struct Internals {
+        #[serde(default)]
+        internals: Vec<InternalEntry>,
+    }
+
+    let mut fingerprints = BTreeMap::new();
+    let mut fn_hashes = BTreeMap::new();
+
+    let functions_path = dir.join(FUNCTIONS);
+    if functions_path.is_file() {
+        let text = std::fs::read_to_string(&functions_path)
+            .map_err(|e| format!("{}: {e}", functions_path.display()))?;
+        let (_, body) = read::<FunctionIndex>(FUNCTIONS, &text)?;
+        for (path, entry) in body.functions {
+            fn_hashes.insert(path.clone(), entry.sha256.clone());
+            fingerprints.insert(uses::game_fn_id(&path), entry.sha256);
+        }
+    }
+
+    let loops_path = dir.join(LOOPS);
+    if loops_path.is_file() {
+        let text = std::fs::read_to_string(&loops_path)
+            .map_err(|e| format!("{}: {e}", loops_path.display()))?;
+        let (_, body) = read::<Loops>(LOOPS, &text)?;
+        for item in body.loops {
+            let generic_target = item
+                .entry
+                .rsplit_once("::")
+                .map(|(owner, _)| format!("{owner}::{}", item.generic))
+                .unwrap_or_else(|| item.generic.clone());
+            let mut hasher = Sha256::new();
+            for part in [
+                item.entry.as_str(),
+                item.generic.as_str(),
+                item.slot.as_str(),
+                item.side.as_str(),
+                fn_hashes.get(&item.entry).map(String::as_str).unwrap_or(""),
+                fn_hashes
+                    .get(&generic_target)
+                    .map(String::as_str)
+                    .unwrap_or(""),
+            ] {
+                hasher.update((part.len() as u64).to_le_bytes());
+                hasher.update(part.as_bytes());
+            }
+            let digest = hasher.finalize();
+            let mut hex = String::with_capacity(digest.len() * 2);
+            for byte in digest {
+                use std::fmt::Write as _;
+                let _ = write!(&mut hex, "{byte:02x}");
+            }
+            fingerprints.insert(uses::game_loop_id(&item.name), hex);
+        }
+    }
+
+    let internals_path = dir.join(INTERNALS);
+    if internals_path.is_file() {
+        let text = std::fs::read_to_string(&internals_path)
+            .map_err(|e| format!("{}: {e}", internals_path.display()))?;
+        let (_, body) = read::<Internals>(INTERNALS, &text)?;
+        let mut by_path: BTreeMap<String, (BTreeSet<String>, String)> = BTreeMap::new();
+        for item in body.internals {
+            if item.shape_only || !item.cfg.is_empty() {
+                continue;
+            }
+            fingerprints.insert(
+                uses::game_internal_id(&item.kind, &item.path),
+                item.hash.clone(),
+            );
+            let slot = by_path
+                .entry(item.path)
+                .or_insert_with(|| (BTreeSet::new(), item.hash.clone()));
+            slot.0.insert(item.kind);
+        }
+        for (path, (kinds, hash)) in by_path {
+            if kinds.len() == 1 {
+                fingerprints.insert(uses::game_internal_id("any", &path), hash);
+            }
+        }
+    }
+
+    Ok(fingerprints)
 }
 
 #[cfg(test)]

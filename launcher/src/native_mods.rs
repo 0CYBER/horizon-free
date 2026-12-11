@@ -2064,14 +2064,27 @@ fn judge_all(
     base: &sdk_cache::Base,
 ) -> Result<Vec<(String, fit::Verdict)>, sdk_cache::Refusal> {
     let mut surface: Option<std::rc::Rc<mod_surface::Surface>> = None;
+    let mut game_fingerprints: Option<std::rc::Rc<std::collections::BTreeMap<String, String>>> =
+        None;
     let mut verdicts = Vec::new();
     for project in projects {
-        let verdict = fit::judge(project, sdk.commit(), &mut || {
-            if surface.is_none() {
-                surface = Some(std::rc::Rc::new(sdk_cache::surface(sdk, base)?));
-            }
-            Ok(surface.clone().expect("read above"))
-        })?;
+        let verdict = fit::judge_with_game_loader(
+            project,
+            sdk.commit(),
+            &mut || {
+                if surface.is_none() {
+                    surface = Some(std::rc::Rc::new(sdk_cache::surface(sdk, base)?));
+                }
+                Ok(surface.clone().expect("read above"))
+            },
+            &mut || {
+                if game_fingerprints.is_none() {
+                    game_fingerprints =
+                        Some(std::rc::Rc::new(sdk_cache::game_fingerprints(sdk, base)?));
+                }
+                Ok(game_fingerprints.clone().expect("read above"))
+            },
+        )?;
         verdicts.push((project.bundle.manifest.id.clone(), verdict));
     }
     Ok(verdicts)
@@ -4033,6 +4046,7 @@ mod tests {
         .unwrap();
         let verdict = fit::Verdict::NoList {
             made_for: pin,
+            why: None,
             age: fit::Age::Newer,
         };
         let stopped = guard_worlds(

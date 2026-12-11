@@ -350,6 +350,18 @@ impl Source {
 }
 
 impl Base {
+    /// A folder base for tests: no list pins, no keys, so nothing downloads on its word beyond
+    /// the folder itself.
+    #[cfg(test)]
+    pub(super) fn test_base(dir: PathBuf) -> Base {
+        Base {
+            from: Source::Folder(dir),
+            keys: Vec::new(),
+            kept_keys: Vec::new(),
+            listed: Vec::new(),
+        }
+    }
+
     /// Each place a file is asked from, in order: one list base at a time.
     fn each(&self) -> Vec<Source> {
         match &self.from {
@@ -500,6 +512,16 @@ pub(super) struct Sdk {
 }
 
 impl Sdk {
+    #[cfg(test)]
+    pub(super) fn test_sdk(index: Index, dir: PathBuf) -> Self {
+        Self {
+            index,
+            sha256: "test-index".to_owned(),
+            dir,
+            vouched: true,
+        }
+    }
+
     pub(super) fn commit(&self) -> &str {
         &self.index.build.commit
     }
@@ -775,6 +797,38 @@ pub(super) fn surface(sdk: &Sdk, base: &Base) -> Result<mod_surface::Surface, Re
         }
     };
     mod_surface::Surface::read(&bytes).map_err(|error| refused(error.to_string()))
+}
+
+/// The game-code fingerprints (`game:fn:*`, `game:loop:*`, `game:internal:*:*`) of `sdk`'s build,
+/// loaded from its `build-data.tar.xz` archive, fetched and unpacked like any other SDK file
+/// ([`fetch_into`], kept at `sdk.dir/build-data/`). When the SDK index does not list
+/// `build-data.tar.xz`, returns an empty map so any declared game-code entry fails closed.
+pub(super) fn game_fingerprints(
+    sdk: &Sdk,
+    base: &Base,
+) -> Result<BTreeMap<String, String>, Refusal> {
+    let name = horizon_platform::mod_package::build_data::ARCHIVE;
+    if sdk.index.asset(name).is_err() {
+        return Ok(BTreeMap::new());
+    }
+    let into = sdk.dir.join("build-data");
+    let mut fetched = Fetched::default();
+    fetch_into(
+        sdk,
+        base,
+        name,
+        &into,
+        false,
+        &mut fetched,
+        &|_| {},
+        &|| Ok(()),
+    )?;
+    horizon_platform::mod_package::build_data::game_fingerprints(&into).map_err(|why| {
+        Refusal::Refused {
+            build: sdk.shown(),
+            why,
+        }
+    })
 }
 
 /// What a download reports as it goes: bytes done of the whole route's.

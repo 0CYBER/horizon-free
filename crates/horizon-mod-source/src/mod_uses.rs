@@ -11,6 +11,25 @@ pub const MAX_FILES: usize = 4096;
 /// The largest `horizon-mod.toml` read, in bytes.
 pub const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 
+/// Declared game code read from `horizon-mod.toml` whose fingerprints are recorded in `uses.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeclaredGameCode {
+    /// Mixin target paths from `[[native.mixin]]` (`game:fn:<path>`).
+    pub functions: Vec<String>,
+    /// Published loop names from `[[native.loop]]` (`game:loop:<name>`).
+    pub loops: Vec<String>,
+    /// Declared game internals from `[[internals]]`: `(kind, path)` (`game:internal:<kind>:<path>`).
+    /// The manifest's optional pinned `hash` is not kept: the fingerprint written is the pinned
+    /// build's own, from its build data.
+    pub internals: Vec<(Option<String>, String)>,
+}
+
+impl DeclaredGameCode {
+    pub fn is_empty(&self) -> bool {
+        self.functions.is_empty() && self.loops.is_empty() && self.internals.is_empty()
+    }
+}
+
 /// What [`read`] found in a mod folder.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ModInput {
@@ -18,6 +37,8 @@ pub struct ModInput {
     pub sources: Vec<(String, String)>,
     /// The capability keys `horizon-mod.toml` lists.
     pub manifest_names: Vec<String>,
+    /// Declared mixins, loops and internals from `horizon-mod.toml`.
+    pub game_code: DeclaredGameCode,
 }
 
 /// Why a mod folder cannot be judged.
@@ -257,8 +278,10 @@ fn read_bounded(path: &Path, shown: &str, most: u64) -> Result<String, ReadError
     })
 }
 
-/// Why a mod whose manifest is `manifest` is made for exactly one build: a `[native.*]` table, or
-/// game internals it names; `None` for a mod a fit check applies to.
+/// Why a mod whose manifest is `manifest` is made for exactly one build: a non-fingerprintable
+/// `[native.*]` table (such as `[native.module]`, `[native.bridge]`, `[native.state]`); `None` for
+/// an API-only mod or one whose declared game code (`[[native.mixin]]`, `[[native.loop]]`,
+/// `[[internals]]`) is judged by its fingerprints in `uses.json`.
 pub fn exact(manifest: &toml::Table) -> Option<String> {
     let native_table = manifest
         .get("native")
@@ -266,17 +289,46 @@ pub fn exact(manifest: &toml::Table) -> Option<String> {
         .and_then(|native| {
             native
                 .iter()
-                .find(|(_, v)| v.is_table() || v.is_array())
+                .find(|(k, v)| {
+                    !matches!(k.as_str(), "mixin" | "loop") && (v.is_table() || v.is_array())
+                })
                 .map(|(k, _)| k)
         });
-    if let Some(table) = native_table {
-        return Some(format!("it has a [native.{table}] table"));
+    native_table.map(|table| format!("it has a [native.{table}] table"))
+}
+
+/// Collects fingerprintable game-code declarations (`[[native.mixin]]`, `[[native.loop]]`,
+/// `[[internals]]`) from a parsed `horizon-mod.toml` table.
+pub fn declared_game_code(manifest: &toml::Table) -> DeclaredGameCode {
+    let mut code = DeclaredGameCode::default();
+    if let Some(native) = manifest.get("native").and_then(toml::Value::as_table) {
+        if let Some(mixins) = native.get("mixin").and_then(toml::Value::as_array) {
+            for row in mixins.iter().filter_map(toml::Value::as_table) {
+                if let Some(target) = row.get("target").and_then(toml::Value::as_str) {
+                    code.functions.push(target.to_owned());
+                }
+            }
+        }
+        if let Some(loops) = native.get("loop").and_then(toml::Value::as_array) {
+            for row in loops.iter().filter_map(toml::Value::as_table) {
+                if let Some(name) = row.get("loop").and_then(toml::Value::as_str) {
+                    code.loops.push(name.to_owned());
+                }
+            }
+        }
     }
-    manifest
-        .get("internals")
-        .and_then(toml::Value::as_array)
-        .is_some_and(|rows| !rows.is_empty())
-        .then(|| "it names game internals".to_owned())
+    if let Some(internals) = manifest.get("internals").and_then(toml::Value::as_array) {
+        for row in internals.iter().filter_map(toml::Value::as_table) {
+            if let Some(path) = row.get("path").and_then(toml::Value::as_str) {
+                let kind = row
+                    .get("kind")
+                    .and_then(toml::Value::as_str)
+                    .map(str::to_owned);
+                code.internals.push((kind, path.to_owned()));
+            }
+        }
+    }
+    code
 }
 
 /// Reads `dir`: every `.rs` file outside the mod's `target/` and hidden folders, and
@@ -357,6 +409,7 @@ pub fn read(dir: &Path) -> Result<ModInput, ReadError> {
         if let Some(why) = exact(&value) {
             return Err(ReadError::Exact(why));
         }
+        input.game_code = declared_game_code(&value);
     }
     Ok(input)
 }
@@ -411,20 +464,24 @@ mod tests {
         write(
             dir.path(),
             "horizon-mod.toml",
-            "capabilities = []\n[native]\ngame = \"26.3\"\n[[native.mixin]]\nid = \"x\"\n",
+            "capabilities = []\n[native]\ngame = \"26.3\"\n[[native.module]]\nid = \"x\"\n",
         );
         assert_eq!(
             read(dir.path()).unwrap_err().to_string(),
-            "this mod is tied to one build (it has a [native.mixin] table); fit checks do not apply"
+            "this mod is tied to one build (it has a [native.module] table); fit checks do not apply"
         );
+        // Mixins, loops and declared internals are fingerprintable and read into `game_code`.
         write(
             dir.path(),
             "horizon-mod.toml",
-            "capabilities = []\n[[internals]]\npath = \"x\"\n",
+            "capabilities = []\n[native]\ngame = \"26.3\"\n[[native.mixin]]\nid = \"x\"\ntarget = \"game::tick\"\n[[native.loop]]\nid = \"l\"\nloop = \"block_entities.tick\"\n[[internals]]\nkind = \"fn\"\npath = \"game::foo\"\nhash = \"h1\"\n",
         );
+        let input = read(dir.path()).unwrap();
+        assert_eq!(input.game_code.functions, ["game::tick"]);
+        assert_eq!(input.game_code.loops, ["block_entities.tick"]);
         assert_eq!(
-            read(dir.path()).unwrap_err(),
-            ReadError::Exact("it names game internals".into())
+            input.game_code.internals,
+            [(Some("fn".into()), "game::foo".into())]
         );
     }
 

@@ -594,7 +594,7 @@ fn build(entry: mod_surface::child::ChildEntry) -> Result<(), String> {
     let code = package.manifest.native.is_some() || package.manifest.wasm.is_some();
     let uses = if code && sdk_fetch::game_tree(root)?.is_none() {
         let sdk = sdk_fetch::ensure_sdk(root)?;
-        match uses_table::scan(entry, root, &uses_table::surface_of(&sdk)?)? {
+        match uses_table::scan_for_sdk(entry, root, &sdk)? {
             uses_table::Scanned::Uses(uses) => Some(uses.table(sdk.build).to_json().into_bytes()),
             uses_table::Scanned::Exact(_) => None,
             uses_table::Scanned::Unread(why) => {

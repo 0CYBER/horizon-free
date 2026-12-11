@@ -193,6 +193,7 @@ fn without_a_list_for_its_pin_a_mod_works_on_its_own_build_only() {
         judged(&none, OTHER_BUILD, &target),
         Verdict::NoList {
             made_for: pin(&none),
+            why: None,
             age: Age::Unknown,
         }
     );
@@ -206,6 +207,7 @@ fn without_a_list_for_its_pin_a_mod_works_on_its_own_build_only() {
         judged(&stale, OTHER_BUILD, &target),
         Verdict::NoList {
             made_for: pin(&stale),
+            why: None,
             age: Age::Unknown,
         }
     );
@@ -219,6 +221,7 @@ fn without_a_list_for_its_pin_a_mod_works_on_its_own_build_only() {
         judged(&none, OTHER_BUILD, &target),
         Verdict::NoList {
             made_for: pin(&none),
+            why: None,
             age: Age::Unknown,
         }
     );
@@ -342,7 +345,11 @@ fn mods_made_for_a_newer_build_tell_the_player_to_update_the_instance() {
             why: "internals",
             age,
         },
-        Verdict::NoList { made_for, age },
+        Verdict::NoList {
+            made_for,
+            why: None,
+            age,
+        },
     ] {
         let message = refusal("Greeter", &verdict, build);
         assert!(message.ends_with(directions), "{message}");
@@ -447,6 +454,7 @@ fn update_preview_follows_dependencies_to_the_root_exclusion() {
 fn a_world_stop_keeps_the_instance_update_directions_without_forecasting_the_build() {
     let verdict = Verdict::NoList {
         made_for: OTHER_BUILD.into(),
+        why: None,
         age: Age::Newer,
     };
     let Route::Unfit {
@@ -487,4 +495,285 @@ fn the_worlds_buttons_and_the_stopped_mod_say_what_is_so() {
     );
     assert!(did_not_build_pending("Greeter").contains("stays on until you choose"));
     assert!(did_not_build_last("Greeter").contains("didn't build the last time"));
+}
+
+#[test]
+fn mixins_loops_and_internals_fit_while_declared_game_code_fingerprints_match() {
+    let dir = project_dir(
+        "fit-game-code",
+        Some(&[
+            ("fn:give", "h1"),
+            ("game:fn:game::tick", "fn_h1"),
+            ("game:loop:block_entities.tick", "loop_h1"),
+            ("game:internal:fn:game::helper", "int_h1"),
+        ]),
+        None,
+    );
+    let manifest = dir.join(crate::native_mods::NATIVE_MANIFEST);
+    let text = std::fs::read_to_string(&manifest).unwrap()
+        + "[[native.mixin]]\nid = \"m\"\ntarget = \"game::tick\"\nkind = \"HEAD\"\nhelper = \"src/m.rs\"\n"
+        + "[[native.loop]]\nid = \"l\"\nloop = \"block_entities.tick\"\nhelper = \"src/l.rs\"\nwith = \"MyLoop\"\n"
+        + "[[internals]]\nkind = \"fn\"\npath = \"game::helper\"\nhash = \"int_h1\"\n";
+    std::fs::write(&manifest, text).unwrap();
+    std::fs::write(dir.join("src/m.rs"), "").unwrap();
+    std::fs::write(dir.join("src/l.rs"), "").unwrap();
+
+    let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
+    let project = api::Project::read(&bundle).unwrap();
+    let target = surface(&[("fn:give", "h1")]);
+    let matching = std::collections::BTreeMap::from([
+        ("game:fn:game::tick".to_owned(), "fn_h1".to_owned()),
+        (
+            "game:loop:block_entities.tick".to_owned(),
+            "loop_h1".to_owned(),
+        ),
+        (
+            "game:internal:fn:game::helper".to_owned(),
+            "int_h1".to_owned(),
+        ),
+    ]);
+    assert_eq!(
+        judge_with_game(
+            &project,
+            OTHER_BUILD,
+            &mut || Ok(std::rc::Rc::new(target.clone())),
+            &matching
+        )
+        .unwrap(),
+        Verdict::Fits {
+            made_for: pin(&dir)
+        }
+    );
+
+    // Changing one game-code fingerprint yields DoesNotFit naming the game function.
+    let mut changed = matching.clone();
+    changed.insert("game:fn:game::tick".to_owned(), "fn_h2".to_owned());
+    let verdict = judge_with_game(
+        &project,
+        OTHER_BUILD,
+        &mut || Ok(std::rc::Rc::new(target.clone())),
+        &changed,
+    )
+    .unwrap();
+    assert_eq!(
+        verdict,
+        Verdict::DoesNotFit {
+            made_for: pin(&dir),
+            age: Age::Unknown,
+            misfits: vec![Misfit {
+                id: "game:fn:game::tick".into(),
+                change: Change::Changed,
+            }],
+        }
+    );
+    assert_eq!(item("game:fn:game::tick"), "the game function game::tick");
+    assert_eq!(
+        item("game:internal:fn:game::helper"),
+        "the game internal game::helper"
+    );
+    assert_eq!(
+        item("game:loop:block_entities.tick"),
+        "the game loop block_entities.tick"
+    );
+
+    // A uses.json missing the declared game:* entries yields NoList with why = Some("game-code").
+    let partial = project_dir("fit-game-code-missing", Some(&[("fn:give", "h1")]), None);
+    let pmanifest = partial.join(crate::native_mods::NATIVE_MANIFEST);
+    let ptext = std::fs::read_to_string(&pmanifest).unwrap()
+        + "[[native.mixin]]\nid = \"m\"\ntarget = \"game::tick\"\nkind = \"HEAD\"\nhelper = \"src/m.rs\"\n";
+    std::fs::write(&pmanifest, ptext).unwrap();
+    std::fs::write(partial.join("src/m.rs"), "").unwrap();
+    let pbundle = crate::native_mods::bundle_in(&partial).unwrap().unwrap();
+    let pproject = api::Project::read(&pbundle).unwrap();
+    assert_eq!(
+        judge_with_game(
+            &pproject,
+            OTHER_BUILD,
+            &mut || Ok(std::rc::Rc::new(target.clone())),
+            &matching
+        )
+        .unwrap(),
+        Verdict::NoList {
+            made_for: pin(&partial),
+            why: Some("game-code"),
+            age: Age::Unknown,
+        }
+    );
+
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(partial).unwrap();
+}
+
+#[test]
+fn mixin_with_raw_internals_dependency_is_exact_internals() {
+    let dir = project_dir(
+        "fit-mixin-raw-internals",
+        Some(&[("fn:give", "h1"), ("game:fn:game::tick", "fn_h1")]),
+        None,
+    );
+    let manifest = dir.join(crate::native_mods::NATIVE_MANIFEST);
+    let text = std::fs::read_to_string(&manifest).unwrap()
+        + "[[native.mixin]]\nid = \"m\"\ntarget = \"game::tick\"\nkind = \"HEAD\"\nhelper = \"src/m.rs\"\n";
+    std::fs::write(&manifest, text).unwrap();
+    std::fs::write(dir.join("src/m.rs"), "").unwrap();
+    let cargo = dir.join("Cargo.toml");
+    let cargo_text = std::fs::read_to_string(&cargo).unwrap()
+        + "horizon-internals = { path = \".horizon/sdk/api/crates/horizon-internals\" }\n";
+    std::fs::write(&cargo, cargo_text).unwrap();
+
+    let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
+    let project = api::Project::read(&bundle).unwrap();
+    let target = surface(&[("fn:give", "h1")]);
+    let matching =
+        std::collections::BTreeMap::from([("game:fn:game::tick".to_owned(), "fn_h1".to_owned())]);
+    assert_eq!(
+        judge_with_game(
+            &project,
+            OTHER_BUILD,
+            &mut || Ok(std::rc::Rc::new(target.clone())),
+            &matching,
+        )
+        .unwrap(),
+        Verdict::Exact {
+            made_for: pin(&dir),
+            why: "internals",
+            age: Age::Unknown,
+        }
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn judge_all_loads_build_data_game_fingerprints_for_mixin_mod() {
+    use horizon_platform::mod_package::{build_data, sdk};
+
+    let dir = project_dir(
+        "fit-judge-all-mixin",
+        Some(&[("fn:give", "h1"), ("game:fn:game::tick", "fn_h1")]),
+        None,
+    );
+    let manifest = dir.join(crate::native_mods::NATIVE_MANIFEST);
+    let text = std::fs::read_to_string(&manifest).unwrap()
+        + "[[native.mixin]]\nid = \"m\"\ntarget = \"game::tick\"\nkind = \"HEAD\"\nhelper = \"src/m.rs\"\n";
+    std::fs::write(&manifest, text).unwrap();
+    std::fs::write(dir.join("src/m.rs"), "").unwrap();
+    let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
+    let project = api::Project::read(&bundle).unwrap();
+
+    let make_sdk = |commit: &str, fn_hash: &str| {
+        let root = tempfile::tempdir().unwrap();
+        let base_dir = root.path().join("base");
+        let tag_dir = base_dir.join(format!("sdk-{commit}"));
+        std::fs::create_dir_all(&tag_dir).unwrap();
+
+        let surf_bytes = serde_json::to_vec(&surface(&[("fn:give", "h1")])).unwrap();
+        std::fs::write(tag_dir.join("surface.json"), &surf_bytes).unwrap();
+
+        let fn_json = format!(
+            r#"{{"schema":1,"build":{{"commit":"{commit}"}},"functions":{{"game::tick":{{"sha256":"{fn_hash}"}}}}}}"#
+        );
+        let sdk_dir = root.path().join("sdk").join(commit);
+        let bd_dir = sdk_dir.join("build-data");
+        std::fs::create_dir_all(&bd_dir).unwrap();
+        std::fs::write(bd_dir.join(build_data::FUNCTIONS), &fn_json).unwrap();
+        std::fs::write(sdk_dir.join("surface.json"), &surf_bytes).unwrap();
+        let stamp_json = serde_json::json!({
+            "index": "test-index",
+            "asset": build_data::ARCHIVE,
+            "files": { build_data::FUNCTIONS: fn_json.len() as u64 },
+        });
+        std::fs::write(
+            sdk_dir.join("build-data.stamp"),
+            serde_json::to_vec(&stamp_json).unwrap(),
+        )
+        .unwrap();
+
+        let mut assets = std::collections::BTreeMap::new();
+        assets.insert(
+            "surface.json".to_owned(),
+            sdk::Asset {
+                sha256: horizon_release_sign::sha256_hex(&surf_bytes),
+                size: surf_bytes.len() as u64,
+                kind: sdk::Kind::Surface,
+                codec: sdk::Codec::None,
+                target: None,
+                side: None,
+            },
+        );
+        assets.insert(
+            build_data::ARCHIVE.to_owned(),
+            sdk::Asset {
+                sha256: "0".repeat(64),
+                size: 1,
+                kind: sdk::Kind::BuildData,
+                codec: sdk::Codec::Xz,
+                target: None,
+                side: None,
+            },
+        );
+        let index = sdk::Index {
+            schema: sdk::SCHEMA,
+            build: sdk::Build {
+                commit: commit.to_owned(),
+                game: "26.3".to_owned(),
+                date: "2026-11-24".to_owned(),
+                nightly: None,
+            },
+            package_format: 1,
+            toolchain: sdk::Toolchain {
+                rust: "1.88.0".to_owned(),
+            },
+            content_api: "0.2".to_owned(),
+            surface: sdk::Surface {
+                hash: "h".to_owned(),
+                previous: None,
+                source: None,
+                changes: vec![],
+                notes: vec![],
+            },
+            mixins: sdk::Mixins {
+                rev: "0".repeat(40),
+                patch: "0".repeat(64),
+            },
+            assets,
+            inputs: sdk::inputs(),
+        };
+        (
+            root,
+            sdk_cache::Sdk::test_sdk(index, sdk_dir),
+            sdk_cache::Base::test_base(base_dir),
+        )
+    };
+
+    let (_r1, matching_sdk, matching_base) = make_sdk(OTHER_BUILD, "fn_h1");
+    let verdicts = super::super::judge_all(&[project], &matching_sdk, &matching_base).unwrap();
+    assert_eq!(
+        verdicts,
+        vec![(
+            "greeter".to_owned(),
+            Verdict::Fits {
+                made_for: pin(&dir)
+            }
+        )]
+    );
+
+    let project = api::Project::read(&bundle).unwrap();
+    let (_r2, changed_sdk, changed_base) = make_sdk(OTHER_BUILD, "fn_h2");
+    let verdicts = super::super::judge_all(&[project], &changed_sdk, &changed_base).unwrap();
+    assert_eq!(
+        verdicts,
+        vec![(
+            "greeter".to_owned(),
+            Verdict::DoesNotFit {
+                made_for: pin(&dir),
+                age: Age::Unknown,
+                misfits: vec![Misfit {
+                    id: "game:fn:game::tick".into(),
+                    change: Change::Changed,
+                }],
+            }
+        )]
+    );
+
+    std::fs::remove_dir_all(dir).unwrap();
 }

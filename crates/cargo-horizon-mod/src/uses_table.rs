@@ -4,7 +4,10 @@ use crate::sdk_fetch::PinnedSdk;
 use horizon_mod_package::{Manifest, Package, index::native, manifest::MAX_USES};
 use mod_source::mod_uses::{self, ModInput, ReadError};
 use mod_surface::child::ChildEntry;
-use mod_surface::uses::{Built, ManifestFacts, Origin, USES_FILE, Uses, UsesTable, uses_contained};
+use mod_surface::uses::{
+    Built, Entry, ManifestFacts, Origin, USES_FILE, Used, Uses, UsesTable, game_fn_id,
+    game_internal_id, game_loop_id, uses_contained,
+};
 use mod_surface::{Surface, leaf};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -43,8 +46,28 @@ fn read(root: &Path) -> Result<Result<ModInput, Scanned>, String> {
     }
 }
 
-/// What the mod at `root` uses of `surface`.
-pub(crate) fn scan(entry: ChildEntry, root: &Path, surface: &Surface) -> Result<Scanned, String> {
+/// `build`'s game-code fingerprints, loaded only when one of `ids` is a `game:*` entry (an
+/// API-only table never downloads build data); an empty map when none is.
+pub(crate) fn game_fingerprints_for<'a>(
+    project: &Path,
+    build: &str,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeMap<String, String>, String> {
+    if !ids.into_iter().any(mod_surface::uses::is_game_code_id) {
+        return Ok(BTreeMap::new());
+    }
+    let dir = crate::sdk_fetch::build_data(project, build)?;
+    mod_surface::build_data::game_fingerprints(&dir)
+}
+
+/// What the mod at `root` uses of `surface`, including `game:*` entries resolved from
+/// `game_fingerprints` for declared mixins, loops and internals.
+pub(crate) fn scan_with_game(
+    entry: ChildEntry,
+    root: &Path,
+    surface: &Surface,
+    game_fingerprints: &BTreeMap<String, String>,
+) -> Result<Scanned, String> {
     let input = match read(root)? {
         Ok(input) => input,
         Err(scanned) => return Ok(scanned),
@@ -54,17 +77,83 @@ pub(crate) fn scan(entry: ChildEntry, root: &Path, surface: &Surface) -> Result<
         names: input.manifest_names,
         hook_versions: Default::default(),
     };
-    Ok(
-        match uses_contained(
-            entry,
-            input.sources.iter().map(|(p, t)| (p.as_str(), t.as_str())),
-            &manifest,
-            surface,
-        ) {
-            Ok(uses) => Scanned::Uses(uses),
-            Err(e) => Scanned::Unread(e.to_string()),
-        },
-    )
+    let mut uses = match uses_contained(
+        entry,
+        input.sources.iter().map(|(p, t)| (p.as_str(), t.as_str())),
+        &manifest,
+        surface,
+    ) {
+        Ok(uses) => uses,
+        Err(e) => return Ok(Scanned::Unread(e.to_string())),
+    };
+    if let Err(why) = attach_game_code(&mut uses, &input.game_code, game_fingerprints) {
+        return Ok(Scanned::Unread(why));
+    }
+    Ok(Scanned::Uses(uses))
+}
+
+fn attach_game_code(
+    uses: &mut Uses,
+    game_code: &mod_source::mod_uses::DeclaredGameCode,
+    game_fingerprints: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if game_code.is_empty() {
+        return Ok(());
+    }
+    let mut required_ids = Vec::new();
+    for target in &game_code.functions {
+        required_ids.push(game_fn_id(target));
+    }
+    for name in &game_code.loops {
+        required_ids.push(game_loop_id(name));
+    }
+    for (kind, path) in &game_code.internals {
+        required_ids.push(game_internal_id(kind.as_deref().unwrap_or("any"), path));
+    }
+    for id in required_ids {
+        let Some(hash) = game_fingerprints.get(&id) else {
+            return Err(format!("missing game-code fingerprint for {id}"));
+        };
+        uses.items.push(Used {
+            entry: Entry {
+                id,
+                hash: hash.clone(),
+                impls: Vec::new(),
+                built: None,
+                fields_hash: None,
+                fields: Vec::new(),
+                built_at: None,
+                paths: Vec::new(),
+                reached_from: Vec::new(),
+                version: None,
+            },
+            origin: Origin::Manifest,
+            note: None,
+        });
+    }
+    uses.items.sort_by(|a, b| a.entry.id.cmp(&b.entry.id));
+    uses.items.dedup_by(|a, b| a.entry.id == b.entry.id);
+    Ok(())
+}
+
+/// What the mod at `root` uses of `sdk`'s surface and build-data game-code fingerprints.
+pub(crate) fn scan_for_sdk(
+    entry: ChildEntry,
+    root: &Path,
+    sdk: &PinnedSdk,
+) -> Result<Scanned, String> {
+    let surface = surface_of(sdk)?;
+    let input = match read(root)? {
+        Ok(input) => input,
+        Err(scanned) => return Ok(scanned),
+    };
+    let game_fingerprints = if input.game_code.is_empty() {
+        BTreeMap::new()
+    } else {
+        let build_data = crate::sdk_fetch::build_data(root, &sdk.build)?;
+        mod_surface::build_data::game_fingerprints(&build_data)?
+    };
+    scan_with_game(entry, root, &surface, &game_fingerprints)
 }
 
 /// The Nightly compatibility hint for a native package.
@@ -373,5 +462,69 @@ mod tests {
             list(&uses).lines().next(),
             Some("hook:player_logged_in  src/lib.rs:3")
         );
+    }
+
+    #[test]
+    fn scan_with_game_writes_declared_game_code_fingerprints_into_uses_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn init() {}\n").unwrap();
+        std::fs::write(root.join("src/m.rs"), "").unwrap();
+        std::fs::write(root.join("src/l.rs"), "").unwrap();
+        std::fs::write(
+            root.join("horizon-mod.toml"),
+            format!(
+                "id = 'm'\nname = 'M'\nversion = '0.1.0'\napi = '0.2'\n\
+                 [native]\ngame = '26.3'\nhorizon = '{PIN}'\n\
+                 [[native.mixin]]\nid = 'mx'\ntarget = 'game::tick'\nkind = 'HEAD'\nhelper = 'src/m.rs'\n\
+                 [[native.loop]]\nid = 'lp'\nloop = 'block_entities.tick'\nhelper = 'src/l.rs'\nwith = 'MyLoop'\n\
+                 [[internals]]\nkind = 'fn'\npath = 'game::helper'\nhash = 'int_h1'\n"
+            ),
+        )
+        .unwrap();
+        let build_data_dir = root.join("build-data");
+        std::fs::create_dir_all(&build_data_dir).unwrap();
+        std::fs::write(
+            build_data_dir.join(mod_surface::build_data::FUNCTIONS),
+            format!(
+                r#"{{"schema":1,"build":{{"commit":"{PIN}"}},"functions":{{"game::tick":{{"sha256":"fn_h1"}}}}}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            build_data_dir.join(mod_surface::build_data::LOOPS),
+            format!(
+                r#"{{"schema":1,"build":{{"commit":"{PIN}"}},"loops":[{{"name":"block_entities.tick","entry":"game::tick","generic":"tick_with","slot":"Slot","side":"server"}}]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            build_data_dir.join(mod_surface::build_data::INTERNALS),
+            format!(
+                r#"{{"schema":1,"build":{{"commit":"{PIN}"}},"internals":[{{"path":"game::helper","kind":"fn","cfg":"","hash":"int_h1","shape_only":false}}]}}"#
+            ),
+        )
+        .unwrap();
+        let game_fps = mod_surface::build_data::game_fingerprints(&build_data_dir).unwrap();
+        let input = mod_uses::read(root).unwrap();
+        let mut uses = Uses { items: vec![] };
+        attach_game_code(&mut uses, &input.game_code, &game_fps).unwrap();
+        let table = uses.table(PIN);
+        let parsed = UsesTable::read(table.to_json().as_bytes()).unwrap();
+        let by_id: BTreeMap<&str, &str> = parsed
+            .entries
+            .iter()
+            .map(|e| (e.id.as_str(), e.hash.as_str()))
+            .collect();
+        assert_eq!(by_id.get("game:fn:game::tick"), Some(&"fn_h1"));
+        assert_eq!(
+            by_id.get("game:loop:block_entities.tick"),
+            game_fps
+                .get("game:loop:block_entities.tick")
+                .map(String::as_str)
+                .as_ref()
+        );
+        assert_eq!(by_id.get("game:internal:fn:game::helper"), Some(&"int_h1"));
     }
 }
