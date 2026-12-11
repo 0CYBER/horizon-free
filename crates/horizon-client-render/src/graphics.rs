@@ -1419,7 +1419,7 @@ impl Graphics {
 
 #[path = "graphics_preset.rs"]
 mod preset;
-pub use preset::apply_preset;
+pub use preset::{HardwareTier, apply_first_launch_tier, apply_preset, detect_hardware_tier};
 
 #[cfg(test)]
 mod tests {

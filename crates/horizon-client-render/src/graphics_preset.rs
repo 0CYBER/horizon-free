@@ -168,3 +168,146 @@ pub fn apply_preset(preset: Preset, s: &mut Settings) {
     g.msaa4x = false;
     g.upscaling = Upscaling::Native;
 }
+
+/// Machine hardware tier used only on first launch (`options.txt` absent) to pick
+/// a safe initial preset without overwriting an existing user configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HardwareTier {
+    /// OpenGL 3.3 / software rasterizer / legacy Intel HD (2000–4000) / <= 4 GiB RAM.
+    UltraLowLegacyGl,
+    /// Integrated GPU or <= 8 GiB RAM.
+    Low,
+    /// Discrete GPU with <= 16 GiB RAM.
+    Medium,
+    /// Discrete GPU with > 16 GiB RAM (or unknown RAM).
+    High,
+}
+
+fn is_legacy_intel_hd(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if !lower.contains("intel") {
+        return false;
+    }
+    lower.contains("hd graphics 2000")
+        || lower.contains("hd graphics 2500")
+        || lower.contains("hd graphics 3000")
+        || lower.contains("hd graphics 4000")
+        || lower.contains("gma ")
+        || lower.ends_with("hd graphics")
+        || lower.contains("hd graphics (")
+}
+
+/// Classifies the active GPU adapter + system RAM into a first-launch tier.
+pub fn detect_hardware_tier(info: &wgpu::AdapterInfo, ram_bytes: Option<u64>) -> HardwareTier {
+    const GIB_4: u64 = 4 << 30;
+    const GIB_8: u64 = 8 << 30;
+    const GIB_16: u64 = 16 << 30;
+    let low_ram_4 = ram_bytes.is_some_and(|b| b <= GIB_4);
+    let low_ram_8 = ram_bytes.is_some_and(|b| b <= GIB_8);
+    let mid_ram_16 = ram_bytes.is_some_and(|b| b <= GIB_16);
+
+    if info.backend == wgpu::Backend::Gl
+        || info.device_type == wgpu::DeviceType::Cpu
+        || is_legacy_intel_hd(&info.name)
+        || low_ram_4
+    {
+        return HardwareTier::UltraLowLegacyGl;
+    }
+
+    if info.device_type == wgpu::DeviceType::IntegratedGpu || low_ram_8 {
+        return HardwareTier::Low;
+    }
+
+    if mid_ram_16 {
+        HardwareTier::Medium
+    } else {
+        HardwareTier::High
+    }
+}
+
+/// Applies first-launch defaults for `tier`. `Medium` and `High` keep the
+/// existing `Settings::default()` untouched.
+pub fn apply_first_launch_tier(tier: HardwareTier, s: &mut Settings) {
+    match tier {
+        HardwareTier::UltraLowLegacyGl => {
+            apply_preset(Preset::FullPerformance, s);
+            s.render_distance = 6;
+            s.simulation_distance = 5;
+        }
+        HardwareTier::Low => {
+            apply_preset(Preset::Performance, s);
+        }
+        HardwareTier::Medium | HardwareTier::High => {}
+    }
+}
+
+#[cfg(test)]
+mod tier_tests {
+    use super::*;
+
+    fn adapter(
+        name: &str,
+        device_type: wgpu::DeviceType,
+        backend: wgpu::Backend,
+    ) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: name.to_owned(),
+            vendor: 0,
+            device: 0,
+            device_type,
+            device_pci_bus_id: String::new(),
+            driver: String::new(),
+            driver_info: String::new(),
+            backend,
+            subgroup_min_size: 0,
+            subgroup_max_size: 0,
+            transient_saves_memory: Some(false),
+            limit_bucket: None,
+        }
+    }
+
+    #[test]
+    fn ultra_low_legacy_gl_sets_rd6_sim5() {
+        let gl = adapter(
+            "Mesa Intel(R) HD Graphics 4000",
+            wgpu::DeviceType::IntegratedGpu,
+            wgpu::Backend::Gl,
+        );
+        let tier = detect_hardware_tier(&gl, Some(8 << 30));
+        assert_eq!(tier, HardwareTier::UltraLowLegacyGl);
+
+        let mut s = Settings::default();
+        apply_first_launch_tier(tier, &mut s);
+        assert_eq!(s.render_distance, 6);
+        assert_eq!(s.simulation_distance, 5);
+        assert_eq!(s.horizon.resolution_scale, 75);
+    }
+
+    #[test]
+    fn igpu_sets_low_rd8_sim6_and_discrete_keeps_default() {
+        let igpu = adapter(
+            "Intel(R) UHD Graphics 620",
+            wgpu::DeviceType::IntegratedGpu,
+            wgpu::Backend::Dx12,
+        );
+        let low = detect_hardware_tier(&igpu, Some(16 << 30));
+        assert_eq!(low, HardwareTier::Low);
+
+        let mut s_low = Settings::default();
+        apply_first_launch_tier(low, &mut s_low);
+        assert_eq!(s_low.render_distance, 8);
+        assert_eq!(s_low.simulation_distance, 6);
+
+        let dgpu = adapter(
+            "NVIDIA GeForce RTX 4070",
+            wgpu::DeviceType::DiscreteGpu,
+            wgpu::Backend::Vulkan,
+        );
+        let high = detect_hardware_tier(&dgpu, Some(32 << 30));
+        assert_eq!(high, HardwareTier::High);
+
+        let mut s_high = Settings::default();
+        apply_first_launch_tier(high, &mut s_high);
+        assert_eq!(s_high.render_distance, 12);
+    }
+}

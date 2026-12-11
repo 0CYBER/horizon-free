@@ -172,6 +172,8 @@ impl Page {
 /// An arena with this many bytes in free ranges, at least half of its pages,
 /// has a page worth emptying (`Arena::sparsest`).
 const COMPACT_MIN_FREE: u64 = 128 << 20;
+/// Lower compaction threshold for integrated GPUs / legacy GL / low-VRAM adapters.
+pub(crate) const COMPACT_MIN_FREE_LOW_VRAM: u64 = 48 << 20;
 /// A page of at least this many bytes shrinks (`Arena::oversized`) when a page
 /// of its ranges in use halves it or is `PAGE_BYTES` smaller.
 const SHRINK_MIN_BYTES: u64 = 64 << 20;
@@ -194,6 +196,7 @@ pub struct Arena {
     spilled: bool,
     sources_enabled: bool,
     looks_enabled: bool,
+    compact_min_free: u64,
     /// Tests: GPU-local pages fail as if video memory were full.
     #[cfg(test)]
     video_memory_full: bool,
@@ -293,6 +296,7 @@ impl Arena {
             spilled: false,
             sources_enabled: false,
             looks_enabled: false,
+            compact_min_free: COMPACT_MIN_FREE,
             #[cfg(test)]
             video_memory_full: false,
             #[cfg(test)]
@@ -661,13 +665,16 @@ impl Arena {
             .filter(|(i, p)| closing != Some(*i as u32) && p.as_ref().is_some_and(|p| p.host))
             .find_map(|(i, page)| Some((i as u32, page.as_mut()?.free.take(len)?)))
     }
+    pub fn set_compact_min_free(&mut self, bytes: u64) {
+        self.compact_min_free = bytes;
+    }
     /// The page to empty when much of the arena is free ranges (video memory
     /// that fragmentation keeps: a page goes back only once all of it is free):
     /// the one with the fewest vertices in use that the other pages' free
     /// ranges can take. `None` when the arena is dense enough or already
     /// emptying a page.
     pub fn sparsest(&self) -> Option<u32> {
-        self.sparsest_from(COMPACT_MIN_FREE)
+        self.sparsest_from(self.compact_min_free)
     }
     /// `sparsest` for an arena with at least `min_free` bytes in free ranges.
     fn sparsest_from(&self, min_free: u64) -> Option<u32> {

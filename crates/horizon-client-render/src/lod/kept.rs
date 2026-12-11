@@ -19,6 +19,17 @@ pub(super) const KEPT_FOR: Duration = Duration::from_secs(600);
 /// About as many bytes as a 512-chunk view's tiles hold, so one whole place
 /// is kept; a far tile is some 20 to 60 KB. The most kept at any far distance.
 pub(super) const KEPT_BYTES: usize = 512 << 20;
+
+/// Scales the maximum far-tile retention budget to system RAM so 4–8 GiB
+/// machines avoid OOM/swap pressure while >16 GiB machines keep 512 MiB.
+pub(super) fn kept_bytes_for_ram(ram_bytes: Option<u64>) -> usize {
+    match ram_bytes {
+        Some(b) if b <= (4u64 << 30) => 64 << 20,
+        Some(b) if b <= (8u64 << 30) => 128 << 20,
+        Some(b) if b <= (16u64 << 30) => 256 << 20,
+        _ => KEPT_BYTES,
+    }
+}
 /// The tiles a 512-chunk view plans: a smaller view keeps a share of
 /// `KEPT_BYTES` as large as its share of these (`KeptTiles::fit_to_view`), so
 /// travelling with a short far distance doesn't fill the whole budget.
@@ -38,6 +49,7 @@ pub(super) struct KeptTiles {
     checked: Instant,
     time: Duration,
     budget: usize,
+    max_budget: usize,
 }
 
 impl KeptTiles {
@@ -52,15 +64,16 @@ impl KeptTiles {
             checked: Instant::now(),
             time,
             budget,
+            max_budget: budget,
         }
     }
 
-    /// The budget for a view that plans `tiles`: `KEPT_BYTES` for a 512-chunk
+    /// The budget for a view that plans `tiles`: `max_budget` for a 512-chunk
     /// view, a share of it for a smaller one.
     pub(super) fn fit_to_view(&mut self, tiles: usize) {
-        self.budget = (KEPT_BYTES / VIEW_512_TILES)
+        self.budget = (self.max_budget / VIEW_512_TILES)
             .saturating_mul(tiles)
-            .min(KEPT_BYTES);
+            .min(self.max_budget);
     }
 
     pub(super) fn len(&self) -> usize {
@@ -225,5 +238,14 @@ mod tests {
         kept.trim();
         assert!(kept.contains(&key(4)) && kept.contains(&key(1)) && !kept.contains(&key(0)));
         assert_eq!(kept.bytes(), per_empty * 2);
+    }
+
+    #[test]
+    fn kept_bytes_scales_with_system_ram() {
+        assert_eq!(super::kept_bytes_for_ram(Some(4 << 30)), 64 << 20);
+        assert_eq!(super::kept_bytes_for_ram(Some(8 << 30)), 128 << 20);
+        assert_eq!(super::kept_bytes_for_ram(Some(16 << 30)), 256 << 20);
+        assert_eq!(super::kept_bytes_for_ram(Some(32 << 30)), KEPT_BYTES);
+        assert_eq!(super::kept_bytes_for_ram(None), KEPT_BYTES);
     }
 }

@@ -3279,7 +3279,10 @@ impl Lod {
             saved: Saved::default(),
             reduced: Reduced::default(),
             saved_order: VecDeque::new(),
-            kept: kept::KeptTiles::new(kept::KEPT_FOR, kept::KEPT_BYTES),
+            kept: kept::KeptTiles::new(
+                kept::KEPT_FOR,
+                kept::kept_bytes_for_ram(horizon_system::ram_bytes()),
+            ),
             returning: Vec::new(),
             returned_at: std::time::Instant::now(),
             keeps_observed,

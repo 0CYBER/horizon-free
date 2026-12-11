@@ -423,6 +423,7 @@ impl Loading {
         drop(game_step);
         let game_ms = game_at.elapsed().as_millis();
         game.renderer = Some(renderer);
+        game.apply_first_launch_preset();
         game.resize_state = Some(game.resize_state_of(window.inner_size()));
         game.window = Some(window);
         game.world_renderer_ready = true;

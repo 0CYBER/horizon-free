@@ -626,6 +626,7 @@ impl ApplicationHandler for Game<'_> {
             Ok(r) => {
                 self.renderer = Some(r);
                 self.world_renderer_ready = true;
+                self.apply_first_launch_preset();
             }
             Err(e) => {
                 self.error = Some(e);
