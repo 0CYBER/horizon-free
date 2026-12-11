@@ -27,6 +27,12 @@ thread_local! {
     static NBT_DECODE_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The most decode buffer a region-reading worker retains between chunks: a
+/// normal chunk decodes to well under this, and a crafted one that expands
+/// toward [`Limits::saved`]'s byte cap must not pin that much per thread for
+/// the thread's life.
+const RETAINED_DECODE_BYTES: usize = 1 << 20;
+
 #[derive(Clone, Debug)]
 pub struct ChunkRecord {
     pub compression: Compression,
@@ -55,10 +61,16 @@ impl ChunkRecord {
             let decoded = self
                 .compression
                 .decode_into(&self.compressed, limits.max_bytes, bytes);
-            match nbt::read_named(bytes, limits) {
+            let result = match nbt::read_named(bytes, limits) {
                 Ok((root, _)) => Ok(root),
                 Err(e) => Err(decoded.err().unwrap_or_else(|| invalid(e.to_string()))),
+            };
+            // The decoded bytes are no longer needed; do not retain a large
+            // (possibly crafted) decode's capacity on this thread.
+            if bytes.capacity() > RETAINED_DECODE_BYTES {
+                *bytes = Vec::with_capacity(bytes.len().min(RETAINED_DECODE_BYTES));
             }
+            result
         })
     }
 }
@@ -1242,6 +1254,29 @@ mod tests {
             assert_eq!(region.used, naive);
             assert_eq!(region.first_free, naive_first_fit(&naive, 1));
         }
+    }
+
+    /// A decode well past the retained size (here a valid empty compound
+    /// followed by trailing bytes the reader ignores) must not leave its
+    /// capacity pinned on the reading thread.
+    #[test]
+    fn a_large_decode_does_not_stay_retained_on_the_thread() {
+        let mut bytes = vec![10, 0, 0, 0];
+        bytes.resize(RETAINED_DECODE_BYTES * 2 + 1, 0);
+        let record = ChunkRecord {
+            compression: Compression::None,
+            compressed: bytes,
+            timestamp: 0,
+        };
+        record.nbt(Limits::saved()).unwrap();
+        NBT_DECODE_BUFFER.with_borrow(|buffer| {
+            assert!(
+                buffer.capacity() < RETAINED_DECODE_BYTES * 2,
+                "retained {} bytes after a {}-byte decode",
+                buffer.capacity(),
+                RETAINED_DECODE_BYTES * 2 + 1
+            );
+        });
     }
 
     #[test]

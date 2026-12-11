@@ -8,6 +8,23 @@ fn a_bare_file_name_syncs_the_working_directory() {
 }
 
 #[test]
+fn a_dat_file_past_the_cap_is_refused_unread() {
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("level.dat");
+    std::fs::write(&path, [0u8; 9]).unwrap();
+    assert_eq!(super::read_dat_bytes(&path, 9).unwrap(), vec![0; 9]);
+    assert_eq!(
+        super::read_dat_bytes(&path, 8).unwrap_err(),
+        DatIssue::Unreadable("file too large".into())
+    );
+    assert_eq!(
+        super::read_dat_bytes(&dir.path().join("missing.dat"), 8).unwrap_err(),
+        DatIssue::Missing
+    );
+}
+
+#[test]
 fn transient_mod_tickets_hold_chunks_without_reopening_them_on_restart() {
     use super::*;
     let root = tempfile::tempdir().unwrap();

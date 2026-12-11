@@ -38,14 +38,33 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// `NbtIo.readCompressed`: the root compound of a gzip NBT file, if it exists.
-pub fn read_dat(path: &Path) -> io::Result<Option<Tag>> {
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
+/// A `.dat` file's bytes, or an error when it is larger than `max`: the
+/// bound holds even when the file grows after it is opened, so a crafted
+/// file is refused unparsed instead of being read whole into memory. A
+/// missing file is `None`, as the readers below treat it.
+fn read_capped(path: &Path, max: usize) -> io::Result<Option<Vec<u8>>> {
+    use std::io::Read as _;
+    let file = match File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max {
+        return Err(invalid("file too large"));
+    }
+    Ok(Some(bytes))
+}
+
+/// `NbtIo.readCompressed`: the root compound of a gzip NBT file, if it exists.
+pub fn read_dat(path: &Path) -> io::Result<Option<Tag>> {
     let limits = Limits::saved();
+    // Stored size may exceed the decoded cap by gzip's overhead; the
+    // decoded cap applies after inflation (`Limits::max_stored_bytes`).
+    let Some(bytes) = read_capped(path, limits.max_stored_bytes())? else {
+        return Ok(None);
+    };
     let raw = Compression::Gzip.decode(&bytes, limits.max_bytes)?;
     let (root, _) = nbt::read_named(&raw, limits).map_err(|e| invalid(e.to_string()))?;
     Ok(Some(root.tag))
@@ -53,12 +72,10 @@ pub fn read_dat(path: &Path) -> io::Result<Option<Tag>> {
 
 /// `SavedDataStorage.readTagFromDisk`: a file without the gzip header is plain NBT.
 pub fn read_saved_dat(path: &Path) -> io::Result<Option<Tag>> {
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
     let limits = Limits::saved();
+    let Some(bytes) = read_capped(path, limits.max_stored_bytes())? else {
+        return Ok(None);
+    };
     let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
         Compression::Gzip.decode(&bytes, limits.max_bytes)?
     } else {
@@ -1559,6 +1576,20 @@ mod upgrade_tests {
     fn level_version(base: &Path) -> i32 {
         let root = read_dat(&base.join("level.dat")).unwrap().unwrap();
         data_version(root.get("Data").unwrap(), -1)
+    }
+
+    #[test]
+    fn a_dat_file_past_the_cap_is_refused_unread() {
+        let base = std::env::temp_dir().join(format!("horizon-read-capped-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let path = base.join("level.dat");
+        fs::write(&path, [0u8; 9]).unwrap();
+        assert_eq!(read_capped(&path, 9).unwrap(), Some(vec![0; 9]));
+        let error = read_capped(&path, 8).unwrap_err();
+        assert!(error.to_string().contains("file too large"), "{error}");
+        assert_eq!(read_capped(&base.join("missing.dat"), 8).unwrap(), None);
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// `FileFixerProgressScreen` reads the upgrade's counts: the data stage is
