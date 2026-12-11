@@ -1,0 +1,2 @@
+# A client's copy of the player keeps its synced air (LivingEntity.baseTick's ServerLevel guard), using prepared vanilla resources.
+horizon-client game::client_air_tests::a_client_copy_of_the_player_keeps_the_synced_air lib daily resources
