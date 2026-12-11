@@ -177,18 +177,27 @@ impl Game<'_> {
         if !paused {
             self.combat.stuck.tick();
         }
-        host.hub.guests.update_all(|g| {
-            g.shoulders = crate::game::shoulders::shoulder_variants(g.saved.as_ref());
-            g.stuck = match self.guest_combat.get_mut(&g.conn) {
-                Some(combat) => {
-                    if !paused {
-                        combat.stuck.tick();
+        // A guest is edited only when its shoulders or counts differ from what it has: the pass
+        // visits every player each tick and almost none of them changes.
+        host.hub.guests.update_with(
+            |g| {
+                let shoulders = crate::game::shoulders::shoulder_variants(g.saved.as_ref());
+                let stuck = match self.guest_combat.get_mut(&g.conn) {
+                    Some(combat) => {
+                        if !paused {
+                            combat.stuck.tick();
+                        }
+                        (combat.stuck.arrows, combat.stuck.stingers)
                     }
-                    (combat.stuck.arrows, combat.stuck.stingers)
-                }
-                None => (0, 0),
-            };
-        });
+                    None => (0, 0),
+                };
+                (shoulders != g.shoulders || stuck != g.stuck).then_some((shoulders, stuck))
+            },
+            |g, (shoulders, stuck)| {
+                g.shoulders = shoulders;
+                g.stuck = stuck;
+            },
+        );
     }
 
     /// The guests' items in use and Riptide spins, for the players around

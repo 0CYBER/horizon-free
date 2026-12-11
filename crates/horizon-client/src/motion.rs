@@ -791,7 +791,9 @@ impl PlayerMotion {
     pub fn attribute_value(&self, name: &str) -> Option<f64> {
         self.attributes.value_of(name, ValueKind::Computed).ok()
     }
-    pub fn attribute(&mut self, name: &str) -> Result<f64> {
+    /// The computed value of the movement attribute `name`. A read: `&self`, so a caller that
+    /// looks at a body it only has shared access to (the guest list's rows) need not edit it.
+    pub fn attribute(&self, name: &str) -> Result<f64> {
         let key = self
             .attributes
             .key(name)

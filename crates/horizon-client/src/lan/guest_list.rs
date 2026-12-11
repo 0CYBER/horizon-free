@@ -276,7 +276,7 @@ impl GuestList {
         let dimension = self
             .residency
             .as_ref()
-            .map(|(_, key)| key(&self.rows[index].dimension));
+            .map(|(_, key)| DimensionBefore::of(&self.rows[index].dimension, *key));
         let released = self.rows[index].released;
         let edit = Edit {
             list: self,
@@ -304,6 +304,36 @@ impl GuestList {
     pub fn update_all(&mut self, mut update: impl FnMut(&mut Guest)) {
         for index in 0..self.rows.len() {
             self.update(index, &mut update);
+        }
+    }
+
+    /// [`Self::update_all`] for the rows `needs` picks, read without an edit: a pass whose closure
+    /// leaves most rows as they are (a scan every tick over thousands of players) edits and notes as
+    /// written only the rows it changes. `needs` is asked in join order, each row after the edits
+    /// of the rows before it, and must say yes for every row `update` would change.
+    pub fn update_where(
+        &mut self,
+        mut needs: impl FnMut(&Guest) -> bool,
+        mut update: impl FnMut(&mut Guest),
+    ) {
+        for index in 0..self.rows.len() {
+            if needs(&self.rows[index]) {
+                self.update(index, &mut update);
+            }
+        }
+    }
+
+    /// [`Self::update_where`] for an edit that follows from what `find` read in the row: `find`
+    /// works out the change (None: leave the row), `update` applies it, so the work is done once.
+    pub fn update_with<C>(
+        &mut self,
+        mut find: impl FnMut(&Guest) -> Option<C>,
+        mut update: impl FnMut(&mut Guest, C),
+    ) {
+        for index in 0..self.rows.len() {
+            if let Some(change) = find(&self.rows[index]) {
+                self.update(index, |g| update(g, change));
+            }
         }
     }
 
@@ -658,7 +688,8 @@ struct Edit<'a> {
     index: usize,
     before: (u32, u128, i32, bool),
     registration: Option<horizon_mod_runtime::attachments::AttachmentRegistration>,
-    dimension: Option<mod_api::DimensionKey>,
+    /// The row's dimension as the edit found it (None: the list has no residency to rebind).
+    dimension: Option<DimensionBefore>,
     released: bool,
     /// Whether the edit may have changed the name (false: `update_nameless`, which says it did not).
     rename: bool,
@@ -682,6 +713,42 @@ fn name_key(name: &str) -> u64 {
     }
     hash.write_usize(name.len());
     hash.finish()
+}
+/// A guest's dimension name as an edit found it, kept so the edit's end can tell whether the
+/// dimension changed without resolving a name to a key twice per edit (the key of a name is
+/// worked out from the name alone): a copy of a name that fits, else the key of a longer one.
+enum DimensionBefore {
+    Name {
+        len: u8,
+        bytes: [u8; INLINE_DIMENSION],
+    },
+    Key(mod_api::DimensionKey),
+}
+/// The longest dimension name [`DimensionBefore`] copies (`minecraft:the_nether` is 20 bytes).
+const INLINE_DIMENSION: usize = 48;
+impl DimensionBefore {
+    fn of(name: &str, key: fn(&str) -> mod_api::DimensionKey) -> Self {
+        if name.len() > INLINE_DIMENSION {
+            return Self::Key(key(name));
+        }
+        let mut bytes = [0; INLINE_DIMENSION];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        Self::Name {
+            len: name.len() as u8,
+            bytes,
+        }
+    }
+    /// Whether the key of `now` is not the key of the name taken: the same name has the same key.
+    fn changed(&self, now: &str, key: fn(&str) -> mod_api::DimensionKey) -> bool {
+        match self {
+            Self::Name { len, bytes } => {
+                let before = &bytes[..usize::from(*len)];
+                before != now.as_bytes()
+                    && std::str::from_utf8(before).map_or(true, |before| key(before) != key(now))
+            }
+            Self::Key(before) => *before != key(now),
+        }
+    }
 }
 fn index_fields(guest: &Guest) -> (u32, u128, i32, bool) {
     (
@@ -717,13 +784,14 @@ impl Drop for Edit<'_> {
             }
             self.list.rows[self.index].residency.renew();
         }
-        let dimension = self
-            .list
-            .residency
-            .as_ref()
-            .map(|(_, key)| key(&self.list.rows[self.index].dimension));
+        let dimension_changed = match (&self.dimension, &self.list.residency) {
+            (Some(before), Some((_, key))) => {
+                before.changed(&self.list.rows[self.index].dimension, *key)
+            }
+            _ => false,
+        };
         if identity_changed
-            || dimension != self.dimension
+            || dimension_changed
             || self.list.rows[self.index].released != self.released
         {
             self.list.bind_guest(self.index);
@@ -1501,6 +1569,127 @@ mod tests {
         let mut list = GuestList::default();
         list.push(guest(1));
         list.update_nameless(0, |g| g.name = "Renamed".into());
+    }
+
+    thread_local! {
+        static KEY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    /// The dimension key the residency tests bind: the nether and the end by name, a name longer
+    /// than any inline copy of it as the end too, the rest the overworld. Counts its calls.
+    fn counted_key(id: &str) -> mod_api::DimensionKey {
+        KEY_CALLS.with(|calls| calls.set(calls.get() + 1));
+        match id {
+            "minecraft:the_nether" => mod_api::DimensionKey::NETHER,
+            "minecraft:the_end" => mod_api::DimensionKey::END,
+            _ if id.len() > 64 => mod_api::DimensionKey::END,
+            _ => mod_api::DimensionKey::OVERWORLD,
+        }
+    }
+
+    /// An edit that leaves a guest's dimension name as it was does not resolve the name to a key
+    /// (a hundred thousand edits a tick at 6000 players), and one that changes it rebinds the
+    /// guest's residency to the new key: a short name, one past the inline copy, and back.
+    #[test]
+    fn an_edit_resolves_the_dimension_only_when_the_name_changed() {
+        let journal = crate::join_seq::residency::Journal::default();
+        let mut list = GuestList::default();
+        list.extend((0..6_u32).map(guest));
+        list.bind_residency(&journal, counted_key);
+        let owner =
+            |list: &GuestList, i: usize| list[i].residency.location().unwrap().owner.dimension;
+        assert!((0..6).all(|i| owner(&list, i) == mod_api::DimensionKey::OVERWORLD));
+
+        KEY_CALLS.with(|calls| calls.set(0));
+        list.update_all(|g| g.position[0] += 1.0);
+        list.update(3, |g| g.dimension = g.dimension.clone());
+        list.update_where(
+            |g| g.conn < 4,
+            |g| g.dimension = "minecraft:overworld".to_owned(),
+        );
+        assert_eq!(KEY_CALLS.with(std::cell::Cell::get), 0);
+
+        list.update(2, |g| g.dimension = "minecraft:the_nether".into());
+        assert_eq!(owner(&list, 2), mod_api::DimensionKey::NETHER);
+        assert!(
+            (0..6)
+                .filter(|&i| i != 2)
+                .all(|i| owner(&list, i) == mod_api::DimensionKey::OVERWORLD)
+        );
+
+        // The same name again, in a new string: no new key.
+        KEY_CALLS.with(|calls| calls.set(0));
+        list.update(2, |g| g.dimension = "minecraft:the_nether".to_owned());
+        assert_eq!(KEY_CALLS.with(std::cell::Cell::get), 0);
+        assert_eq!(owner(&list, 2), mod_api::DimensionKey::NETHER);
+
+        // A name too long to copy: its key is kept instead, and a change is still seen.
+        let long = format!("pack:{}", "d".repeat(80));
+        list.update(4, |g| g.dimension = long.clone());
+        assert_eq!(owner(&list, 4), mod_api::DimensionKey::END);
+        list.update(4, |g| g.position[2] += 1.0);
+        assert_eq!(owner(&list, 4), mod_api::DimensionKey::END);
+        list.update(4, |g| g.dimension = "minecraft:overworld".into());
+        assert_eq!(owner(&list, 4), mod_api::DimensionKey::OVERWORLD);
+
+        // Back from the nether, and into the end by an in-place edit of the same string.
+        list.update(2, |g| g.dimension.clear());
+        assert_eq!(owner(&list, 2), mod_api::DimensionKey::OVERWORLD);
+        list.update(2, |g| g.dimension.push_str("minecraft:the_end"));
+        assert_eq!(owner(&list, 2), mod_api::DimensionKey::END);
+        check(&list);
+    }
+
+    /// `update_where` and `update_with` edit exactly the rows they pick, in join order, and note
+    /// no write for the rows they leave alone (a pass that changes nothing marks nothing written).
+    #[test]
+    fn update_where_edits_only_the_rows_it_picks() {
+        let mut list = GuestList::default();
+        for conn in 0..20_u32 {
+            list.push(guest(conn));
+        }
+        list.drain_written(|_, _| {});
+        let mut order = Vec::new();
+        list.update_where(
+            |g| g.conn % 4 == 1,
+            |g| {
+                order.push(g.conn);
+                g.position[0] += 1.0;
+            },
+        );
+        assert_eq!(order, [1, 5, 9, 13, 17]);
+        assert!(
+            list.iter()
+                .all(|g| (g.position[0] == 1.0) == (g.conn % 4 == 1))
+        );
+        let mut written = Vec::new();
+        list.drain_written(|place, g| written.push((place, g.conn)));
+        assert_eq!(written, [(1, 1), (5, 5), (9, 9), (13, 13), (17, 17)]);
+        check(&list);
+
+        // Nothing picked: nothing written, nothing edited.
+        list.update_where(|_| false, |_| unreachable!());
+        let mut any = false;
+        list.drain_written(|_, _| any = true);
+        assert!(!any);
+
+        // `update_with` hands each picked row what the finder worked out.
+        let mut asked = 0;
+        list.update_with(
+            |g| {
+                asked += 1;
+                (g.conn < 3).then_some(f64::from(g.conn) * 10.0)
+            },
+            |g, y| g.position[1] = y,
+        );
+        assert_eq!(asked, 20);
+        assert_eq!(list[1].position[1], 10.0);
+        assert_eq!(list[2].position[1], 20.0);
+        assert_eq!(list[3].position[1], 64.0);
+
+        // An edit that changes an indexed key still reindexes, as `update` does.
+        list.update_where(|g| g.conn == 7, |g| g.conn = 700);
+        assert_eq!(list.connection_index(700), Some(7));
+        assert_eq!(list.connection_index(7), None);
     }
 
     #[test]

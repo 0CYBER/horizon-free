@@ -2869,14 +2869,19 @@ impl Hub {
     /// The starts and stops of tracking the guests had since the last call
     /// are kept in `native_tracking`.
     pub fn collect_tracking(&mut self) {
-        self.guests.update_all(|g| {
-            take_tracking(
-                g,
-                &mut self.native_tracking,
-                &mut self.attachment_snapshots,
-                self.sync_attachments,
-            );
-        });
+        // Only the guests that have events are edited: the rest have nothing to take, and an edit
+        // of each of thousands of players a tick costs more than the scan.
+        self.guests.update_where(
+            |g| g.tracker.has_events(),
+            |g| {
+                take_tracking(
+                    g,
+                    &mut self.native_tracking,
+                    &mut self.attachment_snapshots,
+                    self.sync_attachments,
+                );
+            },
+        );
     }
 
     pub fn player_logout_pending(&self, uuid: u128) -> bool {

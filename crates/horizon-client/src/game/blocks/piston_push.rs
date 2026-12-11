@@ -77,7 +77,7 @@ struct PistonIndex {
 /// `Entity.getStepHeight` of each body, read before the push.
 struct StepHeights {
     player: f32,
-    guests: std::collections::HashMap<u32, f32>,
+    guests: horizon_client::fast_hash::FxHashMap<u32, f32>,
 }
 
 /// What the push needs from one entity.
@@ -101,6 +101,12 @@ impl Game<'_> {
     /// ticks) takes each piston's new progress right after its own push: a
     /// TNT duper's TNT stops at the block that has not moved yet (#11399).
     pub(super) fn push_piston_entities(&mut self, pushes: Vec<Push>) {
+        // Nothing pushed (the tick of almost every level): there is no body to read the step height
+        // of, no push to run, and no vehicle pricked. Reading every guest's step height here cost a
+        // visit of every player each tick.
+        if pushes.is_empty() {
+            return;
+        }
         let mut accumulators = std::collections::HashMap::new();
         let mut pricked = Vec::new();
         // Where each moving piston first sits in both lists, so a clock of a
@@ -810,16 +816,18 @@ impl Game<'_> {
             .as_mut()
             .and_then(|p| p.attribute("minecraft:step_height").ok())
             .map_or(0.6, |v| v as f32);
-        let mut guests = std::collections::HashMap::new();
-        if let Some(host) = self.lan.as_mut() {
-            host.hub.guests.update_all(|g| {
+        let mut guests = horizon_client::fast_hash::FxHashMap::default();
+        if let Some(host) = self.lan.as_ref() {
+            guests.reserve(host.hub.guests.len());
+            // A read: `PlayerMotion::attribute` takes `&self`, so no row is edited or noted written.
+            for g in host.hub.guests.iter() {
                 let step = g
                     .motion
-                    .as_mut()
+                    .as_ref()
                     .and_then(|m| m.attribute("minecraft:step_height").ok())
                     .map_or(0.6, |v| v as f32);
                 guests.insert(g.conn, step);
-            });
+            }
         }
         StepHeights { player, guests }
     }

@@ -1011,6 +1011,10 @@ impl Tracker {
     pub fn is_empty(&self) -> bool {
         self.seen.is_empty()
     }
+    /// Whether [`Self::take_events`] has any starts or stops to give.
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
     /// The starts and stops since the last call, in order.
     pub fn take_events(&mut self) -> Vec<TrackEvent> {
         std::mem::take(&mut self.events)
