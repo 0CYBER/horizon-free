@@ -350,6 +350,7 @@ impl Game<'_> {
             self.ui.vanilla_root = vanilla.clone();
         }
         let enabled = self.applied_mods();
+        self.mods.startup_packages = None;
         // Only content-only packages are selectable on reload. Keep code packages' validated
         // startup manifests: changing their content must not install code or registries live.
         let content = horizon_mod_package::selection::content_packages(
@@ -371,14 +372,7 @@ impl Game<'_> {
             .selected
             .iter()
             .filter(|p| p.package.manifest.wasm.is_some())
-            .map(|p| horizon_mod_package::selection::SelectedPackage {
-                path: p.path.clone(),
-                package: horizon_mod_package::Package {
-                    manifest: p.package.manifest.clone(),
-                    icon: p.package.icon.clone(),
-                    layouts: p.package.layouts.clone(),
-                },
-            });
+            .cloned();
         self.mods.selected = content.chain(code).collect();
         self.mods.refused = Default::default();
         let mod_sources = self.mods.clone();

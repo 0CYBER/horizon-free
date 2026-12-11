@@ -443,7 +443,7 @@ mod tests {
             let game = super::super::Options::from_launch(launch).unwrap().unwrap();
             let selected: Vec<_> =
                 content_packages(game.game_dir.as_deref().unwrap(), &enabled, &game.mods.dev)
-                    .map(|p| p.package.manifest.id)
+                    .map(|p| p.package.manifest.id.clone())
                     .collect();
             assert_eq!(selected, case.ids);
         }
