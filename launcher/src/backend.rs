@@ -3347,17 +3347,29 @@ pub(crate) fn client_program(tag: &str) -> PathBuf {
     dir.join(CLIENT)
 }
 
-pub fn server_command(tag: &str, folder: &Path) -> Command {
+pub fn server_command(tag: &str, folder: &Path) -> Result<Command, String> {
     let mut cmd = Command::new(version_dir(tag).join(CLIENT));
     if crate::developer_install::uses_developer(tag) {
         cmd.env("HORIZON_TELEMETRY_URL", "off");
     }
     crate::run_leases::mark(&mut cmd, &version_dir(tag));
-    cmd.current_dir(folder)
-        .arg("--resources")
+    // A relative home would resolve again against the child's own working directory
+    // (`<folder>/<folder>`), so refuse rather than fall back to the folder as given.
+    let home = std::path::absolute(folder)
+        .map_err(|e| format!("{}: {e}", plain(folder.to_path_buf()).display()))?;
+    cmd.current_dir(folder);
+    // The server's home is its folder, unless the launcher's own `HORIZON_HOME`
+    // already relocates the game data: the child then inherits that instead.
+    if std::env::var_os("HORIZON_HOME")
+        .filter(|home| !home.is_empty())
+        .is_none()
+    {
+        cmd.env("HORIZON_HOME", &home);
+    }
+    cmd.arg("--resources")
         .arg(resources(tag))
         .args(["--dedicated", "--nogui"]);
-    cmd
+    Ok(cmd)
 }
 
 pub fn eula_agreed(folder: &Path) -> bool {
@@ -3651,8 +3663,11 @@ pub fn server(tag: &str, folder: &Path, accept_eula: bool) -> Result<Command, St
     if !eula_agreed(folder) {
         return Err("Running a server needs your agreement to the Minecraft EULA (https://aka.ms/MinecraftEULA). Accept it to continue.".into());
     }
-    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    Ok(server_command(tag, folder))
+    fs::create_dir_all(folder)
+        .map_err(|e| format!("{}: {e}", plain(folder.to_path_buf()).display()))?;
+    let folder = std::path::absolute(folder)
+        .map_err(|e| format!("{}: {e}", plain(folder.to_path_buf()).display()))?;
+    server_command(tag, &folder)
 }
 
 mod release_selection;
