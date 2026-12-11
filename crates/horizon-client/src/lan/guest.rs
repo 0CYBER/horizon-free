@@ -2374,7 +2374,12 @@ pub(super) fn network_stack(
                 horizon_protocol::item::component::BLOCK_STATE,
             ),
         ] {
-            if d.other(&format!("!{name}")).is_some() {
+            // `StackData::other` answers "!name" from the list alone (it is none of the fields it answers by
+            // name): read it there, without building the key text for each built-in and stack.
+            if d.other
+                .iter()
+                .any(|(key, _)| key.strip_prefix('!') == Some(name))
+            {
                 stack.removed.push(kind);
             } else if let Some(value) = d.other(name)
                 && let Some(component) = builtin_component(name, value, synced_id)
