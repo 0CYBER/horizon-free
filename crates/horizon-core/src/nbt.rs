@@ -5,9 +5,35 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct JavaString(pub Vec<u16>);
 
+/// `value`'s UTF-16 units appended to `units`: an ASCII byte is its own unit, so the ids, keys
+/// and names nearly every string is skip the char decoder entirely.
+fn push_units(units: &mut Vec<u16>, value: &str) {
+    if value.is_ascii() {
+        units.extend(value.bytes().map(u16::from));
+    } else {
+        units.extend(value.encode_utf16());
+    }
+}
+
+/// Whether `units` is [`key`](str)'s UTF-16: for an ASCII key, compared byte by byte against the
+/// units instead of encoding the key first.
+fn units_are(units: &[u16], key: &str) -> bool {
+    if key.is_ascii() {
+        units.len() == key.len()
+            && units
+                .iter()
+                .zip(key.bytes())
+                .all(|(&unit, byte)| unit == u16::from(byte))
+    } else {
+        units.iter().copied().eq(key.encode_utf16())
+    }
+}
+
 impl From<&str> for JavaString {
     fn from(value: &str) -> Self {
-        Self(value.encode_utf16().collect())
+        let mut units = Vec::with_capacity(value.len());
+        push_units(&mut units, value);
+        Self(units)
     }
 }
 /// `key` in UTF-16 in a buffer kept per thread, to search a compound
@@ -18,7 +44,7 @@ fn with_key<R>(key: &str, f: impl FnOnce(&JavaString) -> R) -> R {
     }
     KEY.with_borrow_mut(|units| {
         units.0.clear();
-        units.0.extend(key.encode_utf16());
+        push_units(&mut units.0, key);
         f(units)
     })
 }
@@ -679,7 +705,7 @@ impl<'a> Reader<'a, '_> {
     fn streams(&self, name: &JavaString) -> bool {
         self.stream
             .as_ref()
-            .is_some_and(|(key, _)| name.0.iter().copied().eq(key.encode_utf16()))
+            .is_some_and(|(key, _)| units_are(&name.0, key))
     }
     /// A list's payload handed to the visitor element by element; the tree
     /// keeps it empty. Elements the visitor leaves are read and dropped.
@@ -756,7 +782,7 @@ impl ListElements<'_, '_, '_> {
 }
 
 fn is_key(name: &JavaString, key: &str) -> bool {
-    name.0.iter().copied().eq(key.encode_utf16())
+    units_are(&name.0, key)
 }
 
 /// `DataInput.readUTF`'s decoding, accepting its overlong sequences; `None`
@@ -2023,5 +2049,66 @@ mod tests {
             (plain, 0),
             "only the root's `p` is bounded"
         );
+    }
+}
+
+#[cfg(test)]
+mod ascii_string_tests {
+    use super::*;
+
+    /// A non-ASCII id, a modified-UTF NUL and an astral character survive `JavaString` and a
+    /// compound key lookup: the ASCII widening is a shortcut for ASCII, not a replacement.
+    #[test]
+    fn non_ascii_nul_and_astral_strings_round_trip_through_keys() {
+        for id in [
+            "caf\u{e9}",
+            "minecraft:\u{1F600}",
+            "\u{4e16}\u{754c}",
+            "a\u{0}b",
+            "",
+        ] {
+            let string = JavaString::from(id);
+            assert_eq!(string.to_string().unwrap(), id);
+
+            // A compound keyed by the id answers to it, and to nothing else.
+            let mut tag = Tag::compound([(string.clone(), Tag::Int(7))]);
+            assert_eq!(tag.get(id), Some(&Tag::Int(7)), "{id}");
+            assert_eq!(tag.get_mut(id), Some(&mut Tag::Int(7)), "{id}");
+            assert_eq!(tag.get("minecraft:stone"), None);
+        }
+        // The NUL a modified-UTF stream writes as two bytes is one unit, as Java reads it.
+        assert_eq!(modified_utf8(&[0xc0, 0x80]), Some(JavaString(vec![0])));
+        // An unpaired surrogate is kept as the unit it is.
+        let lone = JavaString(vec![0xd800]);
+        assert!(lone.to_string().is_err());
+        assert_eq!(lone.to_string_lossy(), "\u{fffd}");
+    }
+}
+
+#[cfg(test)]
+mod modified_utf8_ascii_tests {
+    use super::*;
+
+    /// The ASCII widening and the modified-UTF decoder agree with Java's `readUTF` on the shapes
+    /// that are not plain ASCII: a two-byte NUL, a two-byte Latin-1 unit and a three-byte pair.
+    #[test]
+    fn non_ascii_modified_utf8_text_decodes_as_java_reads_it() {
+        // NUL is written as two bytes, and is one unit.
+        assert_eq!(modified_utf8(&[0xc0, 0x80]), Some(JavaString(vec![0])));
+        // 'é' (U+00E9) as UTF-8 and as Java's modified UTF-8 are the same two bytes.
+        assert_eq!(modified_utf8(&[0xc3, 0xa9]), Some(JavaString(vec![0xe9])));
+        // U+1F600 is a surrogate pair, each unit written as three bytes.
+        assert_eq!(
+            modified_utf8(&[0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80]),
+            Some(JavaString(vec![0xd83d, 0xde00]))
+        );
+        // Mixed ASCII and wide units keep their order.
+        assert_eq!(
+            modified_utf8(&[b'a', 0xc3, 0xa9, 0xc0, 0x80]),
+            Some(JavaString(vec![0x61, 0xe9, 0]))
+        );
+        // A truncated sequence is not modified UTF-8, as `readUTF` refuses it.
+        assert_eq!(modified_utf8(&[0xc3]), None);
+        assert_eq!(modified_utf8(&[0xed, 0xa0]), None);
     }
 }
