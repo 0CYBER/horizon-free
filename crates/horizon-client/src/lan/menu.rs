@@ -1456,6 +1456,7 @@ fn add_to_inventory(
         &mut inventory,
         view.guest.selected,
         view.guest.creative(),
+        None,
         rules.items(),
         &mut stack,
     );

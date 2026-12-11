@@ -499,8 +499,8 @@ pub fn anvil_result(
 
 /// `ItemStack.getMaxStackSize`: the stack's `MAX_STACK_SIZE` component (a
 /// removed one is vanilla's default of 1), else the item's default.
-fn max_stack_size(items: &Items, stack: &ItemStack) -> u32 {
-    crate::menu::item_max_stack(items, stack)
+fn max_stack_size(context: &LoopContext, items: &Items, stack: &ItemStack) -> u32 {
+    crate::menu::item_max_stack(Some(context), items, stack)
 }
 /// `GrindstoneMenu` slot filter: damageable or enchanted, with the damageable test
 /// `ItemStack.canGrindstoneRepair`'s ([`can_grindstone_repair`]).
@@ -584,7 +584,7 @@ pub fn grindstone_result(
                 + durability * 5 / 100;
             let mut count = 1;
             if !can_grindstone_repair(context, items, a) {
-                let stack_max = max_stack_size(items, a);
+                let stack_max = max_stack_size(context, items, a);
                 if stack_max < 2 || a != b {
                     return None;
                 }

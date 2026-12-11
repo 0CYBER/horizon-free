@@ -43,11 +43,11 @@ impl Game<'_> {
         stacks
             .into_iter()
             .map(|mut stack| {
-                let amount = i32::try_from(
-                    stack
-                        .count
-                        .min(horizon_client::menu::item_max_stack(self.items(), &stack)),
-                )
+                let amount = i32::try_from(stack.count.min(horizon_client::menu::item_max_stack(
+                    Some(&self.loop_context),
+                    self.items(),
+                    &stack,
+                )))
                 .unwrap_or(i32::MAX);
                 stack.count = 1;
                 (stack, amount)

@@ -686,6 +686,14 @@ impl Menu {
             let space = Self::max_stack(env, stack).saturating_sub(have);
             let mut part = split(stack, space);
             self.inventory_add_at(env, slot, &mut part);
+            if part.count > 0 {
+                // `inventory_add_at` did not take all of `part` (for example, a mod
+                // override lowered the destination maximum after `space` was computed).
+                // Return the rest to the origin so the loop tries another slot or drops
+                // it, instead of losing it.
+                stack.count += part.count;
+                continue;
+            }
         }
     }
 

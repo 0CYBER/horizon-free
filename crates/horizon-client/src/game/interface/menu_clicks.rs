@@ -13,9 +13,14 @@ fn armor_slot_accepts(
     horizon_client::item_sync::equippable_slot(stack, items).as_deref() == Some(wanted)
 }
 
-/// `ItemStack.getMaxStackSize` of the stack a click merges into.
-fn merge_max(items: &horizon_client::items::Items, stack: &ItemStack) -> u32 {
-    horizon_client::menu::item_max_stack(items, stack)
+/// `ItemStack.getMaxStackSize` of the stack a click merges into, with the native
+/// `item_stack_max_stack_size` hook applied through the player's loop context.
+fn merge_max(
+    context: &horizon_world::native_load_context::LoopContext,
+    items: &horizon_client::items::Items,
+    stack: &ItemStack,
+) -> u32 {
+    horizon_client::menu::item_max_stack(Some(context), items, stack)
 }
 
 impl Game<'_> {
@@ -840,7 +845,6 @@ impl Game<'_> {
         {
             return;
         }
-        let max = merge_max;
         let shift = held_shift;
         if slot >= 300
             && let Some(key) = self.container
@@ -857,7 +861,8 @@ impl Game<'_> {
                 None => self.carried = Some(result),
                 Some(c)
                     if c.item == result.item
-                        && c.count + result.count <= max(world_items!(self), c) =>
+                        && c.count + result.count
+                            <= merge_max(&self.loop_context, world_items!(self), c) =>
                 {
                     c.count += result.count
                 }
@@ -884,7 +889,8 @@ impl Game<'_> {
                         None => self.carried = Some(result),
                         Some(c)
                             if c.item == result.item
-                                && c.count + result.count <= max(world_items!(self), c) =>
+                                && c.count + result.count
+                                    <= merge_max(&self.loop_context, world_items!(self), c) =>
                         {
                             c.count += result.count
                         }
@@ -964,7 +970,7 @@ impl Game<'_> {
             }
             (Some(c), None) => (Some(c), None),
             (Some(mut c), Some(mut s)) if c.same_item_same_components(&s) => {
-                let room = max(items, &s).saturating_sub(s.count);
+                let room = merge_max(&self.loop_context, items, &s).saturating_sub(s.count);
                 let moved = if right {
                     1.min(room).min(c.count)
                 } else {
@@ -1059,15 +1065,18 @@ mod stack_component_click_tests {
     #[test]
     fn a_merge_reads_the_stacks_own_max_stack_size() {
         let items = Items::for_tests(Default::default());
+        let server_load = crate::game::test_server_load();
+        let context =
+            server_load.loop_context(horizon_world::native_load_context::LoopSide::Server, []);
         let mut stone = ItemStack::new("minecraft:stone", 1);
         stone
             .data_mut()
             .set_other("minecraft:max_stack_size", Some(Tag::Int(16)));
-        assert_eq!(merge_max(&items, &stone), 16);
+        assert_eq!(merge_max(&context, &items, &stone), 16);
         stone.data_mut().set_other(
             "!minecraft:max_stack_size",
             Some(Tag::compound(Vec::<(&str, Tag)>::new())),
         );
-        assert_eq!(merge_max(&items, &stone), 1);
+        assert_eq!(merge_max(&context, &items, &stone), 1);
     }
 }

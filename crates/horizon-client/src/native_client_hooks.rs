@@ -80,6 +80,8 @@ pub struct NativeClientHooks {
         &[ItemStack],
         &mut u32,
     ),
+    /// `max_stack_size` for a specific item stack in a menu; `max_stack` arrives with vanilla's answer.
+    pub max_stack_size: fn(&LoopContext, &ItemStack, &mut u32),
 }
 
 static HOOKS: OnceLock<NativeClientHooks> = OnceLock::new();
@@ -456,5 +458,12 @@ pub(crate) fn crafting_recipe_choice(
 ) {
     if let Some(hooks) = HOOKS.get() {
         (hooks.crafting_recipe_choice)(context, crafter, grid, width, recipes, results, choice);
+    }
+}
+
+/// Ask the installed adapter for the maximum stack size of `stack`; with none installed, `max_stack` keeps vanilla's answer.
+pub(crate) fn max_stack_size(context: &LoopContext, stack: &ItemStack, max_stack: &mut u32) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.max_stack_size)(context, stack, max_stack);
     }
 }

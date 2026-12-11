@@ -505,6 +505,7 @@ pub(crate) fn install_client_hooks() {
             crate::game::native_item_menu_parts::can_fit_inside_container_items,
         crafting_recipe_choice_listens: crate::game::native_recipe_choice::listens,
         crafting_recipe_choice: crate::game::native_recipe_choice::choose,
+        max_stack_size: crate::game::native_item_menu_parts::max_stack_size,
     }) {
         log::warn!("Native client hooks already installed; keeping the first callbacks");
     }

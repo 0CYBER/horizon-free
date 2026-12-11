@@ -235,6 +235,7 @@ pub(crate) fn install() {
             can_fit_inside_container_items: |context, stack, fits| {
                 item_part(context, "can_fit_inside_container_items", stack, fits);
             },
+            max_stack_size: |_, _, _| {},
             // Every match is listed, so the matcher's choosing path runs in every test (unless
             // a test turns `NOT_LISTENING` on); the choice stays the first unless a test's
             // `recipe_choice` setting names a recipe.

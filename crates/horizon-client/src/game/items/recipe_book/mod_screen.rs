@@ -216,7 +216,8 @@ impl Game<'_> {
         let ui = &self.recipe_ui.custom;
         let mut stacked = Stacked::default();
         for (index, stack) in stocks.iter().enumerate() {
-            let max = horizon_client::menu::item_max_stack(self.items(), stack);
+            let max =
+                horizon_client::menu::item_max_stack(Some(&self.loop_context), self.items(), stack);
             if index < inventory_len {
                 stacked.account_simple(stack, max);
             } else {
