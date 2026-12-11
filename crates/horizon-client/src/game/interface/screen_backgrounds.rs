@@ -127,13 +127,13 @@ impl Game<'_> {
         self.native_screen_transparent_background(screen, batch, &mut canceled);
         if !canceled {
             let atlas = &self.gui.atlas;
-            batch.fill(
+            // `fillGradient(0, 0, width, height, -1072689136, -804253680)`:
+            // 0xC0101010 at the top to 0xD0101010 at the bottom.
+            batch.fill_gradient(
                 atlas,
-                0.0,
-                0.0,
-                batch.width,
-                batch.height,
-                rgba(16, 16, 16, 160),
+                (0.0, 0.0, batch.width, batch.height),
+                0xC010_1010,
+                0xD010_1010,
             );
         }
     }

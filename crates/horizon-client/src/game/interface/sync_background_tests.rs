@@ -47,6 +47,20 @@ fn cancelled_background_keeps_custom_geometry_and_one_blur_request() {
                     6,
                     "uncancelled screen keeps its gradient"
                 );
+                // `Screen.extractTransparentBackground`: the gradient runs
+                // 0xC0101010 at the top to 0xD0101010 at the bottom.
+                for v in &batch.vertices {
+                    assert_eq!(
+                        v.color,
+                        if v.pos[1] == 0.0 {
+                            0xC010_1010
+                        } else {
+                            0xD010_1010
+                        },
+                        "transparent background vertex at y {}",
+                        v.pos[1]
+                    );
+                }
                 game.screen_blur_requested.set(false);
                 game.render_transparent_background("inventory", &mut batch);
                 assert_eq!(

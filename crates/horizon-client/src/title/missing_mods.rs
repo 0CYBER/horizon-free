@@ -64,7 +64,8 @@ impl Title {
     /// Create World's buttons don't take the step.
     pub fn step_scroll(&mut self, delta: f32, cursor: (f32, f32), size: (f32, f32)) {
         let open_rules = self.rules.get_mut().is_some();
-        if matches!(self.mode, Mode::Create { .. }) && !open_rules {
+        let open_experiments = self.experiments.get_mut().is_some();
+        if matches!(self.mode, Mode::Create { .. }) && !open_rules && !open_experiments {
             return;
         }
         self.scroll_worlds(delta, cursor, size);

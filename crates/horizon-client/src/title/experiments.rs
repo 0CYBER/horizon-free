@@ -29,6 +29,14 @@ const MAX_INFO_ROWS: usize = 2;
 const ROW_SPACING: f32 = 4.0;
 /// One switch and its two information rows, `rowSpacing` included.
 const FLAG_HEIGHT: f32 = 20.0 + ROW_SPACING + (9.0 * MAX_INFO_ROWS as f32);
+/// `ExperimentsScreen.SCROLL_AREA_MIN_HEIGHT`: the `ScrollableLayout`'s
+/// initial maximum height, which `repositionElements` then grows into the
+/// space left above the footer. Its wheel rate is `defaultSettings(10)`.
+const SCROLL_MAX_HEIGHT: f32 = 130.0;
+const SCROLL_RATE: f32 = 10.0;
+/// `ScrollableLayout`'s reserve on each side (scrollbar spacing 4 + width 6)
+/// and its `setMinWidth(310)`.
+const SCROLL_RESERVE: f32 = 4.0 + 6.0;
 
 /// One feature pack: `SwitchGrid.addSwitch(...).withInfo(description)`.
 pub struct Flag {
@@ -59,16 +67,100 @@ pub enum Click {
 pub struct ExperimentsScreen {
     pub flags: Vec<Flag>,
     pub in_world: bool,
+    /// The `ScrollableLayout`'s scroll (`AbstractScrollArea`), kept in a
+    /// `Cell` as the title keeps its world list's.
+    scroll: std::cell::Cell<ui::Scroll>,
+    /// The warning's line count from the last draw, for the wheel and the
+    /// scrollbar drag, which are routed without the atlas.
+    warning_rows: std::cell::Cell<usize>,
 }
 impl ExperimentsScreen {
     pub fn new(flags: Vec<Flag>) -> Self {
         Self {
             flags,
             in_world: false,
+            scroll: std::cell::Cell::default(),
+            warning_rows: std::cell::Cell::default(),
         }
     }
-    /// `HeaderAndFooterLayout.arrangeElements`: the contents start at the
-    /// header's height plus 30.
+    /// The `SwitchGrid` layout's height: every switch's rows and the spacing
+    /// between them (none after the last).
+    fn content_height(&self) -> f32 {
+        match self.flags.len() {
+            0 => 0.0,
+            n => n as f32 * FLAG_HEIGHT - ROW_SPACING,
+        }
+    }
+    /// `HeaderAndFooterLayout.arrangeElements` and
+    /// `ExperimentsScreen.repositionElements` for a warning `warn_h` high on
+    /// a screen `h` high: the contents' y, the grid's top and the scroll
+    /// area's bottom. The contents start at header+30, but no lower than
+    /// leaves their height above the footer, so on a short screen the whole
+    /// column (warning included) shifts up and the scroll area keeps the
+    /// 130 it was first given instead of growing.
+    fn layout(&self, warn_h: f32, h: f32) -> (f32, f32, f32) {
+        let content = self.content_height();
+        let first = content.min(SCROLL_MAX_HEIGHT);
+        let contents_h = warn_h + 15.0 + first;
+        let y = Self::content_top().min(h - FOOTER - contents_h);
+        let grid_top = y + warn_h + 15.0;
+        let extra = h - FOOTER - (grid_top + first);
+        let bottom = grid_top + content.min((first + extra).max(0.0));
+        (y, grid_top, bottom)
+    }
+    /// The scroll area's top and bottom for a warning `warn_h` high.
+    fn viewport(&self, warn_h: f32, h: f32) -> (f32, f32) {
+        let (_, top, bottom) = self.layout(warn_h, h);
+        (top, bottom)
+    }
+    /// The viewport the wheel and the drag see, from the last draw's warning.
+    fn cached_viewport(&self, size: (f32, f32)) -> (f32, f32) {
+        self.viewport(9.0 * self.warning_rows.get() as f32, size.1)
+    }
+    /// The scrollbar's x: the 310-wide (`setMinWidth`) container centred,
+    /// its bar in the right reserve.
+    fn scrollbar_x(w: f32) -> f32 {
+        (w / 2.0).floor() + WARNING / 2.0 + SCROLL_RESERVE - 6.0
+    }
+    /// `AbstractScrollArea.mouseScrolled`, at its rate of 10.
+    pub fn wheel(&self, delta: f32, size: (f32, f32)) {
+        let (top, bottom) = self.cached_viewport(size);
+        let mut scroll = self.scroll.get();
+        scroll.wheel(delta, SCROLL_RATE, top, bottom, self.content_height());
+        self.scroll.set(scroll);
+    }
+    /// `AbstractScrollArea.updateScrolling`: a press on the scrollbar
+    /// column holds it.
+    pub fn press_scroll(&self, atlas: &HudAtlas, cursor: (f32, f32), size: (f32, f32)) -> bool {
+        let (top, bottom) = self.viewport(self.warn_h(&atlas.font), size.1);
+        let mut scroll = self.scroll.get();
+        let held = scroll.press(
+            cursor,
+            Self::scrollbar_x(size.0),
+            top,
+            bottom,
+            self.content_height(),
+        );
+        self.scroll.set(scroll);
+        held
+    }
+    /// `mouseDragged` while the scrollbar is held.
+    pub fn drag_scroll(&self, cursor: (f32, f32), size: (f32, f32)) -> bool {
+        if !self.scroll.get().held() {
+            return false;
+        }
+        let (top, bottom) = self.cached_viewport(size);
+        let mut scroll = self.scroll.get();
+        scroll.drag(cursor.1, top, bottom, self.content_height());
+        self.scroll.set(scroll);
+        true
+    }
+    /// `onRelease`.
+    pub fn release_scroll(&mut self) {
+        self.scroll.get_mut().release();
+    }
+    /// `HeaderAndFooterLayout.arrangeElements`: the contents' preferred y,
+    /// the header's height plus 30 (before its short-screen clamp).
     fn content_top() -> f32 {
         HEADER + 30.0
     }
@@ -84,25 +176,28 @@ impl ExperimentsScreen {
             .map(|(line, _)| line)
             .collect()
     }
-    /// Where the `SwitchGrid` starts: under the warning and its 15-pixel
-    /// bottom padding.
-    fn grid_top(&self, font: &Font) -> f32 {
-        Self::content_top() + 9.0 * self.warning_lines(font).len() as f32 + 15.0
+    /// The warning's height (9 a line), for [`Self::layout`].
+    fn warn_h(&self, font: &Font) -> f32 {
+        9.0 * self.warning_lines(font).len() as f32
     }
     fn grid_left(w: f32) -> f32 {
         ((w - GRID) / 2.0).trunc()
     }
     /// The i-th switch's button (`alignHorizontallyRight` in the 44-wide
-    /// column).
-    fn switch_rect(&self, font: &Font, w: f32, i: usize) -> (f32, f32) {
-        let top = self.grid_top(font) + i as f32 * FLAG_HEIGHT;
+    /// column), shifted by the scroll amount as the container shifts its
+    /// content (`content.setY(top - (int) scrollAmount)`).
+    fn switch_rect(&self, grid_top: f32, w: f32, i: usize) -> (f32, f32) {
+        let top = grid_top + i as f32 * FLAG_HEIGHT - self.scroll.get().amount;
         (Self::grid_left(w) + GRID - BUTTON, top)
     }
-    /// A press: a switch, Done (`gui.done`) or Cancel (`gui.cancel`).
+    /// A press: a switch, Done (`gui.done`) or Cancel (`gui.cancel`). A
+    /// switch scrolled out of the `ScrollableLayout` is not pressed.
     pub fn click(&self, atlas: &HudAtlas, (x, y): (f32, f32), size: (f32, f32)) -> Option<Click> {
+        let (_, grid_top, bottom) = self.layout(self.warn_h(&atlas.font), size.1);
+        let top = grid_top;
         for i in 0..self.flags.len() {
-            let (bx, by) = self.switch_rect(&atlas.font, size.0, i);
-            if ui::hovered((x, y), bx, by, BUTTON, 20.0) {
+            let (bx, by) = self.switch_rect(grid_top, size.0, i);
+            if (top..bottom).contains(&y) && ui::hovered((x, y), bx, by, BUTTON, 20.0) {
                 return Some(Click::Switch(i));
             }
         }
@@ -137,12 +232,16 @@ impl ExperimentsScreen {
             u32::MAX,
             true,
         );
-        // The warning, centred as a 310-wide block.
-        let mut y = Self::content_top();
-        for line in self.warning_lines(font) {
+        // The warning, centred as a 310-wide block, at the contents' y
+        // `arrangeElements` settled on (shifted up when they do not fit).
+        let warning = self.warning_lines(font);
+        self.warning_rows.set(warning.len());
+        let (contents_y, grid_top, bottom) = self.layout(9.0 * warning.len() as f32, h);
+        let mut y = contents_y;
+        for line in &warning {
             batch.text_styled(
                 atlas,
-                &line,
+                line,
                 ((w - WARNING) / 2.0).trunc(),
                 y,
                 u32::MAX,
@@ -150,15 +249,22 @@ impl ExperimentsScreen {
             );
             y += 9.0;
         }
-        // `SwitchGrid`: the label left, the switch right, the information
-        // grey underneath.
+        // The `ScrollableLayout`: its content shifted by the scroll amount
+        // and scissored to the container, its scrollbar at the right.
+        let top = grid_top;
+        let mut scroll = self.scroll.get();
+        scroll.clamp(top, bottom, self.content_height());
+        self.scroll.set(scroll);
         let left = Self::grid_left(w);
         let gray = named_color("gray").unwrap_or(0xAAAAAA);
+        let first = batch.vertices.len();
+        let mark = crate::widgets::frame_mark();
         for (i, flag) in self.flags.iter().enumerate() {
-            let (bx, by) = self.switch_rect(font, w, i);
+            let (bx, by) = self.switch_rect(grid_top, w, i);
             let label_y = by + 5.0;
             batch.text_styled(atlas, &flag.title, left, label_y, u32::MAX, true);
-            let hover = ui::hovered(cursor, bx, by, BUTTON, 20.0);
+            let hover =
+                (top..bottom).contains(&cursor.1) && ui::hovered(cursor, bx, by, BUTTON, 20.0);
             let value = Text::translate(
                 if flag.enabled {
                     "options.on"
@@ -169,11 +275,27 @@ impl ExperimentsScreen {
             );
             ui::button(batch, atlas, bx, by, BUTTON, 20.0, &value, true, hover);
             let mut info_y = by + 20.0;
-            for line in font.split_lines(&flag.description.clone().with_color(gray), INFO) {
+            // `withInfoUnderneath(2, true)`: two rows, always that tall.
+            for line in font
+                .split_lines(&flag.description.clone().with_color(gray), INFO)
+                .into_iter()
+                .take(MAX_INFO_ROWS)
+            {
                 batch.text_styled(atlas, &line.0, left, info_y, u32::MAX, true);
                 info_y += 9.0;
             }
         }
+        batch.clip_since(first, 0.0, top, w, bottom);
+        crate::widgets::clip_frame(mark, top, bottom);
+        ui::scrollbar(
+            batch,
+            atlas,
+            Self::scrollbar_x(w),
+            top,
+            bottom,
+            self.content_height(),
+            scroll.amount,
+        );
         let [(dx, dy), (cx, cy)] = footer(w, h);
         for (action, fx, fy, key) in [
             (crate::widgets::Action::Done, dx, dy, "gui.done"),
@@ -266,6 +388,75 @@ mod tests {
             hidden,
         });
         std::sync::Arc::new(pack)
+    }
+
+    fn flag(id: &str) -> Flag {
+        Flag {
+            id: id.into(),
+            title: Text::literal(id),
+            description: Text::literal("Feature fixture"),
+            enabled: false,
+        }
+    }
+
+    #[test]
+    fn the_grid_height_is_every_switch_but_the_last_spacing() {
+        // 42 a switch (20 button, 4 spacing, 2x9 information), no trailing
+        // spacing after the last.
+        let screen =
+            |n: usize| ExperimentsScreen::new((0..n).map(|i| flag(&i.to_string())).collect());
+        assert_eq!(screen(0).content_height(), 0.0);
+        assert_eq!(screen(1).content_height(), 42.0 - ROW_SPACING);
+        assert_eq!(
+            screen(10).content_height(),
+            10.0 * FLAG_HEIGHT - ROW_SPACING
+        );
+    }
+
+    #[test]
+    fn arrange_elements_clamps_the_contents_up_on_a_short_screen() {
+        // `HeaderAndFooterLayout.arrangeElements` puts the contents at
+        // min(63, h-33-contentsHeight), contentsHeight being the warning,
+        // its 15 padding and the scroll area at its first height
+        // (min(content, 130)); `repositionElements` then grows that area
+        // by what is left above the footer. A 27-high warning over a
+        // 416-high grid (10 switches) prefers a grid top of 105.
+        let screen =
+            |n: usize| ExperimentsScreen::new((0..n).map(|i| flag(&i.to_string())).collect());
+        // Fitting: the preferred y, the area grown to the whole content.
+        assert_eq!(screen(10).layout(27.0, 600.0), (63.0, 105.0, 521.0));
+        assert_eq!(screen(2).layout(27.0, 262.0), (63.0, 105.0, 185.0));
+        // Not fitting: the column shifts up (6 at 262, 28 at 240) and the
+        // area keeps its 130, ending at the footer's top.
+        assert_eq!(screen(10).layout(27.0, 262.0), (57.0, 99.0, 229.0));
+        assert_eq!(screen(10).layout(27.0, 240.0), (35.0, 77.0, 207.0));
+        // Shorter than the contents: the column starts above the screen.
+        assert_eq!(screen(10).layout(27.0, 150.0), (-55.0, -13.0, 117.0));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_by_ten_and_clamps_to_the_content() {
+        let screen = ExperimentsScreen::new((0..20).map(|i| flag(&i.to_string())).collect());
+        // No draw yet: the warning caches at 0 rows, so the grid starts at
+        // 63+15=78 and a 262-high screen shows 151 of the 836 content.
+        screen.wheel(-1.0, (480.0, 262.0));
+        assert_eq!(screen.scroll.get().amount, 10.0);
+        screen.wheel(-1000.0, (480.0, 262.0));
+        assert_eq!(
+            screen.scroll.get().amount,
+            20.0 * FLAG_HEIGHT - ROW_SPACING - 151.0
+        );
+        screen.wheel(1000.0, (480.0, 262.0));
+        assert_eq!(screen.scroll.get().amount, 0.0);
+    }
+
+    #[test]
+    fn a_scrolled_switch_moves_up_by_the_scroll_amount() {
+        let screen = ExperimentsScreen::new((0..3).map(|i| flag(&i.to_string())).collect());
+        let mut scroll = screen.scroll.get();
+        scroll.amount = FLAG_HEIGHT;
+        screen.scroll.set(scroll);
+        assert_eq!(screen.switch_rect(100.0, 480.0, 2).1, 100.0 + FLAG_HEIGHT);
     }
 
     #[test]
