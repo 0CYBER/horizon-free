@@ -8,9 +8,14 @@ horizon-client game::block_items::styled_name_model_tests::provenance_two_blasts
 horizon-client game::lan::provenance_vehicle_tests::provenance_login_restores_watched_vehicle_into_a_sealed_empty_chunk lib daily resources
 horizon-client game::lan_actions::interaction::provenance_tests::provenance_unchanged_nested_turn_does_not_allocate lib daily resources
 horizon-client game::lan_actions::interaction::provenance_tests::provenance_totem_use_consumes_the_offhand_identity lib daily resources
+horizon-client game::commands::provenance::tests::provenance_forensic_commands_and_gameplay_mints lib daily resources
 horizon-client game::machines::tests::provenance_hopper_merge_preserves_the_pot_stack_identity lib daily resources
 horizon-client game::machines::tests::provenance_a_pot_item_is_in_its_chunk_census lib daily resources
 horizon-client game::decorated_pot::provenance_tests::provenance_pot_hand_insert_retains_identity_only_for_a_whole_survival_stack lib daily resources
+horizon-client game::commands::provenance::tests::provenance_command_mints_keep_the_issuer_and_count_inventory_and_overflow lib daily resources
+horizon-client game::commands::provenance::tests::provenance_native_collect_mints_successful_block_loot_once lib daily resources
+horizon-client game::commands::provenance::tests::provenance_quarantine_refuses_packet_transfer_until_operator_release lib daily resources
+horizon-client game::commands::provenance::tests::provenance_quarantine_refuses_placement_pot_and_bundle_use_and_pauses_furnace lib daily resources
 horizon-client game::lan_mount_menu::tests::provenance_quarantine_external_mount_throw_resends_an_unchanged_window lib daily resources
 horizon-client game::lan_actions::hub_click::quarantine_tests::provenance_quarantine_chest_blocks_held_pickup_collect_and_drag lib daily resources
 horizon-client game::lan_actions::hub_click::quarantine_tests::provenance_quarantine_refuses_bundle_clicks_that_change_a_held_stack lib daily resources

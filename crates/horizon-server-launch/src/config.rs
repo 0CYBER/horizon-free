@@ -111,6 +111,12 @@ enabled = true               # false pauses it and keeps the webhook
 # decay = 0.02               # violation level lost each second
 # ban_after = 0              # the kick (counting this check's earlier ones) that bans instead; 0: never
 
+# [antidupe]
+# enabled = true             # record item provenance and report anomalies
+# mode = "alert"             # "quarantine" also blocks transfers of held identities
+# mod_copies = "allow"       # "alert" reports native inventory writes that make a copy
+# track = "unstackable"      # "all" also tracks stackable items
+
 # Fights follow 26.3's rules. For 1.8.9's (no attack cooldown or sweep, 1.8 weapon damage; docs/pvp.md):
 # [combat]
 # legacy = true
@@ -226,6 +232,9 @@ pub struct Config {
     /// The game reads this section itself (docs/anticheat.md); written only when it isn't the default.
     #[serde(default, skip_serializing_if = "anticheat_default")]
     pub anticheat: horizon_anticheat::Config,
+    /// Opt-in item provenance.
+    #[serde(default, skip_serializing_if = "horizon_antidupe::Config::is_default")]
+    pub antidupe: horizon_antidupe::Config,
     /// The removed built-in filter's section: the game still reads its word list for mods'
     /// `text_allowed` (docs/mutes.md), so it is kept as written, also when the file is written anew.
     #[serde(
@@ -853,6 +862,7 @@ impl Config {
         }
         self.discord.check()?;
         self.anticheat.check()?;
+        self.antidupe.check()?;
         self.prune_chunks.check()?;
         self.entities.check()?;
         self.mod_http.check()?;
@@ -1115,6 +1125,7 @@ pub fn render(config: &Config) -> String {
     let mut text = doc.to_string();
     for section in [
         "anticheat",
+        "antidupe",
         "chat_filter",
         "missing_mods",
         "prune_chunks",
@@ -1800,6 +1811,20 @@ words_file = \"../a.txt\"
 "
         );
         assert!(Config::parse(&outside).is_err());
+    }
+
+    #[test]
+    fn antidupe_is_opt_in_and_preserved_when_rendering_settings() {
+        assert!(!Config::default().antidupe.enabled);
+        let config =
+            Config::parse("[antidupe]\nenabled = true\ninstance = 42\ntrack = \"all\"\n").unwrap();
+        let rendered = render(&config);
+        assert_eq!(Config::parse(&rendered).unwrap(), config);
+        assert_eq!(
+            horizon_antidupe::parse_section(&rendered).unwrap(),
+            config.antidupe
+        );
+        assert!(Config::parse("[antidupe]\nenabled = true\nmode = \"enforce\"\n").is_err());
     }
 
     #[test]

@@ -3037,6 +3037,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-antidupe"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "horizon-core",
+ "log",
+ "serde",
+ "sha2",
+ "toml 1.1.8+spec-1.1.0",
+]
+
+[[package]]
 name = "horizon-assets"
 version = "0.1.0"
 dependencies = [
@@ -3426,6 +3438,7 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "horizon-anticheat",
+ "horizon-antidupe",
  "horizon-core",
  "horizon-platform",
  "horizon-server-files",

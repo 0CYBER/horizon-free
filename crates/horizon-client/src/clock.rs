@@ -565,6 +565,11 @@ impl FixedStep {
     pub fn average_nanos(&self) -> u64 {
         (self.aggregated / SAMPLES.min(self.tick_count.max(1) as usize) as i64).max(0) as u64
     }
+    /// Total number of samples in this clock, including ticks overwritten in the ring.
+    pub fn tick_samples_taken(&self) -> u64 {
+        self.tick_count as u64
+    }
+
     /// `getTickTimesNanos`: the last 100 ticks' durations in nanoseconds, the tick numbered
     /// `n` at index `n % 100` (0 where none was recorded yet).
     pub fn tick_times(&self) -> Vec<u64> {

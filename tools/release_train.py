@@ -76,6 +76,7 @@ LAUNCHER_PATHS = [
     "launcher/",
     "crates/horizon-addresses/",
     "crates/horizon-anticheat/",
+    "crates/horizon-antidupe/",
     "crates/horizon-assets/",
     "crates/horizon-bench/",
     "crates/horizon-core/",

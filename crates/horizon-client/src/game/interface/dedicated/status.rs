@@ -65,6 +65,10 @@ impl Game<'_> {
             let reply = match request.line.trim().split_once(' ') {
                 _ if request.line.trim() == "server-status" => self.server_status(state),
                 _ if request.line.trim() == "server-mods" => server_mods(),
+                _ if request.line.trim() == "server-tick-times" => json!({
+                    "end": self.clock.tick_samples_taken(),
+                    "nanos": self.clock.tick_times(),
+                }),
                 // `horizon-ctl memory`: what holds the server's memory (memory.rs).
                 _ if request.line.trim() == "memory" => self.memory_value(),
                 // A proxy reading whether it may send players here (transfer.rs).

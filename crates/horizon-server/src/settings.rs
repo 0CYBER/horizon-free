@@ -276,7 +276,7 @@ pub fn changeable_remotely(key: &str) -> bool {
     let (section, field) = key.split_once('.').unwrap_or((key, ""));
     !matches!(section, "engine" | "panel" | "api" | "discord")
         // Files the game writes to.
-        && !(section == "anticheat" && matches!(field, "log" | "strikes"))
+        && !(matches!(section, "anticheat" | "antidupe") && matches!(field, "log" | "strikes"))
         && !(section == "properties"
             && (field.starts_with("rcon.")
                 || field.starts_with("management-server-")
@@ -315,6 +315,7 @@ mod tests {
             "anticheat.log",
             "anticheat.strikes",
             "anticheat.strikes=",
+            "antidupe.log",
             "engine.path=x",
             "properties.rcon.password=",
         ] {
@@ -323,6 +324,7 @@ mod tests {
         assert!(changeable_remotely("world.difficulty"));
         assert!(changeable_remotely("properties.motd"));
         assert!(changeable_remotely("anticheat.alerts"));
+        assert!(changeable_remotely("antidupe.alerts"));
     }
 
     #[test]
