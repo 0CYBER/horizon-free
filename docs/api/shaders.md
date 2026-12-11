@@ -208,9 +208,9 @@ keeps drawing. What a pack works with:
 - **`[entity]`**, `fn entity(input: EntityInput) -> Surface`: the lit colour of what is no block terrain (entities,
   block entities, dropped and framed items, particles; `input.kind` says which), from its texture, tint, vanilla's
   shade and hurt flash, its light and a normal, with the material stage's shadow maps and coloured lights. It returns
-  the material stage's `Surface`, so a pack lights both with one function. The game draws entities and block
-  entities through it so far (`kind` 0 and 1); items and particles keep Horizon's lighting until later releases, and
-  the reference lists what stays Horizon's.
+  the material stage's `Surface`, so a pack lights both with one function. The game draws entities, block
+  entities and items through it so far (`kind` 0, 1 and 2); particles and the first-person hand keep Horizon's
+  lighting until later releases, and the reference lists what stays Horizon's.
 - **`[frame] primaries`**: `"bt709"` (the default) or `"bt2020"`, the primaries of every colour a stage reads or
   returns. BT.2020 holds colours outside sRGB, which HDR displays show. It needs `blend = "linear"`. `Frame` says
   which in `primaries`, with that space's luminance weights in `luminance`, after `black_level`. `"bt2020"` passes
@@ -246,7 +246,7 @@ file = "tonemap.wgsl"
 file = "material.wgsl"
 coverage = "engine"        # optional: engine (default) or pack, when the material cuts its own holes
 
-[entity]                   # optional: the colour of entities and block entities (items and particles later)
+[entity]                   # optional: the colour of entities, block entities and items (particles and the hand later)
 file = "entity.wgsl"
 coverage = "engine"        # optional: engine (default) or pack, when the stage cuts or fades entities itself
 surface = true             # optional, default false: the stage gets `set_surface`, and `surface_at` reads entities too
@@ -333,6 +333,11 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
   at group 3 from binding 96 (was 64), two bindings each up to 127: 16 from 64 would have run into the ray scene's
   lights and looks at 80 and 81. Passes name resources, not bindings, so a pack's WGSL is unchanged; the device's own
   limits (sampled textures and storage per stage) still apply, and a pack over them is refused at load as before.
+- 2026-12-09: API 0.2 (change, experimental): a pack's `[entity]` stage now lights items too (`kind` 2): dropped
+  items, those in item frames and item displays, and translucent items (stained glass, ice, a slime block, also one a
+  mob holds, with the mob's `kind`) blended as before. `[[entity_materials]] items` names reach them. Under
+  `[entity] surface = true` the translucent items write the colour alone. Items stay out of the ray scene's entity
+  layer. A pack without `[entity]` is drawn as before.
 - 2026-12-07: API 0.2 (fix, experimental): `frame.dimension` is where the camera is, as documented: 2 in a
   dimension a data pack or a mod adds, and 1 in the End with Horizon's sky off. Before, it followed which sky and
   lighting Horizon drew: 1 under an End sky, -1 under the Nether's lighting and 0 otherwise, so a mod's

@@ -136,7 +136,7 @@ fn the_entries_around_a_stage_horizon_fogs_are_unchanged() {
     let engine = entries("");
     assert_eq!(
         format!("{:x}", Sha256::digest(&engine)),
-        "2fb0b963153314fdc2dfcbdaf785d92067504116ad2c3547f8c2fa2183df8871"
+        "9b6787f05b322ad2241925203fc8edafa5ac40f2bee6d9269aad3ca258bb0f8d"
     );
     assert!(!engine.contains("vanilla_fog"));
     let own = entries(OWN_FOG);
@@ -360,7 +360,11 @@ fn a_pack_reads_the_light_source_tier_the_engine_s_look_reads() {
 /// HDR tier, `OIT_ENTITY`), so a quad drawn by Horizon's own pipelines reads as before.
 #[test]
 fn a_kind_keeps_clear_of_the_layers_other_bits() {
-    let kinds = [EntityKind::Entity, EntityKind::BlockEntity];
+    let kinds = [
+        EntityKind::Entity,
+        EntityKind::BlockEntity,
+        EntityKind::Item,
+    ];
     for kind in kinds {
         let bits = kind_bits(kind);
         assert_ne!(bits, 0);
@@ -378,13 +382,13 @@ fn quad(layer: u32) -> [Vertex; 4] {
 
 /// The kinds follow the game's runs through the sorted batch: an ordinary quad inside a run
 /// takes its kind; one before, between or after the runs takes none, whatever was drawn
-/// before it (an arrow after the last mob, a dragon after everything), and neither do the
-/// other materials' quads, in a run or not (a translucent item in a mob's hand). The frame
-/// after has none unless the game names its runs again.
+/// before it (an arrow after the last mob, a dragon after everything). A translucent item in a
+/// mob's hand, sorted out of the ordinary quads, takes the mob's kind too: the stage draws the
+/// translucent items. The frame after has none unless the game names its runs again.
 #[test]
 fn quads_take_the_kind_of_their_run() {
-    // Quads 0, 1, 3, 4 and 5 are ordinary; quad 2 is another material's (overlay 32, a
-    // translucent item's), sorted out of them though it lies in the entity's run.
+    // Quads 0, 1, 3, 4 and 5 are ordinary; quad 2 is a translucent item's (overlay 32),
+    // sorted out of them though it lies in the entity's run.
     let vertices: Vec<Vertex> = [0, 5, 32, 0, 7, 0].into_iter().flat_map(quad).collect();
     let mut batch = super::super::entity_batch::EntityBatch::default();
     batch.kinds.push(4..12, EntityKind::Entity);
@@ -396,10 +400,10 @@ fn quads_take_the_kind_of_their_run() {
         quads.map(|q| q[3].layer >> super::KIND_SHIFT & 7).collect()
     };
     // The ordinary quads lead the batch: 0, 1, 3, 4 and 5, then quad 2. Quad 4 follows the
-    // block entity's run and is in none.
-    assert_eq!(kinds(&mut batch), [0, 1, 2, 0, 1, 0]);
+    // block entity's run and is in none; quad 2 takes the entity's.
+    assert_eq!(kinds(&mut batch), [0, 1, 2, 0, 1, 1]);
     assert_eq!(batch.combined[4].layer & 0xffff, 5);
-    assert_eq!(batch.combined[20].layer, 32);
+    assert_eq!(batch.combined[20].layer & 0xffff, 32);
     assert_eq!(kinds(&mut batch), [0; 6]);
 }
 
@@ -428,6 +432,9 @@ fn the_entity_layer_s_quads_are_the_runs_through_the_sorting() {
         .collect();
     assert_eq!(marked, [true, false, false, false, true, true, false]);
     assert_eq!(batch.combined[12].layer & 0xffff, 32);
+    // The held translucent item has the mob's kind, for the stage, but stays out of the layer.
+    let item = batch.combined[12].layer >> super::KIND_SHIFT & 7;
+    assert_eq!(item, EntityKind::Entity as u32 + 1);
     assert_eq!(batch.ray_ranges, [(0, 3), (4, 3), (7, 0)]);
     // The bit keeps clear of the kind and of every bit the entity shaders read.
     let kind = batch.combined[20].layer >> super::KIND_SHIFT & 7;
@@ -443,6 +450,34 @@ fn the_entity_layer_s_quads_are_the_runs_through_the_sorting() {
             .combined
             .iter()
             .all(|v| v.layer & RAY_ENTITY_QUAD == 0)
+    );
+}
+
+/// A dropped item reaches the stage as its kind, opaque or translucent, and stays out of the ray
+/// scene's entity layer, which takes entities and block entities alone.
+#[test]
+fn items_take_their_kind_outside_the_entity_layer() {
+    use super::super::entity_batch::EntityBatch;
+    use horizon_shader_api::stages::RAY_ENTITY_QUAD;
+    // A mob (quad 0), an opaque item (1) and a translucent one (2, overlay 32).
+    let vertices: Vec<Vertex> = [0, 0, 32].into_iter().flat_map(quad).collect();
+    let mut batch = EntityBatch::default();
+    batch.kinds.push(0..4, EntityKind::Entity);
+    batch.kinds.push(4..12, EntityKind::Item);
+    batch.update(&vertices, &[], &[], &[], false);
+    let tags: Vec<(u32, bool)> = (batch.combined.chunks(4))
+        .map(|q| {
+            (
+                q[0].layer >> super::KIND_SHIFT & 7,
+                q[0].layer & RAY_ENTITY_QUAD != 0,
+            )
+        })
+        .collect();
+    let item = EntityKind::Item as u32 + 1;
+    assert_eq!(tags, [(1, true), (item, false), (item, false)]);
+    assert_eq!(
+        super::with_ray_layer(kind_bits(EntityKind::Item)),
+        kind_bits(EntityKind::Item)
     );
 }
 

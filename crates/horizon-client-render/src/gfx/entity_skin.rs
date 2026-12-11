@@ -13,8 +13,6 @@
 //! The rest stays on the CPU path. Item models come too ([`SkinJob::item`]):
 //! their quads all face an axis, and their shading is baked into the colour.
 
-use horizon_shader_api::stages::RAY_ENTITY_QUAD;
-
 use super::native_entity::EntityRuns;
 use super::upload::Uploads;
 use crate::mesher::Vertex;
@@ -380,7 +378,7 @@ impl EntitySkin {
                     dst: job.dst + base,
                     // As `EntityBatch::tag_kinds` marks the CPU copies: a quad with a kind is in
                     // the ray scene's entity layer too.
-                    overlay: job.overlay | if kind == 0 { 0 } else { kind | RAY_ENTITY_QUAD },
+                    overlay: job.overlay | super::native_entity::with_ray_layer(kind),
                     ..*job
                 })
                 .chain(frame.outline_jobs.iter().map(|job| SkinJob {

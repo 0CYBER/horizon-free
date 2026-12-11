@@ -25,8 +25,8 @@ use super::native_post::kept::StageReads;
 use super::native_post::trace::{StageTrace, TraceShape};
 use super::native_post::{NativeFrame, present_constants};
 
-/// What a run of the entity geometry is to the stage, as `EntityInput.kind` numbers it. Items
-/// and particles have kinds too, and reach the stage once they are drawn through it.
+/// What a run of the entity geometry is to the stage, as `EntityInput.kind` numbers it. The
+/// hand and particles have kinds too, and reach the stage once they are drawn through it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum EntityKind {
@@ -34,6 +34,8 @@ pub enum EntityKind {
     Entity = 0,
     /// Chests, banners, bells, blocks a piston moves or the server just changed.
     BlockEntity = 1,
+    /// Dropped items, those in item frames and item displays.
+    Item = 2,
 }
 
 /// The bits of a quad's `Vertex::layer`, above `OIT_ENTITY`, that hold its kind: 0 for one
@@ -45,6 +47,18 @@ pub(super) const KIND_SHIFT: u32 = 25;
 /// A kind as a quad's layer carries it.
 pub(super) fn kind_bits(kind: EntityKind) -> u32 {
     (kind as u32 + 1) << KIND_SHIFT
+}
+
+/// `bits` (`kind_bits`, or 0 for a quad in no run) with `RAY_ENTITY_QUAD` where the ray scene's
+/// entity layer takes the quad: entities and block entities, not items.
+pub(super) fn with_ray_layer(bits: u32) -> u32 {
+    let entity =
+        bits == kind_bits(EntityKind::Entity) || bits == kind_bits(EntityKind::BlockEntity);
+    bits | if entity {
+        horizon_shader_api::stages::RAY_ENTITY_QUAD
+    } else {
+        0
+    }
 }
 
 /// The entity buffer's per-quad `[[entity_materials]]` ids for a stage that names
@@ -237,7 +251,7 @@ struct horizon_entity_out {
     @location(8) @interpolate(flat) wrap: vec2<f32>,
     @location(9) glint_uv: vec2<f32>,
     // Bit 0: back faces are dropped (entity.wgsl's `cull`). Bit 1: the vertex has full light.
-    // Bit 2: a translucent render type (`OIT_ENTITY`). Bits 3 to 5: what the stage lights the
+    // Bit 2: drawn with blending (`OIT_ENTITY`, or a translucent item). Bits 3 to 5: what the stage lights the
     // quad as, `EntityInput.kind` + 1, or 0 for one Horizon draws itself. Bit 6: a retained
     // block entity's, which Horizon draws without HDR's mark. From bit 8: entity.wgsl's `tier`.
     @location(10) @interpolate(flat) flags: u32,
@@ -281,7 +295,10 @@ fn horizon_entity_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: 
     // Full light in the vertex itself (`mobs::render::FULL_BRIGHT`), whatever a dynamic light
     // adds: how every full-bright layer is drawn.
     let full = u32(light.x == 240u && light.y == 240u);
-    out.flags = v.cull | (full << 1u) | (((layer >> 24u) & 1u) << 2u) | (staged << 3u)
+    // Blended: a translucent render type, and a translucent item (overlays 32 and 33), which
+    // blends without taking the transparency path.
+    let blended = ((layer >> 24u) & 1u) | u32(o == 32u || o == 33u);
+    out.flags = v.cull | (full << 1u) | (blended << 2u) | (staged << 3u)
         | (((layer >> 16u) & 0xffu) << 8u)@entity_material_flags@;
     return out;
 }
@@ -499,6 +516,12 @@ const SURFACE: &str = "struct horizon_entity_surfaced {
     }
     return out;
 }
+// The colour alone, for what draws after the entities where the pass has no surface target:
+// the translucent items.
+@fragment fn horizon_entity_fs_colour(in: horizon_entity_out, @builtin(front_facing) front: bool)
+    -> @location(0) vec4<f32> {
+    return horizon_entity_color(in, front);
+}
 ";
 
 /// `shader_source`'s shader writing the surface target too (`SURFACE`), for a pack's
@@ -523,6 +546,9 @@ pub(super) fn entity_entries() -> [wgpu::BindGroupLayoutEntry; 8] {
 pub struct EntityPipelines {
     entities: wgpu::RenderPipeline,
     retained: wgpu::RenderPipeline,
+    /// Under `[entity] surface`: `entities` without the surface target, for the translucent
+    /// items, which draw where the pass has the colour alone.
+    colour: Option<wgpu::RenderPipeline>,
 }
 
 /// The pack's entity stage: its pipelines, and for a stage that calls a trace function, where
@@ -659,8 +685,9 @@ impl NativeEntity {
             .entity_material()
             .then(|| super::looks::layout(device));
         // Each as the renderer's own pipeline for the same quads (gfx.rs's `entity_pipeline`
-        // and `static_entity_pipeline`): its depth bias and its blend.
-        let pipeline = |vertex: &str, retained: Option<&wgpu::BindGroupLayout>| {
+        // and `static_entity_pipeline`): its depth bias and its blend. `surface`: writing the
+        // surface target too (`[entity] surface`), else the colour alone.
+        let pipeline = |vertex: &str, retained: Option<&wgpu::BindGroupLayout>, surface: bool| {
             let mut groups: [Option<&wgpu::BindGroupLayout>; GROUP as usize + 1] =
                 Default::default();
             groups[0] = Some(entities);
@@ -699,7 +726,11 @@ impl NativeEntity {
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some("horizon_entity_fs"),
+                    entry_point: Some(if manifest.entity_surface && !surface {
+                        "horizon_entity_fs_colour"
+                    } else {
+                        "horizon_entity_fs"
+                    }),
                     compilation_options: options,
                     targets: &[
                         Some(wgpu::ColorTargetState {
@@ -715,17 +746,18 @@ impl NativeEntity {
                             blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         }),
-                    ][..1 + usize::from(manifest.entity_surface)],
+                    ][..1 + usize::from(surface)],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
-        let (entities, retained) = (
-            pipeline("horizon_entity_vs", None),
-            pipeline("horizon_entity_vs_static", Some(retained)),
-        );
-        let built = EntityPipelines { entities, retained };
+        let surface = manifest.entity_surface;
+        let built = EntityPipelines {
+            entities: pipeline("horizon_entity_vs", None, surface),
+            retained: pipeline("horizon_entity_vs_static", Some(retained), surface),
+            colour: surface.then(|| pipeline("horizon_entity_vs", None, false)),
+        };
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
             return Err(format!("{}: {e}", stage.file));
@@ -744,6 +776,7 @@ impl super::native_pack::NativePack {
         Some(EntityLayers {
             entities: &stage.entities,
             retained: &stage.retained,
+            colour: stage.colour.as_ref().unwrap_or(&stage.entities),
             frame,
             surface: writes.then_some(&self.frame.surface_view),
             materials,

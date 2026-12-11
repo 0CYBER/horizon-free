@@ -10,6 +10,7 @@ use horizon_assets::item_model::{
     Components, ComponentsView, DisplayContext, FluidAppearance, GlobalPos, ItemEnv, LevelState,
     OwnerState, StackView,
 };
+use horizon_client::gfx::native_entity::EntityKind;
 use horizon_client::{
     block_entity_render::{diffuse_lights, vertex_light},
     cit::{Hand as CitHand, Kind as CitKind},
@@ -1090,6 +1091,12 @@ impl Game<'_> {
                 }
                 continue;
             }
+            // Past every `continue`: a skipped item's mark would name the next run's start. A
+            // pickup's flying item is a particle, which keeps Horizon's lighting.
+            if entity {
+                self.mark_material(entity_start, &item.stack.item, EntityKind::Item);
+            }
+            let posed = self.posed_vertices();
             let outline = self.thing_outline(item.id, "minecraft:item");
             // Posed on the GPU when every layer can be, its silhouette too when it glows.
             let skinned = skinning
@@ -1110,6 +1117,9 @@ impl Game<'_> {
                 self.finish_entity_occlusion(culling, item, out, entity_start);
             } else {
                 self.cull_skinned(out, entity_start, skinned);
+            }
+            if entity {
+                self.lit_item(entity_start..out.len(), posed);
             }
             if let Some(owned) = dynamic_state {
                 scratch_layers = owned.layers;
