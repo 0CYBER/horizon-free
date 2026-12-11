@@ -463,6 +463,12 @@ pub enum Poll {
     Pending,
     /// The server asked to poll less often: wait 5 s more.
     SlowDown,
+    /// No answer: the player may still be in the browser, so the wait goes on, less often
+    /// (RFC 8628 §3.5). The text is the card if the code runs out.
+    Unreachable(String),
+    /// The service was busy (429, 5xx, with or without an OAuth `error`): wait longer, as for
+    /// `Unreachable`, but an expiry after it still says the code expired.
+    Busy,
     Done(MsTokens),
 }
 
@@ -516,7 +522,7 @@ fn oauth_error(v: &Value) -> String {
 
 /// One poll of the token endpoint while the player signs in.
 pub fn poll(ep: &Endpoints, client_id: &str, code: &DeviceCode) -> Result<Poll, String> {
-    let (status, v) = send(
+    let sent = send(
         request_to("POST", &format!("{}/token", ep.microsoft)),
         Some(Body::Form(vec![
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
@@ -524,10 +530,17 @@ pub fn poll(ep: &Endpoints, client_id: &str, code: &DeviceCode) -> Result<Poll, 
             ("device_code", &code.device_code),
         ])),
         "Microsoft",
-    )?;
+    );
+    let (status, v) = match sent {
+        Ok(answer) => answer,
+        Err(unreachable) => return Ok(Poll::Unreachable(unreachable)),
+    };
     match v.get("error").and_then(Value::as_str) {
         Some("authorization_pending") => return Ok(Poll::Pending),
         Some("slow_down") => return Ok(Poll::SlowDown),
+        // Microsoft's busy answers usually carry an `error` (temporarily_unavailable,
+        // server_error); real OAuth refusals come back as 400/401.
+        _ if status == 429 || status >= 500 => return Ok(Poll::Busy),
         _ => {}
     }
     ms_tokens(status, &v).map(Poll::Done)
@@ -552,7 +565,12 @@ pub fn wait_for_sign_in(
     code: &DeviceCode,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<MsTokens, String> {
-    let mut interval = code.interval;
+    // The interval Microsoft asked for, raised by slow_down; failed polls back off from it and a
+    // pending answer returns to it, so a sign-in finished in the browser is noticed soon.
+    let mut base = code.interval;
+    let mut interval = base;
+    // The last poll's failure, shown instead of "expired" when the code runs out after it.
+    let mut failed = None;
     loop {
         let until = std::time::Instant::now() + Duration::from_secs(interval);
         while std::time::Instant::now() < until {
@@ -562,11 +580,26 @@ pub fn wait_for_sign_in(
             std::thread::sleep(Duration::from_millis(100));
         }
         if now() > code.expires_at {
-            return Err("The sign-in code expired. Start again.".into());
+            return Err(failed.unwrap_or_else(|| "The sign-in code expired. Start again.".into()));
         }
         match poll(ep, client_id, code)? {
-            Poll::Pending => {}
-            Poll::SlowDown => interval = (interval + 5).min(60),
+            Poll::Pending => {
+                failed = None;
+                interval = base;
+            }
+            Poll::SlowDown => {
+                failed = None;
+                base = (base + 5).min(60);
+                interval = base;
+            }
+            Poll::Unreachable(why) => {
+                failed = Some(why);
+                interval = (interval * 2).min(60);
+            }
+            Poll::Busy => {
+                failed = None;
+                interval = (interval * 2).min(60);
+            }
             Poll::Done(tokens) => return Ok(tokens),
         }
     }
