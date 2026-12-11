@@ -2879,10 +2879,13 @@ impl Game<'_> {
         let area = (0..3)
             .map(|i| i64::from(max[i] - min[i] + 1))
             .product::<i64>();
-        let limit = self
+        let vanilla_limit = self
             .ui
             .rules
             .int_at(horizon_client::gamerules::vanilla::MAX_BLOCK_MODIFICATIONS);
+        let mut limit_override = None;
+        self.native_command_block_modification_limit(vanilla_limit, &mut limit_override);
+        let limit = limit_override.unwrap_or(vanilla_limit).max(1);
         if area > i64::from(limit) {
             return Err(err("commands.fill.toobig", &[&limit, &area]));
         }
@@ -3126,10 +3129,13 @@ impl Game<'_> {
             return Err(err("commands.clone.overlap", &[]));
         }
         let area = (0..3).map(|i| i64::from(size[i] + 1)).product::<i64>();
-        let limit = self
+        let vanilla_limit = self
             .ui
             .rules
             .int_at(horizon_client::gamerules::vanilla::MAX_BLOCK_MODIFICATIONS);
+        let mut limit_override = None;
+        self.native_command_block_modification_limit(vanilla_limit, &mut limit_override);
+        let limit = limit_override.unwrap_or(vanilla_limit).max(1);
         if area > i64::from(limit) {
             return Err(err("commands.clone.toobig", &[&limit, &area]));
         }

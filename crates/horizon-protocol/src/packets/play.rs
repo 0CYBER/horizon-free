@@ -1421,8 +1421,12 @@ impl SetStructureBlock {
     const FLAG_STRICT: i8 = 8;
 }
 impl Codec<SetStructureBlock> for SetStructureBlock {
-    /// `ServerboundSetStructureBlockPacket(FriendlyByteBuf)`: the offsets,
-    /// sizes and integrity are clamped as they are read.
+    /// `ServerboundSetStructureBlockPacket(FriendlyByteBuf)`: the offsets are
+    /// read raw and only the sizes are clamped from below (negative sizes are
+    /// nonsense and the vanilla `Mth.clamp(size, 0, 48)` lower bound), so the
+    /// upper bound is left for the `structure_block_size_limit` hook to enforce
+    /// — Horizon intentionally reads sizes beyond 48 to let that hook widen the
+    /// vanilla limit. `integrity` is clamped as it is read.
     fn read(r: &mut Reader) -> Result<Self> {
         let pos = Pos::read(r)?;
         let update_type = r.varint()?;
@@ -1430,11 +1434,11 @@ impl Codec<SetStructureBlock> for SetStructureBlock {
         let name = r.string(32767)?;
         let mut offset = [0; 3];
         for v in &mut offset {
-            *v = i32::from(r.i8()?).clamp(-48, 48);
+            *v = i32::from(r.i8()?);
         }
         let mut size = [0; 3];
         for v in &mut size {
-            *v = i32::from(r.i8()?).clamp(0, 48);
+            *v = i32::from(r.i8()?).max(0);
         }
         let mirror = r.varint()?;
         let rotation = r.varint()?;

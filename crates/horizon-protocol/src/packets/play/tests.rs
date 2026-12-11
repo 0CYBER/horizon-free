@@ -1325,7 +1325,7 @@ fn set_command_minecart_writes_entity_command_then_track_output() {
 }
 
 #[test]
-fn set_structure_block_round_trips_and_clamps_like_vanilla() {
+fn set_structure_block_reads_offsets_and_sizes_without_upper_clamp() {
     let packet = SetStructureBlock {
         pos: [-3, 70, 12],
         update_type: 1,
@@ -1352,18 +1352,20 @@ fn set_structure_block_round_trips_and_clamps_like_vanilla() {
     let mut w = Writer::new();
     SetStructureBlock::write(&packet, &mut w);
     assert_eq!(*w.data.last().unwrap(), 1 | 2 | 4);
-    // Offsets clamp to +-48, sizes to 0..=48 and the integrity to 0..=1.
+    // Sizes are clamped from below to 0 and the integrity to 0..=1, but offsets
+    // and sizes are not clamped above: sizes past 48 must reach the
+    // `structure_block_size_limit` hook, which may widen vanilla's limit.
     let wild = SetStructureBlock {
-        offset: [-100, 100, 0],
-        size: [-5, 100, 7],
+        offset: [-64, 100, 0],
+        size: [-5, 64, 127],
         integrity: 4.0,
         ..packet
     };
     let mut w = Writer::new();
     SetStructureBlock::write(&wild, &mut w);
     let read = SetStructureBlock::read(&mut Reader::new(&w.data)).unwrap();
-    assert_eq!(read.offset, [-48, 48, 0]);
-    assert_eq!(read.size, [0, 48, 7]);
+    assert_eq!(read.offset, [-64, 100, 0]);
+    assert_eq!(read.size, [0, 64, 127]);
     assert_eq!(read.integrity, 1.0);
 }
 

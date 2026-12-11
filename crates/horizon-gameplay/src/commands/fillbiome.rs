@@ -10,7 +10,7 @@ pub trait FillbiomeHost: CommandHost {
     /// `BlockPosArgument.getLoadedBlockPos`.
     fn block_pos_arg(&self, ctx: &Context, name: &str) -> R<[i32; 3]>;
     /// The `max_block_modifications` game rule.
-    fn max_block_modifications(&self) -> i32;
+    fn max_block_modifications(&mut self) -> i32;
     /// The index of the biome named `name` in the world's biome table.
     fn biome_index(&self, name: &str) -> Option<usize>;
     /// Whether the column `key` is loaded.

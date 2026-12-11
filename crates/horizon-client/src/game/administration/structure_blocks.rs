@@ -57,6 +57,20 @@ fn portable_path(path: &str) -> bool {
         .all(|s| !s.is_empty() && s != "." && s != "..")
 }
 
+/// Clamps a `SetStructureBlock`'s `offset` to `[-limit, limit]` and its `size`
+/// to `[0, limit]`, mirroring what `apply_set_structure_block` enforces.
+/// `limit` is expected to already be floored at `1` (see the `.max(1)` above).
+pub(super) fn clamp_structure_block_bounds(
+    offset: [i32; 3],
+    size: [i32; 3],
+    limit: i32,
+) -> ([i32; 3], [i32; 3]) {
+    (
+        offset.map(|v| v.clamp(-limit, limit)),
+        size.map(|v| v.clamp(0, limit)),
+    )
+}
+
 impl Game<'_> {
     /// `BlockEntityWithBoundingBoxRenderer`: for a player who may use game
     /// master blocks (or a spectator), each structure block's box and, with
@@ -598,11 +612,16 @@ impl Game<'_> {
         ) else {
             return;
         };
+        let mut size_limit_override = None;
+        self.native_structure_block_size_limit(48, &mut size_limit_override);
+        let size_limit = size_limit_override.unwrap_or(48).max(1);
         self.set_structure_mode(pos, mode);
         if let Some(b) = self.structure_block_mut(pos) {
             b.set_structure_name(&p.name);
-            b.pos = p.offset;
-            b.size = p.size;
+            let (clamped_offset, clamped_size) =
+                clamp_structure_block_bounds(p.offset, p.size, size_limit);
+            b.pos = clamped_offset;
+            b.size = clamped_size;
             b.mirror = mirror;
             b.rotation = rotation;
             b.metadata = p.data.clone();
@@ -737,5 +756,18 @@ mod tests {
         let strict = load_settings(Mirror::None, Rotation::None, 1.0, 7, true);
         assert_eq!(strict.flags, 818);
         assert!(strict.known_shape);
+    }
+
+    #[test]
+    fn clamp_structure_block_bounds_default_and_wide_limits() {
+        // Default limit (vanilla 48): offset ±48, size 0..=48.
+        let (off, sz) = clamp_structure_block_bounds([-100, 0, 100], [0, 50, -5], 48);
+        assert_eq!(off, [-48, 0, 48]);
+        assert_eq!(sz, [0, 48, 0]);
+
+        // Wider limit (127, the i8 effective maximum): offset ±127, size 0..=127.
+        let (off, sz) = clamp_structure_block_bounds([-200, 60, 200], [130, -10, 127], 127);
+        assert_eq!(off, [-127, 60, 127]);
+        assert_eq!(sz, [127, 0, 127]);
     }
 }

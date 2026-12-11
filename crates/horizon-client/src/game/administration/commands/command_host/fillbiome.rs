@@ -6,10 +6,14 @@ impl FillbiomeHost for Game<'_> {
     fn block_pos_arg(&self, ctx: &Context, name: &str) -> R<[i32; 3]> {
         Game::block_pos_arg(self, ctx, name)
     }
-    fn max_block_modifications(&self) -> i32 {
-        self.ui
+    fn max_block_modifications(&mut self) -> i32 {
+        let vanilla_limit = self
+            .ui
             .rules
-            .int_at(horizon_client::gamerules::vanilla::MAX_BLOCK_MODIFICATIONS)
+            .int_at(horizon_client::gamerules::vanilla::MAX_BLOCK_MODIFICATIONS);
+        let mut limit_override = None;
+        self.native_command_block_modification_limit(vanilla_limit, &mut limit_override);
+        limit_override.unwrap_or(vanilla_limit).max(1)
     }
     fn biome_index(&self, name: &str) -> Option<usize> {
         world_biomes!(self).list.iter().position(|b| b.name == name)
