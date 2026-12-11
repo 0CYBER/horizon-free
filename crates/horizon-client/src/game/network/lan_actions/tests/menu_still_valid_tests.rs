@@ -8,15 +8,19 @@ use horizon_client::{
     lan::menu::{Menu, Slots, VEHICLE_KEY_Y, asks_still_valid},
 };
 use horizon_protocol::packets::play::{ContainerClick, Serverbound};
-use mod_api::{Hooks, MenuPart, MenuStillValidEvent, ModEntry, Mods, Registrar};
+use mod_api::{
+    BlocklessMenuStillValidEvent, Hooks, MenuPart, MenuStillValidEvent, ModEntry, Mods, Registrar,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-/// What the part answers, and how often it was asked.
+/// What the part answers, how often it was asked, and the last `pos` / initial `valid` it saw.
 static KEEP: AtomicBool = AtomicBool::new(true);
 static ASKED: AtomicUsize = AtomicUsize::new(0);
+static LAST_HAS_POS: AtomicBool = AtomicBool::new(true);
+static LAST_INITIAL_VALID: AtomicBool = AtomicBool::new(false);
 /// How often the part on the vanilla chest menu was asked: never, whatever it would answer.
 static VANILLA_ASKED: AtomicUsize = AtomicUsize::new(0);
 
@@ -26,6 +30,19 @@ impl MenuPart for Shell {
     fn menu_still_valid(&self, _: &dyn mod_api::LoopContext, event: &mut MenuStillValidEvent<'_>) {
         ASKED.fetch_add(1, Ordering::Relaxed);
         assert_eq!(event.menu, "test:shell");
+        LAST_HAS_POS.store(true, Ordering::Relaxed);
+        LAST_INITIAL_VALID.store(event.valid, Ordering::Relaxed);
+        event.valid = KEEP.load(Ordering::Relaxed);
+    }
+    fn blockless_menu_still_valid(
+        &self,
+        _: &dyn mod_api::LoopContext,
+        event: &mut BlocklessMenuStillValidEvent<'_>,
+    ) {
+        ASKED.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(event.menu, "test:shell");
+        LAST_HAS_POS.store(event.pos.is_some(), Ordering::Relaxed);
+        LAST_INITIAL_VALID.store(event.valid, Ordering::Relaxed);
         event.valid = KEEP.load(Ordering::Relaxed);
     }
 }
@@ -206,6 +223,46 @@ fn a_mod_menu_part_decides_whether_its_menu_stays_open() {
             let host = game.lan.as_ref().unwrap();
             assert!(menu.still_valid(&host.hub.loop_context, &game.world, &host.hub.guests[0]));
             assert_eq!(asked(), before);
+
+            // A blockless mod menu (`Slots::Native`, `pos: None`) asks the part with
+            // `event.pos == None` and `event.valid` starting `true`, and closes when refused.
+            let open_blockless = |game: &mut crate::game::Game<'_>| {
+                let host = game.lan.as_mut().unwrap();
+                host.hub.guests.update(0, |guest| {
+                    guest.menu = Some(Menu {
+                        window: 9,
+                        kind: 2,
+                        pos: None,
+                        slots: Slots::Native,
+                        size: 27,
+                        state: 0,
+                        sent: Vec::new(),
+                        drag: None,
+                        sent_data: Vec::new(),
+                        hidden: Vec::new(),
+                        mod_type: Some(shell),
+                        registry_id: "test:shell".into(),
+                        craft: None,
+                        links: Vec::new(),
+                        asks_still_valid: asks_still_valid(Some(shell), "test:shell"),
+                    });
+                });
+            };
+            KEEP.store(true, Ordering::Relaxed);
+            open_blockless(game);
+            let before = asked();
+            game.lan_containers_tick();
+            assert!(is_open(game));
+            assert!(asked() > before);
+            assert!(!LAST_HAS_POS.load(Ordering::Relaxed));
+            assert!(LAST_INITIAL_VALID.load(Ordering::Relaxed));
+
+            KEEP.store(false, Ordering::Relaxed);
+            game.lan_containers_tick();
+            assert!(!is_open(game));
+            open_blockless(game);
+            click(game);
+            assert!(!is_open(game));
         });
     });
 }

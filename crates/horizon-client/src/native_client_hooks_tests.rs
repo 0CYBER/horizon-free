@@ -91,6 +91,8 @@ pub(crate) fn install() {
             // A part answers on the vanilla chest menu too: the game must
             // still never ask it, because it is not a mod menu type.
             menu_still_valid_listens: |menu| matches!(menu, "test:rules" | "minecraft:generic_9x3"),
+            blockless_menu_still_valid: |_, _, _, _, _, _| {},
+            blockless_menu_still_valid_listens: |_| false,
             item_stacked_on_other: |context, _, canceled| {
                 *canceled = context.setting("rules_mod", "stack").is_some();
             },

@@ -274,6 +274,10 @@ pub(crate) fn install_client_hooks() {
         menu_still_valid_listens: |menu| {
             mod_api::__private::menu_listens(mod_api::HookId::MenuStillValid, menu)
         },
+        blockless_menu_still_valid: game::api_values::blockless_menu_still_valid,
+        blockless_menu_still_valid_listens: |menu| {
+            mod_api::__private::menu_listens(mod_api::HookId::BlocklessMenuStillValid, menu)
+        },
         item_stacked_on_other: |context, event, canceled| {
             game::api_values::stacked_on_other(context, event, canceled);
         },

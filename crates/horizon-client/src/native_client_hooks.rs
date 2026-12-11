@@ -13,6 +13,9 @@ type LivingFluidTravel = fn(crate::motion::LivingFluidTravelCall<'_>);
 pub struct NativeClientHooks {
     pub menu_still_valid: fn(&LoopContext, u128, &str, [i32; 3], [f64; 3], &mut bool),
     pub menu_still_valid_listens: fn(&str) -> bool,
+    pub blockless_menu_still_valid:
+        fn(&LoopContext, u128, &str, Option<[i32; 3]>, [f64; 3], &mut bool),
+    pub blockless_menu_still_valid_listens: fn(&str) -> bool,
     pub item_stacked_on_other: fn(&LoopContext, &mut crate::menu::StackedOnOther<'_>, &mut bool),
     pub living_heal: fn(&LoopContext, u32, &mut f32, &mut bool),
     /// `living_heal_cause`: the entity, the cause name and the amount applied.
@@ -115,6 +118,28 @@ pub(crate) fn menu_still_valid_listens(menu: &str) -> bool {
     HOOKS
         .get()
         .is_some_and(|hooks| (hooks.menu_still_valid_listens)(menu))
+}
+
+/// Ask the installed adapter for a blockless mod menu type's `stillValid` answer; with
+/// none installed, `valid` stays `true`.
+pub(crate) fn blockless_menu_still_valid(
+    context: &LoopContext,
+    player: u128,
+    menu: &str,
+    pos: Option<[i32; 3]>,
+    eye: [f64; 3],
+    valid: &mut bool,
+) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.blockless_menu_still_valid)(context, player, menu, pos, eye, valid);
+    }
+}
+
+/// Whether a part on the menu type `menu` answers `blockless_menu_still_valid`.
+pub(crate) fn blockless_menu_still_valid_listens(menu: &str) -> bool {
+    HOOKS
+        .get()
+        .is_some_and(|hooks| (hooks.blockless_menu_still_valid_listens)(menu))
 }
 
 pub(crate) fn item_stacked_on_other(

@@ -309,6 +309,13 @@ class CompareTests(unittest.TestCase):
             with self.subTest(allow_added=allowed):
                 status, text = self.run_compare(base, head, allow_added=allowed)
                 self.assertEqual(status, 0 if allowed else 1, text)
+        # Modifying an existing scoped-part arm must still be flagged even when allow_added=True.
+        part_base = {"catalog.json": json.dumps({"hooks": [new_hook]}), "hook-notes.md": NOTES,
+                     "wire_guest_generated.rs": new_name + "\n" + new_arm + fallback}
+        part_modified = {**part_base, "wire_guest_generated.rs":
+                         part_base["wire_guest_generated.rs"].replace("(&mut p)", "(&mut other)")}
+        status, _ = self.run_compare(part_base, part_modified, allow_added=True)
+        self.assertEqual(status, 1)
         # An added hook explains new note sections, not an edit to an existing hook's or the general notes.
         for notes in (NOTES.replace("Old.", "Edited.") + "\n## Added\n", NOTES.replace("General.", "Edited.")
                       + "\n## Added\n", "# Hook notes\n\n## Added\n"):

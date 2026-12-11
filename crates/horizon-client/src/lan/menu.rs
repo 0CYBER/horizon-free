@@ -113,41 +113,91 @@ pub fn native_menu_still_valid(
     crate::native_client_hooks::menu_still_valid(context, player, menu, pos, eye, valid);
 }
 
-/// Whether a menu of this type asks its parts `menu_still_valid`: only a mod
-/// menu type, and only when a part on it answers. Resolved once, when it opens.
+/// Dispatch a mod menu type's `stillValid` answer for a player's blockless
+/// menu (`Slots::Native`): `pos` is `None` (or the optional position passed when
+/// opened) and `valid` starts `true`; the scoped part may set it to `false`.
+#[inline(always)]
+pub fn native_blockless_menu_still_valid(
+    context: &LoopContext,
+    player: u128,
+    menu: &str,
+    pos: Option<[i32; 3]>,
+    eye: [f64; 3],
+    valid: &mut bool,
+) {
+    crate::native_client_hooks::blockless_menu_still_valid(context, player, menu, pos, eye, valid);
+}
+
+/// Whether a menu of this type asks its parts `menu_still_valid` or
+/// `blockless_menu_still_valid`: only a mod menu type, and only when a part on
+/// it answers. Resolved once, when it opens.
 pub fn asks_still_valid(mod_type: Option<&crate::containers::ModMenuType>, menu: &str) -> bool {
-    mod_type.is_some() && crate::native_client_hooks::menu_still_valid_listens(menu)
+    mod_type.is_some()
+        && (crate::native_client_hooks::menu_still_valid_listens(menu)
+            || crate::native_client_hooks::blockless_menu_still_valid_listens(menu))
 }
 
 impl Menu {
     /// `AbstractContainerMenu.stillValid` of this menu for the guest: its
     /// slots' own answer (`Slots::still_valid`), which the parts on its mod
-    /// menu type may change (`menu_still_valid`). Vanilla menu types, menus
-    /// with no block behind them (a chest vehicle, a native mod's menu) and
-    /// menus whose type no part answers are not asked, nor is one whose block
-    /// entities are gone: it closes.
+    /// menu type may change (`menu_still_valid` for block menus,
+    /// `blockless_menu_still_valid` for blockless `Slots::Native` menus).
+    /// Vanilla menu types, chest vehicles and menus whose type no part answers
+    /// are not asked, nor is a block menu whose block entities are gone: it closes.
     pub fn still_valid(&self, context: &LoopContext, world: &World, guest: &Guest) -> bool {
-        let block = match self.slots {
-            Slots::Block(k) | Slots::Double(k, _) => Some(k),
-            Slots::Ender => self.pos,
-            Slots::Native => None,
-        };
-        let Some(k) = block.filter(|k| self.asks_still_valid && k.1 != VEHICLE_KEY_Y) else {
+        if !self.asks_still_valid {
             return self.slots.still_valid(world, guest, self.pos);
-        };
-        if !self.slots.valid(world) {
-            return false;
         }
-        let mut valid = self.slots.in_reach(guest, self.pos);
-        native_menu_still_valid(
-            context,
-            guest.uuid,
-            &self.registry_id,
-            [k.0, k.1, k.2],
-            guest.eye(),
-            &mut valid,
-        );
-        valid
+        match self.slots {
+            Slots::Block(k) | Slots::Double(k, _) => {
+                if k.1 == VEHICLE_KEY_Y {
+                    return self.slots.still_valid(world, guest, self.pos);
+                }
+                if !self.slots.valid(world) {
+                    return false;
+                }
+                let mut valid = self.slots.in_reach(guest, self.pos);
+                native_menu_still_valid(
+                    context,
+                    guest.uuid,
+                    &self.registry_id,
+                    [k.0, k.1, k.2],
+                    guest.eye(),
+                    &mut valid,
+                );
+                valid
+            }
+            Slots::Ender => {
+                let Some(k) = self.pos.filter(|k| k.1 != VEHICLE_KEY_Y) else {
+                    return self.slots.still_valid(world, guest, self.pos);
+                };
+                if !self.slots.valid(world) {
+                    return false;
+                }
+                let mut valid = self.slots.in_reach(guest, self.pos);
+                native_menu_still_valid(
+                    context,
+                    guest.uuid,
+                    &self.registry_id,
+                    [k.0, k.1, k.2],
+                    guest.eye(),
+                    &mut valid,
+                );
+                valid
+            }
+            Slots::Native => {
+                let mut valid = true;
+                native_blockless_menu_still_valid(
+                    context,
+                    guest.uuid,
+                    &self.registry_id,
+                    self.pos.map(|k| [k.0, k.1, k.2]),
+                    guest.eye(),
+                    &mut valid,
+                );
+                valid
+            }
+        }
     }
 
     /// A mod menu type's linked slots and the containers behind them.
