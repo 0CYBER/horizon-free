@@ -170,6 +170,51 @@ fn empty_roll_still_shuffles_slots() {
     assert_eq!(random.next_int_bound(1000).unwrap(), 230);
 }
 
+/// A container roll's `location_check` reads the place the roll happens
+/// at (vanilla's `CHEST` set always carries `ORIGIN`): a position check at
+/// the origin holds with a place and fails without one.
+#[test]
+fn container_location_check_reads_the_place() {
+    let mut data = fixture(true);
+    data.tables = Arc::new(
+        [(
+            "test:placed".to_owned(),
+            serde_json::json!({
+                "pools": [{"rolls": 1, "entries": [{
+                    "type": "minecraft:item", "name": "minecraft:diamond",
+                    "condition": {"type": "minecraft:location_check",
+                        "predicate": {"position": {"x": {"min": 10.0, "max": 20.0}, "y": 64.0, "z": -5.0}}}
+                }]}]
+            }),
+        )]
+        .into_iter()
+        .collect(),
+    );
+    let place = LootPlace {
+        origin: Some([15.5, 64.0, -5.0]),
+        ..Default::default()
+    };
+    let with_place = data
+        .roll_container_with(
+            "test:placed",
+            &mut LegacyRandom::new(37),
+            ContainerLootContext {
+                place: Some(&place),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(with_place.len(), 1);
+    let without_place = data
+        .roll_container_with(
+            "test:placed",
+            &mut LegacyRandom::new(37),
+            ContainerLootContext::default(),
+        )
+        .unwrap();
+    assert!(without_place.is_empty());
+}
+
 #[test]
 fn container_context_supplies_luck_and_this_entity() {
     let mut data = fixture(true);
@@ -201,6 +246,7 @@ fn container_context_supplies_luck_and_this_entity() {
                     luck,
                     entity,
                     biome: None,
+                    place: None,
                 },
             )
             .unwrap();

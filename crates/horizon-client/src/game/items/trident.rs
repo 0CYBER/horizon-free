@@ -545,7 +545,7 @@ impl Game<'_> {
             // Block-contact hooks are already delivered by the game's inside pass.
             let (ticks, extinguished) =
                 self.arrow_scene(&rain)
-                    .apply_block_effects(from, to, t.fire_ticks, |_, _, _| {});
+                    .apply_block_effects(from, to, t.fall_distance, t.fire_ticks, |_, _, _| {});
             t.fire_ticks = ticks;
             extinguished
         };

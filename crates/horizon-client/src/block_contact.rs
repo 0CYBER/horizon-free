@@ -42,6 +42,82 @@ pub enum InsideShape {
     Empty,
 }
 
+/// `BlockBehaviour.getEntityInsideCollisionShape` for the blocks that override
+/// it, the whole block (`Shapes.block()`) for every other: powder snow's own
+/// collision shape (empty, so the whole block, unless the entity falls faster
+/// than 2.5 blocks, when it is the 0.9-high falling shape), the cauldrons'
+/// filled shape (their wall `SHAPE` with the content column on top), and the
+/// tripwire and end portal shapes. `fall_distance` is the walking entity's,
+/// read as vanilla reads `entity.fallDistance`.
+pub fn entity_inside_shape(
+    name: &str,
+    properties: &horizon_world::block_state_properties::BlockProperties,
+    fall_distance: f64,
+    at: BlockPos,
+) -> InsideShape {
+    use horizon_core::geometry::{Aabb, Vec3};
+    let off = Vec3::new(f64::from(at.x), f64::from(at.y), f64::from(at.z));
+    // A block-local box in pixels, moved to `at`.
+    let px = |x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64| {
+        Aabb::new(
+            Vec3::new(x0 / 16.0, y0 / 16.0, z0 / 16.0).add_vector(off),
+            Vec3::new(x1 / 16.0, y1 / 16.0, z1 / 16.0).add_vector(off),
+        )
+    };
+    match name {
+        "minecraft:powder_snow" if fall_distance > 2.5 => InsideShape::Boxes(vec![Aabb::new(
+            Vec3::new(0.0, 0.0, 0.0).add_vector(off),
+            Vec3::new(1.0, f64::from(0.9_f32), 1.0).add_vector(off),
+        )]),
+        "minecraft:lava_cauldron" => InsideShape::Boxes(cauldron_filled_shape(15.0, &px)),
+        "minecraft:water_cauldron" | "minecraft:powder_snow_cauldron" => {
+            let level = properties
+                .get("level")
+                .and_then(|level| level.parse::<f64>().ok())
+                .unwrap_or(1.0);
+            InsideShape::Boxes(cauldron_filled_shape(6.0 + 3.0 * level, &px))
+        }
+        "minecraft:tripwire" => {
+            let attached = properties.get("attached").is_some_and(|v| v == "true");
+            if attached {
+                InsideShape::Boxes(vec![px(0.0, 1.0, 0.0, 16.0, 2.5, 16.0)])
+            } else {
+                InsideShape::Boxes(vec![px(0.0, 0.0, 0.0, 16.0, 8.0, 16.0)])
+            }
+        }
+        "minecraft:end_portal" => InsideShape::Boxes(vec![px(0.0, 6.0, 0.0, 16.0, 12.0, 16.0)]),
+        _ => InsideShape::Full,
+    }
+}
+
+/// `AbstractCauldronBlock.SHAPE` (the block minus its legs, bottom panel and
+/// inside column) with the content column `Block.column(12, 4, top)` on top,
+/// `top` in pixels.
+fn cauldron_filled_shape(
+    top: f64,
+    px: &dyn Fn(f64, f64, f64, f64, f64, f64) -> horizon_core::geometry::Aabb,
+) -> Vec<horizon_core::geometry::Aabb> {
+    vec![
+        // The slab the walls and legs stand on, and the four walls.
+        px(0.0, 3.0, 0.0, 16.0, 4.0, 16.0),
+        px(0.0, 4.0, 0.0, 2.0, 16.0, 16.0),
+        px(14.0, 4.0, 0.0, 16.0, 16.0, 16.0),
+        px(2.0, 4.0, 0.0, 14.0, 16.0, 2.0),
+        px(2.0, 4.0, 14.0, 14.0, 16.0, 16.0),
+        // The legs the bottom cut leaves at the corners.
+        px(0.0, 0.0, 0.0, 4.0, 3.0, 2.0),
+        px(12.0, 0.0, 0.0, 16.0, 3.0, 2.0),
+        px(0.0, 0.0, 14.0, 4.0, 3.0, 16.0),
+        px(12.0, 0.0, 14.0, 16.0, 3.0, 16.0),
+        px(0.0, 0.0, 2.0, 2.0, 3.0, 4.0),
+        px(0.0, 0.0, 12.0, 2.0, 3.0, 14.0),
+        px(14.0, 0.0, 2.0, 16.0, 3.0, 4.0),
+        px(14.0, 0.0, 12.0, 16.0, 3.0, 14.0),
+        // The content.
+        px(2.0, 4.0, 2.0, 14.0, top, 14.0),
+    ]
+}
+
 /// One entity kind's view of `Entity.checkInsideBlocks`: what the walk needs from the
 /// kind, and the kind's own `entityInside` moments, engine blocks and fluid, which run
 /// mid-walk where vanilla runs them and queue into the shared collector.
@@ -670,6 +746,70 @@ mod tests {
             at,
             BlockPos::new(1, 2, 3)
         ));
+    }
+
+    /// `getEntityInsideCollisionShape`: powder snow is the whole block until
+    /// the entity falls faster than 2.5, then the 0.9-high falling shape; the
+    /// cauldrons' content top follows their level; tripwire and end portal
+    /// keep their thin shapes; everything else is the whole block.
+    #[test]
+    fn inside_shapes_follow_the_block_overrides() {
+        use horizon_world::block_state_properties::BlockProperties;
+        let at = BlockPos::new(3, 64, -2);
+        let empty = BlockProperties::default();
+        assert_eq!(
+            entity_inside_shape("minecraft:powder_snow", &empty, 2.5, at),
+            InsideShape::Full
+        );
+        let falling = entity_inside_shape("minecraft:powder_snow", &empty, 2.6, at);
+        let InsideShape::Boxes(boxes) = &falling else {
+            panic!("falling powder snow keeps its shape");
+        };
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].min_position().y, 64.0);
+        assert_eq!(boxes[0].max_position().y, 64.0 + f64::from(0.9_f32));
+        assert_eq!(boxes[0].min_position().x, 3.0);
+        assert_eq!(boxes[0].max_position().z, -1.0);
+
+        let mut level3 = BlockProperties::new();
+        level3.insert("level".into(), "3".into());
+        let InsideShape::Boxes(water) =
+            entity_inside_shape("minecraft:water_cauldron", &level3, 0.0, at)
+        else {
+            panic!("a layered cauldron keeps its shape");
+        };
+        // Content top at level 3: (6 + 3*3) / 16 above the block's base.
+        assert!(
+            water
+                .iter()
+                .any(|b| b.max_position().y == 64.0 + 15.0 / 16.0
+                    && b.min_position().x == 3.0 + 2.0 / 16.0)
+        );
+
+        let mut attached = BlockProperties::new();
+        attached.insert("attached".into(), "true".into());
+        let InsideShape::Boxes(wire) =
+            entity_inside_shape("minecraft:tripwire", &attached, 0.0, at)
+        else {
+            panic!("a tripwire keeps its shape");
+        };
+        assert_eq!(
+            wire[0].max_position().y - wire[0].min_position().y,
+            1.5 / 16.0
+        );
+        let InsideShape::Boxes(loose) = entity_inside_shape("minecraft:tripwire", &empty, 0.0, at)
+        else {
+            panic!("a loose tripwire keeps its shape");
+        };
+        assert_eq!(
+            loose[0].max_position().y - loose[0].min_position().y,
+            8.0 / 16.0
+        );
+
+        assert_eq!(
+            entity_inside_shape("minecraft:stone", &empty, 9.0, at),
+            InsideShape::Full
+        );
     }
 
     /// A fall answer is clamped at zero and a non-finite one ignored; a bounce answer is

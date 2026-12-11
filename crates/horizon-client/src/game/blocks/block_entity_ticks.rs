@@ -396,14 +396,40 @@ impl Game<'_> {
             {
                 continue;
             }
-            let Some((kind, mod_type)) = this
+            let ticked = this
                 .world
                 .block_entities
                 .get(&pos)
-                .and_then(TickedKind::with_type)
-            else {
+                .and_then(TickedKind::with_type);
+            let Some((kind, mod_type)) = ticked else {
+                // `BoundTickingBlockEntity.tick`: a block entity whose type
+                // is invalid for the block state at its position is skipped
+                // with one warning per ticker; a removed one (no entity
+                // here) stays silent, as vanilla's `isRemoved` check does.
+                if this.world.block_entities.get(&pos).is_some()
+                    && this.world.block_entities.warn_invalid_once(ticker)
+                {
+                    let kind_name = this
+                        .world
+                        .block_entities
+                        .get(&pos)
+                        .map_or("?", ticker_name);
+                    let state = this.world.block(pos.0, pos.1, pos.2);
+                    let state_name = this
+                        .pack
+                        .assets
+                        .registry
+                        .state(state)
+                        .map_or("?", |definition| &*definition.name);
+                    log::warn!(
+                        "Horizon: Block entity {kind_name} @ ({}, {}, {}) state {state_name} invalid for ticking:",
+                        pos.0, pos.1, pos.2
+                    );
+                }
                 continue;
             };
+            // A valid tick resets the invalid-state warning.
+            this.world.block_entities.clear_invalid_warned(ticker);
             match slot.before(&mut BlockEntityTick {
                 game: this,
                 pos,

@@ -2,11 +2,15 @@ use super::*;
 
 /// Parameters supplied by the first inventory access. Automation has no entity
 /// and zero luck; a player opening supplies THIS_ENTITY and effective luck.
+/// The place is the roll's `ORIGIN` and what a `location_check` reads there
+/// (vanilla's `CHEST` param set always carries the origin); `None` keeps the
+/// biome-only checks the plain `fill` entry points have always had.
 #[derive(Clone, Copy, Default)]
 pub struct ContainerLootContext<'a> {
     pub biome: Option<&'a str>,
     pub luck: f32,
     pub entity: Option<&'a LootEntity>,
+    pub place: Option<&'a LootPlace>,
 }
 
 impl LootData {
@@ -71,7 +75,12 @@ impl LootData {
             enchanted_level: None,
         };
         let mut items = Vec::new();
-        c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items));
+        match context.place {
+            Some(place) => with_native_loot_place(place.clone(), || {
+                c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items))
+            }),
+            None => c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items)),
+        }
         c.query.finish(Some(table));
         *random = c.random;
         Some(items)

@@ -5503,10 +5503,20 @@ impl crate::block_contact::InsideWalk for StandInside<'_> {
     }
     fn inside_shape(
         &mut self,
-        _state: horizon_world::registry::BlockStateId,
-        _at: BlockPos,
+        state: horizon_world::registry::BlockStateId,
+        at: BlockPos,
     ) -> crate::block_contact::InsideShape {
-        crate::block_contact::InsideShape::Full
+        // `getEntityInsideCollisionShape` for the stand: what it can meet
+        // here is powder snow (its falling shape) and the whole block
+        // otherwise; the facts carry no state properties, so the shapes
+        // that read one (the cauldron levels, a tripwire's attached flag)
+        // fall back to their defaults, which no stand contact reads.
+        crate::block_contact::entity_inside_shape(
+            &self.facts.get(state).name,
+            &horizon_world::block_state_properties::BlockProperties::default(),
+            self.stand.enchantment_fall_distance,
+            at,
+        )
     }
     fn entity_inside(
         &mut self,

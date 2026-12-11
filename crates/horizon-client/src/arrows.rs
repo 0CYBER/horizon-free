@@ -1280,13 +1280,18 @@ impl Ticker<'_, '_, '_, '_> {
             return;
         }
         let scene = self.scene;
-        let (fire_ticks, extinguished) =
-            scene.apply_block_effects(from, to, self.st.fire_ticks, |state, p, precise| {
+        let (fire_ticks, extinguished) = scene.apply_block_effects(
+            from,
+            to,
+            self.st.fall_distance,
+            self.st.fire_ticks,
+            |state, p, precise| {
                 let name = &*scene.facts.get(state).name;
                 if name == "minecraft:bubble_column" && precise {
                     self.bubble_column(state, p);
                 }
-            });
+            },
+        );
         self.st.fire_ticks = fire_ticks;
         if extinguished {
             // Entity.playEntityOnFireExtinguishedSound: keep the entity RNG order.
@@ -1375,15 +1380,32 @@ impl ArrowScene<'_, '_> {
         &self,
         from: Vec3,
         to: Vec3,
+        fall_distance: f64,
         mut fire_ticks: i32,
         mut visit: impl FnMut(BlockStateId, BlockPos, bool),
     ) -> (i32, bool) {
         let previous_fire = fire_ticks;
         let mut visited = HashSet::new();
         let mut effects = Collector::default();
-        let used = self.check_inside_blocks(from, to, &mut visited, &mut effects, 16, &mut visit);
+        let used = self.check_inside_blocks(
+            from,
+            to,
+            fall_distance,
+            &mut visited,
+            &mut effects,
+            16,
+            &mut visit,
+        );
         if 16 - used <= 0 {
-            self.check_inside_blocks(to, to, &mut visited, &mut effects, 1, &mut visit);
+            self.check_inside_blocks(
+                to,
+                to,
+                fall_distance,
+                &mut visited,
+                &mut effects,
+                1,
+                &mut visit,
+            );
         }
         for effect in effects.finish() {
             match effect {
@@ -1417,6 +1439,7 @@ impl ArrowScene<'_, '_> {
         &self,
         from: Vec3,
         to: Vec3,
+        fall_distance: f64,
         visited: &mut HashSet<BlockPos>,
         effects: &mut Collector,
         max_iterations: i32,
@@ -1443,8 +1466,26 @@ impl ArrowScene<'_, '_> {
             if self.is_air(state) {
                 continue;
             }
-            // getEntityInsideCollisionShape: the whole block for these.
-            let inside_block = true;
+            // `getEntityInsideCollisionShape`: the whole block for most
+            // blocks; powder snow falling fast, the filled cauldrons,
+            // tripwires and end portals sweep their own boxes.
+            let inside_block = match self.registry.state(state) {
+                Some(definition) => {
+                    match crate::block_contact::entity_inside_shape(
+                        &definition.name,
+                        &definition.properties,
+                        fall_distance,
+                        p,
+                    ) {
+                        crate::block_contact::InsideShape::Full => true,
+                        crate::block_contact::InsideShape::Empty => false,
+                        crate::block_contact::InsideShape::Boxes(boxes) => {
+                            bounds(from).collided_along_vector(to.subtract(from), &boxes)
+                        }
+                    }
+                }
+                None => true,
+            };
             let fluid = self.fluids.fluid(state);
             let inside_fluid = self.collided_with_fluid(fluid, p, from, to);
             if !(inside_block || inside_fluid) || !visited.insert(p) {

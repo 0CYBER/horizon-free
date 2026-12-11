@@ -179,3 +179,5 @@ horizon_client::game::prediction::close  #21543
 horizon_client::game::prediction::entity_near  #21543
 horizon_client::game::prediction::excused  #21543
 horizon_client::game::prediction::player_near  #21543
+horizon_client::game::mob_gear::MAX_COST_SPAN  #21724
+horizon_client::game::mob_gear::MIN_COST  #21724

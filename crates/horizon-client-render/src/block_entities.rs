@@ -120,6 +120,11 @@ pub struct BlockEntities {
     retiring: Option<Vec<(Pos, u64, Attachments)>>,
     /// `Level.blockEntityTickers`: positions and the slot each was given.
     tickers: Arc<Vec<(Pos, u32)>>,
+    /// The live tickers that already warned their block entity's type is
+    /// invalid for the block state at their position
+    /// (`BoundTickingBlockEntity.loggedInvalidBlockState`, once per ticker
+    /// until a valid tick resets it).
+    invalid_warned: FxHashSet<(Pos, u32)>,
     /// Monotonic insertion order aligned 1:1 with `tickers` so mid-pass wakes resume by
     /// list order even when `u32` slot IDs wrap.
     ticker_orders: Vec<u64>,
@@ -574,6 +579,7 @@ impl BlockEntities {
         if let Some(slot) = self.live.remove(pos) {
             self.freed = true;
             self.released.insert(*pos, slot);
+            self.invalid_warned.remove(&(*pos, slot));
         }
         if let Some(token) = self.pending.remove(pos) {
             self.withdrawn.insert(*pos, token);
@@ -1436,6 +1442,11 @@ impl BlockEntities {
         self.awake_tickers = None;
         // The freed slots left the list with the sweep.
         self.released.clear();
+        if !self.invalid_warned.is_empty() {
+            let live = &self.live;
+            self.invalid_warned
+                .retain(|(pos, slot)| live.get(pos) == Some(slot));
+        }
         Arc::clone(&self.tickers)
     }
     /// Monotonic counter bumped whenever any sleeping entity wakes (`wake` / `wake_all`).
@@ -1482,6 +1493,17 @@ impl BlockEntities {
     pub fn forget(&mut self, pos: &Pos) {
         self.cancel(pos);
     }
+    /// `BoundTickingBlockEntity.tick`'s once-only invalid-state warning:
+    /// true only the first time this live ticker is reported invalid (a
+    /// removed or replaced ticker warns afresh under its own slot).
+    pub fn warn_invalid_once(&mut self, ticker: (Pos, u32)) -> bool {
+        self.invalid_warned.insert(ticker)
+    }
+    /// A valid tick resets the warning (`loggedInvalidBlockState = false`),
+    /// so the next invalid state warns again.
+    pub fn clear_invalid_warned(&mut self, ticker: (Pos, u32)) {
+        self.invalid_warned.remove(&ticker);
+    }
 }
 
 #[cfg(test)]
@@ -1511,6 +1533,22 @@ mod tests {
             .iter()
             .map(|(p, _)| *p)
             .collect()
+    }
+
+    /// `BoundTickingBlockEntity.loggedInvalidBlockState`: one warning per
+    /// live ticker, reset by a valid tick, fresh again for a new slot.
+    #[test]
+    fn an_invalid_state_warns_once_per_ticker() {
+        let mut b = level();
+        let states: HashMap<Pos, u32> = [((1, 64, 1), 1)].into();
+        b.insert((1, 64, 1), hopper());
+        let ticker = b.tickers(|p| states.get(&p).copied().unwrap_or(0))[0];
+        assert!(b.warn_invalid_once(ticker));
+        assert!(!b.warn_invalid_once(ticker));
+        b.clear_invalid_warned(ticker);
+        assert!(b.warn_invalid_once(ticker));
+        b.forget(&(1, 64, 1));
+        assert!(b.warn_invalid_once(ticker), "a freed slot warns afresh");
     }
 
     #[test]

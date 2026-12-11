@@ -18,9 +18,7 @@ use horizon_client::{
 use horizon_core::random::RandomSource;
 use {horizon_core::nbt::Tag, horizon_world::loot::EntityLootParams};
 
-/// `EnchantmentsByCostWithDifficulty` of `mob_spawn_equipment`.
-const MIN_COST: i32 = 5;
-const MAX_COST_SPAN: f32 = 17.0;
+
 
 /// The mobs that call `populateDefaultEquipmentEnchantments` when they spawn.
 impl Game<'_> {
@@ -75,8 +73,9 @@ impl Game<'_> {
             inserted.push(slot);
         }
     }
-    /// `EnchantmentsByCostWithDifficulty.enchant` on the stack the mob holds
-    /// in a `finalize` slot: nothing is drawn when the slot is empty.
+    /// `EnchantmentHelper.enchantItemFromProvider` with the
+    /// `mob_spawn_equipment` provider on the stack the mob holds in a
+    /// `finalize` slot: nothing is drawn when the slot is empty.
     pub(super) fn enchant_item(&mut self, id: u32, slot: usize, special: f32) {
         let Some(stack) = self
             .mobs
@@ -86,14 +85,14 @@ impl Game<'_> {
         else {
             return;
         };
-        let random = &mut self.world.random;
-        let top = MIN_COST + (special * MAX_COST_SPAN) as i32;
-        let cost = random
-            .next_int_between_inclusive(MIN_COST, top)
-            .unwrap_or(MIN_COST);
         let e = &world_stations!(self).enchantments;
-        let pool = e.tag("minecraft:on_mob_spawn_equipment");
-        let picked = e.select(world_items!(self), random, &stack, cost, pool);
+        let picked = e.enchant_from_provider(
+            world_items!(self),
+            "minecraft:mob_spawn_equipment",
+            &mut self.world.random,
+            &stack,
+            special,
+        );
         if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
             let slot = horizon_client::mobs::finalize::gear_slot(slot);
             for (enchantment, level) in picked {
@@ -101,40 +100,70 @@ impl Game<'_> {
             }
         }
     }
-    /// `Pillager` / `Vindicator.applyRaidBuffs`: Quick Charge on a fresh
-    /// crossbow after waves 3 and 5, Sharpness on a fresh axe.
+    /// `Pillager` / `Vindicator.applyRaidBuffs` through their raid providers:
+    /// Quick Charge on a fresh crossbow after waves 3 and 5, Sharpness on a
+    /// fresh axe.
     pub(super) fn apply_raid_buffs(&mut self, id: u32, kind: RaiderType, wave: i32, odds: f32) {
+        let at = self
+            .mobs
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| [m.position.x, m.position.y, m.position.z]);
+        let special = at.map_or(0.0, |at| self.local_difficulty(at).special());
         let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) else {
             return;
         };
         let enchant = m.random.next_float() <= odds;
+        // `EnchantmentHelper.enchantItemFromProvider` on the fresh weapon,
+        // drawn from the raider's own random as vanilla draws it.
+        let mut provider_picks = |provider: &str, item: &str| {
+            let stack = horizon_client::items::ItemStack::new(item, 1);
+            world_stations!(self).enchantments.enchant_from_provider(
+                world_items!(self),
+                provider,
+                &mut m.random,
+                &stack,
+                special,
+            )
+        };
         match kind {
             RaiderType::Pillager if enchant => {
-                let level = if wave > raid::num_groups(2) {
-                    2
+                let provider = if wave > raid::num_groups(2) {
+                    Some("minecraft:raid/pillager_post_wave_5")
                 } else if wave > raid::num_groups(1) {
-                    1
+                    Some("minecraft:raid/pillager_post_wave_3")
                 } else {
-                    0
+                    None
                 };
-                if level > 0 {
+                if let Some(provider) = provider {
+                    let picked = provider_picks(provider, "minecraft:crossbow");
                     horizon_client::mobs::finalize::set_item(
                         m,
                         horizon_client::mobs::finalize::MAINHAND,
                         "minecraft:crossbow",
                     );
-                    gear::upgrade(m, MAIN, "minecraft:quick_charge", level);
+                    for (enchantment, level) in picked {
+                        gear::upgrade(m, MAIN, &enchantment, level);
+                    }
                 }
             }
             RaiderType::Vindicator => {
+                let picked = if enchant {
+                    if wave > raid::num_groups(2) {
+                        provider_picks("minecraft:raid/vindicator_post_wave_5", "minecraft:iron_axe")
+                    } else {
+                        provider_picks("minecraft:raid/vindicator", "minecraft:iron_axe")
+                    }
+                } else {
+                    Vec::new()
+                };
                 horizon_client::mobs::finalize::set_item(
                     m,
                     horizon_client::mobs::finalize::MAINHAND,
                     "minecraft:iron_axe",
                 );
-                if enchant {
-                    let level = if wave > raid::num_groups(2) { 2 } else { 1 };
-                    gear::upgrade(m, MAIN, "minecraft:sharpness", level);
+                for (enchantment, level) in picked {
+                    gear::upgrade(m, MAIN, &enchantment, level);
                 }
             }
             _ => {}

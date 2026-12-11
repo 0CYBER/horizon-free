@@ -325,6 +325,13 @@ pub struct SignText {
     /// siblings, a list), so its style survives loading, saving and the
     /// network. See `SignText::message` for a line edited since.
     pub saved: [Option<SavedLine>; 4],
+    /// Each line's filtered copy (`filtered_messages`), kept when a loaded
+    /// sign carries one that differs from its messages, so it survives
+    /// loading, saving and the network to a filtering client. `None` where
+    /// the filtered copy is the message itself. Horizon generates no
+    /// filtered copy of its own (an edit clears it), so this is the loaded
+    /// copy only.
+    pub filtered: [Option<SavedLine>; 4],
 }
 /// A sign line's saved component and the text it showed when it was read.
 #[derive(Clone, Debug, PartialEq, Eq)]

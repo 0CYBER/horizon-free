@@ -600,12 +600,21 @@ impl horizon_client::block_contact::InsideWalk for ItemInside<'_, '_> {
     }
     fn inside_shape(
         &mut self,
-        _state: horizon_world::registry::BlockStateId,
-        _at: horizon_core::position::BlockPos,
+        state: horizon_world::registry::BlockStateId,
+        at: horizon_core::position::BlockPos,
     ) -> horizon_client::block_contact::InsideShape {
-        // `getEntityInsideCollisionShape` is the whole block for every block
-        // an item meets, as the item's own sweep always treated it.
-        horizon_client::block_contact::InsideShape::Full
+        // `getEntityInsideCollisionShape` for the item: the whole block but
+        // for powder snow falling fast, the filled cauldrons, tripwires and
+        // end portals.
+        match self.game.pack.assets.registry.state(state) {
+            Some(definition) => horizon_client::block_contact::entity_inside_shape(
+                &definition.name,
+                &definition.properties,
+                self.item.fall_distance,
+                at,
+            ),
+            None => horizon_client::block_contact::InsideShape::Full,
+        }
     }
     fn entity_inside(
         &mut self,
@@ -673,10 +682,21 @@ impl horizon_client::block_contact::InsideWalk for ProjectileInside<'_, '_> {
     }
     fn inside_shape(
         &mut self,
-        _state: horizon_world::registry::BlockStateId,
-        _at: horizon_core::position::BlockPos,
+        state: horizon_world::registry::BlockStateId,
+        at: horizon_core::position::BlockPos,
     ) -> horizon_client::block_contact::InsideShape {
-        horizon_client::block_contact::InsideShape::Full
+        // `getEntityInsideCollisionShape` for the projectile: the whole
+        // block but for powder snow falling fast, the filled cauldrons,
+        // tripwires and end portals.
+        match self.game.pack.assets.registry.state(state) {
+            Some(definition) => horizon_client::block_contact::entity_inside_shape(
+                &definition.name,
+                &definition.properties,
+                self.shot.fall_distance,
+                at,
+            ),
+            None => horizon_client::block_contact::InsideShape::Full,
+        }
     }
     fn entity_inside(
         &mut self,

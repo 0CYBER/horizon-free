@@ -3393,7 +3393,8 @@ impl SaveDir {
             ticket
         }));
         put(&mut data, "tickets", Tag::List(tickets));
-        write_saved_data(&self.root, "chunk_tickets", data)
+        write_saved_data(&self.root, "chunk_tickets", data);
+        Ok(())
     }
     /// The chunk tickets of mods (`data/horizon/mod_chunk_tickets.dat`), kept
     /// out of vanilla's `chunk_tickets.dat` because vanilla decodes its ticket
@@ -4512,7 +4513,8 @@ pub fn write_world_seed(dir: &Path, seed: i64) -> Result<()> {
     match read_saved_data(dir, "world_gen_settings") {
         Some(Tag::Compound(mut settings)) => {
             settings.insert("seed".into(), Tag::Long(seed));
-            write_saved_data(dir, "world_gen_settings", Tag::Compound(settings))
+            write_saved_data(dir, "world_gen_settings", Tag::Compound(settings));
+            Ok(())
         }
         _ => write_world_gen_settings(dir, seed, WorldGen::default()),
     }
@@ -5567,7 +5569,7 @@ impl Level {
                     ("raining", Tag::Byte(i8::from(self.weather.raining))),
                     ("thundering", Tag::Byte(i8::from(self.weather.thundering))),
                 ]),
-            )?;
+            );
             let mut clocks = compound_or_empty(read_saved_data(dir, "world_clocks"));
             let mut overworld = compound_or_empty(clocks.get("minecraft:overworld").cloned());
             put(&mut overworld, "total_ticks", Tag::Long(self.day_time));
@@ -5579,7 +5581,7 @@ impl Level {
                 Tag::Long(self.end_clock.unwrap_or(self.time)),
             );
             put(&mut clocks, "minecraft:the_end", end);
-            write_saved_data(dir, "world_clocks", clocks)?;
+            write_saved_data(dir, "world_clocks", clocks);
         }
         if legacy || !saved_data_path(dir, "world_gen_settings").exists() {
             write_world_gen_settings(dir, self.seed, WorldGen::default())?;
@@ -5636,7 +5638,7 @@ impl Level {
                     .unwrap_or(default);
                 put(&mut rules, &rule.name.clone(), Tag::Int(value));
             }
-            write_saved_data(dir, "game_rules", rules)?;
+            write_saved_data(dir, "game_rules", rules);
         }
         if write_player {
             self.write_player(dir)?;

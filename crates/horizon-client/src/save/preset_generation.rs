@@ -92,7 +92,8 @@ pub(crate) fn write_world_gen_settings_for_preset(
         }
     }
     fs::create_dir_all(dir)?;
-    write_saved_data(dir, "world_gen_settings", settings)
+    write_saved_data(dir, "world_gen_settings", settings);
+    Ok(())
 }
 
 pub(crate) fn read_saved_preset(dir: &Path) -> Option<(Option<String>, Tag)> {

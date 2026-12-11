@@ -1607,13 +1607,25 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
             return;
         }
         self.enchant_slot(m, MAINHAND, 0.25);
-        // Pillager.enchantSpawnedWeapon: one crossbow in 300 pierces
-        // (`pillager_spawn_crossbow`).
+        // Pillager.enchantSpawnedWeapon: one crossbow in 300 through the
+        // `pillager_spawn_crossbow` provider.
         if m.species() == Species::Pillager
             && self.int(300) == 0
             && item(m, MAINHAND).as_deref() == Some("minecraft:crossbow")
         {
-            gear::upgrade(m, gear::MAIN, "minecraft:piercing", 1);
+            let d = self.level.spawn_data();
+            let stack = item_stack(m, MAINHAND)
+                .unwrap_or_else(|| crate::items::ItemStack::new("minecraft:crossbow", 1));
+            let picked = d.enchantments.enchant_from_provider(
+                d.items,
+                "minecraft:pillager_spawn_crossbow",
+                self.random,
+                &stack,
+                self.special(),
+            );
+            for (enchantment, level) in picked {
+                gear::upgrade(m, gear::MAIN, &enchantment, level);
+            }
         }
         // EquipmentSlot.VALUES order: feet, legs, chest, head.
         for slot in [FEET, LEGS, CHEST, HEAD] {
@@ -1627,20 +1639,18 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
         }
         self.enchant_by_cost(m, slot, &id);
     }
-    /// `EnchantmentsByCostWithDifficulty.enchant` (`mob_spawn_equipment`:
-    /// cost 5 to 5 + 17 x the special multiplier, `#on_mob_spawn_equipment`).
+    /// `EnchantmentHelper.enchantItemFromProvider` with the
+    /// `mob_spawn_equipment` provider (`EnchantmentsByCostWithDifficulty`:
+    /// cost 5 to 5 + 17 x the special multiplier, `#on_mob_spawn_equipment`,
+    /// as the loaded provider file resolves them).
     fn enchant_by_cost(&mut self, m: &mut Mob, slot: usize, id: &str) {
-        let top = 5 + (self.special() * 17.0) as i32;
-        let cost = self.random.next_int_between_inclusive(5, top).unwrap_or(5);
         let d = self.level.spawn_data();
-        let e = d.enchantments;
-        let pool = e.tag("minecraft:on_mob_spawn_equipment");
-        let picked = e.select(
+        let picked = d.enchantments.enchant_from_provider(
             d.items,
+            "minecraft:mob_spawn_equipment",
             self.random,
             &item_stack(m, slot).unwrap_or_else(|| crate::items::ItemStack::new(id, 1)),
-            cost,
-            pool,
+            self.special(),
         );
         for (enchantment, level) in picked {
             gear::upgrade(m, gear_slot(slot), &enchantment, level);

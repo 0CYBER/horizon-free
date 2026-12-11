@@ -1687,12 +1687,21 @@ impl crate::block_contact::InsideWalk for MobInside<'_, '_, '_> {
     }
     fn inside_shape(
         &mut self,
-        _state: horizon_world::registry::BlockStateId,
-        _at: horizon_core::position::BlockPos,
+        state: horizon_world::registry::BlockStateId,
+        at: horizon_core::position::BlockPos,
     ) -> crate::block_contact::InsideShape {
-        // `getEntityInsideCollisionShape` is the whole block for every block a
-        // mob meets, as the mob's own walk always treated it.
-        crate::block_contact::InsideShape::Full
+        // `getEntityInsideCollisionShape` for the mob: the whole block but
+        // for powder snow falling fast, the filled cauldrons, tripwires and
+        // end portals.
+        match self.w.registry.state(state) {
+            Some(definition) => crate::block_contact::entity_inside_shape(
+                &definition.name,
+                &definition.properties,
+                self.m.fall_distance,
+                at,
+            ),
+            None => crate::block_contact::InsideShape::Full,
+        }
     }
     fn entity_inside(
         &mut self,

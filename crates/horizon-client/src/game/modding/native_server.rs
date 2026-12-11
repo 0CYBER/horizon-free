@@ -1689,7 +1689,7 @@ impl Game<'_> {
     /// `ClientInformation` said, false for the player running the server and
     /// for an acting player with no connection. None for a stale or
     /// unavailable player.
-    pub(super) fn player_text_filtering(&self, player: PlayerRef) -> Option<bool> {
+    pub(crate) fn player_text_filtering(&self, player: PlayerRef) -> Option<bool> {
         if let Some(guest) = self.online_player_record(player) {
             return Some(guest.info.text_filtering);
         }

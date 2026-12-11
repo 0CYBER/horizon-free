@@ -641,6 +641,21 @@ impl Game<'_> {
             );
         }
         let special = self.local_difficulty(at).special();
+        // `SkeletonTrapGoal.enchant` first empties both slots' enchantments,
+        // so the provider's picks replace the finalize rolls, not stack on
+        // them.
+        if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
+            for slot in [
+                horizon_client::mobs::finalize::MAINHAND,
+                horizon_client::mobs::finalize::HEAD,
+            ] {
+                horizon_client::mobs::gear::set(
+                    m,
+                    horizon_client::mobs::finalize::gear_slot(slot),
+                    Vec::new(),
+                );
+            }
+        }
         // `SkeletonTrapGoal.enchant`: the weapon and the helmet, always.
         for slot in [
             horizon_client::mobs::finalize::MAINHAND,

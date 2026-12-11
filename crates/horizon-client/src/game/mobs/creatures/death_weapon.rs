@@ -377,9 +377,23 @@ impl Game<'_> {
             match d {
                 drops::Drop::CarriedBlock(state) => {
                     // Enderman.dropCustomDeathLoot: spawnAtLocation for each
-                    // of the carried block's silk-touch drops.
+                    // of the carried block's silk-touch drops. The fake axe
+                    // is enchanted through the `enderman_loot_drop` provider
+                    // on the enderman's own random, as vanilla enchants it.
                     use horizon_client::mobs::enderman;
-                    let tool = enderman::carried_block_tool();
+                    let at_pos = [m.position.x, m.position.y, m.position.z];
+                    let mut tool = horizon_client::items::ItemStack::new("minecraft:diamond_axe", 1);
+                    let special = self.local_difficulty(at_pos).special();
+                    let picked = world_stations!(self).enchantments.enchant_from_provider(
+                        world_items!(self),
+                        "minecraft:enderman_loot_drop",
+                        &mut m.random,
+                        &tool,
+                        special,
+                    );
+                    for (enchantment, level) in picked {
+                        tool.enchant(&enchantment, level);
+                    }
                     let at = [m.position.x, m.position.y, m.position.z];
                     let drops = self.roll_block_loot(
                         at.map(|c| c.floor() as i32),

@@ -1,22 +1,89 @@
 //! `SavedDataStorage`'s files under `data/minecraft/`, moved out of `save.rs` unchanged.
-use super::{DATA_VERSION, Result, Tag, read_dat, write_dat};
-use std::path::{Path, PathBuf};
+use super::{DATA_VERSION, Tag, read_dat, write_dat};
+use std::path::{Component, Path, PathBuf};
 
-/// `SavedDataStorage`: `{data: ..., DataVersion}` under `data/minecraft/`.
+/// `SavedDataStorage.getDataFile`: the id's path under the data folder, with
+/// the containment vanilla enforces (`resolveAgainst` normalizes and refuses
+/// an escape, then `getDataFile` refuses a path outside the data directory).
+/// A name that climbs above `data/minecraft/` is refused like vanilla's
+/// `IllegalArgumentException`.
 pub(super) fn saved_data_path(world: &Path, name: &str) -> PathBuf {
-    world
-        .join("data")
-        .join("minecraft")
-        .join(format!("{name}.dat"))
+    let root = world.join("data").join("minecraft");
+    let mut path = root.clone();
+    for component in Path::new(name).components() {
+        match component {
+            Component::Normal(part) => path.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if path == root || !path.pop() {
+                    panic!(
+                        "SavedDataStorage attempted file access outside of data directory: {name}.dat"
+                    );
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => panic!(
+                "SavedDataStorage attempted file access outside of data directory: {name}.dat"
+            ),
+        }
+    }
+    path.with_extension("dat")
 }
+/// `SavedDataStorage.readSavedData`: the file's `data` tag, or `None` when
+/// there is no usable file (vanilla logs the parse failure; a missing file
+/// is quiet there too).
 pub(super) fn read_saved_data(world: &Path, name: &str) -> Option<Tag> {
-    read_dat(&saved_data_path(world, name))?
-        .get("data")
-        .cloned()
+    let path = saved_data_path(world, name);
+    let root = read_dat(&path)?;
+    root.get("data").cloned().or_else(|| {
+        // `readSavedData` logs a file it cannot use; a missing one is quiet.
+        log::warn!("Horizon: saved data {name} has no data tag");
+        None
+    })
 }
-pub(super) fn write_saved_data(world: &Path, name: &str, data: Tag) -> Result<()> {
-    write_dat(
-        &saved_data_path(world, name),
+/// `SavedDataStorage.tryWrite`: a failed write is logged and swallowed, never
+/// propagated, so one unwritable file does not abort the rest of the save.
+pub(super) fn write_saved_data(world: &Path, name: &str, data: Tag) {
+    let path = saved_data_path(world, name);
+    if let Err(error) = write_dat(
+        &path,
         Tag::compound([("data", data), ("DataVersion", Tag::Int(DATA_VERSION))]),
-    )
+    ) {
+        log::warn!(
+            "Horizon: could not save data to {}: {error}",
+            path.file_name().map_or_else(
+                || "?".to_owned(),
+                |name| name.to_string_lossy().into_owned()
+            )
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `SavedDataStorage.getDataFile` refuses a name that escapes `data/`.
+    #[test]
+    #[should_panic(expected = "outside of data directory")]
+    fn a_name_escaping_the_data_folder_is_refused() {
+        saved_data_path(Path::new("world"), "../../evil");
+    }
+
+    #[test]
+    fn a_name_with_subdirectories_stays_inside() {
+        assert_eq!(
+            saved_data_path(Path::new("world"), "raid/status"),
+            Path::new("world/data/minecraft/raid/status.dat")
+        );
+    }
+
+    /// `tryWrite` logs and swallows: an unwritable target (here `data` is a
+    /// plain file, so no folder can be made) does not panic or abort.
+    #[test]
+    fn an_unwritable_write_is_swallowed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("data"), b"not a directory").unwrap();
+        write_saved_data(dir.path(), "weather", Tag::compound([("x", Tag::Int(0))]));
+        assert!(!dir.path().join("data/minecraft/weather.dat").exists());
+    }
 }
