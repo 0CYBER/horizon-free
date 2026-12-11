@@ -1,0 +1,2 @@
+# A data pack's flat level stem opens over its dimension type, using prepared vanilla resources.
+horizon-world worldgen::generator::tests::a_pack_level_stem_with_a_flat_generator_opens_over_its_dimension_type lib daily resources

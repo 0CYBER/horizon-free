@@ -26,6 +26,9 @@ pub struct FlatSettings {
     /// `lakes`: the lava lakes (`createLakesList`) take the biome's lakes step.
     pub lakes: bool,
 }
+/// `DimensionType.Y_SIZE`: the most layers `FlatLevelGeneratorSettings` takes.
+const Y_SIZE: i32 = 4064;
+
 impl OverworldGenerator {
     /// A superflat overworld (`FlatLevelSource`): the layers where the terrain would be, a
     /// fixed biome, and the structure sets `structure_overrides` allows (every one when it
@@ -36,33 +39,130 @@ impl OverworldGenerator {
         flat: &FlatSettings,
         structures: bool,
     ) -> Result<Self, GeneratorError> {
+        Self::flat_of_type(
+            data,
+            seed,
+            flat,
+            structures,
+            &Value::from("minecraft:overworld"),
+        )
+    }
+    /// A flat level of dimension type `level_type` (a level stem's `type`, a name or inline),
+    /// built over that type's build range.
+    pub(super) fn flat_of_type(
+        data: Arc<GeneratorData>,
+        seed: i64,
+        flat: &FlatSettings,
+        structures: bool,
+        level_type: &Value,
+    ) -> Result<Self, GeneratorError> {
         Ok(Self {
-            pipeline: Arc::new(Self::flat_pipeline(data, seed, flat, structures)?),
+            pipeline: Arc::new(Self::flat_pipeline_of_type(
+                data, seed, flat, structures, level_type,
+            )?),
             noise_clamped: None,
             chunk_shaper: None,
         }
         .with_chunk_shaper("minecraft:overworld", seed))
     }
+    /// The settings of a level stem's `minecraft:flat` generator, read as
+    /// `FlatLevelGeneratorSettings.CODEC` reads them: `layers` is required, each layer a
+    /// `block` and a `height` in `0..=4064` (`FlatLayerInfo`) and their sum at most 4064
+    /// (`validateHeight`); `lakes` and `features` default to false, an absent `biome` is
+    /// Plains, and ids may leave out `minecraft:`.
+    pub(super) fn flat_settings_of(settings: &Value) -> Result<FlatSettings, GeneratorError> {
+        fn id(name: &str) -> String {
+            if name.contains(':') {
+                name.to_owned()
+            } else {
+                format!("minecraft:{name}")
+            }
+        }
+        let layers = settings["layers"]
+            .as_array()
+            .ok_or_else(|| resource("flat generator settings have no layers"))?;
+        let mut total = 0i64;
+        let mut parsed = Vec::with_capacity(layers.len());
+        for layer in layers {
+            let block = layer["block"]
+                .as_str()
+                .ok_or_else(|| resource("a flat layer has no block"))?;
+            let height = layer["height"]
+                .as_i64()
+                .filter(|h| (0..=i64::from(Y_SIZE)).contains(h))
+                .ok_or_else(|| {
+                    resource(format!("flat layer {block}: height not in 0..={Y_SIZE}"))
+                })?;
+            total += height;
+            parsed.push((id(block), height as i32));
+        }
+        if total > i64::from(Y_SIZE) {
+            return Err(resource(format!(
+                "flat layers are {total} blocks high, more than {Y_SIZE}"
+            )));
+        }
+        let structure_overrides = match &settings["structure_overrides"] {
+            Value::Array(sets) => {
+                Some(sets.iter().filter_map(|set| set.as_str().map(id)).collect())
+            }
+            Value::String(set) => Some(vec![id(set)]),
+            _ => None,
+        };
+        Ok(FlatSettings {
+            layers: parsed,
+            biome: settings["biome"]
+                .as_str()
+                .map_or_else(|| "minecraft:plains".to_owned(), id),
+            structure_overrides,
+            features: settings["features"].as_bool().unwrap_or(false),
+            lakes: settings["lakes"].as_bool().unwrap_or(false),
+        })
+    }
     /// [`OverworldGenerator::flat`]'s pipeline.
+    #[cfg(test)]
     pub(super) fn flat_pipeline(
         data: Arc<GeneratorData>,
         seed: i64,
         flat: &FlatSettings,
         structures: bool,
     ) -> Result<Pipeline<XoroshiroRandom>, GeneratorError> {
+        let overworld = Value::from("minecraft:overworld");
+        Self::flat_pipeline_of_type(data, seed, flat, structures, &overworld)
+    }
+    fn flat_pipeline_of_type(
+        data: Arc<GeneratorData>,
+        seed: i64,
+        flat: &FlatSettings,
+        structures: bool,
+        level_type: &Value,
+    ) -> Result<Pipeline<XoroshiroRandom>, GeneratorError> {
         let registry = data.registry;
-        let (level_min_y, level_height) = overrides::LevelHeight::of_type(
-            &Value::from("minecraft:overworld"),
-            &data.dimension_types,
-        )
-        .map_or((-64, 384), |h| (h.min_y, h.height));
+        let (level_min_y, level_height) =
+            overrides::LevelHeight::of_type(level_type, &data.dimension_types)
+                .map_or((-64, 384), |h| (h.min_y, h.height));
         // The overworld's own noise settings give the level its sea level and the rest of
         // the generator its data; no noise is ever sampled.
-        let settings_json: Value = serde_json::from_str(
+        let mut settings_json: Value = serde_json::from_str(
             data.settings
                 .get("minecraft:overworld")
                 .ok_or_else(|| resource("missing noise settings minecraft:overworld"))?,
         )?;
+        // Those settings' noise range is the Overworld's; a level of another dimension type
+        // (a data pack's flat level stem) holds it within its own build range.
+        if let (Some(min_y), Some(height)) = (
+            settings_json["noise"]["min_y"].as_i64(),
+            settings_json["noise"]["height"].as_i64(),
+        ) {
+            let mut noise = NoiseSettings::new(min_y as i32, height as i32)
+                .clamp_to_height(level_min_y, level_height);
+            // A level wholly outside that range: its own range stands in (a dimension type's
+            // is always whole sections), as no noise is sampled.
+            if noise.height <= 0 {
+                noise = NoiseSettings::new(level_min_y, level_height);
+            }
+            settings_json["noise"]["min_y"] = noise.min_y.into();
+            settings_json["noise"]["height"] = noise.height.into();
+        }
         // `Biome.CODEC.lenientOptionalFieldOf("biome")`: an unknown biome is Plains.
         let biome = if data.biome_id(&flat.biome).is_some() {
             flat.biome.as_str()
@@ -94,7 +194,9 @@ impl OverworldGenerator {
             // `adjustGenerationSettings`: a layer that is not opaque to MOTION_BLOCKING is
             // `null` in the layers `FlatLevelSource` reads.
             let hole = !HeightmapType::MotionBlocking.is_opaque(data.states.get(id));
-            for _ in 0..(*height).max(0) {
+            // `validateHeight`'s bound: settings from elsewhere never expand past it.
+            let room = (Y_SIZE as usize).saturating_sub(states.len());
+            for _ in 0..((*height).max(0) as usize).min(room) {
                 states.push(id);
                 null.push(hole);
             }
