@@ -738,6 +738,21 @@ fn materials_name_blocks_and_move_sprites_to_the_translucent_pass() {
         m.material_blocks(),
         "block.7=oak_log grass_block:snowy=true\n"
     );
+    assert!(!m.material_block_tags());
+    // A block tag goes to `block.properties` as `%tag`, resolved against the world's tags.
+    let head = "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
+                [material]\nfile = \"m.wgsl\"\n[[materials]]\nid = 3\n";
+    let tagged = Manifest::parse(&format!(
+        "{head}blocks = [\"#logs\", \"#c:ores\", \"stone\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(tagged.material_blocks(), "block.3=%logs %c:ores stone\n");
+    assert!(tagged.material_block_tags());
+    assert!(Manifest::parse(&format!("{head}blocks = [\"#\"]\n")).is_err());
+    assert!(Manifest::parse(&format!("{head}blocks = [\"#minecraft:\"]\n")).is_err());
+    // An empty name after any namespace.
+    assert!(Manifest::parse(&format!("{head}blocks = [\"#c:\"]\n")).is_err());
+    assert!(Manifest::parse(&format!("{head}blocks = [\"#:\"]\n")).is_err());
     assert_eq!(
         m.translucent_layers(&[(0, 9), (2, 8)], 4),
         [false, false, true, false]

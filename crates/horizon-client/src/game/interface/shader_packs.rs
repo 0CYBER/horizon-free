@@ -329,7 +329,19 @@ fn resolve_block_tags(
         &horizon_protocol::registry::Dynamic,
     )>,
 ) -> BlockIds {
-    let tags = synced.and_then(|(builtin, dynamic)| {
+    let tags = synced_block_tags(synced);
+    ids.with_block_tags(tags.as_ref().unwrap_or(fallback))
+}
+
+/// The world's block tags as a connection synced them, by name; `None` without a connection or
+/// its block tags (the world's own, `fallback` above, then hold).
+pub(in crate::game) fn synced_block_tags(
+    synced: Option<(
+        &horizon_protocol::registry::Builtin,
+        &horizon_protocol::registry::Dynamic,
+    )>,
+) -> Option<HashMap<String, HashSet<String>>> {
+    synced.and_then(|(builtin, dynamic)| {
         let names = builtin.get("minecraft:block")?;
         let tags = dynamic.tags.get("minecraft:block")?;
         Some(
@@ -346,8 +358,7 @@ fn resolve_block_tags(
                 })
                 .collect(),
         )
-    });
-    ids.with_block_tags(tags.as_ref().unwrap_or(fallback))
+    })
 }
 
 #[cfg(test)]
@@ -864,6 +875,15 @@ impl Game<'_> {
     /// Tag-dependent ID tables and cached block entity IDs must be rebuilt after a
     /// world's data packs or a remote server replace their tags.
     pub(super) fn invalidate_tagged_shader_ids(&mut self) {
+        // A Horizon pack whose `[[materials]] blocks` name a tag is built again with the new tags,
+        // one still building too: the new build cancels the one that took the old tags.
+        if self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.native_pack_name().is_some() || r.native_pack_loading())
+        {
+            self.native_shaders.retag();
+        }
         if self
             .pack_ids
             .as_ref()
