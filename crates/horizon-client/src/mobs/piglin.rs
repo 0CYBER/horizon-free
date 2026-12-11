@@ -1056,6 +1056,11 @@ fn piglin_hurt(
         broadcast_retreat(m, w, by, at, events);
         m.ai.last_hurt_by = None;
     } else if piglin_retaliates(m, w, by, at) {
+        // `PiglinAi.setAngerTarget`: a hoglin anger target also starts the
+        // hunt wait, so the victim does not hunt again at once.
+        if species == Some(Species::Hoglin) && m.species() == Species::Piglin && can_hunt(m) {
+            m.extra.ints[0] = hunt_wait(lr);
+        }
         if by == Who::Player && w.universal_anger {
             broadcast_universal_anger(m, w, events);
         } else {
@@ -2890,6 +2895,42 @@ mod hurt_broadcast_tests {
             return;
         }
         assert_eq!(hostile, [false, true]);
+    }
+
+    /// `PiglinAi.setAngerTarget`: a piglin angered by a hoglin starts the
+    /// `HUNTED_RECENTLY` wait (600-2400 ticks), so it does not hunt again at
+    /// once; a piglin that cannot hunt starts none.
+    #[test]
+    #[ignore = "daily"]
+    fn a_piglin_hit_by_a_hoglin_waits_before_hunting_again() {
+        let mut waits = Vec::new();
+        let ran = with_test_world(&[], |w, _| {
+            let mut w = w.clone();
+            let hoglin = mob(9, Species::Hoglin, Vec3::new(2.0, 64.0, 0.0));
+            let others = [hoglin.seen(None, &crate::items::Items::empty())];
+            w.others = &others;
+            for cannot_hunt in [false, true] {
+                let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+                // Sentinel: construction already set an initial hunt wait.
+                piglin.extra.ints[0] = 42;
+                piglin.extra.piglin.cannot_hunt = cannot_hunt;
+                piglin.ai.last_hurt_by = Some(Who::Mob(9));
+                piglin.ai.last_hurt_by_time = 5;
+                let mut events = Vec::new();
+                let mut lr = crate::mobs::world::level_random(1);
+                before_goals(&mut piglin, &w, &mut lr, &mut events);
+                waits.push(piglin.extra.ints[0]);
+            }
+        });
+        if !ran {
+            return;
+        }
+        assert!(
+            (600..=2400).contains(&waits[0]),
+            "the victim waits before hunting again: {}",
+            waits[0]
+        );
+        assert_eq!(waits[1], 42, "a piglin that cannot hunt starts no wait");
     }
 }
 

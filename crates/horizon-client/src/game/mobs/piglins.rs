@@ -564,6 +564,99 @@ mod tests {
         });
     }
 
+    /// `PiglinAi.setAngerTarget` for a broadcast recipient: taking a hoglin
+    /// as the anger target starts the `HUNTED_RECENTLY` wait (600-2400
+    /// ticks). `setAngerTargetIfCloserThanCurrent` does not re-set a target
+    /// already held, so a duplicate alert draws no second wait, and
+    /// `broadcastAngerTarget` skips a hoglin that cannot be hunted.
+    #[test]
+    #[ignore = "daily"]
+    fn a_recipient_angered_by_a_hoglin_waits_before_hunting_again() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use horizon_client::mobs::{Mob, MobEvent, Who};
+        use horizon_core::geometry::Vec3;
+
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            let piglin_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:piglin")
+                .unwrap()
+                .clone();
+            let hoglin_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:hoglin")
+                .unwrap()
+                .clone();
+            game.mobs
+                .push(Mob::new(9001, piglin_kind.clone(), Vec3::new(0.0, 64.0, 0.0), 0.0));
+            game.mobs
+                .push(Mob::new(9002, hoglin_kind, Vec3::new(3.0, 64.0, 0.0), 0.0));
+            game.mobs
+                .push(Mob::new(9003, piglin_kind, Vec3::new(6.0, 64.0, 0.0), 0.0));
+            let alert = |game: &mut crate::game::Game<'_>| {
+                game.handle_mob_events(vec![MobEvent::SetTarget {
+                    mob: 9001,
+                    target: Who::Mob(9002),
+                    player: None,
+                }])
+                .unwrap();
+            };
+            // Sentinel: construction already set an initial hunt wait.
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 9001)
+                .unwrap()
+                .extra.ints[0] = 42;
+            alert(game);
+            let recipient = game.mobs.iter().find(|m| m.id == 9001).unwrap();
+            assert_eq!(recipient.ai.target, Some(Who::Mob(9002)));
+            assert!(
+                (600..=2400).contains(&recipient.extra.ints[0]),
+                "the recipient waits before hunting again: {}",
+                recipient.extra.ints[0]
+            );
+            // A duplicate alert for the target already held draws no new wait.
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 9001)
+                .unwrap()
+                .extra.ints[0] = 42;
+            alert(game);
+            assert_eq!(
+                game.mobs.iter().find(|m| m.id == 9001).unwrap().extra.ints[0],
+                42,
+                "re-alerting the held hoglin starts no second wait"
+            );
+            // A hoglin that cannot be hunted starts no wait in a recipient.
+            // (Sentinel: construction already set an initial hunt wait.)
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 9003)
+                .unwrap()
+                .extra.ints[0] = 42;
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 9002)
+                .unwrap()
+                .extra
+                .cannot_be_hunted = true;
+            game.handle_mob_events(vec![MobEvent::SetTarget {
+                mob: 9003,
+                target: Who::Mob(9002),
+                player: None,
+            }])
+            .unwrap();
+            assert_eq!(
+                game.mobs.iter().find(|m| m.id == 9003).unwrap().extra.ints[0],
+                42,
+                "an unhuntable hoglin starts no wait"
+            );
+        });
+    }
+
     /// `PiglinAi.maybeRetaliate` under the `universal_anger` rule (#20657): player 12 hits
     /// piglin 9001, which stands by player 13; piglin 9002 stands by player 12 and hunts a
     /// hoglin. Each is angered at its own nearest visible attackable player

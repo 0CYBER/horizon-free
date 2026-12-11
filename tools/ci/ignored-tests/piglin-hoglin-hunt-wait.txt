@@ -1,0 +1,3 @@
+# A piglin angered by a hoglin waits before hunting again, using prepared vanilla resources.
+horizon-client-lib mobs::piglin::hurt_broadcast_tests::a_piglin_hit_by_a_hoglin_waits_before_hunting_again lib daily resources
+horizon-client game::piglins::tests::a_recipient_angered_by_a_hoglin_waits_before_hunting_again lib daily resources

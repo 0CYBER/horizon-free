@@ -3056,7 +3056,58 @@ impl Game<'_> {
                     // player target is the one the alerting mob saw when it sent this, not
                     // the receiver's nearest, nor whom an earlier alert in the batch rebound
                     // the alerting mob to.
-                    self.set_event_ai_target(mob, Some(target), player);
+                    let previous = self
+                        .mobs
+                        .iter()
+                        .find(|m| m.id == mob)
+                        .and_then(|m| m.ai.target);
+                    let accepted = self.set_event_ai_target(mob, Some(target), player);
+                    // `PiglinAi.setAngerTarget` (broadcast recipients): a
+                    // hoglin anger target also starts the recipient's hunt
+                    // wait. `setAngerTargetIfCloserThanCurrent` does not
+                    // re-set a target the piglin already holds, and
+                    // `broadcastAngerTarget` skips a hoglin that cannot be
+                    // hunted, so the wait starts only when the accepted
+                    // target actually changes to a huntable hoglin.
+                    let wait = {
+                        let changed_to_hoglin = {
+                            let m = self.mobs.iter().find(|m| m.id == mob);
+                            m.is_some_and(|m| {
+                                m.ai.target.is_some()
+                                    && m.ai.target != previous
+                                    && matches!(m.ai.target, Some(Who::Mob(id)) if self
+                                        .mobs
+                                        .iter()
+                                        .any(|t| t.id == id
+                                            && t.species() == Species::Hoglin
+                                            && !t.is_baby()
+                                            && !t.extra.cannot_be_hunted))
+                            })
+                        };
+                        let recipient_ok =
+                            self.mobs.iter().find(|m| m.id == mob).is_some_and(|m| {
+                                m.species() == Species::Piglin
+                                    && !m.is_baby()
+                                    && horizon_client::mobs::piglin::can_hunt(m)
+                            });
+                        if accepted && recipient_ok && changed_to_hoglin {
+                            Some(
+                                horizon_core::random::RandomSource::next_int_between_inclusive(
+                                    &mut self.world.random,
+                                    600,
+                                    2400,
+                                )
+                                .unwrap_or(600),
+                            )
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(wait) = wait
+                        && let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob)
+                    {
+                        m.extra.ints[0] = wait;
+                    }
                 }
                 MobEvent::PiglinAlertTarget(alert) => self.piglin_alert_target(alert),
                 MobEvent::PiglinUniversalAnger {
