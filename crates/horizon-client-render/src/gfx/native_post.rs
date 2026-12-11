@@ -327,7 +327,7 @@ pub struct NativePost {
     trace: Option<trace::NativeTrace>,
     traced: Option<u64>,
     /// The pack's textures.
-    textures: Vec<(wgpu::TextureView, wgpu::Sampler)>,
+    textures: Vec<PackTextureGpu>,
     frame: wgpu::Buffer,
     /// The depth and color before translucent terrain, for a pack with `post_opaque`.
     opaque: Option<(wgpu::TextureView, wgpu::TextureView)>,
@@ -375,7 +375,7 @@ pub struct NativeFrame {
     pub layout: wgpu::BindGroupLayout,
     entries: Vec<wgpu::BindGroupLayoutEntry>,
     /// The pack's `[[textures]]` and their samplers, bound for every stage.
-    pub textures: Vec<(wgpu::TextureView, wgpu::Sampler)>,
+    pub textures: Vec<PackTextureGpu>,
     /// The colour of block light around the camera (`[[lights]]`), bindings 9 and 10.
     pub block_light: super::block_light::BlockLight,
     /// The light sources a `[ray_tracing]` pack's rays aim at, where its files name them
@@ -548,7 +548,7 @@ impl NativeFrame {
     pub fn new(
         device: &wgpu::Device,
         shadow: Option<&horizon_shader_api::manifest::Shadow>,
-        textures: Vec<(wgpu::TextureView, wgpu::Sampler)>,
+        textures: Vec<PackTextureGpu>,
         lights: super::block_light::LightTable,
         pbr: Option<&[wgpu::Texture; 2]>,
         linear: bool,
@@ -595,7 +595,7 @@ impl NativeFrame {
             },
         ];
         entries.extend(block_light_entries);
-        entries.extend(pack_texture_entries(textures.len()));
+        entries.extend(pack_texture_entries(&textures));
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Native shader pack frame"),
             entries: &entries,
@@ -729,7 +729,7 @@ impl NativeFrame {
         (reflection, sampler): (&wgpu::TextureView, &wgpu::Sampler),
         shadow: &super::native_shadow::ShadowMap,
         (opaque_depth, opaque_color): (&wgpu::Texture, &wgpu::Texture),
-        textures: &[(wgpu::TextureView, wgpu::Sampler)],
+        textures: &[PackTextureGpu],
         block_light: &super::block_light::BlockLight,
         pbr: &[wgpu::TextureView; 2],
         scene: &[wgpu::BindGroupEntry<'_>],
@@ -1272,7 +1272,7 @@ impl NativePost {
                 texture_entry(POST_OPAQUE_COLOR_BINDING, float),
             ]);
         }
-        entries.extend(pack_texture_entries(frame.textures.len()));
+        entries.extend(pack_texture_entries(&frame.textures));
         entries
             .extend((0..targets.len() as u32).map(|j| {
                 texture_entry(horizon_shader_api::stages::POST_TARGET_BINDING + j, float)
@@ -1951,16 +1951,26 @@ pub(super) fn full_lightmap(lightmap: &[u8; 16 * 16 * 4]) -> [f32; 3] {
     decoded([0, 1, 2].map(|i| f32::from(lightmap[at + i]) / 255.0))
 }
 
-/// The pack's `[[textures]]` (`check::Image`s), uploaded with samplers as the manifest says.
+/// A pack texture's view and sampler, and whether the view is 2D or 3D (`[[textures]] depth`).
+pub type PackTextureGpu = (wgpu::TextureView, wgpu::Sampler, wgpu::TextureViewDimension);
+
+/// The pack's `[[textures]]` (`check::Image`s), uploaded with samplers as the manifest says: one
+/// with `depth` slices as a 3D texture, its PNG's rows being slice after slice, as a 3D
+/// texture's data runs.
 pub fn pack_textures(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     report: &horizon_shader_api::Report,
-) -> Vec<(wgpu::TextureView, wgpu::Sampler)> {
+) -> Vec<PackTextureGpu> {
     report
         .textures
         .iter()
         .map(|(t, image)| {
+            let (dimension, view) = if t.depth > 1 {
+                (wgpu::TextureDimension::D3, wgpu::TextureViewDimension::D3)
+            } else {
+                (wgpu::TextureDimension::D2, wgpu::TextureViewDimension::D2)
+            };
             let texture = wgpu::util::DeviceExt::create_texture_with_data(
                 device,
                 queue,
@@ -1968,12 +1978,12 @@ pub fn pack_textures(
                     label: Some(&t.id),
                     size: wgpu::Extent3d {
                         width: image.width,
-                        height: image.height,
-                        depth_or_array_layers: 1,
+                        height: image.height / t.depth,
+                        depth_or_array_layers: t.depth,
                     },
                     mip_level_count: 1,
                     sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
+                    dimension,
                     format: wgpu::TextureFormat::Rgba8Unorm,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
@@ -1995,27 +2005,28 @@ pub fn pack_textures(
                 label: Some(&t.id),
                 address_mode_u: address,
                 address_mode_v: address,
+                address_mode_w: address,
                 mag_filter: filter,
                 min_filter: filter,
                 ..Default::default()
             });
-            (texture.create_view(&Default::default()), sampler)
+            (texture.create_view(&Default::default()), sampler, view)
         })
         .collect()
 }
 
-/// Layout entries of `count` pack textures and their samplers.
-pub(super) fn pack_texture_entries(count: usize) -> Vec<wgpu::BindGroupLayoutEntry> {
+/// Layout entries of the pack's textures and their samplers.
+pub(super) fn pack_texture_entries(textures: &[PackTextureGpu]) -> Vec<wgpu::BindGroupLayoutEntry> {
     use horizon_shader_api::stages::{TEXTURE_BINDING, TEXTURE_SAMPLER_BINDING};
-    (0..count as u32)
-        .flat_map(|i| {
+    (textures.iter().zip(0u32..))
+        .flat_map(|(&(_, _, view_dimension), i)| {
             [
                 wgpu::BindGroupLayoutEntry {
                     binding: TEXTURE_BINDING + i,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension,
                         multisampled: false,
                     },
                     count: None,
@@ -2033,13 +2044,13 @@ pub(super) fn pack_texture_entries(count: usize) -> Vec<wgpu::BindGroupLayoutEnt
 
 /// Group entries of the pack's textures, as `pack_texture_entries` lays them out.
 pub(super) fn pack_texture_group_entries(
-    textures: &[(wgpu::TextureView, wgpu::Sampler)],
+    textures: &[PackTextureGpu],
 ) -> Vec<wgpu::BindGroupEntry<'_>> {
     use horizon_shader_api::stages::{TEXTURE_BINDING, TEXTURE_SAMPLER_BINDING};
     textures
         .iter()
         .enumerate()
-        .flat_map(|(i, (view, sampler))| {
+        .flat_map(|(i, (view, sampler, _))| {
             [
                 wgpu::BindGroupEntry {
                     binding: TEXTURE_BINDING + i as u32,

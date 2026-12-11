@@ -421,14 +421,45 @@ pub struct Image {
 
 /// Decodes the PNG `bytes` into RGBA8.
 pub fn decode_png(bytes: &[u8]) -> Result<Image, String> {
+    let max = crate::manifest::MAX_TEXTURE_SIZE;
+    decode_png_within(bytes, [max, max], u64::MAX, 1)
+}
+
+/// The PNG `bytes` of a `[[textures]]` entry with `depth` slices, stacked top to bottom: its
+/// height is `depth` slices of equal height, and its width, slice height and bytes are within
+/// `MAX_TEXTURE_3D_SIZE` and `MAX_TEXTURE_3D_BYTES`.
+pub fn texture_3d(bytes: &[u8], depth: u32) -> Result<Image, String> {
+    use crate::manifest::{MAX_TEXTURE_3D_BYTES, MAX_TEXTURE_3D_SIZE};
+    let max = MAX_TEXTURE_3D_SIZE;
+    decode_png_within(bytes, [max, max * depth], MAX_TEXTURE_3D_BYTES, depth)
+}
+
+/// `decode_png` of an image at most `max_width`×`max_height` and `max_bytes` of RGBA8, its height
+/// `slices` of equal height, checked before its pixels are decoded.
+fn decode_png_within(
+    bytes: &[u8],
+    [max_width, max_height]: [u32; 2],
+    max_bytes: u64,
+    slices: u32,
+) -> Result<Image, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
     let (width, height) = (reader.info().width, reader.info().height);
-    let max = crate::manifest::MAX_TEXTURE_SIZE;
-    if width == 0 || height == 0 || width > max || height > max {
+    if width == 0 || height == 0 || width > max_width || height > max_height {
         return Err(format!(
-            "{width}×{height}; a texture is at most {max}×{max}"
+            "{width}×{height}; a texture is at most {max_width}×{max_height}"
+        ));
+    }
+    let size = u64::from(width) * u64::from(height) * 4;
+    if size > max_bytes {
+        return Err(format!(
+            "{width}×{height} is {size} bytes of RGBA; at most {max_bytes}"
+        ));
+    }
+    if height % slices != 0 {
+        return Err(format!(
+            "{width}×{height} is not {slices} slices of equal height stacked top to bottom"
         ));
     }
     let mut buffer = vec![0; reader.output_buffer_size().ok_or("too large")?];
@@ -522,7 +553,13 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
     }
     let mut textures = Vec::new();
     for t in &m.textures {
-        match decode_png(pack.source_bytes(&t.file).unwrap_or_default()) {
+        let bytes = pack.source_bytes(&t.file).unwrap_or_default();
+        let decoded = if t.depth > 1 {
+            texture_3d(bytes, t.depth)
+        } else {
+            decode_png(bytes)
+        };
+        match decoded {
             Ok(image) => textures.push((t.clone(), image)),
             Err(e) => problems.push(problem(&t.file, e)),
         }

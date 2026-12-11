@@ -123,6 +123,7 @@ id = "noise"
 file = "noise.png"
 filter = "linear"          # optional: linear (default) or nearest
 wrap = "repeat"            # optional: repeat (default) or clamp
+# depth = 32               # optional: a texture_3d<f32> of 32 slices stacked top to bottom in the PNG
 
 [[lights]]                 # 256 at most: block_light_color's colour, the first entry that matches
 color = [0.3, 0.7, 1.0]    # each channel 0 to 4
@@ -323,6 +324,11 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
   `has_ceiling`, `min_y`, `world_height` and `logical_height`, and `darkness_factor`, the Darkness effect's
   strength without its pulse, times the Darkness Effect option (#21385). Only a pack whose files name them has
   them, so other packs' `Frame` is unchanged.
+- 2026-12-09: API 0.2 (addition, experimental): `[[textures]] depth = N` (2 to 256) makes the entry a
+  `texture_3d<f32>` of N slices, its PNG holding them stacked top to bottom, slice 0 first, so its height is N slices
+  of equal height. Its width and slice height are each at most 256 and its texels at most 16 MiB of RGBA8;
+  `horizon-shader check` refuses one that is not. The sampler wraps or clamps all three coordinates. Without `depth`
+  an entry is a `texture_2d<f32>` as before.
 - 2026-12-07: API 0.2 (fix, experimental): `frame.dimension` is where the camera is, as documented: 2 in a
   dimension a data pack or a mod adds, and 1 in the End with Horizon's sky off. Before, it followed which sky and
   lighting Horizon drew: 1 under an End sky, -1 under the Nether's lighting and 0 otherwise, so a mod's

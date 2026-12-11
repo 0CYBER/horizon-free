@@ -113,6 +113,10 @@ pub const MAX_MATERIALS: usize = 1024;
 /// `[[textures]]` a pack may declare, and the side of the largest.
 pub const MAX_TEXTURES: usize = 8;
 pub const MAX_TEXTURE_SIZE: u32 = 2048;
+/// A `[[textures]]` entry with `depth`: its width, slice height and depth are each at most this.
+pub const MAX_TEXTURE_3D_SIZE: u32 = 256;
+/// And its texels, RGBA8, at most this many bytes.
+pub const MAX_TEXTURE_3D_BYTES: u64 = 16 << 20;
 /// `[[lights]]` entries a manifest may declare.
 pub const MAX_LIGHTS: usize = 256;
 /// `[[entity_materials]]` entries a manifest may declare.
@@ -352,6 +356,9 @@ pub struct PackTexture {
     pub linear: bool,
     /// Coordinates outside 0..1 repeat the image (else they clamp to its edges).
     pub repeat: bool,
+    /// `depth = N`: a `texture_3d<f32>` of N slices, the PNG holding them stacked top to bottom
+    /// (slice 0 first); 1, without the key, for a `texture_2d<f32>`.
+    pub depth: u32,
 }
 
 /// `[[particle_lights]]`: `particles` (names, as `firefly` or `minecraft:firefly`) light what's
@@ -1250,11 +1257,21 @@ impl Manifest {
                 Some("clamp") => false,
                 Some(w) => return Err(err(format!("texture wrap {w:?}: repeat or clamp"))),
             };
+            let depth = match t.depth {
+                None => 1,
+                Some(d) if (2..=MAX_TEXTURE_3D_SIZE).contains(&d) => d,
+                Some(d) => {
+                    return Err(err(format!(
+                        "texture depth {d}: 2 to {MAX_TEXTURE_3D_SIZE} slices"
+                    )));
+                }
+            };
             textures.push(PackTexture {
                 id: t.id,
                 file: t.file,
                 linear,
                 repeat,
+                depth,
             });
         }
         // The entity stage reads the coloured lights and the shadow map as the material's does.
@@ -1802,6 +1819,8 @@ struct RawTexture {
     filter: Option<String>,
     #[serde(default)]
     wrap: Option<String>,
+    #[serde(default)]
+    depth: Option<u32>,
 }
 
 impl RawOption {

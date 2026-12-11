@@ -1935,8 +1935,13 @@ pub const TEXTURE_SAMPLER_BINDING: u32 = 24;
 pub fn texture_declarations(textures: &[crate::manifest::PackTexture]) -> String {
     let mut out = String::new();
     for (i, t) in textures.iter().enumerate() {
+        let ty = if t.depth > 1 {
+            "texture_3d"
+        } else {
+            "texture_2d"
+        };
         out += &format!(
-            "@group({GROUP}) @binding({}) var {}: texture_2d<f32>;\n\
+            "@group({GROUP}) @binding({}) var {}: {ty}<f32>;\n\
              @group({GROUP}) @binding({}) var {}_sampler: sampler;\n",
             TEXTURE_BINDING + i as u32,
             t.id,
