@@ -454,7 +454,7 @@ mod tests {
             });
             assert!(game.player_simulate_move(player, input(0.0, 0.0)).is_none());
             let dimension = game.dim.id().to_owned();
-            edit_guest(game, 12, |guest| guest.dimension = dimension);
+            edit_guest(game, 12, |guest| guest.dimension = dimension.into());
             edit_guest(game, 12, |guest| guest.vehicle = Some(500));
             assert!(game.player_simulate_move(player, input(0.0, 0.0)).is_none());
             edit_guest(game, 12, |guest| guest.vehicle = None);

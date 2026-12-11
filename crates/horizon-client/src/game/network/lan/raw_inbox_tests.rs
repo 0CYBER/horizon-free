@@ -50,7 +50,7 @@ fn guest_in_the_nether(game: &mut crate::game::Game<'_>) {
         .unwrap()
         .hub
         .guests
-        .update(gi, |g| g.dimension = Dim::Nether.id().to_owned());
+        .update(gi, |g| g.dimension = Dim::Nether.id().into());
 }
 
 #[test]

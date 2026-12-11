@@ -110,7 +110,7 @@ mod tests {
             let host = game.lan.as_mut().unwrap();
             let moved = host.hub.guests.connection_index(13).unwrap();
             host.hub.guests.update(moved, |guest| {
-                guest.dimension = "minecraft:the_nether".to_owned();
+                guest.dimension = "minecraft:the_nether".into();
             });
             assert_eq!(uuids(level.online_players(game)), Some(vec![99, 12]));
             assert_eq!(uuids(nether.online_players(game)), Some(vec![13]));
@@ -202,7 +202,7 @@ mod tests {
             let host = game.lan.as_mut().unwrap();
             let near = host.hub.guests.connection_index(12).unwrap();
             host.hub.guests.update(near, |g| {
-                g.dimension = "minecraft:the_nether".to_owned();
+                g.dimension = "minecraft:the_nether".into();
             });
             assert_eq!(
                 uuids(chunk.watchers(game)),

@@ -142,7 +142,7 @@ impl Game<'_> {
     fn payload_turn(&self, conn: u32) -> Option<crate::game::Dim> {
         let guest = self.lan.as_ref()?.hub.guest(conn)?;
         (guest.placed && !self.lan_guest_swaps.contains(&conn))
-            .then(|| crate::game::Dim::from_id(&guest.dimension))
+            .then(|| crate::game::Dim::from_name(guest.dimension))
     }
 }
 

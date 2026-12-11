@@ -36,7 +36,7 @@ fn a_player_in_another_level_neither_counts_hears_nor_wakes() {
                     } else {
                         "minecraft:the_nether"
                     }
-                    .to_owned();
+                    .into();
                     g.bed = Some([5, 64, 5]);
                     g.sleeping = true;
                     g.sleep_timer = 100;
@@ -82,7 +82,7 @@ fn a_record_sharing_the_uuid_in_another_level_is_not_woken_instead() {
                     } else {
                         "minecraft:overworld"
                     }
-                    .to_owned();
+                    .into();
                     g.uuid = 12;
                     g.bed = Some([5, 64, 5]);
                     g.sleeping = true;

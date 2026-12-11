@@ -273,10 +273,7 @@ impl GuestList {
         self.mark_written(index);
         let before = index_fields(&self.rows[index]);
         let registration = self.rows[index].attachments.registration();
-        let dimension = self
-            .residency
-            .as_ref()
-            .map(|(_, key)| DimensionBefore::of(&self.rows[index].dimension, *key));
+        let dimension = self.residency.as_ref().map(|_| self.rows[index].dimension);
         let released = self.rows[index].released;
         let edit = Edit {
             list: self,
@@ -689,7 +686,7 @@ struct Edit<'a> {
     before: (u32, u128, i32, bool),
     registration: Option<horizon_mod_runtime::attachments::AttachmentRegistration>,
     /// The row's dimension as the edit found it (None: the list has no residency to rebind).
-    dimension: Option<DimensionBefore>,
+    dimension: Option<horizon_core::LevelName>,
     released: bool,
     /// Whether the edit may have changed the name (false: `update_nameless`, which says it did not).
     rename: bool,
@@ -713,42 +710,6 @@ fn name_key(name: &str) -> u64 {
     }
     hash.write_usize(name.len());
     hash.finish()
-}
-/// A guest's dimension name as an edit found it, kept so the edit's end can tell whether the
-/// dimension changed without resolving a name to a key twice per edit (the key of a name is
-/// worked out from the name alone): a copy of a name that fits, else the key of a longer one.
-enum DimensionBefore {
-    Name {
-        len: u8,
-        bytes: [u8; INLINE_DIMENSION],
-    },
-    Key(mod_api::DimensionKey),
-}
-/// The longest dimension name [`DimensionBefore`] copies (`minecraft:the_nether` is 20 bytes).
-const INLINE_DIMENSION: usize = 48;
-impl DimensionBefore {
-    fn of(name: &str, key: fn(&str) -> mod_api::DimensionKey) -> Self {
-        if name.len() > INLINE_DIMENSION {
-            return Self::Key(key(name));
-        }
-        let mut bytes = [0; INLINE_DIMENSION];
-        bytes[..name.len()].copy_from_slice(name.as_bytes());
-        Self::Name {
-            len: name.len() as u8,
-            bytes,
-        }
-    }
-    /// Whether the key of `now` is not the key of the name taken: the same name has the same key.
-    fn changed(&self, now: &str, key: fn(&str) -> mod_api::DimensionKey) -> bool {
-        match self {
-            Self::Name { len, bytes } => {
-                let before = &bytes[..usize::from(*len)];
-                before != now.as_bytes()
-                    && std::str::from_utf8(before).map_or(true, |before| key(before) != key(now))
-            }
-            Self::Key(before) => *before != key(now),
-        }
-    }
 }
 fn index_fields(guest: &Guest) -> (u32, u128, i32, bool) {
     (
@@ -784,9 +745,11 @@ impl Drop for Edit<'_> {
             }
             self.list.rows[self.index].residency.renew();
         }
-        let dimension_changed = match (&self.dimension, &self.list.residency) {
+        // The key of a name is worked out from the name alone: the same name has the same key.
+        let dimension_changed = match (self.dimension, &self.list.residency) {
             (Some(before), Some((_, key))) => {
-                before.changed(&self.list.rows[self.index].dimension, *key)
+                let now = self.list.rows[self.index].dimension;
+                before != now && key(&before) != key(&now)
             }
             _ => false,
         };
@@ -1575,7 +1538,7 @@ mod tests {
         static KEY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
     /// The dimension key the residency tests bind: the nether and the end by name, a name longer
-    /// than any inline copy of it as the end too, the rest the overworld. Counts its calls.
+    /// than 64 bytes as the end too, the rest the overworld. Counts its calls.
     fn counted_key(id: &str) -> mod_api::DimensionKey {
         KEY_CALLS.with(|calls| calls.set(calls.get() + 1));
         match id {
@@ -1588,7 +1551,7 @@ mod tests {
 
     /// An edit that leaves a guest's dimension name as it was does not resolve the name to a key
     /// (a hundred thousand edits a tick at 6000 players), and one that changes it rebinds the
-    /// guest's residency to the new key: a short name, one past the inline copy, and back.
+    /// guest's residency to the new key: a short name, a long one, and back.
     #[test]
     fn an_edit_resolves_the_dimension_only_when_the_name_changed() {
         let journal = crate::join_seq::residency::Journal::default();
@@ -1601,10 +1564,13 @@ mod tests {
 
         KEY_CALLS.with(|calls| calls.set(0));
         list.update_all(|g| g.position[0] += 1.0);
-        list.update(3, |g| g.dimension = g.dimension.clone());
+        // The same name written again (a fresh handle of it, not a self-assignment).
+        list.update(3, |g| {
+            g.dimension = horizon_core::LevelName::new(g.dimension.as_str())
+        });
         list.update_where(
             |g| g.conn < 4,
-            |g| g.dimension = "minecraft:overworld".to_owned(),
+            |g| g.dimension = "minecraft:overworld".into(),
         );
         assert_eq!(KEY_CALLS.with(std::cell::Cell::get), 0);
 
@@ -1618,23 +1584,25 @@ mod tests {
 
         // The same name again, in a new string: no new key.
         KEY_CALLS.with(|calls| calls.set(0));
-        list.update(2, |g| g.dimension = "minecraft:the_nether".to_owned());
+        list.update(2, |g| {
+            g.dimension = String::from("minecraft:the_nether").into()
+        });
         assert_eq!(KEY_CALLS.with(std::cell::Cell::get), 0);
         assert_eq!(owner(&list, 2), mod_api::DimensionKey::NETHER);
 
-        // A name too long to copy: its key is kept instead, and a change is still seen.
+        // A long name: a change to and from it is still seen.
         let long = format!("pack:{}", "d".repeat(80));
-        list.update(4, |g| g.dimension = long.clone());
+        list.update(4, |g| g.dimension = long.as_str().into());
         assert_eq!(owner(&list, 4), mod_api::DimensionKey::END);
         list.update(4, |g| g.position[2] += 1.0);
         assert_eq!(owner(&list, 4), mod_api::DimensionKey::END);
         list.update(4, |g| g.dimension = "minecraft:overworld".into());
         assert_eq!(owner(&list, 4), mod_api::DimensionKey::OVERWORLD);
 
-        // Back from the nether, and into the end by an in-place edit of the same string.
-        list.update(2, |g| g.dimension.clear());
+        // Back from the nether, and into the end by a new value.
+        list.update(2, |g| g.dimension = "".into());
         assert_eq!(owner(&list, 2), mod_api::DimensionKey::OVERWORLD);
-        list.update(2, |g| g.dimension.push_str("minecraft:the_end"));
+        list.update(2, |g| g.dimension = "minecraft:the_end".into());
         assert_eq!(owner(&list, 2), mod_api::DimensionKey::END);
         check(&list);
     }

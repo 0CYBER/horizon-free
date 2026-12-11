@@ -348,7 +348,7 @@ pub(super) fn guest_within_entity_range(
 fn building_player(g: &horizon_client::lan::guest::Guest) -> BuildingPlayer {
     BuildingPlayer {
         conn: Some(g.conn),
-        dimension: Dim::from_id(&g.dimension),
+        dimension: Dim::from_name(g.dimension),
         bounds: (g.participates_in_player_simulation()
             && g.placed
             && g.loaded

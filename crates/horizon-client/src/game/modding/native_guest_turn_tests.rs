@@ -93,7 +93,7 @@ fn player_dimensions_validate_identity_on_both_server_roles() {
                 .unwrap()
                 .hub
                 .update_guest(12, |guest| {
-                    guest.dimension = "minecraft:overworld".to_owned();
+                    guest.dimension = "minecraft:overworld".into();
                 })
                 .unwrap();
             let player = game.player(12).unwrap();
@@ -135,7 +135,7 @@ fn player_dimensions_validate_identity_on_both_server_roles() {
                 .unwrap()
                 .hub
                 .update_guest(12, |guest| {
-                    guest.dimension = "minecraft:the_nether".to_owned();
+                    guest.dimension = "minecraft:the_nether".into();
                 })
                 .unwrap();
             assert_eq!(
@@ -151,7 +151,7 @@ fn player_dimensions_validate_identity_on_both_server_roles() {
                 .unwrap()
                 .hub
                 .update_guest(12, |guest| {
-                    guest.dimension = "test:pocket".to_owned();
+                    guest.dimension = "test:pocket".into();
                 })
                 .unwrap();
             assert_eq!(
@@ -1044,7 +1044,7 @@ fn level_players_exclude_guests_in_other_levels() {
         let host = game.lan.as_mut().unwrap();
         let elsewhere = host.hub.guests.connection_index(13).unwrap();
         host.hub.guests.update(elsewhere, |guest| {
-            guest.dimension = "minecraft:the_nether".to_owned();
+            guest.dimension = "minecraft:the_nether".into();
         });
         assert_eq!(level_uuids(game), [99, 12]);
         game.as_guest(12, |game| assert_eq!(level_uuids(game), [12]))
@@ -1649,7 +1649,7 @@ fn run_command_refuses_a_player_whose_level_is_parked() {
                 .as_mut()
                 .unwrap()
                 .hub
-                .update_guest(13, |guest| guest.dimension = dimension.to_owned())
+                .update_guest(13, |guest| guest.dimension = dimension.into())
                 .unwrap();
         };
         let has_stick = |game: &mut super::Game<'_>| {

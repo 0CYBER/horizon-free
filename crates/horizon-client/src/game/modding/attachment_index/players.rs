@@ -22,7 +22,7 @@ impl Game<'_> {
         if !guest.placed || !guest.participates_online() {
             return;
         }
-        let dim = Dim::from_id(&guest.dimension);
+        let dim = Dim::from_name(guest.dimension);
         let uuid = guest.uuid;
         let holder = AttachmentHolder::Player(mod_api::__private::game::player_ref(
             EntityRef::new(epoch, guest.entity_id as u32),

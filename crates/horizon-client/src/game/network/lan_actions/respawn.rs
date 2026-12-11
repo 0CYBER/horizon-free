@@ -105,7 +105,7 @@ impl Game<'_> {
         };
         let rotation = decision.map(|d| [d.to.yaw, d.to.pitch]);
         let back = self.dim;
-        let left = crate::game::Dim::from_id(&host.hub.guests[i].dimension);
+        let left = crate::game::Dim::from_name(host.hub.guests[i].dimension);
         let away = server && host.hub.guests[i].dimension != level.id();
         if server {
             self.server_trips.retain(|t| !t.is(conn));
@@ -380,7 +380,10 @@ impl Game<'_> {
         if g.health <= 0.0 && !g.dead {
             host.hub.guests.update(gi, |g| {
                 g.dead = true;
-                g.last_death = Some((g.dimension.clone(), g.position.map(|v| v.floor() as i32)));
+                g.last_death = Some((
+                    g.dimension.to_string(),
+                    g.position.map(|v| v.floor() as i32),
+                ));
             });
             let g = &host.hub.guests[gi];
             let (id, at) = (g.entity_id, g.position);

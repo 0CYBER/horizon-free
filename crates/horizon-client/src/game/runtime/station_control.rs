@@ -90,7 +90,7 @@ impl Game<'_> {
             .and_then(|host| host.hub.guests.iter().find(|g| g.uuid == owner && g.placed))
             .ok_or("the world's owner is not in the world yet")?;
         let conn = guest.conn;
-        let dimension = super::Dim::from_id(&guest.dimension);
+        let dimension = super::Dim::from_name(guest.dimension);
         let result = self.in_owner_level(|game| {
             if game.dim != dimension {
                 return Err("could not enter the owner's level".into());

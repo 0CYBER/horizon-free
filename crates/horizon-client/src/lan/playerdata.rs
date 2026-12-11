@@ -367,7 +367,7 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
     });
     guest.saved_vehicle = level.root_vehicle;
     guest.recipe_book = level.recipe_book.clone();
-    guest.dimension = level.dimension.clone();
+    guest.dimension = level.dimension.as_str().into();
     if level.ender_items.len() == 27 {
         guest.ender_items = level
             .ender_items
@@ -719,7 +719,7 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
         .as_ref()
         .map(|p| p.spawn_extra_particles_on_fall);
     level.position = Some(guest.position);
-    level.dimension = guest.dimension.clone();
+    level.dimension = guest.dimension.to_string();
     level.rotation = [guest.yaw, guest.pitch];
     level.health = guest.health;
     level.absorption = guest

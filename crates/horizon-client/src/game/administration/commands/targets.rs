@@ -13,7 +13,7 @@ impl Game<'_> {
             _ => None,
         };
         conn.and_then(|c| self.command_guest(c))
-            .map_or(self.dim, |g| Dim::from_id(&g.dimension))
+            .map_or(self.dim, |g| Dim::from_name(g.dimension))
     }
     /// Whether `t` is currently in spectator mode (`ServerPlayer.isSpectator`).
     pub(in crate::game) fn target_spectator(&self, t: Target) -> bool {

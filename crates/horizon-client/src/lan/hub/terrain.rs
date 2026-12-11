@@ -260,7 +260,7 @@ impl Hub {
     fn forget_terrain(&mut self, i: usize, matches: impl Fn(Column) -> bool) {
         let dimension = &self.config.dimension;
         self.guests.update(i, |g| {
-            if &g.dimension == dimension {
+            if g.dimension == *dimension {
                 let forget: Vec<_> = g
                     .sent_chunks
                     .iter()

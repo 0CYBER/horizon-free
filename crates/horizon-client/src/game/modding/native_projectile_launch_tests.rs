@@ -170,7 +170,7 @@ fn owner_launch_reports_explicit_guest_to_launch_listeners() {
                 .unwrap()
                 .hub
                 .update_guest(12, |guest| {
-                    guest.dimension = "minecraft:the_nether".to_owned();
+                    guest.dimension = "minecraft:the_nether".into();
                 })
                 .unwrap();
             let count = game.creatures.projectiles.len();

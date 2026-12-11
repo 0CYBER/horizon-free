@@ -55,6 +55,16 @@ impl Dim {
             _ => Self::extra(id).unwrap_or(Self::Overworld),
         }
     }
+    /// [`Self::from_id`] of an interned level name (a player's `Guest::dimension`): vanilla's three by
+    /// their fixed ids, without comparing text; any other name as `from_id` finds it.
+    pub fn from_name(name: horizon_core::LevelName) -> Self {
+        match name.vanilla_index() {
+            Some(0) => Self::Overworld,
+            Some(1) => Self::Nether,
+            Some(2) => Self::End,
+            _ => Self::from_id(name.as_str()),
+        }
+    }
     /// `Level.getSeaLevel` of the level: the sea level its noise settings give a mod's level, else
     /// the built-in level's.
     pub fn sea_level(self) -> i32 {
@@ -161,5 +171,24 @@ impl Dim {
             .write()
             .unwrap()
             .retain(|key| mod_api::__private::dimension_id(*key) != Some(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Dim;
+
+    #[test]
+    fn a_level_name_resolves_as_its_text_does() {
+        for id in [
+            "minecraft:overworld",
+            "minecraft:the_nether",
+            "minecraft:the_end",
+            "test:unknown",
+            "",
+        ] {
+            let name = horizon_core::LevelName::new(id);
+            assert_eq!(Dim::from_name(name), Dim::from_id(id), "{id:?}");
+        }
     }
 }

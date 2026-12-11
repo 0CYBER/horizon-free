@@ -325,7 +325,7 @@ mod tests {
         let dimension = game.dim.id().to_owned();
         let mut receivers = listen(game, ["horizon", "horizon"]);
         game.lan.as_mut().unwrap().hub.guests.update_all(|g| {
-            g.dimension = dimension.clone();
+            g.dimension = dimension.as_str().into();
             g.loaded = true;
             g.load_timeout = 0;
             g.center = Some((0, 0));

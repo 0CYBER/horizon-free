@@ -1311,7 +1311,7 @@ mod tests {
                 .block_entities
                 .insert((0, 64, 0), BlockEntity::Chest(vec![None; 27]));
             let dimension = game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
-                std::mem::replace(&mut guest.dimension, "minecraft:the_nether".to_owned())
+                std::mem::replace(&mut guest.dimension, "minecraft:the_nether".into())
             });
             assert!(!player.open_menu(game, chest).unwrap());
             {

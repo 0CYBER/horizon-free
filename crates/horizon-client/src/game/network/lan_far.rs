@@ -47,7 +47,7 @@ impl Game<'_> {
             let guests = &host.hub.guests;
             far.retain(|c| guests.iter().any(|g| g.conn == c));
         }
-        let dim = Dim::from_id(&guest.dimension);
+        let dim = Dim::from_name(guest.dimension);
         let position = guest.position;
         let protected = host.hub.terrain_protected(conn, &guest.dimension);
         let source = if protected {

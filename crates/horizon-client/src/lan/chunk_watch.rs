@@ -87,7 +87,7 @@ impl ChunkWatchLog {
         match self.runs.last_mut() {
             Some(run) if run.dimension == g.dimension => run.watches.push(watch),
             _ => self.runs.push(LevelWatches {
-                dimension: g.dimension.clone(),
+                dimension: g.dimension.to_string(),
                 watches: vec![watch],
             }),
         }

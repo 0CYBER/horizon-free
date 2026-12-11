@@ -1,7 +1,7 @@
 //! `/tp`'s wake-up: `ServerPlayer.teleportTo` wakes a sleeper before the move,
 //! and a relative destination then moves from where the wake left them.
-use crate::game::native_entity_refs::tests::{bind_local_player, with_game};
 use crate::game::Game;
+use crate::game::native_entity_refs::tests::{bind_local_player, with_game};
 use horizon_client::{chunk::Chunk, motion::PlayerMotion};
 use horizon_core::geometry::Vec3;
 use std::sync::Arc;

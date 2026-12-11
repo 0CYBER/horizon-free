@@ -21,7 +21,7 @@ impl Game<'_> {
             .lan
             .as_ref()
             .and_then(|host| host.hub.online_players().find(|g| g.uuid == uuid))
-            .map(|g| g.dimension.clone())
+            .map(|g| g.dimension.to_string())
             .filter(|dimension| dimension == "minecraft:overworld")
         else {
             return false;
@@ -78,7 +78,7 @@ mod tests {
                 .unwrap()
                 .hub
                 .guests
-                .update(0, |g| g.dimension = "minecraft:the_nether".to_owned());
+                .update(0, |g| g.dimension = "minecraft:the_nether".into());
             let sent: Vec<_> = game
                 .as_guest(12, |game| {
                     assert!(!game.player_set_compass_target(a, [5, 70, -9]));

@@ -71,7 +71,7 @@ fn a_respawn_keeps_a_players_own_weather_and_time_only_in_the_same_level() {
         });
     };
     own(&mut hub);
-    let here = hub.guests[0].dimension.clone();
+    let here = hub.guests[0].dimension;
     sent(&rx);
     hub.respawn(0, [0.5, 64.0, 0.5], None, &ctx);
     let (weather, clocks) = sent(&rx);
@@ -94,7 +94,7 @@ fn a_respawn_keeps_a_players_own_weather_and_time_only_in_the_same_level() {
     // A respawn into another level than the one the player was in.
     own(&mut hub);
     hub.guests
-        .update(0, |g| g.dimension = "minecraft:the_nether".to_owned());
+        .update(0, |g| g.dimension = "minecraft:the_nether".into());
     assert_ne!(here, "minecraft:the_nether");
     sent(&rx);
     hub.respawn(0, [0.5, 64.0, 0.5], None, &ctx);

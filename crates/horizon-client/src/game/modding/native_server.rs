@@ -525,7 +525,7 @@ impl Game<'_> {
         let host = self.lan.as_mut()?;
         let conn = host.hub.lan.shared.next_id()?;
         let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
-        guest.dimension = level.dimension_id().to_owned();
+        guest.dimension = level.dimension_id().into();
         host.hub.guests.push(guest);
         host.play
             .insert(conn, super::lan_actions::GuestPlay::default());
@@ -1250,14 +1250,14 @@ impl Game<'_> {
             let dim = match self.lan_acting {
                 Some(conn) => {
                     let g = self.command_guest(conn)?;
-                    Dim::from_id(&g.dimension).key()
+                    Dim::from_name(g.dimension).key()
                 }
                 None => self.dim.key(),
             };
             return Some(dim);
         }
         if let Some(guest) = self.online_player_record(player) {
-            return Some(Dim::from_id(&guest.dimension).key());
+            return Some(Dim::from_name(guest.dimension).key());
         }
         if self.serving.is_some()
             && self.player(player.uuid()) == Some(player)
@@ -6754,7 +6754,7 @@ mod player_rule_tests {
     fn in_this_level(game: &mut Game<'_>) {
         let level = game.dim.id().to_owned();
         game.lan.as_mut().unwrap().hub.guests.update_all(|g| {
-            g.dimension = level.clone();
+            g.dimension = level.as_str().into();
         });
     }
 

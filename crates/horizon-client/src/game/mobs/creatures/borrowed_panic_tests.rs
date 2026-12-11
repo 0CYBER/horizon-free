@@ -340,7 +340,7 @@ fn run_output(family: Family, output: Output) {
                         let host = game.lan.as_mut().unwrap();
                         for i in 0..host.hub.guests.len() {
                             host.hub.guests.update(i, |g| {
-                                g.dimension = dim.id().to_owned();
+                                g.dimension = dim.id().into();
                                 g.position = if g.conn == 12 {
                                     [1.5, 80.0, 0.5]
                                 } else {

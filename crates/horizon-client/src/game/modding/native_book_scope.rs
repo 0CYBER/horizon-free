@@ -75,7 +75,7 @@ impl Game<'_> {
             uuid: g.uuid,
             entity_id: g.entity_id,
             placed_at: g.placed_at,
-            dimension: g.dimension.clone(),
+            dimension: g.dimension.to_string(),
             instance: g.menu_generation,
             window,
             kind: t,

@@ -1365,11 +1365,11 @@ impl Game<'_> {
             .guests
             .iter()
             .find(|g| g.placed && g.conn != own && g.uuid == uuid)
-            .map(|g| (g.position, g.yaw, g.pitch, Dim::from_id(&g.dimension)));
+            .map(|g| (g.position, g.yaw, g.pitch, Dim::from_name(g.dimension)));
         let Some((at, yaw, pitch, dim)) = target else {
             return;
         };
-        if Dim::from_id(&host.hub.guests[gi].dimension) != dim {
+        if Dim::from_name(host.hub.guests[gi].dimension) != dim {
             if !self.server_player_travel_allowed(
                 own,
                 dim,
@@ -1389,7 +1389,7 @@ impl Game<'_> {
         }
         let (uuid, name, from, dimension) = {
             let g = &host.hub.guests[gi];
-            (g.uuid, g.name.clone(), g.position, g.dimension.clone())
+            (g.uuid, g.name.clone(), g.position, g.dimension)
         };
         host.hub.guests.update(gi, |g| {
             (g.yaw, g.pitch) = (yaw, pitch);

@@ -486,7 +486,7 @@ mod tests {
                     10,
                 );
                 guest.placed = true;
-                guest.dimension = game.dim.id().to_owned();
+                guest.dimension = game.dim.id().into();
                 game.lan.as_mut().unwrap().hub.guests.push(guest);
                 rx
             };

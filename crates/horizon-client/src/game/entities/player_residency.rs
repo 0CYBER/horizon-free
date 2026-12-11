@@ -203,7 +203,7 @@ impl Game<'_> {
                     .map(|at| (at.owner, at.source))
                     .unwrap_or((
                         Owner {
-                            dimension: super::Dim::from_id(&guest.dimension).key(),
+                            dimension: super::Dim::from_name(guest.dimension).key(),
                             kind: Kind::Hook,
                         },
                         Source::Hook { caster: Some(conn) },

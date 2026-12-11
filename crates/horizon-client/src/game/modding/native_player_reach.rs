@@ -195,7 +195,7 @@ mod tests {
                 10,
             );
             guest.placed = true;
-            guest.dimension = "minecraft:the_nether".to_owned();
+            guest.dimension = "minecraft:the_nether".into();
             game.lan.as_mut().unwrap().hub.guests.push(guest);
             game.reset_entity_residency();
             let nether = game.entity(777).unwrap();

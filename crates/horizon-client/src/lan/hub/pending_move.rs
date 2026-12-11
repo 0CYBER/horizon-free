@@ -94,7 +94,7 @@ pub struct PendingMove {
     pub since: u64,
     /// The guest's teleport counter and level then: a teleport or a level change since drops it.
     pub teleports: i32,
-    pub dimension: String,
+    pub dimension: horizon_core::LevelName,
     /// The last reported location when it was held: what the hook is told it moves from.
     pub from: ([f64; 3], [f32; 2]),
     /// The hub paused the guest's turn for the ruling already (once: a report nobody rules on does
@@ -144,7 +144,7 @@ impl Hub {
             let (since, conn) = (self.ticks, self.guests[i].conn);
             let (teleports, dimension) = {
                 let g = &self.guests[i];
-                (g.teleport_counter, g.dimension.clone())
+                (g.teleport_counter, g.dimension)
             };
             let held = PendingMove {
                 report: m,

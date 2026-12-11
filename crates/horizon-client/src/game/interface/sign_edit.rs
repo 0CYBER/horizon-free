@@ -659,7 +659,7 @@ impl Game<'_> {
             .lan
             .as_ref()
             .and_then(|host| host.hub.guest(conn))
-            .map(|g| (g.uuid, g.name.clone(), g.dimension.clone()))
+            .map(|g| (g.uuid, g.name.clone(), g.dimension))
         {
             let mut lines = p.lines.to_vec();
             let mut cancel = false;

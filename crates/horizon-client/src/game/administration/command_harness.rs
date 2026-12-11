@@ -90,7 +90,7 @@ impl Game<'_> {
         let Some(guest) = guest else {
             return Err("command harness: owner is not connected".into());
         };
-        let (conn, dim, back) = (guest.conn, super::Dim::from_id(&guest.dimension), self.dim);
+        let (conn, dim, back) = (guest.conn, super::Dim::from_name(guest.dimension), self.dim);
         self.enter_level(dim)?;
         let swap = self
             .enter_guest_in_dimension(conn, back)

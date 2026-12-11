@@ -53,7 +53,7 @@ impl Game<'_> {
             token,
             uuid: guest.uuid,
             position: guest.position,
-            dimension: guest.dimension.clone(),
+            dimension: guest.dimension.to_string(),
             level: self.level(&guest.dimension),
             inventory: guest.inventory.clone(),
             armor: guest.armor.clone(),
@@ -452,7 +452,7 @@ mod tests {
                 );
                 let host = game.lan.as_mut().unwrap();
                 host.hub.guests.update(0, |guest| {
-                    guest.dimension = dimension.id().to_owned();
+                    guest.dimension = dimension.id().into();
                     guest.position = [7.0, 64.0, -9.0];
                     guest.dead = death;
                     guest.health = if death { 0.0 } else { 13.0 };

@@ -381,7 +381,7 @@ struct Kept {
         Vec<String>,
         horizon_mod_runtime::attachments::Attachments,
     )>,
-    dimension: String,
+    dimension: horizon_core::LevelName,
 }
 
 impl Kept {
@@ -439,7 +439,7 @@ impl Kept {
                     horizon_mod_runtime::attachments::Attachments::clone(&g.attachments),
                 )
             }),
-            dimension: g.dimension.clone(),
+            dimension: g.dimension,
         }
     }
 
@@ -580,6 +580,11 @@ pub fn import_player(
                 hub.guests[i].dimension
             ));
         }
+    }
+    // Without a position the record's dimension is discarded (`Kept` puts the held one back
+    // below), so it must not reach `apply`, which would intern its name for the process's life.
+    if !request.parts.contains(&"position") {
+        level.dimension.clear();
     }
     let kept = Kept::of(&hub.guests[i], &request.parts);
     // `apply` fills the slots a record holds and leaves the others as they are, which is right

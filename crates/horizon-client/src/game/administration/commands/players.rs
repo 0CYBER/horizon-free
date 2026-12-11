@@ -303,7 +303,7 @@ impl Game<'_> {
             .as_ref()?
             .hub
             .guest(conn)
-            .map(|g| super::super::Dim::from_id(&g.dimension));
+            .map(|g| super::super::Dim::from_name(g.dimension));
         if let Some(dim) = theirs.filter(|d| *d != back)
             && let Err(e) = self.enter_level(dim)
         {

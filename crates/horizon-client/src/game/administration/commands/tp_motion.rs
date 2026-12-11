@@ -41,11 +41,7 @@ fn woken(destination: Vec3, relative: [bool; 3], stood: Option<Vec3>, was: Optio
         return destination;
     };
     let axis = |keep: bool, to: f64, stood: f64, was: f64| {
-        if keep {
-            to + (stood - was)
-        } else {
-            to
-        }
+        if keep { to + (stood - was) } else { to }
     };
     Vec3::new(
         axis(relative[0], destination.x, stood.x, was.x),

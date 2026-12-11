@@ -1717,7 +1717,7 @@ impl Hub {
         guest.joined_tick = self.ticks;
         guest.position = ctx.spawn;
         guest.previous_position = ctx.spawn;
-        guest.dimension = self.config.dimension.clone();
+        guest.dimension = self.config.dimension.as_str().into();
         if let Some(ac) = self.anticheat.as_deref_mut() {
             ac.admitted(&mut guest, self.ticks);
         }
@@ -5721,7 +5721,7 @@ impl Hub {
                 g.time_override = None;
             }
             // PlayerList.respawn: into the level in place (the respawn level).
-            g.dimension = self.config.dimension.clone();
+            g.dimension = self.config.dimension.as_str().into();
             // A new player: a mod's collision exclusions were the dead one's (arismoko/horizon#3717),
             // and so were the blocks told under its ground claims.
             g.collision_exclusions.clear();
@@ -5921,11 +5921,11 @@ impl Hub {
         if self.guests[i].replay.is_some() {
             self.replay_dropped(i);
         }
-        let left = self.guests[i].dimension.clone();
+        let left = self.guests[i].dimension;
         self.guests.update(i, |g| {
             // Out of the old level with its chunks (ChunkMap.removeEntity).
             super::chunk_watch::unwatch_all(&mut self.chunk_watches, g);
-            g.dimension = self.config.dimension.clone();
+            g.dimension = self.config.dimension.as_str().into();
             g.level_entered = self.ticks;
             // A mod's collision exclusions were the old level's (arismoko/horizon#3717).
             g.collision_exclusions.clear();

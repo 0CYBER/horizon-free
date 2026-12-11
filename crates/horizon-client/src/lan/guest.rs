@@ -655,7 +655,9 @@ pub struct Guest {
     pub abilities: super::abilities::PlayerAbilities,
     /// The level the player is in (`ServerPlayer.level().dimension()`): the
     /// hub's level passes only reach the players in theirs.
-    pub dimension: String,
+    /// Interned (`horizon_core::LevelName`): it reads as a `str`, and comparing two players' levels
+    /// compares two ids, not two heap strings, on the per-player passes of a crowd.
+    pub dimension: horizon_core::LevelName,
     /// The open block container, if any.
     pub menu: Option<super::menu::Menu>,
     pub next_window: i32,
