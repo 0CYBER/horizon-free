@@ -317,7 +317,7 @@ pub struct App {
     hub_buckets: Mutex<hub::HashedBuckets>,
     /// The hub's bug reports, per hashed address.
     hub_post_buckets: Mutex<hub::HashedBuckets>,
-    /// Reports queued today, per kind and hashed address: (day, count).
+    /// Reports queued today, per kind and hashed address (its own day, rolled).
     reports_sent: Mutex<intake::ReportsSent>,
     /// `GET /hub/votes`'s answer and when it was made.
     votes_cache: Mutex<Option<(Instant, String)>>,

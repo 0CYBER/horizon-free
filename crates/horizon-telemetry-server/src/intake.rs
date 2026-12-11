@@ -97,15 +97,15 @@ impl Store {
         )
     }
 
-    /// Queues an entry: its id, and its issue when the same text already came in since `since` and was
-    /// opened (a double click, a form sent twice).
-    pub fn enqueue(
-        &mut self,
+    /// The entry the same text already queued since `since`, if any: its id, and its issue when
+    /// opened. `receive` asks before charging a sender's daily count, so a resubmission of a
+    /// report already queued counts for nothing.
+    pub(crate) fn find_same(
+        &self,
         kind: &str,
-        day: u32,
         since: u32,
         body: &Map<String, Value>,
-    ) -> rusqlite::Result<(i64, Option<String>)> {
+    ) -> rusqlite::Result<Option<(i64, Option<String>)>> {
         let body = Value::Object(body.clone()).to_string();
         let same = self
             .db
@@ -116,10 +116,25 @@ impl Store {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
             });
         match same {
-            Ok((id, issue)) => return Ok((id, Some(issue).filter(|i| !i.is_empty()))),
-            Err(rusqlite::Error::QueryReturnedNoRows) => {}
-            Err(e) => return Err(e),
+            Ok((id, issue)) => Ok(Some((id, Some(issue).filter(|i| !i.is_empty())))),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e),
         }
+    }
+
+    /// Queues an entry: its id, and its issue when the same text already came in since `since` and was
+    /// opened (a double click, a form sent twice).
+    pub fn enqueue(
+        &mut self,
+        kind: &str,
+        day: u32,
+        since: u32,
+        body: &Map<String, Value>,
+    ) -> rusqlite::Result<(i64, Option<String>)> {
+        if let Some(same) = self.find_same(kind, since, body)? {
+            return Ok(same);
+        }
+        let body = Value::Object(body.clone()).to_string();
         self.db.execute(
             "INSERT INTO hub_queue (kind, day, created, body) VALUES (?1, ?2, ?3, ?4)",
             params![kind, day, utc_now(), body],
@@ -192,26 +207,40 @@ impl App {
         )
     }
 
-    /// Counts one report of `kind` from `address` today; false when it has sent
-    /// `reports_per_address_per_day` already. The map holds today's senders only, at most
-    /// [`crate::MAX_BUCKETS`] of them: past that, new ones are turned away until tomorrow.
-    fn report_sent(&self, kind: &'static str, address: u64, today: u32) -> bool {
+    /// Takes one of `address`'s reports of `kind` for today; false when it has sent
+    /// `reports_per_address_per_day` already, or the map (today's senders only, at most
+    /// [`crate::MAX_BUCKETS`] of them) has no room for a new sender. The day rolls in O(1):
+    /// a new day clears the map once, so no scan of it ever runs under the store lock.
+    /// Callers charge only a report they are about to queue, and give the charge back
+    /// ([`App::uncharge_report`]) when queueing fails.
+    fn charge_report(&self, kind: &'static str, address: u64, today: u32) -> bool {
         let mut sent = self.reports_sent.lock().unwrap_or_else(|e| e.into_inner());
-        if sent.len() >= crate::MAX_BUCKETS && !sent.contains_key(&(kind, address)) {
-            sent.retain(|_, (day, _)| *day == today);
-            if sent.len() >= crate::MAX_BUCKETS {
-                return false;
-            }
-        }
-        let (day, count) = sent.entry((kind, address)).or_insert((today, 0));
-        if *day != today {
-            (*day, *count) = (today, 0);
-        }
-        if *count >= self.config.reports_per_address_per_day {
+        sent.roll(today);
+        let counts = &mut sent.counts;
+        let count = counts.get(&(kind, address)).copied().unwrap_or(0);
+        if count >= self.config.reports_per_address_per_day {
             return false;
         }
-        *count += 1;
+        if counts.len() >= crate::MAX_BUCKETS && !counts.contains_key(&(kind, address)) {
+            return false;
+        }
+        *counts.entry((kind, address)).or_insert(0) += 1;
         true
+    }
+
+    /// Gives back a [`App::charge_report`] whose queueing failed, so a store error costs the
+    /// sender nothing.
+    fn uncharge_report(&self, kind: &'static str, address: u64, today: u32) {
+        let mut sent = self.reports_sent.lock().unwrap_or_else(|e| e.into_inner());
+        if sent.day != today {
+            return;
+        }
+        if let Some(count) = sent.counts.get_mut(&(kind, address)) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                sent.counts.remove(&(kind, address));
+            }
+        }
     }
 
     /// Forgets the report counts of earlier days (`maintain`).
@@ -220,7 +249,7 @@ impl App {
         self.reports_sent
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, (day, _)| *day == today);
+            .roll(today);
     }
 
     /// Opens the reports whose issue isn't open yet (the upkeep calls it off the async workers; it blocks).
@@ -272,8 +301,22 @@ fn issue_for(kind: &str, fields: &Map<String, Value>) -> github::Issue {
     }
 }
 
-/// Reports queued today, by (kind, hashed address): (day, count).
-pub(crate) type ReportsSent = std::collections::HashMap<(&'static str, u64), (u32, u32)>;
+/// Reports queued today, by (kind, hashed address). Only one day's counts are held: rolling
+/// to a new day clears them, so stale days never share the map with today's.
+#[derive(Default)]
+pub(crate) struct ReportsSent {
+    day: u32,
+    counts: std::collections::HashMap<(&'static str, u64), u32>,
+}
+
+impl ReportsSent {
+    fn roll(&mut self, today: u32) {
+        if self.day != today {
+            self.day = today;
+            self.counts.clear();
+        }
+    }
+}
 
 /// Whose daily cap a refused report is over.
 enum Full {
@@ -327,10 +370,25 @@ async fn receive(app: &Arc<App>, req: Request, intake: &Intake) -> Result<Receiv
         if store.queued_on(&kind_owned, today).unwrap_or(u32::MAX) >= per_day {
             return Err(Full::Everyone);
         }
-        if !app.report_sent(kind, address, today) {
+        let since = today.saturating_sub(1);
+        // A report already queued (a double click, a retry) is answered with the existing
+        // entry and charged to nobody: only a report that will be newly queued spends the
+        // sender's count, and a failed queueing gives it back.
+        if store
+            .find_same(&kind_owned, since, &queued)
+            .unwrap_or_default()
+            .is_some()
+        {
+            return Ok(store.enqueue(&kind_owned, today, since, &queued));
+        }
+        if !app.charge_report(kind, address, today) {
             return Err(Full::Address);
         }
-        Ok(store.enqueue(&kind_owned, today, today.saturating_sub(1), &queued))
+        let enqueued = store.enqueue(&kind_owned, today, since, &queued);
+        if enqueued.is_err() {
+            app.uncharge_report(kind, address, today);
+        }
+        Ok(enqueued)
     })
     .await
     .map_err(|_| no(StatusCode::SERVICE_UNAVAILABLE, "try again later"))?;
