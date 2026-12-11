@@ -5106,13 +5106,16 @@ impl Renderer {
         // HORIZON_GPU_CULL=0 turns occlusion culling off, `all` culls every
         // frame however few its draws and little it hides, `shader` tests in
         // the fragment shader (`InShader`), `early` forces early-depth box
-        // rasterization (`Early`) where supported (A/B checks).
+        // rasterization (`Early`), `compute` forces Hi-Z compute (`Compute`).
         let cull_env = std::env::var("HORIZON_GPU_CULL");
         let adapter_info = adapter.get_info();
         let cull = cull::Cull::supported(&adapter, &device)
             .filter(|_| occlusion_culling_requested(&adapter_info, cull_env.as_deref().ok()))
             .map(|depth_test| match cull_env.as_deref() {
                 Ok("shader") => cull::DepthTest::InShader,
+                Ok("compute") if cull::compute_hiz_supported(&adapter, &device) => {
+                    cull::DepthTest::Compute
+                }
                 Ok("early")
                     if device
                         .features()

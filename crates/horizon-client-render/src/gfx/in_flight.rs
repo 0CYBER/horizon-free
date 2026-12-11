@@ -4,6 +4,14 @@
 
 use super::{Renderer, ScreenshotRequest, copy_frame, submit};
 
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        // `surface` is declared before `queue` in `Renderer`: drain any in-flight
+        // submission/present on the submit thread before `surface` destroys the swapchain.
+        self.queue.wait();
+    }
+}
+
 impl Renderer {
     /// The frame's readbacks to start right after its submission (on the submit thread when
     /// the frame goes there): occlusion culling's results (`cull`) and GPU culling's

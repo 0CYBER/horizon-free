@@ -979,6 +979,11 @@ impl<'a> SwapchainSubmissionSemaphoreGuard for NativeSwapchainSubmissionSemaphor
     }
 }
 
+/// Default policy for [`acquire_on_cpu`] when `HORIZON_ACQUIRE_FENCE` is not set.
+fn acquire_on_cpu_default(vendor_id: u32, wayland: bool, mode: wgt::PresentMode) -> bool {
+    wayland && vendor_id == crate::auxil::db::nvidia::VENDOR && mode != wgt::PresentMode::Immediate
+}
+
 /// Whether this swapchain's acquires are also waited for on the CPU (an acquire fence), not only
 /// on the GPU (the acquire semaphore). On NVIDIA's Linux driver under KDE Wayland, with the screen
 /// being captured, a submission that waited on the GPU for an image the compositor still held kept
@@ -992,10 +997,39 @@ fn acquire_on_cpu(vendor_id: u32, wayland: bool, mode: wgt::PresentMode) -> bool
     match std::env::var("HORIZON_ACQUIRE_FENCE").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
-        _ => {
-            wayland
-                && vendor_id == crate::auxil::db::nvidia::VENDOR
-                && mode != wgt::PresentMode::Immediate
-        }
+        _ => acquire_on_cpu_default(vendor_id, wayland, mode),
+    }
+}
+
+#[cfg(test)]
+mod acquire_fence_tests {
+    use super::acquire_on_cpu_default;
+
+    #[test]
+    fn nvidia_wayland_acquire_fence_applies_in_every_mode_but_immediate() {
+        let nvidia = crate::auxil::db::nvidia::VENDOR;
+        let amd = crate::auxil::db::amd::VENDOR;
+        assert!(acquire_on_cpu_default(nvidia, true, wgt::PresentMode::Fifo));
+        assert!(acquire_on_cpu_default(
+            nvidia,
+            true,
+            wgt::PresentMode::FifoRelaxed
+        ));
+        assert!(acquire_on_cpu_default(
+            nvidia,
+            true,
+            wgt::PresentMode::Mailbox
+        ));
+        assert!(!acquire_on_cpu_default(
+            nvidia,
+            true,
+            wgt::PresentMode::Immediate
+        ));
+        assert!(!acquire_on_cpu_default(
+            nvidia,
+            false,
+            wgt::PresentMode::Fifo
+        ));
+        assert!(!acquire_on_cpu_default(amd, true, wgt::PresentMode::Fifo));
     }
 }
