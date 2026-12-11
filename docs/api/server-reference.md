@@ -143,7 +143,7 @@ Any other server.properties key, spelled as vanilla spells it, for example: spaw
 | Key | Default | In `server.properties` | What it does |
 | --- | --- | --- | --- |
 | `bind` | `"127.0.0.1:8130"` |  | the web panel: this computer only, or a tailnet address (100.x); "" turns it off |
-| `allow_public` | `false` |  | true lets bind be any address; never put the panel on the open internet |
+| `allow_public` | `false` |  | legacy, ignored: the panel is plain HTTP, so bind stays loopback/tailnet |
 
 ### `[api]`
 
@@ -151,7 +151,7 @@ Any other server.properties key, spelled as vanilla spells it, for example: spaw
 | --- | --- | --- | --- |
 | `bind` | `""` |  | the control API: "" a free port on 127.0.0.1; or a fixed one, like 127.0.0.1:8131 or a tailnet address |
 | `token` | `""` |  | its token (16 characters or more); "" a new random one at every start |
-| `allow_public` | `false` |  | true lets bind be any address; the token is then all that guards the server |
+| `allow_public` | `false` |  | legacy, ignored: the API is plain HTTP, so bind stays loopback/tailnet |
 
 ### `[transfer]`
 

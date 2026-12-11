@@ -73,12 +73,12 @@ keep = 1                     # other releases kept by updates, besides the one i
 
 [panel]
 bind = "127.0.0.1:8130"      # the web panel: this computer only, or a tailnet address (100.x); "" turns it off
-allow_public = false         # true lets bind be any address; never put the panel on the open internet
+allow_public = false         # legacy, ignored: the panel is plain HTTP, so bind stays loopback/tailnet
 
 [api]
 bind = ""                    # the control API: "" a free port on 127.0.0.1; or a fixed one, like 127.0.0.1:8131 or a tailnet address
 token = ""                   # its token (16 characters or more); "" a new random one at every start
-allow_public = false         # true lets bind be any address; the token is then all that guards the server
+allow_public = false         # legacy, ignored: the API is plain HTTP, so bind stays loopback/tailnet
 
 # A proxy handing players over between servers (docs/server.md). Not vanilla's accepts-transfers (the transfer packet).
 [transfer]
@@ -490,6 +490,8 @@ pub struct Engine {
 #[serde(default, deny_unknown_fields)]
 pub struct Panel {
     pub bind: String,
+    /// Kept so older files still parse; ignored. The panel is plain HTTP, so no setting opens it beyond
+    /// loopback/tailnet (see [`listen_address`]).
     pub allow_public: bool,
 }
 
@@ -505,7 +507,7 @@ impl Default for Panel {
 impl Panel {
     /// Where the panel listens; `None` when it is off.
     pub fn address(&self) -> Result<Option<std::net::SocketAddr>, String> {
-        listen_address("panel", &self.bind, self.allow_public, 8130)
+        listen_address("panel", &self.bind, 8130)
     }
 }
 
@@ -516,13 +518,15 @@ impl Panel {
 pub struct Api {
     pub bind: String,
     pub token: String,
+    /// Kept so older files still parse; ignored. The API is plain HTTP, so no setting opens it beyond
+    /// loopback/tailnet (see [`listen_address`]).
     pub allow_public: bool,
 }
 
 impl Api {
     /// Where the API listens: `bind`, or a free port on 127.0.0.1.
     pub fn address(&self) -> Result<std::net::SocketAddr, String> {
-        Ok(listen_address("api", &self.bind, self.allow_public, 8131)?
+        Ok(listen_address("api", &self.bind, 8131)?
             .unwrap_or_else(|| (std::net::Ipv4Addr::LOCALHOST, 0).into()))
     }
 
@@ -539,11 +543,13 @@ impl Api {
     }
 }
 
-/// A `bind` setting: `None` when empty; anything but this computer or the tailnet needs `allow_public`.
+/// A `bind` setting: `None` when empty; anything but this computer or the tailnet is refused, with no
+/// override. Both listeners are plain HTTP, so a public bind would put the API token (or a panel session)
+/// on the wire in cleartext — full console to anyone who can sniff or guess the path. `allow_public` stays
+/// in the structs only so older files still parse; it no longer opens anything.
 fn listen_address(
     what: &str,
     bind: &str,
-    allow_public: bool,
     example_port: u16,
 ) -> Result<Option<std::net::SocketAddr>, String> {
     if bind.trim().is_empty() {
@@ -554,10 +560,12 @@ fn listen_address(
             "{what}.bind is \"{bind}\": use an address and a port, like 127.0.0.1:{example_port}"
         )
     })?;
-    if !allow_public && !private(address.ip()) {
+    if !private(address.ip()) {
         return Err(format!(
-            "{what}.bind is \"{bind}\": the {what} listens only on this computer (127.0.0.1) or a tailnet \
-             address (100.64.0.0/10, fd7a:115c:a1e0::/48); reach it from elsewhere over Tailscale or SSH"
+            "{what}.bind is \"{bind}\": the {what} is plain HTTP and listens only on this computer \
+             (127.0.0.1) or a tailnet address (100.64.0.0/10, fd7a:115c:a1e0::/48); allow_public cannot \
+             open it further. Reach it from elsewhere over Tailscale or SSH forwarding, or put a TLS \
+             reverse proxy in front of a loopback or tailnet bind"
         ));
     }
     Ok(Some(address))
@@ -2061,8 +2069,24 @@ words_file = \"../a.txt\"
         assert!(panel("0.0.0.0:8130", false).address().is_err());
         assert!(panel("100.128.0.1:8130", false).address().is_err());
         assert!(panel("192.168.1.2:8130", false).address().is_err());
-        assert!(panel("192.168.1.2:8130", true).address().unwrap().is_some());
+        // Plain HTTP has no public-bind override: allow_public no longer opens anything, for panel or API.
+        assert!(panel("192.168.1.2:8130", true).address().is_err());
+        assert!(panel("0.0.0.0:8130", true).address().is_err());
+        let error = panel("0.0.0.0:8130", true).address().unwrap_err();
+        assert!(error.contains("plain HTTP"), "{error}");
+        assert!(error.contains("Tailscale"), "{error}");
         assert!(panel("localhost", false).address().is_err());
+
+        let api = |bind: &str, allow_public| Api {
+            bind: bind.into(),
+            token: String::new(),
+            allow_public,
+        };
+        assert!(api("127.0.0.1:8131", false).address().is_ok());
+        assert!(api("100.101.102.103:8131", true).address().is_ok());
+        assert!(api("0.0.0.0:8131", true).address().is_err());
+        assert!(api("192.168.1.2:8131", true).address().is_err());
+        assert!(api("[::]:8131", true).address().is_err());
     }
 
     #[test]

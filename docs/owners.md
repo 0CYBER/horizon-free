@@ -65,7 +65,7 @@ These belong to `horizon-server`, not to the game:
 | `[engine] path`, `resources`, `restart_on_crash` | Which game program and prepared files to run, and whether to restart it after a crash. |
 | `[backups] every`, `keep` | Automatic backups (`"6h"`, `"0"` turns them off) and how many to keep. |
 | `[updates] keep` | Other releases kept besides the one in use and the one rollback goes to. |
-| `[panel] bind`, `allow_public` | The web panel's address (`""` turns it off) and whether it may listen on a public address. |
+| `[panel] bind`, `allow_public` | The web panel's address (`""` turns it off); `allow_public` is legacy and ignored — the panel (plain HTTP) never listens beyond loopback/tailnet. |
 
 ## What to know when you switch
 
