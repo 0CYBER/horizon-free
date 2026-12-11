@@ -255,6 +255,7 @@ horizon-client game::remote::interaction_event_tests::mapping_press_tests::the_h
 horizon-client game::remote::interaction_event_tests::predicted_use_tests::native_client_prediction_owns_the_hand_loop lib daily game-boot
 horizon-client game::remote::interaction_event_tests::predicted_use_tests::wasm_client_prediction_owns_the_hand_loop lib daily wasm-fixture
 horizon-client game::remote::tests::mannequin_resolves_profile_texture_and_slim_model_overrides lib daily game-boot
+horizon-client game::remote::tests::open_screen_replacement_clears_station_and_separates_container_state_ids lib daily game-boot
 horizon-client game::remote::tests::predicted_block_notice_tests::applied_placement_carries_predicted_true lib daily game-boot
 horizon-client game::remote::tests::predicted_block_notice_tests::confirmed_prediction_has_no_duplicate lib daily game-boot
 horizon-client game::remote::tests::predicted_block_notice_tests::denied_prediction_notifies_predicted_to_server_once lib daily game-boot

@@ -117,7 +117,7 @@ impl Game<'_> {
                 }
             }
         }
-        let state = self.remote.as_ref().map_or(0, |r| r.state_id);
+        let state = self.remote.as_ref().map_or(0, |r| r.state_id_for(container));
         let hashed = |g: &Self, s: &Option<ItemStack>| g.hashed_stack(s);
         for (slot, button, input, changed, carried) in clicks {
             let changed = changed.iter().map(|(i, s)| (*i, hashed(self, s))).collect();
@@ -166,7 +166,7 @@ impl Game<'_> {
             self.swing_arm();
         }
         let carried = self.hashed_stack(&self.carried);
-        let state = self.remote.as_ref().map_or(0, |r| r.state_id);
+        let state = self.remote.as_ref().map_or(0, |r| r.state_id_for(container));
         self.send(S::ContainerClick(play::ContainerClick {
             container,
             state,
@@ -351,6 +351,7 @@ impl Game<'_> {
         self.recipe_ui.reset_screen();
         if let Some(r) = self.remote.as_mut() {
             r.menu.set(None);
+            r.menu_state_id = 0;
             r.set_menu_title(None);
             r.craft_result = None;
         }
@@ -379,9 +380,13 @@ impl Game<'_> {
         title: String,
         text: horizon_client::text::Text,
     ) {
+        self.remote_close_local();
+        self.book = None;
+        self.mod_screen = None;
         if let Some(r) = self.remote.as_mut() {
             r.menu
                 .set(Some((container, "minecraft:merchant".to_owned())));
+            r.menu_state_id = 0;
             r.set_menu_title(Some(text.clone()));
         }
         let mut session = horizon_client::merchant::Session::new(Vec::new(), true);
@@ -463,8 +468,12 @@ impl Game<'_> {
             .map_or(target, |e| e.pos.map(|p| (p[0], p[1], p[2])));
         if menu == "minecraft:lectern" {
             // LecternScreen: the book and page come in the menu's content and data.
+            self.remote_close_local();
+            self.book = None;
+            self.mod_screen = None;
             if let Some(r) = self.remote.as_mut() {
                 r.menu.set(Some((p.container, menu)));
+                r.menu_state_id = 0;
                 r.set_menu_title(None);
             }
             // A menu whose screen opens replaces a dialog, as below.
@@ -475,6 +484,9 @@ impl Game<'_> {
         if let Some(kind) = Self::remote_station_kind(&menu) {
             let title = menu_title(&p.title);
             let pos = target.map_or([0, 0, 0], |t| [t.0, t.1, t.2]);
+            self.remote_close_local();
+            self.book = None;
+            self.mod_screen = None;
             self.close_dialogs();
             self.remote_open_station(p.container, menu, kind, title, pos);
             return;
@@ -555,10 +567,14 @@ impl Game<'_> {
         };
         // `MenuScreens.create` ends in `Gui.setScreen`: the menu's screen replaces a dialog
         // (and its waiting or warning screen), it does not open under it.
+        self.remote_close_local();
+        self.book = None;
+        self.mod_screen = None;
         self.close_dialogs();
         let title = menu_title(&p.title);
         if let Some(r) = self.remote.as_mut() {
             r.menu.set(Some((p.container, menu.clone())));
+            r.menu_state_id = 0;
             r.set_menu_title(Some(title));
         }
         self.craft_size = if menu == "minecraft:crafting" { 3 } else { 2 };
@@ -611,15 +627,37 @@ impl Game<'_> {
     /// inventory; for another entity the window is closed again.
     pub(super) fn remote_open_mount_body(&mut self, p: play::MountScreenOpen) {
         let columns = usize::try_from(p.columns).unwrap_or(0).min(5);
+        // Captured before `open_remote_mount_menu`: showing the mount menu
+        // already drops `self.container`, but the prior container's copied
+        // block-entity slots still need clearing (as `remote_close_local_body` does).
+        let prior_container = self.container;
         if !self.open_remote_mount_menu(p.entity as u32, columns) {
             self.remote_reject_container(p.container);
             return;
+        }
+        // Clear any prior screen/container/station state without resetting the new mount menu.
+        self.pad_clear_focus();
+        self.recipe_ui.reset_screen();
+        self.station = None;
+        self.book = None;
+        self.mod_screen = None;
+        self.craft_grid.fill(None);
+        self.carried = None;
+        self.craft_size = 2;
+        if let Some(key) = prior_container
+            && let Some(entity) = self.world.block_entities.get_mut(&key)
+        {
+            for s in entity.slots_mut() {
+                *s = None;
+            }
         }
         // `handleMountScreenOpen` sets the mount's inventory screen, over a dialog too.
         self.close_dialogs();
         if let Some(r) = self.remote.as_mut() {
             r.menu
                 .set(Some((p.container, format!("{MOUNT_MENU}{columns}"))));
+            r.menu_state_id = 0;
+            r.craft_result = None;
             r.set_menu_title(None);
         }
     }

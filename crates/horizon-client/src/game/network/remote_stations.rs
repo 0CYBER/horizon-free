@@ -23,8 +23,12 @@ impl Game<'_> {
     ) {
         if let Some(r) = self.remote.as_mut() {
             r.menu.set(Some((container, menu)));
+            r.menu_state_id = 0;
             r.set_menu_title(Some(title));
         }
+        self.mount_menu_reset();
+        self.book = None;
+        self.mod_screen = None;
         self.craft_size = 2;
         self.container = None;
         self.station = Some(Station::new_kind(kind, pos));

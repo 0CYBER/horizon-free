@@ -451,8 +451,12 @@ impl Game<'_> {
     /// click answers with is the open menu's, not another window's.
     pub(super) fn remote_menu_state_body(&mut self, container: i32, state: i32) {
         let open = self.remote_menu().0;
-        if let Some(r) = self.remote.as_mut().filter(|_| container == open) {
-            r.state_id = state;
+        if let Some(r) = self.remote.as_mut() {
+            if container == 0 {
+                r.inventory_state_id = state;
+            } else if container == open {
+                r.menu_state_id = state;
+            }
         }
     }
 }
