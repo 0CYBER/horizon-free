@@ -424,6 +424,19 @@ impl<G: FnMut() -> i32> LiveAttributes<G> {
         let id = self.data.catalog.id(name).ok_or(Error::MissingAttribute)?;
         self.data.read_by_id(id, kind)
     }
+    /// `value_of(name, Computed)` when the read changes nothing: an instance that is not dirty (its cache is
+    /// current) or none at all (the registered base). None: the name is unknown, or reading would recompute
+    /// a dirty instance, which the caller leaves to `value_of`.
+    pub fn clean_value_of(&self, name: &str) -> Option<f64> {
+        let id = self.data.catalog.id(name)?;
+        match self.data.by_id[id.index()] {
+            Some(node_idx) => {
+                let value = &self.data.nodes[node_idx].value;
+                (!value.is_dirty()).then(|| value.cached_value())
+            }
+            None => self.data.supplier_by_id(id, ValueKind::Computed).ok(),
+        }
+    }
     fn cached_value_by_id(&self, id: AttributeId) -> Result<f64, Error> {
         if let Some(node_idx) = self.data.by_id[id.index()] {
             return Ok(self.data.nodes[node_idx].value.cached_value());
@@ -646,6 +659,40 @@ mod tests {
                 .value_of("minecraft:missing", ValueKind::Computed)
                 .is_err()
         );
+    }
+    /// `clean_value_of` answers what `value_of` would, only when the read recomputes nothing; a dirty
+    /// instance is left alone.
+    #[test]
+    fn clean_value_of_reads_only_what_a_read_leaves_unchanged() {
+        let names = ["minecraft:max_health", "minecraft:armor"];
+        let catalog = make_catalog(&names);
+        let mut next = 10;
+        let mut attrs = LiveAttributes::new(catalog, "minecraft:player", &[1, 2], || {
+            next += 1;
+            next
+        })
+        .unwrap();
+        // No instance: the registered base.
+        assert_eq!(attrs.clean_value_of("minecraft:armor"), Some(2.0));
+        assert_eq!(attrs.clean_value_of("minecraft:missing"), None);
+        let hp = attrs.key("minecraft:max_health").unwrap();
+        let h = attrs.get_instance(Some(hp)).unwrap().unwrap();
+        attrs
+            .edit(&h, |inst, obs| {
+                inst.add_permanent(
+                    Modifier::new("test:bonus", 4.0, Operation::AddValue).unwrap(),
+                    obs,
+                )
+            })
+            .unwrap();
+        // Dirty or not after the edit, never a stale answer.
+        let before = attrs.clean_value_of("minecraft:max_health");
+        assert!(before.is_none() || before == Some(6.0));
+        let read = attrs
+            .value_of("minecraft:max_health", ValueKind::Computed)
+            .unwrap();
+        assert_eq!(read, 6.0);
+        assert_eq!(attrs.clean_value_of("minecraft:max_health"), Some(read));
     }
     fn player_attributes() -> LiveAttributes<impl FnMut() -> i32 + Clone> {
         let names = ["minecraft:max_health", "minecraft:movement_speed"];

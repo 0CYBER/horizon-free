@@ -589,6 +589,21 @@ impl PlayerEffects {
         }
         out
     }
+    /// Whether [`Self::modifiers`] is `applied`, element for element, without building the list.
+    pub fn modifiers_match(
+        &self,
+        applied: &[(&'static str, &'static str, f64, &'static str)],
+    ) -> bool {
+        let mut applied = applied.iter();
+        for e in &self.list {
+            if let Some((a, id, amount, op)) = effect_modifier(e.id)
+                && applied.next() != Some(&(a, id, amount * f64::from(e.amplifier + 1), op))
+            {
+                return false;
+            }
+        }
+        applied.next().is_none()
+    }
     /// `Player.getDestroySpeed`'s haste factor: `1 + (amplifier + 1) * 0.2`
     /// for the higher of haste and conduit power
     /// (`MobEffectUtil.getDigSpeedAmplification`), 1 without either.
@@ -715,6 +730,35 @@ pub fn effect_modifier(effect: &str) -> Option<(&'static str, &'static str, f64,
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `modifiers_match` says what `applied == modifiers()` says: for the list itself, a changed amount, one entry
+    /// short and one entry over, with effects that give no modifier among them.
+    #[test]
+    fn modifiers_match_is_the_comparison_with_the_list() {
+        let mut fx = PlayerEffects::default();
+        assert!(fx.modifiers_match(&[]));
+        for (id, amplifier) in [
+            ("speed", 1),
+            ("regeneration", 0),
+            ("strength", 2),
+            ("slowness", 0),
+        ] {
+            fx.add(EffectInstance::new(id, 600, amplifier));
+            let applied = fx.modifiers();
+            assert!(fx.modifiers_match(&applied), "{id}");
+            let mut short = applied.clone();
+            if short.pop().is_some() {
+                assert!(!fx.modifiers_match(&short), "{id}: one short");
+            }
+            let mut over = applied.clone();
+            over.push(("minecraft:armor", "minecraft:x", 1.0, "add_value"));
+            assert!(!fx.modifiers_match(&over), "{id}: one over");
+            let mut other = applied.clone();
+            if let Some(first) = other.first_mut() {
+                first.2 += 0.5;
+                assert!(!fx.modifiers_match(&other), "{id}: another amount");
+            }
+        }
+    }
     /// `HealOrHarmMobEffect`: Java's `<<` shifts by the amplifier modulo
     /// 32 and wraps, so amplifier 32 is amplifier 0 again; a ticked heal is
     /// at least 0 (#11386).
