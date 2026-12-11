@@ -79,17 +79,17 @@ WeatherCommand.setClear	port	crates/horizon-gameplay/src/commands/weather.rs::we
 WeatherCommand.setRain	port	crates/horizon-gameplay/src/commands/weather.rs::weather	rain branch
 WeatherCommand.setThunder	port	crates/horizon-gameplay/src/commands/weather.rs::weather	thunder branch
 WhitelistCommand.register	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_command	gap: minor: console only; no in-game /whitelist node
-WhitelistCommand.reload	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_whitelist	reload arm
-WhitelistCommand.addPlayers	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_whitelist	gap: minor: one name per command, not a target list
-WhitelistCommand.removePlayers	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_whitelist	gap: minor: one name per command, not a target list
-WhitelistCommand.enableWhitelist	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_whitelist	on arm
-WhitelistCommand.disableWhitelist	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_whitelist	off arm
+WhitelistCommand.reload	inline	crates/horizon-gameplay/src/commands/profiles.rs::whitelist	the reload arm: reload the whitelist, report, kick unlisted players
+WhitelistCommand.addPlayers	inline	crates/horizon-gameplay/src/commands/profiles.rs::whitelist	the add arm loops the targets (game_profiles of the argument), adding and reporting each new name and failing when none was added — the old one-name gap is closed
+WhitelistCommand.removePlayers	inline	crates/horizon-gameplay/src/commands/profiles.rs::whitelist	the remove arm loops the targets, removing and reporting each listed name, failing when none was, then kicks unlisted players
+WhitelistCommand.enableWhitelist	inline	crates/horizon-gameplay/src/commands/profiles.rs::whitelist	the on arm: already-on error, set_using_whitelist(true), report, kick unlisted players
+WhitelistCommand.disableWhitelist	inline	crates/horizon-gameplay/src/commands/profiles.rs::whitelist	the off arm: already-off error, set_using_whitelist(false), report
 WorldBorderCommand.setDamageBuffer	port	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::cmd_worldborder	damage buffer arm
 WorldBorderCommand.setDamageAmount	port	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::cmd_worldborder	damage amount arm
 WorldBorderCommand.setWarningTime	port	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::cmd_worldborder	warning time arm
 WorldBorderCommand.setWarningDistance	port	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::cmd_worldborder	warning distance arm
 WorldBorderCommand.getSize	port	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::cmd_worldborder	worldborder.get arm
-WorldBorderCommand.formatTicksToSeconds	port	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::ticks_to_seconds	%.2f of ticks / 20
+WorldBorderCommand.formatTicksToSeconds	port	crates/horizon-gameplay/src/commands/worldborder.rs::ticks_to_seconds	%.2f of ticks / 20, rounded half-up on the shortest decimal text as String.format does
 BlockDataAccessor.setData	port	crates/horizon-client/src/game/administration/commands/data.rs::Game::set_data_of	block arm
 BlockDataAccessor.getModifiedSuccess	port	crates/horizon-client/src/game/administration/commands/data.rs::Game::modified_text	block message
 BlockDataAccessor.getPrintSuccess	port	crates/horizon-client/src/game/administration/commands/data.rs::Game::query_text	block query message

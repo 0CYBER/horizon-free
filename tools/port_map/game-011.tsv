@@ -25,8 +25,8 @@ AbstractHorse.tickRidden	port	crates/horizon-client/src/mobs/equine.rs::ridden_s
 AbstractHorse.addPassenger	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::interact_mount	gap: minor: the rider's yaw is snapped to the mount's on mounting, the pitch is not
 AbstractHorse.getRiddenInput	port	crates/horizon-client/src/mobs/equine.rs::ridden_step	gap: player: no allowStandSliding, so a horse that lands from a small hop while still rearing ignores the keys until the rear ends
 AbstractHorse.executeRidersJump	port	crates/horizon-client/src/mobs/equine.rs::ridden_step	gap: minor: the impulse is jump strength times the bar only, no honey block factor and no Jump Boost
-AbstractHorse.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	gap: minor: Tame, Temper and Owner are read; EatingHaystack and Bred are not
-AbstractHorse.setOffspringAttribute	port	crates/horizon-client/src/mobs/equine.rs::inherit	max health, jump strength and speed from both parents
+AbstractHorse.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Tame, Temper, Owner, EatingHaystack and Bred are all read on the equine branch (the old EatingHaystack/Bred gap is closed)
+AbstractHorse.setOffspringAttribute	port	crates/horizon-client/src/mobs/equine.rs::offspring	the per-attribute draw: both parents clamped, margin 15% of the range, reflected at the bounds; OffspringAttributes::draw calls it for max health, jump strength and speed, and apply_offspring sets them on the baby (split from the old inherit)
 AbstractHorse.onPlayerJump	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::tick_mount_riding	gap: minor: the rear and the jump sound; donkeys and mules play the horse jump sound
 AbstractHorse.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	events 7 and 6: hearts and smoke around the mount
 AbstractHorse.positionRider	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::position_rider	gap: minor: the player's own body yaw is not copied (its model is drawn by solveBodyRot); mob riders take it in riders::takes_vehicle_body
@@ -76,7 +76,7 @@ SkeletonHorse.setTrap	inline	crates/horizon-client/src/game/entities/passengers.
 SkeletonTrapGoal.canUse	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::tick_skeleton_traps	a living player within 10 blocks
 SkeletonTrapGoal.tick	port	crates/horizon-client/src/game/entities/passengers.rs::Game::spring_skeleton_trap	lightning, a skeleton on the horse and three more horse and skeleton pairs
 SkeletonTrapGoal.createHorse	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::spring_skeleton_trap	tame, adult, invulnerable for 60 ticks, persistent
-TraderLlama.makeNewLlama	inline	crates/horizon-client/src/mobs/llama.rs::apply_offspring	the baby trader llama is persistent
+TraderLlama.makeNewLlama	inline	crates/horizon-client/src/mobs/equine.rs::apply_offspring	the baby is created by the generic breeding spawn; a trader-llama child gets persistent = true here, as TraderLlama.makeNewLlama sets PersistenceRequired (moved from llama.rs)
 TraderLlama.registerGoals	port	crates/horizon-client/src/mobs/llama.rs::register	adds panic 2.0, the defend trader target and the zombie and illager targets
 TraderLlama.canDespawn	port	crates/horizon-client/src/mobs/caravan.rs::trader_llama_tick	despawn delay counts down unless tamed, led by something else, ridden, age locked or persistent
 TraderLlama.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	an event spawn is an adult; a lone one gets no baby chance
@@ -88,7 +88,7 @@ ZombieHorse.mobInteract	inline	crates/horizon-client/src/game/mobs/mounts.rs::Ga
 Cat.getSoundSet	port	crates/horizon-client/src/mobs/finalize.rs::variant_sound
 Cat.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: minor: variant, lying, relax and collar are sent, the sound variant entry is not
 Cat.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	variant, sound_variant and CollarColor
-Cat.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt
+Cat.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Owner makes it tame, Sitting restored independently, CollarColor read; the variant comes from the generic saves_variant_name read
 Cat.getAmbientSound	inline	crates/horizon-client/src/mobs/ai.rs::play_ambient	gap: minor: purr when in love and the stray sound are used; a tame cat never plays the purreow variant
 Cat.createAttributes	skip:data		attributes come from entity-types.json
 Cat.handleLieDown	inline	crates/horizon-client/src/mobs/tame.rs::cat_ai_step	gap: minor: purring and the amounts are ported; lying on top of a sleeping player (a 0.15 shift of the pose) is not tracked
@@ -128,7 +128,7 @@ AbstractSchoolingFish.pathToLeader	port	crates/horizon-client/src/mobs/aquatic.r
 AbstractSchoolingFish.addFollowers	inline	crates/horizon-client/src/mobs/aquatic.rs::FollowFlockLeader::can_use	the room limit and the recruits of the flock search; start_following applies each
 AbstractSchoolingFish.finalizeSpawn	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the group shares a leader id and variant, and FollowFlockLeader (crates/horizon-client/src/mobs/aquatic.rs) paths a follower to the leader every 10 ticks
 Pufferfish.playerTouch	port	crates/horizon-client/src/game/mobs/creatures/pufferfish_player.rs::Game::touch_pufferfish	player-tick contact, accepted damage and poison with the actual fish source; client game-event delivery remains separate
-Pufferfish.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	`getIntOr("PuffState", 0)` at most 2; mob_to_nbt writes it, and a reload test covers it
+Pufferfish.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	getIntOr(PuffState, 0) at most 2; mob_to_nbt writes it, and a reload test covers it
 Pufferfish.registerGoals	port	crates/horizon-client/src/mobs/aquatic.rs::register	the puff goal at priority 1
 Pufferfish.touch	inline	crates/horizon-client/src/mobs/aquatic.rs::ai_step	sting_touching_mobs: alive mobs outside #not_scary_for_pufferfish whose box meets the fish's inflated by 0.3, when teams allow damage, take a mobAttack hit for puff state + 1, then, once it lands, POISON for 60 * puff state and the sting sound (game/mobs/creatures/mod.rs PufferfishSting)
 Salmon.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	size entry, small 0 to large 2
@@ -136,7 +136,7 @@ Salmon.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::read
 Salmon.get	inline	crates/horizon-client/src/entity_nbt.rs::bucket_components	the size component goes onto the bucket
 Salmon.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt.rs::apply_item_components	size from the bucket, the salmon/size component
 Salmon.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	weighted size: small 30, medium 50, large 15
-Salmon.getDefaultDimensions	port	crates/horizon-client/src/mobs/living.rs::Mob::awake_dims_in	the variant's bounding box scale (small 0.5, medium 1.0, large 1.5) over the whole box, through aquatic::salmon_scale
+Salmon.getDefaultDimensions	port	crates/horizon-client/src/mobs/living.rs::Mob::dims_in_pose	the variant's bounding box scale (small 0.5, medium 1.0, large 1.5) over the whole box, through aquatic::salmon_scale (renamed from awake_dims_in)
 TropicalFish.packVariant	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	packed pattern, base colour and pattern colour; lan.rs::mob_meta packs it for sync
 TropicalFish.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	packed variant entry
 TropicalFish.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::read_variant	an unknown pattern is a kob; full color bytes use DyeColor.byId zero fallback

@@ -4,7 +4,7 @@ ServerPlayerGameMode.isInRangeOfGround	port	crates/horizon-world/src/world_movem
 ServerPlayerGameMode.incrementDestroyProgress	port	crates/horizon-client/src/game/network/lan_actions/mining.rs::Game::guest_dig_feedback	the stage is `(int)(progress * 10)` (the per-tick progress times the ticks since the START), sent only when it changes as `lastSentState` does; the old `- 1` is gone
 ServerPlayerGameMode.debugLogging	skip:debug		DEBUG_BLOCK_BREAK logging
 ServerPlayerGameMode.abortDestroyBlock	inline	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	the abort action clears the guest's crack for everyone; no separate check of a mismatched destroy position
-ServerPlayerGameMode.destroyAndAck	inline	crates/horizon-client/src/game/network/lan_actions/mod.rs::Game::lan_guest_packet	the sequence ack every PlayerAction arm sends first (Hub::ack -> ClientboundBlockChangedAck in tick_level) takes a vanilla client's predicted block back, and the ABORT arm also sends the state
+ServerPlayerGameMode.destroyAndAck	inline	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	the sequence ack every PlayerAction arm sends first (Hub::ack); the ABORT arm also sends the state/crack clear
 SimulationChunkTracker.getLevel	port	crates/horizon-client/src/ticket_levels.rs::Map::get	simulation level per chunk, 33 where no ticket reaches
 SimulationChunkTracker.setLevel	inline	crates/horizon-client/src/ticket_levels.rs::compute	the whole level map is rebuilt from player and forced tickets instead of updated per node
 ThreadedLevelLightEngine.checkBlock	inline	crates/horizon-client-render/src/light.rs::relight	a block change relights resident chunks directly, no queued PRE_UPDATE task
@@ -73,7 +73,7 @@ SimpleContainer.toString	skip:debug
 SimpleContainer.moveItemToEmptySlots	inline	crates/horizon-world/src/simple_container.rs::SimpleContainer::add	second pass of addItem; the villager's Ext::add_item does the same
 SimpleContainer.moveItemToOccupiedSlotsWithSameType	inline	crates/horizon-world/src/simple_container.rs::SimpleContainer::add	first pass of addItem
 SimpleContainer.moveItemsBetweenStacks	inline	crates/horizon-world/src/simple_container.rs::SimpleContainer::add	the grow and shrink with the per-stack limit
-SimpleContainer.fromItemList	inline	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	villager and piglin Inventory read; the piglin list is cut to 8 instead of re-added
+SimpleContainer.fromItemList	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	piglin Inventory read via load_container cut to 8 (entity_nbt.rs:2182), villager Inventory in the same load chain; clean_saved_stacks re-reads
 SimpleContainer.storeAsItemList	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	villager and piglin Inventory written
 Stopwatches.unpack	port	crates/horizon-client/src/stopwatches.rs::Stopwatches::load
 Stopwatches.pack	port	crates/horizon-client/src/stopwatches.rs::Stopwatches::save
@@ -130,7 +130,7 @@ ClockTimeMarker.resolveTimeToMoveTo	port	crates/horizon-client/src/game/interfac
 ClockTimeMarker.occursAt	port	crates/horizon-client/src/game/interface/chat.rs::TimeMarker::occurs_at
 ClockTimeMarker.durationToNext	inline	crates/horizon-client/src/game/interface/chat.rs::TimeMarker::resolve	the d > 0 else period + d step
 ServerClockManager.init	inline	crates/horizon-client/src/game/interface/chat.rs::Game::build_registries	overworld timelines and time markers are loaded; gap: minor: command-only End state is independent, while running/network/save clock initialization remains separate
-ServerClockManager.getInstance	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::command_clock_time	clock-keyed command values/state; Overworld stays tied to world.day_time; gap: minor: non-Overworld running clocks, network and save lifecycle remain separate
+ServerClockManager.getInstance	port	crates/horizon-client/src/game/interface/chat.rs::Game::command_clock_state	cites getInstance: rate/partial/pause per clock; active clock is world day_time, others end_clock/command_clocks; gap: minor: non-Overworld clocks are command state, not a ticking ServerClockManager lifecycle
 ServerClockManager.setTotalTicks	inline	crates/horizon-gameplay/src/commands/time.rs::time	/time set <ticks>
 ServerClockManager.moveToTimeMarker	inline	crates/horizon-gameplay/src/commands/time.rs::time	/time set <marker>: not found, already there, or moved
 ServerClockManager.addTicks	inline	crates/horizon-gameplay/src/commands/time.rs::time	/time add, floored at 0

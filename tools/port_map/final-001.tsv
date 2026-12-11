@@ -1,4 +1,4 @@
-LocationPredicate.matches	port	crates/horizon-client/src/advancements.rs::location,crates/horizon-world/src/loot.rs::Context::location_matches	advancement criteria read the live world; loot rolls read the place captured around the roll
+LocationPredicate.matches	port	crates/horizon-client/src/advancements.rs::location	advancement criteria read the live world through location(); loot rolls use horizon-world's Context::location_matches (evaluate_location_check over the place captured around the roll)
 MultiLineEditBox.setValue	port	crates/horizon-client-render/src/multiline_edit.rs::MultiLineEdit::set_value	the multiline box's own text setter: truncates at the character limit and keeps the old text when the value would overflow the line limit
 TransferableSelectionList.PackEntry.mouseClicked	inline	crates/horizon-client-render/src/pack_screen.rs::PackScreen::click	entry select, move arrows and double-click transfer
 CompoundTag.getIntArray	skip:java		typed NBT accessor; Rust matches Tag::IntArray where it reads one
@@ -6,6 +6,6 @@ Component.toFlatList	skip:java		Horizon Text already keeps flat styled spans
 Style.withColor	port	crates/horizon-client-core/src/text.rs::Text::with_color	colour on the text span
 MinecraftServer.halt	port	crates/horizon-client/src/game/world/integrated.rs::Integrated::halt	stop the integrated server and wait for it
 DedicatedPlayerList.loadOps	inline	crates/horizon-server-files/src/user_lists.rs::UserList::load	ops.json through the shared user-list loader
-ServerStatsCounter.toJson	inline	crates/horizon-client/src/game/interface/stats.rs::Stats::write	stats JSON built while saving
+ServerStatsCounter.toJson	port	crates/horizon-gameplay/src/stats.rs::Stats::to_json	what Stats::write puts in the file, called from Game::save_stats in game/interface/stats.rs
 LevelChunk.getFluidState	port	crates/horizon-world/src/level/mod.rs::Behaviours::fluid	fluid state of a block state
 Fox.getBreedOffspring	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	the Fox arm: either parent's variant on a coin flip

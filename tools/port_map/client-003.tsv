@@ -25,11 +25,11 @@ ChatListener.setMessageDelay	port	crates/horizon-client/src/game/network/remote/
 ChatListener.flushQueue	port	crates/horizon-client/src/game/network/remote/chat_queue.rs::Game::flush_chat_queue	each message through accept_chat, so it counts as processed
 ChatListener.acceptNextDelayedMessage	port	crates/horizon-client/src/game/network/remote/chat_queue.rs::Game::accept_next_delayed_message	the chat.queue row's click shows one held message, without moving the delay timer
 ChatListener.removeFromDelayedMessageQueue	inline	crates/horizon-client/src/game/network/remote/chat.rs::Game::handle_delete_chat_body
-ChatListener.handleMessage	port	crates/horizon-client/src/game/network/remote/chat.rs::handle_player_chat	a line with a delay goes into remote.chat_queue instead of the chat
+ChatListener.handleMessage	port	crates/horizon-client/src/game/network/remote/chat.rs::Game::handle_player_chat_body	a delayed line goes into remote.chat_queue while Chat Delay is set, otherwise accept_chat runs it at once
 ChatListener.handlePlayerChatMessage	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	gap: player: no Only Show Secure Chat filter, no server filter-mask text, no block or friend-only hiding of chat lines
 ChatListener.handleChatMessageError	port	crates/horizon-client/src/game/network/remote/chat.rs::Game::handle_chat_message_error_body	the red italic chat.validation_error in the message's chat type, tagged chatError; gap: minor: a blocked or friends-only sender is not skipped (no social list), no narration, no markMessageAsProcessed
 ChatListener.handleDisguisedChatMessage	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	gap: minor: no narration and no chat log entry
-ChatListener.showMessageToPlayer	port	crates/horizon-client/src/game/network/remote/mod.rs::Game::chat_line	gap: player: trust, block, friend-only and secure-only checks are not run before showing
+ChatListener.showMessageToPlayer	port	crates/horizon-client/src/game/network/remote/chat.rs::Game::player_chat_line_body	Only Show Secure Chat drop, the chat_received hook, then signed_chat_line and narration; gap: player: trust, blocked, friend-only and secure-only filtering beyond that is not run before showing
 ChatListener.evaluateTrustLevel	port	crates/horizon-client/src/game/network/remote/chat.rs::Game::chat_trust_body
 ChatListener.logPlayerMessage	skip:service		feeds the chat log that chat reports read
 ChatListener.logSystemMessage	skip:service		feeds the chat log that chat reports read

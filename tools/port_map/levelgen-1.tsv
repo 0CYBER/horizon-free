@@ -61,8 +61,8 @@ VerticalAnchor.merge	skip:java		codec glue; VerticalAnchor::from_json decodes
 VerticalAnchor.split	skip:java		codec glue
 VerticalAnchor.BelowTop.resolveY	port	crates/horizon-world/src/worldgen/anchor.rs::VerticalAnchor::resolve	BelowTop arm
 WorldDimensions.keysInOrder	skip:other		orders the dimension registry; Horizon has the preset's fixed overworld, nether and end
-WorldDimensions.replaceOverworldGenerator	inline	crates/horizon-client/src/save.rs::write_world_gen_settings_with	a flat generator replaces the overworld when world_gen_settings is written
-WorldDimensions.withOverworld	inline	crates/horizon-client/src/save.rs::write_world_gen_settings_with	same as replaceOverworldGenerator
+WorldDimensions.replaceOverworldGenerator	inline	crates/horizon-client/src/save/preset_generation.rs::write_world_gen_settings_with	new_world_gen_settings builds the preset's overworld stem (flat generator for the Flat preset) into the dimensions tag this writes as world_gen_settings; a dimensions override replaces the stems
+WorldDimensions.withOverworld	inline	crates/horizon-client/src/save/preset_generation.rs::write_world_gen_settings_with	same path: the preset overworld stem (or a validated dimensions override, which must carry minecraft:overworld) is written in place of the default stem
 WorldDimensions.overworld	inline	crates/horizon-client/src/flatgen.rs::FlatTerrain::from_settings	reads the overworld generator from world_gen_settings; a normal one is OverworldGenerator::for_world
 WorldDimensions.specialWorldProperty	inline	crates/horizon-client/src/save.rs::WorldGen::read	the preset from the overworld generator: Flat for minecraft:flat, Debug for minecraft:debug, else Normal
 WorldDimensions.isVanillaLike	port	crates/horizon-client/src/save.rs::dimension_is_vanilla_like	whether a saved dimension is the stable Overworld, Nether or End (isStableOverworld, isStableNether, isStableEnd); any other key never is, and `world_gen_unstable` turns the check into the experimental-settings warning in title.rs
@@ -70,7 +70,7 @@ WorldDimensions.isStableOverworld	inline	crates/horizon-client/src/save.rs::dime
 WorldDimensions.isStableNether	inline	crates/horizon-client/src/save.rs::dimension_is_vanilla_like	the nether arm: the nether dimension type, the nether noise settings and the nether multi-noise preset
 WorldDimensions.isStableEnd	inline	crates/horizon-client/src/save.rs::dimension_is_vanilla_like	the end arm: the end dimension type, the end noise settings and an end biome source
 WorldDimensions.bake	skip:other		builds the dimension registry; Horizon has the preset's fixed dimensions
-WorldGenSettings.of	inline	crates/horizon-client/src/save.rs::write_world_gen_settings_with	seed, options and dimensions written together
+WorldGenSettings.of	inline	crates/horizon-client/src/save/preset_generation.rs::new_world_gen_settings	builds the settings tag (seed, generate_structures, bonus_chest, dimensions) the writer stores as world_gen_settings; `of` has no caller in 26.3; gap: minor: the preset's three stems (or a validated dimensions override in write_world_gen_settings_with), not every LEVEL_STEM registry stem copied
 WorldGenSettings.hashCode	skip:java
 WorldGenerationContext.of	port	crates/horizon-world/src/worldgen/anchor.rs::WorldGenerationContext::with_generator	the plain-level branch is WorldGenerationContext::new
 WorldOptions.withBonusChest	inline	crates/horizon-client/src/title/create_world.rs::WorldOptions::world_gen	never in Hardcore

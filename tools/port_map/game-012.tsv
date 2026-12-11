@@ -4,13 +4,13 @@ Fox.populateDefaultEquipmentSlots	port	crates/horizon-client/src/mobs/fox.rs::po
 Fox.handleEntityEvent	port	crates/horizon-client/src/mobs/fox.rs::ai_step	ticked in #3512; `Fox.handleEntityEvent` is cited at crates/horizon-client/src/mobs/fox.rs:227 (in a comment, so `where` names the enclosing fn)
 Fox.createAttributes	skip:data		attributes come from entity-types.json
 Fox.checkFoxSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	foxes_spawnable_on below and bright enough
-Fox.finalizeSpawn	port	crates/horizon-client/src/mobs/spawning.rs::finalize	a live spawn (natural, spawner, summon) takes the snow variant from the biome (snow_fox) and the mouth's item; gap: minor: the FoxGroupData rule (a baby from the second fox of a pack on) is only in Ctx::finalize, reached by structure mobs and the probe; no such rule was found in spawning.rs::finalize
+Fox.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the Fox arm takes the snow variant from the spawns_snow_foxes biome tag and the Group::Fox baby rule (a baby from the second fox of a pack on, age -24000) in the same fn, reached by the finalize wrapper on natural, spawner and summon spawns (the old spawning.rs-only gap is closed)
 Fox.setTargetGoals	port	crates/horizon-client/src/mobs/fox.rs::register	red and snow target orders as goals gated on the variant read when the goal runs
 Fox.get	missing		minor: the fox/variant component is not reported (species_variant_component has no fox)
 Fox.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt.rs::apply_item_components	the `minecraft:fox/variant` name sets the variant (SNOW over RED)
 Fox.getTrustedEntities	port	crates/horizon-client/src/mobs/fox.rs::trusted_entities	the trusted list decides whom the avoid-player goal leaves alone (`Fox.trusts`); defending a trusted player (`DefendTrustedTargetGoal`) is still missing
 Fox.addTrustedEntity	port	crates/horizon-client/src/mobs/fox.rs::add_trusted_entity	the two DATA_TRUSTED_ID slots, first free then replacing the second; a baby fox made by using a fox spawn egg on a fox trusts that player (`Fox.onOffspringSpawnedFromEgg`)
-Fox.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	Type, Trusted (clearTrusted then addTrustedEntity per UUID), Sleeping, Sitting and Crouching
+Fox.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Type, Trusted (clear_trusted then add_trusted_entity per UUID), Sleeping, Sitting and Crouching
 Fox.clearTrusted	port	crates/horizon-client/src/mobs/fox.rs::clear_trusted	both trusted slots emptied, before a load reads Trusted
 Fox.getFlag	port	crates/horizon-client/src/mobs/fox.rs::flag	flags byte in extra.ints[0]
 Fox.canHoldItem	port	crates/horizon-client/src/mobs/fox.rs::can_hold_item	an empty mouth, or consumable food when the mouth holds something that is not
@@ -64,7 +64,7 @@ ShootTongue.canPathfindToTarget	inline	crates/horizon-client/src/mobs/frog.rs::S
 ShootTongue.addUnreachableTargetToMemory	inline	crates/horizon-client/src/mobs/frog.rs::ShootTongue::can_use	up to 5 ids kept 100 ticks in Frog.State.unreachable
 Tadpole.customServerAiStep	port	crates/horizon-client/src/mobs/animal_brain.rs::tadpole_package	the tadpole brain package: panic 2.0 in the core activity, look at players, the food tempt and the stroll actions, run beside the AbstractFish goals aquatic.rs::register adds
 Tadpole.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Age and AgeLocked
-Tadpole.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	Age and AgeLocked
+Tadpole.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Age and AgeLocked, read by the saves_age branch (tadpoles included)
 Tadpole.saveToBucketTag	port	crates/horizon-client/src/entity_nbt.rs::bucket_data	Age and AgeLocked for axolotls and tadpoles
 Tadpole.loadFromBucketTag	port	crates/horizon-client/src/entity_nbt.rs::apply_item_components	Age and AgeLocked from `minecraft:bucket_entity_data`
 Tadpole.ageUp	inline	crates/horizon-client/src/mobs/aquatic.rs::ai_step	at 24000 ticks the tadpole converts through `conversion::single` with `After::Finalize`: name, effects, age, flags and position carry over, the frog is finalized and persistent, and the grow_up sound is 0.15
@@ -77,13 +77,13 @@ Goat.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/mod.rs
 Goat.customServerAiStep	inline	crates/horizon-client/src/mobs/ai.rs::generic	goals stand in for the brain: Float, Panic 2.0, Breed, Tempt, FollowParent, stroll and look (ai.rs generic) and the ram goal (goat.rs); the ram cooldown counts down in goat.rs::tick
 Goat.setYHeadRot	port	crates/horizon-client/src/mobs/control.rs::look_control_tick	the head is clamped to `getMaxHeadYRot` (15 degrees) from the body after every look update, walking or standing
 Goat.playEatingSound	port	crates/horizon-client/src/mobs/ai.rs::eating_sound	screaming or normal eat sound at 0.8 to 1.2 pitch
-Goat.getAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::voice_sounds	screaming ambient event selected by IsScreamingGoat
-Goat.getHurtSound	port	crates/horizon-client/src/mobs/ai.rs::voice_sounds	screaming hurt event selected by IsScreamingGoat
-Goat.getDeathSound	port	crates/horizon-client/src/mobs/ai.rs::voice_sounds	screaming death event selected by IsScreamingGoat
+Goat.getAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	screaming ambient event selected by IsScreamingGoat (renamed from voice_sounds)
+Goat.getHurtSound	port	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	screaming hurt event selected by IsScreamingGoat
+Goat.getDeathSound	port	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	screaming death event selected by IsScreamingGoat
 Goat.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::goat_spawn	called for a live spawn by spawning.rs::finalize; Ctx::finalize has its own arm with the same draws for a structure mob: the ram and long jump cooldowns, screaming when nextDouble is below 0.02, ageBoundaryReached, and for an adult a lost horn one time in ten (nextFloat below 0.1, the side by nextBoolean)
 Goat.getDefaultDimensions	port	crates/horizon-client/src/mobs/living.rs::Mob::dims	baby box (0.45 x 0.65, eye 0.59375) from the species table; no long jump pose scale since there is no long jump
 Goat.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	IsScreamingGoat, HasLeftHorn, HasRightHorn; the GoatAi LONG_JUMP_COOLDOWN_TICKS brain memory is saved too
-Goat.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	IsScreamingGoat and both horn flags (default true)
+Goat.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	the Goat branch delegates to goat::read_nbt: IsScreamingGoat and both horn flags (an absent HasLeftHorn/HasRightHorn means the horn is present)
 Goat.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: minor: the two horn flags are synced; the screaming flag is not
 Goat.checkGoatSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	goats_spawnable_on below and bright enough
 GoatAi.initMemories	port	crates/horizon-client/src/mobs/finalize.rs::goat_init_memories	the long jump cooldown uniform 600 to 1200 and the ram cooldown uniform 600 to 6000 (TIME_BETWEEN_LONG_JUMPS, TIME_BETWEEN_RAMS); Ctx::finalize and creatures.rs::breed (a baby, as Goat.getBreedOffspring calls initMemories) call it, and goat_spawn draws the same two values for a live spawn
@@ -101,13 +101,13 @@ CopperGolemAi.initIdleActivity	port	crates/horizon-client/src/mobs/animal_brain.
 CopperGolemAi.getTargetReachedInteractions	inline	crates/horizon-client/src/mobs/transport_items.rs::reached_interaction	pickup, pickup nothing, place, place nothing from what the chest holds and what the golem carries
 CopperGolemAi.onReachedTargetInteraction	inline	crates/horizon-client/src/mobs/transport_items.rs::Transport::on_reached	tick 1 opens the chest and sets the state, tick 9 plays the sound, tick 60 closes it
 IronGolem.registerGoals	port	crates/horizon-client/src/mobs/golem.rs::register_iron	registers MoveBackToVillageGoal (10-tick interval), GolemRandomStrollInVillageGoal and ResetUniversalAngerTargetGoal with the golem's alertOthersOfSameType false
-IronGolem.decreaseAirSupply	port	crates/horizon-client/src/mobs/ai/air.rs::keeps_its_air	`iload_1; ireturn`: the air is handed back unchanged, so a golem under water never loses a bubble and never reaches the -20 that drowns
+IronGolem.decreaseAirSupply	port	crates/horizon-client/src/mobs/ai.rs::keeps_its_air	iload_1; ireturn: the air is handed back unchanged, so a golem under water never loses a bubble and never reaches the -20 that drowns (moved from ai/air.rs)
 IronGolem.createAttributes	skip:data		attributes come from entity-types.json
 IronGolem.doPush	port	crates/horizon-client/src/mobs/ai.rs::push_entities	a monster that is not a creeper becomes the target one time in 20, drawn only for those, then the push
 IronGolem.canSpawnSprintParticle	port	crates/horizon-client/src/mobs/ai.rs::Mob::base_tick	ticked in #3512; `IronGolem.canSpawnSprintParticle` is cited at crates/horizon-client/src/mobs/ai.rs:862 (in a comment, so `where` names the enclosing fn)
 IronGolem.canAttack	port	crates/horizon-client/src/mobs/goals.rs::Mob::spares_players	the creator rule: player_created makes every player-target path skip players; gap: minor: the creeper refusal is only golem_prey's nearest-target filter, so HurtByTarget can still target a creeper that hits the golem
 IronGolem.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	PlayerCreated in the iron golem arm; persistent anger writes anger_end_time and angry_at
-IronGolem.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	PlayerCreated (absent is false); persistent anger reads anger_end_time and angry_at
+IronGolem.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	PlayerCreated (absent is false); persistent anger reads anger_end_time and angry_at, IronGolem being a persistent_anger species
 IronGolem.hurtServer	port	crates/horizon-client/src/mobs.rs::Mob::damage_with	golem::crackiness is read before the hit and compared after; a changed level plays entity.iron_golem.damage at 1.0/1.0
 IronGolem.isPlayerCreated	inline	crates/horizon-client/src/mobs/goals.rs::Mob::spares_players	the flag is extra.player_created; spares_players reads it, and entity_nbt.rs writes and reads it
 IronGolem.setPlayerCreated	inline	crates/horizon-client/src/game/mobs/golems.rs::Game::check_golem_spawn	sets extra.player_created on the golem built from blocks; mob_from_nbt sets it on load
@@ -119,7 +119,7 @@ SnowGolem.setPumpkin	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs
 SnowGolem.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	0.75 of the eye height
 HappyGhast.setServerStillTimeout	inline	crates/horizon-client/src/mobs/happy_ghast.rs::still_tick	gap: minor: the timeout is extra.counter (10 when a player stands on top, 10 on dismount, 0 on boarding); the one-off position sync to tracking players is not sent, lan.rs only marks the entity precise
 HappyGhast.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	still_timeout, the serverStillTimeout `still_tick` keeps in `counter`
-HappyGhast.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	still_timeout back into `counter`; absent is 0
+HappyGhast.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	still_timeout back into counter; absent is 0
 HappyGhast.registerGoals	port	crates/horizon-client/src/mobs/happy_ghast.rs::setup	adult goals: float, tempt (harness and food for a bare adult, food otherwise), float around within 16
 HappyGhast.adultGhastSetup	port	crates/horizon-client/src/mobs/happy_ghast.rs::setup	adult half: ghast move control, happy ghast look control, goals, brain stopped
 HappyGhast.babyGhastSetup	port	crates/horizon-client/src/mobs/happy_ghast.rs::setup	baby half: flying move control, baby flying navigation, no goals, timeout cleared

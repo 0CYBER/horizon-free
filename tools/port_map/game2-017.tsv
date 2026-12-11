@@ -32,7 +32,7 @@ ChestBlockEntity.recheckOpen	port	crates/horizon-world/src/level/tick.rs::Sim::t
 ChestLidController.tickLid	port	crates/horizon-client-render/src/block_entity_anim.rs::ChestLid::tick	lid openness step of 0.1 per tick
 ChiseledBookShelfBlockEntity.removeItem	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::take_one	removes one item from the slot
 ChiseledBookShelfBlockEntity.setItem	port	crates/horizon-client/src/game/blocks/chiseled_bookshelf.rs::Game::use_chiseled_bookshelf	player insert path; slot update via chiseled_bookshelf_update_state
-ChiseledBookShelfBlockEntity.canTakeItem	port	crates/horizon-client/src/game/machines.rs::Containers::can_take	the target's room: a free slot or a matching stack with room (`hasAnyMatching`); the hopper asks `can_take_into`, which applies it before `can_take`
+ChiseledBookShelfBlockEntity.canTakeItem	inline	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::can_take_into	Bookshelf branch first: any empty target slot, or a same-item-same-components stack whose count plus the taken count fits its max stack (hasAnyMatching)
 ChiseledBookShelfBlockEntity.applyImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::place	Items as container component
 ChiseledBookShelfBlockEntity.collectImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::collect	Items as container component
 CommandBlockEntity.onModeSwitch	port	crates/horizon-client/src/game/administration/command_blocks.rs::Game::apply_command_block	mode switch; the AUTO schedule follows the setAutomatic step
@@ -153,4 +153,4 @@ SignText.Mutable.setLine	port	crates/horizon-client/src/game/interface/sign_edit
 SignText.Mutable.modifyLine	missing		the component resolution of one line; see SignBlockEntity.resolveLines
 SignText.Mutable.modifyLines	missing		the component resolution of every line; see SignBlockEntity.resolveLines
 CommandBlockEntity.onUpdated	port	crates/horizon-client/src/game/administration/command_blocks.rs::Game::apply_command_block	sends the edited block entity to clients and marks the chunk dirty
-CrafterBlockEntity.setSlotState	port	crates/horizon-client/src/game/menu_clicks.rs::Game::menu_click	only an empty slot toggles; the menu's write-back (`apply_crafter_slot_states`) lands on the block entity and marks the chunk (`setChanged`)
+CrafterBlockEntity.setSlotState	port	crates/horizon-client/src/game/interface/menu_clicks.rs::Game::apply_crafter_slot_states	menu.data slot states land on the block entity's disabled flags and container_changed marks the chunk; the empty-slot guard is crafter_slot_clicked, remote clients send ContainerSlotStateChanged

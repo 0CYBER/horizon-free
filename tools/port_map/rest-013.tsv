@@ -84,7 +84,7 @@ MinecraftServer.buildPlayerStatus	port	crates/horizon-client/src/lan/mod.rs::Sha
 MinecraftServer.updateEffectiveRespawnData	inline	crates/horizon-client/src/game/world/initial_spawn.rs::Game::spawn_finder	gap: minor: no cached respawn data; the radius is clamped to the border when the spawn is found
 MinecraftServer.forceGameTimeSynchronization	port	crates/horizon-client/src/lan/hub.rs::Hub::sync_world	game time sent to guests with SetTime
 MinecraftServer.fillSystemReport	skip:debug		system report for crash and debug output
-MinecraftServer.setDifficulty	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_difficulty	gap: player: LAN guests are not sent ChangeDifficulty when /difficulty changes; they get it on join, respawn or dimension change
+MinecraftServer.setDifficulty	port	crates/horizon-client/src/game/administration/commands/difficulty.rs::Game::set_difficulty_forced	hardcore forces hard, the level data takes the new difficulty, rules resync, and every guest is now sent ChangeDifficulty (the old LAN gap is closed); the lock check stays with the non-forced callers
 MinecraftServer.updateMobSpawningFlags	inline	crates/horizon-client/src/game/mobs/natural_spawning.rs::Game::spawn_natural	rules are read at each spawn; no cached spawn flag
 MinecraftServer.sendDifficultyUpdate	inline	crates/horizon-client/src/lan/hub.rs::Hub::place_new_player	gap: player: sent when a guest joins, respawns or changes dimension; see setDifficulty
 MinecraftServer.enforceGameTypeForPlayers	inline	crates/horizon-client/src/game/network/lan/mod.rs::enforce_guest_game_mode	applies the default mode to online players when force game mode is enabled

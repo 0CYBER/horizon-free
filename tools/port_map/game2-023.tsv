@@ -79,7 +79,7 @@ LootPool.validate	skip:data	-	validation of references in datagen tables
 LootPool.Builder.addAll	skip:java	-	builder
 LootPool.Builder.build	skip:java	-	builder
 LootTable.validate	skip:data	-	validation of references in datagen tables
-LootTable.getAvailableSlots	inline	crates/horizon-world/src/loot.rs::LootData::fill_with	gap: minor: every slot index is shuffled, not only the empty ones; the callers fill empty containers
+LootTable.getAvailableSlots	inline	crates/horizon-client/src/game/world/container_loot.rs::unpack_slots	free slots are the None indices of the actual slots, shuffled and filled by place_container_loot; LootData::fill_with passes every index for its all-empty output, so the old shuffle-all gap is closed on the client path
 LootTable.Builder.build	skip:java	-	builder
 LootItem.lootTableItem	skip:java	-	builder factory for a loot entry
 LootPoolEntryContainer.commonFields	skip:java	-	codec field group
@@ -126,13 +126,13 @@ LevelStorageSource.LevelStorageAccess.makeWorldBackup	port	crates/horizon-client
 LevelStorageSource.LevelStorageAccess.hasWorldData	inline	crates/horizon-client/src/title.rs::list_worlds	gap: minor: a folder counts as a world only when its level.dat reads; level.dat_old is not checked
 LevelStorageSource.LevelStorageAccess.restoreLevelDataFromOld	port	crates/horizon-client/src/save.rs::restore_level_data_from_old	keeps the broken file as level.dat_corrupted_<time>; gap: minor: a failed move puts level.dat back and reports the failure (vanilla reports success with noRollback)
 PlayerDataStorage.backup	port	crates/horizon-client/src/save.rs::back_up_unreadable_player	a player file that does not read is copied to <uuid>_corrupted_<time>.dat before the save writes over it
-SavedDataStorage.getDataFile	port	crates/horizon-client/src/save.rs::saved_data_path	gap: minor: no check that the path stays inside the data folder; the names come from fixed callers
+SavedDataStorage.getDataFile	port	crates/horizon-client/src/save/saved_data.rs::saved_data_path	data/minecraft/{name}.dat under the world folder; gap: minor: no check that the path stays inside the data folder (names come from fixed callers)
 SavedDataStorage.computeIfAbsent	inline	crates/horizon-client/src/save.rs::compound_or_empty	the default is an empty compound when the file is absent
-SavedDataStorage.get	port	crates/horizon-client/src/save.rs::read_saved_data	gap: minor: reads the file on each call; vanilla caches the read per type
+SavedDataStorage.get	port	crates/horizon-client/src/save/saved_data.rs::read_saved_data	read_dat then the data tag; gap: minor: reads the file on each call, vanilla caches per type (callers decode the Tag themselves)
 SavedDataStorage.isGzip	inline	crates/horizon-world/src/datafix/files.rs::read_saved_dat	the gzip magic test is inline
 SavedDataStorage.collectDirtyTagsToSave	skip:other	-	Horizon writes each saved-data file when its owner saves; there is no dirty set
-SavedDataStorage.encodeUnchecked	inline	crates/horizon-client/src/save.rs::write_saved_data	DataVersion is added in write_saved_data; callers encode the data
-SavedDataStorage.tryWrite	port	crates/horizon-client/src/save.rs::write_saved_data	-
+SavedDataStorage.encodeUnchecked	inline	crates/horizon-client/src/save/saved_data.rs::write_saved_data	writes {data, DataVersion} via write_dat; callers encode their own data tag, the version is added here as encodeUnchecked adds it
+SavedDataStorage.tryWrite	port	crates/horizon-client/src/save/saved_data.rs::write_saved_data	writes the tag compressed to saved_data_path; minor: errors propagate as Result instead of vanilla's logged-and-swallowed IOException
 SavedDataStorage.close	inline	crates/horizon-client/src/save.rs::Level::write	the final save of the saved data happens in Level::write
 TagValueInput.DecodeFromListFailedProblem.description	skip:debug	-	error text for logs only
 TagValueInput.UnexpectedListElementTypeProblem.description	skip:debug	-	error text for logs only

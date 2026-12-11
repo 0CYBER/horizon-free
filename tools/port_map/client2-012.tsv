@@ -1,5 +1,5 @@
 ContainerEventHandler.getChildAt	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::button_at	gap: minor: says whether a button is under the pointer; list rows are hit-tested in PackScreen::click
-ContainerEventHandler.mouseClicked	port	crates/horizon-client/src/game/social.rs::Game::social_click	the children in order: each screen routes its own clicks, and the social screen's search box takes the click before its tabs, buttons and Done (social_screen::click_kind)
+ContainerEventHandler.mouseClicked	port	crates/horizon-client/src/game/network/social.rs::Game::social_click	the children in order: each screen routes its own clicks, and the social screen's search box takes the click before its tabs, buttons and Done (social_screen::click_kind)
 ContainerEventHandler.mouseReleased	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::release	gap: minor: only clears list scrollbar holds; no focused child gets the release
 ContainerEventHandler.mouseDragged	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::drag	drags a held list scrollbar
 ContainerEventHandler.mouseScrolled	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::scroll	list under the pointer scrolls 18 px per notch
@@ -58,7 +58,7 @@ NowPlayingToast.showToast	port	crates/horizon-client/src/toasts.rs::NowPlayingTo
 NowPlayingToast.update	port	crates/horizon-client/src/toasts.rs::NowPlayingToast::update	the slide, the hide when the song ends and the notes ticking
 RecipeToast.update	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Toast::wants_show	recipe toast visibility; the cycling index is Toast::displayed_recipe
 RecipeToast.extractRenderState	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::draw_toast	recipe branch: station at 0.6 scale over the cycling result
-SystemToast.height	inline	crates/horizon-client/src/toasts.rs::background	the toast's 32 px slot: background() draws the 28 px top and the 4 px bottom strip, and a title alone sits 12 px down inside it
+SystemToast.height	inline	crates/horizon-client/src/toasts.rs::SystemToast::draw	the height, 20 + (title lines - 1) * 12 + max(message lines, 1) * 12, is computed in draw and the background drawn to it; no separate height or background fn
 SystemToast.extractRenderState	port	crates/horizon-client/src/toasts.rs::SystemToast::draw	gap: minor: one line per title and message, no wrapping
 SystemToast.extractTextLines	inline	crates/horizon-client/src/toasts.rs::SystemToast::draw	text lines drawn in draw
 SystemToast.recalculateWidth	inline	crates/horizon-client/src/toasts.rs::SystemToast::draw	width from the widest line, at least 160, plus 30

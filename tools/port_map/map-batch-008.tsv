@@ -1,0 +1,1 @@
+SetWritableBookPagesFunction.apply	inline	crates/horizon-world/src/loot.rs::Context::run	the set_writable_book_pages arm applies the page operation (list_operation_capped) to the existing writable_book_content pages, EMPTY when absent, capped at WritableBookContent.MAX_PAGES (100)

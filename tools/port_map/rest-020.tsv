@@ -10,11 +10,11 @@ PlayerList.deop	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs
 PlayerList.saveAll	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::stop_dedicated	gap: minor: /save-all (save-all arm of console_command) writes the world only; players are saved on leave and when the server stops
 PlayerList.getPlayersWithAddress	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_command	the ban-ip arm filters the guests by address
 PlayerList.getPlayerStats	inline	crates/horizon-client/src/game/network/lan/mod.rs::Game::load_guest_records	statistics are read when the guest joins, not on first use
-PlayerList.locateStatsFile	port	crates/horizon-client/src/game/interface/stats.rs::locate_player_json	the stats file an older version named after the player is moved to the uuid file; FileUtil.isValidPathSegment refuses a name vanilla would not write, and 26.3 has no name-based advancements file
+PlayerList.locateStatsFile	port	crates/horizon-gameplay/src/stats.rs::locate_player_json	the uuid stats file, with an older name-based file moved to it (a name FileUtil.isValidPathSegment refuses is not looked for); used for player_stats here and player_advancements by the same shape
 PlayerList.getPlayerAdvancements	inline	crates/horizon-client/src/game/network/lan/mod.rs::Game::load_guest_records	advancements are read when the guest joins, not on first use
 PlayerList.getPlayer	port	crates/horizon-client/src/game/administration/commands/players.rs::Game::target_by_uuid	gap: minor: the uuid lookup also returns entities (selector fallback); the name overload is Game::player_named
 PlayerList.reloadResources	port	crates/horizon-client/src/game/administration/functions.rs::Game::reload_datapacks	gap: player: /reload re-reads the datapacks but sends no tags or recipes to connected players and does not reload advancements; the sync data is loaded once per process (game/network/lan/mod.rs SYNC), so new tags and recipes wait for a restart
-ProfileResolver.Cached.fetchByName	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::resolve	name to profile through the user cache, else the profile service (profiles::find_by_name)
+ProfileResolver.Cached.fetchByName	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::resolve_name	name to profile through the user cache, else the profile service (profiles::find_by_name on the lower-cased valid name), else the offline player; gap: minor: no Guava 10-minute/256-entry by-name/by-id cache layers — the usercache.json expiry stands in
 ServerOpList.getUserList	skip:ui		tab-completion names only (DeOpCommands suggestions); the console has no completion
 ServerOpList.add	port	crates/horizon-server-files/src/user_lists.rs::UserList::add	gap: minor: the Opped reply and the permission push are in console_command's op arm
 ServerOpList.remove	port	crates/horizon-server-files/src/user_lists.rs::UserList::remove	gap: minor: the Deopped reply, sync_ops and the kick are in console_command's deop arm
@@ -91,13 +91,13 @@ ServerRecipeBook.loadRecipes	port	crates/horizon-client/src/recipe_book.rs::Sett
 ServerRecipeBook.pack	port	crates/horizon-client/src/recipe_book.rs::Settings::write	the saved compound of the book
 ServerRecipeBook.apply	inline	crates/horizon-client/src/recipe_book.rs::Settings::read_valid	replaces the book's known and highlighted recipes on load
 ServerStatsCounter.createTypedStatsCodec	skip:java		codec builder for the stats map
-ServerStatsCounter.parse	port	crates/horizon-client/src/game/interface/stats.rs::Stats::read	gap: minor: no data fixer runs on old stats files
+ServerStatsCounter.parse	port	crates/horizon-gameplay/src/stats.rs::Stats::read	reads the stats file's JSON counters into Stats; gap: minor: no STATS data fixer runs on old stats files
 Stat.equals	skip:java		Horizon keys stats by name strings; there are no Stat objects to compare
 StatType.get	skip:java		instance cache of Stat objects; Horizon keys stats by name strings
 Stats.makeCustomStat	skip:data		registration of custom stat ids
 Stats.makeRegistryStatType	skip:data		registration of stat types
-StatsCounter.increment	port	crates/horizon-client/src/game/interface/stats.rs::Stats::add	saturating add, as vanilla's clamp at Integer.MAX_VALUE
-StatsCounter.getValue	port	crates/horizon-client/src/game/interface/stats.rs::Stats::get	the count of a stat, 0 when missing
+StatsCounter.increment	port	crates/horizon-gameplay/src/stats.rs::Stats::add	saturating add, as vanilla's clamp at Integer.MAX_VALUE; Stats moved to horizon-gameplay (game/interface/stats.rs re-exports it)
+StatsCounter.getValue	port	crates/horizon-gameplay/src/stats.rs::Stats::get	the count of a stat, 0 when missing; Stats moved to horizon-gameplay (game/interface/stats.rs re-exports it)
 BlockItemTagId.create	skip:data		tag key constructors; Horizon reads tag files by name
 net/minecraft/tags/TagEntry#visitRequiredDependencies	inline	crates/horizon-world/src/worldgen/tags.rs::TagDefinitions::build	the required tag edges built in TagDefinitions::build
 net/minecraft/tags/TagEntry#visitOptionalDependencies	inline	crates/horizon-world/src/worldgen/tags.rs::TagDefinitions::build	the optional tag edges built in TagDefinitions::build

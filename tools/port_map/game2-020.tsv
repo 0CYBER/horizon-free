@@ -1,12 +1,12 @@
 SectionStorage.unpackPendingLoads	missing		minor: POI region files are written but never read back; POI come from blocks (poi_sections.rs), so saved POI claims are not restored
-SectionStorage.flushAll	inline	crates/horizon-client/src/game/saving.rs::Game::save_level	saves modified chunks with their POI and flushes the writer
+SectionStorage.flushAll	inline	crates/horizon-client/src/game/world/saving.rs::Game::save_level	save_level(wait) runs save_level_pass with drain and durable both set: modified chunks are saved and the writer is flushed
 SectionStorage.getOrLoad	port	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	gap: minor: the section's POI list is derived from its blocks, not loaded from the POI file
 SectionStorage.getOrCreate	skip:other		no POI record to create; PoiSections::get derives each section's list from its blocks
 SectionStorage.prefetch	skip:java		async prefetch of POI files; nothing is loaded from disk, so there is nothing to prefetch
 SectionStorage.unpackChunk	missing		minor: POI region files are never read back; POI come from blocks (poi_sections.rs), so saved POI claims are not restored
 SectionStorage.tryRead	missing		minor: POI region files are never read back; POI come from blocks (poi_sections.rs), so saved POI claims are not restored
 SectionStorage.writeChunk	port	crates/horizon-client/src/save.rs::SaveDir::save_poi	queues the chunk's POI records to the region writer; claims kept by resolve_poi
-SectionStorage.setDirty	inline	crates/horizon-client/src/game/world_update.rs::Game::update_world	the chunk modified list marks chunks to save together with their POI
+SectionStorage.setDirty	port	crates/horizon-client-render/src/world/modified.rs::ModifiedChunks::insert	dirty-set insert plus eager-save queue order; vanilla drops and warns when no data is loaded for the position, Rust inserts unconditionally (callers pass loaded chunk keys)
 SectionStorage.PackedChunk.parse	missing		minor: POI region files are never read back, so POI ticket claims are not restored on load
 SerializableChunkData.parse	port	crates/horizon-client/src/save.rs::decode_column	gap: minor: entity tags are read by Persistent::load (load_entities), not here
 SerializableChunkData.logErrors	skip:debug		logs load problems; Horizon warns with log::warn where a problem is found
@@ -18,7 +18,7 @@ SerializableChunkData.packStructureData	inline	crates/horizon-client/src/save.rs
 SerializableChunkData.unpackStructureStart	skip:other		starts are written but not read back; worldgen regenerates them from the seed (vanillagen.rs)
 SerializableChunkData.unpackStructureReferences	inline	crates/horizon-client/src/save.rs::decode_column	gap: minor: reads the references but does not drop ones more than 8 chunks away
 SerializableChunkData.packOffsets	inline	crates/horizon-client/src/save.rs::encode_proto	packs the PostProcessing marks per section
-SimpleRegionStorage.write	port	crates/horizon-client/src/save.rs::SaveDir::queue	queues the record for the region writer thread
+SimpleRegionStorage.write	port	crates/horizon-client/src/save/writes.rs::SaveDir::queue	queues Tag/Delete records for the writer thread, which writes region files in submission order; wait=true flushes (vanilla's returned future)
 DimensionType.<init>	skip:data		validates a dimension type's numbers when datapack data loads; Horizon uses fixed dimension data
 DimensionType.createDirectCodec	skip:java		codec for the dimension type JSON
 EnderDragonFight.createDefault	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::load_fight	the defaults load_fight uses when no saved fight exists (scan on, no gateways yet)

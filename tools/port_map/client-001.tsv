@@ -71,8 +71,8 @@ ClientDebugSubscriber.ValueMap.forEach	skip:java		iteration helper
 ClientDebugSubscriber.ValueMaps.purgeExpired	missing		minor: expiry of server debug values; none are received
 ClientDebugSubscriber.ValueMaps.dropChunkAndBlocks	missing		minor: drops server debug values per chunk; none are received
 ClientDebugSubscriber.ValueWrapper.hasExpired	skip:java		timestamp check on a debug value wrapper
-ClientExplosionTracker.track	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::track_explosion	gap: minor: queues explosions for debris generation during ClientExplosionTracker.tick
-ClientExplosionTracker.addParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_explosions_with	gap: minor: always the default poof and smoke list; the explode packet's own block particle list is not read
+ClientExplosionTracker.track	port	crates/horizon-client-render/src/particles/explosions.rs::ParticleEngine::track_explosion	queues centre/radius/block count/particles for debris at tick when the block count and weighted particles are non-empty
+ClientExplosionTracker.addParticle	inline	crates/horizon-client-render/src/particles/explosions.rs::ParticleEngine::tick_explosions_with	weighted pick over tracked explosions, random direction and cbrt radius, air check, speed and the picked particle's scaling/speed; defaults are poof and smoke
 ClientHandshakePacketListenerImpl.switchState	inline	crates/horizon-client/src/net.rs::run	login steps run in packet order in run(); no state machine
 ClientHandshakePacketListenerImpl.handleHello	port	crates/horizon-client/src/net.rs::run	gap: minor: the session join and server check are in auth.rs (join_server); the encryption setup is in run
 ClientHandshakePacketListenerImpl.setEncryption	port	crates/horizon-client/src/net.rs::run	enables the connection cipher
@@ -89,8 +89,8 @@ ClientLevel.<init>	port	crates/horizon-client/src/game/network/remote/level_stat
 ClientLevel.addEnvironmentAttributeLayers	port	crates/horizon-client/src/game.rs::Game::render	sky colour and sky light move during a lightning flash
 ClientLevel.pollLightUpdates	skip:other		light is applied when it arrives or relit at once (light.rs relight); there is no queue to poll
 ClientLevel.getPrecipitationAt	port	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::precipitation	the column's biome decides; no column, no answer (the chunk lookup fails, as vanilla answers none for an unloaded column)
-ClientLevel.removeBlockBreakingProgress	inline	crates/horizon-client/src/game/modding/client_cracks.rs::Game::destroy_block_progress	minor: the 400-tick expiry runs on every update, not every 20 ticks
-ClientLevel.removeProgress	inline	crates/horizon-client/src/game/modding/client_cracks.rs::Game::destroy_block_progress	cracks are keyed by breaker id, so there are no per-position sets to tidy
+ClientLevel.removeBlockBreakingProgress	port	crates/horizon-client/src/game/modding/client_cracks.rs::Game::expire_client_cracks	retains cracks at most 400 ticks old; runs every tick and on each destroy update rather than vanilla's every-20-ticks sweep
+ClientLevel.removeProgress	inline	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::destroy_block_progress	cracks are keyed by breaker id, so there are no per-position sets to tidy: insert overwrites a breaker's old entry and the else branch removes it
 ClientLevel.shouldTickDeath	inline	crates/horizon-client/src/mobs/ai.rs::base_tick	death_time advances for every held remote mob; no simulation-distance gate decides whether the death animation ticks
 ClientLevel.tickNonPassenger	port	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::tick_remote_entities_body	ticks each remote entity
 ClientLevel.tickPassenger	port	crates/horizon-client/src/game/entities/passengers.rs::Game::position_riders	gap: minor: passengers are placed on their vehicle; no per-passenger tick
@@ -106,7 +106,7 @@ ClientLevel.fillReportDetails	skip:debug		crash report details only
 ClientLevel.playPlayerSound	skip:other		no caller in the 26.3 client sources
 ClientLevel.playSound	port	crates/horizon-client-render/src/audio.rs::Audio::play_distance_delayed	a sound over 10 blocks from the camera starts sqrt(distance)/40 s later (Audio::play_after)
 ClientLevel.getRelativeTickSpeed	skip:other		no caller in the 26.3 client sources
-ClientLevel.destroyBlockProgress	port	crates/horizon-client/src/game/modding/client_cracks.rs::Game::destroy_block_progress	sets or clears another player's crack on a block
+ClientLevel.destroyBlockProgress	port	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::destroy_block_progress	stage 0..10 sets or replaces the breaker's crack with the game time, any other stage clears it
 ClientLevel.addAlwaysVisibleParticle	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::add_with	always-show flag set
 ClientLevel.doAddParticle	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::add_with	drops particles beyond 32 blocks and at minimal particle level
 ClientLevel.getSkyFlashTime	inline	crates/horizon-client/src/game.rs::Game::render	the flash check with the hideLightningFlashes option

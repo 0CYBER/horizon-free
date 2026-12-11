@@ -128,7 +128,7 @@ DefaultGameModeCommands.setMode	port	crates/horizon-client/src/game/administrati
 DialogCommand.showDialog	port	crates/horizon-client/src/game/administration/commands/extra.rs::Game::cmd_dialog	gap: player: open_dialog only sets the host's dialog state; other targets are counted but never sent the dialog
 DialogCommand.clearDialog	port	crates/horizon-client/src/game/administration/commands/extra.rs::Game::cmd_dialog	gap: player: close_dialog only closes the host's dialog; guests get no clear packet
 DifficultyCommand.register	port	crates/horizon-command/src/vanilla.rs::registered	difficulty syntax (vanilla.rs line 284)
-DifficultyCommand.setDifficulty	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_difficulty	already-same error, set, hostile mobs removed on peaceful
+DifficultyCommand.setDifficulty	port	crates/horizon-client/src/game/administration/commands/difficulty.rs::Game::cmd_difficulty	already-same error, set_difficulty_forced, and the success feedback; the query form answers the current difficulty
 EffectCommands.register	port	crates/horizon-command/src/vanilla.rs::registered	effect syntax
 EffectCommands.computeDurationInTicks	port	crates/horizon-client/src/game/administration/commands/effects.rs::Game::cmd_effect_give	duration arm inside cmd_effect_give
 EffectCommands.clearEffect	port	crates/horizon-client/src/game/administration/commands/effects.rs::Game::cmd_effect_clear	clear one effect; tracker feedback

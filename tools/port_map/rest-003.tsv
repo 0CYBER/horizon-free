@@ -66,7 +66,7 @@ KeyboardHandler.charTyped	port	crates/horizon-client/src/game/runtime/window_han
 KeyboardHandler.textInput	port	crates/horizon-client/src/game/runtime/window_handler.rs::Game::window_event	typed text routed to the open screen
 KeyboardHandler.textEditing	port	crates/horizon-client/src/game/interface/ime.rs::Game::ime_preedit	WindowEvent::Ime(Preedit) draws the composition in the focused field
 KeyboardHandler.submitPreeditEvent	inline	crates/horizon-client-render/src/preedit.rs::set_preedit	the preedit reaches the screen's field directly, and Commit types the text
-Minecraft.<init>	inline	crates/horizon-client/src/game.rs::run_loading	the last start's startedCleanly is read by unclean_start_recovery (fullscreen dropped when it is false), then this start is marked unfinished until the handoff
+Minecraft.<init>	inline	crates/horizon-client/src/game.rs::run_with	the startedCleanly slice: unclean_start_recovery reads the last start's flag (fullscreen and MSAA dropped when false), this start is marked unfinished, and true is written after start_game as onGameLoadFinished does; the window, backend and tutorial setup spread over run_loading and start_game
 Minecraft.onGameLoadFinished	inline	crates/horizon-client/src/game/runtime/loading_screen.rs::Loading::finish	the handoff's last two steps: startedCleanly set true and the options saved; the initial screens come from the menu handoff and there is no load-time telemetry
 Minecraft.createTitle	missing		minor: the window title is always Horizon (with_title in game.rs), no version or world type
 Minecraft.createUserApiService	skip:service
@@ -120,7 +120,7 @@ Minecraft.grabPanoramixScreenshot	skip:debug		only runs with SharedConstants.DEB
 Minecraft.onTextInputFocusChange	inline	crates/horizon-client/src/game/interface/ime.rs::Game::sync_ime	the IME is synced to the focused widget each frame
 Minecraft.getTickTargetMillis	port	crates/horizon-client/src/clock.rs::TickRateManager::milliseconds_per_tick	gap: minor: the max with the default tick time is not in this fn
 MouseHandler.fillMousePositionDetails	skip:debug		crash report mouse details
-MouseHandler.onDrop	port	crates/horizon-client/src/title.rs::Title::drop_file	a file dropped on the window joins the create screen's data packs
+MouseHandler.onDrop	inline	crates/horizon-client/src/game/world/packs/mod.rs::Game::drop_pack_file	a DroppedFile event reaches the open screen's onFilesDrop half: only the Options (pack) screen acts, through OptionsUi::drop_pack to PackScreen::drop_file, collecting winit's per-path events into one confirmation; gap: minor: no FramerateLimitTracker input timestamp on a drop and no parse-failure toast (winit hands over PathBufs)
 MouseHandler.getScaledYPos	port	crates/horizon-client-input/src/window.rs::scaled_pos
 MouseHandler.resyncMousePosition	skip:other		winit reports the cursor position; no SDL global-state resync
 MouseHandler.releaseMouse	port	crates/horizon-client/src/game/interface/pointer_capture.rs::Game::capture	release path (capture false)

@@ -22,10 +22,10 @@ ServerChunkCache.getChunkForLighting	inline	crates/horizon-client-render/src/str
 ServerChunkCache.runDistanceManagerUpdates	inline	crates/horizon-client/src/game.rs::Game::update_chunk_tickets	ticket levels are recomputed once a tick from players and forced chunks
 ServerChunkCache.isPositionTicking	port	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::is_ticking_chunk	block-ticking ticket level and a lit chunk with its neighbours loaded
 ServerChunkCache.close	inline	crates/horizon-client/src/game/world/autosave.rs::Game::save_game	save with wait; nothing else to close
-ServerChunkCache.broadcastChangedChunks	port	crates/horizon-client/src/lan/hub.rs::Hub::broadcast_block_changes	block changes grouped by section as BlockUpdate or SectionBlocksUpdate, plus block entity data; light is in broadcast_light_changes
+ServerChunkCache.broadcastChangedChunks	port	crates/horizon-client/src/lan/hub/block_changes.rs::Hub::broadcast_block_changes	block changes grouped by section as BlockUpdate or SectionBlocksUpdate, bulk columns sent whole, plus block entity data; light is in broadcast_light_changes
 ServerChunkCache.getFullChunk	inline	crates/horizon-client/src/game/mobs/natural_spawning.rs::Game::spawn_natural	the spawn pass reads World::chunks directly
 ServerChunkCache.blockChanged	inline	crates/horizon-client-render/src/world.rs::World::set	World::set pushes the position onto block_log, which the hub drains
-ServerChunkCache.onLightUpdate	port	crates/horizon-client/src/lan/hub.rs::Hub::broadcast_light_changes	light_log read once a tick; sent to players for whom the column is on the tracked border
+ServerChunkCache.onLightUpdate	port	crates/horizon-client/src/lan/hub/block_changes.rs::Hub::broadcast_light_changes	light_log read once a tick; sent to players for whom the column is on the tracked border
 ServerChunkCache.addTicketAndLoadWithRadius	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	spawn search and guest placement wait for streaming to produce the columns; no ticket-with-radius future
 ServerChunkCache.MainThreadExecutor.pollTask	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	chunk-system updates run once per tick (streaming and ticket levels); there is no task queue to poll
 ServerEntity.isFullPrecisionEncodingRequired	port	crates/horizon-client/src/lan/entity.rs::full_precision_required	an item's box against a wall after a vertical or horizontal collision decides the full position sync; primed TNT and a happy ghast take the precise branch before it
@@ -50,18 +50,18 @@ ServerLevel.tickBlock	port	crates/horizon-world/src/level/tick.rs::Behaviours::s
 ServerLevel.tickPassenger	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::sync_riders	a rider whose vehicle is gone or dead lets go; others are re-seated each tick
 ServerLevel.updateNeighboursOnBlockSet	inline	crates/horizon-world/src/level/update.rs::Sim::set_block_limit	neighbour and comparator updates inside setBlock
 ServerLevel.mayInteract	inline	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::under_spawn_protection	gap: minor: spawn protection only for guests on a dedicated server; the world border check is a stub that always allows (hand.rs within_border), so blocks can be built and broken outside the border
-ServerLevel.save	port	crates/horizon-client/src/game.rs::Game::save_level
+ServerLevel.save	port	crates/horizon-client/src/game/world/saving.rs::Game::save_level	save_level_pass: changed chunks, entities and raids; wait drains generation and the writer
 ServerLevel.saveLevelData	port	crates/horizon-client/src/game/world/autosave.rs::Game::save_game_metadata
 ServerLevel.getEntities	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select_in_level	entity selectors filter the per-kind entity lists
 ServerLevel.addDuringTeleport	inline	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::resolve_arrivals	mobs, items, boats and carts waiting for a portal exit join the level with the chunk entities; players go through Hub::respawn
 ServerLevel.addPlayer	inline	crates/horizon-client/src/lan/hub.rs::Hub::place_new_player
 ServerLevel.addEntity	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::spawn_mob	mobs go in Game::mobs; other kinds have their own lists
 ServerLevel.tryAddFreshEntityWithPassengers	inline	crates/horizon-client/src/game/world/persist.rs::Game::load_mob	gap: minor: loads a mob with its Passengers but never refuses a UUID that is already loaded, so /summon with a fixed UUID twice makes two
-ServerLevel.unload	inline	crates/horizon-client/src/game.rs::Game::update_world	unloaded columns drop their block entities and names, and their entities are saved out
+ServerLevel.unload	inline	crates/horizon-client/src/game/world/world_update.rs::Game::update_world	unloaded columns drop their block entities and names, and their entities are saved out
 ServerLevel.playSeededSound	port	crates/horizon-client/src/lan/containers.rs::Hub::sound
 ServerLevel.sendBlockUpdated	inline	crates/horizon-client/src/mobs.rs::blocks_changed	a write that changes a collision shape re-paths the mobs whose path runs near it (should_recompute_path), found once per tick (collision_changes)
 ServerLevel.neighborChanged	port	crates/horizon-world/src/level/hooks.rs::Sim::neighbor_changed
-ServerLevel.getDestroyType	port	crates/horizon-client/src/game/explosion.rs::Game::explode	mob explosions pick Keep, Destroy or DestroyWithDecay from mob_griefing and mob_explosion_drop_decay
+ServerLevel.getDestroyType	port	crates/horizon-client/src/game/entities/explosion.rs::Game::destroy_type	mob explosions pick Keep, Destroy or DestroyWithDecay: destroy_type picks decay vs destroy by rule, Keep when griefing is refused
 ServerLevel.doBlockEvent	inline	crates/horizon-world/src/level/pistons.rs::Behaviours::run_block_events
 ServerLevel.getEntityInAnyDimension	missing		minor: owner and target references resolve in the level in place only; parked levels are not searched
 ServerLevel.getEntityOrPart	inline	crates/horizon-client/src/game/network/lan_actions/interaction.rs::Game::look_at_entity	an entity id from a guest finds a mob, an object or a tracked dragon part or end crystal
@@ -108,7 +108,7 @@ ServerPlayer.clearPostEffects	port	crates/horizon-client/src/game/administration
 ServerPlayer.removePostEffect	port	crates/horizon-client/src/game/administration/commands/extra.rs::Game::cmd_posteffect	the same per-target lists; removing takes the one effect out
 ServerPlayer.forceSetRotation	inline	crates/horizon-gameplay/src/commands/rotate.rs::rotate	/rotate turns a guest through a teleport packet with the new rotation
 ServerPlayer.triggerDimensionChangeTriggers	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_dimension	nether_travel fires on the way back to the Overworld from the position the Nether was entered at (adv.marks.nether), restored from entered_nether_pos after a reload
-ServerPlayer.broadcastToPlayer	port	crates/horizon-client/src/lan/entity.rs::broadcast_to_player	a spectator viewer sees a player only while its camera is that player; anyone else never sees a spectator
+ServerPlayer.broadcastToPlayer	port	crates/horizon-client/src/lan/entity/cells.rs::broadcast_to_player	a spectator viewer sees a player only while its camera is that player; anyone else never sees a spectator (player_shown)
 ServerPlayer.startSleeping	port	crates/horizon-client/src/game.rs::Game::try_sleep
 ServerPlayer.isReachableBedBlock	inline	crates/horizon-client/src/game.rs::Game::try_sleep	the reachable closure: 3 blocks sideways, 2 vertically
 ServerPlayer.isInvulnerableTo	inline	crates/horizon-client/src/game/network/lan_mobs.rs::Game::lan_guest_views	gap: minor: only the not-loaded part (a guest that has not sent PlayerLoaded is ignored by mobs); no invulnerability while a dimension change is pending
@@ -116,8 +116,8 @@ ServerPlayer.openNautilusInventory	inline	crates/horizon-client/src/game/interfa
 ServerPlayer.doCloseContainer	inline	crates/horizon-client/src/lan/containers.rs::Hub::container_closed	the carried stack and a crafting grid go back through Game::guest_carried_back and lan_crafting_closed
 ServerPlayer.rideTick	inline	crates/horizon-client/src/game/interface/stats.rs::Game::movement_stats	only the riding statistics part; the ride itself is per vehicle
 ServerPlayer.didNotMove	inline	crates/horizon-client/src/game/interface/stats.rs::Game::movement_stats	a move of 0 cm counts nothing
-ServerPlayer.awardStat	port	crates/horizon-client/src/game/interface/stats.rs::Stats::add	scoreboard objectives follow in stat_criteria_changed
-ServerPlayer.resetStat	port	crates/horizon-client/src/game/interface/stats.rs::Stats::reset
+ServerPlayer.awardStat	port	crates/horizon-client/src/game/interface/stats.rs::Game::award_stat	adds to gameplay Stats; scoreboard objectives follow in stat_criteria_changed
+ServerPlayer.resetStat	port	crates/horizon-gameplay/src/stats.rs::Stats::reset	game.stats.reset from the player-stat paths (native_player_stats.rs:78, game.rs:8119)
 ServerPlayer.disconnect	inline	crates/horizon-client/src/game/network/lan/mod.rs::Game::tick_lan	HostEvent::Left: the guest is saved and removed; its mount just loses its rider (no eject or forced wake)
 ServerPlayer.transferInventoryXpAndScore	inline	crates/horizon-client/src/game/interface/screens.rs::Game::respawn_player	keep_inventory keeps the inventory and Experience::respawn keeps xp
 ServerPlayer.onEffectUpdated	port	crates/horizon-client/src/lan/hub.rs::Hub::sync_effects	the effects_changed trigger exists (advancements.rs::Game::trigger_effects_changed, from the end-of-tick comparison of the effect list); gap: minor: that comparison reads the host player's list, while this path only sends a guest its effects
@@ -142,6 +142,6 @@ ServerPlayer.getChatSession	skip:java		getter with an expiry check
 ServerPlayer.startRiding	inline	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_riding	gap: minor: SetPassengers goes out, but the mount's active effects (a horse's speed) are not sent to the rider
 ServerPlayer.removeVehicle	inline	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_riding	gap: minor: SetPassengers updates, vehicle effects are not removed from the rider
 ServerPlayer.getKnownSpeed	port	crates/horizon-client/src/game/items/spear.rs::Game::known_player_movement	a rider's speed is its root vehicle's (mob_speed walks up the mounts); a guest's is the movement it last reported
-ServerPlayer.onEquippedItemBroken	port	crates/horizon-client/src/game.rs::Game::damage_held	gap: minor: only the held item counts toward the broken statistic; breaking armour is not counted
+ServerPlayer.onEquippedItemBroken	port	crates/horizon-client/src/game/items/item_durability.rs::Game::damage_held	breaks report through player_equipment_broke (lan/mod.rs:3531): broken stat for every slot, armour included
 ServerPlayer.registerAndUpdateEnderPearlTicket	missing		minor: a thrown ender pearl holds no chunk of its own (no ENDER_PEARL ticket); it is saved only with a chunk that saves, so one in an unloaded chunk is gone
 ServerPlayer.debugSubscriptions	skip:debug		debug subscriptions for the debug screen

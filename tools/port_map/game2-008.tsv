@@ -12,12 +12,12 @@ MerchantResultSlot.remove	port	crates/horizon-client/src/menu.rs::Menu::remove	t
 MerchantResultSlot.mayPickup	port	crates/horizon-client/src/menu.rs::Menu::may_pickup	the Role::MerchantResult arm
 MerchantResultSlot.onQuickCraft	inline	crates/horizon-client/src/menu.rs::Menu::quick_move	the Merchant result arm tallies the moved amount and checks achievements on the original copy
 MerchantResultSlot.checkTakeAchievements	port	crates/horizon-client/src/menu.rs::Menu::merchant_check_take_achievements	queues the real item/count without a recipe id, then resets removeCount; Game awards through the acting player before merchant notification
-MerchantResultSlot.onTake	inline	crates/horizon-client/src/menu.rs::Menu::on_take	the Merchant result arm checks achievements before merchant_take; quick move passes the actual remaining stack
+MerchantResultSlot.onTake	inline	crates/horizon-client/src/menu/crafting_take.rs::Menu::on_take	the merchant-result arm checks achievements (crafted_by over the remove count) before merchant_take takes the payment in either order and notifies the trade
 ResultSlot.remove	port	crates/horizon-client/src/menu.rs::Menu::remove	gap: minor: the removeCount tally for the crafted statistic is not kept
 ResultSlot.safeClone	skip:other		onCraftedBy only matters for MAP_POST_PROCESSING, which only cartography results carry; map_crafted covers that take
 ResultSlot.checkTakeAchievements	port	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::award_crafted	gap: minor: the recipe is awarded; the crafted statistic count from onCraftedBy is not added on this take
-ResultSlot.copyAllInputItems	inline	crates/horizon-client/src/crafting.rs::Recipes::remainders	gap: minor: vanilla copies every input when no recipe matches on the server; remainders returns none for an unmatched recipe
-ResultSlot.getRemainingItems	port	crates/horizon-client/src/crafting.rs::Recipes::remainders	container remainders and the special banner and book copies
+ResultSlot.copyAllInputItems	inline	crates/horizon-client/src/crafting/remainders.rs::Recipes::remainders	gap: minor: vanilla copies every input when no recipe matches on the server; remainders (and on_take's no-recipe arm) return only per-item remainders for an unmatched recipe
+ResultSlot.getRemainingItems	port	crates/horizon-client/src/crafting/remainders.rs::Recipes::remainders	the recipe's remaining items placed on the grid: container remainders and the special banner-duplicate and book-cloning copies
 Slot.safeTake	port	crates/horizon-client/src/menu.rs::Menu::safe_take
 Slot.allowModification	port	crates/horizon-client/src/menu.rs::Menu::allow_modification	mayPickup and mayPlace of the stack the slot holds; `lan::menu`'s bundle click asks the same pair of `View::may_pickup` and `View::may_place`, so a guest cannot take a bundle's contents out of a slot that withholds it
 Slot.mayPickup	inline	crates/horizon-client/src/lan/menu.rs::View::may_pickup	a binding curse keeps a survival player's armour on (ArmorSlot.mayPickup); the menu's own rules answer for every other slot, and every click that takes a stack asks it: pickup, quick move, swap (a number key or the off hand's F) and throw
@@ -27,13 +27,13 @@ SlotRanges.tryRead	inline	crates/horizon-command/src/args.rs::ArgType::parse	the
 SmithingMenu.createInputSlotDefinitions	port	crates/horizon-client/src/menu.rs::Menu::new	the three input slots and the result slot; the input tests run in may_place (Role::SmithInput)
 SmithingMenu.getRelevantItems	inline	crates/horizon-client/src/menu.rs::Menu::smith_result	the three input stacks are read directly
 SmithingMenu.createRecipeInput	inline	crates/horizon-client/src/menu.rs::Menu::smith_result	the recipe input is passed to smithing_result
-SmithingMenu.shrinkStackInSlot	inline	crates/horizon-client/src/menu.rs::Menu::on_take	the SmithingMenu take arm removes one of each input
-SmithingMenu.canTakeItemForPickAll	port	crates/horizon-client/src/menu.rs::Menu::can_take_for_pick_all	the result slot is excluded
+SmithingMenu.shrinkStackInSlot	inline	crates/horizon-client/src/menu/crafting_take.rs::Menu::on_take	the smithing combine-result arm removes one of each of the three inputs; the combined flag fires level event 1044 in the station consumers
+SmithingMenu.canTakeItemForPickAll	port	crates/horizon-client/src/menu/click.rs::Menu::can_take_for_pick_all	the result slot (the RESULT container) is excluded from bulk pickup
 SmithingMenu.canMoveIntoInputSlots	inline	crates/horizon-client/src/menu.rs::Menu::quick_move	the Anvil or Smithing arm checks for an empty input the stack fits
 StonecutterMenu.hasInputItem	inline	crates/horizon-client/src/game/blocks/stations.rs::Station::stonecutter_changed	the draw flag; the list scroll resets on the same input and recipe check
 StonecutterMenu.isValidRecipeIndex	inline	crates/horizon-client/src/menu.rs::Menu::button	the stonecutter arm checks the recipe index
 StonecutterMenu.setupRecipeList	port	crates/horizon-client/src/menu.rs::Menu::stone_changed	recipes for the input are selected and the selection and result reset
-StonecutterMenu.canTakeItemForPickAll	port	crates/horizon-client/src/menu.rs::Menu::can_take_for_pick_all	the result slot is excluded
+StonecutterMenu.canTakeItemForPickAll	port	crates/horizon-client/src/menu/click.rs::Menu::can_take_for_pick_all	result-container slots excluded except Loom/Grindstone/Anvil, plus Merchant kind and CreativeDisplay slots
 StonecutterMenu.quickMoveStack	inline	crates/horizon-client/src/menu.rs::Menu::quick_move	the Kind::Stonecutter arm
 StonecutterMenu.removed	port	crates/horizon-client/src/game/blocks/stations.rs::Game::close_station	input stacks are given back when the station closes; the result is derived and not kept
 ArrowItem.asProjectile	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shoot_projectile_item	dispensed arrows are built in the arrow arm of the item shot
@@ -48,9 +48,9 @@ BundleItem.getBarColor	port	crates/horizon-items/src/bundle.rs::Contents::bar
 BundleItem.removeOneItemFromBundle	port	crates/horizon-items/src/bundle.rs::Contents::remove_one
 BundleItem.getTooltipImage	port	crates/horizon-client/src/item_tooltip.rs::bundle_tooltip	the contents grid, hidden when `minecraft:tooltip_display` hides `minecraft:bundle_contents` (or the whole tooltip); the geometry is `bundle.rs::tooltip_layout`
 BundleItem.onDestroyed	port	crates/horizon-client/src/entities.rs::ItemEntity::hurt	the damage that empties an item's health makes the bundle's contents item entities where it lay (`bundle::destroyed`)
-BundleItem.playRemoveOneSound	port	crates/horizon-client/src/game.rs::Game::drop_bundle_content	the menu queues the same sound in menu/bundle.rs
+BundleItem.playRemoveOneSound	inline	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::drop_bundle_content	BUNDLE_REMOVE_ONE at 0.8, pitch 0.8+rand*0.4, before the drop; menu removals queue the same sound in menu/bundle.rs and lan/menu.rs
 BundleItem.playInsertSound	port	crates/horizon-client/src/menu/bundle.rs::Menu::carried_bundle_click	queues the insert or insert-fail sound
-BundleItem.playDropContentsSound	port	crates/horizon-client/src/game.rs::Game::drop_bundle_content
+BundleItem.playDropContentsSound	inline	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::drop_bundle_content	BUNDLE_DROP_CONTENTS at the player's block centre after player_drop, pitch 0.8+rand*0.4, 0.8 volume
 CompassItem.isFoil	port	crates/horizon-assets/src/item_model.rs::Resolve::has_foil	a compass with a lodestone_tracker component glints
 CrossbowItem.tryLoadProjectiles	port	crates/horizon-client/src/game/items/crossbow.rs::Game::tick_crossbow	the drawn ammo is stored on the crossbow once charged
 CrossbowItem.shootProjectile	port	crates/horizon-client/src/game/items/crossbow.rs::Game::shoot_crossbow
@@ -68,7 +68,7 @@ HangingEntityItem.appendHoverText	port	crates/horizon-client/src/game/blocks/sta
 Item.getDestroySpeed	port	crates/horizon-items/src/items.rs::Items::mining_speed
 Item.finishUsingItem	port	crates/horizon-client/src/game/items/using_item.rs::Game::consume_held	the consumable effects are applied by apply_consume_effect
 Item.getBarColor	port	crates/horizon-client-render/src/hud_overlays.rs::damage_bar	width and hue from the damage fraction
-Item.mineBlock	port	crates/horizon-client/src/game.rs::Game::mine_block_with_held
+Item.mineBlock	port	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::mine_block_with_held	ItemStack.mineBlock dispatch: tool component damage_per_block on a non-instant block, shears wear on any block but the fire tag, used stat award
 Item.isCorrectToolForDrops	port	crates/horizon-items/src/items.rs::Items::correct_for_drops
 Item.getUseAnimation	port	crates/horizon-items/src/use_animation.rs::consumable_animation	consumable animation; the block and spear poses are handled by the item pose code
 Item.getPlayerPOVHitResult	port	crates/horizon-client/src/game.rs::Game::pick	the view ray from the eyes; the fluid variant is Game::pick_fluid
@@ -98,10 +98,10 @@ ItemStack.validateComponents	skip:java		codec-side validation
 ItemStack.validateContainedItemSizes	skip:java		codec-side validation
 ItemStack.getDamageValue	skip:other		field accessor; Horizon keeps damage on the stack
 ItemStack.setDamageValue	port	crates/horizon-client/src/stations.rs::set_damage_value	stored clamped to [0, max_damage]; the anvil repair paths and the grindstone result call it (a mob's slot damage goes through set_slot_damage in mobs/finalize.rs)
-ItemStack.isBroken	inline	crates/horizon-client/src/game.rs::Game::damage_held	the break test (damage at or over max) is in damage_held
+ItemStack.isBroken	port	crates/horizon-world/src/item_durability.rs::DurabilityStack::is_broken	damageable and clamped damage at or over max_damage; Game::stack_broken (game/items/enchant_effects.rs) is the same test for equipment changes
 ItemStack.nextDamageWillBreak	inline	crates/horizon-client/src/game/items/trident.rs::Game::use_trident	gap: minor: only the trident's check is ported here
 ItemStack.processDurabilityChange	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::durability_loss	the Unbreaking-adjusted loss
-ItemStack.applyDamage	port	crates/horizon-client/src/game.rs::Game::damage_held	gap: minor: no item durability advancement trigger fires
+ItemStack.applyDamage	port	crates/horizon-world/src/item_durability.rs::apply_damage	hurt_and_break process_change then apply_damage sets the damage and shrinks at broken; the client's durability_changed fires trigger_item_durability, so the old no-trigger gap is closed
 ItemStack.hurtAndConvertOnBreak	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::use_steering_stick	steering-stick wear uses the shared durability path; a broken stick becomes a fishing rod retaining its components with damage reset
 ItemStack.hurtEnemy	port	crates/horizon-client/src/game/items/mace.rs::Game::weapon_wear	the per-hit durability loss of a weapon
 ItemStack.interactLivingEntity	port	crates/horizon-client/src/game/items/item_actions.rs::Game::interact_entity	equip-on-interact is in the mob paths (nautili.rs, ghasts.rs)
@@ -113,7 +113,7 @@ ItemStack.matchesIgnoringComponents	port	crates/horizon-items/src/item_data.rs::
 ItemStack.lenientOptionalFieldOf	skip:java		codec helper
 ItemStack.hashItemAndComponents	skip:java		hash for collections
 ItemStack.hashStackList	skip:java		hash for collections
-ItemStack.onCraftedBy	inline	crates/horizon-client/src/game/menu_clicks.rs::Game::click_inventory	gap: minor: other station result takes still omit crafted counts; the inventory grid and merchant result callbacks award through Game::award_stat
+ItemStack.onCraftedBy	port	crates/horizon-client/src/menu/place.rs::Menu::crafted_by	records (item, count), air for an emptied quick move; Game::menu_clicks awards the crafted stat unless predicting; ResultSlot's map_crafted (menu/crafting_take.rs) is Item.onCraftedBy's map mutation before it
 ItemStack.set	skip:other		component write; Horizon stores component data in typed fields
 ItemStack.update	skip:java		functional update helper
 ItemStack.applyComponentsAndValidate	port	crates/horizon-items/src/item_data.rs::apply_components_and_validate	/item modify keeps the original stack when the patched stack fails strict validation
@@ -126,7 +126,7 @@ ItemStack.getDamageSource	missing		a stack's `damage_type` component is not read
 ItemStackTemplate.fromNonEmptyStack	port	crates/horizon-items/src/item_data.rs::template_tag	stack to template tag
 ItemStackTemplate.withCount	skip:java		record copy with a new count
 ItemStackTemplate.apply	port	crates/horizon-assets/src/item_model.rs::stack_from_template
-ItemUtils.onContainerDestroyed	port	crates/horizon-client/src/game/item_entities.rs::Game::spawn_destroyed_contents	each stack the destroyed item let go becomes a `new ItemEntity(level, x, y, z, stack)` where it lay: no pickup delay and the constructor's nudge
+ItemUtils.onContainerDestroyed	port	crates/horizon-client/src/game/items/item_entities.rs::Game::spawn_destroyed_contents	each stack spawns at the container position with its own constructor motion (0.2 up, +/-0.1 sideways), no level-random draw
 Items.registerBlock	skip:data		item registry bootstrap
 Items.registerItem	skip:data		item registry bootstrap
 JukeboxSong.hasFinished	port	crates/horizon-items/src/items.rs::Song::finished

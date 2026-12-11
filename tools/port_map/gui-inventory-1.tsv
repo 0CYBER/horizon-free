@@ -16,13 +16,13 @@ AbstractContainerScreen.extractTooltip	port	crates/horizon-client/src/game/block
 AbstractContainerScreen.showTooltipWithItemInHand	port	crates/horizon-client/src/game/blocks/stations.rs::Game::tooltip_with_carried	with a stack carried only a bundle's contents keep their tooltip (BundleContents.showTooltipWithItemInHand)
 AbstractContainerScreen.extractFloatingItem	port	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::draw_carried	carried stack drawn at cursor minus 8
 AbstractContainerScreen.extractLabels	inline	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::draw_inventory	title and Inventory labels are drawn per screen kind
-AbstractContainerScreen.recalculateQuickCraftRemaining	port	crates/horizon-client/src/menu.rs::Menu::quick_craft_preview	returns the count left in hand
+AbstractContainerScreen.recalculateQuickCraftRemaining	port	crates/horizon-client/src/menu/click.rs::Menu::quick_craft_preview	each dragged slot's would-be count and cap flag plus the count left in hand; nothing while the drag spans one slot
 AbstractContainerScreen.getHoveredSlot	port	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::slot_at
-AbstractContainerScreen.slotClicked	port	crates/horizon-client/src/game.rs::Game::menu_ops	includes the bundle unselect of onMouseClickAction; sent to the server on a remote game
+AbstractContainerScreen.slotClicked	port	crates/horizon-client/src/game/interface/menu_clicks.rs::Game::menu_ops	bundle unselect first, a remote inventory's clicks go to remote_menu_ops, each op runs Menu::click in a menu session, creative slots are sent after
 AbstractContainerScreen.mouseClicked	port	crates/horizon-client/src/game/interface/inventory_input.rs::Game::inventory_press	press logic is container_screen::Clicks::press; double click gathers, Shift double click quick-moves all
 AbstractContainerScreen.mouseDragged	port	crates/horizon-client/src/game/interface/inventory_input.rs::Game::inventory_drag_move
 AbstractContainerScreen.isHovering	port	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::slot_at	hit box is the 16x16 slot grown by one pixel on each side, like vanilla
-AbstractContainerScreen.onMouseClickAction	inline	crates/horizon-client/src/game.rs::Game::menu_ops	Shift click or swap clears a bundle's selection
+AbstractContainerScreen.onMouseClickAction	inline	crates/horizon-client/src/game/interface/menu_clicks.rs::Game::menu_ops	a QuickMove or Swap click unselects the slot's bundle at menu_ops' head (BundleMouseActions.onSlotClicked); the click and drag actions themselves are Menu::click through menu_ops
 AbstractContainerScreen.keyPressed	port	crates/horizon-client/src/game/interface/inventory_input.rs::Game::inventory_hotkey	number keys, F and Q over a slot; keyPickItem bound to a keyboard key does not clone the hovered slot
 AbstractContainerScreen.checkHotbarKeyPressed	port	crates/horizon-client/src/game/interface/inventory_input.rs::Game::inventory_hotkey	hotbar and off hand swaps while the hand is empty
 AbstractContainerScreen.removed	port	crates/horizon-client/src/game.rs::Game::close_container	carried stack and crafting grid go back to the inventory or are thrown
@@ -117,7 +117,7 @@ CrafterScreen.extractRenderState	port	crates/horizon-client/src/game/blocks/mach
 CrafterScreen.extractRedstone	port	crates/horizon-client/src/screen_layout.rs::crafter	powered or unpowered arrow
 CraftingScreen.getRecipeBookButtonPosition	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::book_button_pos
 CraftingScreen.extractBackground	inline	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::draw_inventory	crafting table texture
-CreativeModeInventoryScreen.tryRefreshInvalidatedTabs	port	crates/horizon-client/src/creative.rs::Creative::set_permissions	rebuilt when hasPermissions changes, the selected tab keeping its first row or giving way to the default tab
+CreativeModeInventoryScreen.tryRefreshInvalidatedTabs	port	crates/horizon-client/src/game/interface/creative_screen.rs::Game::refresh_creative_tabs	hasPermissions is canUseGameMasterBlocks && operator_items_tab; Creative::tabs_to_build decides and Creative::build rebuilds, keeping the selected tab's first row or giving way to the default tab
 CreativeModeInventoryScreen.tryRebuildTabContents	port	crates/horizon-client/src/creative.rs::Creative::rebuild	gap: minor: the tabs and search trees are rebuilt from the export when permissions change; feature flags and datapacks are not re-read
 CreativeModeInventoryScreen.refreshCurrentTabContents	inline	crates/horizon-client/src/creative.rs::Creative::items	the grid is worked out again when the tab, search or language changed
 CreativeModeInventoryScreen.containerTick	port	crates/horizon-client/src/game.rs::Game::tick	refresh_creative_tabs each tick, then a player without infinite materials gets the survival inventory

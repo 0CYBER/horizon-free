@@ -1,9 +1,9 @@
 SetStewEffectFunction.Builder	skip:java		builder for the stew effect list; Horizon keeps the effects in loot.rs Context::run (set_stew_effect)
-SetWritableBookPagesFunction	port	crates/horizon-world/src/loot.rs::Context::run	the set_writable_book_pages arm applies the page operation to the writable_book_content component, capped at WritableBookContent.MAX_PAGES (100)
+SetWritableBookPagesFunction	home	crates/horizon-world/src/loot.rs	run and apply are the set_writable_book_pages arm of Context::run (apply recorded inline below); the constructor only stores pages/operation and codec is trivial; the content is read into writable_pages by item_data decode
 SetWrittenBookPagesFunction	home	crates/horizon-world/src/loot.rs,crates/horizon-items/src/item_data.rs	the set_written_book_pages arm applies the page operation to the written_book_content component; written_book_from_tag reads the content into the book's pages
 SmeltItemFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	furnace_smelt arm: smelting recipe, use_input_count and stack cap
 SmeltItemFunction.smelted	skip:java		static builder factory
-ToggleTooltips	home	crates/horizon-client/src/game/commands/items.rs,crates/horizon-world/src/loot.rs	the /item modify arm and the toggle_tooltips loot arm both update the tooltip_display component's hidden_components as TooltipDisplay.withHidden does
+ToggleTooltips	home	crates/horizon-client/src/game/administration/commands/items.rs,crates/horizon-world/src/loot.rs	run already mapped at base (classes-09) to the toggle_tooltips arm of loot.rs Context::run; the /item modify toggle_tooltips arm in administration/commands/items.rs (moved from game/commands/items.rs) updates tooltip_display hidden_components the same way, keeping hide_tooltip and namespacing bare ids; codec and constructor trivial
 ToggleTooltips.run	port	crates/horizon-world/src/loot.rs::Context::run	the arm keeps a hide_tooltip an earlier function set, removes a shown component from hidden_components and adds a hidden one
 LootContextParamSets	skip:data		loot parameter set registry and validation; Horizon reads its loot tables
 AllOfCondition.allOf	skip:java		static builder

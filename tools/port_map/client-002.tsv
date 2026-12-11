@@ -1,4 +1,4 @@
-ClientPacketListener.<init>	port	crates/horizon-client/src/game/network/remote/mod.rs::Game::join_server	the chat is cleared on join (hud_disconnected leaves it out), while a reconfiguration keeps it: Event::Reconfiguring flushes it and ChatComponent.storeState's state survives
+ClientPacketListener.<init>	port	crates/horizon-client/src/game/interface/developer_launch.rs::Game::join_server	entry to connect_remote_session(_body), which builds the remote session and world the listener's fields vanilla sets up (chat state does not survive a fresh join)
 ClientPacketListener.clearCacheSlots	skip:java		weak-reference cache slots; Horizon has no such cache
 ClientPacketListener.handleAddEntity	inline	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	AddEntity arm: spawn_entity, then object or projectile spawn, then motion
 ClientPacketListener.createEntityFromPacket	inline	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	gap: minor: the player spawns without checking that its profile is known
@@ -100,7 +100,7 @@ ClientPacketListener.handleDebugBlockValue	skip:debug		debug overlay values from
 ClientPacketListener.handleDebugEntityValue	skip:debug		debug overlay values from the server
 ClientPacketListener.handleDebugEvent	skip:debug		debug overlay events from the server
 ClientPacketListener.handleGameTestHighlightPos	skip:debug		game test block highlight (developer tool)
-ClientPacketListener.isAcceptingMessages	inline	crates/horizon-client/src/game/network/remote/mod.rs::Game::send_chat	gap: minor: only the chat abilities are checked; no connection-open check
+ClientPacketListener.isAcceptingMessages	skip:other		two-flag predicate (connection.isConnected && !closed); Horizon keeps no connected/closed flags, and remote session presence is the gate on sends and packet handling, as with Connection.isConnected
 ClientPacketListener.getPlayerInfo	skip:java		a map lookup by UUID; Horizon keeps the player list in remote.tab_players and remote.players
 ClientPacketListener.getPlayerInfoIgnoreCase	missing		unsure: a case-insensitive name lookup for profiles (LocalPlayerResolver); Horizon has none
 ClientPacketListener.markMessageAsProcessed	port	crates/horizon-client/src/game/network/remote_chat.rs::Game::mark_message_processed	when the chat takes the message, past any Chat Delay

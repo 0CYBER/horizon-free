@@ -20,7 +20,7 @@ LevelBasedValue.Exponent.calculate	port	crates/horizon-items/src/enchant.rs::lev
 LevelBasedValue.Fraction.calculate	port	crates/horizon-items/src/enchant.rs::level_value	minecraft:fraction; zero denominator gives 0
 LevelBasedValue.Linear.calculate	port	crates/horizon-items/src/enchant.rs::level_value	minecraft:linear
 LevelBasedValue.Lookup.calculate	port	crates/horizon-items/src/enchant.rs::level_value	minecraft:lookup with fallback
-ChangeItemDamage.apply	port	crates/horizon-client/src/game.rs::Game::damage_held	gap: minor: the held item only; Soul Speed's boots use wear_boots and Thorns its own path
+ChangeItemDamage.apply	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::thorns_effect	level_value amount hurtAndBreaks the worn piece via wear_player_piece; the held-item path is apply_piercing_effect (damage_held), a mob's piece victim_effect (wear_mob_piece), Soul Speed boots wear_boots
 EnchantmentAttributeEffect.getModifier	port	crates/horizon-items/src/enchant.rs::Enchantments::attributes	slot suffix on the id is added in apply_enchantment_attributes
 EnchantmentAttributeEffect.onChangedBlock	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	modifiers switch on there (Soul Speed only)
 EnchantmentAttributeEffect.onDeactivated	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	modifiers switch off there (Soul Speed only)
@@ -45,7 +45,7 @@ EnchantmentHelper.onHitBlock	port	crates/horizon-client/src/game/items/trident.r
 EnchantmentHelper.modifyDurabilityToRepairFromXp	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::mending	Mending's repair with XP
 EnchantmentHelper.getFishingLuckBonus	port	crates/horizon-client/src/game/items/fishing.rs::Game::use_fishing_rod	fishing_luck_bonus truncated and clamped at cast
 EnchantmentHelper.getFishingTimeReduction	port	crates/horizon-client/src/game/items/fishing.rs::Game::use_fishing_rod	fishing_time_reduction clamped, then converted to lure ticks at cast
-EnchantmentHelper.getTridentReturnToOwnerAcceleration	port	crates/horizon-client/src/game/items/trident.rs::ThrownTrident::loyalty_pull	Loyalty level pull and acceleration
+EnchantmentHelper.getTridentReturnToOwnerAcceleration	port	crates/horizon-gameplay/src/trident.rs::loyalty_from_item	trident_return_acceleration modified from 0, truncated to int and at least 0; the 0..=127 clamp is folded in here (vanilla applies it in getLoyaltyFromItem)
 EnchantmentHelper.modifyCrossbowChargingTime	port	crates/horizon-client/src/game/items/crossbow.rs::Game::charge_ticks	crossbow_charge_time from 1.25 seconds, with the holder random
 EnchantmentHelper.getTridentSpinAttackStrength	inline	crates/horizon-client/src/game/items/trident.rs::Game::release_trident	Riptide's strength 1.5 + 0.75 per level above the first, folded into the release
 EnchantmentHelper.hasTag	port	crates/horizon-items/src/enchant.rs::Enchantments::in_tag	per enchantment id; callers loop over the stack
@@ -54,7 +54,7 @@ EnchantmentHelper.pickHighestLevel	port	crates/horizon-items/src/enchant.rs::Enc
 EnchantmentHelper.getHighestLevel	inline	crates/horizon-items/src/enchant.rs::Enchantments::pick_highest_level	selects the highest-level enchantment providing the component
 EnchantmentHelper.filterCompatibleEnchantments	inline	crates/horizon-items/src/enchant.rs::Enchantments::select	exclusivity filter folded into the selection loop
 EnchantmentHelper.isEnchantmentCompatible	port	crates/horizon-items/src/enchant.rs::Enchantments::compatible	pair check; the /enchant command loops over the existing ones
-EnchantmentHelper.enchantItemFromProvider	port	crates/horizon-client/src/game/mobs/mob_gear.rs::Game::enchant_spawn_equipment	gap: minor: mob spawn gear only; pillager, vindicator, skeleton trap and enderman providers are not read here
+EnchantmentHelper.enchantItemFromProvider	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::enchant_by_cost	mob_spawn_equipment provider only: cost 5 to 5+17x special, #on_mob_spawn_equipment pool selected and upgraded; gap: minor: other vanilla provider callers (pillager, vindicator, skeleton trap, enderman) are not read through a provider here
 Equippable.llamaSwag	skip:data		datagen factory for the carpet equippable data
 Equippable.saddle	skip:data		datagen factory for the saddle equippable data
 Equippable.harness	skip:data		datagen factory for the harness equippable data
@@ -62,7 +62,7 @@ Equippable.equipOnTarget	port	crates/horizon-client/src/game/mobs/ghasts.rs::Gam
 Equippable.canBeEquippedBy	port	crates/horizon-client/src/game/interface/mount_menu.rs::shows_saddle	gap: minor: the saddle slot's entity check only; the armour swap has no entity test
 Equippable.Builder	skip:data		datagen builder for equippable data
 ItemCost.withComponents	skip:data		datagen helper; no runtime caller in 26.3
-ItemCost.test	port	crates/horizon-client/src/merchant.rs::ItemCost::test	item match, then the stack data when the cost has data
+ItemCost.test	port	crates/horizon-client/src/merchant/offer.rs::ItemCost::test	same item, then every required component of the cost's exact predicate present with its value in the stack; the mod-api snapshot in horizon-mod-vocab/src/item/merchant.rs mirrors it
 MerchantOffer.<init>	skip:java		constructor; Horizon builds the offer in merchant.rs
 MerchantOffer.writeToStream	skip:java		wire encoding (stream codec)
 MerchantOffer.createFromStream	skip:java		wire decoding (stream codec)
@@ -123,7 +123,7 @@ CollisionGetter.collidesWithSuffocatingBlock	port	crates/horizon-client-render/s
 EntityGetter.getEntitiesOfClass	skip:other		class filter repeated at each caller over the entity lists; no shared lookup
 EntityGetter.getPlayerByUUID	skip:other		uuid find repeated at each caller (e.g. allays.rs)
 Explosion.getIndirectSourceEntity	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	the projectile owner rule is folded into the hurt loop
-GameType.byName	port	crates/horizon-command/src/args.rs::GameMode::from_name	name lookup; the default is the caller's
+GameType.byName	port	crates/horizon-core/src/game_mode.rs::GameMode::from_name	exact name lookup returning Option; byName(String)'s SURVIVAL default (and the args error) stays at the caller, as in horizon-command args
 GameType.isValidId	missing		minor: no id check; set_mode_id falls back to survival for unknown ids
 LevelAccessor.createTick	port	crates/horizon-world/src/level/update.rs::Sim::schedule_tick	the scheduled tick; no tick object is returned
 LevelHeightAccessor.isOutsideBuildHeight	port	crates/horizon-world/src/level/query.rs::Sim::is_inside_build_height	negated

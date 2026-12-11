@@ -56,8 +56,8 @@ MinecartCommandBlockEditScreen.populateAndSendPacket	port	crates/horizon-client/
 PageButton.extractContents	inline	crates/horizon-client/src/game/interface/books.rs::Game::draw_book	page arrows with their hover sprites (page_buttons)
 ShulkerBoxScreen.extractBackground	port	crates/horizon-client/src/game/world/storage.rs::Game::draw_chest_screen	shulker box background texture, drawn with the other container screens
 SignEditScreen.extractSignBackground	port	crates/horizon-client/src/game/interface/sign_edit.rs::Game::draw_sign_editor	sign board at 3.9x scale, wall signs at 12 rows
-SmithingScreen.containerTick	port	crates/horizon-client/src/game/blocks/stations.rs::smithing_slot_icons	the empty slots' icons follow the template in the slot
-SmithingScreen.getTemplateItem	port	crates/horizon-client/src/game/blocks/stations.rs::smithing_slot_icons	the template's base and addition icons are picked there
+SmithingScreen.containerTick	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	the empty slots' icons follow the template in the slot; draw_station cycles them there through smithing_slot_icons (game/interface/smithing_icons.rs)
+SmithingScreen.getTemplateItem	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	the template is the first station input's item; smithing_slot_icons picks its base and addition icons from that id
 SmithingScreen.extractRenderState	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	gap: player: onboarding tooltips for empty slots are missing (see extractOnboardingTooltips)
 SmithingScreen.extractBackground	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	gap: player: the armour stand preview beside the slots is not drawn
 SmithingScreen.updateArmorStandPreview	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::draw_smithing_armor_stand	the armour stand wearing the upgraded item, beside the slots

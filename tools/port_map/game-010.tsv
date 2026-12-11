@@ -52,15 +52,15 @@ PiglinSpecificSensor.requires	skip:java		declares which memories the sensor fill
 PiglinSpecificSensor.doTick	inline	crates/horizon-client/src/mobs/piglin.rs::ai_step	gap: minor: only the repellent scan (every 20 ticks) is a sensor; nemesis, baby hoglin or piglin, player holding gold and adult counts are not remembered, so piglins do not attack wither skeletons or look at a player holding gold from 14 blocks
 PiglinSpecificSensor.isValidRepellent	port	crates/horizon-client/src/mobs/piglin.rs::find_piglin_repellent	#piglin_repellents, a soul campfire only while lit
 PlayerSensor.doTick	port	crates/horizon-client/src/mobs/villager_brain.rs::sense_players	gap: minor: one player only, no other players of a shared level
-SecondaryPoiSensor.doTick	port	crates/horizon-client/src/mobs/villager_brain.rs::sense_secondary	farmer: farmland within 4 by 2 blocks; no other profession has secondary blocks
+SecondaryPoiSensor.doTick	port	crates/horizon-client/src/mobs/villager_secondary.rs::sense_secondary	farmer: farmland within 4 by 2 blocks; no other vanilla profession has secondary blocks (moved from villager_brain.rs)
 Sensor.updateTargetingConditionRanges	inline	crates/horizon-client/src/mobs/monster_brain.rs::targetable	each test reads the mob's follow range at call time, so no shared range needs updating
 Sensor.isEntityAttackableIgnoringLineOfSight	inline	crates/horizon-client/src/mobs/goals.rs::Mob::can_target_player	check_sight false for the player; mob targets are tested per goal
 Sensor.rememberPositives	inline	crates/horizon-client/src/mobs/monster_brain.rs::B::try_start	positives_left counter of the breeze's StopAttackingIfTargetInvalid (100 ticks after the last attackable moment)
 TemptingSensor.doTick	port	crates/horizon-client/src/mobs/animal_brain.rs::sense_tempting	gap: minor: range test ignores the visibility scaling (sneaking), a rider of any kind blocks the tempt
 TemptingSensor.playerHoldingTemptation	inline	crates/horizon-client/src/mobs/animal_brain.rs::sense_tempting	main or off hand holds food of the animal
 VillagerBabiesSensor.isVillagerBaby	inline	crates/horizon-client/src/mobs/villager_brain.rs::sense_babies	visible baby villagers
-VillagerHostilesSensor.isMatchingEntity	port	crates/horizon-client/src/mobs/villager_brain.rs::sense_hostiles	closest visible hostile within its own acceptable distance
-VillagerHostilesSensor.isClose	port	crates/horizon-client/src/mobs/villager_brain.rs::hostile_distance	the acceptable distance table (8, 10, 12, 15 blocks)
+VillagerHostilesSensor.isMatchingEntity	port	crates/horizon-client/src/mobs/villager_brain/hostile_sensor.rs::sense_hostiles	the find_closest predicate: the entity's type is in the acceptable-distance map and it is within that distance, so the closest visible hostile wins (moved from villager_brain.rs)
+VillagerHostilesSensor.isClose	inline	crates/horizon-client/src/mobs/villager_brain/hostile_sensor.rs::sense_hostiles	distance_sqr <= distance^2 inline in sense_hostiles, the distance from mob_maps.villager_distance (the vanilla 8/10/12/15 table is neoforge_mob_maps::vanilla_villager_distance)
 WardenEntitySensor.doTick	port	crates/horizon-client/src/mobs/warden_brain.rs::sense_entities	living list then nearest attackable: a player first, else another entity
 WardenEntitySensor.getClosest	inline	crates/horizon-client/src/mobs/warden_brain.rs::sense_entities	two passes over the sorted list with warden::can_target
 TargetingConditions.copy	skip:java		clone of a builder object
@@ -81,7 +81,7 @@ PoiManager.findAllClosestFirstWithType	port	crates/horizon-client/src/mobs/villa
 PoiManager.find	port	crates/horizon-gameplay/src/wandering_trader.rs::find_first_poi	getInRange in getInSquare chunk order, sections bottom up, each section in its HashSet order; the first inside the sphere (the trader spawner's bell)
 PoiManager.getRandom	inline	crates/horizon-client/src/mobs/raider.rs::MoveThroughVillage::can_use	random home within 48 blocks not visited lately (the raider's village walk); the villager's hiding place picks its own home
 PoiManager.release	inline	crates/horizon-client/src/mobs/villager_brain.rs::PoiMem::clear	tickets are derived from the villagers' job, potential job, home and meeting memories, so clearing the memory frees the ticket
-PoiManager.getType	port	crates/horizon-client/src/mobs/villager_brain.rs::poi_at	POI kind of the block at a position, from the per-state table
+PoiManager.getType	port	crates/horizon-client/src/mobs/villager_jobs.rs::poi_at	POI kind of the block at a position, from the per-state table (moved from villager_brain.rs)
 PoiManager.getDebugPoiInfo	skip:debug		debug screen data
 PoiManager.setDirty	inline	crates/horizon-client/src/mobs/villager_brain.rs::village_sections	village distances are recomputed per query from the taken village POIs, no dirty tracking
 PoiManager.checkConsistencyWithBlocks	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	the list is always built from the blocks, so it cannot drift
@@ -93,7 +93,7 @@ PoiRecord.releaseTicket	inline	crates/horizon-client/src/mobs/villager_brain.rs:
 PoiRecord.isOccupied	inline	crates/horizon-client/src/mobs/villager_brain.rs::village_sections	a POI counts as occupied (village centre) when a villager memory holds it
 PoiRecord.equals	skip:java		position equality
 PoiRecord.Packed.unpack	skip:other		POI files are not loaded into records; keep_claims reads free_tickets only to carry claims across a save
-PoiSection.pack	port	crates/horizon-client/src/save.rs::encode_poi	Valid and Records with free_tickets at the max (claims kept by keep_claims)
+PoiSection.pack	port	crates/horizon-client/src/save/villager_poi.rs::encode_poi	Valid and Records per section, free_tickets written at the type's max; save.rs::keep_claims carries a claimed record's old free_tickets over on rewrite (moved from save.rs)
 PoiSection.getRecords	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	per-section POI list, type filter done by poi_matches
 PoiSection.add	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	list rebuilt from the blocks
 PoiSection.remove	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	list rebuilt from the blocks
@@ -101,8 +101,8 @@ PoiSection.getFreeTickets	skip:debug		deprecated, debug only
 PoiSection.release	inline	crates/horizon-client/src/mobs/villager_brain.rs::tickets	see PoiManager.release
 PoiSection.refresh	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	invalid sections need no refresh, the list is rebuilt from blocks
 PoiSection.Packed.unpack	skip:other		POI files are not loaded into sections
-PoiTypes.registerBlockStates	inline	crates/horizon-client/src/save.rs::poi_type	state to POI type and max tickets in one match
-PoiTypes.bootstrap	port	crates/horizon-client/src/save.rs::poi_type	every POI type with its tickets (bed heads of the sixteen colours only, cauldrons, bell 32); villagers use villager_brain::state_poi for jobs, beds and bell
+PoiTypes.registerBlockStates	inline	crates/horizon-world/src/poi.rs::vanilla_poi	state to POI type in one match (job blocks, cauldrons, bed heads, bell); poi_type adds that type's max tickets
+PoiTypes.bootstrap	port	crates/horizon-world/src/poi.rs::poi_type	every POI type with its tickets from the PoiType enum (Meeting/bell 32, jobs and home 1, the rest 0); villagers use villager_jobs::poi_at for jobs, beds and bell
 Bat.isFlapping	port	crates/horizon-client/src/game/blocks/sculk.rs::flaps	an awake bat flaps every tenth tick, and the movement pass posts minecraft:flap when the block below is air (a bee, every other tick in the air, shares the same fn)
 Bat.getMovementEmission	port	crates/horizon-client/src/mobs/ai.rs::movement_sounds	EVENTS
 Bat.getAmbientSound	inline	crates/horizon-client/src/mobs/ai.rs::play_ambient	Species::Bat arm: a resting bat is silent three times in four
@@ -112,11 +112,11 @@ Bat.checkBatSpawnRules	inline	crates/horizon-client/src/mobs/spawn_rules.rs::che
 Dolphin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	S::Dolphin arm: full air, pitch 0, baby chance 0.1
 Dolphin.defineSynchedData	skip:java		synched fields: got_fish is extra.flag and moistness extra.counter
 Dolphin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	GotFish and Moistness
-Dolphin.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	GotFish and Moistness, 2400 when absent
+Dolphin.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	GotFish and Moistness, 2400 when absent
 Dolphin.registerGoals	port	crates/horizon-client/src/mobs/aquatic.rs::register	the Dolphin arm registers MoveToItem, PlayWithItems, FollowPlayerRidden (boats and nautiluses), an AvoidEntity of guardians and a HurtByTarget that ignores guardians
 Dolphin.createAttributes	skip:data		attributes come from the entity tables
 Dolphin.canAttack	port	crates/horizon-client/src/mobs/goals.rs::spares_target	a baby dolphin takes nobody as its target
-Dolphin.playAttackSound	port	crates/horizon-client/src/mobs/ai.rs::do_hurt_target	the dolphin arm: DOLPHIN_ATTACK at 1.0/1.0 after the blow lands, skipped for a silent mob
+Dolphin.playAttackSound	port	crates/horizon-client/src/mobs/combat.rs::do_hurt_target	the dolphin arm: entity.dolphin.attack at 1.0/1.0 after the blow lands, skipped for a silent mob (moved from ai.rs)
 Dolphin.pickUpItem	port	crates/horizon-gameplay/src/foxes.rs::tick_dolphins	the game finds the first allowed item in the water within 8 blocks and takes it
 Dolphin.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	event 38: seven happy villager particles about the dolphin
 Dolphin.closeToNextPos	inline	crates/horizon-client/src/mobs/dolphin.rs::SwimToTreasure::tick	nav target within 12 blocks (144 squared) of the dolphin
@@ -128,7 +128,7 @@ Dolphin.MoveToItemGoal.stop	port	crates/horizon-client/src/mobs/dolphin.rs::Move
 Dolphin.MoveToItemGoal.start	port	crates/horizon-client/src/mobs/dolphin.rs::MoveToItem::start	swims to it and plays the play sound
 AbstractChestedHorse.dropEquipment	port	crates/horizon-client/src/mobs/drops.rs::die	the stored items and then a chest drop, chested cleared
 AbstractChestedHorse.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	ChestedHorse and Items for llamas, donkeys and mules
-AbstractChestedHorse.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	ChestedHorse and Items, 15 slots
+AbstractChestedHorse.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	the equine branch reads ChestedHorse and Items, 15 slots
 AbstractChestedHorse.getSlot	missing		slot 499 (horse.chest) is not mapped for mobs, so /item replace entity ... horse.chest does nothing; the mob slot names Horizon resolves are the eight of loot::EQUIPMENT_SLOTS
 AbstractChestedHorse.equipChest	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::interact_mount	tamed donkey or mule takes a held chest with the sound; llamas do it in game/mobs/llamas.rs interact_llama
 AbstractChestedHorse.playChestEquipsSound	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::interact_mount	entity.donkey.chest with the random pitch; llamas play entity.llama.chest in llama_sound

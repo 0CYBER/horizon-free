@@ -165,7 +165,7 @@ PotentSulfurBlockEntity.spawnNoxiousGasCloudParticle	port	crates/horizon-client/
 RandomizableContainerBlockEntity.applyImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::place	the item's minecraft:container_loot hands the block its LootTable and LootTableSeed
 RandomizableContainerBlockEntity.canOpen	inline	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::container_locked_for	the negative of it: a spectator opens any container, and otherwise the lock decides (LockCode.canUnlock)
 RandomizableContainerBlockEntity.collectImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::collect	the block's LootTable and LootTableSeed leave on the item as minecraft:container_loot
-RandomizableContainerBlockEntity.createMenu	port	crates/horizon-client/src/game.rs::Game::open_menu	gap: minor: the spectator and loot-table checks are not ported here
+RandomizableContainerBlockEntity.createMenu	port	crates/horizon-client/src/game.rs::Game::open_block_effect_menu	canOpen half in refuse_locked_container (storage.rs: lock refusal with the action bar and chest-locked sound), loot unpacked by unpack_opened_loot, then the container opens; the spectator path is spectator_open_menu
 SculkSensorBlockEntity.loadAdditional	port	crates/horizon-client-render/src/sculk.rs::SculkEntity::load
 SculkSensorBlockEntity.saveAdditional	port	crates/horizon-client-render/src/sculk.rs::SculkEntity::to_nbt
 SculkSensorBlockEntity.VibrationUser.canReceiveVibration	port	crates/horizon-client-render/src/sculk.rs::valid_vibration

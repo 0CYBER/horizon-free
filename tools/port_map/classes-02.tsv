@@ -1,10 +1,10 @@
 PlayerHeadItem.getName	port	crates/horizon-client/src/item_tooltip.rs::player_head_name	name_line titles a head whose profile has a name through block.minecraft.player_head.named ("%s's Head")
 ShearsItem.createToolProperties	skip:data		tool rules (cobweb speed, shears breaking-speed tags) come from item data; items.rs reads minecraft:tool
-ShearsItem.mineBlock	port	crates/horizon-client/src/game.rs::Game::mine_block_with_held	shears wear one damage_per_block on any block but fire
+ShearsItem.mineBlock	port	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::mine_block_with_held	shears wear one damage_per_block on any block but fire (the fire tag exempts it), as ShearsItem.mineBlock
 ShearsItem.useOn	port	crates/horizon-client/src/game/blocks/growth.rs::Game::shears_crop	shears crop a growing plant head to age 25 with block.growing_plant.crop, a block_change and one wear; pumpkin carving is PumpkinBlock's own path (game/blocks/pumpkin.rs)
 SnowballItem.asProjectile	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shoot_projectile_item	a dispensed snowball or egg is shot with the dispenser's own config
 SnowballItem.use	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	throw at 1.5 power, throw sound, use cooldown, one consumed
-SplashPotionItem.createPotion	port	crates/horizon-client/src/game/items/potions.rs::Game::launch_thrown	the thrown splash potion entity is launched with the stack
+SplashPotionItem.createPotion	port	crates/horizon-client/src/game/items/potions.rs::thrown_projectile	builds the thrown splash potion projectile from the stack at the launch position; use_potion_item launches it from eye-0.1F and dispensers use the same constructor
 SplashPotionItem.use	port	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	splash throw sound, throw at -20 degrees, one consumed
 ThrowablePotionItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	splash, lingering and XP bottle: uncertainty 3.0 and power 1.375
 ThrowablePotionItem.use	port	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	throw at -20 degrees, one consumed
@@ -46,7 +46,7 @@ RemoveStatusEffectsConsumeEffect.apply	port	crates/horizon-world/src/consume_eff
 AbstractCookingRecipe.cookingStreamCodec	skip:java
 AbstractCookingRecipe.display	port	crates/horizon-client/src/recipe_book.rs::Book::build	furnace display (Display::Furnace) for each cooking recipe
 BannerDuplicateRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble	copies the patterns of the banner onto a blank one
-BannerDuplicateRecipe.getRemainingItems	port	crates/horizon-client/src/crafting.rs::Recipes::remainders	a patterned banner stays as one copy
+BannerDuplicateRecipe.getRemainingItems	port	crates/horizon-client/src/crafting/remainders.rs::Recipes::remainders	after an item's own crafting remainder, a BannerDuplicate keeps a patterned banner as one copy
 BannerDuplicateRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
 BlastingRecipe.recipeBookCategory	skip:data		book category comes from the recipe JSON (Recipes::load keeps recipes.meta)
 BrewingInput.getItem	skip:java

@@ -129,10 +129,10 @@ BaseContainerBlockEntity.saveAdditional	port	crates/horizon-client-core/src/bloc
 BaseContainerBlockEntity.sendChestLockedNotifications	port	crates/horizon-client-render/src/containers.rs::locked_message	the container.isLocked action-bar text, naming the container by its display name; the menu path in game/network/lan_actions.rs refuses a container whose Lock the held item does not open, sends this and plays block.chest.locked
 BaseContainerBlockEntity.isEmpty	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::is_empty
 BaseContainerBlockEntity.removeItem	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::take_one	gap: minor: takes one item, not a chosen count.
-BaseContainerBlockEntity.createMenu	port	crates/horizon-client/src/game.rs::Game::open_menu	opens the container's screen
+BaseContainerBlockEntity.createMenu	port	crates/horizon-client/src/game.rs::Game::open_block_effect_menu	canOpen half in refuse_locked_container (lock refusal with action bar and chest-locked sound), loot unpacked by unpack_opened_loot, then the container menu opens
 BaseContainerBlockEntity.applyImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::place	container items, name and lock from item components
 BaseContainerBlockEntity.collectImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::collect	container items, name and lock to item components
-BaseContainerBlockEntity.getLootContext	port	crates/horizon-client/src/structure_blocks.rs::roll_container	position seed and biome feed the loot table roll.
+BaseContainerBlockEntity.getLootContext	inline	crates/horizon-client/src/game/world/container_loot.rs::Game::unpack_loot	builds ContainerLootContext{biome from the origin position, luck, this entity} and fill_with_random takes the pending seed, random sequence or level random; gap: minor: BLOCK_STATE/BLOCK_ENTITY/ORIGIN/CONTAINER params are not carried, only biome/luck/this
 BeaconBlockEntity.updateBase	port	crates/horizon-client/src/game/blocks/beacon.rs::Game::beacon_base	counts the pyramid levels (steps 1 to 4)
 BeaconBlockEntity.storeEffect	port	crates/horizon-client/src/save/block_entity_encode.rs::encode	primary and secondary written to the beacon tag
 BeaconBlockEntity.loadEffect	port	crates/horizon-client/src/save.rs::decode_block_entity	primary and secondary read from the beacon tag

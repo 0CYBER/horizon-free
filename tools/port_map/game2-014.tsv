@@ -142,4 +142,4 @@ PitcherCropBlock.isLower	inline	crates/horizon-world/src/level/survive.rs::Sim::
 PitcherCropBlock.isMaxAge	port	crates/horizon-world/src/level/bonemeal.rs::Sim::crop_max_age
 PitcherCropBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid	pitcher arm
 PitcherCropBlock.performBonemeal	port	crates/horizon-world/src/level/bonemeal.rs::Sim::perform_bonemeal	pitcher growth
-TestBlock.ownSignal	port	crates/horizon-client/src/game.rs::Game::block_entity_signal	the block state mode gates the block entity powered flag
+TestBlock.ownSignal	port	crates/horizon-client/src/game/administration/test_blocks.rs::own_signal	mode start and the entity powered is 15, else 0; reached through native_level_signals::block_entity_signal for a TestBlock entity, gated by the TestBlock class in redstone vanilla_signal

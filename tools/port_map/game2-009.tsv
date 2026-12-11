@@ -1,6 +1,6 @@
-SmithingTemplateItem.createArmorTrimTemplate	port	crates/horizon-client/src/game/blocks/stations.rs::smithing_slot_icons	the empty template slot cycles the armour trim and netherite upgrade template icons, the base slot the helmet to boots and the additions slot the ingot to amethyst shard, as CyclingSlotBackground (30 ticks, a 4 tick fade)
-SmithingTemplateItem.createNetheriteUpgradeTemplate	port	crates/horizon-client/src/game/blocks/stations.rs::smithing_slot_icons	the netherite upgrade template: the 11 tool and armour icons in the base slot and the ingot in the additions slot
-SmithingTemplateItem.createNetheriteUpgradeIconList	port	crates/horizon-client/src/game/blocks/stations.rs::smithing_slot_icons	the 11 tool and armour icons the base slot cycles for a netherite upgrade template (smithing_slot_icons)
+SmithingTemplateItem.createArmorTrimTemplate	port	crates/horizon-client/src/game/interface/smithing_icons.rs::smithing_slot_icons	any *_armor_trim_smithing_template: base helmet/chestplate/leggings/boots, additions ingot/redstone/lapis/quartz/diamond/emerald/amethyst shard
+SmithingTemplateItem.createNetheriteUpgradeTemplate	port	crates/horizon-client/src/game/interface/smithing_icons.rs::smithing_slot_icons	netherite upgrade template: the 11 base icons of createNetheriteUpgradeIconList and the ingot addition
+SmithingTemplateItem.createNetheriteUpgradeIconList	port	crates/horizon-client/src/game/interface/smithing_icons.rs::smithing_slot_icons	helmet, sword, chestplate, pickaxe, leggings, axe, boots, hoe, shovel, nautilus_armor, spear, in vanilla order
 SpawnEggItem.spawnMob	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::use_spawn_egg	the egg spawns the mob on the clicked face and posts `minecraft:entity_place` there (the dispenser path posts it too); the egg is consumed and the ITEM_USED stat is awarded
 SpawnEggItem.getType	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::use_spawn_egg	kind taken from the item id suffix (*_spawn_egg), not an ENTITY_DATA component
 TridentItem.createAttributes	skip:data		attack damage 8 and attack speed -2.9 are item table data (horizon-items attack_speed modifier)
@@ -89,11 +89,11 @@ WrittenBookContent.getPages	port	crates/horizon-client/src/game/interface/books.
 WrittenBookContent.withReplacedPages	port	crates/horizon-world/src/loot.rs::LootData::run	`set_written_book_pages` applies its list operation (replace, append, insert or section) to the stack's `minecraft:written_book_content` pages and keeps the other fields; `set_written_book_pages_applies_the_page_operation` covers append
 BookCloningRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches	BookCloning arm: one written book within the allowed generations, plus material
 BookCloningRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble	copies the book with generation plus one; material count sets the copies
-BookCloningRecipe.getRemainingItems	port	crates/horizon-client/src/crafting.rs::Recipes::remainders	the first written book is kept as one copy (BookCloning arm); the crafting remainder item is kept too
+BookCloningRecipe.getRemainingItems	port	crates/horizon-client/src/crafting/remainders.rs::Recipes::remainders	crafting remainder first per cell, else the first written book kept as one copy and the loop breaks
 CraftingInput.getItem	port	crates/horizon-client/src/crafting.rs::Input::get	reads the grid cell by x and y instead of a slot index
 CraftingInput.equals	skip:java		value equality
 CraftingInput.hashCode	skip:java		hash for collections
-Ingredient.testOptionalIngredient	port	crates/horizon-client/src/crafting.rs::Ingredient::test	the caller treats a missing ingredient as an empty slot
+Ingredient.testOptionalIngredient	inline	crates/horizon-client/src/stations.rs::StationRecipes::smithing_recipe	optional_matches closure verbatim: no ingredient and an empty stack match, a present ingredient tests with Ingredient::test_in, else false; Recipes::assemble_if_matches uses the same (None,None) convention for shaped cells
 Ingredient.equals	skip:java		value equality
 Ingredient.of	port	crates/horizon-client/src/crafting.rs::Ingredient::of	ingredient from item ids
 Ingredient.displayForSingleItem	skip:other		no callers in the vanilla source
@@ -109,7 +109,7 @@ RecipeManager.isIngredientEnabled	missing		minor: no feature flag check for ingr
 RecipeManager.byKeyTyped	port	crates/horizon-client/src/crafting.rs::Recipes::recipe_matches	gap: minor: lookup by id; no recipe type check
 RecipeManager.listDisplaysForRecipe	port	crates/horizon-client/src/recipe_book.rs::Book::entry	the entry holds the recipe's displays
 RecipeManager.IngredientCollector.accept	skip:other		collects ingredients for the synced property sets; Horizon's client reads its own recipe and brewing tables
-RepairItemRecipe.canCombine	port	crates/horizon-client/src/crafting.rs::Special::repair_pair	two items of the same kind that can combine
+RepairItemRecipe.canCombine	port	crates/horizon-client/src/crafting/repair_item.rs::pair	exactly two count-1 stacks of the same item, both combine_repairable (max_damage and damage components, a mod part may answer, refused with no durability)
 RepairItemRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble	repair arm: combined durability and the bonus
 ShapedRecipePattern.of	port	crates/horizon-client/src/crafting.rs::Recipes::load	pattern read from the recipe JSON at load
 ShapedRecipePattern.unpack	port	crates/horizon-client/src/crafting.rs::Recipes::load	pattern cells read at load, empty where the key is blank
@@ -136,4 +136,4 @@ SlotDisplay.WithAnyPotion.resolve	port	crates/horizon-client/src/crafting.rs::bo
 SlotDisplay.WithRemainder.resolve	inline	crates/horizon-client/src/recipe_book.rs::PacketNames::stacks	a server packet's display shows its input stack; the remainder is kept for play (`Recipes::remainders`) and not applied to the display
 SlotDisplay.WithRemainder.isEnabled	missing		no feature flag check: the recipe load and the book never read the level's enabled_features
 BlockPlaceContext.at	port	crates/horizon-world/src/level/place.rs::Sim::placement_at	the placement position and face from the clicked block
-UseOnContext.isSecondaryUseActive	port	crates/horizon-client/src/game.rs::Game::use_hand	the shift key sets the context's sneaking flag
+UseOnContext.isSecondaryUseActive	inline	crates/horizon-client/src/game/items/use_hand.rs::Game::use_hand	sneaking is the held Sneak key at use_hand's head, gating block reaction when either hand is full

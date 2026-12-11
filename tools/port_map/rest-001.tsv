@@ -40,7 +40,7 @@ CrashReport.addCategory	skip:debug		crash-report category sections; Horizon's re
 CrashReport.forThrowable	port	crates/horizon-client-render/src/crash.rs::report_error	gap: minor: report_error also writes and delivers the file; forThrowable only builds the object
 CrashReport.preload	skip:java		reserves memory and warms the report code so a later crash can be written; Horizon's panic path needs no reserve
 CrashReportCategory.formatLocation	missing		minor: crash details never print world coordinates or chunk and region locations
-CrashReportCategory.setDetail	port	crates/horizon-client-render/src/crash.rs::set_detail	gap: minor: flat detail list with no category section
+CrashReportCategory.setDetail	port	crates/horizon-mod-api/src/content/crash.rs::set_detail	one flat key/value detail line of the crash report (re-exported through crash.rs); gap: minor: flat list with no category sections, a repeated key replaces instead of appending, and a throwing supplier is not caught into setDetailError
 CrashReportCategory.fillInStackTrace	skip:debug		stack trimming for a crash category; Rust panic backtraces are filtered in stack_lines
 CrashReportCategory.validateStackTrace	skip:debug		stack trimming for a crash category; see stack_lines
 CrashReportCategory.getDetails	inline	crates/horizon-client-render/src/crash.rs::Report::text	category sections are not kept; Report::text writes the details
@@ -62,14 +62,14 @@ SharedConstants.debugVoidTerrain	skip:debug		debug world generation switch
 SystemReport.<init>	port	crates/horizon-client-render/src/crash.rs::system_details	the report's detail rows: Horizon and Minecraft version, operating system, CPU and memory, then what the game set as it ran; gap: minor: no storage, process or JVM lines
 SystemReport.printMemoryUsage	skip:other		JVM heap usage text; a Rust build has no JVM heap
 SystemReport.printJvmFlags	skip:other		JVM input arguments; a Rust build has none
-SystemReport.setDetail	port	crates/horizon-client-render/src/crash.rs::set_detail	gap: minor: flat detail list
+SystemReport.setDetail	port	crates/horizon-mod-api/src/content/crash.rs::set_detail	same flat detail list as CrashReportCategory.setDetail; gap: minor: flat list with no category sections, a repeated key replaces instead of appending
 SystemReport.putHardware	inline	crates/horizon-client-render/src/crash.rs::system_details	gap: minor: the processor, the memory and the graphics adapter; no storage or memory-slot lines
 SystemReport.putSoftware	port	crates/horizon-client-render/src/crash.rs::operating_system	gap: minor: OS name only; no elevated flag or process details
 SystemReport.ignoreErrors	skip:debug		error isolation for diagnostic collection
 SystemReport.putPhysicalMemory	port	crates/horizon-client-render/src/crash.rs::memory	gap: minor: no per-module memory lines
 SystemReport.putVirtualMemory	missing		minor: no virtual or swap memory lines in the crash details
 SystemReport.putMemory	port	crates/horizon-client-render/src/crash.rs::memory	gap: minor: memory summary only
-SystemReport.putGraphics	inline	crates/horizon-client-render/src/gfx.rs::describe_adapter	the Graphics Adapter detail: the adapter's name, backend, device type and driver
+SystemReport.putGraphics	inline	crates/horizon-client-render/src/gfx/device.rs::describe_adapter	records the one wgpu adapter as the "Graphics Adapter" detail (name, backend, device type, driver) for crash reports; gap: minor: no per-card vendor, VRAM (MiB), deviceId or versionInfo lines
 SystemReport.putProcessor	port	crates/horizon-client-render/src/crash.rs::cpu	gap: minor: CPU name and thread count only; no frequency or package counts
 SystemReport.putStorage	missing		minor: no free-space lines for the storage paths
 SystemReport.putProcessDetails	inline	crates/horizon-client-render/src/crash.rs::memory	gap: minor: the resident size of the process only; no process loads or virtual size
@@ -148,6 +148,6 @@ DataComponentMatchers.isEmpty	inline	crates/horizon-client/src/advancements.rs::
 DataComponentMatchers.Builder.any	skip:data		datagen builder
 EnchantmentPredicate.containedIn	port	crates/horizon-client/src/advancements.rs::item	the enchantments list and level bounds of the item predicate
 EnchantmentPredicate.matchesEnchantment	inline	crates/horizon-client/src/advancements.rs::item	one enchantment and its level
-FluidPredicate.matches	port	crates/horizon-client/src/advancements.rs::location,crates/horizon-world/src/loot.rs::Context::location_matches	gap: minor: the fluid id and tags only; fluid state properties are not checked; the loot place captures water and lava only
+FluidPredicate.matches	inline	crates/horizon-client/src/advancements.rs::location	fluid arm: the fluid at the position matches the fluids holder set by id or tag; the loot path's evaluate_location_check (loot.rs) refuses a `state` matcher outright; gap: minor: fluid state properties are not checked on either path, and the loot place captures water and lava only
 FluidPredicate.Builder.of	skip:data		datagen builder
 FoodPredicate.matches	inline	crates/horizon-client/src/advancements.rs::player_facts	the food key of a player predicate: the level, then the saturation as a double

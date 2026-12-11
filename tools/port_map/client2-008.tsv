@@ -117,7 +117,7 @@ PaletteMapping.apply	port	crates/horizon-assets/src/palette.rs::apply_palette	co
 PalettedTextureManager.loadBaseTexture	port	crates/horizon-client-render/src/trims.rs::TrimTexture::generate	base texture and its base_palette from the mcmeta
 PalettedTextureManager.allocateSlot	port	crates/horizon-client-render/src/sprites.rs::Sprites::insert	gap: minor: one array layer per texture, no dynamic atlas tree
 PalettedTextureManager.close	skip:java		GPU release
-PalettedTextureManager.reload	port	crates/horizon-client/src/game/entities/armor_stands.rs::ArmorStandAssets::reload_trims	trim data reloaded; models kept
+PalettedTextureManager.reload	port	crates/horizon-client/src/game/entities/armor_stands.rs::ArmorStandAssets::apply_resources	trim data reloaded on a resource switch; the models stay (renamed from reload_trims)
 PalettedTextureManager.AtlasTexture.dumpContents	skip:debug		debug dump
 PalettedTextureManager.Slot.getU	skip:java		UV accessor of a dynamic atlas slot; Horizon uses sprite rects
 PalettedTextureManager.Slot.getV	skip:java		UV accessor of a dynamic atlas slot; Horizon uses sprite rects

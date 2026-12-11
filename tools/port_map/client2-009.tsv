@@ -29,8 +29,8 @@ Gui.update	inline	crates/horizon-client/src/game/interface/narrator.rs::Game::na
 Gui.isPausing	port	crates/horizon-client/src/game/interface/pointer_capture.rs::Game::pauses_game	gap: minor: checks the open screen only, not the overlay part
 Gui.addSocialInteractionsToast	skip:service		social interactions are not offered by Horizon
 Gui.handleKeybinds	port	crates/horizon-client/src/game/interface/play_keys.rs::Game::key_pressed	gap: minor: the social interactions key has no port (see addSocialInteractionsToast)
-Gui.openChatScreen	port	crates/horizon-client/src/game/interface/chat.rs::Game::open_chat
-Gui.openChatAndAddText	port	crates/horizon-client/src/game/interface/chat.rs::Game::open_chat	the text is passed as the initial input
+Gui.openChatScreen	port	crates/horizon-client/src/game/interface/chat.rs::Game::open_chat_method	T and / call it with "" and "/"; the saved draft is restored when it may be, else the prefix
+Gui.openChatAndAddText	port	crates/horizon-client/src/game/modding/native_net.rs::Game::open_chat	opens the chat with the text as its initial input (begin_chat_screen), as the mod API's open_chat
 Gui.buildInitialScreens	port	crates/horizon-client/src/title.rs::Title::next_ban_notice	the queue ban_notice::initial_notices fills (from Title::poll_account) is popped one notice at a time, the title last
 Gui.addInitialScreens	port	crates/horizon-client-render/src/ban_notice.rs::initial_notices	the ban notices in vanilla's order; the accessibility onboarding is queued by Title::start_onboarding
 Gui.canInterruptScreen	missing		minor: unsure: no check that stops a server-opened screen from replacing an open one was found

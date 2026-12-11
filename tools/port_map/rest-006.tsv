@@ -82,7 +82,7 @@ BlockStateParser.serialize	port	crates/horizon-client/src/game/runtime/blockctl.
 BlockPosArgument.getSpawnablePos	missing		minor: no spawnable-bounds check for /spawnpoint and /setworldspawn positions
 BlockPosArgument.parse	port	crates/horizon-command/src/args.rs::ArgType::parse	ArgType::BlockPos arm
 BlockPosArgument.listSuggestions	port	crates/horizon-command/src/args.rs::suggest_coordinates	3D block coordinates
-ColumnPosArgument.getColumnPos	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::block_pos_arg	gap: minor: returns the full block position; callers drop y
+ColumnPosArgument.getColumnPos	port	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::Game::column_arg	resolves the coordinates argument and floors to the block column [x, z], dropping y as ColumnPos does
 ColumnPosArgument.listSuggestions	port	crates/horizon-command/src/args.rs::suggest_coordinates	2D coordinates
 LocalCoordinates.apply	port	crates/horizon-command/src/args.rs::Coordinates::position	Local arm: ^ offsets from the source position and rotation
 Vec2Argument.getVec2	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::resolve_coords	gap: minor: returns the 3D position; callers keep x and z

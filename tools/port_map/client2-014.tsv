@@ -1,5 +1,5 @@
-ConfirmLinkScreen.confirmMessage	port	crates/horizon-client/src/game/network/server_links.rs::confirm_link_layout	gap: minor: no separate trusted text; the untrusted text is always used
-ConfirmLinkScreen.addAdditionalText	port	crates/horizon-client/src/game/network/server_links.rs::confirm_link_layout	gap: minor: the red warning is always drawn, vanilla draws it only for untrusted links
+ConfirmLinkScreen.confirmMessage	port	crates/horizon-client/src/confirm_screen.rs::confirm_link_layout	the trusted text is chat.link.confirmTrusted and the untrusted chat.link.confirm, with the url as the message
+ConfirmLinkScreen.addAdditionalText	port	crates/horizon-client/src/confirm_screen.rs::confirm_link_layout	the red chat.link.warning is drawn only for an untrusted link
 ConfirmLinkScreen.addButtons	port	crates/horizon-client/src/game/network/server_links.rs::Game::confirm_link_click	Yes opens the browser, Copy Link copies, No goes back; 100 wide
 ConfirmLinkScreen.confirmLinkNow	port	crates/horizon-client/src/game/network/server_links.rs::Game::click_link	opens the prompt when Prompt on Links is on; gap: minor: the trusted flag is not passed
 ConfirmLinkScreen.confirmLink	inline	crates/horizon-client/src/game/network/server_links.rs::Game::click_link	the button's action, folded into click_link
@@ -29,7 +29,7 @@ CreateFlatWorldScreen.DetailsList.HeaderEntry.getNarration	port	crates/horizon-c
 CreateFlatWorldScreen.DetailsList.LayerEntry.extractContent	port	crates/horizon-client/src/title/flat.rs::draw_layers	slot, block name and the Top, Bottom or height label
 CreateFlatWorldScreen.DetailsList.LayerEntry.getDisplayItem	port	crates/horizon-client/src/title/flat.rs::layer_icon	water and lava use the bucket sprites
 CreateFlatWorldScreen.DetailsList.LayerEntry.blitSlot	port	crates/horizon-client/src/title/flat.rs::slot	slot frame and icon
-CreditsAndAttributionScreen.init	port	crates/horizon-client-render/src/options_ui.rs::OptionsUi::layout	Credits page: Credits, Attribution and Licenses buttons; gap: unsure whether Attribution and Licenses open links here
+CreditsAndAttributionScreen.init	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	Credits page: Credits, Attribution and Licenses buttons; Attribution and Licenses are drawn inactive, Horizon opens no links
 CreditsAndAttributionScreen.openCreditsScreen	port	crates/horizon-client/src/game/interface/win.rs::Game::open_win_screen	rolls the credits without the poem, then returns here
 DatapackLoadFailureScreen.init	missing		gap: minor: no datapack failure screen; a pack that fails to install is logged (game.rs:12109-12111) and the world opens with the packs it has
 DatapackLoadFailureScreen.extractRenderState	missing		gap: minor: same as init, there is no failure screen to draw; a failed pack install only reaches the log
@@ -47,7 +47,7 @@ DirectJoinServerScreen.removed	port	crates/horizon-client/src/title.rs::Title::r
 DirectJoinServerScreen.extractRenderState	port	crates/horizon-client/src/multiplayer.rs::Screen::draw	title, label and address field (Screen::Direct arm)
 DisconnectedScreen.init	port	crates/horizon-client/src/multiplayer.rs::Screen::buttons	reason text, Report to Server and Open Report Directory above Back
 DisconnectedScreen.getNarrationMessage	port	crates/horizon-client/src/multiplayer.rs::Screen::narration	disconnect.lost and the reason, joined
-ErrorScreen.init	port	crates/horizon-client/src/title.rs::Title::buttons	Cancel button of the error mode (Mode::Error arm)
+ErrorScreen.init	port	crates/horizon-client/src/title/preset_buttons.rs::Title::buttons	Back button of the error mode (Mode::Error arm)
 ErrorScreen.extractRenderState	port	crates/horizon-client/src/title/draw.rs::Title::draw_with_items	the error title and message (Mode::Error arm)
 ErrorScreen.extractBackground	port	crates/horizon-client/src/title/draw.rs::Title::draw_with_items	gap: minor: the flat gradient is replaced by the title background
 FaviconTexture.forWorld	port	crates/horizon-client/src/title.rs::Title::icon	the world row's icon texture
@@ -139,10 +139,10 @@ Screen.updateNarratedWidget	port	crates/horizon-client/src/screen_narrator.rs::u
 Screen.findNarratableWidget	port	crates/horizon-narrator/src/screen.rs::find_narratable	the first focused narratable that is not the last said, else the highest priority one, else the last said focused one
 Screen.updateNarratorStatus	port	crates/horizon-client/src/screen_narrator.rs::ScreenNarrator::status_changed	once the narrator is turned on the open screen is narrated two seconds later (after_status_change)
 TitleScreen.tick	skip:service		Realms notifications and the friend request count (social)
-TitleScreen.init	port	crates/horizon-client/src/title.rs::Title::buttons	main menu buttons; the splash text is chosen at load (choose_splash)
+TitleScreen.init	port	crates/horizon-client/src/title/preset_buttons.rs::Title::buttons	main menu buttons (Mode::Main arm); the splash text is chosen at load (choose_splash)
 TitleScreen.getHorizontalPosition	skip:ui		layout of the icon row only
-TitleScreen.createNormalMenuOptions	port	crates/horizon-client/src/title.rs::Title::buttons	Singleplayer, Multiplayer, Minecraft Realms and Quit Game buttons
-TitleScreen.getMultiplayerDisabledReason	port	crates/horizon-client/src/title.rs::Title::buttons	the decision is the button's enabled flag from Title.allows_multiplayer (AccountStatus::allows_multiplayer: servers-allowed, a multiplayer ban, a forced name change); the reason component vanilla shows for it is not built
+TitleScreen.createNormalMenuOptions	port	crates/horizon-client/src/title/preset_buttons.rs::Title::buttons	Singleplayer, Multiplayer, Minecraft Realms and Quit Game buttons (Mode::Main arm)
+TitleScreen.getMultiplayerDisabledReason	port	crates/horizon-client/src/title/preset_buttons.rs::Title::buttons	the decision is the button's enabled flag from Title.allows_multiplayer (AccountStatus::allows_multiplayer: servers-allowed, a multiplayer ban, a forced name change); gap: minor: the reason component vanilla shows for it is not built
 TitleScreen.createDemoMenuOptions	skip:other		demo build only (isDemo); Horizon has no demo mode
 TitleScreen.checkDemoWorldPresence	skip:other		demo world only
 TitleScreen.extractRenderState	port	crates/horizon-client/src/title/draw.rs::Title::draw_with_items	version line and buttons

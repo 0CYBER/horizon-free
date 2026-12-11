@@ -18,7 +18,7 @@ EntityRenderDispatcher.shouldRender	skip:other		frustum culling only; Horizon cu
 EntityRenderDispatcher.extractEntity	skip:other		render-state wrapper with a crash report; Horizon has no separate extraction stage
 EntityRenderDispatcher.fillRendererDetails	skip:debug		crash report detail
 EntityRenderDispatcher.onResourceManagerReload	skip:data		renderer rebuild on resource reload; Horizon loads its assets from files
-EntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::cull_box	Entity.getInterpolatedBoundingBox(partialTick) - the box at the frame's position - grown by 0.5 for the frustum test; the renderer overrides have their own rows, and a dropped item's is game/interface/item_draw.rs::dropped_item_cull_box
+EntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	the interpolated box at the frame's position (width by height at previous.lerp(position, alpha)), the getInterpolatedBoundingBox vanilla returns
 EntityRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	burning mobs, projectiles and dropped items drawn at full block light (game/mobs/creatures/mod.rs::Game::mob_geometry, game/interface/item_draw.rs::Game::dropped_item_geometry); other entities use world light
 EntityRenderer.submit	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	leash ropes and name tags drawn in their own passes from there
 EntityRenderer.shouldShowName	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	named mob under the crosshair
@@ -55,18 +55,18 @@ GuardianRenderer.getPosition	inline	crates/horizon-client/src/mobs/guardian.rs::
 GuardianRenderer.submit	port	crates/horizon-client/src/mobs/guardian.rs::beam_geometry	beam to the attack target
 GuardianRenderer.vertex	inline	crates/horizon-client/src/mobs/guardian.rs::beam_geometry	vertex built inline
 GuardianRenderer.extractRenderState	port	crates/horizon-client/src/mobs/guardian.rs::beam	beam attack scale and time
-HappyGhastRenderer.getBoundingBoxForCulling	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::cull_box	setMinY(minY - getBbHeight() / 2) for the riders hanging below it
+HappyGhastRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	CullGrow down grows the box by height/2 below, for the riders hanging under a happy ghast
 HappyGhastRenderer.extractRenderState	port	crates/horizon-client/src/mobs/happy_ghast.rs::wearing_harness	the harnessed state is read here; the harness (body item) is drawn by render::layers
 HoglinRenderer.isShaking	port	crates/horizon-client/src/mobs/render.rs::shaking	converting hoglin shakes
 HorseRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	variant and baby texture
 HorseRenderer.extractRenderState	port	crates/horizon-client/src/mobs/equine.rs::markings	variant, markings and armour layer
 HumanoidMobRenderer.getArmPose	port	crates/horizon-client/src/mobs/anim.rs::humanoid_arm_poses	item declarations and get_arm_pose replacements staged by gameplay before humanoid animation
 HumanoidMobRenderer.usesSpearPose	inline	crates/horizon-client/src/mobs/anim.rs::pose_arm	spear pose check folded into the arm pose
-HumanoidMobRenderer.extractRenderState	port	crates/horizon-client/src/game/network/remote/tick_entities.rs::tick_remote_arm_poses	select humanoid poses, fire get_arm_pose with ClientHost, stage answers for both arms
+HumanoidMobRenderer.extractRenderState	port	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::tick_remote_arm_poses_body	stages held arm poses for both arms (ClientHost get_arm_pose answers), the use animation and the crossbow charge duration for remote humanoid mobs; other render-state fields are read from the mob by the anim/render code
 HumanoidMobRenderer.extractHumanoidRenderState	port	crates/horizon-client/src/game/interface/perspective.rs::held_arm_poses	borrow typed held items, main arm, use state and selected poses for get_arm_pose
 HumanoidMobRenderer.getEquipmentIfRenderable	port	crates/horizon-client/src/mobs/render.rs::humanoid_armor	armour slot shown only when renderable
 IllagerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/illager.rs::holding_crossbow	crossbow charge and aggressive pose
-IllusionerRenderer.getBoundingBoxForCulling	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::cull_box	inflate(3, 0, 3), room for the mirror images drawn outside the box
+IllusionerRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	CullGrow side adds 3 each way, room for the mirror images drawn outside the box
 IllusionerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/illusioner.rs::offsets	mirror-image offsets; casting flag
 IronGolemRenderer.extractRenderState	port	crates/horizon-client/src/mobs/golem.rs::client_tick	the offered poppy is drawn by game/mobs/mob_blocks.rs::Game::golem_flower_geometry, the damage cracks by render::layers (golem::crackiness)
 IronGolemRenderer.setupRotations	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	the 6.5-degree triangle wave over a 13-block walk phase
@@ -77,7 +77,7 @@ ItemFrameRenderer.getRenderOffset	inline	crates/horizon-client/src/game/entities
 ItemFrameRenderer.extractRenderState	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	direction, item, rotation, glow and map read there
 LeashKnotRenderer.submit	port	crates/horizon-client/src/game/entities/leads.rs::Game::leash_geometry	knot drawn with the rope pass
 LightningBoltRenderer.quad	inline	crates/horizon-client-render/src/gfx/lightning.rs::geometry	quad built inline
-LivingEntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::cull_box	inflate(0.5) all round for a living entity wearing a dragon head
+LivingEntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	CullGrow all adds 0.5 on every axis for a living entity wearing a dragon head
 LivingEntityRenderer.isEntityUpsideDown	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	upside-down flip for Dinnerbone and Grumm
 LivingEntityRenderer.isUpsideDownName	inline	crates/horizon-client/src/mobs/render.rs::base_transform_at	name check folded into the flip
 LivingEntityRenderer.extractNameTags	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	gap: minor: unsure whether the name-tag distance attributes are read
@@ -122,7 +122,7 @@ ShulkerBulletRenderer.extractRenderState	inline	crates/horizon-client/src/game/m
 ShulkerRenderer.shouldRender	skip:other		frustum culling only
 ShulkerRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/shulker.rs::texture	colour texture
 ShulkerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/shulker.rs::rotations	peek and head angles
-SnifferRenderer.getBoundingBoxForCulling	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::cull_box	inflate(0.6) all round
+SnifferRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	CullGrow all adds f64::from(0.6_f32) on every axis
 SnifferRenderer.extractRenderState	port	crates/horizon-client/src/mobs/sniffer.rs::anim	searching state and animation clocks
 SnowGolemRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::snow_golem	the carved pumpkin is drawn unless sheared, by crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry
 SquidRenderer.extractRenderState	port	crates/horizon-client/src/mobs/aquatic.rs::squid_ai_step	tentacle cycle clock

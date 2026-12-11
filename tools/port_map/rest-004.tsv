@@ -20,9 +20,9 @@ Options.chatDelay	port	crates/horizon-client-render/src/options_ui_values.rs::ch
 Options.loadSelectedResourcePacks	port	crates/horizon-client-render/src/packs.rs::enabled	gap: minor: dropped packs are not written back to resourcePacks
 Options.readListOfStrings	port	crates/horizon-client-render/src/options_file.rs::read_list
 Options.dumpOptionsForReport	skip:debug		options dump for the debug report
-Options.pixelValueLabel	port	crates/horizon-client-render/src/options_ui.rs::chat_px
-Options.percentValueLabel	port	crates/horizon-client-render/src/options_ui.rs::percent
-Options.genericValueLabel	port	crates/horizon-client-render/src/options_ui.rs::generic
+Options.pixelValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::chat_px	options.pixel_value of caption and the pixel count (f32 truncated to int)
+Options.percentValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::percent	options.percent_value of caption and (value*100) truncated to int; gap: minor: the value is f32 where vanilla widens a double
+Options.genericValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::generic	options.generic_value of caption and value; the int overload's literal is built by the caller
 Options.percentValueOrOffLabel	port	crates/horizon-client-render/src/options_ui.rs::Opt::value_text	gap: minor: OFF text is only drawn for sound volumes
 PeriodicNotificationManager.prepare	skip:other		regional play-time notices (REGIONAL_COMPLIANCIES, country check); none ship with the 26.3 assets and Horizon has no equivalent
 PeriodicNotificationManager.apply	skip:other		regional play-time notices (REGIONAL_COMPLIANCIES, country check); none ship with the 26.3 assets and Horizon has no equivalent
@@ -56,7 +56,7 @@ StringSplitter.stringWidth	port	crates/horizon-client-render/src/font.rs::Font::
 StringSplitter.plainIndexAtWidth	port	crates/horizon-client-render/src/screen_draw.rs::Measure::plain	gap: minor: measures without the style (bold widths)
 StringSplitter.plainTailByWidth	port	crates/horizon-client-render/src/screen_draw.rs::Measure::plain	gap: minor: same as plainIndexAtWidth, from the end
 StringSplitter.findLineBreak	port	crates/horizon-client-render/src/block_entity_render.rs::first_line	returns the first styled line rather than the break index; production signs use Font.split_formatted
-StringSplitter.getWordPosition	port	crates/horizon-client-render/src/ui.rs::word_position	gap: minor: always strips spaces; no newline stop
+StringSplitter.getWordPosition	port	crates/horizon-mod-vocab/src/client/widgets_text_edit.rs::word_position	single-line word step (re-exported as crate::ui::word_position): forward past the rest of the word and its spaces, backward over spaces to the word's start; gap: minor: always strips spaces and treats '\n' as a word character — multiline_word_position is the newline-aware variant for multiline fields
 StringSplitter.FlatComponents.getRemainder	inline	crates/horizon-client-render/src/font.rs::Font::split	the remainder is produced inside split
 StringSplitter.LineBreakFinder.accept	port	crates/horizon-client-render/src/font.rs::Font::split_lines
 StringSplitter.LineComponent.visit	skip:java		visitor plumbing over FormattedText
@@ -68,7 +68,7 @@ KeyframeAnimations.degreeVec	inline	crates/horizon-client/src/mobs/keyframes.rs:
 KeyframeAnimations.scaleVec	inline	crates/horizon-client/src/mobs/keyframes.rs::Animation::apply	the definitions call scaleVec first, so a keyframe scale arrives with 1 already subtracted and adds onto the part's scale, as ModelPart.offsetScale does
 ColorLerper.getLerpedColor	port	crates/horizon-client/src/mobs/render.rs::jeb_wool_rgb	a sheep whose custom name is exactly jeb_ cycles through the dye colours by age, as MobRenderer.checkMagicName does
 ColorLerper.getModifiedColor	inline	crates/horizon-client/src/mobs/render.rs::jeb_wool_rgb	the same table walk, inlined for the jeb_ name
-BlockColors.getTintSource	port	crates/horizon-client-render/src/mesher.rs::Mesher::tint
+BlockColors.getTintSource	port	crates/horizon-client-render/src/mesher.rs::MeshTables::tint_source	the tint source at a tint index of a state, None past the layer count or for an untinted face, as getTintSource returns null
 BlockColors.register	skip:data		tint sources come from block data in Horizon
 BlockColors.getColoringProperties	skip:other		only ModelGroupCollector uses it to group block states; Horizon bakes each state
 BlockTintCache.getColor	port	crates/horizon-client-render/src/mesher.rs::Tints::get
@@ -76,7 +76,7 @@ BlockTintCache.invalidateForChunk	skip:java		the tint cache lives per section jo
 BlockTintCache.invalidateAll	skip:java		see invalidateForChunk
 BlockTintCache.findOrCreateChunkCache	skip:java		see invalidateForChunk
 BlockTintCache.CacheData.getLayer	skip:java		see invalidateForChunk
-BlockTintSources.constant	port	crates/horizon-client-render/src/mesher.rs::Mesher::tint	Tint::Constant arm; the source comes from block data
+BlockTintSources.constant	port	crates/horizon-client-render/src/mesher.rs::source_of	Tint::Constant(c) becomes TintSource::Fixed(c); world_tint and default_color carry the same constant arm for the in-world and hand colours
 CustomModelDataSource.calculate	port	crates/horizon-assets/src/item_model.rs::Resolve::tint
 Firework.calculate	port	crates/horizon-assets/src/item_model.rs::Resolve::tint
 ItemTintSources.bootstrap	skip:data		item tint ids are registered from data
@@ -97,8 +97,8 @@ InputWithModifiers.isCut	port	crates/horizon-client-input/src/clipboard.rs::edit
 PreeditEvent.fromSdlTextEditing	port	crates/horizon-client-render/src/preedit.rs::PreeditEvent::from_sdl_text_editing	WindowEvent::Ime(Preedit) feeds the composition text to the focused field
 PreeditEvent.toFormattedText	inline	crates/horizon-client-render/src/preedit.rs::PreeditEvent::to_formatted_text	the composing text is drawn as the field's preedit, not as formatted chat
 GameConfig.FolderData.getExternalAssetSource	skip:data		Horizon reads assets from the prepared resources folder
-net/minecraft/client/main/Main#getQuickPlayVariant	port	crates/horizon-client/src/game/launch_options.rs::Options::read	gap: minor: only the quick play flags of the launch parser; realms branch not checked
-net/minecraft/client/main/Main#parseArgument	inline	crates/horizon-client/src/game/launch_options.rs::Options::parse	the argument loop itself (Options::read is the wrapper that feeds it std::env::args)
+net/minecraft/client/main/Main#getQuickPlayVariant	inline	crates/horizon-client/src/game/runtime/launch_options.rs::Options::read	the parsed quickPlaySingleplayer is checked against saves/ once the game folder is known, and --quickPlayMultiplayer lands in the --server field; gap: minor: no realms variant, no error when several quick play options are given, and no unescapeJavaArgument
+net/minecraft/client/main/Main#parseArgument	inline	crates/horizon-mod-package/src/selection/context.rs::LaunchArguments::parse	pairs each option with its following value (a missing value is an error naming the option); Options::from_launch consumes the Argument::Value loop, with option defaults as field initializers instead of jopt-simple's default-values fallback
 net/minecraft/client/main/Main#hasValidUuid	skip:other		the --uuid argument is what reaches it, and Horizon's client parses none (game/launch_options.rs::Options::parse takes its own flags)
 net/minecraft/client/main/Main#isUuidValid	skip:other		the check behind hasValidUuid, which no --uuid argument reaches
 AbstractClientPlayer.getPlayerInfo	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::remote_pushes_body	the entity id -> uuid -> tab entry lookups stand in for the PlayerInfo; the name, team and game mode are read from that entry
@@ -118,7 +118,7 @@ LocalPlayer.getCurrentMood	inline	crates/horizon-client/src/ambience.rs::Ambienc
 LocalPlayer.sendIsSprintingIfNeeded	inline	crates/horizon-client/src/game/network/remote/player_state.rs::Game::remote_send_state_body	sprint start and stop commands
 LocalPlayer.closeContainer	port	crates/horizon-client/src/game/network/remote/menus.rs::Game::remote_close_container_body
 LocalPlayer.clientSideCloseContainer	port	crates/horizon-client/src/game/network/remote/menus.rs::Game::remote_client_side_close_container	Player.closeContainer, then Gui.setScreen(null): each open screen's removed, a dying player's new DeathScreen
-LocalPlayer.isSuppressingSlidingDownLadder	port	crates/horizon-client/src/motion.rs::MotionWorld::suppressing_ladder_slide	gap: minor: sneak only; vanilla also requires not flying
+LocalPlayer.isSuppressingSlidingDownLadder	port	crates/horizon-client/src/motion/ladder.rs::MotionWorld::suppressing_ladder_slide	shift key down and not flying on the client side (the server player's LivingEntity half is sneak only, split by the client_side flag), matching the LocalPlayer override exactly
 LocalPlayer.canSpawnSprintParticle	port	crates/horizon-client/src/game/interface/client_ambient.rs::Game::sprint_dust	gap: minor: the test there is Entity.canSpawnSprintParticle's (sprinting, not spectator, not crouching, alive, out of water and lava) without the !abilities.flying LocalPlayer adds
 LocalPlayer.sendRidingJump	port	crates/horizon-client/src/game/network/remote_vehicles.rs::riding_jump	START_RIDING_JUMP carrying the jump scale
 LocalPlayer.removeRecipeHighlight	port	crates/horizon-client/src/recipe_book.rs::Settings::remove_highlight	gap: minor: the seen-recipe packet is not sent, so the server keeps the highlight
@@ -126,7 +126,7 @@ LocalPlayer.moveTowardsClosestSpace	port	crates/horizon-client/src/game.rs::Game
 LocalPlayer.suffocatesAt	inline	crates/horizon-client/src/game.rs::closest_space_nudge	the suffocates_at closure tests a full collision cube that is also a full render cube, over the body's Y span
 LocalPlayer.setExperienceDisplayStartTickToTickCount	inline	crates/horizon-client/src/game/interface/locator_bar.rs::Game::track_experience_display
 LocalPlayer.handleEntityEvent	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	gap: minor: only the permission events 24 to 28 of the local player
-LocalPlayer.startUsingItem	port	crates/horizon-client/src/game.rs::Game::use_hand
+LocalPlayer.startUsingItem	port	crates/horizon-client/src/game/items/item_use.rs::Game::start_using_item	nothing when a use already runs or the hand is empty, else the use starts (duration, started state) for the current hand — LocalPlayer's guard and flags folded into the one player use path
 LocalPlayer.isSlowDueToUsingItem	port	crates/horizon-client/src/game.rs::Game::sync_player_body	the used item's UseEffects.canSprint reaches sprint's slow_item, which stops a sprint starting and ends one
 LocalPlayer.onSyncedDataUpdated	inline	crates/horizon-client/src/game/interface/music.rs::Game::tick_sound_engine	starting to glide starts the elytra flying sound; the living flags are local state on this side
 LocalPlayer.jumpableVehicle	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::charge_mount_jump	gap: minor: saddle and jump-capable check only; no separate vehicle lookup

@@ -1,6 +1,6 @@
 ZombieVillager.defineSynchedData	skip:java		SynchedEntityData definitions; Horizon keeps the fields on Mob and sets them at spawn
 ZombieVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	zombie villager save arm; cure and gossip go through zombie_villager::write_nbt
-ZombieVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	load arm; cure and gossip go through zombie_villager::read_nbt
+ZombieVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	VillagerData and its finalized redraw, Offers via read_villager, and Gossips plus ConversionTime/ConversionPlayer via zombie_villager::read_nbt
 ZombieVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	ZombieVillager arm: villager type, then profession, then zombie spawn
 ZombieVillager.initializeZombieVillagerData	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	profession drawn in the same arm, from a seeded fresh RNG rather than the mob random
 ZombieVillager.handleEntityEvent	port	crates/horizon-client/src/mobs/zombie_villager.rs::start_converting	cure sound (event 16) is queued when the cure starts
@@ -15,12 +15,12 @@ ZombifiedPiglin.playAngerSound	port	crates/horizon-client/src/mobs/undead.rs::zo
 ZombifiedPiglin.setTarget	port	crates/horizon-client/src/mobs/undead.rs::zombified_piglin_step	anger and timers start on the first tick with a target, not inside setTarget
 ZombifiedPiglin.checkZombifiedPiglinSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	ZombifiedPiglin arm: not peaceful and not on a nether wart block
 ZombifiedPiglin.checkSpawnObstruction	port	crates/horizon-client/src/mobs/spawn_selection.rs::spawn_obstruction	the Mob default two tests: no liquid, unobstructed
-CatSpawner.spawnInVillage	port	crates/horizon-client/src/game/mobs/cat_spawner.rs::Game::spawn_cat_in_village	village cats: more than four claimed beds within 48 blocks and fewer than five cats
+CatSpawner.spawnInVillage	port	crates/horizon-gameplay/src/cat_spawner.rs::village_takes_cat	more than four claimed beds within 48 blocks and fewer than five cats; CatSpawner::tick calls it then spawn_cat(pos, false), and the client's Game::spawn_cat delegates to the gameplay spawn_cat
 CatSpawner.spawnCat	port	crates/horizon-client/src/game/mobs/cat_spawner.rs::Game::spawn_cat	black variant inside cats_spawn_as_black structures; persistence flag from the caller
 InventoryCarrier.pickUpItem	port	crates/horizon-gameplay/src/villagers.rs::villager_pickups	gap: minor: villager arm only; piglins, sulfur cubes, pandas and others have their own pickup fns
 AbstractVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	villager arm: type, then the baby group
 AbstractVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Offers; Villager inventory via villager::write_nbt, WanderingTrader inventory via extra.inventory, including empty
-AbstractVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	Offers via read_villager; Villager inventory via villager::read_nbt, WanderingTrader via eight-slot extra.inventory; aggregation gap retained
+AbstractVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Offers, Xp and LastRestock via read_villager; Villager inventory via villager::read_nbt, WanderingTrader inventory via the eight-slot carrier read; aggregation gap retained
 AbstractVillager.getSlot	missing		minor: commands cannot address a villager inventory slot (container.N); mob slot names cover weapon, armour and saddle only
 AbstractVillager.addOffersFromItemListings	port	crates/horizon-client/src/merchant.rs::Trades::offers_from_set	the allow_duplicates path: a picked trade stays in the pool
 AbstractVillager.addOffersFromItemListingsWithoutDuplicates	port	crates/horizon-client/src/merchant.rs::Trades::offers_from_set	the no-duplicates path: a picked trade leaves the pool
@@ -99,7 +99,7 @@ Player.hasCorrectToolForDrops	port	crates/horizon-client/src/game.rs::Game::tick
 Player.canDropItems	inline	crates/horizon-client/src/lan/menu.rs::click	THROW is not acted on while the client has dropped items too fast
 Player.readAdditionalSaveData	port	crates/horizon-client/src/save.rs::Level::read_player
 Player.addAdditionalSaveData	port	crates/horizon-client/src/save.rs::Level::player_tag
-Player.hurtHelmet	port	crates/horizon-client/src/game.rs::Game::hurt_helmet
+Player.hurtHelmet	port	crates/horizon-client/src/game/items/item_durability.rs::Game::hurt_helmet	the head slot alone wears, through hurt_equipment with slot 0
 Player.isAboveGround	inline	crates/horizon-world/src/edge_backoff.rs::back_off_from_edge	the on-the-edge test before backing off
 Player.canFallAtLeast	inline	crates/horizon-world/src/edge_backoff.rs::back_off_from_edge	the no-collision drop test at the edge
 Player.deflectProjectile	port	crates/horizon-client/src/game/items/deflect.rs::Game::attack_redirectable
@@ -111,7 +111,7 @@ Player.isSleepingLongEnough	port	crates/horizon-client/src/game/network/lan_acti
 Player.updateSwimming	port	crates/horizon-client/src/motion.rs::MotionWorld::swimming
 Player.getXpNeededForNextLevel	port	crates/horizon-client/src/entities.rs::Experience::needed
 Player.hasEnoughFoodToDoExhaustiveManoeuvres	inline	crates/horizon-client/src/sprint.rs::Conditions::possible	the food-or-mayfly test is the sprint gate's `enough_food || may_fly`: `enough_food` is `FoodData::has_enough_food` (food level above 6) filled in `motion.rs`, and `player_food::enough_food_for_manoeuvres` is the same test as a probed free function
-Player.mayUseItemAt	port	crates/horizon-client/src/game/use_hand.rs::Game::use_hand	the may-build test before use-on in adventure mode
+Player.mayUseItemAt	port	crates/horizon-client/src/game/interface/game_mode.rs::Game::may_use_item_at	may_build, or the stack's can_place_on matches the block opposite the face; use_hand inlines the same test as may_use_on and can_place_on_in_adventure
 Player.isSwimming	port	crates/horizon-client/src/motion.rs::MotionWorld::swimming
 Player.decorateDisplayNameComponent	port	crates/horizon-client/src/game/administration/commands/mod.rs::player_display_name	click suggests /tell, hover shows the player entity, plus the insertion
 Player.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	gap: minor: numeric slots 499 (carried item) and 500-503 (crafting grid) are not addressed
@@ -125,20 +125,20 @@ PlayerEquipment.get	port	crates/horizon-world/src/player_equipment.rs::get	main 
 ProfilePublicKey.Data.hasExpired	port	crates/horizon-protocol/src/secure_chat.rs::ProfileKey::has_expired	hasExpired() is has_expired; the Duration overload is ProfileKey::has_expired_with, which the chat validator calls with EXPIRY_GRACE_PERIOD (8 hours, ProfilePublicKey.EXPIRY_GRACE_PERIOD)
 ProfilePublicKey.Data.equals	skip:java		value equality of the key record
 StackedContents.take	inline	crates/horizon-client/src/menu/place.rs::Picker::try_pick	the count subtraction when a pick succeeds
-StackedContents.getUniqueAvailableIngredientItems	inline	crates/horizon-client/src/menu/place.rs::Picker::new	the stocked items that some ingredient accepts
-StackedContents.anyIngredientMatches	inline	crates/horizon-client/src/menu/place.rs::Picker::new	the accepts test used to filter items
-StackedContents.RecipePicker.setInitialConnections	port	crates/horizon-client/src/menu/place.rs::Picker::new	the connection matrix is built in the constructor
-StackedContents.RecipePicker.findNewItemAssignmentPath	port	crates/horizon-client/src/menu/place.rs::Picker::find_path
+StackedContents.getUniqueAvailableIngredientItems	inline	crates/horizon-client/src/menu/place/picker.rs::Picker::new	the stocked candidates (amount over 0) with some ingredient limit over 0 are collected as items
+StackedContents.anyIngredientMatches	inline	crates/horizon-client/src/menu/place/picker.rs::Picker::new	the accepts test is the limit closure (cap over 0) used to filter items in the constructor
+StackedContents.RecipePicker.setInitialConnections	port	crates/horizon-client/src/menu/place/picker.rs::Picker::new	the connection matrix is built in the constructor as the per-pair limits (0 = no connection)
+StackedContents.RecipePicker.findNewItemAssignmentPath	port	crates/horizon-client/src/menu/place/picker.rs::Picker::find_path	the augmenting-path search over unassigned connections and assigned residuals, with per-cell caps
 StackedContents.RecipePicker.getSatisfiedIndex	skip:java		bitset index arithmetic; Horizon keeps satisfied as a plain bool vector
-StackedContents.RecipePicker.getConnectionIndex	port	crates/horizon-client/src/menu/place.rs::Picker::at	flat index of an item-ingredient pair
+StackedContents.RecipePicker.getConnectionIndex	port	crates/horizon-client/src/menu/place/picker.rs::Picker::at	flat index item * ingredient_count + ingredient into the limits vec
 StackedContents.RecipePicker.assign	inline	crates/horizon-client/src/menu/place.rs::Picker::try_pick	the assigned flag set along a successful path
 StackedContents.RecipePicker.unassign	inline	crates/horizon-client/src/menu/place.rs::Picker::try_pick	the assigned flag cleared when a path is undone
-StackedContents.RecipePicker.getResidualIndex	port	crates/horizon-client/src/menu/place.rs::Picker::at	flat index of the assignment, same layout as connections
+StackedContents.RecipePicker.getResidualIndex	port	crates/horizon-client/src/menu/place/picker.rs::Picker::at	the same flat index into the assigned vec (the vanilla residual layout)
 StackedContents.RecipePicker.getVisitedIngredientIndex	skip:java		bitset index arithmetic; plain bool vectors in Horizon
 StackedContents.RecipePicker.getVisitiedItemIndex	skip:java		bitset index arithmetic; plain bool vectors in Horizon
-StackedContents.RecipePicker.clearAllVisited	port	crates/horizon-client/src/menu/place.rs::Picker::clear_visited
+StackedContents.RecipePicker.clearAllVisited	port	crates/horizon-client/src/menu/place/picker.rs::Picker::clear_visited	visited_item and visited_ingredient are both cleared
 StackedItemContents.getBiggestCraftableStack	port	crates/horizon-client/src/menu/place.rs::Stacked::try_pick_all	the largest craftable count, found by a bounded search
-EvokerFangs.readAdditionalSaveData	port	crates/horizon-client/src/game/world/persist.rs::Game::spawn_loaded_entities	Warmup defaults to 0 and enters active fangs; gap: Owner resolution only finds already-loaded mobs
+EvokerFangs.readAdditionalSaveData	port	crates/horizon-client/src/game/world/persist/loaded_pass.rs::Game::spawn_loaded_entities	Warmup defaults to 0 and enters insert_fangs through load_unlisted_transferred; gap: Owner resolution only finds already-loaded mobs (by UUID, else 0)
 EvokerFangs.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::evoker_fangs_to_nbt	live Warmup, known owner UUID, unresolved Owner retained from raw NBT
 EvokerFangs.getAnimationProgress	port	crates/horizon-client/src/game/mobs/fangs.rs::Game::fangs_geometry	the bite progress that positions the fang model
 EyeOfEnder.setItem	skip:ui		the item sprite a flying eye shows; Horizon draws the eye itself

@@ -25,7 +25,7 @@ ClientboundAddEntityPacket.write	port	crates/horizon-protocol/src/buf.rs::write	
 ClientboundAddTransientBlockPacket.write	inline	crates/horizon-client/src/game/blocks/transient_blocks.rs::Game::add_transient_block	written once when the block is placed and again on the tick it goes back to air; the client applies each with no state send, and the LAN host does not send the packet
 ClientboundAnimatePacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! Animate {id VarInt, action UByte}
 ClientboundBlockDestructionPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! BlockDestruction {id, pos, progress}
-ClientboundBlockEntityDataPacket.create	port	crates/horizon-client/src/lan/hub.rs::Hub::broadcast_block_changes	the changed block entities of the tick's block updates go out as the packet, a decorated pot's tag coming from its chunk's saved data
+ClientboundBlockEntityDataPacket.create	inline	crates/horizon-client/src/lan/hub/block_changes.rs::Hub::broadcast_block_changes	changed block entities of the tick's block updates go out as BlockEntityData (pos, type, update tag), a decorated pot's tag coming from its chunk's saved data
 ClientboundBlockEventPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! BlockEvent {pos, b0, b1, block}
 ClientboundBossEventPacket.createUpdateProgressPacket	inline	crates/horizon-client/src/game/interface/bossbars.rs::Game::diff_boss_events	UpdateProgress goes out to every viewer of the bar (a guest by connection, the host's own overlay in place)
 ClientboundBossEventPacket.createUpdateNamePacket	inline	crates/horizon-client/src/game/interface/bossbars.rs::Game::diff_boss_events	UpdateName when the bar's name differs from what that viewer was sent
@@ -77,7 +77,7 @@ ClientboundPlayerLookAtPacket.<init>	port	crates/horizon-client/src/game/adminis
 ClientboundPlayerLookAtPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! PlayerLookAt {from, target, entity LookAtEntity {id, anchor}}
 ClientboundPlayerLookAtPacket.getPosition	inline	crates/horizon-client/src/game/network/remote/entity_updates.rs::Game::remote_look_at_body	the point is read off the packet, unless the named entity is tracked, then its feet or eyes
 ClientboundRotateHeadPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! RotateHead {id VarInt, head_yaw Byte}
-ClientboundSectionBlocksUpdatePacket.<init>	port	crates/horizon-client/src/lan/hub.rs::Hub::broadcast_block_changes	builds the section's change list from the changed blocks
+ClientboundSectionBlocksUpdatePacket.<init>	port	crates/horizon-client/src/lan/hub/block_changes.rs::block_packet	builds the section's change list ((state << 12) | packed position per change) from the changed blocks' current states; a single change goes as one BlockUpdate instead, the split ChunkHolder.broadcastChanges makes
 ClientboundSectionBlocksUpdatePacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! SectionBlocksUpdate (play.rs) with SectionPos and VarLong changes
 ClientboundSectionBlocksUpdatePacket.runUpdates	inline	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	applies each change at its section position
 ClientboundSetChunkCacheCenterPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! SetChunkCacheCenter {x VarInt, z VarInt}
@@ -109,8 +109,8 @@ ServerboundSetStructureBlockPacket.write	port	crates/horizon-protocol/src/packet
 VecDelta.Stepped.hasDeltaX	skip:other		no callers in vanilla
 VecDelta.Stepped.hasDeltaZ	skip:other		no callers in vanilla
 VecDelta.Stepped.tryEncode	inline	crates/horizon-client/src/lan/entity.rs::try_encode	the Stepped arm walks the steps and encodes each from the step before, each a short delta
-VecDelta.Linear.decode	inline	crates/horizon-client/src/game/remote.rs::Game::handle_packet	MoveEntity arms: the delta applied to the tracked position (VecDelta::end)
-VecDelta.Stepped.decode	inline	crates/horizon-client/src/game/remote.rs::Game::handle_packet	MoveEntity arms: each step applied to the previous step's position, with its ticks
+VecDelta.Linear.decode	port	crates/horizon-protocol/src/packets/play.rs::VecDelta::end	the Linear arm applies the delta to the codec base (1/4096 quantization, zero deltas keep the base coordinate), giving PositionPath.of(decoded) its end in the MoveEntity arm
+VecDelta.Stepped.decode	inline	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	the Stepped arm folds VecDelta::apply from each step's position to the next, keeping each step's tick offset, then sets the codec base to the path end — vanilla restores the base mid-decode and the handler sets the end to the same value
 VecDeltaCodec.isDeltaTooBig	inline	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	the i16 range check on each delta
 VecDeltaCodec.tryEncode	port	crates/horizon-client/src/lan/entity.rs::try_encode	send_changes encodes the position path: a linear target or the tracked steps, each a short delta from the base
 ClientIntent.byId	missing		minor: an unknown handshake intent is not rejected; the intent stays a raw number in handshake.rs

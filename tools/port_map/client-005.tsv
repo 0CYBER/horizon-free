@@ -86,9 +86,9 @@ AvatarRenderer.extractRenderState	port	crates/horizon-client/src/mobs.rs::Mob::t
 AvatarRenderer.shouldShowName	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	name tags for players and named mobs
 AvatarRenderer.extractFlightData	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	glide time drives the tilt; the body turns toward the flight direction (lerped velocity)
 AvatarRenderer.extractCapeState	port	crates/horizon-client-render/src/camera.rs::AvatarBob::cape	the cape flap, lean and lean2 from the cloak lagging behind the body
-AvatarRenderer.renderRightHand	port	crates/horizon-client/src/game.rs::Game::hand_geometry	first-person arm; gap: minor: no 0.1 radian arm tilt or sleeve toggle in hand_geometry
-AvatarRenderer.renderLeftHand	port	crates/horizon-client/src/game.rs::Game::hand_geometry	first-person arm; gap: minor: no 0.1 radian arm tilt or sleeve toggle in hand_geometry
-AvatarRenderer.renderHand	port	crates/horizon-client/src/game.rs::Game::hand_geometry	first-person arm; gap: minor: no 0.1 radian arm tilt or sleeve toggle in hand_geometry
+AvatarRenderer.renderRightHand	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::first_person_arm	the right arm (left=false) with the player's skin in its rest pose turned 0.1 radians out, as renderHand draws model.rightArm
+AvatarRenderer.renderLeftHand	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::first_person_arm	the left arm with the player's skin in its rest pose turned 0.1 radians out, as renderHand draws model.leftArm
+AvatarRenderer.renderHand	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::first_person_arm	rest pose (x/y rotations zeroed) with only the drawn arm's z rotation set to +/-0.1 and the skin texture region, mods asked first through RenderArm
 AvatarRenderer.isEntityUpsideDown	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	Dinnerbone and Grumm flip; gap: minor: the cape-shown check is missing and the flip applies to every mob
 ArmedEntityRenderState.getArmPose	port	crates/horizon-client/src/mobs/anim.rs::setup	arm poses are chosen per species and hand inside setup
 ArmedEntityRenderState.extractArmedEntityRenderState	port	crates/horizon-client/src/mobs/anim.rs::state	swing and main arm; the held items are read in Game::held_item_geometry

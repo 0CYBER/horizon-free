@@ -48,7 +48,7 @@ ChunkGenerator.getStructureGeneratingAt	port	crates/horizon-client/src/vanillage
 ChunkGenerator.applyBiomeDecoration	port	crates/horizon-world/src/worldgen/generator_decoration.rs::Decoration::decorate	biome feature placement; structure starts are placed in structure/start.rs
 ChunkGenerator.tryGenerateStructure	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	-
 ChunkGenerator.fetchReferences	missing	-	minor: unsure: new starts begin at 0 references (start.rs); a previous start's reference count is not read
-ChunkGeneratorStructureState.createForFlat	inline	crates/horizon-world/src/worldgen/generator.rs::OverworldGenerator::flat	the flat generator's structure state: the flat level's minimum Y, structure_overrides narrowed with restrict_to, and stronghold rings on seed 0
+ChunkGeneratorStructureState.createForFlat	inline	crates/horizon-world/src/worldgen/generator/flat.rs::OverworldGenerator::flat	flat_pipeline narrows structure_overrides with restrict_to and sets ring_seed 0 for the stronghold rings, at the flat level's minimum Y
 ChunkGeneratorStructureState.createForNormal	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::new	-
 ChunkGeneratorStructureState.hasBiomesForStructureSet	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::new	keeps the sets with a structure in a possible biome
 ChunkGeneratorStructureState.getRingPositionsFor	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::ring_positions	-
@@ -81,7 +81,7 @@ LevelChunk.clearAllBlockEntities	port	crates/horizon-client-render/src/block_ent
 LevelChunk.registerAllBlockEntitiesAfterLevelLoad	skip:java	-	ticker registration after load; Horizon ticks the block entities it holds
 LevelChunk.addGameEventListener	skip:java	-	listener registry; game events dispatch by position
 LevelChunk.updateBlockEntityTicker	skip:java	-	ticker bookkeeping; tickers are rebuilt from block state (block_entities.rs tickers)
-LevelChunk.BoundTickingBlockEntity.tick	port	crates/horizon-client/src/game/blocks/block_entity_ticks.rs::Game::tick_block_entities	ticks every loaded block entity in one pass
+LevelChunk.BoundTickingBlockEntity.tick	port	crates/horizon-client/src/game/blocks/block_entity_ticks.rs::Game::tick_block_entities_with	tick_block_entities is its thin wrapper; the loop skips non-ticking chunks, removed or asleep tickers and ticks each live block entity; minor: no once-only invalid-state warning or crash-report category as vanilla's tick logs
 LevelChunkSection.recalcBlockCounts	missing	-	minor: unsure: no recount of block counts found; non-air counts are kept while writing
 LevelChunkSection.read	port	crates/horizon-protocol/src/chunk.rs::Section::read	reads block states and biomes together
 LevelChunkSection.readBiomes	inline	crates/horizon-protocol/src/chunk.rs::Section::read	-

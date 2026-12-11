@@ -1,0 +1,1 @@
+BaseCommandBlock.onUpdated	port	crates/horizon-client/src/game/administration/command_blocks.rs::Game::apply_command_block	the concrete method is the anonymous BaseCommandBlock in CommandBlockEntity (sendBlockUpdated); Rust marks the edited entity updated at apply_command_block's tail

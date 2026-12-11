@@ -28,9 +28,9 @@ SulfurCubeArchetypes.bootstrap	skip:data		the 12 archetypes are the ARCHETYPES t
 SulfurCubeArchetypes.archetype	skip:data		builds the speed, bounce, friction and drag modifiers; values are in the table
 SulfurCubeArchetypes.contactDamage	skip:data		hot archetype's contact damage is a field of the table
 SulfurCubeArchetypes.register	skip:data		registry registration
-TamableAnimal.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta; crates/horizon-client/src/game/network/remote_mob_data.rs::apply	wolf, cat and parrot flags and owner UUID are sent to LAN guests and applied by the client; the two nautilus variants still need their inherited tamable metadata
+TamableAnimal.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	cat/wolf/parrot DATA_FLAGS_ID (18: sitting 1, tame 4) and DATA_OWNERUUID_ID (19, via tame_owner_meta in mob_meta_sync) are sent, and remote_mob_data.rs::apply receives the owner and flags; gap: minor: the nautilus and zombie nautilus inherited tamable entries are not sent or applied (AbstractNautilus extends TamableAnimal)
 TamableAnimal.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Owner and modeled Sitting for wolf, cat, parrot and both nautili (their species codec)
-TamableAnimal.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	an owner makes the mob tame (wolf health 40); Sitting restored independently of owner, including both nautili; old owner-name conversion is not done
+TamableAnimal.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	owner makes the mob tame (wolf health 40 on the setTame(false, true) path); Sitting restored independently of owner for wolf/cat/parrot and, via nautilus::from_nbt, both nautili; gap: minor: old owner-name conversion is not done, uuid_from_tag reads only an IntArray or UUID string
 TamableAnimal.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	event 7 hearts, event 6 smoke, seven particles
 TamableAnimal.isTame	skip:other		a field: Mob.extra.tame
 TamableAnimal.setInSittingPose	skip:other		a field: Mob.extra.sitting, set by the sit goals and interactions
@@ -77,7 +77,7 @@ AttributeMap.assignAllValues	missing		minor: the player is rebuilt from default 
 AttributeMap.assignBaseValues	missing		minor: base values changed by /attribute (max_health, speed) reset on respawn because the player's attributes are rebuilt
 AttributeMap.assignPermanentModifiers	missing		minor: permanent modifiers added by /attribute are lost on respawn out of the End
 AttributeMap.resetBaseValue	port	crates/horizon-world/src/attribute_map.rs::reset_base	live.rs reset_base for the player
-AttributeMap.apply	inline	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	gap: minor: of a mob's saved attributes only max_health, movement_speed, attack_damage, jump_strength bases and the follow range bonus are read; other bases and permanent modifiers are dropped, and a player's saved attributes are kept raw in player_extra but not applied on load
+AttributeMap.apply	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	saved bases are read for the modelled attributes, then saved_attributes::read_attribute_modifiers lands the saved permanent modifiers (including a finalizeSpawn follow-range bonus) and unmodelled attributes go to the live map; gap: minor: bases still cover only max_health, movement_speed, attack_damage, attack_knockback, a non-default flying_speed (armor only for cubes, jump_strength for equines), and armor permanent modifiers are skipped in the modelled store
 AttributeSupplier.getAttributeInstance	port	crates/horizon-world/src/attributes/entity.rs::instance	EntityAttributes::instance
 AttributeSupplier.createInstance	port	crates/horizon-world/src/attributes/entity.rs::create	Catalog::create builds the entity's attributes from the type's default bases
 AttributeSupplier.Builder.create	skip:data		defaults come from the attribute catalog export (Catalog::from_json)

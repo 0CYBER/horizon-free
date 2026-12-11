@@ -63,17 +63,17 @@ DependencySorter.addDependencyIfNotCyclic	inline	crates/horizon-world/src/worldg
 DependencySorter.orderByDependencies	inline	crates/horizon-world/src/worldgen/tags.rs::TagDefinitions::build	required edges first, then optional ones, then the visit order
 DirectoryLock.create	port	crates/horizon-client/src/save.rs::SessionLock::acquire	exclusive file lock on session.lock with the two-byte snowman content
 DirectoryLock.isLocked	port	crates/horizon-client/src/save.rs::SessionLock::is_locked	trying for the world's session.lock tells a locked world; title.rs uses it to flag the entry
-Ease.inBack	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "in_back" entry: square(x) * (2.70158x - 1.70158) with both constants as written
-Ease.inElastic	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "in_elastic" entry: 0 and 1 returned first, else -2^(10x-10) * sin((10x-10.75) * 2pi/3)
-Ease.inExpo	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "in_expo" entry: 0 at 0, else 2^(10x-10) through jmath::pow
-Ease.inOutBounce	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "in_out_bounce" entry: out_bounce(1-2x) and out_bounce(2x-1), halved and offset by 1
-Ease.inOutCirc	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "in_out_circ" entry: the sqrt(1-(2x)^2) half below 0.5, the sqrt(1-(-2x+2)^2) half above
-Ease.inOutQuad	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "in_out_quad" entry: 2x^2 below 0.5, else 1-(2-2x)^2/2
-Ease.inOutQuart	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "in_out_quart" entry: 8x^4 below 0.5, else 1-(2-2x)^4/2
-Ease.inOutQuint	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "in_out_quint" entry: 16x^5 below 0.5, else 1-(2-2x)^5/2
+Ease.inBack	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_back" entry of EASINGS, run through Easing::apply: square(x) * (2.70158x - 1.70158) with both constants as written
+Ease.inElastic	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_elastic" entry of EASINGS, run through Easing::apply: 0 and 1 returned first, else -2^(10x-10) * sin((10x-10.75) * 2pi/3)
+Ease.inExpo	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_expo" entry of EASINGS, run through Easing::apply: 0 at 0, else 2^(10x-10) through jmath::pow
+Ease.inOutBounce	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_out_bounce" entry of EASINGS, run through Easing::apply: out_bounce(1-2x) and out_bounce(2x-1), halved and offset by 1
+Ease.inOutCirc	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_out_circ" entry of EASINGS, run through Easing::apply: the sqrt(1-(2x)^2) half below 0.5, the sqrt(1-(-2x+2)^2) half above
+Ease.inOutQuad	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_out_quad" entry of EASINGS, run through Easing::apply: 2x^2 below 0.5, else 1-(2-2x)^2/2
+Ease.inOutQuart	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_out_quart" entry of EASINGS, run through Easing::apply: 8x^4 below 0.5, else 1-(2-2x)^4/2
+Ease.inOutQuint	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_out_quint" entry of EASINGS, run through Easing::apply: 16x^5 below 0.5, else 1-(2-2x)^5/2
 Ease.outBounce	port	crates/horizon-world/src/environment_timeline.rs::out_bounce	the 7.5625 branches at 0.36363637 and 0.72727275, the third test in double as the bytecode widens it
-Ease.outElastic	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "out_elastic" entry: 0 and 1 first, else 2^(-10x) * sin((10x-0.75) * 2pi/3) + 1
-Ease.outExpo	inline	crates/horizon-world/src/environment_timeline.rs::EASINGS	the "out_expo" entry: 1 at 1, else 1 - 2^(-10x)
+Ease.outElastic	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "out_elastic" entry of EASINGS, run through Easing::apply: 0 and 1 first, else 2^(-10x) * sin((10x-0.75) * 2pi/3) + 1
+Ease.outExpo	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "out_expo" entry of EASINGS, run through Easing::apply: 1 at 1, else 1 - 2^(-10x)
 EasingType.cubicBezier	inline	crates/horizon-client-render/src/environment.rs::Environment::load_dimension	reads the four control points of a cubic_bezier ease; Easing::parse checks x1 and x2 are in 0-1 (horizon-world/src/environment_timeline.rs, EasingType.CubicBezierControls.validate)
 EasingType.CubicBezier.curveFromControls	inline	crates/horizon-client-render/src/environment.rs::Easing::apply	the curve coefficients closure
 EasingType.CubicBezier.solveT	inline	crates/horizon-client-render/src/environment.rs::Easing::apply	Newton steps with the 1e-5 tolerance

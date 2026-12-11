@@ -8,7 +8,7 @@ ItemFrame.removeFramedMap	port	crates/horizon-client/src/game/blocks/maps/mod.rs
 ItemFrame.getSlot	inline	crates/horizon-client/src/game/administration/commands/items.rs::Game::slot_get	slots_named maps container.0 and contents on a frame to Slot::Frame; slot_get reads the frame's item and slot_set writes it
 ItemFrame.onSyncedDataUpdated	skip:other		network data-sync hook; the item is read from the frame field on demand
 ItemFrame.setRotation	inline	crates/horizon-client/src/game/entities/frames.rs::Game::interact_frame	the rotate-by-one step; the neighbour update is in frame_output_changed
-ItemFrame.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/hanging.rs::item_frame_from_nbt	live command adoption preserves immutable frame type and detaches changed old stacks before replacement; absent Facing defaults to Direction.DOWN
+ItemFrame.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::item_frame_from_nbt	Facing wraps a data value with absent defaulting to Direction.DOWN (0), Item, ItemRotation (byte, remainder 8), ItemDropChance, Fixed and Invisible read (moved from entity_nbt/hanging.rs)
 ItemFrame.getFrameItemStackWithData	port	crates/horizon-client/src/entities.rs::ItemFrame::item_stack_with_data	drop_frame_items spawns that stack, so a broken item frame or glow item frame keeps its custom name
 ItemFrame.getVisualRotationYInDegrees	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	the 45 degree step per rotation step is drawn in frame_geometry
 LeashFenceKnotEntity.recalculateBoundingBox	port	crates/horizon-client/src/mobs/leash.rs::knot_state	position and box from the block position
@@ -29,7 +29,7 @@ FallingBlockEntity.addAdditionalSaveData	port	crates/horizon-client/src/entity_n
 FallingBlockEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::falling_block_from_nbt	gap: minor: TileEntityData is not read; damage settings come from falling_block::Damage::from_nbt
 FallingBlockEntity.fillCrashReportCategory	skip:debug		crash report detail
 FallingBlockEntity.getTypeName	skip:data	-	the anvil death text is its damage type's message id (death.attack.anvil), which takes no block-name argument; game/entities/falling_damage.rs picks falling_anvil, falling_stalactite or falling_block
-FallingBlockEntity.teleport	inline	crates/horizon-client/src/game.rs::Game::fall_step	the portal move itself is falling_through_portal; the End-crossing duplicate tick (`forceTickAfterTeleportToDuplicate`) is in fall_step
+FallingBlockEntity.teleport	inline	crates/horizon-client/src/game/blocks/falling_blocks.rs::Game::fall_step	the portal move itself is falling_through_portal; the End-crossing duplicate tick (forceTickAfterTeleportToDuplicate) keeps the source's final placement/drop branch in fall_step (moved from game.rs)
 ItemEntity.restoreFrom	skip:other		the ItemEntity value moves between levels with thrower kept; nothing to copy
 ItemEntity.setFluidMovement	inline	crates/horizon-client/src/entities.rs::ItemEntity::tick	water and lava drag and buoyancy are applied in tick
 ItemEntity.fireImmune	inline	crates/horizon-client/src/entities.rs::ItemEntity::environment_tick	fire immunity via resists_fire in environment_tick
@@ -64,7 +64,7 @@ Enderman.defineSynchedData	skip:other		carried block, creepy and stared-at state
 Enderman.playStareSound	inline	crates/horizon-client/src/mobs/enderman.rs::LookForPlayer::tick	gap: minor: the 400-tick throttle of the stare sound is not seen
 Enderman.onSyncedDataUpdated	skip:other		client sync hook; the stare sound is played server-side from LookForPlayer
 Enderman.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	the carried block is written as carriedBlockState and removed when there is none
-Enderman.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	the same state round-trips through the registry
+Enderman.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	carriedBlockState is read through the block registry when one is given, an air state as no block; the same state round-trips through the registry
 Enderman.canRandomlyTeleportTo	port	crates/horizon-client/src/mobs/enderman.rs::teleport_to	the water check on the ground block
 Enderman.repeatedlyTryToTeleport	port	crates/horizon-client/src/mobs/enderman.rs::ai_step	pending teleports retry up to 64 times
 Enderman.dropCustomDeathLoot	port	crates/horizon-client/src/mobs/enderman.rs::carried_block_roll	the carried block's drops with a silk-touch diamond axe (carried_block_tool), drawn from the block table's random sequence (game/mobs/creatures/mod.rs, the death handling)
@@ -98,7 +98,7 @@ PatrollingMonster.LongDistancePatrolGoal.findPatrolCompanions	port	crates/horizo
 Phantom.registerGoals	port	crates/horizon-client/src/mobs/phantom.rs::register
 Phantom.updatePhantomSizeInfo	port	crates/horizon-client/src/mobs/phantom.rs::set_size	the size clamps to 0..64, sets the attack damage base to 6 plus the size, and the box is scaled by it (mobs/living.rs::Mob::dims)
 Phantom.finalizeSpawn	inline	crates/horizon-client/src/mobs/phantom.rs::register	the anchor 5 blocks above is set at creation; size 0
-Phantom.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	size is read as setPhantomSize; anchor_pos is read as the circling anchor (extra.home), absent or unreadable is none
+Phantom.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	size is read as setPhantomSize; anchor_pos is read as the circling anchor (extra.home), absent or unreadable is none
 Phantom.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	size is written, and anchor_pos only for a phantom that has an anchor (storeNullable)
 Phantom.getDefaultDimensions	inline	crates/horizon-client/src/mobs/living.rs::Mob::dims	the box, height and eye height scale by 1 + 0.15 per size
 Phantom.PhantomBodyRotationControl.clientTick	inline	crates/horizon-client/src/mobs/phantom.rs::move_control	the head yaw follows the body yaw there
@@ -108,7 +108,7 @@ Ravager.registerGoals	port	crates/horizon-client/src/mobs/ravager.rs::register
 Ravager.updateControlFlags	inline	crates/horizon-client/src/mobs/riders.rs::drive	raider controllers permit MOVE/JUMP/LOOK/TARGET; other mob controllers disable them; gap: minor: a ravager in a boat keeps its JUMP goals
 Ravager.createAttributes	skip:data		attribute defaults come from data tables
 Ravager.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	AttackTick, StunTick and RoarTick are written there
-Ravager.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	the same three tick values are read there
+Ravager.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	AttackTick, StunTick and RoarTick are read there
 Ravager.stunEffect	port	crates/horizon-client/src/mobs/ravager.rs::ai_step	the stun particle is emitted from ai_step
 Ravager.hasLineOfSight	missing		`ravager::immobile` knows the biting, stunned and roaring states, but no target goal is gated on it, so an immobile ravager still sees and takes targets
 Ravager.applyRoarKnockbackClient	inline	crates/horizon-client/src/mobs/ravager.rs::roar	the roar push is applied in roar
@@ -116,7 +116,7 @@ Ravager.strongKnockback	inline	crates/horizon-client/src/mobs/ravager.rs::roar	t
 Ravager.addRoarParticleEffects	inline	crates/horizon-client/src/mobs/ravager.rs::roar	the poof particles are emitted in roar
 Shulker.registerGoals	port	crates/horizon-client/src/mobs/shulker.rs::register
 Shulker.defineSynchedData	skip:other		attach face, peek and colour are Mob extra fields
-Shulker.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_from_nbt	AttachFace wraps through Direction.from3DDataValue, Peek and Color are raw getByteOr bytes
+Shulker.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	AttachFace wraps modulo 6, Peek and Color are read as bytes (Color absent is 16)
 Shulker.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	AttachFace, Peek and Color are written there
 Shulker.findNewAttachment	inline	crates/horizon-client/src/mobs/shulker.rs::tick	keeps its face or teleports in tick, through attachable and teleport
 Shulker.makeBoundingBox	port	crates/horizon-client/src/mobs/shulker.rs::progress_aabb
@@ -137,8 +137,8 @@ Shulker.ShulkerNearestAttackGoal.getTargetSearchArea	inline	crates/horizon-clien
 Shulker.ShulkerPeekGoal.canContinueToUse	port	crates/horizon-client/src/mobs/shulker.rs::Peek::can_continue
 Silverfish.registerGoals	port	crates/horizon-client/src/mobs/hostile.rs::register
 Silverfish.createAttributes	skip:data		attribute defaults come from data tables
-Silverfish.getWalkTargetValue	inline	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	a block standing on an infested host is worth 10, else the monster light value (with its own test)
-Enderman.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	0 everywhere, so its stroll picks one of the ten at random
-Pillager.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	0 everywhere
-Warden.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	0 everywhere
+Silverfish.getWalkTargetValue	inline	crates/horizon-client/src/mobs/ai.rs::walk_target_value	a block standing on an infested host is worth 10, else the monster light value (moved from ai/walk_target.rs)
+Enderman.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	0 everywhere, so its stroll picks one of the ten at random (moved from ai/walk_target.rs)
+Pillager.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	0 everywhere (Pillager arm, with Enderman and Warden; moved from mobs/ai/walk_target.rs)
+Warden.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	0 everywhere (Warden arm, with Enderman and Pillager; moved from mobs/ai/walk_target.rs)
 Silverfish.checkSilverfishSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	the Endermite and Silverfish arm
