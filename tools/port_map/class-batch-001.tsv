@@ -1,0 +1,8 @@
+WallAndGroundTransformations	skip:java		client renderer holder: an enum map and an array of the sign, banner and skull transforms; Horizon computes those transforms in block_entity_render.rs instead of tabulating them
+InstantaneousMobEffect	skip:data		the instantaneous flag is the instant column of the MobEffects table in potions.rs (instant_health, instant_damage, saturation); the remaining>=1 tick gate is the tick>=1 arms of periodic in effects.rs
+net/minecraft/server/commands/data/EntityDataAccessor#getData	inline	crates/horizon-client/src/game/administration/commands/data.rs::Game::data_of	the entity arm fetches the entity tag and removes id
+AirItem.getName	inline	crates/horizon-client/src/stations.rs::hover_name	gap: minor: a plain air stack with count>=1 hovers under its item name; vanilla AirItem's name is empty unless item_name is set
+SensorType	skip:data		registry and factory table for the brain sensors; Horizon calls each sense_* directly from the species brain ticks, with no sensor registry
+WrappedGoal.stop	inline	crates/horizon-client/src/mobs/goals.rs::GoalSelector::stop	running flag cleared, then the goal stops
+LoadingTab	skip:ui		a tab that only centers a loading-dots widget; Horizon's screens draw loading dots directly
+CatSoundVariants	skip:data		registry bootstrap of the classic and royal cat sound sets; the sets are read from the cat_sound_variant registry data and picked in finalize.rs, as with WolfSoundVariants
