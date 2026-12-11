@@ -2474,6 +2474,7 @@ horizon-client game::server_travel::hold_tests::a_hold_ended_by_a_trip_elsewhere
 horizon-client game::server_travel::hold_tests::a_hold_follows_the_destination_a_mod_chose lib daily resources
 horizon-client game::server_travel::hold_tests::a_hold_ignores_the_clients_moves_until_a_tp_to_lit_land_replaces_it lib daily resources
 horizon-client game::server_travel::hold_tests::a_hold_places_the_player_once_the_chunks_are_lit lib daily resources
+horizon-client game::server_travel::hold_tests::a_level_without_portal_blocks_passes_idle_guests_by_and_sees_a_portal_written lib daily resources
 horizon-client game::server_travel::hold_tests::a_world_spawn_search_keeps_movement_held_between_candidate_chunks lib daily resources
 horizon-client game::server_travel::hold_tests::respawn_arrivals_hold_movement_then_resume_damage_and_pickups lib daily resources
 horizon-client game::server_travel::tests::arriving_vehicle_is_announced_once_after_destination_entities lib daily resources

@@ -90,6 +90,9 @@ pub(in crate::game) struct GuestPlay {
     marks: super::advancements::TravelMarks,
     /// `Entity.portalProcess` and `portalCooldown` (game/world/server_travel.rs).
     pub(super) portal: horizon_client::nether_portal::PortalState,
+    /// The answer of the last `tick_server_travel` that found no portal block in the box of the guest where it
+    /// stood, with what it was worked out from.
+    pub(super) portal_quiet: Option<horizon_client::lan::box_memo::BoxMemo>,
     /// `ServerPlayer.wonGame`: the End poem is showing, the player waits for
     /// its client's PERFORM_RESPAWN (`respawn_requested`).
     pub(super) won_game: bool,

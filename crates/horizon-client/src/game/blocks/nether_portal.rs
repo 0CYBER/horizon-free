@@ -140,6 +140,9 @@ pub(super) struct Portals {
     dirty: bool,
     /// Per-chunk portal palette masks, kept across ticks (portal_sections).
     pub(super) sections: horizon_client::portal_sections::PortalSections,
+    /// The same for the states a player's own portal pass reads (`tick_server_travel`: a Nether portal, an End
+    /// portal, an End gateway), kept per level like `sections`.
+    pub(super) travel_sections: horizon_client::portal_sections::PortalSections,
     /// The attributes a respawn hands from the old player to the new one.
     pub(super) respawn_attributes: respawn_attributes::RespawnAttributes,
 }
