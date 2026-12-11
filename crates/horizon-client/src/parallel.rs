@@ -306,6 +306,9 @@ fn try_pool() -> Option<&'static rayon::ThreadPool> {
                     horizon_threads::sizing::Pool::TickHelper,
                 ))
                 .thread_name(|i| format!("tick-helper-{i}"))
+                .start_handler(|_| {
+                    horizon_threads::behind_server();
+                })
                 .build()
                 .inspect_err(|e| log::warn!("Horizon: the tick's helper threads didn't start: {e}"))
                 .ok()

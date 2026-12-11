@@ -14,6 +14,7 @@ COPY crates/horizon-platform crates/horizon-platform
 COPY crates/horizon-system crates/horizon-system
 COPY crates/horizon-telemetry crates/horizon-telemetry
 COPY crates/horizon-telemetry-server crates/horizon-telemetry-server
+COPY crates/horizon-threads crates/horizon-threads
 RUN cargo build --release --locked --manifest-path crates/horizon-telemetry-server/Cargo.toml
 
 FROM debian:stable-slim

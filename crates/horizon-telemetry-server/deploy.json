@@ -11,6 +11,7 @@
     "/crates/horizon-platform/**",
     "/crates/horizon-system/**",
     "/crates/horizon-telemetry-server/**",
+    "/crates/horizon-threads/**",
     "/Cargo.toml"
   ],
   "healthcheckPath": "/healthz"

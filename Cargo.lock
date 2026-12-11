@@ -2474,6 +2474,7 @@ dependencies = [
  "horizon-hooks",
  "horizon-mod-api-macros",
  "horizon-theme",
+ "horizon-threads",
  "log",
  "png",
  "winit",
@@ -3386,6 +3387,9 @@ dependencies = [
 [[package]]
 name = "horizon-system"
 version = "0.1.0"
+dependencies = [
+ "horizon-threads",
+]
 
 [[package]]
 name = "horizon-telemetry"

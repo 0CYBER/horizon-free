@@ -6,5 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 description = "The machine the game runs on, as the OS describes it: OS, CPU, memory, drive, power, GPU maker and memory"
 
+# Only the Windows Win32 queries live in horizon-threads; keeping the edge
+# Windows-only leaves its mimalloc/framehop stack out of Linux consumers
+# (telemetry server, mod registry) that link this crate.
+[target.'cfg(windows)'.dependencies]
+horizon-threads = { path = "../horizon-threads" }
+
 [lints]
 workspace = true

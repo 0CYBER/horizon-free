@@ -210,7 +210,7 @@ impl LimiterClock for SystemClock {
             end,
             || self.nanos(),
             |step| {
-                std::thread::sleep(std::time::Duration::from_nanos(step as u64));
+                horizon_threads::sleep_high_res(std::time::Duration::from_nanos(step as u64));
             },
         );
     }
@@ -250,7 +250,7 @@ impl LimiterClock for SleepingClock {
         self.0.park(nanos);
     }
     fn spin(&mut self) {
-        std::thread::sleep(std::time::Duration::from_micros(50));
+        horizon_threads::sleep_high_res(std::time::Duration::from_micros(50));
     }
 }
 
@@ -1196,5 +1196,21 @@ mod icon_tests {
         assert!(super::decode_icon(&one_pixel_png(6)).is_some());
         assert!(super::decode_icon(&one_pixel_png(3)).is_some());
         assert!(super::decode_icon(b"not a png").is_none());
+    }
+
+    #[test]
+    fn system_and_sleeping_clocks_park_and_spin_cleanly() {
+        use super::LimiterClock;
+        let mut sys = super::SystemClock::default();
+        let t0 = sys.nanos();
+        sys.park(1_000_000);
+        assert!(sys.nanos() >= t0);
+        sys.spin();
+
+        let mut sleeping = super::SleepingClock(super::SystemClock::default());
+        let t1 = sleeping.nanos();
+        sleeping.park(1_000_000);
+        sleeping.spin();
+        assert!(sleeping.nanos() >= t1);
     }
 }
