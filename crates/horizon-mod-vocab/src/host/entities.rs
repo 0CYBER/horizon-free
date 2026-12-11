@@ -206,6 +206,15 @@ pub trait EntitiesBackend {
     /// On the client, reads the local player or a tracked entity's type. API 373.
     #[access(WorldOnly)]
     fn entity_kind(&self, entity: EntityRef) -> Option<EntityTypeKey>;
+    /// Side: both.
+    /// The entity's UUID as far as it is known: a player's profile, the one a
+    /// saved entity has, or the one a writable host gave it (`entity_uuid`
+    /// gives one to an entity that has none). None for a mob that has none
+    /// yet, and for a stale handle. Reads without a writable host, as a goal
+    /// does. Inside a goal a mob reads None (#21548); players and non-mob
+    /// entities still in the game read through the game host. API 410.
+    #[access(WorldOnly)]
+    fn entity_known_uuid(&self, entity: EntityRef) -> Option<u128>;
     /// Side: server.
     /// The level the entity is in (`Entity.level`): on a client, the
     /// client's level. API 373.

@@ -1,0 +1,4 @@
+# Saved and minted entity UUID read through the game harness (horizon-mod-vocab entities.rs, entity_known_uuid, #21542), and the same read inside a mod goal.
+horizon-client game::native_entity_refs::tests::a_saved_uuid_reads_without_a_writable_host_as_entity_uuid_gives_it lib daily resources
+horizon-client game::native_goal_ticks::live_read_tests::scoped_host_known_uuid_reads_none_for_goal_mobs_without_minting lib daily resources
+horizon-client game::native_goal_ticks::live_read_tests::scoped_host_known_uuid_still_answers_for_players_in_a_goal lib daily resources
