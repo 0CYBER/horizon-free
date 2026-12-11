@@ -1058,7 +1058,7 @@ Run a horizon-server command on a server, for example: servers run "My server" -
 - `SERVER`: The server's name or folder
 - `ARGS`
 
-MCP: `servers_run`.
+MCP: `servers_run`, needs `confirm: true` unless it runs `status`, `players`, `backups`, `logs`.
 
 ## `horizon-launcher servers forget`
 
