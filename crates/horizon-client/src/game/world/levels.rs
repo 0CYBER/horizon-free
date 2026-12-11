@@ -677,6 +677,14 @@ impl Levels {
         self.parked.values().map(|level| &level.streaming)
     }
 
+    /// Abort every parked level's generation, as a crash stop does for the
+    /// level in place (`Streaming::abort_generation_for_a_crash`).
+    pub(super) fn abort_parked_generation_for_a_crash(&mut self) {
+        for level in self.parked.values_mut() {
+            level.streaming.abort_generation_for_a_crash();
+        }
+    }
+
     /// The level not in place, in `dim`; a change through it cancels a queued close
     /// (`close_idle_levels`).
     pub(super) fn parked_mut(&mut self, dim: Dim) -> Option<&mut Parked> {
@@ -810,6 +818,7 @@ impl Game<'_> {
             Some(&self.save),
         )?;
         save.install_profession_snapshot(self.stations().professions.clone());
+        self.share_emergency(&streaming);
         if let Some(terrain) = &locator {
             terrain.set_mob_maps(self.mob_map_snapshot());
         }
@@ -947,6 +956,10 @@ impl Game<'_> {
             }
         }
         loop {
+            if self.stopped_by_a_crash() {
+                log::warn!("Horizon: a worker panicked while the world was loading");
+                return;
+            }
             self.update_chunk_tickets();
             let levels = self.tickets.levels();
             let streaming = &self.streaming;
