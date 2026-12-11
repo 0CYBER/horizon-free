@@ -1214,7 +1214,7 @@ impl Hub {
                 resend.push(slot);
             }
         }
-        for slot in resend {
+        for &slot in &resend {
             let mine = self.view_slot(i, world, slot);
             let net = self.stack(&mine);
             self.guests.update(i, |g| {
@@ -1240,22 +1240,41 @@ impl Hub {
             let net = self.stack(&carried);
             self.guests[i].send(&C::SetCursorItem(play::SetCursorItem { item: net }));
         }
-        // What the client now believes equals the server's state.
+        // What the client now believes of the slots this click settled equals the
+        // server's state (`handleContainerClick`'s `setRemoteSlotUnsafe` for the
+        // claimed slots). A slot changed beside the click, such as a block's
+        // `setChanged` writing another of its slots, keeps its last record, so the
+        // next sync sends it.
         let items: Vec<_> = (0..total).map(|s| self.view_slot(i, world, s)).collect();
+        let settled: Vec<usize> = claimed
+            .keys()
+            .copied()
+            .chain(changed.iter().copied())
+            .chain(resend.iter().copied())
+            .filter(|&s| s < total)
+            .collect();
+        let record = |sent: &mut Vec<Option<ItemStack>>, slot: usize| {
+            if let Some(kept) = sent.get_mut(slot) {
+                *kept = items[slot].clone();
+            }
+        };
         self.guests.update(i, |g| {
             if in_menu {
                 // Nor is the inventory menu's sync to send what this click settled:
                 // ServerPlayer.tick broadcasts only the open menu.
                 let own = open.map_or(0, |(size, _)| size);
-                let settled = claimed.keys().copied().chain(changed.iter().copied());
-                for slot in settled.filter(|&s| s >= own && s < own + 36) {
+                for &slot in settled.iter().filter(|&&s| s >= own && s < own + 36) {
                     g.menu_sent[slot - own + 9] = items[slot].clone();
                 }
                 if let Some(m) = g.menu.as_mut() {
-                    m.sent = items;
+                    for &slot in &settled {
+                        record(&mut m.sent, slot);
+                    }
                 }
             } else {
-                g.menu_sent = items;
+                for &slot in &settled {
+                    record(&mut g.menu_sent, slot);
+                }
             }
         });
     }

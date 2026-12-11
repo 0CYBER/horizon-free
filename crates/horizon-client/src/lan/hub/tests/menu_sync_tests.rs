@@ -220,3 +220,46 @@ fn an_open_container_syncs_the_slots_that_changed_and_no_others() {
     assert_eq!(resent.len(), 36, "the 36 player slots have no record");
     assert!(resent.iter().all(|p| p.item.is_none()), "and hold nothing");
 }
+
+/// A slot the click didn't touch but that changed before its answer (a block's
+/// `setChanged` writing another slot) isn't recorded as sent by the answer:
+/// `handleContainerClick` sets the remote copy of the claimed slots only, so the
+/// next `broadcastChanges` sends it.
+#[test]
+fn a_slot_changed_beside_a_click_goes_out_with_the_next_sync() {
+    let (mut hub, rx) = hub_with_a_guest();
+    let world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    hub.guests.update(0, |g| {
+        g.ender_items[0] = Some(ItemStack::new("minecraft:dirt", 1));
+        g.menu = Some(ender_menu(3));
+    });
+    hub.sync_containers(&world);
+    slots_sent(&rx);
+    let conn = hub.guests[0].conn;
+    let state = hub.guests[0].menu.as_ref().expect("the menu").state;
+    // The click took slot 0's dirt; before its answer, slot 1 was filled beside it.
+    hub.guests.update(0, |g| {
+        g.ender_items[0] = None;
+        g.carried = Some(ItemStack::new("minecraft:dirt", 1));
+        g.ender_items[1] = Some(ItemStack::new("minecraft:stone", 1));
+    });
+    let click = play::ContainerClick {
+        container: 3,
+        state,
+        slot: 0,
+        button: 0,
+        input: 0,
+        changed: Vec::new(),
+        carried: None,
+    };
+    hub.inventory_clicked(conn, &click, &world, &[0]);
+    slots_sent(&rx);
+    hub.sync_containers(&world);
+    let next = slots_sent(&rx);
+    assert_eq!(
+        next.iter().map(|p| p.slot).collect::<Vec<_>>(),
+        [1],
+        "the slot filled beside the click, and only it"
+    );
+    assert!(next[0].item.is_some(), "with the stone it holds");
+}
