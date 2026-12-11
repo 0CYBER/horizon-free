@@ -2431,6 +2431,57 @@ fn note_adapter_sprite_arrays(limits: &wgpu::Limits) {
         sprite_arrays_for(limits),
         std::sync::atomic::Ordering::Relaxed,
     );
+    let mut wait = ADAPTER_WAIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    wait.noted = true;
+    ADAPTER_NOTED.notify_all();
+}
+/// Whether a renderer is on its way ([`expect_adapter`]) and whether one has noted its
+/// adapter ([`note_adapter_sprite_arrays`]).
+struct AdapterWait {
+    expected: bool,
+    noted: bool,
+}
+static ADAPTER_WAIT: std::sync::Mutex<AdapterWait> = std::sync::Mutex::new(AdapterWait {
+    expected: false,
+    noted: false,
+});
+static ADAPTER_NOTED: std::sync::Condvar = std::sync::Condvar::new();
+/// How long [`await_adapter`] waits for the renderer it expects: opening a device takes
+/// seconds on some drivers, and a boot renderer that fails ends the game anyway.
+const ADAPTER_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// A window renderer opens beside the resource load about to start (the loading screen's):
+/// a load whose block textures don't fit the eight arrays every GPU binds waits for its
+/// adapter ([`await_adapter`]) instead of giving textures up that sixteen arrays would hold
+/// (#21509).
+pub fn expect_adapter() {
+    ADAPTER_WAIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .expected = true;
+}
+/// Wait, at most [`ADAPTER_WAIT_LIMIT`], until the renderer [`expect_adapter`] announced has
+/// noted its adapter's sprite arrays. Returns at once once one has, or when none is expected.
+pub(crate) fn await_adapter() {
+    let wait = ADAPTER_WAIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !wait.expected || wait.noted {
+        return;
+    }
+    let (mut wait, result) = ADAPTER_NOTED
+        .wait_timeout_while(wait, ADAPTER_WAIT_LIMIT, |wait| !wait.noted)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if result.timed_out() {
+        // No renderer is coming: later loads must not each wait this out again.
+        wait.expected = false;
+        log::warn!(
+            "Horizon: no renderer reported its GPU within {} s; block textures are planned \
+             for the {SPRITE_ARRAYS} sprite arrays every GPU binds",
+            ADAPTER_WAIT_LIMIT.as_secs()
+        );
+    }
 }
 /// [`BOUND_SPRITE_ARRAYS`] for a renderer being built; unless it is built (`kept`), the
 /// count from before comes back, so a renderer kept after a failed replacement still
@@ -15891,11 +15942,18 @@ mod tests {
             .unwrap();
     }
 
+    /// Serializes the tests that note the process-global adapter arrays and wait state
+    /// below, so their notes cannot land between another one's asserts.
+    static ADAPTER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A resource load fits its block textures into the arrays the opened adapter binds:
     /// eight before any adapter is open and on one that samples fewer than 32 textures per
     /// stage, so the missing texture stands in for the rest instead of the renderer failing.
     #[test]
     fn resource_loads_plan_for_the_opened_adapters_sprite_arrays() {
+        let _guard = ADAPTER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let split = sprite_split() as usize;
         assert_eq!(crate::sprites::max_layers(), 8 * split, "no adapter yet");
         let limits = |textures| wgpu::Limits {
@@ -15907,6 +15965,37 @@ mod tests {
         note_adapter_sprite_arrays(&limits(32));
         assert_eq!(crate::sprites::max_layers(), 16 * split);
         note_adapter_sprite_arrays(&limits(16));
+    }
+
+    /// A resource load that waits for the expected renderer's adapter goes on once the
+    /// renderer notes it (#21509).
+    #[test]
+    fn a_waiting_resource_load_goes_on_once_the_adapter_is_noted() {
+        let _guard = ADAPTER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Start from no adapter noted, whatever ran before: otherwise `await_adapter`
+        // below returns at once and this test proves nothing.
+        *ADAPTER_WAIT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = AdapterWait {
+            expected: false,
+            noted: false,
+        };
+        expect_adapter();
+        let limits = wgpu::Limits {
+            max_sampled_textures_per_shader_stage: 16,
+            ..wgpu::Limits::default()
+        };
+        let renderer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            note_adapter_sprite_arrays(&limits);
+        });
+        let started = std::time::Instant::now();
+        await_adapter();
+        assert!(started.elapsed() < ADAPTER_WAIT_LIMIT);
+        assert!(ADAPTER_WAIT.lock().unwrap().noted);
+        renderer.join().unwrap();
     }
 
     /// A renderer that isn't built puts the bound arrays back, so the one kept builds

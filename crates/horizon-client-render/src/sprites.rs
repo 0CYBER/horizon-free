@@ -839,6 +839,19 @@ impl Sprites {
     /// in reverse name order, until the rest fit; the missing texture stands in for them.
     /// Vanilla's textures are never given up. A pack that fits is left as it is.
     pub fn plan_within_capacity<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        let names: Vec<&str> = names.into_iter().collect();
+        // Only textures this would newly insert count against the arrays known so far: a
+        // name repeated by several models, or already planned, takes no new layer.
+        let new: std::collections::BTreeSet<&str> = names
+            .iter()
+            .copied()
+            .filter(|n| !self.layers.contains_key(*n) && !self.dropped.contains(*n))
+            .collect();
+        // Past the arrays known so far, the boot renderer opening beside this load may report
+        // an adapter that binds more (#21509): wait for it rather than give textures up.
+        if self.native.len() + new.len() > max_layers().saturating_sub(LATE_LAYERS) {
+            crate::gfx::await_adapter();
+        }
         self.plan_within(names, max_layers().saturating_sub(LATE_LAYERS));
     }
     fn plan_within<'a>(&mut self, names: impl IntoIterator<Item = &'a str>, capacity: usize) {
