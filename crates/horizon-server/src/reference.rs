@@ -16,16 +16,35 @@ struct Key {
     what: String,
 }
 
-/// The template's sections, each with the comment lines above it, and its keys, in order.
+/// The template's sections, each with its comment lines, and its keys, in order. Comments above a
+/// section belong to it, as do comment lines at its top before its first key: `[properties]` has no
+/// keys, so its commented example assignments sit under its header (where uncommenting them puts
+/// them in the right table), and they are still this section's note.
 fn template() -> (Vec<(String, String)>, Vec<Key>) {
-    let (mut sections, mut keys, mut notes) = (Vec::new(), Vec::new(), Vec::<&str>::new());
+    let (mut sections, mut keys, mut notes) = (
+        Vec::<(String, String)>::new(),
+        Vec::new(),
+        Vec::<&str>::new(),
+    );
+    let mut section_has_keys = false;
     for line in config::TEMPLATE.lines().map(str::trim) {
         if let Some(note) = line.strip_prefix('#') {
-            notes.push(note.trim());
+            let note = note.trim();
+            if section_has_keys || sections.is_empty() {
+                notes.push(note);
+            } else {
+                let text = &mut sections.last_mut().expect("a section").1;
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(note);
+            }
         } else if let Some(section) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             sections.push((section.to_owned(), notes.join(" ")));
             notes.clear();
+            section_has_keys = false;
         } else if let Some((name, rest)) = line.split_once(" = ") {
+            section_has_keys = true;
             let (default, what) = rest.split_once(" # ").unwrap_or((rest, ""));
             keys.push(Key {
                 section: sections.last().map(|(s, _)| s.clone()).unwrap_or_default(),

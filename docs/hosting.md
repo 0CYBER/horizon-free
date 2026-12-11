@@ -629,7 +629,8 @@ As in vanilla, a wrong secret or keystore stops the server from starting.
 ### Tools that speak RCON
 
 Hosting panels, Discord bridges and scripts often run commands through RCON, vanilla's remote console, and Horizon's
-server serves it. It's off by default and needs a password; turn it on in `server.toml` (the dotted keys are
+server serves it. It's off by default and needs a password of 16 characters or more (as for `[api] token`: RCON is
+clear text, so a short one could be guessed despite the login throttling); turn it on in `server.toml` (the dotted keys are
 quoted in TOML):
 
 ```toml
@@ -645,12 +646,17 @@ A client logs in with the password and each command runs as one typed in the ser
 output (`horizon-server cmd` does the same from the shell). RCON isn't encrypted: the password and every command
 travel in clear text, and it gives full control of the server. Keep its port closed to the internet: a firewall, a
 tailnet or an SSH tunnel. As in vanilla, an empty password or a port outside 1 to 65535 leaves RCON off with a
-warning in the log, and a port already in use is a warning too, not a server that doesn't start. The settings are
-read when the server starts. To turn it off again, set `enable-rcon = false`: taking the lines out of
+warning in the log, and a port already in use is a warning too, not a server that doesn't start. A password
+shorter than 16 characters does the same, with a warning saying so and where to set a longer one: an existing
+short password therefore loses only RCON on the next start (the server and game still run); lengthen
+`"rcon.password"` in `server.toml` (or `rcon.password` in `server.properties`) to 16 characters or more and
+restart the `horizon-server` process to get RCON back — a game restart (`horizon-server restart`, the API
+or the panel) does not recreate the RCON listener, which only a new supervisor process starts. The
+settings are read when the server starts. To turn it off again, set `enable-rcon = false`: taking the lines out of
 `server.toml` leaves what `server.properties` already holds, as for any other key.
 
-Where it differs from vanilla: a connection that hasn't logged in within 30 seconds is closed, at most 16 are open
-at once, and a command a client's TCP splits in two still works.
+Where it differs from vanilla: a password under 16 characters is refused, a connection that hasn't logged in
+within 30 seconds is closed, at most 16 are open at once, and a command a client's TCP splits in two still works.
 
 A command runs from a source named `Rcon`: operators in game see what it did as `[Rcon: ...]` (gray, italic) unless
 `broadcast-rcon-to-ops` is `false`, and a `say` shows as `[Rcon] ...`.

@@ -837,14 +837,20 @@ runtime or new dependency. Server-sent events can replace the polling later if a
 - **RCON.** `enable-rcon`, `rcon.port` and `rcon.password` turn on vanilla's remote console, for the hosting panels,
   Discord bridges and scripts written for it. The supervisor serves it (`rcon.rs`, std only like `http.rs`), so it
   answers while the game restarts (a command then says the game isn't running), and it reads its settings as
-  `RconThread.create` does: no password or a port outside 1 to 65535 leaves it off with vanilla's warning. The
+  `RconThread.create` does: no password or a port outside 1 to 65535 leaves it off with vanilla's warning, and
+  a password shorter than 16 characters leaves it off with a warning naming the length and where to set a
+  longer one (`rcon.password` in `server.properties`, or `"rcon.password"` in `server.toml`) — an existing
+  short password loses only RCON, not the server start, until it is lengthened and the `horizon-server`
+  supervisor process restarted (a game restart via the CLI, API or panel does not recreate the listener;
+  `rcon::start` runs once, before the game loop). The
   packets are `RconClient`'s: login (3), command (2), the output in packets of 4096 UTF-16 units, `-1` for a refused
   login, `Unknown request <hex>` for another type, `Error executing: <command> (<reason>)` for a command that failed.
   A command goes to the game as an `rcon <line>` request on the control endpoint (`horizon-server cmd` sends
   `console <line>`, the same console under the `Server` source), so the
   output is what the console prints, its messages joined as `RconConsoleSource` joins them. Differences, each one
   named in `rcon.rs`: the packets are read from the stream, the password is compared in constant time, a
-  connection that hasn't logged in within 30 seconds is closed and at most 16 are open. A command runs as
+  password under 16 characters is refused (as for `[api] token`), a connection that hasn't logged in within
+  30 seconds is closed and at most 16 are open. A command runs as
   `RconConsoleSource` runs it: at level 4 from a source named `Rcon`, whose `say` reads `[Rcon] message` and whose
   feedback reaches the operators in game as `[Rcon: message]` while `broadcast-rcon-to-ops` is on (the default), and
   `send_command_feedback` is on; the reply to the client always carries the feedback, whatever those say.
