@@ -205,9 +205,13 @@ fn launch_from(cwd: &Path, socket: &Path, args: &[String]) -> Result<Value, Valu
         &launcher_home(),
     )
     .map_err(|e| json!({ "error": e, "kind": "launch" }))?;
-    let log = socket.with_extension("log");
-    let file = std::fs::File::create(&log)
-        .map_err(|e| json!({ "error": format!("{}: {e}", log.display()), "kind": "launch" }))?;
+    // Exclusive: a file or symlink planted at the log's name (the socket directory may
+    // be shared) is kept, and the log takes a random sibling name instead. The game
+    // writes through this handle, so it never reopens the name either.
+    let (log, file) = crate::secure_temp::create_new_with_random_retry(&socket.with_extension("log"))
+        .map_err(|e| {
+            json!({ "error": format!("{}: {e}", socket.with_extension("log").display()), "kind": "launch" })
+        })?;
     let mut cmd = Command::new(&install.game);
     let gave_resources = o.game_args.iter().any(|a| a == "--resources");
     if let Some(resources) = install.resources.as_ref().filter(|_| !gave_resources) {

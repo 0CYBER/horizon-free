@@ -5,6 +5,7 @@ extern crate horizon_client_lib as horizon_client;
 mod commands;
 mod launch;
 mod mcp;
+mod secure_temp;
 
 use std::{
     io::{BufRead, BufReader, Write},

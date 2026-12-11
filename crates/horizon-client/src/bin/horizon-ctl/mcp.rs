@@ -92,6 +92,24 @@ fn still(cmd: &commands::Cmd) -> bool {
         )
 }
 
+/// A screenshot destination for the game to write by name: `screenshot.png` in a
+/// fresh private directory under `base`, created exclusively. On failure the
+/// directory is removed again, so no partial private directory is left behind.
+fn private_screenshot(
+    base: &std::path::Path,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let dir = crate::secure_temp::create_private_dir(base, "horizon-ctl-shot")
+        .map_err(|e| format!("{}: {e}", base.display()))?;
+    let path = dir.join("screenshot.png");
+    match std::fs::File::create_new(&path) {
+        Ok(_) => Ok((dir, path)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(format!("{}: {e}", path.display()))
+        }
+    }
+}
+
 impl Session {
     /// The screen the game shows, if it answers.
     fn screen_now(&mut self) -> Option<String> {
@@ -143,7 +161,16 @@ impl Session {
             );
         };
         if cmd.name == "screenshot" {
-            let path = std::env::temp_dir().join(format!("horizon-ctl-{}.png", std::process::id()));
+            // The game writes this path by name, so it lives in a private (0700 on
+            // Unix) random directory under the temp dir, pre-created exclusively:
+            // no other local user sharing the temp dir can pre-plant a symlink there
+            // for the game's plain capture to truncate, or fake the image in.
+            let (dir, path) = match private_screenshot(&std::env::temp_dir()) {
+                Ok(pair) => pair,
+                Err(e) => {
+                    return (vec![text(&json!({ "error": e }))], true);
+                }
+            };
             let result = self
                 .run(&["screenshot".to_owned(), path.display().to_string()])
                 .and_then(|reply| {
@@ -154,7 +181,9 @@ impl Session {
                             status: 1,
                         })
                 });
-            let _ = std::fs::remove_file(&path);
+            // Every path: the PNG, any HDR sibling the game wrote beside it, and the
+            // private directory itself.
+            let _ = std::fs::remove_dir_all(&dir);
             return match result {
                 Ok((reply, png)) => (
                     vec![
@@ -315,6 +344,25 @@ mod tests {
         drop(session);
         game.join().unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_screenshot_destination_is_a_fresh_exclusive_file_in_an_owner_only_dir() {
+        use std::os::unix::fs::MetadataExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let (dir, path) = private_screenshot(root.path()).unwrap();
+        assert_eq!(path.parent().unwrap(), dir);
+        assert_eq!(path.file_name().unwrap(), "screenshot.png");
+        assert!(path.is_file());
+        assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
+        // Exclusive: the name cannot be planted or taken a second time, and a
+        // second capture gets a different directory.
+        assert!(std::fs::File::create_new(&path).is_err());
+        let (other_dir, _) = private_screenshot(root.path()).unwrap();
+        assert_ne!(dir, other_dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&other_dir).unwrap();
     }
 
     #[test]
