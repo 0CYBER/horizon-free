@@ -514,6 +514,9 @@ impl mod_api::AttachmentHost for super::GameLevel<'_> {
 }
 
 impl mod_api::LevelRandomHost for super::GameLevel<'_> {
+    fn is_client_side(&self) -> bool {
+        horizon_world::level::LevelAccess::is_client_side(self)
+    }
     fn attachments(&mut self) -> &mut dyn mod_api::AttachmentStore {
         self
     }
@@ -600,23 +603,31 @@ impl mod_api::AttachmentHost for super::native_hooks::HitLevel<'_> {
         holder: mod_api::Holder,
         access: AttachmentAccess,
     ) -> Result<&mut mod_api::Attachments, mod_api::AttachmentError> {
+        if self.0.client_side() {
+            return Err(mod_api::AttachmentError::MissingHolder);
+        }
         let _ = access;
         self.0.attachments(holder)
     }
 }
 
 impl mod_api::LevelRandomHost for super::native_hooks::HitLevel<'_> {
+    fn is_client_side(&self) -> bool {
+        self.0.client_side()
+    }
     fn swept_entity(&self) -> Option<mod_api::SweptEntity> {
         self.1.copied()
     }
-
     fn attachments(&mut self) -> &mut dyn mod_api::AttachmentStore {
         self
     }
     fn random(&mut self) -> Option<mod_api::LegacyRandom> {
-        Some(mod_api::LegacyRandom::clone(self.0.random()))
+        (!self.0.client_side()).then(|| mod_api::LegacyRandom::clone(self.0.random()))
     }
     fn set_random(&mut self, random: mod_api::LegacyRandom) -> bool {
+        if self.0.client_side() {
+            return false;
+        }
         **self.0.random() = random;
         true
     }
@@ -695,6 +706,9 @@ impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::Lev
 }
 
 impl<'a: 'b, 'b> mod_api::LevelRandomHost for LevelTicks<'b, &mut super::GameLevel<'a>> {
+    fn is_client_side(&self) -> bool {
+        mod_api::LevelRandomHost::is_client_side(&*self.level)
+    }
     fn attachments(&mut self) -> &mut dyn mod_api::AttachmentStore {
         mod_api::LevelRandomHost::attachments(&mut *self.level)
     }

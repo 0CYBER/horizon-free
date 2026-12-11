@@ -1679,13 +1679,17 @@ impl SweptEntity {
 
 /// Access vanilla's `Level.random`, so draws come in vanilla's order.
 pub trait LevelRandomHost: LevelHost {
+    /// Whether this is a client's prediction level. Only a server owns
+    /// attachments and exposes the level random stream.
+    fn is_client_side(&self) -> bool {
+        unimplemented!("LevelRandomHost::is_client_side")
+    }
     /// The exact entity named by the current `entity_inside` callback. Returns
     /// `None` on a level host outside that callback. This read does not change
     /// the entity or add any writes to the effect collector.
     fn swept_entity(&self) -> Option<SweptEntity> {
         None
     }
-
     /// The holders' server-owned attachments; `TYPE.get(host, holder)` reads one through it.
     fn attachments(&mut self) -> &mut dyn AttachmentStore {
         unimplemented!("LevelRandomHost::attachments")
