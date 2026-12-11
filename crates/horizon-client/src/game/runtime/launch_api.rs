@@ -86,6 +86,11 @@ pub const OPTIONS: &[LaunchOption] = &[
         "Joins this server at start.",
     ),
     option(
+        "--gpu-diag",
+        None,
+        "Prints GPU/backend/limit diagnostics as JSON and exits 0.",
+    ),
+    option(
         "--launch-api",
         None,
         "Prints the reply below and exits 0, before anything else runs.",

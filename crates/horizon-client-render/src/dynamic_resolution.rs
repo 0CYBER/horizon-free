@@ -62,6 +62,8 @@ const MIN_TIMED: usize = 8;
 #[derive(Clone, Debug, Default)]
 pub struct DynamicResolution {
     gpu: Vec<f32>,
+    /// Whole-frame durations used only when the adapter provides no GPU timestamps.
+    frame_times: Vec<f32>,
     window_ms: f64,
     since_change_ms: f64,
     /// The scale in use, in percent; `None` until the first change (the floor).
@@ -99,29 +101,41 @@ impl DynamicResolution {
         self.since_change_ms += f64::from(frame_ms);
         if let Some(gpu) = gpu_ms {
             self.gpu.push(gpu);
+            self.frame_times.clear();
+        } else if frame_ms.is_finite() && frame_ms > 0.0 {
+            self.frame_times.push(frame_ms);
         }
+        let has_gpu = self.gpu.len() >= MIN_TIMED;
+        let has_frame_fallback = !has_gpu && self.frame_times.len() >= MIN_TIMED;
+        let active_pace = if has_gpu { pace } else { Pace::Gentle };
         // A window lasts its time and holds enough timed frames: a slow scene (or timestamps that
         // arrive with gaps) keeps gathering past the time rather than starting over with too few,
-        // which would never judge the scenes that most need a lower scale. A GPU that can't be
-        // timed gathers nothing and so leaves the scale alone.
-        if self.window_ms < pace.window_ms() || self.gpu.len() < MIN_TIMED {
+        // which would never judge the scenes that most need a lower scale. Without GPU timestamps,
+        // whole-frame times act as a gentle downward-only fallback.
+        if self.window_ms < active_pace.window_ms() || (!has_gpu && !has_frame_fallback) {
             return None;
         }
         self.window_ms = 0.0;
-        let timed = std::mem::take(&mut self.gpu);
+        let timed = if has_gpu {
+            self.frame_times.clear();
+            std::mem::take(&mut self.gpu)
+        } else {
+            self.gpu.clear();
+            std::mem::take(&mut self.frame_times)
+        };
         // At or above 100% there is nothing to vary; a change still settling isn't judged yet.
-        if floor >= 100 || self.since_change_ms < pace.settle_ms() {
+        if floor >= 100 || self.since_change_ms < active_pace.settle_ms() {
             return None;
         }
-        let gpu = median(timed);
+        let sample = median(timed);
         let target = 1000.0 / target_fps.max(1) as f32;
         let now = self.scale(floor);
-        let next = if gpu > target * DOWN_ABOVE && now > floor {
-            now.saturating_sub(pace.step()).max(floor)
-        } else if now < 100 {
+        let next = if sample > target * DOWN_ABOVE && now > floor {
+            now.saturating_sub(active_pace.step()).max(floor)
+        } else if has_gpu && now < 100 {
             let up = (now + pace.step()).min(100);
             let grown = (up as f32 / now as f32).powi(2);
-            if gpu * grown < target * UP_BELOW {
+            if sample * grown < target * UP_BELOW {
                 up
             } else {
                 now
@@ -237,5 +251,41 @@ mod tests {
         run(&mut d, 30_000.0, 8.0, 8.0, 70, Pace::Quick);
         d.reset();
         assert_eq!(d.scale(70), 70);
+    }
+
+    #[test]
+    fn without_gpu_times_slow_frames_step_down_toward_floor() {
+        let mut d = DynamicResolution::new();
+        // Climb to 100% while timestamps are available.
+        run(&mut d, 30_000.0, 8.0, 8.0, 70, Pace::Quick);
+        assert_eq!(d.scale(70), 100);
+        // Switch to timestamp-less frames (25 ms > 16.7 ms target): gentle fallback steps down.
+        let mut t = 0.0;
+        while t < 40_000.0 {
+            d.observe(None, 25.0, 70, 60, Pace::Quick);
+            t += 25.0;
+        }
+        assert!(d.scale(70) < 100);
+        assert!(d.scale(70) >= 70);
+    }
+
+    #[test]
+    fn a_stalled_partial_gpu_buffer_does_not_block_the_frame_fallback() {
+        let mut d = DynamicResolution::new();
+        // Climb to 100% while timestamps are available.
+        run(&mut d, 30_000.0, 8.0, 8.0, 70, Pace::Quick);
+        assert_eq!(d.scale(70), 100);
+        // Timestamp readback stalls after a few samples: the partial GPU buffer
+        // must not stop the whole-frame fallback from stepping down.
+        for _ in 0..3 {
+            d.observe(Some(8.0), 8.0, 70, 60, Pace::Quick);
+        }
+        let mut t = 0.0;
+        while t < 40_000.0 {
+            d.observe(None, 25.0, 70, 60, Pace::Quick);
+            t += 25.0;
+        }
+        assert!(d.scale(70) < 100);
+        assert!(d.scale(70) >= 70);
     }
 }
