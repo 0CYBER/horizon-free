@@ -84,6 +84,12 @@ impl ReplayDriver {
         })
     }
 
+    /// The configuration-phase packets (registries and tags) the recording started with; empty
+    /// for recordings made before they were kept.
+    pub fn configuration(&self) -> &[TimestampedPacket] {
+        &self.reader.configuration
+    }
+
     /// The archive this replay read, as of its most recent successful edit.
     pub fn archive_identity(&self) -> FileIdentity {
         self.reader.archive_identity()

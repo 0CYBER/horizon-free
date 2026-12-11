@@ -509,6 +509,9 @@ impl Game<'_> {
         self.perf.world_opening();
         self.world_biomes = None;
         self.world_biomes_base = None;
+        // The tables of a replay this one replaces: a recording without its own registries
+        // sets none.
+        self.set_server_items(None);
         let root = self.options.resources.clone();
         let builtin = builtin_registries(&root).ok_or("Resources are incomplete")?;
         let lang = Arc::new(horizon_client::net::load_language(&root));
@@ -608,7 +611,8 @@ impl Game<'_> {
             builtin: builtin.clone(),
             status: "Playing Studio Replay".into(),
             lang,
-            // A recording holds no configuration phase: the clocks `SetTime` names resolve here.
+            // For a recording that kept no registries, the clocks `SetTime` names resolve here;
+            // a kept configuration replaces these (`apply_replay_registries`).
             registries: Arc::new(super::super::replay::replay_dynamic_registries(
                 &self.ui.registries.clocks,
                 &builtin,
