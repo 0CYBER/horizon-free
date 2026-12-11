@@ -136,7 +136,7 @@ fn the_entries_around_a_stage_horizon_fogs_are_unchanged() {
     let engine = entries("");
     assert_eq!(
         format!("{:x}", Sha256::digest(&engine)),
-        "ebd9010e458b0a778bb0ba6852736233788906a4f7890e5160cc287375f51c5a"
+        "2fb0b963153314fdc2dfcbdaf785d92067504116ad2c3547f8c2fa2183df8871"
     );
     assert!(!engine.contains("vanilla_fog"));
     let own = entries(OWN_FOG);
@@ -763,4 +763,254 @@ fn an_entity_s_surface_is_present_where_its_depth_is() {
         assert_eq!(surfaces[n], [0.0; 4], "{name}: a texel no entity covers");
         eprintln!("{name}: every depth present");
     }
+}
+
+/// Under `[entity] coverage = "engine"`, a texel whose texture alpha times tint alpha is below
+/// 0.1 is discarded before the pack's `entity()` stage runs (so helper-demoted invocations perform
+/// no stage work or side effects). Under `"pack"` coverage, or for opaque texels, the stage runs.
+#[test]
+fn engine_coverage_discards_before_the_entity_stage_runs() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let instance = crate::gfx::test_gpu::instance();
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        return;
+    };
+    let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
+    else {
+        return;
+    };
+    let entity = "fn entity(input: EntityInput) -> Surface {\n    \
+        return Surface(vec4<f32>(1.0, 0.0, 0.0, 1.0));\n}\n";
+    let base = shader(entity).replace(
+        "return Surface(vec4<f32>(1.0, 0.0, 0.0, 1.0));",
+        "atomicAdd(&test_stage_calls, 1u);\n    return Surface(vec4<f32>(1.0, 0.0, 0.0, 1.0));",
+    );
+    let source = base
+        + &format!(
+            "
+@group(2) @binding(0) var<storage, read_write> test_stage_calls: atomic<u32>;
+@vertex fn test_vs(@builtin(vertex_index) v: u32) -> horizon_entity_out {{
+    let layer = {kind}u;
+    var out = horizon_entity_vertex(vec3(0.0, 0.0, -2.0), vec2(0.5), layer, vec4(1.0),
+        vec4(240u), vec4(0.0, 1.0, 0.0, 1.0), vec2(0.0), (layer >> horizon_entity_kind_shift) & 7u);
+    out.clip = vec4(-0.5, 0.0, 0.5, 1.0);
+    return out;
+}}
+",
+            kind = kind_bits(EntityKind::Entity),
+        );
+    let entities = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &super::entity_entries(),
+    });
+    let counter_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let frame = super::super::native_post::NativeFrame::new(
+        &device,
+        None,
+        Vec::new(),
+        Default::default(),
+        None,
+        false,
+    );
+    let make_atlas = |alpha: u8| {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let pixels = [255u8, 255, 255, alpha].repeat(16);
+        queue.write_texture(
+            tex.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(16),
+                rows_per_image: Some(4),
+            },
+            tex.size(),
+        );
+        tex
+    };
+    let sampler = device.create_sampler(&Default::default());
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 16384,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+    let counter = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let counter_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &counter_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: counter.as_entire_binding(),
+        }],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[
+            Some(&entities),
+            None,
+            Some(&counter_layout),
+            Some(&frame.layout),
+        ],
+        ..Default::default()
+    });
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(source.as_str().into()),
+    });
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target_view = target.create_view(&Default::default());
+
+    let run = |pack_coverage: bool, atlas_alpha: u8| -> u32 {
+        let atlas = make_atlas(atlas_alpha);
+        let view = atlas.create_view(&Default::default());
+        let entries: Vec<_> = (0..=7)
+            .map(|binding| wgpu::BindGroupEntry {
+                binding,
+                resource: match binding {
+                    0 => uniform.as_entire_binding(),
+                    2 | 4 | 6 => wgpu::BindingResource::Sampler(&sampler),
+                    _ => wgpu::BindingResource::TextureView(&view),
+                },
+            })
+            .collect();
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &entities,
+            entries: &entries,
+        });
+        let constants = [
+            ("horizon_vanilla_HDR_WRITE_LIGHT", 0.0),
+            ("horizon_vanilla_FRAME_LINEAR", 0.0),
+            (
+                "horizon_entity_coverage_pack",
+                if pack_coverage { 1.0 } else { 0.0 },
+            ),
+        ];
+        let options = wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..Default::default()
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("test_vs"),
+                compilation_options: options.clone(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::PointList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("horizon_entity_fs"),
+                compilation_options: options,
+                targets: &[Some(format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        queue.write_buffer(&counter, 0, &[0u8; 4]);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target_view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.set_bind_group(2, &counter_group, &[]);
+        pass.set_bind_group(3, &frame.group, &[]);
+        pass.draw(0..1, 0..1);
+        drop(pass);
+        encoder.copy_buffer_to_buffer(&counter, 0, &read, 0, 4);
+        queue.submit([encoder.finish()]);
+        read.slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let bytes = read.slice(..).get_mapped_range().unwrap();
+        let calls = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        drop(bytes);
+        read.unmap();
+        calls
+    };
+
+    assert_eq!(
+        run(false, 0),
+        0,
+        "engine coverage must discard transparent texels before running entity()"
+    );
+    assert_eq!(
+        run(true, 0),
+        1,
+        "pack coverage still runs entity() on transparent texels"
+    );
+    assert_eq!(
+        run(false, 255),
+        1,
+        "engine coverage still runs entity() on opaque texels"
+    );
 }

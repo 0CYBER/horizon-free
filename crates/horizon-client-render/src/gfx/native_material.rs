@@ -288,6 +288,11 @@ fn horizon_material_solid_sampled(in: HorizonMaterialOut, multisampled: bool) ->
     return HorizonMaterialMsaa(vec4(0.0), vec4(0u), coverage);
 }
 @fragment fn horizon_material_fs_translucent(in: HorizonMaterialOut) -> @location(0) vec4<f32> {
+    // Under `coverage = engine` the texture's alpha cuts: before the material, which would shade
+    // the texel for nothing.
+    if !horizon_material_coverage_pack && horizon_terrain_sprite(in.uv, in.layer & 0x7fffu).a < 0.01 {
+        discard;
+    }
     let color = horizon_material_faded(in, horizon_material_color(in, true));
     if !horizon_material_covers(in, color, 0.01) { discard; }
     return horizon_material_fogged(color, in.spherical, in.cylindrical);

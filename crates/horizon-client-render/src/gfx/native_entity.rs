@@ -343,6 +343,10 @@ fn horizon_entity_own(in: horizon_entity_out) -> horizon_vanilla_Out {
         tint.a = 1.0;
     }
     if (in.flags & 1u) != 0u && !front { discard; }
+    // Under `[entity] coverage = engine` the cut below needs nothing the stage returns: made
+    // before the light, a texel lost to it (a sleeve layer's, an item's clear ones) samples no
+    // lightmap and sums no coloured light, and the stage doesn't run.
+    if !horizon_entity_coverage_pack && albedo.a * tint.a < 0.1 { discard; }
     let shade = select(in.back_color.y, in.back_color.x, front);
     let light = in.light_color.xy;
     let position = in.proj.xyz;
