@@ -227,6 +227,24 @@ impl Game<'_> {
         })
     }
 
+    /// Guest `conn` before taking thrown trident `id`: the trident's stack is in the view, as a
+    /// taken item entity's is.
+    pub(in crate::game) fn provenance_trident_pickup_before(
+        &mut self,
+        conn: u32,
+        id: u32,
+        stack: &ItemStack,
+    ) -> Option<PlayerObservation> {
+        let mut observation = self.provenance_player_before(conn, None)?;
+        let uuid = self.provenance_entity_uuid(id);
+        let max_stack = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
+        let host = self.lan.as_mut()?.hub.provenance_host_mut()?;
+        let mut view = host.snapshot(&max_stack);
+        view.stack(Location::Entity { uuid, slot: 0 }, &mut stack.clone());
+        observation.before.extend(view.finish());
+        Some(observation)
+    }
+
     pub(in crate::game) fn provenance_click_before(
         &mut self,
         conn: u32,

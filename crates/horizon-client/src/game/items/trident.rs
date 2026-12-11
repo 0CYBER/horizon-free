@@ -365,10 +365,8 @@ impl Game<'_> {
         uncertainty: f32,
         owner: Option<[i32; 4]>,
     ) {
-        let one = ItemStack {
-            count: 1,
-            ..stack.clone()
-        };
+        // Only a whole stack takes its ID along: two stacks never share one.
+        let one = Self::one_of(stack);
         let mut t = ThrownTrident::remote(self.take_entity_id(), at, 0.0, 0.0);
         // The constructor's `getLoyaltyFromItem` draws from the level's random.
         t.loyalty = loyalty_from_item(
@@ -496,9 +494,11 @@ impl Game<'_> {
             if t.pickup != Pickup::Allowed && !returning_to_owner {
                 return false;
             }
+            let mut observation = None;
             let rest = match by.guest {
                 None => self.add_stack_to_inventory(t.stack.clone()),
                 Some(conn) => {
+                    observation = self.provenance_trident_pickup_before(conn, t.id, &t.stack);
                     let rest = self.as_guest(conn, |g| g.add_stack_to_inventory(t.stack.clone()));
                     let Some(rest) = rest else {
                         return false;
@@ -508,6 +508,13 @@ impl Game<'_> {
             };
             if let Some(rest) = rest {
                 self.spawn_item(rest, [by.feet.x, by.feet.y, by.feet.z], [0.0; 3], 0);
+            }
+            if let Some(observation) = observation {
+                self.provenance_player_after(
+                    observation,
+                    horizon_core::provenance::Cause::Pickup,
+                    None,
+                );
             }
         }
         // Player.take, for a creative thrower's trident too: the clients near
@@ -1433,6 +1440,69 @@ mod tests {
                 .filter(|p| matches!(p, C::PlayerPosition(_)))
                 .count();
             assert_eq!(teleports, 0, "the lift was sent back as a teleport");
+        });
+    }
+
+    /// An ominous item spawner's trident is one item of its stack, and of two it has no ID of
+    /// its own. A guest who takes it is seen taking it: the ledger gives it an ID in the
+    /// guest's inventory at once, and nothing raises an alert.
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_a_guest_takes_a_spawners_trident_into_the_ledger() {
+        use crate::game::native_guest_turn_tests::with_guests;
+        use horizon_core::provenance::{Actor, Loaded, Query, StackId};
+
+        let dir = tempfile::tempdir().unwrap();
+        with_guests(|game| {
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\ntrack='all'\nlog=''",
+                dir.path(),
+            ) else {
+                panic!("ledger did not open");
+            };
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.set_provenance(Some(sink.clone()));
+            game.ominous_spawners.clear();
+            game.tridents.clear();
+            let (tag, _) = horizon_core::nbt::parse_snbt(
+                "{Pos:[0.5d,80d,0.5d],item:{id:\"minecraft:trident\",count:2},spawn_item_after_ticks:1L}",
+            )
+            .unwrap();
+            game.load_ominous_item_spawner(tag);
+            let source = StackId::from_raw(sink.reserve(1).start);
+            game.ominous_spawners
+                .for_each_mut(|s| s.item.stack_id = source);
+            game.tick_ominous_item_spawners();
+            assert_eq!(game.tridents.len(), 1);
+            assert_eq!(game.tridents[0].stack.count, 1);
+            assert!(!game.tridents[0].stack.stack_id.is_tracked());
+
+            // As `tick_tridents` does: the trident leaves the list, then the guest takes it.
+            let catchers = game.trident_catchers();
+            let by = catchers.iter().find(|c| c.guest == Some(12)).unwrap();
+            let t = game.tridents.remove(0);
+            assert!(game.trident_taken(&t, by));
+            let hub = &game.lan.as_ref().unwrap().hub;
+            let inventory = &hub.guest(12).unwrap().inventory;
+            let taken = inventory
+                .iter()
+                .flatten()
+                .find(|s| &*s.item == "minecraft:trident")
+                .unwrap();
+            assert!(taken.stack_id.is_tracked());
+            assert!(!taken.stack_id.same_id(source));
+            let trace = sink
+                .query_as(0, &Query::Trace(taken.stack_id), 1, Actor::Server)
+                .lines;
+            assert!(
+                trace
+                    .iter()
+                    .any(|l| l.contains(" home=PlayerSlot(12, ") && l.contains(" missing=None ")),
+                "{trace:#?}"
+            );
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "{alerts:?}");
         });
     }
 }
