@@ -550,30 +550,17 @@ impl Game<'_> {
             self.tick_conduit_server(pos);
         }
     }
-    /// Sets `be_anims.conduit_servers` to the conduits in the
-    /// chunks that tick blocks, keeping the state of those already known.
+    /// Sets `be_anims.conduit_servers` to the conduits in the chunks that
+    /// tick blocks, keeping the state of those already known. A conduit is a
+    /// block entity, and the resident block entities are the set the block
+    /// entity pass ticks: read them directly instead of walking every cell of
+    /// every resident section.
     fn find_conduits(&mut self) {
         let levels = self.tickets.levels();
-        let kinds = &self.be_anims.kinds;
-        let is_conduit = |id: u32| matches!(kinds.get(id as usize), Some(Some(Ticker::Conduit)));
         let mut found = Vec::new();
-        for (&(cx, cz), chunk) in &self.world.chunks {
-            if !levels.block_ticking_at(cx * 16, cz * 16) {
-                continue;
-            }
-            for (si, section) in chunk.sections.iter().enumerate() {
-                if !section.blocks.maybe_has(is_conduit) {
-                    continue;
-                }
-                for i in 0..4096 {
-                    if is_conduit(section.get(i)) {
-                        found.push([
-                            cx * 16 + (i & 15) as i32,
-                            self.world.bottom_y() + si as i32 * 16 + (i >> 8) as i32,
-                            cz * 16 + ((i >> 4) & 15) as i32,
-                        ]);
-                    }
-                }
+        for (&(x, y, z), entity) in self.world.block_entities.iter() {
+            if matches!(entity, BlockEntity::Conduit(_)) && levels.block_ticking_at(x, z) {
+                found.push([x, y, z]);
             }
         }
         let mut old = std::mem::take(&mut self.be_anims.conduit_servers);
