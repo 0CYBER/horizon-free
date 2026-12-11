@@ -535,8 +535,9 @@ pub struct Stage {
     /// and stars Minecraft draws over the sky. Within `SUN_PATH_ROTATIONS`.
     #[serde(default)]
     pub sun_path_rotation: Option<f32>,
-    /// A post pass only: its target's size against the world's, 1, 0.5 or 0.25 (1 when
-    /// absent); below 1 the pass writes an `output`.
+    /// A post pass, or the sky stage: its target's size against the world's, 1, 0.5 or 0.25 (1
+    /// when absent); below 1 a post pass writes an `output`, and the sky is drawn that small and
+    /// stretched over the world.
     #[serde(default)]
     pub scale: Option<f32>,
     /// A post pass only: the pack target it writes in place of the chain of passes. The
@@ -985,16 +986,26 @@ impl Manifest {
         }
         let entity_surface = raw.entity.as_ref().and_then(|s| s.surface) == Some(true);
         if raw
-            .sky
+            .material
             .iter()
-            .chain(&raw.material)
             .chain(&raw.vertex)
             .chain(&raw.tonemap)
             .chain(&raw.entity)
             .chain(&raw.before_world)
             .any(|s| s.scale.is_some() || s.output.is_some())
+            || raw.sky.iter().any(|s| s.output.is_some())
         {
-            return Err(err("`scale` and `output` are keys of [[post]] only".into()));
+            return Err(err(
+                "`scale` and `output` are keys of [[post]] only (and `scale` of [sky])".into(),
+            ));
+        }
+        // `[sky] scale`: the sky is drawn at that share of the world's size and stretched over it.
+        if let Some(scale) = raw.sky.as_ref().and_then(|s| s.scale)
+            && !POST_SCALES.contains(&scale)
+        {
+            return Err(err(format!(
+                "[sky] scale {scale} is not one of {POST_SCALES:?}"
+            )));
         }
         // Compute keys: `[[post]]` and `[[before_world]]` only, and `reads` the drawn stages'
         // too, which `kept::check` reads.

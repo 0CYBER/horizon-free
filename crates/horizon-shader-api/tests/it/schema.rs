@@ -1020,6 +1020,14 @@ fn the_frame_tonemap_and_entity_keys_are_checked() {
             "`clouds`, `sun`, `moon`, `stars` and `sun_path_rotation` are keys of [sky] only",
         ),
         (
+            format!("{SMALLEST}[sky]\nfile = \"s.wgsl\"\nscale = 0.3\n"),
+            "[sky] scale 0.3 is not one of",
+        ),
+        (
+            format!("{SMALLEST}[sky]\nfile = \"s.wgsl\"\noutput = \"sky\"\n"),
+            "`scale` and `output` are keys of [[post]] only",
+        ),
+        (
             format!("{SMALLEST}[entity]\nfile = \"e.glsl\"\n"),
             "is not a plain path to a .wgsl file",
         ),
