@@ -619,8 +619,8 @@ One invocation of a dispatch, for `fn compute(input: ComputeInput)`.
 | `size` | `vec3<u32>` | The dispatch's cells: its `dispatch`, or the render size and 1 for `"pixels"`. |
 | `in_bounds` | `bool` | Whether `cell` is within `size`. Every invocation of every workgroup runs: one beyond `size` touches no resource, but still reaches every `workgroupBarrier()`. |
 
-A pass's prelude declares the resources it lists, the pack's resource i at binding 64 + 2i of group
-3 and its `_previous` at 65 + 2i: a buffer `var<storage, read_write> x: array<element>` where written,
+A pass's prelude declares the resources it lists, the pack's resource i at binding 96 + 2i of group
+3 and its `_previous` at 97 + 2i: a buffer `var<storage, read_write> x: array<element>` where written,
 `var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`); a texture
 `texture_storage_2d<format, write>` where written, else `texture_2d<f32>` (`texture_2d<u32>` for
 `rgba32uint` and `r32uint`, which only a compute pass writes). An `r32float`, `rgba32float`, `rgba32uint` or
@@ -656,7 +656,7 @@ says the world changed, not the camera's distance or `frame_index`.
 | `REASON_DISPLAY` | 64 | view | The output turned HDR or SDR. |
 | `REASON_OPTION` | 128 | its `resets` | The player changed an option marked `resets`. |
 
-Limits: 8 resources, 4 `[[before_world]]` entries, 8 compute
+Limits: 16 resources, 4 `[[before_world]]` entries, 8 compute
 `[[post]]` entries; 32 MiB of buffers and 32 MiB of fixed-size textures, both versions counted; each R-relative
 kept texture takes its two versions' size of the post targets' budget (Limits); a workgroup of up to [256, 256, 64] and
 256 invocations; 33554432 invocations a dispatch and 67108864 a frame over every

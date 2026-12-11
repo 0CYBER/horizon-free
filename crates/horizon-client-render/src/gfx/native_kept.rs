@@ -1062,8 +1062,9 @@ fn make(device: &wgpu::Device, name: &str, shape: Shape, size: [u32; 2]) -> Held
 }
 
 /// The kept resources a stage that draws the world reads (`reads` of `[material]`, `[entity]`,
-/// `[sky]`), in its group 3 from binding 64 (`kept_bindings`), for the fragment stage only: the
-/// material's vertex stage and `displacement` also draw the shadow, which reads none.
+/// `[sky]`), in its group 3 from binding 96 (`KEPT_BINDING`, `kept_bindings`), for the
+/// fragment stage only: the material's vertex stage and `displacement` also draw the shadow,
+/// which reads none.
 pub(in crate::gfx) struct StageReads {
     bindings: Vec<KeptBinding>,
     /// Their layout entries (`layout_entries`).

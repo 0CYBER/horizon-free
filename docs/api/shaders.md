@@ -329,6 +329,10 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
   of equal height. Its width and slice height are each at most 256 and its texels at most 16 MiB of RGBA8;
   `horizon-shader check` refuses one that is not. The sampler wraps or clamps all three coordinates. Without `depth`
   an entry is a `texture_2d<f32>` as before.
+- 2026-12-09: API 0.2 (change, experimental): a pack may declare 16 `[[resource]]` entries (was 8), and they now sit
+  at group 3 from binding 96 (was 64), two bindings each up to 127: 16 from 64 would have run into the ray scene's
+  lights and looks at 80 and 81. Passes name resources, not bindings, so a pack's WGSL is unchanged; the device's own
+  limits (sampled textures and storage per stage) still apply, and a pack over them is refused at load as before.
 - 2026-12-07: API 0.2 (fix, experimental): `frame.dimension` is where the camera is, as documented: 2 in a
   dimension a data pack or a mod adds, and 1 in the End with Horizon's sky off. Before, it followed which sky and
   lighting Horizon drew: 1 under an End sky, -1 under the Nether's lighting and 0 otherwise, so a mod's

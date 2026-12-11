@@ -247,10 +247,10 @@ fn counts_and_memory_are_bounded() {
             .collect::<String>()
     };
     let small = "buffer = 4\nelement = \"u32\"";
-    parse(&many(8, small)).unwrap();
+    parse(&many(16, small)).unwrap();
     refused(
-        &many(9, small),
-        "9 [[resource]] entries; a pack may declare 8",
+        &many(17, small),
+        "17 [[resource]] entries; a pack may declare 16",
     );
     // Two 16 MiB caches fit, and nothing more.
     let half = "buffer = 16777216\nelement = \"vec4<u32>\"";

@@ -2057,8 +2057,11 @@ fn motion_at(texel: vec2<i32>) -> MotionData {
 ";
 
 /// The binding of a pack's first `[[resource]]` in group 3, a texture's last-frame version the
-/// next; the others after, two each.
-pub const KEPT_BINDING: u32 = 64;
+/// next; the others after, two each: 96 to 127 for `kept::MAX_RESOURCES`, past the ray scene's
+/// lights and looks (`RAY_LIGHTS_BINDING`, `RAY_LOOKS_BINDING`).
+pub const KEPT_BINDING: u32 = 96;
+
+const _: () = assert!(KEPT_BINDING > RAY_LOOKS_BINDING && KEPT_BINDING > RAY_LIGHTS_BINDING);
 
 /// How a pass binds a kept resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -587,7 +587,7 @@ fn a_pack_with_every_kept_resource_traces() {
         }
     }
     compute += "}\n";
-    post += "    return vec4<f32>(d / 64.0, 0.0, 0.0, 1.0);\n}\n";
+    post += "    return vec4<f32>(d / 128.0, 0.0, 0.0, 1.0);\n}\n";
     let world = World::new(&device);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut pack = pack(
@@ -598,9 +598,10 @@ fn a_pack_with_every_kept_resource_traces() {
         &[("c.wgsl", &compute), ("l.wgsl", &post)],
     );
     let traced = scene.traced();
-    // Four into each of the eight, and four traced here: 36 / 64 of red.
+    // Four into each resource, and four traced here, of 128 for red.
     let got = frame((&device, &queue, &world), &mut pack, 1, Some(&traced));
-    assert!(shows(got, [36.0 / 64.0, 0.0, 0.0]), "{got:?}");
+    let red = (4 * max + 4) as f32 / 128.0;
+    assert!(shows(got, [red, 0.0, 0.0]), "{got:?}");
     let error = pollster::block_on(scope.pop());
     assert!(error.is_none(), "{error:?}");
 }

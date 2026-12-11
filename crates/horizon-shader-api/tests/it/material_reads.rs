@@ -140,9 +140,9 @@ fn the_material_module_declares_its_reads() {
     );
     let text = compose(&p, StageKind::Material, "m.wgsl").text;
     for line in [
-        "@group(3) @binding(64) var tex: texture_2d<f32>;",
-        "@group(3) @binding(65) var tex_previous: texture_2d<f32>;",
-        "@group(3) @binding(66) var<storage, read> buf: array<u32>;",
+        "@group(3) @binding(96) var tex: texture_2d<f32>;",
+        "@group(3) @binding(97) var tex_previous: texture_2d<f32>;",
+        "@group(3) @binding(98) var<storage, read> buf: array<u32>;",
     ] {
         assert!(text.contains(line), "{line}");
     }
@@ -150,7 +150,7 @@ fn the_material_module_declares_its_reads() {
         .filter_map(|(_, g)| g.binding.as_ref().filter(|b| b.binding >= KEPT_BINDING))
         .map(|b| b.binding)
         .collect();
-    assert_eq!(bound, [64, 65, 66]);
+    assert_eq!(bound, [96, 97, 98]);
 }
 
 /// A material file naming a resource its `reads` doesn't list is refused; a vertex file naming
@@ -211,7 +211,7 @@ fn a_material_without_reads_composes_as_before() {
         compose_scene(&p, StageKind::Material, "m.wgsl"),
     ];
     for c in &composed {
-        assert!(!c.text.contains("@binding(64)"));
+        assert!(!c.text.contains("@binding(96)"));
     }
     let hashes: Vec<String> = (composed.iter())
         .map(|c| horizon_shader_api::package::sha256_hex(c.text.as_bytes()))

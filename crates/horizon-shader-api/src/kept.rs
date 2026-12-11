@@ -4,7 +4,7 @@ use crate::manifest::{POST_SCALES, Stage};
 use serde::Deserialize;
 
 /// `[[resource]]` entries a pack may declare.
-pub const MAX_RESOURCES: usize = 8;
+pub const MAX_RESOURCES: usize = 16;
 /// `[[before_world]]` entries a pack may declare.
 pub const MAX_BEFORE_WORLD: usize = 4;
 /// `[[post]]` entries with `compute = true` a pack may declare.

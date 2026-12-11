@@ -286,28 +286,30 @@ fn each_pass_declares_what_it_lists() {
     };
     let before = prelude(StageKind::BeforeWorld, "cache_update.wgsl");
     assert!(
-        before.contains("@group(3) @binding(64) var<storage, read_write> cache: array<vec4<u32>>;")
+        before.contains("@group(3) @binding(96) var<storage, read_write> cache: array<vec4<u32>>;")
     );
     assert!(!before.contains("ray_length") && !before.contains("scene_color"));
     let ray = prelude(StageKind::Compute, "ray_length.wgsl");
     assert!(
-        ray.contains("@group(3) @binding(68) var ray_length: texture_storage_2d<r32float, write>;")
+        ray.contains(
+            "@group(3) @binding(100) var ray_length: texture_storage_2d<r32float, write>;"
+        )
     );
     assert!(!ray.contains("cache") && !ray.contains("PostInput"));
     let denoise = prelude(StageKind::Post, "denoise.wgsl");
     for line in [
-        "@group(3) @binding(64) var<storage, read> cache: array<vec4<u32>>;",
-        "@group(3) @binding(67) var exposure_previous: texture_2d<f32>;",
-        "@group(3) @binding(68) var ray_length: texture_2d<f32>;",
-        "@group(3) @binding(69) var ray_length_previous: texture_2d<f32>;",
-        "@group(3) @binding(71) var radiance_previous: texture_2d<f32>;",
+        "@group(3) @binding(96) var<storage, read> cache: array<vec4<u32>>;",
+        "@group(3) @binding(99) var exposure_previous: texture_2d<f32>;",
+        "@group(3) @binding(100) var ray_length: texture_2d<f32>;",
+        "@group(3) @binding(101) var ray_length_previous: texture_2d<f32>;",
+        "@group(3) @binding(103) var radiance_previous: texture_2d<f32>;",
     ] {
         assert!(denoise.contains(line), "{line}");
     }
     // Its output is its attachment, not a texture it reads.
     assert!(!denoise.contains("var radiance:"));
     let light = prelude(StageKind::Post, "light.wgsl");
-    assert!(light.contains("@group(3) @binding(70) var radiance: texture_2d<f32>;"));
+    assert!(light.contains("@group(3) @binding(102) var radiance: texture_2d<f32>;"));
 }
 
 /// What a runtime builds its layouts from, `kept_bindings`, is what each pass's module declares:
@@ -784,11 +786,11 @@ fn integer_texture(format: &str) {
         let c = compose(&p, kind, file);
         c.text[c.parts[0].1.clone()].to_owned()
     };
-    let written = format!("@group(3) @binding(64) var ints: texture_storage_2d<{format}, write>;");
+    let written = format!("@group(3) @binding(96) var ints: texture_storage_2d<{format}, write>;");
     assert!(prelude(StageKind::Compute, "c.wgsl").contains(&written));
     let last = prelude(StageKind::Post, "last.wgsl");
-    assert!(last.contains("@group(3) @binding(64) var ints: texture_2d<u32>;"));
-    assert!(last.contains("@group(3) @binding(65) var ints_previous: texture_2d<u32>;"));
+    assert!(last.contains("@group(3) @binding(96) var ints: texture_2d<u32>;"));
+    assert!(last.contains("@group(3) @binding(97) var ints_previous: texture_2d<u32>;"));
 }
 
 /// `[[before_world]]` dispatches are capped as compute `[[post]]` ones are, and count toward the
