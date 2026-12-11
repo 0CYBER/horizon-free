@@ -79,6 +79,23 @@ impl Game<'_> {
                 || (host.hub.guests[gi].health <= 0.0 && host.hub.guests[gi].death_canceled)
             {
                 self.guest_tick_death(gi);
+                // ServerPlayer.doTick awards PLAY_TIME/TOTAL_WORLD_TIME (and
+                // TIME_SINCE_REST out of bed) and updates the score criteria
+                // dead or alive; TIME_SINCE_DEATH counts only while alive.
+                // `count_tick_stats` already carries that split.
+                let Some(host) = self.lan.as_mut() else {
+                    return;
+                };
+                let sleeping = host.hub.guests[gi].sleeping;
+                let mut recorded =
+                    std::mem::take(&mut host.play.entry(conn).or_default().score_recorded);
+                self.as_guest(conn, |g| {
+                    g.count_tick_stats(sleeping);
+                    g.record_player_scores(&mut recorded);
+                });
+                if let Some(host) = self.lan.as_mut() {
+                    host.play.entry(conn).or_default().score_recorded = recorded;
+                }
                 if let Some(host) = self.lan.as_ref() {
                     refresh_building_player(host, conn);
                 }
@@ -393,6 +410,9 @@ impl Game<'_> {
 #[cfg(test)]
 #[path = "tests/building_cache.rs"]
 mod building_cache_tests;
+#[cfg(test)]
+#[path = "tests/dead_guest_stats_tests.rs"]
+mod dead_guest_stats_tests;
 #[cfg(test)]
 #[path = "tests/guest_turn_merge.rs"]
 mod guest_turn_merge_tests;

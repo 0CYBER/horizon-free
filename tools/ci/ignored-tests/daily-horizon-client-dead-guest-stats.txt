@@ -1,0 +1,3 @@
+# A dead LAN guest still accumulates ServerPlayer.doTick stats: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_actions::tick::dead_guest_stats_tests::a_dead_guest_still_accumulates_tick_stats lib daily resources
