@@ -548,6 +548,18 @@ impl Post {
         target.size != size || target.taa.as_ref().map(|h| h.size) != history_size
     }
 
+    /// The size of the world target the next `prepare` with these inputs
+    /// will use: the window itself when `prepare` draws straight to the
+    /// screen (no target is created), else the scaled target's size — which
+    /// differs from the window even when no target exists yet, e.g. the
+    /// resolution scale was just lowered from 1.
+    pub(super) fn incoming_size(&self, window: [u32; 2], always: bool, pack: bool) -> [u32; 2] {
+        if self.scale == 1.0 && !self.antialias && !self.taa_on && !always {
+            return window;
+        }
+        self.sizes(window, pack).0
+    }
+
     /// The world's colour and depth targets this frame, or `None` to draw
     /// it straight to the screen.
     /// `always`: a target even at scale 1 without anti-aliasing (a shader pack reads it).

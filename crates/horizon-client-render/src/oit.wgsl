@@ -12,6 +12,7 @@
 struct OitParams {
     // x, y: the projection's [2][2] and [3][2], which turn a device depth into
     // a distance along the view axis: y / (depth + x).
+    // z: non-zero when a resource pack's custom lightmap shader may write alpha != 1.
     projection: vec4<f32>,
 }
 @group(2) @binding(0) var<uniform> oit: OitParams;
@@ -43,7 +44,9 @@ fn oit_transmittance(absorbance: f32) -> f32 {
 fn oit_normalize_depth(device_depth: f32, pixel: vec2<f32>) -> f32 {
     let bounds = textureLoad(oit_bounds, vec2<i32>(pixel), 0);
     let nearest = -bounds.r;
-    let furthest = bounds.g;
+    // Clamp the far bound to the nearest opaque see-through fragment inline
+    // instead of copying `bounds` into a second full-screen Rgba32Float target.
+    let furthest = select(bounds.g, min(bounds.g, oit_linear_depth(bounds.a)), bounds.a > 0.0);
     let linear = oit_linear_depth(device_depth);
     let range = max(furthest - nearest, 0.0001);
     let within = clamp(linear - nearest, 0.0, range);
@@ -172,8 +175,22 @@ fn oit_sample_absorbance(c0: vec4<f32>, c1: vec4<f32>, original: f32, current: f
 }
 
 fn oit_sample_transmittance(pixel: vec2<i32>, depth: f32, current: f32) -> f32 {
+    // At normalized depth 0 (single translucent layer or nearest layer at this pixel),
+    // `bin_b == 0`, `sample_a == 0.0`, `blend == 0.0`, so `oit_sample_absorbance` is
+    // identically 0.0 and transmittance is 1.0 without loading either coefficient texture.
+    if depth <= 0.0 {
+        return 1.0;
+    }
     let a = textureLoad(oit_coeff0, pixel, 0);
-    let b = textureLoad(oit_coeff1, pixel, 0);
+    if a.x == 0.0 {
+        return 1.0;
+    }
+    // Every fragment with normalized depth > 0 contributes positive `v2` to `c0.y`, so
+    // `a.y == 0.0` guarantees `c1 == vec4(0.0)` and lets us skip loading `oit_coeff1`.
+    var b = vec4<f32>(0.0);
+    if a.y != 0.0 {
+        b = textureLoad(oit_coeff1, pixel, 0);
+    }
     return oit_transmittance(oit_sample_absorbance(a, b, depth, oit_absorbance(current)));
 }
 

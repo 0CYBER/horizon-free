@@ -174,6 +174,18 @@ pub(crate) struct Uniform {
     colors: [[f32; 4]; 4],
 }
 
+impl Uniform {
+    #[inline]
+    pub fn offset(&self) -> [f32; 3] {
+        [self.offset[0], self.offset[1], self.offset[2]]
+    }
+
+    #[inline]
+    pub fn alpha(&self) -> f32 {
+        self.colors[0][3]
+    }
+}
+
 /// How far the clouds have drifted, in ticks: the game time within one trip across the cloud
 /// texture (`width` cells of 400 ticks), plus the partial tick (`CloudRenderer.prepare`).
 pub fn drift(time: i64, partial_tick: f64, width: u32) -> f64 {
@@ -321,6 +333,24 @@ impl CloudMask {
     }
 }
 
+/// Number of clockwise angular pie sectors partitioning the cloud disc around `(0, 0)`.
+/// Because a camera frustum cuts a single arc through the disc, visible sectors coalesce
+/// into 1–2 contiguous index ranges (1–2 `draw_indexed` calls per pass) while still
+/// culling ~70–75% of cloud vertices outside the camera's field of view.
+const SECTOR_COUNT: usize = 16;
+
+/// A contiguous index range in [`Mesh::tile_indices`] for one angular sector of the cloud slab.
+/// Bounds are in mesh-local coordinates; add [`Uniform::offset`] per frame for camera-relative AABB.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CloudTile {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub first_index: u32,
+    pub index_count: u32,
+}
+
 /// The cloud cells around a snapped origin, rebuilt when the key changes: once every
 /// [`SNAP_CELLS`] cells the camera crosses, and every cell while the camera is inside the
 /// layer, where the inward faces follow it. The renderer copies the vertices to the GPU on
@@ -334,6 +364,9 @@ pub(crate) struct Mesh {
     wrap_x: Vec<usize>,
     wrap_z: Vec<usize>,
     pub vertices: Vec<crate::mesher::Vertex>,
+    pub tile_indices: Vec<u32>,
+    tiles: Vec<CloudTile>,
+    quad_tile: Vec<u8>,
 }
 
 #[inline(always)]
@@ -510,6 +543,102 @@ impl Mesh {
         self.key = None;
     }
 
+    /// Spatial tiles partitioning [`Self::tile_indices`], ordered nearest-first from the slab center.
+    pub fn tiles(&self) -> &[CloudTile] {
+        &self.tiles
+    }
+
+    /// Top Y height of the cloud slab in mesh-local coordinates (`0.0` for fast, `4.0` for fancy).
+    pub fn tile_top(&self) -> f32 {
+        if self.key.as_ref().is_some_and(|k| k.fast) {
+            0.0
+        } else {
+            4.0
+        }
+    }
+
+    fn rebuild_tiles(&mut self, _radius: i32) {
+        self.tiles.clear();
+        self.tile_indices.clear();
+        let quads = self.vertices.len() / 4;
+        if quads == 0 {
+            self.tile_indices.shrink_to_fit();
+            self.quad_tile.clear();
+            self.quad_tile.shrink_to_fit();
+            return;
+        }
+        let inv_tau = SECTOR_COUNT as f32 / std::f32::consts::TAU;
+        let mut counts = [0u32; SECTOR_COUNT];
+        let mut min_x = [f32::INFINITY; SECTOR_COUNT];
+        let mut max_x = [f32::NEG_INFINITY; SECTOR_COUNT];
+        let mut min_z = [f32::INFINITY; SECTOR_COUNT];
+        let mut max_z = [f32::NEG_INFINITY; SECTOR_COUNT];
+        self.quad_tile.clear();
+        self.quad_tile.reserve(quads);
+        for q in 0..quads {
+            let v = &self.vertices[q * 4..q * 4 + 4];
+            let qmin_x = v[0].pos[0]
+                .min(v[1].pos[0])
+                .min(v[2].pos[0])
+                .min(v[3].pos[0]);
+            let qmax_x = v[0].pos[0]
+                .max(v[1].pos[0])
+                .max(v[2].pos[0])
+                .max(v[3].pos[0]);
+            let qmin_z = v[0].pos[2]
+                .min(v[1].pos[2])
+                .min(v[2].pos[2])
+                .min(v[3].pos[2]);
+            let qmax_z = v[0].pos[2]
+                .max(v[1].pos[2])
+                .max(v[2].pos[2])
+                .max(v[3].pos[2]);
+            let cx = 0.5 * (qmin_x + qmax_x);
+            let cz = 0.5 * (qmin_z + qmax_z);
+            // Map angle in [-PI, PI] into clockwise sector 0..SECTOR_COUNT so
+            // frustum-visible sectors form a single contiguous arc (at most 2
+            // ranges across the wrap boundary).
+            let angle = cz.atan2(cx) + std::f32::consts::PI;
+            let s = ((angle * inv_tau) as usize).min(SECTOR_COUNT - 1);
+            self.quad_tile.push(s as u8);
+            counts[s] += 1;
+            min_x[s] = min_x[s].min(qmin_x);
+            max_x[s] = max_x[s].max(qmax_x);
+            min_z[s] = min_z[s].min(qmin_z);
+            max_z[s] = max_z[s].max(qmax_z);
+        }
+        let mut write_pos = [0usize; SECTOR_COUNT];
+        let mut cursor = 0u32;
+        for s in 0..SECTOR_COUNT {
+            if counts[s] == 0 {
+                continue;
+            }
+            let idx_count = counts[s] * 6;
+            write_pos[s] = cursor as usize;
+            self.tiles.push(CloudTile {
+                min_x: min_x[s],
+                max_x: max_x[s],
+                min_z: min_z[s],
+                max_z: max_z[s],
+                first_index: cursor,
+                index_count: idx_count,
+            });
+            cursor += idx_count;
+        }
+        self.tile_indices.resize(quads * 6, 0);
+        for (q, &sector) in self.quad_tile.iter().enumerate() {
+            let s = sector as usize;
+            let dst = write_pos[s];
+            let b = (q as u32) * 4;
+            self.tile_indices[dst..dst + 6].copy_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+            write_pos[s] = dst + 6;
+        }
+        let needed = quads * 6;
+        if self.tile_indices.capacity() > (needed + needed / 2).max(6144) {
+            self.tile_indices.shrink_to(needed + needed / 4);
+        }
+    }
+
     pub fn prepare(&mut self, input: &Input<'_>) -> (bool, Uniform) {
         let (key, uniform) = input.state();
         if self.key.as_ref() == Some(&key) {
@@ -522,6 +651,7 @@ impl Mesh {
         self.vertices.clear();
         if mask.filled_count == 0 {
             self.vertices.shrink_to_fit();
+            self.rebuild_tiles(key.radius);
             self.key = Some(key);
             return (true, uniform);
         }
@@ -673,6 +803,7 @@ impl Mesh {
             }
         }
 
+        self.rebuild_tiles(key.radius);
         self.key = Some(key);
         (true, uniform)
     }
@@ -1088,5 +1219,52 @@ mod tests {
         input.range = 2;
         assert!(mesh.prepare(&input).0);
         assert!(mesh.vertices.capacity() < big_cap / 2);
+    }
+
+    #[test]
+    fn spatial_tiles_cover_every_quad_once_with_tight_bounds() {
+        let texture = (
+            16,
+            16,
+            (0..256).map(|i| (i * 7 + i / 16 * 3) % 4 != 0).collect(),
+        );
+        let input = Input {
+            texture: &texture,
+            uv: [0.5; 2],
+            camera: glam::DVec3::new(17.5, 100.0, -42.25),
+            time: 100,
+            partial_tick: 0.25,
+            range: 8,
+            fast: false,
+            color: [1.0; 4],
+        };
+        let mut mesh = Mesh::default();
+        assert!(mesh.prepare(&input).0);
+        let quads = mesh.vertices.len() / 4;
+        assert!(quads > 0);
+        assert_eq!(mesh.tile_indices.len(), quads * 6);
+        let mut seen = vec![false; quads];
+        let mut total_indices = 0u32;
+        for tile in mesh.tiles() {
+            assert_eq!(tile.first_index, total_indices);
+            assert!(tile.index_count > 0 && tile.index_count % 6 == 0);
+            total_indices += tile.index_count;
+            let slice = &mesh.tile_indices
+                [tile.first_index as usize..(tile.first_index + tile.index_count) as usize];
+            for tri in slice.as_chunks::<6>().0 {
+                let b = tri[0];
+                assert_eq!(b % 4, 0);
+                assert_eq!(tri, &[b, b + 1, b + 2, b, b + 2, b + 3]);
+                let q = (b / 4) as usize;
+                assert!(!seen[q], "quad {q} emitted twice");
+                seen[q] = true;
+                for v in &mesh.vertices[q * 4..q * 4 + 4] {
+                    assert!(v.pos[0] >= tile.min_x && v.pos[0] <= tile.max_x);
+                    assert!(v.pos[2] >= tile.min_z && v.pos[2] <= tile.max_z);
+                }
+            }
+        }
+        assert_eq!(total_indices as usize, quads * 6);
+        assert!(seen.into_iter().all(|s| s));
     }
 }

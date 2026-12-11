@@ -74,6 +74,9 @@ pub(crate) struct SpriteAnimator {
     changed: Vec<u32>,
     /// Whether each sprite layer has an animation.
     is_animated: Vec<bool>,
+    /// Layers whose uploaded animation chains hold a texel with alpha > 252
+    /// (every mip level included: strategies can raise alpha).
+    opaque_alpha_layers: Vec<u32>,
     /// Whether any animated sprite uses a Polytone mode driven by inputs other than `tick`.
     has_modes: bool,
     /// What the sprites' Polytone animation `mode`s read.
@@ -182,6 +185,7 @@ impl SpriteAnimator {
         let mut keys: Vec<(u32, usize)> = Vec::new();
         let mut counts: Vec<usize> = Vec::new();
         let mut sprites = Vec::with_capacity(animations.len());
+        let mut opaque_alpha_layers: Vec<u32> = Vec::new();
         for animation in animations {
             // Charged before anything is built: the frames at the chains' edge, and their mips.
             let edge = chain_edge(settings, animation.layer, size);
@@ -227,6 +231,12 @@ impl SpriteAnimator {
                 keys.len() - 1
             });
             counts[group] += 1;
+            if chains
+                .iter()
+                .any(|chain| chain.as_chunks::<4>().0.iter().any(|p| p[3] > 252))
+            {
+                opaque_alpha_layers.push(animation.layer);
+            }
             sprites.push(Sprite {
                 animation: animation.clone(),
                 shown: None,
@@ -264,6 +274,7 @@ impl SpriteAnimator {
                 size,
                 changed: Vec::new(),
                 is_animated,
+                opaque_alpha_layers,
                 has_modes,
                 modes: AnimationModes::new(animations),
             };
@@ -346,6 +357,7 @@ impl SpriteAnimator {
             size,
             changed: Vec::new(),
             is_animated,
+            opaque_alpha_layers,
             has_modes,
             modes: AnimationModes::new(animations),
         }
@@ -357,6 +369,12 @@ impl SpriteAnimator {
             .get(layer as usize)
             .copied()
             .unwrap_or(false)
+    }
+
+    /// Whether the layer's uploaded animation chains (all mip levels) hold
+    /// a texel with alpha > 252.
+    pub(crate) fn layer_has_opaque_alpha(&self, layer: u32) -> bool {
+        self.opaque_alpha_layers.contains(&layer)
     }
 
     /// Whether any animated sprite uses a Polytone mode driven by inputs other than `tick`.

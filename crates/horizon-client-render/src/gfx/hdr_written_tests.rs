@@ -145,12 +145,40 @@ impl<'a> Draw<'a> {
                 + include_str!("../oit.wgsl")
                 + include_str!("../oit_world.wgsl")
                 + TERRAIN_VERTEX
+                + r#"
+@vertex fn test_oit_alpha(@builtin(vertex_index) i: u32) -> OitAlphaWire {
+    let p = vec2(f32((i << 1u) & 2u), f32(i & 2u));
+    let alpha = select(1.0, 0.5, globals.misc.z > 0.5);
+    return OitAlphaWire(vec4(p * 2.0 - 1.0, 0.5, 1.0), vec4(0.5, 0.5, alpha, globals.misc.y), 0u);
+}
+"#
         } else {
             super::super::entity_shader()
                 + include_str!("../oit.wgsl")
                 + include_str!("../oit_features.wgsl")
                 + include_str!("../oit_clouds.wgsl")
                 + ENTITY_VERTEX
+                + r#"
+@vertex fn test_oit_cloud_bounds(@builtin(vertex_index) i: u32) -> OitCloudBoundsOut {
+    let p = vec2(f32((i << 1u) & 2u), f32(i & 2u));
+    let tex = textureSampleLevel(atlas, atlas_sampler, vec2(0.5), 0.0);
+    return OitCloudBoundsOut(vec4(p * 2.0 - 1.0, 0.5, 1.0), tex.a);
+}
+@vertex fn test_oit_cloud_trans(@builtin(vertex_index) i: u32) -> OitCloudTransOut {
+    let p = vec2(f32((i << 1u) & 2u), f32(i & 2u));
+    let tex = textureSampleLevel(atlas, atlas_sampler, vec2(0.5), 0.0);
+    return OitCloudTransOut(vec4(p * 2.0 - 1.0, 0.5, 1.0), tex.a, globals.misc.x);
+}
+@vertex fn test_oit_cloud_acc(@builtin(vertex_index) i: u32) -> OitCloudAccOut {
+    let p = vec2(f32((i << 1u) & 2u), f32(i & 2u));
+    let tex = textureSampleLevel(atlas, atlas_sampler, vec2(0.5), 0.0);
+    return OitCloudAccOut(
+        vec4(p * 2.0 - 1.0, 0.5, 1.0),
+        vec4(0.8, 0.9, 0.7, 1.0) * tex,
+        globals.misc.x,
+    );
+}
+"#
         }
         .replace(
             "o.clip = vec4(p * 2.0 - 1.0, 0.0, 1.0)",
@@ -294,6 +322,19 @@ impl<'a> Draw<'a> {
                 stage_targets([Stage::DepthBounds, Stage::Transmittance, Stage::Accumulate][stage])
             };
             let shader = if stage == 3 { &screen_shader } else { &shader };
+            let vertex_entry = if stage == 3 {
+                "test_vertex"
+            } else if self.terrain && stage < 2 {
+                "test_oit_alpha"
+            } else if !self.terrain && kind == "cloud" {
+                [
+                    "test_oit_cloud_bounds",
+                    "test_oit_cloud_trans",
+                    "test_oit_cloud_acc",
+                ][stage]
+            } else {
+                "test_vertex"
+            };
             let pipeline = self
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -301,7 +342,7 @@ impl<'a> Draw<'a> {
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {
                         module: shader,
-                        entry_point: Some("test_vertex"),
+                        entry_point: Some(vertex_entry),
                         compilation_options: wgpu::PipelineCompilationOptions {
                             constants: &constants,
                             ..Default::default()

@@ -217,6 +217,12 @@ impl SpriteAnimation {
     pub fn frame_count(&self) -> usize {
         self.frames.len()
     }
+    /// Whether any texel across all frames has alpha > 252 (`> 0.99`, OIT's
+    /// `OIT_FULLY_OPAQUE_ALPHA` threshold).
+    pub fn has_opaque_alpha(&self) -> bool {
+        (0..self.frame_count())
+            .any(|f| self.pixels(f).as_chunks::<4>().0.iter().any(|p| p[3] > 252))
+    }
     /// Compress CPU frame buffers with LZ4 once the GPU holds the animation frames.
     /// Subsequent [`Self::pixels`] calls transparently decompress on demand.
     pub fn pack(&mut self) {
