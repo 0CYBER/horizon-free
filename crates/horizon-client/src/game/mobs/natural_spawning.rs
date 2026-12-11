@@ -522,9 +522,12 @@ impl<'p> NearestPlayers<'p> {
                 }
             }
             // Everyone in a further ring is more than `ring` cells away on one
-            // axis, so further than the one found.
+            // axis, so further than the one found. The distances are rounded
+            // sums: one at `bound` rounded down to it could tie the one found
+            // and be earlier in the list, so the search stops only for a player
+            // strictly nearer than `bound`.
             let bound = ring as f64 * Self::CELL;
-            if best.is_some_and(|(_, d)| d <= bound * bound) {
+            if best.is_some_and(|(_, d)| d < bound * bound) {
                 break;
             }
             if looked > self.players.len() * 4 {
@@ -2644,6 +2647,34 @@ mod tests {
                 .nearest(0.0, 0.0, 0.0)
                 .is_none()
         );
+    }
+
+    /// The question stands half an ulp short of a cell border. Player B (listed first) is two cells over, 64 + 2^-47
+    /// away, which rounds to 64; player A on the near side is exactly 64 away. The distances tie, so a scan finds B (the
+    /// first among equals); a search that stopped at the first ring on `<=` found A.
+    #[test]
+    fn a_rounded_distance_that_ties_a_player_in_a_further_ring_goes_to_the_earlier_one() {
+        let q = 64.0 - 2.0_f64.powi(-47);
+        let mut players = vec![
+            player(128.0, 64.0, 0.0, false),
+            player(-(2.0_f64.powi(-47)), 64.0, 0.0, false),
+        ];
+        for i in 0..9 {
+            players.push(player(10_000.0 + f64::from(i) * 70.0, 64.0, 5_000.0, false));
+        }
+        assert_eq!(
+            players[0].distance_sqr(q, 64.0, 0.0).to_bits(),
+            players[1].distance_sqr(q, 64.0, 0.0).to_bits(),
+            "the two distances tie"
+        );
+        let grid = NearestPlayers::new(&players);
+        let found = grid
+            .nearest(q, 64.0, 0.0)
+            .map(|p| std::ptr::from_ref(p) as usize);
+        let scanned =
+            nearest_player(&players, q, 64.0, 0.0).map(|p| std::ptr::from_ref(p) as usize);
+        assert_eq!(found, scanned);
+        assert_eq!(found, Some(std::ptr::from_ref(&players[0]) as usize));
     }
 
     /// Answers both spawn checks with one fixed result.
