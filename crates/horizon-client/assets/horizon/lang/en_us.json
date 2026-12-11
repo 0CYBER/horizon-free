@@ -479,6 +479,7 @@
   "horizon.multiplayer.not_signed_in": "This server is in online mode. Sign in with your Microsoft account in the Horizon launcher to join it.",
   "horizon.realms.not_signed_in": "Sign in with your Microsoft account in the Horizon launcher to play on Realms.",
   "horizon.multiplayer.incoming_too_large": "The server sent more at once than the game can hold (%s bytes)",
+  "horizon.multiplayer.peer_state_too_large": "The server sent more state than the game can hold (%s)",
   "horizon.multiplayer.invalid_address": "Invalid server address: %s",
   "horizon.multiplayer.build_mismatch": "This server runs %s; your game is %s.",
   "horizon.multiplayer.build_mismatch.build": "Horizon %s",

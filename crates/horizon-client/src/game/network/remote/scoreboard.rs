@@ -3,9 +3,13 @@
 use super::*;
 
 impl Game<'_> {
-    /// `handleAddObjective`: add, remove or change an objective.
-    pub(super) fn remote_objective_body(&mut self, p: play::SetObjective) {
-        use horizon_client::scoreboard::{RenderType, tag_to_json};
+    /// `handleAddObjective`: add, remove or change an objective. A server
+    /// past the objective count/byte caps (`MAX_OBJECTIVES`,
+    /// `MAX_SCOREBOARD_BYTES`) ends the connection.
+    pub(super) fn remote_objective_body(&mut self, p: play::SetObjective) -> Result<()> {
+        use horizon_client::scoreboard::{
+            MAX_SCOREBOARD_BYTES, RenderType, tag_to_json,
+        };
         let board = &mut self.score.board;
         match (p.method, p.display) {
             (1, _) => board.remove_objective(&p.name),
@@ -17,33 +21,52 @@ impl Game<'_> {
                 };
                 let format = format.as_ref().map(number_format);
                 if method == 0 {
-                    board.add_objective(
+                    let existed = board.objective(&p.name).is_some();
+                    if !board.try_add_objective(
                         &p.name,
                         "dummy",
                         tag_to_json(&name),
                         render,
                         false,
                         format,
-                    );
+                    ) && !existed
+                    {
+                        return Err(
+                            "server exceeded the scoreboard objective limits".into()
+                        );
+                    }
                 } else if let Some(o) = board.objective_mut(&p.name) {
                     o.display_name = tag_to_json(&name);
                     o.render_type = render;
                     o.number_format = format;
                 }
+                if board.state_bytes() > MAX_SCOREBOARD_BYTES {
+                    return Err("server exceeded the scoreboard size limits".into());
+                }
             }
             _ => {}
         }
+        Ok(())
     }
-    /// `handleSetPlayerTeamPacket`.
-    pub(super) fn remote_team_body(&mut self, p: play::SetPlayerTeam) {
-        use horizon_client::scoreboard::{CollisionRule, Visibility, tag_to_json};
+    /// `handleSetPlayerTeamPacket`. A server past the team count/byte caps
+    /// (`MAX_TEAMS`, `MAX_SCOREBOARD_BYTES`) ends the connection.
+    pub(super) fn remote_team_body(&mut self, p: play::SetPlayerTeam) -> Result<()> {
+        use horizon_client::scoreboard::{
+            CollisionRule, MAX_SCOREBOARD_BYTES, Visibility, tag_to_json,
+        };
         let board = &mut self.score.board;
         if p.method == 1 {
             board.remove_team(&p.name);
-            return;
+            return Ok(());
         }
-        if p.method == 0 {
-            board.add_team(&p.name);
+        if p.method == 0 && board.try_add_team(&p.name).is_none() {
+            return Err("server exceeded the scoreboard team limits".into());
+        }
+        // Vanilla's `ClientPacketListener.handleSetPlayerTeamPacket` returns
+        // early for a non-ADD action naming an unknown team. Without this,
+        // method 3 would call `add_to_team` for a team that does not exist.
+        if p.method != 0 && board.team(&p.name).is_none() {
+            return Ok(());
         }
         if let Some(params) = &p.parameters
             && let Some(team) = board.team_mut(&p.name)
@@ -83,5 +106,9 @@ impl Game<'_> {
             }
             _ => {}
         }
+        if board.state_bytes() > MAX_SCOREBOARD_BYTES {
+            return Err("server exceeded the scoreboard size limits".into());
+        }
+        Ok(())
     }
 }

@@ -69,7 +69,7 @@ fn classified_key(key: &str) -> Option<bool> {
     // whitelists, version refusals, the account's session refusals and
     // Horizon's own refusals: never. Shutdowns, timeouts, a full server, a
     // slow login and the session servers being down: retry.
-    const NEVER: [&str; 16] = [
+    const NEVER: [&str; 17] = [
         "multiplayer.disconnect.banned",
         "multiplayer.disconnect.ip_banned",
         "multiplayer.disconnect.kicked",
@@ -85,6 +85,7 @@ fn classified_key(key: &str) -> Option<bool> {
         "horizon.multiplayer.not_signed_in",
         "horizon.multiplayer.invalid_address",
         "horizon.multiplayer.incoming_too_large",
+        "horizon.multiplayer.peer_state_too_large",
         crate::build_mismatch::KEY,
     ];
     const RETRY: [&str; 6] = [
@@ -250,6 +251,13 @@ mod tests {
             true
         ));
         assert!(!allowed("Kicked for spamming", None, false));
+        // A peer-state cap refusal (cookies, registries) will hit again on
+        // the next attempt: never retried, whatever published it.
+        assert!(!allowed(
+            "The server sent more state than the game can hold (server stored more than 256 distinct cookies)",
+            Some("horizon.multiplayer.peer_state_too_large"),
+            false
+        ));
     }
 
     #[test]

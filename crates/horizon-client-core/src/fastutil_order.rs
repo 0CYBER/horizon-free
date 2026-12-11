@@ -216,6 +216,17 @@ impl HashSetOrder {
         self.size -= 1;
         true
     }
+    /// Bytes retained for the bucket table and each bucket's storage.
+    /// Removals never shrink either, so a set emptied by churn still holds
+    /// them; charging them keeps that churn bounded by the caller's budget.
+    pub fn retained_bytes(&self) -> usize {
+        self.table
+            .len()
+            .saturating_mul(std::mem::size_of::<Vec<String>>())
+            .saturating_add(self.table.iter().fold(0usize, |sum, bucket| {
+                sum.saturating_add(bucket.capacity() * std::mem::size_of::<String>())
+            }))
+    }
     pub fn iter(&self) -> impl Iterator<Item = &String> {
         self.table.iter().flatten()
     }

@@ -170,11 +170,40 @@ pub struct Dynamic {
     /// The `horizon:menu_extra` payload layout the peer serves: the revision its
     /// configuration query carried, 0 when it never asked (the legacy layout).
     pub menu_extra_revision: u8,
+    /// Running [`Self::try_add`] accounting for `registries`, so a cap check
+    /// costs the incoming packet, not everything kept so far. Maintained only
+    /// by `add`/`try_add`; `counted` is false until the first call rebuilds the
+    /// totals from the map (a `Dynamic` built by struct literal). Public only
+    /// so those literals can use `..Default::default()`.
+    #[doc(hidden)]
+    pub entry_count: usize,
+    #[doc(hidden)]
+    pub entry_bytes: usize,
+    #[doc(hidden)]
+    pub counted: bool,
 }
 /// The most registries whose tags one connection keeps. Vanilla names well under a hundred; a
 /// server naming more is not a registry list, and the bound keeps a hostile one from growing the
 /// client's memory with every packet.
 pub const MAX_TAG_REGISTRIES: usize = 512;
+/// The most distinct data-driven registries one connection keeps (see
+/// [`Dynamic::try_add`]). Vanilla synchronizes well under a dozen (dimension
+/// types, biomes, chat and damage types, variants), and datapacks add a
+/// handful more, so 512 is generous headroom that still bounds a hostile
+/// server naming a new registry per packet.
+pub const MAX_REGISTRIES: usize = 512;
+/// The most entries across all kept registries. Vanilla's largest synchronized
+/// registry (biomes) has dozens of entries; even a datapack-heavy server
+/// syncing thousands stays far under this.
+pub const MAX_REGISTRY_ENTRIES: usize = 65_536;
+/// The most charged bytes of kept registries (names plus entry NBT, see
+/// [`Dynamic::try_add`]). A vanilla configuration syncs well under a megabyte
+/// of registry data; 32 MiB leaves ample room for datapack registries
+/// while bounding what a hostile server can make the client retain.
+pub const MAX_REGISTRY_BYTES: usize = 32 * 1024 * 1024;
+/// Per-entry overhead charged on top of the entry name and its NBT heap: the
+/// `(String, Option<Tag>)` slot in the vector.
+const REGISTRY_ENTRY_OVERHEAD: usize = 32;
 
 impl Dynamic {
     /// Retained heap charge for a frozen configuration snapshot built by
@@ -193,6 +222,9 @@ impl Dynamic {
             tags,
             custom_components: _,
             menu_extra_revision: _,
+            entry_count: _,
+            entry_bytes: _,
+            counted: _,
         } = self;
         let registry_bytes = registries.iter().fold(
             fresh_hash_table_bytes::<(String, Vec<(String, Option<Tag>)>)>(registries.capacity()),
@@ -236,9 +268,88 @@ impl Dynamic {
     pub fn tag(&self, registry: &str, tag: &str) -> Option<&[i32]> {
         self.tags.get(registry)?.get(tag).map(Vec::as_slice)
     }
+    /// Charged bytes of one registry's entries: each entry name plus its
+    /// NBT heap, with a fixed per-entry overhead for the vector slot.
+    fn entries_charge<'a>(entries: impl Iterator<Item = (&'a str, &'a Option<Tag>)>) -> usize {
+        use crate::retained::OwnedHeap;
+        entries.fold(0usize, |sum, (name, data)| {
+            sum.saturating_add(name.len().saturating_add(REGISTRY_ENTRY_OVERHEAD))
+                .saturating_add(data.as_ref().map_or(0, OwnedHeap::owned_heap_bytes))
+        })
+    }
+    /// Rebuilds the running totals from the map (a struct-literal `Dynamic`
+    /// has none yet).
+    fn recount(&mut self) {
+        self.entry_count = self
+            .registries
+            .values()
+            .map(Vec::len)
+            .fold(0usize, usize::saturating_add);
+        self.entry_bytes = self.registries.iter().fold(0usize, |sum, (name, entries)| {
+            sum.saturating_add(name.len())
+                .saturating_add(Self::entries_charge(
+                    entries.iter().map(|(n, d)| (n.as_str(), d)),
+                ))
+        });
+        self.counted = true;
+    }
+    /// Adds (or replaces) one synchronized registry, refusing past
+    /// [`MAX_REGISTRIES`], [`MAX_REGISTRY_ENTRIES`] or
+    /// [`MAX_REGISTRY_BYTES`] charged bytes (registry and entry names plus
+    /// entry NBT heap). A refused packet changes nothing; replacing the
+    /// registry with a smaller one is always allowed. The network path uses
+    /// this to end the connection on a server past the caps.
+    pub fn try_add(&mut self, packet: RegistryData) -> std::result::Result<(), String> {
+        if !self.counted {
+            self.recount();
+        }
+        let RegistryData { registry, entries } = packet;
+        let new_charge = Self::entries_charge(entries.iter().map(|e| (e.id.as_str(), &e.data)))
+            .saturating_add(registry.len());
+        let (old_len, old_charge) = match self.registries.get(&registry) {
+            Some(old) => (
+                old.len(),
+                Self::entries_charge(old.iter().map(|(n, d)| (n.as_str(), d)))
+                    .saturating_add(registry.len()),
+            ),
+            None => (0, 0),
+        };
+        if old_len == 0
+            && !self.registries.contains_key(&registry)
+            && self.registries.len() >= MAX_REGISTRIES
+        {
+            return Err(format!(
+                "server synchronized more than {MAX_REGISTRIES} registries"
+            ));
+        }
+        let total_entries = self
+            .entry_count
+            .saturating_sub(old_len)
+            .saturating_add(entries.len());
+        if total_entries > MAX_REGISTRY_ENTRIES {
+            return Err(format!(
+                "server synchronized more than {MAX_REGISTRY_ENTRIES} registry entries"
+            ));
+        }
+        let total_bytes = self
+            .entry_bytes
+            .saturating_sub(old_charge)
+            .saturating_add(new_charge);
+        if total_bytes > MAX_REGISTRY_BYTES {
+            return Err(format!(
+                "server synchronized more than {MAX_REGISTRY_BYTES} bytes of registries"
+            ));
+        }
+        self.entry_count = total_entries;
+        self.entry_bytes = total_bytes;
+        let entries = entries.into_iter().map(|e| (e.id, e.data)).collect();
+        self.registries.insert(registry, entries);
+        Ok(())
+    }
+    /// [`Self::try_add`] for callers with no connection to end: a packet past
+    /// the caps is dropped, like a tag registry past [`MAX_TAG_REGISTRIES`].
     pub fn add(&mut self, packet: RegistryData) {
-        let entries = packet.entries.into_iter().map(|e| (e.id, e.data)).collect();
-        self.registries.insert(packet.registry, entries);
+        let _ = self.try_add(packet);
     }
     pub fn name(&self, registry: &str, id: i32) -> Option<&str> {
         let i = usize::try_from(id).ok()?;
@@ -478,6 +589,56 @@ mod tests {
             Some(&[0][..])
         );
         assert_eq!(dynamic.tag("attack:registry_600", "minecraft:t"), None);
+    }
+
+    #[test]
+    fn synchronized_registries_are_bounded_by_count_entries_and_bytes() {
+        let one = |registry: String| RegistryData {
+            registry,
+            entries: vec![RegistryEntry {
+                id: "minecraft:a".into(),
+                data: None,
+            }],
+        };
+        let mut dynamic = Dynamic::default();
+        for i in 0..MAX_REGISTRIES {
+            dynamic.try_add(one(format!("attack:r{i}"))).unwrap();
+        }
+        assert!(dynamic.try_add(one("attack:extra".into())).is_err());
+        assert_eq!(dynamic.registries.len(), MAX_REGISTRIES);
+        // Replacing a kept registry still works at the cap.
+        dynamic.try_add(one("attack:r0".into())).unwrap();
+
+        let mut dynamic = Dynamic::default();
+        let many: Vec<RegistryEntry> = (0..=MAX_REGISTRY_ENTRIES)
+            .map(|i| RegistryEntry {
+                id: format!("attack:e{i}"),
+                data: None,
+            })
+            .collect();
+        assert!(
+            dynamic
+                .try_add(RegistryData {
+                    registry: "attack:many".into(),
+                    entries: many,
+                })
+                .is_err()
+        );
+        assert!(dynamic.registries.is_empty());
+
+        let mut dynamic = Dynamic::default();
+        assert!(
+            dynamic
+                .try_add(RegistryData {
+                    registry: "attack:big".into(),
+                    entries: vec![RegistryEntry {
+                        id: "attack:big".into(),
+                        data: Some(Tag::ByteArray(vec![0; MAX_REGISTRY_BYTES + 1])),
+                    }],
+                })
+                .is_err()
+        );
+        assert!(dynamic.registries.is_empty());
     }
 
     #[test]

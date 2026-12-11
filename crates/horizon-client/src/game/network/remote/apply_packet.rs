@@ -1968,7 +1968,7 @@ impl Game<'_> {
             C::SetBorderSize(p) => self.border.set_size(p.size),
             C::SetBorderWarningDelay(p) => self.border.warning_time = p.delay,
             C::SetBorderWarningDistance(p) => self.border.warning_distance = p.blocks,
-            C::SetObjective(p) => self.remote_objective(p),
+            C::SetObjective(p) => self.remote_objective(p)?,
             C::SetDisplayObjective(p) => {
                 // DisplaySlot ids: list, sidebar, below_name, then the team sidebars.
                 let slot = match p.slot {
@@ -2000,7 +2000,7 @@ impl Game<'_> {
                 Some(o) => self.score.board.reset_one(&p.owner, o),
                 None => self.score.board.reset_all(&p.owner),
             },
-            C::SetPlayerTeam(p) => self.remote_team(p),
+            C::SetPlayerTeam(p) => self.remote_team(p)?,
             C::SetSimulationDistance(p) => {
                 if let Some(r) = self.remote.as_mut() {
                     r.simulation_distance = p.distance;
