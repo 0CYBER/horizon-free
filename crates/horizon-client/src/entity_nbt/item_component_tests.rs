@@ -218,3 +218,28 @@ fn a_spawn_eggs_entity_data_reaches_the_mob_it_spawned() {
     // A plain egg is unchanged.
     assert!(!spawn(&egg(None)).no_ai);
 }
+
+/// `Villager` and `ZombieVillager.applyImplicitComponent(VILLAGER_VARIANT)`:
+/// the egg's type replaces the biome's and finalizes the villager data.
+#[test]
+fn a_villager_spawn_egg_sets_its_villager_type() {
+    use crate::mobs::Species;
+    let mut egg = crate::items::ItemStack::new("minecraft:villager_spawn_egg", 1);
+    egg.data_mut()
+        .set_other("minecraft:villager/variant", Some(string("minecraft:snow")));
+    for (id, species) in [
+        ("minecraft:villager", Species::Villager),
+        ("minecraft:zombie_villager", Species::ZombieVillager),
+    ] {
+        let mut kind = crate::mobs::sensor_scan_tests::kind();
+        let data = Arc::make_mut(&mut kind);
+        data.id = id.into();
+        data.species = species;
+        let mut m = Mob::new(1, kind, Vec3::new(0.0, 4.0, 0.0), 0.0);
+        // What `finalizeSpawn` leaves in a plains biome.
+        m.extra.variant = 0;
+        apply_item_components(&mut m, &egg);
+        assert_eq!(m.extra.variant, 4, "{id}: snow, not the biome's plains");
+        assert!(crate::mobs::villager::ext(&m).is_some_and(|e| e.data_finalized));
+    }
+}

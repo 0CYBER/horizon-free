@@ -1503,7 +1503,18 @@ impl Game<'_> {
         };
         for m in self.mobs.iter().filter(|m| !old_mobs.contains(&m.id)) {
             let (p, v) = (m.position, m.velocity);
-            out.push(line(&m.kind.id, [p.x, p.y, p.z], [v.x, v.y, v.z], ""));
+            // VillagerDataHolder: the villager type a spawn egg's
+            // `minecraft:villager/variant` sets.
+            let extra = if matches!(m.species(), Species::Villager | Species::ZombieVillager) {
+                let types = &horizon_client::mobs::render::VILLAGER_TYPES;
+                format!(
+                    "type=minecraft:{}",
+                    types[m.extra.variant as usize % types.len()]
+                )
+            } else {
+                String::new()
+            };
+            out.push(line(&m.kind.id, [p.x, p.y, p.z], [v.x, v.y, v.z], &extra));
         }
         if let Some(d) = self.dragon.as_ref() {
             let p = d.position;

@@ -295,6 +295,16 @@ def egg_and_pickup_cases(states, only):
                 yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
                            items=[[0, 0, 0, 0, item]],
                            expected_spawn=['minecraft:' + spawned] if spawned else ['minecraft:item'])
+    if not only or only in 'minecraft:villager_spawn_egg minecraft:zombie_villager_spawn_egg':
+        # Villager.applyImplicitComponent(VILLAGER_VARIANT): the egg's type
+        # replaces the plains biome's, printed as `type=` on the `N` line.
+        for egg, variant in [('villager', 'snow'), ('zombie_villager', 'desert')]:
+            item = '{id:"minecraft:%s_spawn_egg",count:1,components:{"minecraft:villager/variant":"minecraft:%s"}}' % (
+                egg, variant)
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0],
+                       cells=[[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                              [0, -1, -1, states.get('stone')]],
+                       items=[[0, 0, 0, 0, item]])
     if not only or only in 'minecraft:shears mooshroom_pickup':
         for kind, brown in [('mooshroom', False), ('mooshroom', True), ('sheep', False)]:
             for baby in (False, True):

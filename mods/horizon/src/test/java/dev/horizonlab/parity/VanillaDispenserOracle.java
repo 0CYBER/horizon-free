@@ -524,6 +524,8 @@ public final class VanillaDispenserOracle {
                     result.add("pickup " + ParityData.canon(item.getItem()) + " " + delay.getInt(item));
                 }
             }
+            if (e instanceof net.minecraft.world.entity.npc.villager.VillagerDataHolder villager)
+                line.append(" type=").append(villager.getVillagerData().type().getRegisteredName());
             if (e instanceof PrimedTnt tnt) line.append(" fuse=").append(tnt.getFuse());
             if (e instanceof ExperienceOrb orb) line.append(" value=").append(orb.getValue());
             // An orb that took others in (ExperienceOrb.tryMergeToExisting) prints once per
