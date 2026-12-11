@@ -66,7 +66,7 @@ fn optional<T>(
 }
 fn list<T>(r: &mut Reader, mut element: impl FnMut(&mut Reader) -> Option<T>) -> Option<Vec<T>> {
     let n = r.count(r.remaining()).ok()?;
-    let mut out = Vec::with_capacity(n);
+    let mut out = Vec::with_capacity(r.initial_capacity(n));
     for _ in 0..n {
         out.push(element(r)?);
     }
@@ -120,7 +120,7 @@ fn holder_set(registry: &str, names: &dyn Names, r: &mut Reader) -> Option<HashC
             let n = usize::try_from(n.wrapping_sub(1))
                 .ok()
                 .filter(|n| *n <= r.remaining())?;
-            let mut ids = Vec::with_capacity(n);
+            let mut ids = Vec::with_capacity(r.initial_capacity(n));
             for _ in 0..n {
                 ids.push(entry(names, registry, int(r)?)?);
             }

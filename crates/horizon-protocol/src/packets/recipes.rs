@@ -659,9 +659,11 @@ pub struct RecipeBookRemove {
 impl Codec<RecipeBookRemove> for RecipeBookRemove {
     fn read(r: &mut Reader) -> Result<Self> {
         let n = r.count(r.remaining())?;
-        Ok(Self {
-            ids: (0..n).map(|_| r.varint()).collect::<Result<_>>()?,
-        })
+        let mut ids = Vec::with_capacity(r.initial_capacity(n));
+        for _ in 0..n {
+            ids.push(r.varint()?);
+        }
+        Ok(Self { ids })
     }
     fn write(v: &Self, w: &mut Writer) {
         w.varint(v.ids.len() as i32);

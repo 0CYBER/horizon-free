@@ -395,7 +395,7 @@ fn write_food(stack: &Stack, value: &Component) -> Result<Vec<u8>> {
             match r.varint()? {
                 0 => {
                     let n = r.count(65536)?;
-                    let mut group = Vec::with_capacity(n);
+                    let mut group = Vec::with_capacity(r.initial_capacity(n));
                     for _ in 0..n {
                         let mut value = Writer::new();
                         effect(&mut r, &mut value, false)?;

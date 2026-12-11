@@ -74,9 +74,10 @@ fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Option<Vec<u8>>> {
                     if count > r.remaining() {
                         return Err(Error::new("holder set past the end"));
                     }
-                    let entities = (0..count)
-                        .map(|_| r.varint().map(ids::entity_type))
-                        .collect::<Result<Vec<_>>>()?;
+                    let mut entities = Vec::with_capacity(r.initial_capacity(count));
+                    for _ in 0..count {
+                        entities.push(ids::entity_type(r.varint()?));
+                    }
                     let entities: Vec<_> = entities.into_iter().filter(|id| *id >= 0).collect();
                     w.varint(entities.len() as i32 + 1);
                     for entity in entities {

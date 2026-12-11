@@ -1035,9 +1035,11 @@ pub struct StatList;
 impl Codec<Vec<(i32, i32, i32)>> for StatList {
     fn read(r: &mut Reader) -> Result<Vec<(i32, i32, i32)>> {
         let n = r.count(r.remaining())?;
-        (0..n)
-            .map(|_| Ok((r.varint()?, r.varint()?, r.varint()?)))
-            .collect()
+        let mut stats = Vec::with_capacity(r.initial_capacity(n));
+        for _ in 0..n {
+            stats.push((r.varint()?, r.varint()?, r.varint()?));
+        }
+        Ok(stats)
     }
     fn write(v: &Vec<(i32, i32, i32)>, w: &mut Writer) {
         w.varint(v.len() as i32);

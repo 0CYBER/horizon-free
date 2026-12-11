@@ -80,7 +80,11 @@ impl Codec<UpdateAdvancements> for UpdateAdvancements {
             let mut requirements = Vec::with_capacity(groups.min(256));
             for _ in 0..groups {
                 let k = r.count(r.remaining())?;
-                requirements.push((0..k).map(|_| r.string(32767)).collect::<Result<_>>()?);
+                let mut names = Vec::with_capacity(r.initial_capacity(k));
+                for _ in 0..k {
+                    names.push(r.string(32767)?);
+                }
+                requirements.push(names);
             }
             let telemetry = r.bool()?;
             let (x, y) = (r.f32()?, r.f32()?);
@@ -95,7 +99,10 @@ impl Codec<UpdateAdvancements> for UpdateAdvancements {
             });
         }
         let n = r.count(r.remaining())?;
-        let removed = (0..n).map(|_| r.string(32767)).collect::<Result<_>>()?;
+        let mut removed = Vec::with_capacity(r.initial_capacity(n));
+        for _ in 0..n {
+            removed.push(r.string(32767)?);
+        }
         let n = r.count(r.remaining())?;
         let mut progress = Vec::with_capacity(n.min(1024));
         for _ in 0..n {

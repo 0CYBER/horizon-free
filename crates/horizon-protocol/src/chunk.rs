@@ -113,7 +113,11 @@ impl Paletted {
             vec![r.varint()?]
         } else {
             let n = r.count(1 << bits)?;
-            (0..n).map(|_| r.varint()).collect::<Result<_>>()?
+            let mut palette = Vec::with_capacity(r.initial_capacity(n));
+            for _ in 0..n {
+                palette.push(r.varint()?);
+            }
+            palette
         };
         let n = storage_len(bits, strategy.entries());
         if prefixed && r.count(r.remaining() / 8)? != n {
@@ -344,19 +348,18 @@ pub struct Layers;
 impl Codec<Vec<Vec<u8>>> for Layers {
     fn read(r: &mut Reader) -> Result<Vec<Vec<u8>>> {
         let n = r.count(r.remaining())?;
-        (0..n)
-            .map(|_| {
-                let layer = r.byte_array(2048)?;
-                if layer.len() == 2048 {
-                    Ok(layer)
-                } else {
-                    Err(crate::Error::new(format!(
-                        "DataLayer should be 2048 bytes not: {}",
-                        layer.len()
-                    )))
-                }
-            })
-            .collect()
+        let mut layers = Vec::with_capacity(r.initial_capacity(n));
+        for _ in 0..n {
+            let layer = r.byte_array(2048)?;
+            if layer.len() != 2048 {
+                return Err(crate::Error::new(format!(
+                    "DataLayer should be 2048 bytes not: {}",
+                    layer.len()
+                )));
+            }
+            layers.push(layer);
+        }
+        Ok(layers)
     }
     fn write(v: &Vec<Vec<u8>>, w: &mut Writer) {
         w.varint(v.len() as i32);

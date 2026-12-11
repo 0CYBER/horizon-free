@@ -21,15 +21,17 @@ impl Codec<UpdateRecipes> for UpdateRecipes {
         for _ in 0..count {
             let key = r.string(32767)?;
             let count = r.count(r.remaining())?;
-            let items = (0..count)
-                .map(|_| r.varint().map(crate::adapter::ids::item))
-                .collect::<Result<_>>()?;
+            let mut items = Vec::with_capacity(r.initial_capacity(count));
+            for _ in 0..count {
+                items.push(crate::adapter::ids::item(r.varint()?));
+            }
             properties.push((key, items));
         }
         let count = r.count(r.remaining())?;
-        let stonecutter = (0..count)
-            .map(|_| Ok((HolderSet::read(r)?, SlotDisplay::read(r)?)))
-            .collect::<Result<_>>()?;
+        let mut stonecutter = Vec::with_capacity(r.initial_capacity(count));
+        for _ in 0..count {
+            stonecutter.push((HolderSet::read(r)?, SlotDisplay::read(r)?));
+        }
         Ok(Self {
             properties,
             stonecutter,

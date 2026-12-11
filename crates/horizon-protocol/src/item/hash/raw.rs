@@ -95,7 +95,7 @@ fn list(
     mut element: impl FnMut(&mut Reader) -> Option<HashCode>,
 ) -> Option<HashCode> {
     let n = r.count(r.remaining()).ok()?;
-    let mut out = Vec::with_capacity(n);
+    let mut out = Vec::with_capacity(r.initial_capacity(n));
     for _ in 0..n {
         out.push(element(r)?);
     }
@@ -174,7 +174,7 @@ pub(super) fn mob_effect(r: &mut Reader, names: &dyn Names) -> Option<HashCode> 
 pub(super) fn potion_tail(rec: RecordHash, rest: &[u8], names: &dyn Names) -> Option<RecordHash> {
     let mut r = Reader::new(rest);
     let n = r.count(r.remaining()).ok()?;
-    let mut effects = Vec::with_capacity(n);
+    let mut effects = Vec::with_capacity(r.initial_capacity(n));
     for _ in 0..n {
         effects.push(mob_effect(&mut r, names)?);
     }
@@ -369,7 +369,7 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
         // `BlockItemStateProperties`: a string map.
         78 => {
             let n = r.count(r.remaining()).ok()?;
-            let mut entries = Vec::with_capacity(n);
+            let mut entries = Vec::with_capacity(r.initial_capacity(n));
             for _ in 0..n {
                 let k = string(&r.string(32767).ok()?);
                 entries.push((k, string(&r.string(32767).ok()?)));

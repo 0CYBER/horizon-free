@@ -127,7 +127,7 @@ pub fn decode(data: &[u8]) -> Result<Message> {
     let message = match r.varint()? {
         0 => {
             let n = r.count(MAX_COUNT)?;
-            let mut passages = Vec::with_capacity(n);
+            let mut passages = Vec::with_capacity(r.initial_capacity(n));
             for _ in 0..n {
                 let id = r.i64()? as u64;
                 let (origin, axis_w, axis_h) = (vec3(&mut r)?, vec3(&mut r)?, vec3(&mut r)?);
@@ -152,7 +152,7 @@ pub fn decode(data: &[u8]) -> Result<Message> {
         }
         1 => {
             let n = r.count(MAX_COUNT)?;
-            let mut ids = Vec::with_capacity(n);
+            let mut ids = Vec::with_capacity(r.initial_capacity(n));
             for _ in 0..n {
                 ids.push(r.i64()? as u64);
             }

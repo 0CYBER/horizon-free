@@ -250,7 +250,10 @@ impl Codec<Commands> for Commands {
         for _ in 0..n {
             let flags = r.u8()?;
             let count = r.count(r.remaining())?;
-            let children = (0..count).map(|_| r.varint()).collect::<Result<_>>()?;
+            let mut children = Vec::with_capacity(r.initial_capacity(count));
+            for _ in 0..count {
+                children.push(r.varint()?);
+            }
             let redirect = if flags & 8 != 0 {
                 Some(r.varint()?)
             } else {
