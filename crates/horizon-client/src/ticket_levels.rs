@@ -206,8 +206,15 @@ impl Map {
     /// Appends to `out` every chunk where random ticks run (`Levels::random_ticking`), ascending
     /// by `(x, z)`: the grid by a counting sort on x (its cells come z first), the tiles by x
     /// across each run of tiles in a column. Nothing is hashed per chunk and nothing is sorted by
-    /// comparison. False, and `out` untouched, for a grid that wraps past the `i32` range.
-    fn push_random_ticking(&self, out: &mut Vec<(i32, i32)>) -> bool {
+    /// comparison. `bounds` clips the grid to the chunks a ticket can make random tick; the grid
+    /// keeps `SLACK` chunks of room around the tickets so moving them does not rebuild it, and
+    /// only the bounds can hold a ticking chunk. False, and `out` untouched, for a grid that
+    /// wraps past the `i32` range.
+    fn push_random_ticking(
+        &self,
+        out: &mut Vec<(i32, i32)>,
+        bounds: Option<(i32, i32, i32, i32)>,
+    ) -> bool {
         let ticks = |&(loading, sim): &(u8, u8)| loading <= BLOCK_TICKING && sim <= ENTITY_TICKING;
         match self {
             Self::Grid {
@@ -222,19 +229,28 @@ impl Map {
                 {
                     return false;
                 }
-                let w = *width as usize;
+                let (x1, z1) = (x0 + *width as i32 - 1, z0 + *depth as i32 - 1);
+                let (bx0, bz0, bx1, bz1) = bounds.unwrap_or((*x0, *z0, x1, z1));
+                let (cx0, cz0) = ((*x0).max(bx0), (*z0).max(bz0));
+                let (cx1, cz1) = (x1.min(bx1), z1.min(bz1));
+                if cx0 > cx1 || cz0 > cz1 {
+                    return true;
+                }
+                let w = (cx1 - cx0 + 1) as usize;
+                let h = (cz1 - cz0 + 1) as usize;
+                let grid_width = *width as usize;
+                let column_start = (cx0 - *x0) as usize;
+                let row_start = (cz0 - *z0) as usize;
                 let mut at = vec![0usize; w + 1];
                 // The cell's column is a running counter, not `i % w`: an integer divide per
                 // cell, twice a tick, was 15% of an idle level's tick for a grid of a few hundred
                 // cells. `dz` wraps with it, so the row is a counter too where it was `i / w`.
-                let mut dx = 0;
-                for cell in cells {
-                    if ticks(cell) {
-                        at[dx + 1] += 1;
-                    }
-                    dx += 1;
-                    if dx == w {
-                        dx = 0;
+                for dz in 0..h {
+                    let row = (row_start + dz) * grid_width + column_start;
+                    for dx in 0..w {
+                        if ticks(&cells[row + dx]) {
+                            at[dx + 1] += 1;
+                        }
                     }
                 }
                 for dx in 0..w {
@@ -242,16 +258,13 @@ impl Map {
                 }
                 let start = out.len();
                 out.resize(start + at[w], (0, 0));
-                let (mut dx, mut dz) = (0, 0);
-                for cell in cells {
-                    if ticks(cell) {
-                        out[start + at[dx]] = (x0 + dx as i32, z0 + dz);
-                        at[dx] += 1;
-                    }
-                    dx += 1;
-                    if dx == w {
-                        dx = 0;
-                        dz += 1;
+                for dx in 0..w {
+                    let column = column_start + dx;
+                    for dz in 0..h {
+                        if ticks(&cells[(row_start + dz) * grid_width + column]) {
+                            out[start + at[dx]] = (cx0 + dx as i32, cz0 + dz as i32);
+                            at[dx] += 1;
+                        }
                     }
                 }
                 true
@@ -484,7 +497,7 @@ impl Levels {
     pub fn random_ticking_sorted(&self, out: &mut Vec<(i32, i32)>) -> bool {
         self.0
             .as_ref()
-            .is_some_and(|map| map.push_random_ticking(out))
+            .is_some_and(|map| map.push_random_ticking(out, self.1))
     }
     /// The box that holds every chunk `random_ticking` can answer for, or
     /// `None` with no tickets at all, where it ticks everywhere. A box whose
