@@ -29,6 +29,9 @@ horizon-client game::lan_actions::hub_click::quarantine_tests::provenance_a_hopp
 horizon-client game::lan_actions::hub_click::quarantine_tests::provenance_a_hopper_merge_from_a_vehicle_ends_the_merged_id lib daily resources
 horizon-client game::lan_actions::hub_click::quarantine_tests::provenance_a_hopper_take_of_a_pickaxe_an_rc11_click_ended_raises_nothing lib daily resources
 horizon-client game::lan_actions::hub_click::quarantine_tests::provenance_a_hopper_partial_take_of_diamonds_an_rc11_click_ended_raises_nothing lib daily resources
+horizon-client game::lan_actions::provenance_fuzz::provenance_fuzz_real_play_keeps_custody_and_raises_no_false_alert lib daily resources
+horizon-client game::lan_actions::provenance_fuzz::provenance_fuzz_repeats_a_seed lib daily resources
+horizon-client game::lan_actions::provenance_fuzz::provenance_fuzz_shrinks_a_failure_to_a_few_steps_that_replay_it lib daily resources
 horizon-client game::machines::crafter::tests::provenance_quarantine_redstone_crafter_waits_for_release lib daily resources
 horizon-client game::machines::tests::provenance_quarantine_automation_leaves_a_held_stack_as_it_is lib daily resources
 horizon-client game::native_inventories::tests::provenance_quarantine_native_transfers_cannot_merge_a_held_stack lib daily resources
