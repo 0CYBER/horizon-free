@@ -1,0 +1,2 @@
+# Billboarded display entities follow the active camera instead of the local player's look, using prepared vanilla resources.
+horizon-client game::text_displays::tests::billboard_displays_follow_active_camera_not_player_look lib daily resources

@@ -230,14 +230,18 @@ impl Game<'_> {
             display.tick();
         }
     }
-    /// The camera's yaw and pitch as `DisplayRenderer` reads them (the
-    /// front view turns around).
+    /// The active camera's yaw and pitch as `DisplayRenderer` reads them
+    /// (`Camera.yRot` / `Camera.xRot`), covering a spectated entity's view,
+    /// third-person front mirroring, a bed's view, a mod's camera pose, and
+    /// Studio freecam rather than the local player's own look.
     fn display_camera_angles(&self) -> [f32; 2] {
-        if self.camera_type == horizon_client::camera::CameraType::ThirdPersonFront {
-            [self.yaw + 180.0, -self.pitch]
-        } else {
-            [self.yaw, self.pitch]
+        if self.studio.flying() {
+            return [self.studio.freecam.yaw, self.studio.freecam.pitch];
         }
+        let (yaw, pitch) = self
+            .posed_rotation
+            .unwrap_or((self.view.y_rot, self.view.x_rot));
+        [yaw, pitch]
     }
     /// `DisplayRenderer.getBlockLightLevel` and `getSkyLightLevel`: the
     /// brightness override, else the light at the entity.
@@ -664,5 +668,175 @@ mod tests {
         let next = glam::DVec3::new(1.0, 65.8, 0.0);
         d.ride(next);
         assert_eq!((d.previous, d.position), (seat, next));
+    }
+
+    /// `DisplayRenderer.extractRenderState` reads `entityRenderDispatcher.camera`'s
+    /// `yRot` and `xRot`, not the local player's own look: while spectating another
+    /// entity, turning the player with the mouse must not rotate billboarded
+    /// displays, and camera-pose / freecam overrides must orient them too.
+    #[test]
+    #[ignore = "daily"]
+    fn billboard_displays_follow_active_camera_not_player_look() {
+        use crate::game::{
+            native_entity_refs::tests::with_client_game, native_lifecycle::NativeLifecycle,
+        };
+        use horizon_client::{level_loading::Reason, motion::PlayerMotion};
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::{
+            connection::Pipe,
+            packets::play::{self, Clientbound as C, PositionPath, SpawnInfo},
+        };
+
+        with_client_game(|game| {
+            game.native_lifecycle = NativeLifecycle::default();
+            let (client, _server) = Pipe::pair();
+            game.connect_local(client, "DisplayCameraTest").unwrap();
+            let spawn = SpawnInfo {
+                dimension_type: 0,
+                dimension: "minecraft:overworld".into(),
+                seed: 0,
+                game_type: 3,
+                previous_game_type: None,
+                debug: false,
+                flat: true,
+                last_death: None,
+                portal_cooldown: 0,
+                sea_level: 63,
+            };
+            game.enter_remote_dimension(&spawn, false, Reason::Other);
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            game.yaw = 0.0;
+            game.pitch = 0.0;
+
+            let entity_types = game
+                .remote
+                .as_ref()
+                .unwrap()
+                .builtin
+                .get("minecraft:entity_type")
+                .unwrap();
+            let item_display = entity_types.id("minecraft:item_display").unwrap();
+            let text_display = entity_types.id("minecraft:text_display").unwrap();
+
+            // Camera entity at (0, 64, 0) facing yaw=90, pitch=-15.
+            game.handle_packet(C::AddEntity(play::AddEntity {
+                id: 21,
+                uuid: 21,
+                kind: item_display,
+                position: [0.0, 64.0, 0.0],
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }))
+            .unwrap();
+            game.handle_packet(C::EntityPositionSync(play::EntityPositionSync {
+                id: 21,
+                path: PositionPath::Linear([0.0, 64.0, 0.0]),
+                yaw: 90.0,
+                pitch: -15.0,
+                on_ground: false,
+            }))
+            .unwrap();
+
+            // Center-billboard text display riding the camera 4 blocks ahead in camera space.
+            game.handle_packet(C::AddEntity(play::AddEntity {
+                id: 22,
+                uuid: 22,
+                kind: text_display,
+                position: [0.0, 64.0, 0.0],
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }))
+            .unwrap();
+            game.handle_packet(C::SetPassengers(play::SetPassengers {
+                vehicle: 21,
+                passengers: vec![22],
+            }))
+            .unwrap();
+            game.handle_packet(C::SetEntityData(play::SetEntityData {
+                id: 22,
+                values: vec![
+                    (11, 26, Value::Floats(vec![0.0, 0.0, -4.0])),
+                    (15, 0, Value::Byte(3)), // BillboardConstraints::CENTER
+                    (
+                        23,
+                        5,
+                        Value::Text(horizon_core::nbt::Tag::String("Credits".into())),
+                    ),
+                    (27, 0, Value::Byte(2)), // SEE_THROUGH
+                ],
+            }))
+            .unwrap();
+            game.handle_packet(C::SetCamera(play::SetCamera { camera_id: 21 }))
+                .unwrap();
+
+            game.tick_text_displays();
+            game.position_riders();
+
+            let (camera, yaw, pitch) = game.camera_view(1.0).unwrap();
+            assert_eq!((yaw, pitch), (90.0, -15.0));
+            game.posed_rotation = Some((yaw, pitch));
+
+            let centroid = |game: &mut Game<'_>| -> glam::Vec3 {
+                let mut normal = Vec::new();
+                let mut see_through = Vec::new();
+                game.text_display_geometry(camera, 1.0, &mut normal, &mut see_through);
+                assert!(!see_through.is_empty(), "text display produced no geometry");
+                let sum = see_through.iter().fold(glam::Vec3::ZERO, |acc, v| {
+                    acc + glam::Vec3::from_array(v.pos)
+                });
+                sum / see_through.len() as f32
+            };
+
+            // Forward for (yaw=90, pitch=-15) is (-cos 15, +sin 15, 0).
+            let expected_forward = glam::Vec3::new(
+                -15.0_f32.to_radians().cos(),
+                15.0_f32.to_radians().sin(),
+                0.0,
+            );
+            let before_turn = centroid(game);
+            assert!(
+                (before_turn.dot(expected_forward) - 4.0).abs() < 0.25 && before_turn.z.abs() < 0.5,
+                "display should sit 4 blocks ahead of the spectated camera, got {before_turn:?}"
+            );
+
+            // Moving the mouse still turns the local player, but must not move the display.
+            game.turn_player(400.0, 120.0);
+            assert!(
+                game.yaw.abs() > 1.0 && game.pitch.abs() > 1.0,
+                "mouse look turns the local player while spectating"
+            );
+            let after_turn = centroid(game);
+            assert_eq!(
+                after_turn, before_turn,
+                "turning the player while spectating must not rotate billboarded displays"
+            );
+
+            // A mod camera_pose override also orients display billboards.
+            game.posed_rotation = Some((180.0, 0.0));
+            let posed = centroid(game);
+            assert!(
+                (posed.z + 4.0).abs() < 0.25 && posed.x.abs() < 0.5,
+                "display should sit 4 blocks along -Z for posed yaw 180, got {posed:?}"
+            );
+
+            // Studio freecam takes precedence over player and posed angles.
+            game.studio.freecam.active = true;
+            game.studio.freecam.yaw = -90.0;
+            game.studio.freecam.pitch = 0.0;
+            let freecam = centroid(game);
+            assert!(
+                (freecam.x - 4.0).abs() < 0.25 && freecam.z.abs() < 0.5,
+                "display should sit 4 blocks along +X for freecam yaw -90, got {freecam:?}"
+            );
+        });
     }
 }
