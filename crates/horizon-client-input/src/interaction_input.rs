@@ -62,6 +62,11 @@ pub trait InteractionWorld {
     fn start_use(&mut self, held: bool);
     fn pick(&mut self);
     fn use_delay(&self) -> u32;
+    /// Inspect or replace the held-button state and use delay after queued clicks
+    /// have run and before the held-repeat phase.
+    fn held_repeat_input(&mut self, attack_down: bool, use_down: bool) -> (bool, bool) {
+        (attack_down, use_down)
+    }
     fn continue_attack(&mut self, down: bool);
 }
 
@@ -106,6 +111,15 @@ impl InteractionInput {
             clicks.merge(added);
         }
     }
+    /// Queued clicks in [`Button`] order, before this tick's per-button bound.
+    pub fn queued(&self) -> [u32; 3] {
+        self.clicks.map(|clicks| clicks.count())
+    }
+    /// Replace one button's queued count after a native input override, with
+    /// the same maximum and refusal diagnostic as ordinary presses.
+    pub fn set_queued(&mut self, button: Button, count: u32) {
+        self.clicks[button as usize].set_count(count);
+    }
     pub fn tick(&mut self, world: &mut impl InteractionWorld, attack_down: bool, use_down: bool) {
         world.pick_hit_result();
         world.queued_keys();
@@ -130,6 +144,7 @@ impl InteractionInput {
                 world.pick();
             }
         }
+        let (attack_down, use_down) = world.held_repeat_input(attack_down, use_down);
         if use_down && world.use_delay() == 0 && !world.using_item() {
             world.start_use(true);
         }
@@ -484,6 +499,82 @@ mod tests {
                 "use",
                 "pick",
                 "release_hit_result",
+            ]
+        );
+    }
+
+    #[test]
+    fn held_repeat_input_runs_after_queued_clicks_and_can_override_held_buttons() {
+        struct HeldOverrideWorld {
+            events: Vec<String>,
+            delay: u32,
+            override_buttons: (bool, bool),
+        }
+        impl InteractionWorld for HeldOverrideWorld {
+            fn pick_hit_result(&mut self) {}
+            fn release_hit_result(&mut self) {}
+            fn using_item(&self) -> bool {
+                false
+            }
+            fn release_using(&mut self) {}
+            fn start_attack(&mut self) -> bool {
+                self.events.push("attack".to_string());
+                false
+            }
+            fn start_use(&mut self, held: bool) {
+                self.events.push(if held {
+                    "use_held".to_string()
+                } else {
+                    "use_queued".to_string()
+                });
+            }
+            fn pick(&mut self) {}
+            fn use_delay(&self) -> u32 {
+                self.delay
+            }
+            fn held_repeat_input(&mut self, attack_down: bool, use_down: bool) -> (bool, bool) {
+                self.events
+                    .push(format!("held_repeat_input({attack_down},{use_down})"));
+                self.override_buttons
+            }
+            fn continue_attack(&mut self, down: bool) {
+                self.events.push(format!("continue_attack({down})"));
+            }
+        }
+
+        // Case 1: queued clicks run before held_repeat_input, which can suppress held repeats.
+        let mut input = InteractionInput::default();
+        input.press(Button::Attack);
+        input.press(Button::Use);
+        let mut world = HeldOverrideWorld {
+            events: Vec::new(),
+            delay: 0,
+            override_buttons: (false, false),
+        };
+        input.tick(&mut world, true, true);
+        assert_eq!(
+            world.events,
+            [
+                "attack",
+                "use_queued",
+                "held_repeat_input(true,true)",
+                "continue_attack(false)",
+            ]
+        );
+
+        // Case 2: held_repeat_input can enable held use and continue_attack even when vanilla was up.
+        let mut world = HeldOverrideWorld {
+            events: Vec::new(),
+            delay: 0,
+            override_buttons: (true, true),
+        };
+        input.tick(&mut world, false, false);
+        assert_eq!(
+            world.events,
+            [
+                "held_repeat_input(false,false)",
+                "use_held",
+                "continue_attack(true)",
             ]
         );
     }

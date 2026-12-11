@@ -119,6 +119,15 @@ impl ClickQueue {
     pub fn clear(&mut self) {
         self.count = 0;
     }
+    /// Replace the queued count, respecting the same bound and diagnostic as
+    /// `press`/`merge`. Used when a native hook replaces this tick's input.
+    pub fn set_count(&mut self, count: u32) {
+        let clamped = count.min(self.max());
+        if clamped < count {
+            refuse(&mut self.refused, self.limits);
+        }
+        self.count = clamped;
+    }
     /// The queued clicks.
     pub fn count(&self) -> u32 {
         self.count
@@ -172,5 +181,20 @@ mod tests {
         huge.press();
         huge.press();
         assert_eq!(huge.count(), u32::MAX);
+    }
+
+    #[test]
+    fn set_count_clamps_to_max_and_preserves_counts_within_bound() {
+        let mut clicks = ClickQueue::new(SMALL);
+        clicks.set_count(5);
+        assert_eq!(clicks.count(), 5);
+        assert!(!clicks.refused);
+
+        clicks.set_count(100);
+        assert_eq!(clicks.count(), 8);
+        assert!(clicks.refused);
+
+        clicks.set_count(0);
+        assert_eq!(clicks.count(), 0);
     }
 }

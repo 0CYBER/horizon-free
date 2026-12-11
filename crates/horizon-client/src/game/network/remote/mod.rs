@@ -2174,6 +2174,9 @@ impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_
     fn use_delay(&self) -> u32 {
         self.0.use_delay
     }
+    fn held_repeat_input(&mut self, attack_down: bool, use_down: bool) -> (bool, bool) {
+        self.0.remote_held_repeat_click_input(attack_down, use_down)
+    }
     fn continue_attack(&mut self, down: bool) {
         self.0.remote_continue_attack(down);
     }

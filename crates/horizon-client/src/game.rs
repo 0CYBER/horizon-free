@@ -5088,8 +5088,40 @@ impl Game<'_> {
         span("publish_boss_bars", || self.publish_boss_bars());
         // Minecraft.handleKeybinds: held use repeats only while no item is in
         // use (a raised shield or a drawn bow places and uses nothing).
+        // A native mod may inspect or replace the held buttons and the use
+        // delay before the repeat is decided (`client_click_input`).
+        let mut use_down = self.right;
         if window
-            && self.right
+            && self.screen == Screen::Playing
+            && self.title.is_none()
+            && self.sleeping.is_none()
+        {
+            let vanilla = mod_api::ClickInput {
+                miss_time: self.clicks.miss_time,
+                right_click_delay: self.clicks.right_click_delay,
+                use_delay: self.use_delay,
+                attack_clicks: 0,
+                use_clicks: 0,
+                attack_down: self.left,
+                use_down,
+            };
+            let mut input = None;
+            self.native_client_click_input(mod_api::__private::ClientClickInputCall {
+                held_repeat: true,
+                vanilla,
+                input: &mut input,
+            });
+            if let Some(input) = input {
+                use_down = input.use_down;
+                let (miss_time, use_delay, right_click_delay) =
+                    resolve_click_delays(vanilla, input);
+                self.clicks.miss_time = miss_time;
+                self.use_delay = use_delay;
+                self.clicks.right_click_delay = right_click_delay;
+            }
+        }
+        if window
+            && use_down
             && self.use_delay == 0
             && self.using.is_none()
             && self.screen == Screen::Playing
@@ -12691,6 +12723,84 @@ mod hud_vertex_tests {
         );
         assert!(batch.vertices.is_empty());
         assert!(batch.vertices.capacity() >= capacity);
+    }
+}
+
+/// Resolve `(miss_time, use_delay, right_click_delay)` from a `client_click_input`
+/// replacement, keeping `use_delay` and `right_click_delay` synchronized
+/// (`use_delay` takes precedence if both differ from `vanilla`).
+pub(crate) fn resolve_click_delays(
+    vanilla: mod_api::ClickInput,
+    adjusted: mod_api::ClickInput,
+) -> (i32, u32, i32) {
+    let effective_use_delay = if adjusted.use_delay != vanilla.use_delay {
+        adjusted.use_delay
+    } else if adjusted.right_click_delay != vanilla.right_click_delay {
+        u32::try_from(adjusted.right_click_delay.max(0)).unwrap_or(u32::MAX)
+    } else {
+        adjusted.use_delay
+    };
+    let right_click_delay = i32::try_from(effective_use_delay).unwrap_or(i32::MAX);
+    (adjusted.miss_time, effective_use_delay, right_click_delay)
+}
+
+#[cfg(test)]
+mod click_delay_tests {
+    use super::resolve_click_delays;
+
+    fn base_input() -> mod_api::ClickInput {
+        mod_api::ClickInput {
+            miss_time: 0,
+            right_click_delay: 4,
+            use_delay: 4,
+            attack_clicks: 0,
+            use_clicks: 0,
+            attack_down: false,
+            use_down: false,
+        }
+    }
+
+    #[test]
+    fn resolve_click_delays_syncs_right_click_delay_and_use_delay() {
+        let vanilla = base_input();
+
+        // Mod changes only `right_click_delay` -> syncs into `use_delay` (clamping negatives).
+        let only_rcd = mod_api::ClickInput {
+            miss_time: 7,
+            right_click_delay: 1,
+            ..vanilla
+        };
+        assert_eq!(resolve_click_delays(vanilla, only_rcd), (7, 1, 1));
+
+        let negative_rcd = mod_api::ClickInput {
+            right_click_delay: -3,
+            ..vanilla
+        };
+        assert_eq!(resolve_click_delays(vanilla, negative_rcd), (0, 0, 0));
+
+        // Mod changes only `use_delay` -> syncs into `right_click_delay` (saturating to i32::MAX).
+        let only_ud = mod_api::ClickInput {
+            use_delay: 2,
+            ..vanilla
+        };
+        assert_eq!(resolve_click_delays(vanilla, only_ud), (0, 2, 2));
+
+        let huge_ud = mod_api::ClickInput {
+            use_delay: u32::MAX,
+            ..vanilla
+        };
+        assert_eq!(
+            resolve_click_delays(vanilla, huge_ud),
+            (0, u32::MAX, i32::MAX)
+        );
+
+        // When both change, `use_delay` takes precedence.
+        let both = mod_api::ClickInput {
+            right_click_delay: 9,
+            use_delay: 0,
+            ..vanilla
+        };
+        assert_eq!(resolve_click_delays(vanilla, both), (0, 0, 0));
     }
 }
 

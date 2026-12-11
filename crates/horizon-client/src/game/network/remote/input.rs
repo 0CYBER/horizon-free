@@ -36,8 +36,33 @@ impl Game<'_> {
             self.hotbar_presses.clear();
             return;
         }
+        // The remote client's handleKeybinds path (integrated and dedicated
+        // servers): offer the same replaceable click input as the local hand.
+        // `attack` and `use_item` stay bound to `key.attack` / `key.use`
+        // (`self.left` / `self.right`, which include agent and pad holds)
+        // rather than raw `mouse_held()`, so rebound mouse buttons do not
+        // trigger `attack_down` or `use_down`.
         let (attack, use_item) = (self.left, self.right);
-        input.tick(&mut RemoteInputWorld(self), attack, use_item);
+        let [attack_clicks, use_clicks, _] = input.queued();
+        let adjusted =
+            self.apply_remote_click_input(false, [attack_clicks, use_clicks], attack, use_item);
+        if adjusted.attack_clicks != attack_clicks {
+            input.set_queued(
+                horizon_client::interaction_input::Button::Attack,
+                adjusted.attack_clicks,
+            );
+        }
+        if adjusted.use_clicks != use_clicks {
+            input.set_queued(
+                horizon_client::interaction_input::Button::Use,
+                adjusted.use_clicks,
+            );
+        }
+        input.tick(
+            &mut RemoteInputWorld(self),
+            adjusted.attack_down,
+            adjusted.use_down,
+        );
         // Minecraft.tick counts `missTime` down after `handleKeybinds`, so a miss's 10
         // ticks start after this tick's attack.
         if self.clicks.miss_time > 0 {
@@ -47,6 +72,54 @@ impl Game<'_> {
             input.merge_queued(std::mem::take(&mut r.input));
             r.input = input;
         }
+    }
+
+    /// Dispatches `client_click_input` for the remote client (`held_repeat`
+    /// `false` before queued clicks, `true` before held repeats) and syncs
+    /// `right_click_delay` into `use_delay` so mods control remote repeats.
+    fn apply_remote_click_input(
+        &mut self,
+        held_repeat: bool,
+        queued: [u32; 2],
+        attack_down: bool,
+        use_down: bool,
+    ) -> mod_api::ClickInput {
+        let right_click_delay = i32::try_from(self.use_delay).unwrap_or(i32::MAX);
+        let vanilla = mod_api::ClickInput {
+            miss_time: self.clicks.miss_time,
+            right_click_delay,
+            use_delay: self.use_delay,
+            attack_clicks: queued[0],
+            use_clicks: queued[1],
+            attack_down,
+            use_down,
+        };
+        let mut replacement = None;
+        self.native_client_click_input(mod_api::__private::ClientClickInputCall {
+            held_repeat,
+            vanilla,
+            input: &mut replacement,
+        });
+        let Some(adjusted) = replacement else {
+            return vanilla;
+        };
+        let (miss_time, use_delay, right_click_delay) =
+            crate::game::resolve_click_delays(vanilla, adjusted);
+        self.clicks.miss_time = miss_time;
+        self.use_delay = use_delay;
+        self.clicks.right_click_delay = right_click_delay;
+        adjusted
+    }
+
+    /// Second `client_click_input` phase (`held_repeat = true`) on a connected
+    /// client, after queued clicks and before held use/attack repeats.
+    pub(super) fn remote_held_repeat_click_input(
+        &mut self,
+        attack_down: bool,
+        use_down: bool,
+    ) -> (bool, bool) {
+        let adjusted = self.apply_remote_click_input(true, [0, 0], attack_down, use_down);
+        (adjusted.attack_down, adjusted.use_down)
     }
 
     /// `MultiPlayerGameMode.ensureHasSentCarriedItem`: the server hears of a
