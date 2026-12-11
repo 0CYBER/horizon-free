@@ -16,6 +16,7 @@ use horizon_client::{
     text::Text,
 };
 use horizon_client_core::who::EventSource;
+use horizon_world::level::sculk::{CALIBRATED_ACTIVE_TICKS, PULSE_TICKS, SENSOR_ACTIVE_TICKS, SHRIEKING_TICKS};
 use horizon_core::{
     geometry::{Aabb, Direction, Vec3},
     position::BlockPos,
@@ -1416,7 +1417,15 @@ impl Game<'_> {
         frequency: i32,
     ) -> Result<()> {
         let pos = BlockPos::new(key.0, key.1, key.2);
-        self.with_level(|b, level, ticks| b.sculk_sensor_activate(level, ticks, pos, power));
+        let state = self.world.block(key.0, key.1, key.2);
+        let default = if self.kind_of_state(state.0) == KIND_CALIBRATED {
+            CALIBRATED_ACTIVE_TICKS
+        } else {
+            SENSOR_ACTIVE_TICKS
+        };
+        let mut active_ticks = None;
+        self.native_sculk_pulse_length("sensor_active", default, &mut active_ticks);
+        self.with_level(|b, level, ticks| b.sculk_sensor_activate(level, ticks, pos, power, active_ticks));
         self.process_level_events()?;
         // tryResonateVibration.
         if (1..=15).contains(&frequency) {
@@ -1645,7 +1654,9 @@ impl Game<'_> {
     /// `SculkShriekerBlockEntity.shriek`.
     fn shriek(&mut self, key: (i32, i32, i32)) -> Result<()> {
         let pos = BlockPos::new(key.0, key.1, key.2);
-        self.with_level(|b, level, ticks| b.sculk_shrieker_shriek(level, ticks, pos));
+        let mut shriek_ticks = None;
+        self.native_sculk_pulse_length("shrieker", SHRIEKING_TICKS, &mut shriek_ticks);
+        self.with_level(|b, level, ticks| b.sculk_shrieker_shriek(level, ticks, pos, shriek_ticks));
         self.process_level_events()?;
         let ctx = self.player_context(None);
         self.post_game_event(sculk::SHRIEK, center(key), ctx);
@@ -1922,7 +1933,9 @@ impl Game<'_> {
     }
     fn catalyst_bloom(&mut self, key: (i32, i32, i32)) {
         let pos = BlockPos::new(key.0, key.1, key.2);
-        self.with_level(|b, level, ticks| b.sculk_catalyst_bloom(level, ticks, pos));
+        let mut bloom_ticks = None;
+        self.native_sculk_pulse_length("catalyst_bloom", PULSE_TICKS, &mut bloom_ticks);
+        self.with_level(|b, level, ticks| b.sculk_catalyst_bloom(level, ticks, pos, bloom_ticks));
         self.native_sculk_bloom(self.dim.id(), [key.0, key.1, key.2]);
         let _ = self.process_level_events();
         let c = center(key);

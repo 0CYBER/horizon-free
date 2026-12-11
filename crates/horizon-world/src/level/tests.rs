@@ -3120,7 +3120,7 @@ fn sculk_sensor_phases_and_signal() {
     w.set(pos, sensor);
     assert!(w.b().sculk_sensor_can_activate(w.get(pos)));
     w.f.behaviours
-        .sculk_sensor_activate(&mut w.level, &mut w.ticks, pos, 11);
+        .sculk_sensor_activate(&mut w.level, &mut w.ticks, pos, 11, None);
     assert_eq!(w.prop(pos, "sculk_sensor_phase"), "active");
     assert_eq!(w.prop(pos, "power"), "11");
     // The sensor powers the block below it from the top.
@@ -3152,7 +3152,7 @@ fn calibrated_sensor_is_active_for_ten_ticks() {
     let sensor = w.id("calibrated_sculk_sensor", &[("facing", "north")]);
     w.set(pos, sensor);
     w.f.behaviours
-        .sculk_sensor_activate(&mut w.level, &mut w.ticks, pos, 4);
+        .sculk_sensor_activate(&mut w.level, &mut w.ticks, pos, 4, None);
     for _ in 0..9 {
         w.tick();
     }
@@ -3212,7 +3212,7 @@ fn shrieker_responds_when_the_shriek_ends() {
     let shrieker = w.id("sculk_shrieker", &[("can_summon", "true")]);
     w.set(pos, shrieker);
     w.f.behaviours
-        .sculk_shrieker_shriek(&mut w.level, &mut w.ticks, pos);
+        .sculk_shrieker_shriek(&mut w.level, &mut w.ticks, pos, None);
     assert_eq!(w.prop(pos, "shrieking"), "true");
     for _ in 0..89 {
         w.tick();
@@ -3236,11 +3236,26 @@ fn catalyst_bloom_lasts_eight_ticks() {
     let catalyst = w.id("sculk_catalyst", &[]);
     w.set(pos, catalyst);
     w.f.behaviours
-        .sculk_catalyst_bloom(&mut w.level, &mut w.ticks, pos);
+        .sculk_catalyst_bloom(&mut w.level, &mut w.ticks, pos, None);
     assert_eq!(w.prop(pos, "bloom"), "true");
     for _ in 0..7 {
         w.tick();
     }
+    assert_eq!(w.prop(pos, "bloom"), "true");
+    w.tick();
+    assert_eq!(w.prop(pos, "bloom"), "false");
+}
+
+#[test]
+fn a_supplied_pulse_length_replaces_the_vanilla_one() {
+    let mut w = world!();
+    let pos = BlockPos::new(0, 1, 0);
+    let catalyst = w.id("sculk_catalyst", &[]);
+    w.set(pos, catalyst);
+    w.f.behaviours
+        .sculk_catalyst_bloom(&mut w.level, &mut w.ticks, pos, Some(2));
+    assert_eq!(w.prop(pos, "bloom"), "true");
+    w.tick();
     assert_eq!(w.prop(pos, "bloom"), "true");
     w.tick();
     assert_eq!(w.prop(pos, "bloom"), "false");

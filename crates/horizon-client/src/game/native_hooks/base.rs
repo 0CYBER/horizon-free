@@ -2200,6 +2200,20 @@ impl Game<'_> {
     pub(in crate::game) fn native_sculk_bloom(&mut self, dimension: &str, pos: [i32; 3]) {
         self.fire_sculk_bloom(dimension, pos);
     }
+    /// A sculk pulse may have its length overridden by a native mod.
+    /// `kind` is one of `"sensor_active"`, `"catalyst_bloom"` or `"shrieker"`.
+    /// `default_ticks` is the vanilla duration. A listener writes the replacement
+    /// into `ticks`; the engine uses `ticks` clamped to 1..=200, or
+    /// `default_ticks` when unset, so an unmodified game keeps vanilla behaviour.
+    /// Server-side.
+    pub(in crate::game) fn native_sculk_pulse_length(
+        &mut self,
+        kind: &str,
+        default_ticks: i32,
+        ticks: &mut Option<i32>,
+    ) {
+        self.fire_sculk_pulse_length(kind, default_ticks, ticks);
+    }
 
     /// A projectile hit the target block at `pos`, which now has `strength`
     /// output power. Server-side.
