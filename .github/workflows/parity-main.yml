@@ -40,6 +40,9 @@ jobs:
       HORIZON_SHARED_SOURCE: /srv/horizon-parity-main/source
       HORIZON_PREPARED_CACHE: /srv/horizon-parity-main/cache
       HORIZON_PERSISTENT_CACHE: 'true'
+      # tools/parity.py otherwise keeps its machine slots and shared passes beside the vanilla data, which is in the
+      # read-only source tree here.
+      PARITY_SHARED: /srv/horizon-parity-main/cache/parity-shared
       # On Linux compile_lock.py is a no-op. The prebuild has 240 min (tools/parity.py PREBUILD_LIMIT): a prebuild that
       # builds everything takes over 2 hours even alone. Of the job's 360 min, 120 remain beyond that limit.
       HORIZON_COMPILE_LOCK_ROLE: main
