@@ -149,6 +149,13 @@ fn frame(surface: &mut super::Surface<'_>) -> Result<String, String> {
                     choices.push(format!("self.{source}{filter}.map(|(p,_)| unsafe {{ (&{s}*p).{}() as &{m}dyn {path} }})", method.name));
                 }
             }
+            // Lent by some calls only: any other call reaches it through its host.
+            if !mutable
+                && let Some((_, from, expr)) =
+                    super::LENT_OR_REACHED.iter().find(|(o, ..)| o == owner)
+            {
+                choices.push(format!("unsafe {{ self.{from}() }}.ok().map(|h| {expr})"));
+            }
             let expr = choices.join(".or_else(|| ");
             let expr = format!("{expr}{}", ")".repeat(choices.len().saturating_sub(1)));
             writeln!(methods, "pub unsafe fn {name}{suffix}(&self) -> Result<&'static {m}dyn {path}, ServeError> {{ {expr}.ok_or(ServeError::Missing(\"{name}\")) }}", suffix=if mutable {"_mut"} else {""}, m=if mutable {"mut "} else {""}).unwrap();

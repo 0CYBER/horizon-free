@@ -82,6 +82,10 @@ pub(super) const IMPORTS: &[&str] = &[
     "UnspawnedMobEdits",
 ];
 
+/// Imported traits some calls hand over (a loot event lends its tags) and every other call
+/// reaches through another's method: the lent one first, else `(accessor, expression on h)`.
+pub(super) const LENT_OR_REACHED: &[(&str, &str, &str)] = &[("Tags", "host", "h.tags()")];
+
 /// Imported traits a call never hands over, each reached through another's method instead.
 pub(super) const REACHED: &[(&str, &str, &str)] = &[
     ("ConfigFiles", "", ""),
