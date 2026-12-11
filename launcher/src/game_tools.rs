@@ -24,7 +24,9 @@ const CTL: &str = if cfg!(windows) {
 };
 
 /// The control endpoint of a game started by `play`: a Unix socket, or on Windows the
-/// file naming a localhost port and its token.
+/// file naming a localhost port and its token. The game chmods a Unix socket 0600 on bind
+/// and refuses a data folder others can write to, so neither the socket nor its folder
+/// being merely traversable (0755) exposes it.
 pub fn socket_path() -> PathBuf {
     backend::data_dir().join(if cfg!(unix) {
         "game-control.sock"
@@ -66,20 +68,28 @@ fn default_endpoint(
     .join("horizon-control.sock")
 }
 
+/// This process's user: the owner of `/proc/self` where there is one, else of the home folder
+/// (`control::own_uid` in horizon-client).
+#[cfg(unix)]
+fn own_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self")
+        .ok()
+        .or_else(|| std::fs::metadata(std::env::var_os("HOME")?).ok())
+        .map(|m| m.uid())
+}
+
 /// The user's id when the temporary directory is shared by every user (`control::fallback_dir`
-/// in horizon-client): the owner of `/proc/self`, else of the home folder.
+/// in horizon-client): [`own_uid`], when the temporary directory is shared.
 fn shared_temp_uid(temp: &Path) -> Option<u32> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::os::unix::fs::PermissionsExt;
         let shared = std::fs::metadata(temp).is_ok_and(|m| m.permissions().mode() & 0o002 != 0);
         if !shared {
             return None;
         }
-        std::fs::metadata("/proc/self")
-            .ok()
-            .or_else(|| std::fs::metadata(std::env::var_os("HOME")?).ok())
-            .map(|m| m.uid())
+        own_uid()
     }
     #[cfg(not(unix))]
     {
@@ -110,11 +120,26 @@ fn current_endpoint() -> PathBuf {
     )
 }
 
+/// A Unix socket worth mistaking for the game: a real socket, owned by this user (or root) and
+/// not world-writable (`control::check_socket_file` in horizon-client, its client-side
+/// half). A game of an older version leaves its socket 0755 (0775 under a group umask), its
+/// umask: other users cannot write to that, so cannot connect either. A socket anyone can
+/// write to does not answer here, however a shared folder came to hold it.
+#[cfg(unix)]
+fn trusted_socket(path: &Path) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+    std::fs::symlink_metadata(path).is_ok_and(|meta| {
+        meta.file_type().is_socket()
+            && meta.permissions().mode() & 0o002 == 0
+            && (meta.uid() == 0 || own_uid().is_some_and(|uid| uid == meta.uid()))
+    })
+}
+
 /// Whether a game answers on an endpoint. The file alone says nothing: a crashed game leaves it.
 fn answers(path: &Path) -> bool {
     #[cfg(unix)]
     if path.extension().is_none_or(|e| e != "json") {
-        return std::os::unix::net::UnixStream::connect(path).is_ok();
+        return trusted_socket(path) && std::os::unix::net::UnixStream::connect(path).is_ok();
     }
     tcp_answers(path).unwrap_or(false)
 }
@@ -451,6 +476,26 @@ mod tests {
                 temp.join("horizon-control.json")
             );
         }
+    }
+
+    /// A socket anyone can write to is not this user's game, were it planted in a shared
+    /// folder at the endpoint; owner-only is the game's own bound socket.
+    #[cfg(unix)]
+    #[test]
+    fn a_world_writable_socket_is_not_the_game() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("sockmode");
+        let path = dir.join("game-control.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!answers(&path));
+        // An older game's socket under a group umask (0775) is still this user's own.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(answers(&path));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(answers(&path));
+        drop(_listener);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

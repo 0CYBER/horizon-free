@@ -190,11 +190,23 @@ fn launch_from(cwd: &Path, socket: &Path, args: &[String]) -> Result<Value, Valu
     horizon_client::control::check_path(socket).map_err(
         |e| json!({ "error": format!("--socket {}: {e}", socket.display()), "kind": "usage" }),
     )?;
-    if horizon_client::control::connect(socket).is_ok() {
-        return Err(json!({
-            "error": format!("a game is already listening on {}; quit it first or pass another --socket", socket.display()),
-            "kind": "connection",
-        }));
+    match horizon_client::control::connect(socket) {
+        Ok(_) => {
+            return Err(json!({
+                "error": format!("a game is already listening on {}; quit it first or pass another --socket", socket.display()),
+                "kind": "connection",
+            }));
+        }
+        // A trust failure (a socket another user could write to, or not this
+        // user's) is not "no running game": starting another game beside it
+        // would fight over the endpoint. Surface it instead.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(json!({
+                "error": format!("{}: {e}", socket.display()),
+                "kind": "connection",
+            }));
+        }
+        Err(_) => {}
     }
     let exe = std::env::current_exe().ok();
     let beside = exe.as_deref().and_then(Path::parent);
