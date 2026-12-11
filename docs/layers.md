@@ -628,6 +628,8 @@ fails when:
   by its name and signature hash, so the import positions after it may move, as may the record numbers of the types
   after one it brings in, as long as they keep their order. Every other forwarder stays as it was.
 
+A generated registration line for a new `crates/horizon-mod-api/src/parts/<name>.rs` module is accepted with that new source file.
+
 An additive API change may correct existing generated prose if `tools/mod_api_hook_notes_updates.txt` names the
 exact revision: `OLD_SHA256 NEW_SHA256 #ISSUE ## Heading`. Hash each section's UTF-8 text as returned by the
 checker's `note_sections` (include its heading but not trailing newline characters). The preamble, heading and
