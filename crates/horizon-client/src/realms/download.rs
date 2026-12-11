@@ -28,11 +28,11 @@ pub const SIZE_LIMIT: u64 = 5 * 1024 * 1024 * 1024;
 /// keeping a hostile link from filling the disk.
 pub const MAX_DOWNLOAD_BYTES: u64 = 4 * SIZE_LIMIT;
 
-/// Hard cap on the inflated bytes an extraction writes to the world folder, counted as they
-/// are written from the gzip stream (a tar header's declared size is not trusted). By the
-/// same reckoning as [`MAX_DOWNLOAD_BYTES`]: the upload packer refuses a world whose tar
-/// inflates past 5 GiB, so 4x that limit is generous for legitimate Realm worlds and bounds
-/// a small `.tar.gz` of zeros (a decompression bomb) to this many bytes before aborting.
+/// Hard cap on the total bytes inflated from a downloaded gzip archive, including tar headers,
+/// metadata, skipped entries, padding and files written to the world folder. By the same
+/// reckoning as [`MAX_DOWNLOAD_BYTES`]: the upload packer refuses a world whose tar inflates
+/// past 5 GiB, so 4x that limit is generous for legitimate Realm worlds and bounds a small
+/// `.tar.gz` of zeros (a decompression bomb) to this many bytes before aborting.
 pub const MAX_EXTRACTED_BYTES: u64 = 4 * SIZE_LIMIT;
 
 /// `FileDownload`'s `Duration.ofMinutes(2)` connect and response timeouts.
@@ -378,10 +378,10 @@ fn extract_into(
     on_extracting: impl FnOnce(),
 ) -> Result<PathBuf, DownloadError> {
     let file = File::open(archive).map_err(DownloadError::failed)?;
-    let mut tar = TarReader::new(flate2::read::GzDecoder::new(BufReader::new(file)));
-    let mut extracted: u64 = 0;
+    let decoder = flate2::read::GzDecoder::new(BufReader::new(file));
+    let mut tar = TarReader::new(CappedReader::new(decoder, cap));
     let mut on_extracting = Some(on_extracting);
-    while let Some(header) = tar.next().map_err(DownloadError::failed)? {
+    while let Some(header) = tar.next().map_err(download_error)? {
         if let Some(on_extracting) = on_extracting.take() {
             on_extracting();
         }
@@ -390,6 +390,7 @@ fn extract_into(
                 "Realms: an archive entry outside world/ was skipped: {}",
                 header.name
             );
+            tar.skip_entry(header.size).map_err(download_error)?;
             continue;
         };
         let destination = world.join(&relative);
@@ -398,19 +399,21 @@ fn extract_into(
                 "Realms: an archive entry climbing out of the world was skipped: {}",
                 header.name
             );
+            tar.skip_entry(header.size).map_err(download_error)?;
             continue;
         }
         if header.directory {
             fs::create_dir_all(&destination).map_err(DownloadError::failed)?;
-        } else {
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent).map_err(DownloadError::failed)?;
-            }
-            let mut out = File::create(&destination).map_err(DownloadError::failed)?;
-            tar.copy_contents_capped(header.size, &mut out, &mut extracted, cap)?;
+            tar.skip_entry(header.size).map_err(download_error)?;
+            continue;
         }
-        tar.skip_padding(header.size)
-            .map_err(DownloadError::failed)?;
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(DownloadError::failed)?;
+        }
+        let mut out = File::create(&destination).map_err(DownloadError::failed)?;
+        tar.copy_contents(header.size, &mut out)
+            .map_err(download_error)?;
+        tar.skip_padding(header.size).map_err(download_error)?;
     }
     // `validateAndCreateAccess`: a world holding a symbolic link is not renamed (vanilla
     // logs `Failed to download file`); the folder stays as extracted either way.
@@ -574,6 +577,63 @@ struct TarReader<R: Read> {
     inner: R,
 }
 
+/// A reader-level budget over the gzip stream. Keeping the budget below the tar parser makes
+/// every inflated byte count, including metadata and entries the extractor skips.
+struct CappedReader<R: Read> {
+    inner: R,
+    remaining: u64,
+}
+
+impl<R: Read> CappedReader<R> {
+    fn new(inner: R, cap: u64) -> Self {
+        Self {
+            inner,
+            remaining: cap,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct InflatedSizeExceeded;
+
+impl std::fmt::Display for InflatedSizeExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the inflated archive exceeds its size cap")
+    }
+}
+
+impl std::error::Error for InflatedSizeExceeded {}
+
+impl<R: Read> Read for CappedReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            let mut probe = [0u8; 1];
+            return match self.inner.read(&mut probe)? {
+                0 => Ok(0),
+                _ => Err(io::Error::other(InflatedSizeExceeded)),
+            };
+        }
+        let length = self.remaining.min(buffer.len() as u64) as usize;
+        let read = self.inner.read(&mut buffer[..length])?;
+        self.remaining -= read as u64;
+        Ok(read)
+    }
+}
+
+fn download_error(error: io::Error) -> DownloadError {
+    if error
+        .get_ref()
+        .is_some_and(|source| source.is::<InflatedSizeExceeded>())
+    {
+        DownloadError::TooLarge
+    } else {
+        DownloadError::failed(error)
+    }
+}
+
 impl<R: Read> TarReader<R> {
     fn new(inner: R) -> Self {
         Self { inner }
@@ -625,39 +685,31 @@ impl<R: Read> TarReader<R> {
         }
     }
 
-    /// The entry's contents, exactly `size` bytes, counting the inflated bytes actually
-    /// written into `extracted`: a chunk that would take the total past `cap` is not
-    /// written, and the copy stops with [`DownloadError::TooLarge`].
-    fn copy_contents_capped(
-        &mut self,
-        size: u64,
-        out: &mut impl Write,
-        extracted: &mut u64,
-        cap: u64,
-    ) -> Result<(), DownloadError> {
+    /// The entry's contents, exactly `size` bytes. The reader-level budget accounts for every
+    /// byte before this method sees it.
+    fn copy_contents(&mut self, size: u64, out: &mut impl Write) -> io::Result<()> {
         let mut remaining = size;
         let mut buffer = [0u8; 64 * 1024];
         while remaining > 0 {
             let want = remaining.min(buffer.len() as u64) as usize;
-            let read = self
-                .inner
-                .read(&mut buffer[..want])
-                .map_err(DownloadError::failed)?;
+            let read = self.inner.read(&mut buffer[..want])?;
             if read == 0 {
-                return Err(DownloadError::failed(io::Error::new(
+                return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
                     "the archive ended inside an entry",
-                )));
+                ));
             }
-            if extracted.saturating_add(read as u64) > cap {
-                return Err(DownloadError::TooLarge);
-            }
-            out.write_all(&buffer[..read])
-                .map_err(DownloadError::failed)?;
-            *extracted += read as u64;
+            out.write_all(&buffer[..read])?;
             remaining -= read as u64;
         }
         Ok(())
+    }
+
+    /// Drain an entry's contents and padding through the capped reader before it is skipped.
+    fn skip_entry(&mut self, size: u64) -> io::Result<()> {
+        let mut sink = io::sink();
+        self.copy_contents(size, &mut sink)?;
+        self.skip_padding(size)
     }
 
     /// The zero padding after the contents.
@@ -748,8 +800,11 @@ fn skip_padding(reader: &mut impl Read, size: u64) -> io::Result<()> {
 
 fn skip_data(reader: &mut impl Read, size: u64) -> io::Result<()> {
     let padding = (512 - (size % 512) as usize) % 512;
-    let copied = io::copy(&mut reader.take(size + padding as u64), &mut io::sink())?;
-    if copied != size + padding as u64 {
+    let total = size
+        .checked_add(padding as u64)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "tar entry size overflows"))?;
+    let copied = io::copy(&mut reader.take(total), &mut io::sink())?;
+    if copied != total {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "the archive ended inside an entry",
@@ -1048,6 +1103,63 @@ mod tests {
             write_test_header(&mut gz, name, 800, b'0');
             write_test_data(&mut gz, &vec![0u8; 800]);
         }
+        gz.write_all(&[0u8; 1024]).unwrap();
+        gz.finish().unwrap();
+        let saves = dir.join("saves");
+        assert_eq!(
+            extract_archive_capped(&archive, "Friends", &saves, 1024, || {}),
+            Err(DownloadError::TooLarge)
+        );
+        assert!(!saves.join("Friends").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A GNU global header is skipped before a regular entry is returned. Its inflated data
+    /// still consumes the archive budget and must fail through the same size error.
+    #[test]
+    fn a_large_global_header_is_counted_by_the_extracted_cap() {
+        let dir = scratch("extract-cap-global-header");
+        let archive = dir.join("global-header.tar.gz");
+        let file = File::create(&archive).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        write_test_header(&mut gz, "././GlobalHeader", 2048, b'g');
+        write_test_data(&mut gz, &vec![0u8; 2048]);
+        gz.write_all(&[0u8; 1024]).unwrap();
+        gz.finish().unwrap();
+        let saves = dir.join("saves");
+        assert_eq!(
+            extract_archive_capped(&archive, "Friends", &saves, 1024, || {}),
+            Err(DownloadError::TooLarge)
+        );
+        assert!(!saves.join("Friends").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Data belonging to an entry rejected by the path checks still consumes the archive budget.
+    #[test]
+    fn a_large_skipped_entry_is_counted_by_the_extracted_cap() {
+        let dir = scratch("extract-cap-skipped-entry");
+        let archive = dir.join("skipped-entry.tar.gz");
+        one_entry_archive(&archive, "../skipped.bin", &vec![0u8; 2048]);
+        let saves = dir.join("saves");
+        assert_eq!(
+            extract_archive_capped(&archive, "Friends", &saves, 1024, || {}),
+            Err(DownloadError::TooLarge)
+        );
+        assert!(!saves.join("Friends").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Directory entries may carry data in a crafted tar and it must be drained through the
+    /// same reader-level budget as file entries.
+    #[test]
+    fn a_directory_payload_is_counted_by_the_extracted_cap() {
+        let dir = scratch("extract-cap-directory-payload");
+        let archive = dir.join("directory-payload.tar.gz");
+        let file = File::create(&archive).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        write_test_header(&mut gz, "world/dir", 2048, b'5');
+        write_test_data(&mut gz, &vec![0u8; 2048]);
         gz.write_all(&[0u8; 1024]).unwrap();
         gz.finish().unwrap();
         let saves = dir.join("saves");
