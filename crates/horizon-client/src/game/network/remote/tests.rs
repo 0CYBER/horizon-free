@@ -5369,7 +5369,7 @@ fn leaving_a_realm_returns_to_realms_and_a_server_to_its_list() {
 #[test]
 #[ignore = "daily"]
 fn a_servers_mannequin_is_drawn_in_its_pose() {
-    use super::super::{Game, execution_role::ExecutionRole, native_entity_refs::tests::with_game};
+    use super::super::{execution_role::ExecutionRole, native_entity_refs::tests::with_game};
     use horizon_client::pose::Pose;
     use horizon_protocol::{
         entity_data::{Value, serializer},
@@ -5412,6 +5412,91 @@ fn a_servers_mannequin_is_drawn_in_its_pose() {
         assert_eq!(mannequin(game).extra.swim.amount(1.0), 1.0, "swum forward");
     });
 }
+#[test]
+#[ignore = "daily"]
+fn npc_skin_survives_same_frame_player_info_remove_and_respawn_clears_weather() {
+    use super::super::{execution_role::ExecutionRole, native_entity_refs::tests::with_game};
+    use horizon_client::skins::Textures;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    with_game(|game| {
+        game.options.execution_role = ExecutionRole::Client;
+        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+        game.connect_local(client, "npc-weather-client").unwrap();
+
+        let npc_uuid: u128 = 0x1234_5678_9abc_def0_1234_5678_9abc_def0;
+        let tex = Textures {
+            skin: Some("skins/npc".into()),
+            slim: true,
+            ..Textures::default()
+        };
+        game.remote
+            .as_mut()
+            .unwrap()
+            .skin_textures
+            .insert(npc_uuid, tex.clone());
+
+        let player_kind = game
+            .remote
+            .as_ref()
+            .unwrap()
+            .builtin
+            .get("minecraft:entity_type")
+            .unwrap()
+            .id("minecraft:player")
+            .unwrap();
+        game.handle_packet(C::AddEntity(play::AddEntity {
+            id: 901,
+            uuid: npc_uuid,
+            kind: player_kind,
+            position: [1.0, 64.0, 1.0],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        }))
+        .unwrap();
+        game.handle_packet(C::PlayerInfoRemove(play::PlayerInfoRemove {
+            uuids: vec![npc_uuid],
+        }))
+        .unwrap();
+        assert_eq!(
+            game.remote
+                .as_ref()
+                .unwrap()
+                .level_player_textures
+                .get(&901),
+            Some(&tex)
+        );
+
+        // Cross-dimension respawn clears rain/thunder weather.
+        game.world.weather.raining = true;
+        game.world.weather.thundering = true;
+        game.world.weather.rain_level = (1.0, 1.0);
+        game.world.weather.thunder_level = (1.0, 1.0);
+        game.handle_packet(C::Respawn(play::Respawn {
+            spawn: play::SpawnInfo {
+                dimension_type: 1,
+                dimension: "minecraft:the_nether".into(),
+                seed: 123,
+                game_type: 0,
+                previous_game_type: None,
+                debug: false,
+                flat: false,
+                last_death: None,
+                portal_cooldown: 0,
+                sea_level: 63,
+            },
+            keep: 0,
+        }))
+        .unwrap();
+        assert!(!game.world.weather.raining);
+        assert!(!game.world.weather.thundering);
+        assert_eq!(game.world.weather.rain_level, (0.0, 0.0));
+        assert_eq!(game.world.weather.thunder_level, (0.0, 0.0));
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn open_screen_replacement_clears_station_and_separates_container_state_ids() {

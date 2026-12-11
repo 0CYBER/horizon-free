@@ -311,8 +311,7 @@ impl Game<'_> {
             self.send_pack_status(p.id, action::INVALID_URL);
             return;
         }
-        let setting = self.server_setting();
-        let prompt = Prompt::for_server(setting);
+        let prompt = self.server_packs.packs.prompt();
         if prompt != Prompt::Pending && (!p.required || prompt != Prompt::Declined) {
             self.server_packs
                 .packs
@@ -353,16 +352,6 @@ impl Game<'_> {
             Some(id) => self.server_packs.packs.pop(id),
             None => self.server_packs.packs.pop_all(),
         }
-    }
-    /// The joined server's entry in the server list: its `acceptTextures`.
-    fn server_setting(&self) -> Option<bool> {
-        let address = self.server_packs.address.as_deref()?;
-        let (shown, hidden) = servers::load_all(&multiplayer::servers_file(&saves()));
-        shown
-            .into_iter()
-            .chain(hidden)
-            .find(|s| s.ip == address)?
-            .accept_textures
     }
     fn send_pack_status(&self, id: u128, status: i32) {
         if let Some(r) = &self.remote {
@@ -887,5 +876,52 @@ mod tests {
         ] {
             assert_eq!(human_readable(bytes), text, "{bytes}");
         }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn pack_push_honors_session_prompt_and_replaces_open_prompt_from_latest_push() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use horizon_core::nbt::Tag;
+        use horizon_protocol::packets::configuration::ResourcePackPush;
+
+        with_game(|game| {
+            // Direct connect: no servers.dat entry (`address == None`).
+            game.server_packs_connect_for(Some("127.0.0.1:25565"), ("Player".into(), 1), false);
+            assert!(game.server_packs.address.is_none());
+
+            // Pushing a replacement pack updates `required` and `prompt` from the latest push
+            // (matching vanilla's `PackConfirmScreen.update`).
+            game.handle_pack_push(ResourcePackPush {
+                id: 1,
+                url: "https://example.com/a.zip".into(),
+                hash: "0".repeat(40),
+                required: true,
+                prompt: Some(Tag::String("First".into())),
+            });
+            game.handle_pack_push(ResourcePackPush {
+                id: 2,
+                url: "https://example.com/b.zip".into(),
+                hash: "1".repeat(40),
+                required: false,
+                prompt: None,
+            });
+            let open = game.server_packs.prompt.as_ref().unwrap();
+            assert!(!open.required);
+            assert!(open.prompt.is_none());
+
+            // Accepting once sets session prompt to Allowed; a subsequent push auto-accepts
+            // even when `address` is None.
+            game.server_packs.prompt = None;
+            game.server_packs.packs.allow();
+            game.handle_pack_push(ResourcePackPush {
+                id: 3,
+                url: "https://example.com/c.zip".into(),
+                hash: "2".repeat(40),
+                required: false,
+                prompt: None,
+            });
+            assert!(game.server_packs.prompt.is_none());
+        });
     }
 }

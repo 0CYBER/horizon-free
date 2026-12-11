@@ -254,6 +254,7 @@ horizon-client game::remote::interaction_event_tests::mapping_press_tests::openi
 horizon-client game::remote::interaction_event_tests::mapping_press_tests::the_host_presses_by_name_and_refuses_the_others lib daily resources
 horizon-client game::remote::interaction_event_tests::predicted_use_tests::native_client_prediction_owns_the_hand_loop lib daily game-boot
 horizon-client game::remote::interaction_event_tests::predicted_use_tests::wasm_client_prediction_owns_the_hand_loop lib daily wasm-fixture
+horizon-client game::remote::tests::npc_skin_survives_same_frame_player_info_remove_and_respawn_clears_weather lib daily game-boot
 horizon-client game::remote::tests::mannequin_resolves_profile_texture_and_slim_model_overrides lib daily game-boot
 horizon-client game::remote::tests::open_screen_replacement_clears_station_and_separates_container_state_ids lib daily game-boot
 horizon-client game::remote::tests::predicted_block_notice_tests::applied_placement_carries_predicted_true lib daily game-boot
@@ -274,6 +275,7 @@ horizon-client game::remote_vehicles::creative_flight_tests::ctrl_pick_with_incl
 horizon-client game::runtime_levels_tests::a_level_the_player_left_in_single_player_still_unloads_and_deletes lib daily resources
 horizon-client game::screen_render_phase_tests::chest_render_phases_cover_panel_but_preserve_items_tooltips_and_carried_stack lib daily resources # HORIZON_TEST_RESOURCES and software Vulkan required.
 horizon-client game::screen_render_phase_tests::title_post_hook_draws_a_packaged_wide_gui_sprite_before_world_open lib daily resources
+horizon-client game::server_packs::tests::pack_push_honors_session_prompt_and_replaces_open_prompt_from_latest_push lib daily game-boot
 horizon-client game::server_reload::tests::datapack_publication_tests::data_map_first_open_uses_staged_membership lib daily game-boot
 horizon-client game::server_reload::tests::datapack_publication_tests::data_map_later_enabled_layer_uses_staged_membership lib daily game-boot
 horizon-client game::server_reload::tests::datapack_publication_tests::data_map_reload_add_uses_staged_membership lib daily game-boot
