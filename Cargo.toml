@@ -12,6 +12,7 @@ members = [
     "crates/horizon-official",
     "crates/horizon-heartbeat",
     "crates/horizon-name-tag",
+    "crates/horizon-pregen",
 
     "crates/horizon-core",
     "crates/horizon-platform",
