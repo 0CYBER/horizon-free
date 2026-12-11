@@ -1,5 +1,5 @@
 use super::budget::{BudgetedWrite, Reservation};
-use super::dir::{ExportDestination, Staging};
+use super::dir::{ExportDestination, StagedFile, Staging};
 use super::process::EncoderChild;
 use super::{ByteBudget, DirError, EncoderConfig, ExportFolder, ExportSpec, Progress};
 use crate::gfx::FRAME_EXPORT_STALL_TIMEOUT;
@@ -238,8 +238,8 @@ impl EncoderPipe {
     ) -> Result<(T, Self), EncoderStartError> {
         let folder_error = EncoderStartError::Folder;
         let video_name = format!("video.{}", config.container);
-        let mut log = staging.create_new("encoder.log").map_err(folder_error)?;
-        let mut output = staging.create_new(&video_name).map_err(folder_error)?;
+        let log = staging.create_new("encoder.log").map_err(folder_error)?;
+        let output = staging.create_new(&video_name).map_err(folder_error)?;
         let muxer = match config.container {
             "mkv" => "matroska",
             other => other,
@@ -266,12 +266,26 @@ impl EncoderPipe {
             size,
             budget: None,
         };
-        // The take is claimed only after launch. Publish files individually so
-        // Windows can keep the encoder's handles open without moving their directory.
+        let folder = Self::claim_and_publish(log, output, destination)?;
+        Ok((folder, pipe))
+    }
+
+    /// Claim the destination and publish the staged log and output into it.
+    ///
+    /// Callers launch the encoder first, so a failed launch neither claims
+    /// the take nor commits its charge. Publish files individually so
+    /// Windows can keep the encoder's handles open without moving their
+    /// directory.
+    fn claim_and_publish<T: Borrow<ExportFolder>>(
+        mut log: StagedFile<'_>,
+        mut output: StagedFile<'_>,
+        destination: impl FnOnce() -> Result<T, EncoderStartError>,
+    ) -> Result<T, EncoderStartError> {
+        let folder_error = EncoderStartError::Folder;
         let folder = destination()?;
         log.publish_to(folder.borrow()).map_err(folder_error)?;
         output.publish_to(folder.borrow()).map_err(folder_error)?;
-        Ok((folder, pipe))
+        Ok(folder)
     }
 
     fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
@@ -567,31 +581,31 @@ mod tests {
     #[test]
     fn an_encoder_loses_a_take_name_claimed_after_preflight() {
         let game = tempfile::tempdir().unwrap();
-        let config = encoder_fixture(game.path(), SUPPORTS_FD, "exec cat", "");
         let destination = ExportDestination::open(game.path(), "take").unwrap();
         destination.check_absent().unwrap();
         let staging = destination.stage().unwrap();
+        let log = staging.create_new("encoder.log").unwrap();
+        let output = staging.create_new("video.mp4").unwrap();
         let budget = ByteBudget::new(1 << 20);
         let charge = budget.reserve(1 << 20).unwrap();
 
-        let result = EncoderPipe::spawn_staged(
-            &staging,
-            &config,
-            [16, 16],
-            (30, 1),
-            Duration::from_secs(5),
-            || {
-                let winner = ExportFolder::create(game.path(), "take").unwrap();
-                fs::write(winner.path().join("video.mp4"), b"existing video").unwrap();
-                destination
-                    .create(Some(charge))
-                    .map_err(EncoderStartError::Destination)
-            },
-        );
-        assert!(matches!(
-            result,
-            Err(EncoderStartError::Destination(DirError::Exists))
-        ));
+        // Claim the take without launching an encoder. Launching spawns a
+        // process and a supervisor thread before the claim, and a transient
+        // spawn failure under load returned an encoder error before the
+        // claim was attempted, flaking the assertion below. The full spawn
+        // path stays covered by the other spawn tests; this isolates the claim.
+        let result = EncoderPipe::claim_and_publish(log, output, || {
+            let winner = ExportFolder::create(game.path(), "take").unwrap();
+            fs::write(winner.path().join("video.mp4"), b"existing video").unwrap();
+            destination
+                .create(Some(charge))
+                .map_err(EncoderStartError::Destination)
+        });
+        match result {
+            Err(EncoderStartError::Destination(DirError::Exists)) => {}
+            Err(error) => panic!("the claimed name must be reported taken, got {error:?}"),
+            Ok(_) => panic!("the claimed name must be reported taken, got Ok"),
+        }
         assert!(budget.fits(1 << 20));
         drop(staging);
 
@@ -608,30 +622,26 @@ mod tests {
     #[test]
     fn a_claimed_take_stays_charged_when_output_publication_fails() {
         let game = tempfile::tempdir().unwrap();
-        let config = encoder_fixture(game.path(), SUPPORTS_FD, "exec cat", "");
         let destination = ExportDestination::open(game.path(), "take").unwrap();
         let staging = destination.stage().unwrap();
+        let log = staging.create_new("encoder.log").unwrap();
+        let output = staging.create_new("video.mp4").unwrap();
         let budget = ByteBudget::new(1 << 20);
         let charge = budget.reserve(1 << 20).unwrap();
 
-        let result = EncoderPipe::spawn_staged(
-            &staging,
-            &config,
-            [16, 16],
-            (30, 1),
-            Duration::from_secs(5),
-            || {
-                let folder = destination
-                    .create(Some(charge))
-                    .map_err(EncoderStartError::Destination)?;
-                folder
-                    .create_new("video.mp4")
-                    .unwrap()
-                    .write_all(b"existing video")
-                    .unwrap();
-                Ok(folder)
-            },
-        );
+        // Exercise the claim and publication step directly, as in the test
+        // above, so no encoder process or thread spawn can fail first.
+        let result = EncoderPipe::claim_and_publish(log, output, || {
+            let folder = destination
+                .create(Some(charge))
+                .map_err(EncoderStartError::Destination)?;
+            folder
+                .create_new("video.mp4")
+                .unwrap()
+                .write_all(b"existing video")
+                .unwrap();
+            Ok(folder)
+        });
         assert!(
             matches!(result, Err(EncoderStartError::Folder(err)) if err.kind() == io::ErrorKind::AlreadyExists)
         );
