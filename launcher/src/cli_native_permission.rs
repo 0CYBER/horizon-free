@@ -3,6 +3,8 @@ use super::*;
 pub(super) fn native_permission(trust: bool) -> Result<(), String> {
     if trust {
         backend::Settings::load().allow_native_mods()?;
+        // This invocation's explicit trust, bound to the mods it builds as they stand.
+        native_mods::trust_native_code();
     }
     native_mods::require_consent().map_err(String::from)
 }

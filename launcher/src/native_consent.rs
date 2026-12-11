@@ -4,10 +4,13 @@ use horizon_launcher::{
     browser::{installed::Entry, java},
     github_mods::Resolved,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(super) enum PendingConsent {
-    Build(Vec<String>),
+    /// Consent to build the named mods in `home`: the instance the build was asked for,
+    /// carried with the request so allowing or cancelling can never land on the instance
+    /// selected by the time the prompt is answered.
+    Build(Vec<String>, PathBuf),
     Toggle(Entry),
     Install(crate::mods_page::InstallRequest),
     Github(Resolved, Option<String>),
@@ -17,7 +20,7 @@ pub(super) enum PendingConsent {
 impl PendingConsent {
     pub(super) fn name(&self) -> String {
         match self {
-            Self::Build(ids) => ids.join(", "),
+            Self::Build(ids, _) => ids.join(", "),
             Self::Toggle(entry) => entry.title.clone(),
             Self::Install(request) => request.item().1.to_owned(),
             Self::Local(id) => id.clone(),
@@ -42,15 +45,48 @@ pub(super) fn resolve(
         if !supported {
             return Err(crate::i18n::tr("Unavailable on this platform").into());
         }
-        settings.allow_native_mods()?;
+        // Consent binds to the named mods as they now stand, where their files can be read
+        // here: a build's mods, a turned-on mod. An install being consented to is recorded
+        // when its build is asked about, once it is on disk.
+        let consented = pending
+            .as_ref()
+            .map_or_else(Vec::new, |action| match action {
+                PendingConsent::Build(ids, build_home) => {
+                    horizon_launcher::native_status::enabled_consents(build_home)
+                        .into_iter()
+                        .filter(|(id, digest)| ids.contains(id) && digest.is_some())
+                        .map(|(id, digest)| (id, digest.expect("filtered above")))
+                        .collect()
+                }
+                PendingConsent::Toggle(entry) => horizon_launcher::browser::horizon::mod_id(entry)
+                    .and_then(|id| {
+                        horizon_launcher::native_status::digest_of_archive(&home.join(&entry.file))
+                            .map(|digest| (id.to_owned(), digest))
+                    })
+                    .into_iter()
+                    .collect(),
+                PendingConsent::Local(id) => {
+                    horizon_launcher::native_status::digest_of_mod(home, id)
+                        .map(|digest| (id.clone(), digest))
+                        .into_iter()
+                        .collect()
+                }
+                PendingConsent::Install(..) | PendingConsent::Github(..) => Vec::new(),
+            });
+        if consented.is_empty() {
+            settings.allow_native_mods()?;
+        } else {
+            settings.record_native_mod_consents(&consented)?;
+        }
         return Ok(pending.take());
     }
     if let Some(action) = pending.take() {
         match action {
-            PendingConsent::Build(ids) => {
-                // One rewrite: a failure can never leave some declined mods on.
+            PendingConsent::Build(ids, build_home) => {
+                // One rewrite, in the build's own instance: a failure can never leave some
+                // declined mods on, and none in another instance is turned off.
                 let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-                java::set_all_enabled(home, &ids, false)?;
+                java::set_all_enabled(&build_home, &ids, false)?;
             }
             PendingConsent::Toggle(entry) => {
                 if let Some(id) = horizon_launcher::browser::horizon::mod_id(&entry) {
@@ -100,10 +136,10 @@ mod tests {
         java::set_enabled(home.path(), "sample", true).unwrap();
         java::set_enabled(home.path(), "second", true).unwrap();
         java::set_enabled(home.path(), "unrelated", true).unwrap();
-        let mut pending = Some(PendingConsent::Build(vec![
-            "sample".into(),
-            "second".into(),
-        ]));
+        let mut pending = Some(PendingConsent::Build(
+            vec!["sample".into(), "second".into()],
+            home.path().to_path_buf(),
+        ));
         resolve(&mut pending, false, true, &mut settings, home.path()).unwrap();
         assert!(
             !java::is_enabled(home.path(), "sample") && !java::is_enabled(home.path(), "second"),

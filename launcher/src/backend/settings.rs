@@ -169,6 +169,17 @@ pub struct Settings {
     /// First-use native code permission for this launcher install, Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_mods_allowed_at: Option<u64>,
+    /// Per-mod native code consent: mod id to the digests of the mod's files the player
+    /// allowed ([`crate::native_status::enabled`]'s digest). Several digests per id, because
+    /// two profiles can enable different versions of the same mod, and the migration
+    /// grandfathers each as it stands. A native mod whose id is absent here, or whose digest
+    /// is not recorded for it, was never consented to as it now stands.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub native_mod_consents: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Whether the one-time migration from the global `native_mods_allowed_at` ran: it
+    /// grandfathered the mods then turned on (see `native_status::migrate_native_consents`).
+    #[serde(default)]
+    pub native_consents_migrated: bool,
     /// Managed cache limit in GiB (unset: 25; zero: no automatic cleanup). Player data isn't cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_limit_gib: Option<u64>,
@@ -200,6 +211,59 @@ impl Settings {
                 .as_secs(),
         );
         self.save()
+    }
+
+    /// Whether the player consented to native mod `id` as it now stands: the recorded digest
+    /// of its files is exactly `digest`.
+    pub fn native_mod_consented(&self, id: &str, digest: &str) -> bool {
+        self.native_mod_consents
+            .get(id)
+            .is_some_and(|d| d.contains(digest))
+    }
+
+    /// The ids among `mods` (`id`, file digest) the player never consented to as they now
+    /// stand: a new id, or an id whose recorded digest is another mod's.
+    pub fn unconsented_native_mods(&self, mods: &[(String, String)]) -> Vec<String> {
+        mods.iter()
+            .filter(|(id, digest)| !self.native_mod_consented(id, digest))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Record consent to each of `mods` (`id`, file digest) as it now stands, and the global
+    /// first-use permission with it; saved before returning.
+    pub fn record_native_mod_consents(&mut self, mods: &[(String, String)]) -> Result<(), String> {
+        if self.native_mods_allowed_at.is_none() {
+            self.native_mods_allowed_at = Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|error| error.to_string())?
+                    .as_secs(),
+            );
+        }
+        for (id, digest) in mods {
+            self.native_mod_consents
+                .entry(id.clone())
+                .or_default()
+                .insert(digest.clone());
+        }
+        self.native_consents_migrated = true;
+        self.save()
+    }
+
+    /// Grandfather `mods` (`id`, file digest) on the migration from the global permission:
+    /// each is recorded as consented as it now stands, but only when that permission was
+    /// already granted. Marks the migration done either way; the caller saves.
+    pub fn grandfather_native_mods(&mut self, mods: &[(String, String)]) {
+        if self.native_mods_allowed_at.is_some() {
+            for (id, digest) in mods {
+                self.native_mod_consents
+                    .entry(id.clone())
+                    .or_default()
+                    .insert(digest.clone());
+            }
+        }
+        self.native_consents_migrated = true;
     }
 
     /// The saved settings. Only reads: a file from before `following` is migrated in memory
@@ -428,5 +492,78 @@ impl Settings {
             return Err(format!("{}: {e}", path.display()));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_consents(allowed: bool, consents: &[(&str, &str)]) -> Settings {
+        let mut native_mod_consents: std::collections::BTreeMap<
+            String,
+            std::collections::BTreeSet<String>,
+        > = std::collections::BTreeMap::new();
+        for (id, digest) in consents {
+            native_mod_consents
+                .entry(id.to_string())
+                .or_default()
+                .insert(digest.to_string());
+        }
+        Settings {
+            native_mods_allowed_at: allowed.then_some(1),
+            native_mod_consents,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn consent_binds_to_the_mod_as_it_now_stands() {
+        let settings = with_consents(true, &[("maps", "aaa"), ("hud", "bbb")]);
+        // Consented mods build silently: neither is named.
+        assert!(settings
+            .unconsented_native_mods(&[("maps".into(), "aaa".into()), ("hud".into(), "bbb".into())])
+            .is_empty());
+        // A new mod id was never consented to, however the global permission stands.
+        assert_eq!(
+            settings.unconsented_native_mods(&[("sneaky".into(), "ccc".into())]),
+            ["sneaky"]
+        );
+        // A changed mod (same id, another digest) is consented to no longer.
+        assert_eq!(
+            settings.unconsented_native_mods(&[("maps".into(), "changed".into())]),
+            ["maps"]
+        );
+        // And with no global permission at all, even a recorded digest alone is not
+        // consent to build: recording is what grants, and these checks read it directly.
+        assert!(!with_consents(false, &[]).native_mod_consented("maps", "aaa"));
+    }
+
+    #[test]
+    fn grandfathering_on_migration_covers_only_mods_turned_on_under_global_permission() {
+        // Granted long ago, nothing recorded yet: the mods turned on at migration are
+        // recorded as they stand, silently.
+        let mut migrated = with_consents(true, &[]);
+        migrated.grandfather_native_mods(&[("maps".into(), "aaa".into())]);
+        assert!(migrated.native_consents_migrated);
+        assert!(migrated.native_mod_consented("maps", "aaa"));
+        assert!(migrated
+            .unconsented_native_mods(&[("maps".into(), "aaa".into())])
+            .is_empty());
+        // Two profiles enabling different versions of one mod: both digests are kept.
+        let mut both = with_consents(true, &[]);
+        both.grandfather_native_mods(&[
+            ("maps".into(), "aaa".into()),
+            ("maps".into(), "bbb".into()),
+        ]);
+        assert!(both.native_mod_consented("maps", "aaa"));
+        assert!(both.native_mod_consented("maps", "bbb"));
+        assert!(!both.native_mod_consented("maps", "ccc"));
+        // Never granted globally: nothing is grandfathered, but the migration still ran,
+        // so a mod turned on later is not grandfathered either.
+        let mut never = with_consents(false, &[]);
+        never.grandfather_native_mods(&[("maps".into(), "aaa".into())]);
+        assert!(never.native_consents_migrated);
+        assert!(!never.native_mod_consented("maps", "aaa"));
     }
 }

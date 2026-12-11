@@ -306,12 +306,33 @@ impl Launcher {
 
     pub(crate) fn request_native_build_consent(&mut self) {
         self.native_consent_build = None;
-        self.pending_consent = Some(PendingConsent::Build(
-            native_status::enabled(&self.mods.home())
+        let home = self.mods.home();
+        // A mod that cannot be read has no digest to consent to: asking would loop (allow
+        // records nothing for it, the next ask names it again), so report it instead, as a
+        // build that reached staging always did.
+        let unreadable = native_status::unreadable_enabled(&home);
+        if !unreadable.is_empty() {
+            self.native_error = Some(
+                trf(
+                    "These native mods can't be read, so they can't be allowed: {mods}. \
+                     Remove or reinstall them, then build again.",
+                    &[("mods", &unreadable.join(", "))],
+                )
+                .to_string(),
+            );
+            return;
+        }
+        // Name the mods never consented to as they now stand; a build refused for having
+        // no permission at all has every enabled mod in that set. None left (a stale call)
+        // names them all, as before.
+        let mut ids = native_status::unconsented_enabled(&self.settings, &home);
+        if ids.is_empty() {
+            ids = native_status::enabled(&home)
                 .into_iter()
                 .map(|(id, _, _)| id)
-                .collect(),
-        ));
+                .collect();
+        }
+        self.pending_consent = Some(PendingConsent::Build(ids, home));
     }
 
     /// Cancel and Escape share the transition; neither can execute a pending action.
@@ -339,7 +360,7 @@ impl Launcher {
             .as_ref()
             .map(PendingConsent::name)
             .filter(|name| !name.is_empty());
-        let build = matches!(self.pending_consent, Some(PendingConsent::Build(_)));
+        let build = matches!(self.pending_consent, Some(PendingConsent::Build(..)));
         let bytes = horizon_launcher::rust_toolchain::host().map(|host| host.download_bytes());
         let size = bytes
             .map(storage::format_bytes)
@@ -373,7 +394,7 @@ impl Launcher {
                         match native_consent::resolve(&mut this.pending_consent, true, true, &mut this.settings, &this.mods.home()) {
                             Err(error) => this.consent_error = Some(error),
                             Ok(Some(action)) => { this.consent_error = None; this.storage_revoke_error = None; match action {
-                                PendingConsent::Build(_) => {
+                                PendingConsent::Build(..) => {
                                     let (base, back_up) = this.native_consent_build.take().unwrap_or_default();
                                     this.build_native_on(base, back_up)
                                 }

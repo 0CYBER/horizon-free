@@ -28,6 +28,11 @@ pub struct Installed {
     pub sha256: String,
     /// The pack's mods: `id version`.
     pub mods: Vec<String>,
+    /// Native mods the pack turns on but the player never consented to as they now stand,
+    /// left off instead: names (`Installed::name`s of the mods), until allowing them at a
+    /// build (or turning one on) consents to it by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_off: Vec<String>,
     #[serde(skip)]
     pub work: PathBuf,
 }
@@ -159,7 +164,12 @@ fn install_version_in(
     // page; a mod this version adds starts at the pack's `on`. `install_version` turns a mod
     // on, so the choice is read before it and written back after.
     let before = read(work).map(|p| p.mods).unwrap_or_default();
+    // The one-time native-consent migration runs before this install turns anything on:
+    // mods already enabled are grandfathered, the ones this pack brings are not.
+    crate::native_status::migrate_native_consents_on_disk()?;
+    let consents = crate::backend::Settings::load();
     let mut mods = Vec::new();
+    let mut held_off = Vec::new();
     for m in &pack.manifest.mods {
         let found = index
             .project(&m.id)
@@ -174,8 +184,20 @@ fn install_version_in(
             .iter()
             .any(|s| s.split(' ').next() == Some(m.id.as_str()))
             .then(|| java::is_enabled(&home, &m.id));
-        install_version(index, files, mp, mv, &home, progress)?;
-        java::set_enabled(&home, &m.id, was.unwrap_or(m.on))?;
+        let entry = install_version(index, files, mp, mv, &home, progress)?;
+        let on = was.unwrap_or(m.on);
+        // A native mod is code the player runs with their rights: the pack's `on` only
+        // turns it on when they already consented to it as it now stands (its file digest,
+        // the signed index's SHA-256 above having checked the file). Otherwise it installs
+        // off, named in the record: allowing it asks by name at its build.
+        let held = on
+            && mp.kind == idx::Kind::NativeMod
+            && !crate::native_status::digest_of_archive(&home.join(&entry.file))
+                .is_some_and(|digest| consents.native_mod_consented(&mp.id, &digest));
+        if held {
+            held_off.push(mp.name.clone());
+        }
+        java::set_enabled(&home, &m.id, on && !held)?;
         mods.push(format!("{} {}", m.id, m.version));
     }
     // Settings once: the player's own changes to the profile stay on updates.
@@ -190,6 +212,7 @@ fn install_version_in(
         version: v.version.clone(),
         sha256: v.file.sha256.clone(),
         mods,
+        held_off,
         work: work.to_path_buf(),
     };
     let manifest = work.join(RECORD);
@@ -950,6 +973,99 @@ mod tests {
         let e = install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap_err();
         assert!(e.contains("taken down: Test."), "{e}");
         assert!(!packs.join("cozy").exists(), "nothing left behind");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A local registry whose one mod is a native mod the pack turns on: `sneaky`, a native
+    /// bundle built here, in the `cozy` pack at the index's own SHA-256.
+    fn native_registry(dir: &Path) -> Index {
+        let hmod = dir.join("sneaky-0.1.0.hmod");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&hmod).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        zip.start_file("horizon-mod.toml", o).unwrap();
+        write!(
+            zip,
+            "id = \"sneaky\"\nname = \"Sneaky\"\nversion = \"0.1.0\"\napi = \"0.2\"\n\
+             capabilities = [\"registries\"]\n\
+             [native]\ngame = \"26.3\"\nhorizon = \"{}\"\nmixins = \"{}\"\n",
+            "a".repeat(40),
+            "b".repeat(40)
+        )
+        .unwrap();
+        zip.start_file("Cargo.toml", o).unwrap();
+        zip.write_all(
+            b"[package]\nname = \"sneaky\"\nversion = \"0.1.0\"\n[dependencies]\nhorizon-client = \"0.1\"\n",
+        )
+        .unwrap();
+        zip.start_file("src/lib.rs", o).unwrap();
+        zip.write_all(b"fn hook() {}\n").unwrap();
+        zip.finish().unwrap();
+        let hmod_sha = idx::sha256_file(&hmod).unwrap();
+        let hpack = dir.join("cozy-1.0.0.hpack");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&hpack).unwrap());
+        zip.start_file("horizon-modpack.toml", o).unwrap();
+        write!(
+            zip,
+            "format = 1\nid = \"cozy\"\nname = \"Cozy\"\nversion = \"1.0.0\"\ngame = \"26.3\"\n\
+             [[mods]]\nid = \"sneaky\"\nversion = \"0.1.0\"\nsha256 = \"{hmod_sha}\"\non = true\n"
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        let size = |p: &Path| fs::metadata(p).unwrap().len();
+        let url = |p: &Path| {
+            let path = p.display().to_string().replace('\\', "/");
+            if path.starts_with('/') {
+                path
+            } else {
+                format!("/{path}")
+            }
+        };
+        let file = |p: &Path, name: &str, sha: &str| {
+            serde_json::json!({
+                "name": name, "url": format!("file://{}", url(p)), "size": size(p), "sha256": sha,
+            })
+        };
+        let text = serde_json::json!({
+            "schema": 1,
+            "projects": [
+                {"id": "sneaky", "kind": "native-mod", "name": "Sneaky", "summary": "", "license": "MIT",
+                 "source": "https://x.test", "versions": [{"version": "0.1.0",
+                 "api": format!("native-1/{}/{}", "a".repeat(40), "b".repeat(40)),
+                 "game": "26.3",
+                 "file": file(&hmod, "sneaky-0.1.0.hmod", &hmod_sha)}]},
+                {"id": "cozy", "kind": "modpack", "name": "Cozy", "summary": "", "license": "MIT",
+                 "source": "https://x.test", "versions": [{"version": "1.0.0", "api": "1", "game": "26.3",
+                 "requires": [{"id": "sneaky", "version": "0.1.0", "sha256": hmod_sha}],
+                 "file": file(&hpack, "cozy-1.0.0.hpack", &idx::sha256_file(&hpack).unwrap())}]},
+            ],
+        })
+        .to_string();
+        Index::parse_local(&text).unwrap()
+    }
+
+    /// A pack turns its mods on — but a native mod the player never consented to as it now
+    /// stands installs off, named in the record, rather than on under an earlier global
+    /// grant: allowing it asks by name at its build. A mod the pack itself turns off is
+    /// not held off; it is simply off.
+    #[test]
+    fn a_pack_leaves_an_unconsented_native_mod_off() {
+        let dir = scratch("native-held-off");
+        let index = native_registry(&dir);
+        let packs = dir.join("horizon-packs");
+        let pack = install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap();
+        assert_eq!(pack.mods, ["sneaky 0.1.0"]);
+        assert_eq!(pack.held_off, ["Sneaky"]);
+        let home = home(&pack.work);
+        assert!(
+            home.join("horizon-native-mods/sneaky.hmod").is_file(),
+            "the signed-index-checked file installed"
+        );
+        assert!(
+            !java::is_enabled(&home, "sneaky"),
+            "never consented to: off, not on under the pack's word"
+        );
+        // The record on disk says the same.
+        assert_eq!(read_record(&pack.work).unwrap().held_off, ["Sneaky"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 

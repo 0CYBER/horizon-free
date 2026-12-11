@@ -413,15 +413,14 @@ impl Launcher {
                 let _ = self.tx.send(Msg::NativeRegistryConsent(inventory, reply));
             }
             ("trust", "generic") => {
-                self.pending_consent = Some(PendingConsent::Build(Vec::new()));
+                self.pending_consent = Some(PendingConsent::Build(Vec::new(), self.mods.home()));
             }
             ("trust", _) => {
                 // Every switched-on native mod, as the real request names them.
-                self.pending_consent = Some(PendingConsent::Build(vec![
-                    "fast-ore".into(),
-                    "greeter".into(),
-                    "hitbox-plus".into(),
-                ]));
+                self.pending_consent = Some(PendingConsent::Build(
+                    vec!["fast-ore".into(), "greeter".into(), "hitbox-plus".into()],
+                    self.mods.home(),
+                ));
             }
             ("log", key) => {
                 // `mod-log-failed`: opened from a build that did not compile.

@@ -488,7 +488,10 @@ impl crate::backend::Settings {
     /// save leaves the permission as it was, with Turn off still there to try again.
     pub fn revoke_native_mods(&mut self) -> Result<(), String> {
         let allowed = self.native_mods_allowed_at.take();
-        self.save()
-            .inspect_err(|_| self.native_mods_allowed_at = allowed)
+        let consents = std::mem::take(&mut self.native_mod_consents);
+        self.save().inspect_err(|_| {
+            self.native_mods_allowed_at = allowed;
+            self.native_mod_consents = consents;
+        })
     }
 }

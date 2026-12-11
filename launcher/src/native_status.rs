@@ -3,7 +3,7 @@
 //! `native_mods::build`). The Mods page shows the answer beside its Build button.
 use crate::{backend, browser::java, native_mods};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A native mod: its id, its version and a digest of its files (None for a build from before
@@ -61,7 +61,7 @@ pub fn state(enabled: &[Mod], built: Option<&[Mod]>) -> State {
 /// A `.hmod`'s digest as a build records it: its files without the uses table, which the
 /// mod tool packs beside the source but the build's own digest of the copied source never holds
 /// (else every mod packed with a uses table read Needs rebuild after each build).
-fn archive_digest<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
+pub(crate) fn archive_digest<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
     use horizon_platform::mod_package::mod_surface::uses::USES_FILE;
     native_mods::digest(files.filter(|(name, _)| *name != USES_FILE))
 }
@@ -136,6 +136,106 @@ pub fn horizon_label(version: &str) -> String {
         Some(date) => format!("Nightly {date}"),
         None => crate::nightly::short_commit(version),
     }
+}
+
+/// The digest a consent for the native mod in the `.hmod` at `path` binds to: the same digest
+/// [`enabled`] computes for it turned on, so one recorded at install time is the one a later
+/// build checks. `None` when the file can't be read as a native mod, which no consent can cover.
+pub fn digest_of_archive(path: &Path) -> Option<String> {
+    use horizon_platform::mod_package::manifest::Rules;
+    let bundle =
+        horizon_platform::mod_package::index::native::Bundle::read_with(path, Rules::Built).ok()?;
+    Some(archive_digest(
+        bundle.files.iter().map(|(n, d)| (n.as_str(), d.as_slice())),
+    ))
+}
+
+/// The digest a consent for native mod `id` in game folder `home` binds to, from its installed
+/// `.hmod` whether turned on or off. `None` when no readable native mod has that id there.
+pub fn digest_of_mod(home: &Path, id: &str) -> Option<String> {
+    use horizon_platform::mod_package::manifest::Rules;
+    hmods(home).into_iter().find_map(|path| {
+        let bundle =
+            horizon_platform::mod_package::index::native::Bundle::read_with(&path, Rules::Built)
+                .ok()?;
+        (bundle.manifest.id == id)
+            .then(|| archive_digest(bundle.files.iter().map(|(n, d)| (n.as_str(), d.as_slice()))))
+    })
+}
+
+/// The mods a consent check for game folder `home` decides on: each native mod turned on as
+/// (`id`, digest), where a mod that can't be read has no digest and so can never match a
+/// recorded consent.
+pub fn enabled_consents(home: &Path) -> Vec<(String, Option<String>)> {
+    enabled(home)
+        .into_iter()
+        .map(|(id, _, digest)| (id, digest))
+        .collect()
+}
+
+/// The one-time migration from the global native permission to per-mod consent: the native
+/// mods turned on in every instance and registry pack profile right now are grandfathered,
+/// recorded as consented as they stand, when that permission was already granted. Runs once
+/// (`native_consents_migrated`); true when `settings` changed and the caller should save.
+/// A mod turned on afterwards — a pack installing one, say — is not grandfathered, because
+/// the migration already ran before it arrived.
+pub fn migrate_native_consents(settings: &mut backend::Settings) -> bool {
+    if settings.native_consents_migrated {
+        return false;
+    }
+    let mut homes: Vec<PathBuf> = crate::instances::list()
+        .into_iter()
+        .map(|instance| instance.home)
+        .collect();
+    homes.extend(
+        crate::browser::horizon::pack::list()
+            .into_iter()
+            .map(|installed| crate::browser::horizon::pack::home(&installed.work)),
+    );
+    let mods: Vec<(String, String)> = homes
+        .iter()
+        .flat_map(|home| enabled_consents(home))
+        .filter_map(|(id, digest)| digest.map(|digest| (id, digest)))
+        .collect();
+    settings.grandfather_native_mods(&mods);
+    true
+}
+
+/// [`migrate_native_consents`] on the saved settings, saving when it changed: for the paths
+/// that never hold a `Settings` in memory (a pack install, the command line). A failed save
+/// is reported, not swallowed: the disk would still say the migration never ran, so a later
+/// run would grandfather mods turned on since, which nobody consented to.
+pub fn migrate_native_consents_on_disk() -> Result<(), String> {
+    let mut settings = backend::Settings::load();
+    if migrate_native_consents(&mut settings) {
+        settings.save()?;
+    }
+    Ok(())
+}
+
+/// The native mods turned on in game folder `home` whose files cannot be read as a native
+/// mod, so no consent can be recorded for them: they are reported for repair or removal,
+/// never asked about.
+pub fn unreadable_enabled(home: &Path) -> Vec<String> {
+    enabled_consents(home)
+        .into_iter()
+        .filter(|(_, digest)| digest.is_none())
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// The native mods turned on in game folder `home` that `settings` holds no consent for as
+/// they now stand (see [`enabled_consents`]).
+pub fn unconsented_enabled(settings: &backend::Settings, home: &Path) -> Vec<String> {
+    enabled_consents(home)
+        .into_iter()
+        .filter(|(id, digest)| {
+            digest
+                .as_deref()
+                .is_none_or(|digest| !settings.native_mod_consented(id, digest))
+        })
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// The native mods turned on in game folder `home`, read from their `.hmod`s as a build that

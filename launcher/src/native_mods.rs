@@ -1878,6 +1878,10 @@ struct Built {
 pub enum Failed {
     /// No native-code permission has been recorded for this install.
     NoConsent,
+    /// These native mods (by id) were never consented to as they now stand: a new mod, or
+    /// one whose files changed since the consent. The window asks about them by name; the
+    /// command line's `--trust-native-code` consents to them for the build.
+    Unconsented(Vec<String>),
     /// These mods stopped it (`error` says how), while `compiling` or before: it can run again
     /// without them.
     Mods {
@@ -1910,6 +1914,7 @@ impl std::fmt::Display for Failed {
             Self::NotPrepared(tag) => f.write_str(&backend::prepare_hint(tag)),
             Self::Nothing => f.write_str(tr("There are no mods to build: the folder has none, or every mod was left out.")),
             Self::NoConsent => f.write_str(tr("Native mods run inside your game with your rights; mixins compile code into the game. Allow native mods in Settings, Storage, or pass --trust-native-code.")),
+            Self::Unconsented(mods) => write!(f, "{}", trf("You haven't allowed these native mods yet: {mods}. Native mods run inside your game with your rights. Allow them by building from the launcher window, or pass --trust-native-code.", &[("mods", &mods.join(", "))])),
         }
     }
 }
@@ -1958,10 +1963,68 @@ pub fn require_consent() -> Result<(), Failed> {
     }
 }
 
+thread_local! {
+    /// This process's command line passed `--trust-native-code`: an explicit, per-invocation
+    /// consent to the native mods this build is given, recorded for them as it goes. The
+    /// window never sets it, so a window build always asks per mod first.
+    static CLI_TRUSTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Record that this process's command line explicitly trusted native code
+/// (`--trust-native-code`): the next builds on this thread consent to the native mods they
+/// are given, by id and file digest, instead of refusing the unconsented ones.
+pub fn trust_native_code() {
+    CLI_TRUSTED.with(|trusted| trusted.set(true));
+}
+
+/// The per-mod consent check a build of already-installed native mods (or a server export)
+/// runs on its native bundles (`id`, file digest): a mod never consented to as it now
+/// stands stops it by name, unless this process's command line trusted native code, which
+/// records consent to exactly these mods instead. The one-time migration from the global
+/// permission runs first, so mods turned on before it stay grandfathered.
+fn check_mod_consents(mods: &[(String, Option<String>)]) -> Result<(), Failed> {
+    if mods.is_empty() {
+        return Ok(());
+    }
+    let mut settings = backend::Settings::load();
+    // The migration must be durable before this build relies on it: a failed save would
+    // leave the disk saying it never ran, and the next run would grandfather mods turned
+    // on since. Refuse the build instead.
+    if crate::native_status::migrate_native_consents(&mut settings) {
+        settings.save().map_err(Failed::Other)?;
+    }
+    let consented: Vec<(String, String)> = mods
+        .iter()
+        .filter_map(|(id, digest)| digest.clone().map(|digest| (id.clone(), digest)))
+        .collect();
+    let mut unconsented: Vec<String> = settings.unconsented_native_mods(&consented);
+    // A mod whose files can't be read has no digest to bind a consent to, trusted or not.
+    let unreadable: Vec<String> = mods
+        .iter()
+        .filter(|(_, digest)| digest.is_none())
+        .map(|(id, _)| id.clone())
+        .collect();
+    if unconsented.is_empty() && unreadable.is_empty() {
+        return Ok(());
+    }
+    if unreadable.is_empty() && CLI_TRUSTED.with(std::cell::Cell::get) {
+        return settings
+            .record_native_mod_consents(&consented)
+            .map_err(Failed::Other);
+    }
+    unconsented.extend(unreadable);
+    Err(Failed::Unconsented(unconsented))
+}
+
 /// Isolation and jar-download choices for an explicit build.
 #[derive(Default)]
 struct BuildOptions<'a> {
     allow_jar_downloads: bool,
+    /// Bind consent to each native mod built: refuse (by name) a mod never consented to as
+    /// it now stands. Only builds of mods already installed in an instance, and server
+    /// exports, set it; an explicit folder build is the command line's own choice of folder,
+    /// under the global permission its caller already required.
+    check_consent: bool,
     skip: &'a [LeftOut],
     registry_consent: Option<&'a dyn Fn(&RegistryInventory) -> bool>,
     /// The game folder whose worlds a mod switched off for this build must not be lost from:
@@ -2172,19 +2235,34 @@ fn pipeline(
         }
         copy_bundle(b, &incoming.join(&b.manifest.id))?;
     }
-    let digests: std::collections::HashMap<String, Option<String>> = found
+    // The bundles as copied: the build and its key use these, whatever happens to the
+    // folder meanwhile, so consent and the build-record digests are read from the copy too.
+    let copied: Vec<Bundle> = found
+        .iter()
+        .map(|b| Bundle {
+            dir: incoming.join(&b.manifest.id),
+            ..b.clone()
+        })
+        .collect();
+    // Consent binds to each native mod as it now stands, checked on the copy the build uses
+    // before anything is compiled from it (a mod changed since the window asked is asked
+    // about again, by name; a mod changed between the scan and the copy consents to the
+    // bytes copied, never to bytes the check never saw).
+    if options.check_consent {
+        let mods: Vec<(String, Option<String>)> = copied
+            .iter()
+            .filter(|bundle| bundle.manifest.native.is_some())
+            .map(|bundle| (bundle.manifest.id.clone(), source_digest(bundle)))
+            .collect();
+        check_mod_consents(&mods)?;
+    }
+    let digests: std::collections::HashMap<String, Option<String>> = copied
         .iter()
         .map(|b| (b.manifest.id.clone(), source_digest(b)))
         .collect();
     // The cache identifies every requested input, including a mod left out after a failure:
     // replacing its files must retry it rather than reuse a build that excluded the old copy.
-    let requested: Vec<Bundle> = found
-        .into_iter()
-        .map(|b| Bundle {
-            dir: incoming.join(&b.manifest.id),
-            ..b
-        })
-        .collect();
+    let requested = copied;
     let mods: Vec<Bundle> = requested
         .iter()
         .filter(|b| b.manifest.native.is_some())
@@ -2674,6 +2752,7 @@ fn isolated(
             Err(Failed::Nothing) if skip.is_empty() => return Err(Failed::Nothing),
             Err(Failed::Nothing) => return Err(said(&skip, last)),
             Err(Failed::NoConsent) => return Err(Failed::NoConsent),
+            Err(Failed::Unconsented(mods)) => return Err(Failed::Unconsented(mods)),
             Err(Failed::Worlds(stake)) => return Err(Failed::Worlds(stake)),
             Err(Failed::NotPrepared(tag)) => return Err(Failed::NotPrepared(tag)),
             Err(Failed::Other(error)) if error == CANCELLED => return Err(Failed::Other(error)),
@@ -2845,6 +2924,7 @@ pub fn build_then<R>(
                     profile,
                     Target::Client,
                     BuildOptions {
+                        check_consent: installed,
                         skip,
                         registry_consent: Some(&registry_consent),
                         worlds: Some(&instance.home),
@@ -2958,6 +3038,7 @@ pub fn build_server(
             Target::Server,
             BuildOptions {
                 allow_jar_downloads,
+                check_consent: true,
                 registry_consent: Some(&registry_consent),
                 ..BuildOptions::default()
             },
@@ -5313,6 +5394,43 @@ mod tests {
         assert!(backend::Settings::load().native_mods_allowed_at.is_some());
         require_consent().unwrap();
         original.save().unwrap();
+    }
+
+    /// Per-mod consent: the global permission alone does not consent to a native mod as it
+    /// now stands. A new mod is refused by name; consent recorded for its exact files lets
+    /// it through silently; changed files are refused by name again.
+    #[test]
+    fn per_mod_consent_names_a_new_or_changed_native_mod() {
+        let _guard = scratch_state();
+        let original = backend::Settings::load();
+        let mut cleared = backend::Settings::load();
+        cleared.native_mod_consents.remove("hello");
+        cleared.native_consents_migrated = true;
+        cleared.allow_native_mods().unwrap();
+        let folder = dir("consent-per-mod");
+        write_bundle(&folder, "hello", "fn hook() {}");
+        let bundle = scan_bundles(&folder).unwrap().pop().unwrap();
+        let digest = source_digest(&bundle).expect("the bundle's files read");
+        let mods = vec![(bundle.manifest.id.clone(), Some(digest.clone()))];
+        // Only the legacy global grant stands: `hello` is refused, by name.
+        let refused = |mods: &[(String, Option<String>)]| {
+            let error = check_mod_consents(mods).unwrap_err();
+            assert!(
+                matches!(&error, Failed::Unconsented(ids) if ids == &["hello".to_string()]),
+                "{error:?}"
+            );
+            assert!(error.to_string().contains("hello"), "{error}");
+        };
+        refused(&mods);
+        // Consent to these exact files: the check passes silently.
+        backend::Settings::load()
+            .record_native_mod_consents(&[("hello".into(), digest)])
+            .unwrap();
+        check_mod_consents(&mods).unwrap();
+        // The same mod with changed files is a mod never consented to, again.
+        refused(&[("hello".to_string(), Some("0".repeat(64)))]);
+        original.save().unwrap();
+        let _ = fs::remove_dir_all(&folder);
     }
 
     /// The build log ([`clear_log`], [`append_log`]): fresh for every attempt, and an early
