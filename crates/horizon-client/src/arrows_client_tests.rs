@@ -57,12 +57,18 @@ struct Rules<'o> {
     owners: &'o dyn OwnerLookup,
     server: bool,
     border: Option<[f64; 4]>,
+    /// The boxes a server tick is handed.
+    targets: &'o [(crate::mobs::Who, Aabb)],
+    /// Hand them only on the ticks that read them ([`reads_targets`]).
+    skip_unread: bool,
 }
 const CLIENT: Rules<'static> = Rules {
     mob_griefing: true,
     owners: &(),
     server: false,
     border: None,
+    targets: &[],
+    skip_unread: false,
 };
 fn run(cells: &[([i32; 3], u32)], ticks: usize, shared_fire: bool) -> Vec<Projectile> {
     run_with(cells, ticks, shared_fire, |_| {})
@@ -193,7 +199,12 @@ fn run_in(
     for _ in 0..ticks {
         p.arrow.as_mut().unwrap().events.clear();
         if rules.server {
-            tick(&mut p, &scene, &[]);
+            let targets = if rules.skip_unread && !reads_targets(&p) {
+                &[]
+            } else {
+                rules.targets
+            };
+            tick(&mut p, &scene, targets);
         } else {
             tick_client(&mut p, &scene);
         }
@@ -238,6 +249,8 @@ fn primes_tnt(owner_uuid: Option<[i32; 4]>, mob_griefing: bool) -> bool {
         owners: &ArmorStand,
         server: true,
         border: None,
+        targets: &[],
+        skip_unread: false,
     };
     let steps = run_in(&[([1, 18, 0], TNT)], 2, false, rules, |p| {
         p.owner_uuid = owner_uuid;
@@ -515,6 +528,8 @@ fn an_arrow_bounces_back_off_the_world_border() {
         owners: &(),
         server: true,
         border,
+        targets: &[],
+        skip_unread: false,
     };
     let steps = run_in(&[], 1, false, server, |_| {});
     let p = &steps[0];
@@ -539,4 +554,58 @@ fn an_arrow_bounces_back_off_the_world_border() {
     let p = &run_in(&[], 1, false, client, |_| {})[0];
     assert_eq!(p.position, Vec3::new(at_border, 18.7, 0.5));
     assert!(p.velocity.x > 0.0);
+}
+
+/// A stuck arrow's tick reads no box (`reads_targets` is false): handed none on those ticks, an arrow stuck in
+/// stone and one that falls once its block is gone onto a box below tick exactly as when handed every box.
+#[test]
+fn a_stuck_arrow_reads_no_target_box() {
+    use crate::mobs::Who;
+    let below = Aabb::new(Vec3::new(0.2, 16.0, 0.2), Vec3::new(0.8, 17.8, 0.8));
+    let around = Aabb::new(Vec3::new(-1.0, 17.0, -1.0), Vec3::new(4.0, 21.0, 2.0));
+    let targets = [(Who::Mob(5), below), (Who::Mob(6), around)];
+    // One random and UUID for every run (a new projectile draws its own).
+    let template = Projectile::new(ProjectileKind::Snowball, Vec3::ZERO, None);
+    let same = |p: &mut Projectile| {
+        p.random = template.random.clone();
+        p.uuid = template.uuid;
+    };
+    let falls = |p: &mut Projectile| {
+        same(p);
+        p.position = Vec3::new(0.5, 19.5, 0.5);
+        p.velocity = Vec3::ZERO;
+        let st = p.arrow.as_mut().unwrap();
+        st.in_ground = true;
+        st.last_state = Some(BlockStateId(1));
+    };
+    let sticks = |p: &mut Projectile| {
+        same(p);
+        p.owner = Some(Who::Mob(6));
+    };
+    let wall = [([2, 18, 0], 1), ([2, 19, 0], 1)];
+    for (cells, setup) in [
+        (&[][..], &falls as &dyn Fn(&mut Projectile)),
+        (&wall[..], &sticks),
+    ] {
+        let rules = |targets, skip_unread| Rules {
+            mob_griefing: true,
+            owners: &(),
+            server: true,
+            border: None,
+            targets,
+            skip_unread,
+        };
+        let every = run_in(cells, 40, false, rules(&targets, false), setup);
+        let read = run_in(cells, 40, false, rules(&targets, true), setup);
+        let none = run_in(cells, 40, false, rules(&[], false), setup);
+        assert_eq!(every, read);
+        if cells.is_empty() {
+            assert_ne!(every, none, "the falling arrow meets a box");
+        } else {
+            assert!(
+                every.iter().filter(|p| p.stuck).count() > 20,
+                "the arrow sticks in the wall"
+            );
+        }
+    }
 }

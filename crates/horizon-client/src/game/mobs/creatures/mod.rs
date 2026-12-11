@@ -4691,16 +4691,21 @@ impl Game<'_> {
             .filter(|m| m.alive() && m.species() == Species::Breeze)
             .map(|m| m.id)
             .collect();
-        // Mobs' projectiles also hit the guests (game/network/lan_mobs.rs).
-        let guests = self.lan_projectile_targets();
-        let has_guests = !guests.is_empty();
-        let targets_guests = if has_guests {
-            let mut targets_guests = targets.clone();
-            targets_guests.extend(guests);
-            targets_guests
+        // Mobs' projectiles also hit the guests (game/network/lan_mobs.rs). Their boxes are gathered at the
+        // first projectile that asks for them: a pass of stuck arrows and wind charges asks for none.
+        let has_guests = self.lan_has_projectile_targets();
+        let lazy = has_guests && self.lan_projectile_guests_lazy();
+        let mut guests_due = lazy;
+        let (mut targets_guests, mut cells_guests) = if has_guests && !lazy {
+            self.lan_projectile_guest_cells(&targets)
         } else {
-            Vec::new()
+            Default::default()
         };
+        // Each projectile is handed the boxes within its reach and the ones it names (its owner, a
+        // shulker bullet's target), in list order: the same hits as the whole list, which with
+        // thousands of players was players x projectiles boxes and a copy of them per projectile.
+        let mut cells = horizon_client::projectile_reach::TargetCells::new(&targets);
+        let mut near: Vec<(Who, Aabb)> = Vec::new();
         let border = Some(self.border.bounds());
         // Every guest, not only the ones a projectile can hit: a dead or
         // spectating guest's pearl or arrow still resolves to them.
@@ -4739,26 +4744,20 @@ impl Game<'_> {
             // arrow or a trident can strike it (`Projectile.isPickable`,
             // `Projectile.onHit`).
             winds.clear();
+            // A stuck arrow reads no box this tick (`arrows::reads_targets`).
             if matches!(projectiles[i].kind, ProjectileKind::EnderPearl)
                 || projectiles[i].arrow.is_some()
+                    && horizon_client::arrows::reads_targets(&projectiles[i])
             {
                 pickable_projectile_hitboxes_into(&projectiles, &keep_flags, i, &mut winds);
             }
             let mut redirect = None;
             {
-                let w = self.mob_world_base(&[]);
+                // A projectile's tick reads blocks, fluids and boxes, never the teams: their pass over
+                // every entity ran once per projectile (`mob_teams`).
+                let w = self.mob_world_base_without_teams(&[]);
                 let rain = self.arrow_rain();
                 let scene = self.arrow_scene(&rain);
-                let pw = ProjWorld {
-                    w: &w,
-                    targets: &targets,
-                    border,
-                };
-                let pw_guests = ProjWorld {
-                    w: &w,
-                    targets: &targets_guests,
-                    border,
-                };
                 projectiles.update(i, |p| {
                     if vanish
                         && matches!(p.kind, ProjectileKind::EnderPearl)
@@ -4785,51 +4784,49 @@ impl Game<'_> {
                         p.owner = shooter;
                     }
                     let use_guests = (mob_shot || pvp) && has_guests;
-                    let (keep, hit) = match (p.arrow.is_some(), use_guests, winds.is_empty()) {
-                        (true, false, true) => horizon_client::arrows::tick(p, &scene, pw.targets),
-                        (true, true, true) => {
-                            horizon_client::arrows::tick(p, &scene, pw_guests.targets)
+                    if p.arrow.is_some() && !horizon_client::arrows::reads_targets(p) {
+                        // A stuck arrow's tick asks no box: none is gathered for it (thousands of
+                        // arrows lie in the ground after a battle).
+                        near.clear();
+                    } else {
+                        let reach = horizon_client::projectile_reach::TargetCells::reach(
+                            p.position,
+                            p.velocity,
+                            p.acceleration_power().unwrap_or(0.0),
+                        );
+                        let shulker_target = match p.kind {
+                            ProjectileKind::ShulkerBullet { target, .. } => target,
+                            _ => None,
+                        };
+                        let mut named = [Who::Player; 2];
+                        let mut n = 0;
+                        for who in p.collision_owner().into_iter().chain(shulker_target) {
+                            named[n] = who;
+                            n += 1;
                         }
-                        (true, with_guests, false) => {
-                            let mut targets = if with_guests {
-                                pw_guests.targets.to_vec()
-                            } else {
-                                pw.targets.to_vec()
-                            };
-                            targets.extend_from_slice(&winds);
-                            horizon_client::arrows::tick(p, &scene, &targets)
-                        }
-                        (false, with_guests, no_winds) if free_stands => {
-                            let mut targets = if with_guests {
-                                pw_guests.targets.to_vec()
-                            } else {
-                                pw.targets.to_vec()
-                            };
-                            if !no_winds {
-                                targets.extend_from_slice(&winds);
+                        if use_guests {
+                            if std::mem::take(&mut guests_due) {
+                                (targets_guests, cells_guests) =
+                                    self.lan_projectile_guest_cells(&targets);
                             }
-                            self.drop_no_physics_stands(&p.kind, &mut targets);
-                            p.tick(&ProjWorld {
-                                w: if with_guests { pw_guests.w } else { pw.w },
-                                targets: &targets,
-                                border,
-                            })
+                            cells_guests.select(&targets_guests, reach, &named[..n], &mut near);
+                        } else {
+                            cells.select(&targets, reach, &named[..n], &mut near);
                         }
-                        (false, false, true) => p.tick(&pw),
-                        (false, true, true) => p.tick(&pw_guests),
-                        (false, pvp_shot, false) => {
-                            let mut targets = if pvp_shot {
-                                pw_guests.targets.to_vec()
-                            } else {
-                                pw.targets.to_vec()
-                            };
-                            targets.extend_from_slice(&winds);
-                            p.tick(&ProjWorld {
-                                w: if pvp_shot { pw_guests.w } else { pw.w },
-                                targets: &targets,
-                                border,
-                            })
+                        // The pickable projectiles come after the entities.
+                        near.extend_from_slice(&winds);
+                    }
+                    let (keep, hit) = if p.arrow.is_some() {
+                        horizon_client::arrows::tick(p, &scene, &near)
+                    } else {
+                        if free_stands {
+                            self.drop_no_physics_stands(&p.kind, &mut near);
                         }
+                        p.tick(&ProjWorld {
+                            w: &w,
+                            targets: &near,
+                            border,
+                        })
                     };
                     // A contact of a projectile without horizontal motion makes nothing (`powder_snow_particle`:
                     // `particle_velocity` refuses it before any draw), so its sweep is skipped: every arrow stuck in
@@ -10024,6 +10021,9 @@ mod love_mode_tests;
 
 #[cfg(test)]
 mod projectile_batch_tests;
+
+#[cfg(test)]
+mod projectile_reach_tests;
 
 #[cfg(test)]
 mod breeze_random_tests {

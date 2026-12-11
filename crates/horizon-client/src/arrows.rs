@@ -667,6 +667,14 @@ fn signum(v: f64) -> f64 {
         v
     }
 }
+/// Whether this arrow's next [`tick`] reads the boxes it is handed. A stuck arrow with physics (in the ground,
+/// not a returning trident) ends its tick in the ground branch before any box is asked, also on the tick its
+/// block goes and it starts to fall: a caller may hand it none and skip gathering them.
+pub fn reads_targets(p: &Projectile) -> bool {
+    p.arrow
+        .as_ref()
+        .is_none_or(|st| !(st.in_ground && !st.no_physics))
+}
 /// One arrow tick: whether to keep it and what it hit. An arrow that hit an
 /// entity stops there and is not kept: the game hands it to
 /// `finish_entity_hit` once it has hurt the entity.

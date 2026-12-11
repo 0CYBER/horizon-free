@@ -3,6 +3,21 @@ use super::*;
 
 impl Game<'_> {
     pub(in crate::game) fn mob_world_base<'s>(&'s self, others: &'s [Seen]) -> MobWorld<'s> {
+        self.mob_world_with_teams(others, self.mob_teams())
+    }
+    /// [`Self::mob_world_base`] with no teams in it, for a reader that never asks them (a projectile's
+    /// tick: blocks, fluids, collisions): their pass over every entity of the level is not made.
+    pub(in crate::game) fn mob_world_base_without_teams<'s>(
+        &'s self,
+        others: &'s [Seen],
+    ) -> MobWorld<'s> {
+        self.mob_world_with_teams(others, Default::default())
+    }
+    fn mob_world_with_teams<'s>(
+        &'s self,
+        others: &'s [Seen],
+        teams: horizon_client::mobs::Teams<'s>,
+    ) -> MobWorld<'s> {
         if self.is_logical_server() {
             self.world.enable_path_type_cache();
         }
@@ -74,7 +89,7 @@ impl Game<'_> {
             dimension_type: self.dimension_type(),
             world_seed: self.level.seed,
             sea_level: self.dim.sea_level(),
-            teams: std::sync::Arc::new(self.mob_teams()),
+            teams: std::sync::Arc::new(teams),
             items: Some(self.items()),
             lid_openers: &self.lid_openers,
             mod_effects: if self.remote.is_none() {
