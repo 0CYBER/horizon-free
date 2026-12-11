@@ -21,6 +21,8 @@ mod ingredient;
 pub mod mod_kinds;
 pub mod native_hooks;
 #[cfg(test)]
+mod ragged_pattern_tests;
+#[cfg(test)]
 mod registration_tests;
 mod remainders;
 mod repair_item;
@@ -1378,6 +1380,30 @@ fn bounds(v: Option<&Value>, default: (i64, i64), open: (i64, i64)) -> (i64, i64
 }
 /// `Util.isSymmetrical` is not needed: both orientations are tried.
 /// `ShapedRecipePattern.shrink`: the pattern without empty border rows and columns.
+/// Why `ShapedRecipePattern.Data`'s codec refuses `pattern`, if it does: more than three
+/// rows, a row wider than three, or rows of different widths ([`shrink`] reads them as a
+/// rectangle).
+fn pattern_error(pattern: &[Vec<char>]) -> Option<&'static str> {
+    // Java's `String.length()`: UTF-16 units, so a symbol outside the BMP counts as two.
+    let width = |row: &Vec<char>| row.iter().map(|c| c.len_utf16()).sum::<usize>();
+    if pattern.len() > 3 {
+        return Some("Invalid pattern: too many rows, 3 is maximum");
+    }
+    let Some(first) = pattern.first() else {
+        return Some("Invalid pattern: empty pattern not allowed");
+    };
+    let first = width(first);
+    // Row by row, as vanilla checks: the first row at fault decides the message.
+    for row in pattern {
+        if width(row) > 3 {
+            return Some("Invalid pattern: too many columns, 3 is maximum");
+        }
+        if width(row) != first {
+            return Some("Invalid pattern: each row must be the same width");
+        }
+    }
+    None
+}
 fn shrink(pattern: &[Vec<char>]) -> Vec<Vec<char>> {
     let rows: Vec<&Vec<char>> = pattern
         .iter()
@@ -1836,6 +1862,12 @@ impl Recipes {
                         .flatten()
                         .filter_map(|r| r.as_str().map(|s| s.chars().collect()))
                         .collect();
+                    // `ShapedRecipePattern.Data`'s codec: one to three rows, all one width of at
+                    // most three; a recipe that breaks them is skipped with its message, not read.
+                    if let Some(why) = pattern_error(&pattern) {
+                        log::error!("recipes: {name} skipped: {why}");
+                        continue;
+                    }
                     let pattern = shrink(&pattern);
                     let height = pattern.len();
                     let width = pattern.first().map_or(0, Vec::len);
