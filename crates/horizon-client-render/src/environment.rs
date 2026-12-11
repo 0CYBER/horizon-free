@@ -959,7 +959,10 @@ impl Environment {
             pack_root: packs.root.clone(),
             colormaps: packs.colormaps.clone(),
         };
-        let mut dimension_map = AttributeMap::parse(&json["attributes"])?;
+        let mut dimension_map = match json.get("attributes").filter(|a| !a.is_null()) {
+            Some(a) => AttributeMap::parse(a)?,
+            None => AttributeMap::default(),
+        };
         let (mut rain, mut thunder) = horizon_world::environment_system::weather_maps();
         let mut dimension_post = AttributeMap::default();
         for m in &mine {
@@ -1006,13 +1009,17 @@ impl Environment {
                     }
                 };
                 let name = format!("{namespace}:{path}");
-                let mut map = match AttributeMap::parse(&biome["attributes"]) {
-                    Ok(map) => map,
-                    Err(e) => {
-                        log::warn!("biome {}: {e}", file);
-                        continue;
-                    }
-                };
+                let (mut map, has_local_attributes) =
+                    match biome.get("attributes").filter(|a| !a.is_null()) {
+                        Some(a) => match AttributeMap::parse(a) {
+                            Ok(map) => (map, true),
+                            Err(e) => {
+                                log::warn!("biome {}: {e}", file);
+                                continue;
+                            }
+                        },
+                        None => (AttributeMap::default(), false),
+                    };
                 let mut post_map = AttributeMap::default();
                 for m in &packs.biomes {
                     let in_tag =
@@ -1025,7 +1032,9 @@ impl Environment {
                 if !post_map.is_empty() {
                     post.insert(name.clone(), post_map);
                 }
-                biomes.insert(name, map);
+                if has_local_attributes || !map.is_empty() {
+                    biomes.insert(name, map);
+                }
             }
         }
         builder.biome_layer(biomes.values());
@@ -1797,5 +1806,42 @@ mod tests {
         assert!(env.biome("minecraft:sub/x").is_some());
         assert!(env.biome("custom:sub/grove").is_some());
         assert!(env.biome("custom:broken").is_none());
+    }
+
+    #[test]
+    fn missing_or_null_biome_attributes_do_not_shadow_with_empty_map() {
+        use horizon_assets::resource_source::Resource;
+        let file = |json: &str| Resource::bytes(json.as_bytes().to_vec());
+        let world = ResourceSource::indexed(std::collections::BTreeMap::from([
+            (
+                "data/minecraft/dimension_type/overworld.json".into(),
+                file(r##"{"has_skylight": true, "has_ceiling": false}"##),
+            ),
+            (
+                "data/custom/worldgen/biome/no_attrs.json".into(),
+                file(r##"{"temperature": 0.8}"##),
+            ),
+            (
+                "data/custom/worldgen/biome/null_attrs.json".into(),
+                file(r##"{"attributes": null}"##),
+            ),
+            (
+                "data/custom/worldgen/biome/modded.json".into(),
+                file(r##"{"temperature": 0.8}"##),
+            ),
+        ]));
+        let pack = ResourceSource::indexed(std::collections::BTreeMap::from([(
+            "assets/mypack/polytone/biome_modifiers/modded_fog.json".into(),
+            file(
+                r##"{"targets": "custom:modded", "attributes_modifiers": {"visual/fog_color": "#ff0000"}}"##,
+            ),
+        )]));
+        let modifiers = PackModifiers::read(&pack);
+        let env = Environment::load_dimension_with(&world, "overworld", &modifiers).unwrap();
+        assert!(env.biome("custom:no_attrs").is_none());
+        assert!(env.biome("custom:null_attrs").is_none());
+        // A matching modifier still applies on top of absent local attributes.
+        let modded = sky_at(&env, "custom:modded", 0.0);
+        assert_eq!(modded.fog_color, [1.0, 0.0, 0.0]);
     }
 }

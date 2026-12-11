@@ -110,8 +110,12 @@ pub(crate) fn translate_core_mapped(
     fragment_glue: Option<&FragmentGlue<'_>>,
 ) -> Result<CoreProgram, String> {
     const CORE: &str = "minecraft:shaders/core/";
-    let vertex_text = glsl_fixups::fixups(&strip_comments(&expand(vertex, CORE, include)?));
-    let fragment_text = glsl_fixups::fixups(&strip_comments(&expand(fragment, CORE, include)?));
+    let vertex_text = glsl_fixups::fixups(&strip_null_directives(&strip_comments(&expand(
+        vertex, CORE, include,
+    )?)));
+    let fragment_text = glsl_fixups::fixups(&strip_null_directives(&strip_comments(&expand(
+        fragment, CORE, include,
+    )?)));
     let mut names = Names::default();
     let vertex_code = rewrite(&vertex_text, ShaderStage::Vertex, glue, &mut names, None)
         .map_err(|e| format!("vertex shader: {e}"))?;
@@ -234,6 +238,22 @@ fn include_id(target: &str, dir: &str) -> Option<String> {
         }
     }
     Some(format!("{ns}:{}", parts.join("/")))
+}
+
+/// Replace bare `#` null-directive lines (GLSL §3.3) with empty lines, preserving line numbers.
+fn strip_null_directives(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for chunk in text.split_inclusive('\n') {
+        let (line, nl) = match chunk.strip_suffix('\n') {
+            Some(l) => (l, "\n"),
+            None => (chunk, ""),
+        };
+        if line.trim() != "#" {
+            out.push_str(line);
+        }
+        out.push_str(nl);
+    }
+    out
 }
 
 /// Comments as spaces, line breaks kept.
@@ -683,8 +703,12 @@ fn parse_and_validate(
     code: &str,
 ) -> Result<(naga::Module, naga::valid::ModuleInfo), String> {
     let module = horizon_shaders::parse_glsl(options, code).map_err(|e| {
-        e.errors
+        const MAX_ERRORS: usize = 5;
+        let total = e.errors.len();
+        let mut msg = e
+            .errors
             .iter()
+            .take(MAX_ERRORS)
             .map(|e| {
                 let start = e.meta.to_range().map_or(0, |r| r.start);
                 let line = code[..start.min(code.len())].matches('\n').count() + 1;
@@ -692,7 +716,11 @@ fn parse_and_validate(
                 format!("line {line} ({source}): {}", e.kind)
             })
             .collect::<Vec<_>>()
-            .join("; ")
+            .join("; ");
+        if total > MAX_ERRORS {
+            let _ = write!(msg, "; ... (+{} more)", total - MAX_ERRORS);
+        }
+        msg
     })?;
     let info = Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)
@@ -1100,5 +1128,41 @@ mod tests {
             include_id("\"../include/fog.glsl\"", "minecraft:shaders/core/").as_deref(),
             Some("minecraft:shaders/include/fog.glsl")
         );
+    }
+
+    #[test]
+    fn bare_hash_null_directive_lines_are_stripped_preserving_lines() {
+        let src = "#version 330\n#\n   #  \nvoid main() {\n#\n}\n";
+        assert_eq!(
+            strip_null_directives(src),
+            "#version 330\n\n\nvoid main() {\n\n}\n"
+        );
+        let fsh = "#version 330\n#\nout vec4 fragColor;\nvoid main() {\n    #\n    fragColor = vec4(1.0);\n}\n";
+        let vsh =
+            "#version 330\nin vec3 Position;\nvoid main() { gl_Position = vec4(Position, 1.0); }\n";
+        let glue = Glue {
+            inputs: &[("Position", "vec3")],
+            prelude: "layout(location = 0) in vec3 hz_position;",
+            setup: "Position = hz_position;",
+            finish: "",
+            vertex_id: "int(gl_VertexIndex)",
+        };
+        translate_core(vsh, fsh, &[], &include, &glue).unwrap();
+    }
+
+    #[test]
+    fn compile_truncates_errors_beyond_five() {
+        let bad_lines = "#unknown\n".repeat(10);
+        let code = format!("#version 330 core\nvoid main() {{\n{bad_lines}}}\n");
+        let err = compile(
+            ShaderStage::Fragment,
+            &code,
+            &[],
+            &Names::default(),
+            &|_| true,
+        )
+        .unwrap_err();
+        assert!(err.contains("; ... (+"), "{err}");
+        assert_eq!(err.matches("line ").count(), 5, "{err}");
     }
 }

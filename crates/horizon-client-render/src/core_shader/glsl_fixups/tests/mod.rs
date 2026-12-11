@@ -356,3 +356,86 @@ fn an_array_sized_by_its_initializer_translates() {
     let program = translate(fsh);
     assert!(program.is_ok(), "{:?}", program.err());
 }
+
+#[test]
+fn specialize_continues_past_unfollowable_function() {
+    let text = "uniform sampler2D Sampler0;\nuniform sampler2D Sampler2;\n\
+        vec4 unfollowable(sampler2D s, vec2 uv) { return texture(s, uv); }\n\
+        vec4 sample_lightmap(sampler2D lm, ivec2 uv) { return texelFetch(lm, uv, 0); }\n\
+        void main() {\n\
+            vec4 a = unfollowable(get_sampler(), vec2(0.0));\n\
+            vec4 b = sample_lightmap(Sampler2, ivec2(0));\n\
+        }\n";
+    let out = specialize_sampler_params(text);
+    assert!(out.contains("sample_lightmap_hz_Sampler2("), "{out}");
+    assert!(
+        out.contains("vec4 unfollowable(sampler2D s, vec2 uv)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn skipped_outer_sampler_fn_does_not_specialize_inner_helper_with_local_param() {
+    let text = "uniform sampler2D Sampler0;\n\
+        vec4 inner(sampler2D t, vec2 uv) { return texture(t, uv); }\n\
+        vec4 outer(sampler2D s, vec2 uv) { return inner(s, uv); }\n\
+        void main() {\n\
+            vec4 a = outer(get_sampler(), vec2(0.0));\n\
+        }\n";
+    let out = specialize_sampler_params(text);
+    assert!(
+        out.contains("vec4 inner(sampler2D t, vec2 uv)"),
+        "inner must not be specialized with outer's local parameter `s`: {out}"
+    );
+    assert!(
+        !out.contains("inner_hz_s"),
+        "must not emit invalid top-level reference to local param `s`: {out}"
+    );
+}
+
+#[test]
+fn fixups_handles_shaders_larger_than_64_kib() {
+    let padding = "// pad\n".repeat(12_000); // > 64 KiB
+    let text = format!(
+        "{padding}uniform sampler2D Sampler0;\n\
+        vec4 tap(sampler2D s, vec2 uv) {{ return texture(s, uv); }}\n\
+        void main() {{ vec4 c = tap(Sampler0, vec2(0.0)); }}\n"
+    );
+    assert!(text.len() > 64 * 1024);
+    let out = fixups(&text);
+    assert!(
+        out.contains("tap_hz_Sampler0("),
+        "expected >64 KiB shader to be specialized"
+    );
+}
+
+#[test]
+fn moved_duplicate_sampler_definitions_are_deduplicated() {
+    let text = "#ifdef A\n\
+        vec4 sample_lightmap(sampler2D lightMap, ivec2 uv) { return texelFetch(lightMap, uv, 0); }\n\
+        #else\n\
+        vec4 sample_lightmap(sampler2D lightMap, ivec2 uv) { return texelFetch(lightMap, uv, 0); }\n\
+        #endif\n\
+        uniform sampler2D Sampler2;\n\
+        void main() { vec4 c = sample_lightmap(Sampler2, ivec2(0)); }\n";
+    let out = specialize_sampler_params(text);
+    assert_eq!(
+        out.matches("vec4 sample_lightmap_hz_Sampler2(ivec2 uv)")
+            .count(),
+        1,
+        "expected deduplicated moved definition, got:\n{out}"
+    );
+}
+
+#[test]
+fn moved_conflicting_conditional_definitions_are_left_untouched() {
+    let text = "#ifdef A\n\
+        vec4 sample_lightmap(sampler2D lightMap, ivec2 uv) { return vec4(1.0); }\n\
+        #else\n\
+        vec4 sample_lightmap(sampler2D lightMap, ivec2 uv) { return texelFetch(lightMap, uv, 0); }\n\
+        #endif\n\
+        uniform sampler2D Sampler2;\n\
+        void main() { vec4 c = sample_lightmap(Sampler2, ivec2(0)); }\n";
+    let out = specialize_sampler_params(text);
+    assert_eq!(out, text);
+}

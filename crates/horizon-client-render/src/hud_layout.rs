@@ -924,15 +924,37 @@ fn paint_translated_with_scratch(
                         .is_some_and(|(_, path)| path.starts_with("mob_effect/"));
                 let key: &str = if effect {
                     sprite
-                } else if GUI_SPRITE_PREFIX.len() + sprite.len() <= name_buf.len() {
-                    let end = GUI_SPRITE_PREFIX.len() + sprite.len();
-                    name_buf[GUI_SPRITE_PREFIX.len()..end].copy_from_slice(sprite.as_bytes());
-                    std::str::from_utf8(&name_buf[..end]).expect("valid utf-8 sprite key")
                 } else {
-                    name_overflow.clear();
-                    name_overflow.push_str(GUI_SPRITE_PREFIX);
-                    name_overflow.push_str(sprite);
-                    name_overflow.as_str()
+                    let (ns, path) = match sprite.split_once(':') {
+                        Some(("minecraft", path)) => ("", path),
+                        Some((ns, path)) => (ns, path),
+                        None => ("", sprite),
+                    };
+                    let ns_len = if ns.is_empty() { 0 } else { ns.len() + 1 };
+                    let end = ns_len + GUI_SPRITE_PREFIX.len() + path.len();
+                    if end <= name_buf.len() {
+                        let mut pos = 0;
+                        if !ns.is_empty() {
+                            name_buf[..ns.len()].copy_from_slice(ns.as_bytes());
+                            pos += ns.len();
+                            name_buf[pos] = b':';
+                            pos += 1;
+                        }
+                        name_buf[pos..pos + GUI_SPRITE_PREFIX.len()]
+                            .copy_from_slice(GUI_SPRITE_PREFIX.as_bytes());
+                        pos += GUI_SPRITE_PREFIX.len();
+                        name_buf[pos..pos + path.len()].copy_from_slice(path.as_bytes());
+                        std::str::from_utf8(&name_buf[..end]).expect("valid utf-8 sprite key")
+                    } else {
+                        name_overflow.clear();
+                        if !ns.is_empty() {
+                            name_overflow.push_str(ns);
+                            name_overflow.push(':');
+                        }
+                        name_overflow.push_str(GUI_SPRITE_PREFIX);
+                        name_overflow.push_str(path);
+                        name_overflow.as_str()
+                    }
                 };
                 let found = match effect {
                     true => atlas.sprite_or_missing(key),
@@ -1773,5 +1795,43 @@ mod tests {
             bytemuck::cast_slice::<HudVertex, u8>(&with_scratch.vertices),
             bytemuck::cast_slice::<HudVertex, u8>(&plain_short.vertices),
         );
+    }
+
+    #[test]
+    fn custom_namespace_sprite_paints_from_gui_sprites_key() {
+        let mut atlas = test_atlas();
+        let rect = atlas.white;
+        atlas
+            .sprites
+            .insert("rina:gui/sprites/hud/locator_bar_dot/wild".to_owned(), rect);
+        atlas
+            .sprites
+            .insert("gui/sprites/hud/locator_bar_dot/default".to_owned(), rect);
+
+        let draws = [
+            GuiDraw::Sprite {
+                sprite: Cow::Borrowed("rina:hud/locator_bar_dot/wild"),
+                x: 10,
+                y: 20,
+                w: 9,
+                h: 9,
+                region: None,
+                color: 0xFFFF_FFFF,
+                blend: Blend::Textured,
+            },
+            GuiDraw::Sprite {
+                sprite: Cow::Borrowed("minecraft:hud/locator_bar_dot/default"),
+                x: 20,
+                y: 20,
+                w: 9,
+                h: 9,
+                region: None,
+                color: 0xFFFF_FFFF,
+                blend: Blend::Textured,
+            },
+        ];
+        let mut batch = HudBatch::scratch([854, 480]);
+        paint(&mut batch, &atlas, &draws);
+        assert_eq!(batch.vertices.len(), 12);
     }
 }

@@ -306,11 +306,18 @@ impl BiomeInfo {
                         .collect()
                 })
                 .collect(),
-            attributes: horizon_world::environment_attributes::AttributeMap::parse(attributes)
-                .unwrap_or_else(|e| {
-                    log::warn!("biome attributes: {e}");
-                    Default::default()
-                }),
+            attributes: v
+                .get("attributes")
+                .filter(|a| !a.is_null())
+                .map(|a| {
+                    horizon_world::environment_attributes::AttributeMap::parse(a).unwrap_or_else(
+                        |e| {
+                            log::warn!("biome attributes ({name}): {e}");
+                            Default::default()
+                        },
+                    )
+                })
+                .unwrap_or_default(),
             name,
         }
     }
@@ -1374,5 +1381,35 @@ mod colormap_size_tests {
         let map = super::decode_colormap(crate::hud::grey_png(256, 256)).unwrap();
         assert_eq!(map.len(), 256 * 256);
         assert_eq!(map[0], 0x0080_8080);
+    }
+}
+
+#[cfg(test)]
+mod attribute_tests {
+    use super::*;
+
+    #[test]
+    fn missing_or_null_biome_attributes_default_cleanly() {
+        let maps = Colormaps {
+            grass: Vec::new(),
+            foliage: Vec::new(),
+            dry: Vec::new(),
+        };
+        let no_attrs: Value = serde_json::json!({
+            "temperature": 0.5,
+            "downfall": 0.5,
+            "effects": { "water_color": 0x3F76E4 }
+        });
+        let info = BiomeInfo::from_json("test:no_attrs".into(), &no_attrs, &maps);
+        assert!(info.attributes.is_empty());
+
+        let null_attrs: Value = serde_json::json!({
+            "temperature": 0.5,
+            "downfall": 0.5,
+            "effects": { "water_color": 0x3F76E4 },
+            "attributes": null
+        });
+        let info = BiomeInfo::from_json("test:null_attrs".into(), &null_attrs, &maps);
+        assert!(info.attributes.is_empty());
     }
 }
