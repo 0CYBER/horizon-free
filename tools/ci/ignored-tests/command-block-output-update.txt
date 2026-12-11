@@ -1,0 +1,2 @@
+# A command block output update reaches LAN guests live, using prepared vanilla resources.
+horizon-client game::command_blocks::tests::command_block_output_marks_the_block_updated_for_guests lib daily resources

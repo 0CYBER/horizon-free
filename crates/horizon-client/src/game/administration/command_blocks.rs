@@ -604,6 +604,20 @@ impl Game<'_> {
         {
             let time = chrono::Local::now().format("[%H:%M:%S] ").to_string();
             c.last_output = Some(Text::literal(time).append(message));
+            // BaseCommandBlock.sendSystemMessage: onUpdated after stamping,
+            // so LAN guests see the new output live.
+            self.mark_block_entity_updated(pos);
+            // Keep an open edit screen for this block (never a minecart's,
+            // as in `command_block_data_arrived`) showing the new output.
+            if self
+                .command_block_screen
+                .as_ref()
+                .is_some_and(|s| s.cart.is_none() && s.pos == pos)
+                && let Some(block) = self.command_block(pos).cloned()
+                && let Some(screen) = self.command_block_screen.as_mut()
+            {
+                screen.show_previous(&block);
+            }
         }
     }
     /// `CommandSourceStack.sendSuccess` from a command block: its output when
@@ -1281,6 +1295,56 @@ mod tests {
                     conditional.to_string()
                 );
             }
+        });
+    }
+
+    /// `BaseCommandBlock.sendSystemMessage` stamps the output and calls
+    /// `onUpdated`: with output tracking on, the block enters the update
+    /// log LAN guests are sent; with it off, nothing is stamped or sent.
+    #[test]
+    #[ignore = "daily"]
+    fn command_block_output_marks_the_block_updated_for_guests() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            let state = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:command_block")
+                .unwrap();
+            let place = |game: &mut Game<'_>, pos: Pos, track_output: bool| {
+                game.world.set(pos.0, pos.1, pos.2, state).unwrap();
+                let command = CommandBlock {
+                    track_output,
+                    ..Default::default()
+                };
+                game.world
+                    .block_entities
+                    .insert(pos, BlockEntity::CommandBlock(Box::new(command)));
+            };
+            place(game, (1, 64, 1), true);
+            place(game, (2, 64, 1), false);
+            game.world.block_log = Some(Vec::new());
+            game.command_block_output((1, 64, 1), Text::literal("hello"));
+            game.command_block_output((2, 64, 1), Text::literal("ignored"));
+            let log = game.world.block_log.clone().unwrap();
+            assert_eq!(log, [(1, 64, 1)], "only the tracked block is sent");
+            let stamped = game.command_block((1, 64, 1)).unwrap();
+            assert!(
+                stamped.last_output_string().contains("hello"),
+                "the tracked block keeps its stamped output"
+            );
+            assert!(
+                game.command_block((2, 64, 1))
+                    .unwrap()
+                    .last_output
+                    .is_none(),
+                "the untracked block stamps nothing"
+            );
         });
     }
 
