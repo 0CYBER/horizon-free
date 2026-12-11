@@ -14,7 +14,7 @@ reopened; labels never start it):
 | Job | Runs on | What | Time |
 | --- | --- | --- | --- |
 | `verify` | Blacksmith's runners for every pull request (approved forks' included), the merge queue and main's pushes. `SELF_HOSTED_CI=all` sends this repository's own to our checks runners (label `horizon-checks`, the CI VPS's); forks' pull requests see no repository variable, so no switch moves them ([CI runners](ci-runners.md)) | One job per part, side by side: the public-tree check and the Python tests (`verify (tree and Python tests)`), rustfmt and clippy with warnings denied (`verify (format and lint)`), clippy of the server build (`verify (server build lint)`), the launcher's checks (`verify (launcher)`) and the Rust tests (`verify (Rust tests)`); `verify` waits for them and passes when each passed or had nothing to do. Each Rust part keeps its build folder between runs (a sticky disk on Blacksmith's, the runner's own on ours) | ~8 min |
-| `parity / parity` | A runner with the label `horizon-game`: the Mac mini's and playhorizon's (below) | Only for a change to a harness, an oracle, a probe or the runner (or the `run-parity` label): the vanilla harnesses the change can affect (`tools/parity.py --changed <base>`). Other pull requests skip it: [parity-main](#parity-on-main) checks them on main | seconds when nothing is affected; minutes per affected harness |
+| `parity / parity` | A registered runner with the label `horizon-game`; no current repository runner advertises this label | Only for a change to a harness, an oracle, a probe or the runner (or the `run-parity` label): the vanilla harnesses the change can affect (`tools/parity.py --changed <base>`). Other pull requests skip it: [parity-main](#parity-on-main) checks them on main | seconds when nothing is affected; minutes per affected harness |
 
 Pushes to main run `verify` only; the nightly audit covers main's harnesses.
 
@@ -31,20 +31,18 @@ minutes.
 The job is `.github/workflows/parity.yml`, a reusable workflow: `checks` calls it for pull requests from this
 repository, `run-parity.yml` for a fork's pull request a maintainer labels `run-parity`.
 
-A pull request every harness reaches (a crate split moves files every probe links: #2160 ran all 352 harnesses, 71
-minutes on a Mac mini runner, while five other pull requests' jobs queued behind it) carries the `full-parity` label:
-its job runs on playhorizon's runner only (4 harnesses at a time), and waits for it while that runner is busy
-instead of taking the Mac mini's. Labels don't start `checks`: add it when opening the pull request
-(`gh pr create --label full-parity`), or before the next push.
+A pull request every harness reaches (a crate split moves files every probe links: #2160 ran all 352 harnesses) carries
+the `full-parity` label. Its job uses the `horizon-game` route when a runner is registered. No current repository
+runner advertises that label, so this remains advisory and waits for the route to return. Labels don't start `checks`:
+add it when opening the pull request (`gh pr create --label full-parity`), or before the next push.
 
 A pull request that must leave the picture alone (HDR, shader packs) carries the `frame-identity` label: its job also
 runs `frame_identity` ([parity-workflow.md](parity-workflow.md)), which no automatic selection picks, since it fails
 any change that moves the picture on purpose. Like `full-parity`, it is read when the job starts.
 
-Horizon never downloads the game, so harnesses that compare with vanilla run only where the maintainer's own
-copy is: the Mac mini and playhorizon (below). Their runners run as the maintainer's account and keep their checkout
-between runs (`clean: false`), so the probes build incrementally into `.local/parity-target` and earlier passes
-stand.
+Horizon never downloads the game, so pull-request harnesses run only on a registered `horizon-game` runner with
+the maintainer's own copy. No current repository runner advertises that label. Main's batch runs use the dedicated
+`horizon-parity-main` runner, and hosted parity remains the advisory route on Blacksmith.
 
 The job tests the pull request's head merged into main's current tip, which is what merging it would land: harness
 and game fixes that reached main after the branch was made apply to it too, and an old branch runs main's runner
@@ -88,29 +86,9 @@ other platforms unless it is named on the command line. Today it holds only `sav
 platform's libm, pass on the Mac mini since `horizon_core::jmath` computes what HotSpot computes (checked
 2026-10-14).
 
-**Pull requests from forks** never run code on the Mac mini by themselves. A maintainer who has read the change
-adds the `run-parity` label: that runs the job once, on the commit the pull request had then. To run it again
-after new pushes, remove the label and add it again.
-
-**Two runners.** The Mac mini has two runners for this repository, `ludovics-mac-mini`
-(`~/.actions-runners/horizon`, `CARGO_BUILD_JOBS=10`) and `ludovics-mac-mini-2` (`~/.actions-runners/horizon-2`,
-`CARGO_BUILD_JOBS=6`), with the same labels, so the 30-minute nightly audit or a long parity job never holds a
-release's macOS build back. Each keeps its own checkout, `target/` and Rust install; the second's
-`_work/horizon/shared-local` links to the first's, so they share the vanilla data, the preparations (one at a
-time, under a lock) and the parity passes and slots.
-
-**playhorizon's runner.** `playhorizon-horizon` runs on a server a hosting partner lends the project (Ubuntu, 8
-AMD EPYC threads, 30 GB, in Detroit; reachable only through the maintainer's tailnet). Nobody sits at it, so the
-watcher never pauses it except by hand. It gets half the machine: `RUNNER_MEMORY=24`, `CARGO_BUILD_JOBS` and the
-harness slots at 4, and a drop-in (`~/.config/systemd/user/horizon-runner.service.d/cpus.conf`) that starts it under
-`taskset -c 4-7` (the user slice can't set `AllowedCPUs`: systemd doesn't delegate the cpuset controller to it).
-Agents' `tools/remote.sh` runs and benchmarks share CPUs 0-3, so they never slow a pull request's job.
-Without Nix, `linux-runner.sh` takes the build libraries, the JDK, sccache, Xvfb and Mesa's software Vulkan
-(lavapipe; there is no GPU) from apt, and Python 3.13 from uv. The partner can reach the machine, so gh is not
-logged in there: the registration token comes from another machine (`RUNNER_TOKEN`), and no job with secrets may
-run there (parity has none). It is also a parity host (`playhorizon` in `tools/parity_hosts.json`, 3 jobs on CPUs 0-3). Since
-2026-10-26 it has the `horizon-game` label: pull requests' parity jobs run there or on the Mac mini, and
-`full-parity` ones only there.
+**Pull requests from forks** never run code on `horizon-parity-main`. A maintainer who has read the change can add the
+`run-parity` label, which queues the job on `horizon-game` when that runner route is available. The current repository
+has no runner advertising `horizon-game`, so the job remains advisory until an approved host returns.
 
 ## Merging
 
@@ -199,7 +177,7 @@ fork's pull request: the Team member decides whether to run it, and a skipped ru
 ## Parity on main
 
 Most pull requests merge on `verify` alone and leave the vanilla harnesses to `.github/workflows/parity-main.yml`,
-which runs them on main a batch of merges at a time, on the Mac mini's runner:
+which runs them on main a batch of merges at a time, on the dedicated z2-mini Linux runner:
 
 - It starts on every push to main, one run at a time (`concurrency: parity-main`). A run that started always
   finishes; merges that land while it goes on wait in one pending run: GitHub keeps only the newest and cancels the
@@ -219,14 +197,8 @@ which runs them on main a batch of merges at a time, on the Mac mini's runner:
   fail on and, with `--comment`, comments on its pull request. It has 90 minutes (`--budget`), then says between
   which merges each harness broke; a later search from the same base goes on from there
   (`.local/parity-runner/bisect.json`).
-- Jobs on the self-hosted Mac take turns at compiling (`tools/compile_lock.py`, flock on files in
-  `/Users/Shared/horizon-compile-lock`): parity-main's probe prebuild, pull requests' parity prebuilds and the
-  Nightly's, releases' and the launcher's Mac compiles. A pull request's job is not given the turn while parity-main
-  or a Mac build is waiting or compiling; those wait only for the turn's holder, and a pull request's prebuild that
-  holds it gives it back after its current Cargo run. A holder that dies frees the turn at
-  once (the kernel drops its lock). Waits are bounded (parity-main 20 min and the Mac builds 60, each for all its
-  compiles together; pull requests 60 per prebuild), then the job compiles anyway and says who held the turn. parity-main's prebuild then has 240 minutes (`PREBUILD_LIMIT`),
-  past which its Cargo process group is stopped and the run fails.
+- On Linux `tools/compile_lock.py` is a no-op. parity-main's prebuild has 240 minutes (`PREBUILD_LIMIT`), past which
+  its Cargo process group is stopped and the run fails.
 - The verdict report, `verdict-<run id>-<attempt>.json` (the run's `parity-main-verdict` artifact, uploaded best
   effort), holds the head, the base, the run id and attempt, the exit code, each failed harness's tries (the batch's,
   its retry if `tools/parity.py` gave one, the rerun at HEAD) and `repeat_flakers`: harnesses not on `known_flaky`
@@ -384,8 +356,8 @@ There is no daily run: `daily.yml` and the workflows it called (`ignored-tests.y
 | `perf-wasm.yml` | Pull requests and pushes to main that change `crates/horizon-perf/`, `crates/horizon-perf-format/`, `crates/horizon-bench/`, `xtask/`, `Cargo.lock`, `Cargo.toml` or the workflow itself; manual dispatch | On Linux: `horizon-perf`'s `wasm` test |
 | `mod-registry.yml` | Pull requests and pushes to main that change `crates/horizon-mod-package/`, `crates/horizon-mod-registry/` or the workflow itself | On Linux: `horizon-mod-registry`'s tests |
 | `telemetry-server.yml` | Pull requests and pushes to main that change `crates/horizon-telemetry/`, `crates/horizon-telemetry-server/` or the workflow itself | On Linux: `horizon-telemetry-server`'s tests |
-| `parity.yml`, from `ci.yml` (`parity`) and `run-parity.yml` | A pull request from this repository that changes a harness, an oracle, a probe or the runner, or carries the `run-parity` or `frame-identity` label; the `run-parity` label being added | On the self-hosted `horizon-game` runners: the harnesses the change can affect (`tools/parity.py --changed`) |
-| `parity-main.yml` | Pushes to main; manual dispatch | On the self-hosted macOS `horizon-parity-main` runner: the harnesses the push can affect |
+| `parity.yml`, from `ci.yml` (`parity`) and `run-parity.yml` | A pull request from this repository that changes a harness, an oracle, a probe or the runner, or carries the `run-parity` or `frame-identity` label; the `run-parity` label being added | On a registered self-hosted `horizon-game` runner: the harnesses the change can affect (`tools/parity.py --changed`); no current repository runner advertises this label |
+| `parity-main.yml` | Pushes to main; manual dispatch on `main` | On z2-mini's self-hosted Linux `horizon-parity-main` runner: the harnesses the push can affect |
 | `nightly.yml` (`audit`) | Manual dispatch only (no schedule since the Mac mini left in 2026-12) | On a self-hosted macOS `horizon-game` runner, which no machine provides now: every harness (`tools/parity.py --all`) |
 
 An `#[ignore]`d test also runs when something else starts it:
@@ -468,7 +440,7 @@ keep a working build until they update themselves. `.github/release-line.txt` st
 | `release-now` | A Nightly as soon as main's checks and parity-main pass, past the batch rule and the day's cap |
 | `skip-release` | Doesn't trigger a Nightly or a launcher release and isn't listed in the notes |
 | `run-parity` | Runs the parity job once on a fork's pull request |
-| `full-parity` | Runs the pull request's parity job on playhorizon's runner only (a change every harness reaches) |
+| `full-parity` | Requests every affected harness on the `horizon-game` route; no current repository runner advertises this label |
 | `parity-regression` | Opened by the nightly audit for a harness that fails on main |
 | `release-blocker` | On an issue: no Nightly is published while it is open ([When it releases](#when-it-releases)) |
 
@@ -1065,10 +1037,10 @@ the Rust cache.
 
 ## Nightly audit
 
-`.github/workflows/nightly.yml` runs every harness from scratch (`tools/parity.py --all`) on main, on a self-hosted
-macOS `horizon-game` runner, after preparing the resources again if the preparer or its exporters changed. It ran at
-03:00 Paris time on the Mac mini's runner until the Mac mini left (2026-12); it has no schedule now and runs only
-by hand, where such a runner exists. Hosted parity's runs of main ([ci-runners.md](ci-runners.md#hosted-parity))
+`.github/workflows/nightly.yml` runs every harness from scratch (`tools/parity.py --all`) on main, on a registered
+self-hosted `horizon-game` runner, after preparing the resources again if the preparer or its exporters changed. The
+Mac mini route left in 2026-12, so it has no schedule now and runs only by hand where such a runner exists. Hosted
+parity's runs of main ([ci-runners.md](ci-runners.md#hosted-parity))
 run every harness hosted runners can run, but file no `parity-regression` issues.
 `tools/ci/parity_issues.py` then compares the results with the previous audit
 (`.local/parity-runner/audit.json` in the runner's checkout):
