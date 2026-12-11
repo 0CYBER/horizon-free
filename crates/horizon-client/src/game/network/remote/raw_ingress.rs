@@ -319,9 +319,15 @@ impl Game<'_> {
                     if let Some(r) = self.remote.as_mut() {
                         r.reconfiguring = Some(ticks);
                         r.chat_tree_received = false;
+                        r.abilities = None;
+                        r.last_input = 0;
+                        r.was_sprinting = false;
                     }
                 }
-                Event::Reconfigured(registries) => {
+                Event::Reconfigured(epoch, registries) => {
+                    if let Some(r) = self.remote.as_ref() {
+                        r.session.set_client_play_epoch(epoch);
+                    }
                     // handleConfigurationStart → clearClientLevel, and the next
                     // ClientPacketListener starts with no players or scoreboard,
                     // no waypoints (its own ClientWaypointManager: a proxy's next

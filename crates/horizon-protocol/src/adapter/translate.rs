@@ -519,12 +519,64 @@ pub fn serverbound(
             };
             renumbered(id, body)
         }
-        // 26.3 also states where the client was teleported to; 26.2 only the teleport's id.
+        // 26.3 folded the confirming MovePlayerPosRot into AcceptTeleportation; older
+        // servers expect AcceptTeleportation followed by MovePlayerPosRot (1.21.3 sends
+        // MovePlayerPosRot first, then AcceptTeleportation). AcceptTeleportation carries
+        // no on-ground/horizontal-collision flags, so the synthesized move hardcodes 0;
+        // the next real move packet corrects them.
         (State::Play, sb::ACCEPT_TELEPORTATION) => {
             let mut r = Reader::new(payload);
-            let mut w = Writer::new();
-            w.varint(r.varint()?);
-            renumbered(id, w.data)
+            let teleport = r.varint()?;
+            let x = r.f64()?;
+            let y = r.f64()?;
+            let z = r.f64()?;
+            let yaw = r.f32()?;
+            let pitch = r.f32()?;
+            if r.remaining() != 0 {
+                return Err(crate::Error::new(format!(
+                    "trailing bytes in AcceptTeleportation: {}",
+                    r.remaining()
+                )));
+            }
+
+            let Some(accept_id) = session
+                .version
+                .serverbound_id(State::Play, sb::ACCEPT_TELEPORTATION)
+            else {
+                return Ok(None);
+            };
+            let mut accept_w = Writer::new();
+            accept_w.varint(teleport);
+            let accept_payload = accept_w.data;
+
+            let Some(pos_rot_id) = session
+                .version
+                .serverbound_id(State::Play, sb::MOVE_PLAYER_POS_ROT)
+            else {
+                return Ok(Some((accept_id, accept_payload)));
+            };
+            let mut pos_rot_w = Writer::new();
+            pos_rot_w.f64(x);
+            pos_rot_w.f64(y);
+            pos_rot_w.f64(z);
+            pos_rot_w.f32(yaw);
+            pos_rot_w.f32(pitch);
+            pos_rot_w.u8(0);
+            let pos_rot_payload = pos_rot_w.data;
+
+            if session.version == ServerVersion::V1_21_3 {
+                let mut follow = Writer::new();
+                follow.varint(accept_id);
+                follow.bytes(&accept_payload);
+                session.outgoing.lock().unwrap().push(follow.data);
+                Ok(Some((pos_rot_id, pos_rot_payload)))
+            } else {
+                let mut follow = Writer::new();
+                follow.varint(pos_rot_id);
+                follow.bytes(&pos_rot_payload);
+                session.outgoing.lock().unwrap().push(follow.data);
+                Ok(Some((accept_id, accept_payload)))
+            }
         }
         // 26.3 inserted CHANGE_DESTROY_DIRECTION at 1; 26.2 has no such action.
         (State::Play, sb::PLAYER_ACTION) => {
@@ -3093,5 +3145,80 @@ mod sign_update_tests {
         w.data.pop();
         w.varint(0); // the back
         assert_eq!(sign_update(&w.data).unwrap()[8], 0);
+    }
+}
+
+#[cfg(test)]
+mod accept_teleportation_tests {
+    use super::*;
+
+    #[test]
+    fn synthesizes_move_player_pos_rot_for_pre_26_3_versions() {
+        let mut input = Writer::new();
+        input.varint(42);
+        input.f64(12.5);
+        input.f64(64.0);
+        input.f64(-3.25);
+        input.f32(90.0);
+        input.f32(-15.5);
+
+        let mut expected_accept = Writer::new();
+        expected_accept.varint(42);
+        let mut expected_pos_rot = Writer::new();
+        expected_pos_rot.f64(12.5);
+        expected_pos_rot.f64(64.0);
+        expected_pos_rot.f64(-3.25);
+        expected_pos_rot.f32(90.0);
+        expected_pos_rot.f32(-15.5);
+        expected_pos_rot.u8(0);
+
+        for version in [
+            ServerVersion::V1_21_1,
+            ServerVersion::V1_21_3,
+            ServerVersion::V1_21_4,
+            ServerVersion::V1_21_11,
+            ServerVersion::V26_2,
+        ] {
+            let session = Session::new(version);
+            let accept_id = version
+                .serverbound_id(
+                    State::Play,
+                    packet_ids::play::serverbound::ACCEPT_TELEPORTATION,
+                )
+                .unwrap();
+            let pos_rot_id = version
+                .serverbound_id(
+                    State::Play,
+                    packet_ids::play::serverbound::MOVE_PLAYER_POS_ROT,
+                )
+                .unwrap();
+
+            let (primary_id, primary_payload) = serverbound(
+                &session,
+                State::Play,
+                packet_ids::play::serverbound::ACCEPT_TELEPORTATION,
+                &input.data,
+            )
+            .unwrap()
+            .unwrap();
+
+            let outgoing = session.take_outgoing();
+            assert_eq!(outgoing.len(), 1, "version {version:?}");
+            let mut r = Reader::new(&outgoing[0]);
+            let follow_id = r.varint().unwrap();
+            let follow_payload = r.rest().to_vec();
+
+            if version == ServerVersion::V1_21_3 {
+                assert_eq!(primary_id, pos_rot_id);
+                assert_eq!(primary_payload, expected_pos_rot.data);
+                assert_eq!(follow_id, accept_id);
+                assert_eq!(follow_payload, expected_accept.data);
+            } else {
+                assert_eq!(primary_id, accept_id, "version {version:?}");
+                assert_eq!(primary_payload, expected_accept.data, "version {version:?}");
+                assert_eq!(follow_id, pos_rot_id, "version {version:?}");
+                assert_eq!(follow_payload, expected_pos_rot.data, "version {version:?}");
+            }
+        }
     }
 }
