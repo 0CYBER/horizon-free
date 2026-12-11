@@ -1,0 +1,3 @@
+# entity_move_by takes riders, leash knots and remembered places along (#21352): starts a game on the prepared
+# resources, so it runs daily. Rows: PACKAGE TEST TARGET daily REASON.
+horizon-client game::native_entity_moves::tests::a_move_by_takes_the_riders_the_leash_knot_and_what_the_mob_remembers lib daily resources
