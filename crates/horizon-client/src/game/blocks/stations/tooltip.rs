@@ -438,3 +438,7 @@ mod tests {
 #[cfg(test)]
 #[path = "tooltip_bundle_tests.rs"]
 mod bundle_tests;
+
+#[cfg(test)]
+#[path = "tooltip_event_tests.rs"]
+mod event_tests;
