@@ -2322,13 +2322,11 @@ impl Game<'_> {
                 .loading_chunks(|g| super::game_mode::loads_chunks(rule, g.spectator()))
                 .next()
         });
-        if self.is_dedicated_server() {
-            self.streaming.radius = if guest.is_some() {
-                self.settings.render_distance
-            } else {
-                -1
-            };
-        }
+        self.streaming.radius = streaming_radius(
+            self.is_dedicated_server(),
+            guest.is_some(),
+            self.settings.render_distance,
+        );
         let spawn = self
             .spawn
             .map(|s| ((s.x.floor() as i32) >> 4, (s.z.floor() as i32) >> 4));
@@ -3195,6 +3193,17 @@ impl Game<'_> {
     }
 }
 
+/// Streaming radius for a level ticked by a server: an empty dedicated server
+/// keeps no chunks around spawn (vanilla has no spawn ticket), while an
+/// integrated server and a populated dedicated server follow `render_distance`.
+fn streaming_radius(dedicated: bool, has_guest: bool, render_distance: i32) -> i32 {
+    if dedicated && !has_guest {
+        -1
+    } else {
+        render_distance
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// `[antidupe]` enabled but unable to run stops the start with the reason, where it used to
@@ -3339,6 +3348,30 @@ mod tests {
         });
     }
 
+    #[test]
+    fn streaming_radius_follows_render_distance_on_integrated_and_populated_servers() {
+        assert_eq!(super::streaming_radius(true, false, 56), -1);
+        assert_eq!(super::streaming_radius(true, true, 56), 56);
+        assert_eq!(super::streaming_radius(false, true, 128), 128);
+        assert_eq!(super::streaming_radius(false, true, 56), 56);
+        assert_eq!(super::streaming_radius(false, false, 56), 56);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn integrated_server_streaming_radius_follows_view_distance_changes() {
+        use crate::game::execution_role::ExecutionRole;
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.options.dedicated = None;
+        game.options.execution_role = ExecutionRole::IntegratedServer;
+
+        for radius in [32, 8, 16] {
+            game.settings.render_distance = radius;
+            game.update_dedicated_streaming();
+            assert_eq!(game.streaming.radius, radius);
+        }
+    }
     #[test]
     #[ignore = "daily"]
     fn broadcast_console_destination_follows_role_not_launch_marker() {

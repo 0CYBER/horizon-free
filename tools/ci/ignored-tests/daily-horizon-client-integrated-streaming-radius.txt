@@ -1,0 +1,3 @@
+# #21310 (RD-0037): the integrated server's streaming radius follows the window's view distance (prepared vanilla resources).
+horizon-client game::dedicated::tests::integrated_server_streaming_radius_follows_view_distance_changes lib daily game-boot
+horizon-client game::integrated::tests::integrated_server_streaming_radius_follows_the_windows_view_distance lib daily game-boot
