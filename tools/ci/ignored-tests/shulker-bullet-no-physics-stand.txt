@@ -1,0 +1,2 @@
+# A shulker bullet flies through a no-physics armor stand, using prepared vanilla resources.
+horizon-client game::creatures::projectile_targets::tests::a_shulker_bullet_flies_through_no_physics_stands_but_an_arrow_hits_them lib daily resources

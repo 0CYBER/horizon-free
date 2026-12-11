@@ -40,10 +40,14 @@ impl Game<'_> {
         );
         targets
     }
-    /// `AbstractHurtingProjectile.canHitEntity`: `!entity.noPhysics`. A fireball, a
-    /// wither skull, a dragon fireball and a wind charge fly through an armor stand
-    /// without gravity (`ArmorStand.hasPhysics`); an arrow, a trident or a thrown
-    /// item still hits it. Takes those stands out of `targets` for such a kind.
+    /// `AbstractHurtingProjectile.canHitEntity`: `!entity.noPhysics`; a
+    /// shulker bullet has the same override (`ShulkerBullet.canHitEntity`:
+    /// `super.canHitEntity(entity) && !entity.noPhysics`). A fireball, a
+    /// wither skull, a dragon fireball, a wind charge and a shulker bullet
+    /// fly through an armor stand whose effective `noPhysics` holds
+    /// (`no_physics.unwrap_or(marker || no_gravity)`, as `ArmorStand`
+    /// recomputes it); an arrow, a trident or a thrown item still hits it.
+    /// Takes those stands out of `targets` for such a kind.
     pub(in crate::game) fn drop_no_physics_stands(
         &self,
         kind: &ProjectileKind,
@@ -57,12 +61,15 @@ impl Game<'_> {
                 | ProjectileKind::WitherSkull { .. }
                 | ProjectileKind::WindCharge
                 | ProjectileKind::BreezeWindCharge
+                | ProjectileKind::ShulkerBullet { .. }
         ) {
             return;
         }
         targets.retain(|(who, _)| {
             !matches!(who, Who::Mob(id)
-                if self.armor_stands.iter().any(|a| a.id == *id && a.no_gravity))
+                if self.armor_stands.iter().any(|a| {
+                    a.id == *id && a.no_physics.unwrap_or(a.marker || a.no_gravity)
+                }))
         });
     }
     /// A projectile's hit on armor stand `id`: `ArmorStand.hurtServer` for the
@@ -154,5 +161,69 @@ impl Game<'_> {
         // pickable for every projectile, so every kind shares this one list.
         targets.extend(self.pickable_object_targets());
         targets
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_client::entities::ArmorStand;
+
+    /// `ShulkerBullet.canHitEntity`: super's check and `!entity.noPhysics`.
+    /// A bullet flies through a stand whose effective `noPhysics` holds —
+    /// written `true` even without no-gravity, or no-gravity with none
+    /// written — but hits one written `false` under no-gravity, and an
+    /// arrow still hits every stand.
+    #[test]
+    #[ignore = "daily"]
+    fn a_shulker_bullet_flies_through_no_physics_stands_but_an_arrow_hits_them() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let stand = |id, no_gravity, no_physics: Option<bool>| {
+                let mut a = ArmorStand::new(id, Vec3::new(f64::from(id), 64.0, 0.0), 0.0);
+                a.no_gravity = no_gravity;
+                a.no_physics = no_physics;
+                a
+            };
+            game.armor_stands
+                .extend([stand(1, false, None), stand(2, true, None), stand(3, false, Some(true)), stand(4, true, Some(false))]);
+            let targets = |game: &Game<'_>| {
+                game.armor_stands
+                    .iter()
+                    .map(|a| (Who::Mob(a.id), a.bounds()))
+                    .collect::<Vec<_>>()
+            };
+            let ids = |list: &[(Who, Aabb)]| {
+                list.iter()
+                    .filter_map(|(who, _)| match who {
+                        Who::Mob(id) => Some(*id),
+                        Who::Player => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let bullet = ProjectileKind::ShulkerBullet {
+                target: None,
+                dir: None,
+                steps: 0,
+                delta: [0.0; 3],
+                seed: 0,
+            };
+            let mut bullet_targets = targets(game);
+            game.drop_no_physics_stands(&bullet, &mut bullet_targets);
+            assert_eq!(
+                ids(&bullet_targets),
+                [1, 4],
+                "the bullet keeps the stands with physics, drops the rest"
+            );
+            let mut arrow_targets = targets(game);
+            game.drop_no_physics_stands(
+                &ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                },
+                &mut arrow_targets,
+            );
+            assert_eq!(ids(&arrow_targets), [1, 2, 3, 4], "an arrow hits them all");
+        });
     }
 }

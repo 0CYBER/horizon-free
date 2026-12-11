@@ -4630,7 +4630,10 @@ impl Game<'_> {
         let mut vehicle_winds = self.vehicle_winds();
         let targets = self.projectile_targets();
         // A stand without gravity has `noPhysics`: hurting projectiles skip it.
-        let free_stands = self.armor_stands.iter().any(|a| a.no_gravity);
+        let free_stands = self
+            .armor_stands
+            .iter()
+            .any(|a| a.no_physics.unwrap_or(a.marker || a.no_gravity));
         let breezes: Vec<u32> = self
             .mobs
             .iter()
