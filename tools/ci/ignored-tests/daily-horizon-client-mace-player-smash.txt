@@ -1,1 +1,2 @@
 horizon-client game::mace::mace_player_smash_tests::a_smash_on_a_player_pushes_the_mobs_around_them_but_not_them_or_their_pets lib daily resources
+horizon-client game::mace::mace_player_smash_tests::a_smash_push_enters_only_the_guests_in_reach_and_moves_the_players_the_full_loop_moves lib daily resources

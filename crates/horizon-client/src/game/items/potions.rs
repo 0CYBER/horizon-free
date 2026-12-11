@@ -427,12 +427,20 @@ impl Game<'_> {
 /// box at the hit point to an entity's box grown by the hit margin
 /// (`ProjectileUtil.computeMargin`), for entities that meet the potion's box
 /// grown by (4, 2, 4); none when it is 16 or more.
-fn splash_distance_sqr(at: Vec3, age: u32, bounds: Aabb) -> Option<f64> {
-    let potion = Aabb::new(
+/// The potion's box at `at`.
+fn splash_box(at: Vec3) -> Aabb {
+    Aabb::new(
         Vec3::new(at.x - 0.125, at.y, at.z - 0.125),
         Vec3::new(at.x + 0.125, at.y + 0.25, at.z + 0.125),
-    );
-    if !potion.inflate(Vec3::new(4.0, 2.0, 4.0)).intersects(bounds) {
+    )
+}
+/// The area a splash at `at` reaches (`getBoundingBox().inflate(4, 2, 4)`): a box that does not meet it is not hit.
+fn splash_area(at: Vec3) -> Aabb {
+    splash_box(at).inflate(Vec3::new(4.0, 2.0, 4.0))
+}
+fn splash_distance_sqr(at: Vec3, age: u32, bounds: Aabb) -> Option<f64> {
+    let potion = splash_box(at);
+    if !splash_area(at).intersects(bounds) {
         return None;
     }
     let margin = ((f64::from(age) - 2.0) / 20.0).clamp(0.0, 0.3);
@@ -2605,8 +2613,24 @@ impl Game<'_> {
         }
         let duration_scale = f64::from(stack.potion_duration_scale());
         // Every player in range (`ThrownSplashPotion.applySplash` over
-        // `LivingEntity`s, the players among them).
-        self.for_each_player(|g| g.splash_on_player(&effects, at, age, owner, duration_scale));
+        // `LivingEntity`s, the players among them): only those whose box meets
+        // the potion's box grown by 4, 2, 4 can be reached (`splash_distance_sqr`);
+        // a margin on every side covers any difference between a guest row's box and
+        // its body's (a move this tick: 2; a pose the row announced before the body
+        // took it: both boxes stand on the same feet, so they differ by at most the
+        // larger one's reach, `Guest::body_extent`, which a scale or an `entity_size`
+        // listener can make more than the standing 1.8), `splash_on_player` tests exactly.
+        let largest = self.lan.as_ref().map_or(1.8, |host| {
+            host.hub
+                .guests
+                .iter()
+                .fold(1.8_f64, |m, g| m.max(g.body_extent()))
+        });
+        let margin = 2.0 + (largest - 1.8);
+        let reach = splash_area(at).inflate(Vec3::new(margin, margin, margin));
+        self.for_each_player_meeting(reach, |g| {
+            g.splash_on_player(&effects, at, age, owner, duration_scale)
+        });
         // Mobs take the instant effects (undead invert healing and harming).
         let undead = &self.stations().enchantments.entity_tags;
         let mut hits = Vec::new();

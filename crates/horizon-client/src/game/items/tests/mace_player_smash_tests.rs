@@ -82,3 +82,63 @@ fn a_smash_on_a_player_pushes_the_mobs_around_them_but_not_them_or_their_pets() 
         assert_eq!(victim_after, victim_before, "the victim is spared");
     });
 }
+
+/// The push of a smash on the other players moves the players it moved when every guest took its turn, and enters
+/// only the guests whose box can be within its reach. A crowd along a line, the push centred in it, a heavy and a
+/// plain fall, the attacker left out; against the loop over every guest.
+#[test]
+#[ignore = "daily"]
+fn a_smash_push_enters_only_the_guests_in_reach_and_moves_the_players_the_full_loop_moves() {
+    use super::{SmashPush, Spared};
+    use crate::game::lan_actions::LOCAL_SWAPS;
+    use crate::game::lan_mobs::view_tests::game_of;
+    let names: Vec<(u32, String, f64)> = (2..42u32)
+        .map(|conn| (conn, format!("G{conn}"), 2.5 + f64::from(conn % 28)))
+        .collect();
+    let list: Vec<(u32, &str, f64)> = names.iter().map(|(c, n, x)| (*c, n.as_str(), *x)).collect();
+    let run = |full: bool, heavy: f64, attacker: Option<u32>| {
+        let mut resources = None;
+        let (mut game, _received) = game_of(&mut resources, &list);
+        for _ in 0..3 {
+            game.tick_lan_packets();
+            game.tick_guests();
+        }
+        let push = SmashPush {
+            center: Vec3::new(10.0, 100.0, 8.5),
+            heavy,
+            attacker,
+            target: Spared::Nothing,
+            team: None,
+        };
+        let swaps = LOCAL_SWAPS.get();
+        if full {
+            game.smash_push_players_full(&push);
+        } else {
+            game.smash_push_players(&push);
+        }
+        let entered = LOCAL_SWAPS.get() - swaps;
+        let velocities: Vec<_> = (2..42u32)
+            .map(|conn| {
+                (
+                    conn,
+                    game.as_guest(conn, |g| g.player.as_ref().map(|p| p.velocity))
+                        .flatten(),
+                )
+            })
+            .collect();
+        (velocities, entered)
+    };
+    for (heavy, attacker) in [(1.0, None), (2.0, None), (2.0, Some(11))] {
+        let (full, full_entered) = run(true, heavy, attacker);
+        let (area, area_entered) = run(false, heavy, attacker);
+        assert_eq!(area, full, "heavy {heavy}, attacker {attacker:?}");
+        assert!(
+            full.iter().any(|(_, v)| v.is_some_and(|v| v.y > 0.1)),
+            "the push moves somebody"
+        );
+        assert!(
+            area_entered < full_entered && area_entered <= 26,
+            "the area's loop entered {area_entered} guests, the full loop {full_entered}"
+        );
+    }
+}

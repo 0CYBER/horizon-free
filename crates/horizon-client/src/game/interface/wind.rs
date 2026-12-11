@@ -565,6 +565,56 @@ impl Game<'_> {
         }
         set.into_iter().collect()
     }
+    /// The connections of the guests a wind burst at `center` swaps in, in row order: those in the level, loaded and
+    /// alive, whose feet are within twice the radius. `wind_push_player` leaves anyone farther away alone, so only the
+    /// guests in reach are swapped in. The rows whose box meets the cube around the burst come from the hub's box
+    /// index (a guest's feet are inside its box, and the cube is a block wider than the reach, so every guest the test
+    /// takes is among them), in row order, and the same test picks from them.
+    pub(in crate::game) fn wind_reach_guests(&self, center: [f64; 3], radius: f32) -> Vec<u32> {
+        let Some(host) = self.lan.as_ref() else {
+            return Vec::new();
+        };
+        let reach = f64::from(radius) * 2.0;
+        let area = horizon_core::geometry::Aabb::new(
+            Vec3::new(
+                center[0] - reach - 1.0,
+                center[1] - reach - 1.0,
+                center[2] - reach - 1.0,
+            ),
+            Vec3::new(
+                center[0] + reach + 1.0,
+                center[1] + reach + 1.0,
+                center[2] + reach + 1.0,
+            ),
+        );
+        let mut rows: Vec<usize> = Vec::new();
+        host.hub.guests.each_meeting(area, |i, _| rows.push(i));
+        rows.sort_unstable();
+        rows.dedup();
+        rows.into_iter()
+            .map(|i| &host.hub.guests[i])
+            .filter(|g| wind_in_reach(&host.hub, g, center, reach))
+            .map(|g| g.conn)
+            .collect()
+    }
+    /// [`Self::wind_reach_guests`] from a walk over every guest: the reference the box index is compared with.
+    #[cfg(test)]
+    pub(in crate::game) fn wind_reach_guests_walk(
+        &self,
+        center: [f64; 3],
+        radius: f32,
+    ) -> Vec<u32> {
+        let Some(host) = self.lan.as_ref() else {
+            return Vec::new();
+        };
+        let reach = f64::from(radius) * 2.0;
+        host.hub
+            .guests
+            .iter()
+            .filter(|g| wind_in_reach(&host.hub, g, center, reach))
+            .map(|g| g.conn)
+            .collect()
+    }
     /// `ServerExplosion.hurtEntities` for a calculator that damages nothing:
     /// knockback scaled by distance, exposure and the multiplier. Returns the
     /// guests it pushed and by how much (`hitPlayers`), which their clients
@@ -589,14 +639,8 @@ impl Game<'_> {
         // burst) the player is that guest.
         let own = self.wind_push_player(center, radius, multiplier, src, blocks);
         let mut pushed: Vec<_> = self.lan_acting.zip(own).into_iter().collect();
-        if let Some(host) = self.lan.as_ref() {
-            let guests: Vec<u32> = host
-                .hub
-                .guests
-                .iter()
-                .filter(|g| host.hub.here(g) && g.loaded && !g.dead)
-                .map(|g| g.conn)
-                .collect();
+        {
+            let guests = self.wind_reach_guests(center, radius);
             for conn in guests {
                 let push = self.as_guest(conn, |g| {
                     g.wind_push_player(center, radius, multiplier, src, blocks)
@@ -1110,6 +1154,23 @@ impl Game<'_> {
         }
     }
 }
+
+/// Whether a guest is in the level, loaded, alive and within `reach` of `center` (feet).
+fn wind_in_reach(
+    hub: &horizon_client::lan::hub::Hub,
+    g: &horizon_client::lan::guest::Guest,
+    center: [f64; 3],
+    reach: f64,
+) -> bool {
+    hub.here(g)
+        && g.loaded
+        && !g.dead
+        && (0..3)
+            .map(|k| (g.position[k] - center[k]).powi(2))
+            .sum::<f64>()
+            <= reach * reach
+}
+
 #[cfg(test)]
 #[path = "tests/wind_charged_tests.rs"]
 mod wind_charged_tests;

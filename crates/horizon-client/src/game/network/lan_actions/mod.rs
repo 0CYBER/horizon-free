@@ -41,4 +41,10 @@ use winit::keyboard::KeyCode;
 include!(concat!(env!("OUT_DIR"), "/lan_action_modules.rs"));
 include!("shared.rs");
 pub(in crate::game) use pickups::ArrowColumns;
+
+#[cfg(test)]
+thread_local! {
+    /// The guest turns this thread entered (`enter_guest_at`), for a test that counts a loop's swaps.
+    pub(in crate::game) static LOCAL_SWAPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 pub(super) use interaction::Gone;

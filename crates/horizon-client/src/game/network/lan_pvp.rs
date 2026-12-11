@@ -35,6 +35,60 @@ pub(super) fn meets_players(kind: &ProjectileKind) -> bool {
     )
 }
 
+/// Whether a sweep from `from` with the box `hit_box` reaches the guest: close (the distance first, which rules out
+/// all but the few nearby before the level's name is compared), in the level, loaded, alive, not a spectator, not the
+/// attacker, and its box meets the sweep's.
+fn guest_swept(
+    host: &super::lan::LanHost,
+    g: &horizon_client::lan::guest::Guest,
+    from: Vec3,
+    hit_box: Aabb,
+    attacker: Option<u32>,
+) -> bool {
+    Vec3::new(g.position[0], g.position[1], g.position[2]).distance_squared(from) < 9.0
+        && host.hub.here(g)
+        && g.loaded
+        && !g.dead
+        && !g.spectator()
+        && attacker != Some(g.conn)
+        && guest_bounds(g).intersects(hit_box)
+}
+
+/// The rows of the guests a sweep reaches, in row order. Only the rows whose box meets the sweep's box can pass
+/// the test (its last term): the hub's box index names them, so a sweep does not walk every guest.
+pub(super) fn swept_guests(
+    host: &super::lan::LanHost,
+    from: Vec3,
+    hit_box: Aabb,
+    attacker: Option<u32>,
+) -> Vec<usize> {
+    let mut rows = Vec::new();
+    host.hub
+        .guests
+        .each_meeting(hit_box, |row, _| rows.push(row));
+    rows.sort_unstable();
+    rows.dedup();
+    rows.retain(|&row| guest_swept(host, &host.hub.guests[row], from, hit_box, attacker));
+    rows
+}
+
+/// [`swept_guests`] from a walk over every guest: the reference the box index is compared with.
+#[cfg(test)]
+pub(super) fn swept_guests_walk(
+    host: &super::lan::LanHost,
+    from: Vec3,
+    hit_box: Aabb,
+    attacker: Option<u32>,
+) -> Vec<usize> {
+    host.hub
+        .guests
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| guest_swept(host, g, from, hit_box, attacker))
+        .map(|(row, _)| row)
+        .collect()
+}
+
 /// Who a player's attack lands on: a player by connection.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Victim {
@@ -732,19 +786,10 @@ impl Game<'_> {
         };
         let from = Vec3::new(sweep.from[0], sweep.from[1], sweep.from[2]);
         let mut victims = Vec::new();
-        for g in &host.hub.guests {
-            // The distance first: it rules out all but the few nearby before the level's name is compared.
-            if Vec3::new(g.position[0], g.position[1], g.position[2]).distance_squared(from) < 9.0
-                && host.hub.here(g)
-                && g.loaded
-                && !g.dead
-                && !g.spectator()
-                && sweep.attacker != Some(g.conn)
-                && guest_bounds(g).intersects(sweep.hit_box)
-            {
-                let team = self.score.board.players_team(&g.name).cloned();
-                victims.push((Victim::Guest(g.conn), g.entity_id, team));
-            }
+        for row in swept_guests(host, from, sweep.hit_box, sweep.attacker) {
+            let g = &host.hub.guests[row];
+            let team = self.score.board.players_team(&g.name).cloned();
+            victims.push((Victim::Guest(g.conn), g.entity_id, team));
         }
         let (xd, zd) = sweep.knockback;
         let attacker = self.player_attacker(sweep.attacker);

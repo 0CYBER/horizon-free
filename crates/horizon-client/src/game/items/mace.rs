@@ -658,6 +658,22 @@ impl Game<'_> {
     /// `MaceItem.knockback` on the players but the attacker and the target:
     /// the host unless it attacked, and every guest but the attacker.
     fn smash_push_players(&mut self, push: &SmashPush) {
+        // Timed as a span of its own, so a capture names it.
+        let _span = horizon_client::spans::guard("smash_push");
+        if push.attacker.is_some() {
+            self.smash_push_player(push);
+        }
+        // `smash_push` moves a player only within `KNOCKBACK_RADIUS` of the centre, by the position of its feet,
+        // which is inside its box, so a player whose box does not meet the cube of that radius around the centre
+        // is not pushed. 2 more on every side covers any difference between a guest row's box and its body's (a
+        // move this tick), as the splash potion's reach does.
+        let reach = KNOCKBACK_RADIUS + 2.0;
+        let area = Aabb::new(push.center, push.center).inflate(Vec3::new(reach, reach, reach));
+        self.each_guest_hit_meeting_except(area, push.attacker, |g| g.smash_push_player(push));
+    }
+    /// [`Self::smash_push_players`] with every guest taking its turn: the reference the area's loop is compared with.
+    #[cfg(test)]
+    fn smash_push_players_full(&mut self, push: &SmashPush) {
         if push.attacker.is_some() {
             self.smash_push_player(push);
         }

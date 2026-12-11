@@ -390,6 +390,53 @@ impl Game<'_> {
         }
     }
 
+    /// [`Self::each_guest_hit_except`] for what reaches only the players whose box
+    /// meets `area`: the same guests in the same (row) order for every guest `f` can change, with the guests whose
+    /// box cannot meet `area` (`Guest::bounds`, read from the hub's box index, `GuestList::each_meeting`) left out
+    /// before their turn is entered. `f` must do nothing to a player whose box does not meet `area`. The guest whose
+    /// turn is running keeps its place whatever its row says (its body is the one in play). A mace's smash entered every
+    /// guest of the level.
+    pub(super) fn each_guest_hit_meeting_except(
+        &mut self,
+        area: Aabb,
+        except: Option<u32>,
+        mut f: impl FnMut(&mut Self),
+    ) {
+        let acting = self.lan_acting;
+        let Some(host) = self.lan.as_ref() else {
+            return;
+        };
+        let guests = &host.hub.guests;
+        let mut rows: Vec<usize> = Vec::new();
+        guests.each_meeting(area, |i, _| rows.push(i));
+        let acting_row = acting.and_then(|conn| guests.connection_index(conn));
+        if let Some(i) = acting_row {
+            rows.push(i);
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        let enters = |g: &horizon_client::lan::guest::Guest| {
+            host.hub.here(g) && g.loaded && !g.dead && Some(g.conn) != except
+        };
+        let conns: Vec<u32> = rows
+            .into_iter()
+            .map(|i| &guests[i])
+            .filter(|g| enters(g))
+            .map(|g| g.conn)
+            .collect();
+        // A guest left out is one whose box does not meet the area (the acting guest is always in).
+        debug_assert!(
+            guests
+                .iter()
+                .filter(|g| enters(g) && !conns.contains(&g.conn))
+                .all(|g| !g.bounds().intersects(area)),
+            "a guest left out of the area's loop meets it"
+        );
+        for conn in conns {
+            self.guest_hit_by(conn, &mut f);
+        }
+    }
+
     /// Mob events aimed at a guest, run as that guest (`guest_hit_by`).
     pub(super) fn lan_guest_mob_events(&mut self, events: &mut Vec<(u32, u32, MobEvent)>) {
         if events.is_empty() {

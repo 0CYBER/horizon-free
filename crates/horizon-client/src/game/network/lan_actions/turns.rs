@@ -511,6 +511,8 @@ impl Game<'_> {
         self.entity_reach = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0);
         self.block_reach = self.interaction_range("minecraft:block_interaction_range", 4.5, 5.0);
         let building_boxes = std::mem::replace(&mut self.lan_building_boxes, other_boxes);
+        #[cfg(test)]
+        LOCAL_SWAPS.with(|n| n.set(n.get() + 1));
         Ok(GuestSwap {
             attachments,
             conn,
@@ -1306,6 +1308,45 @@ impl Game<'_> {
         }
     }
 
+    /// [`for_each_player`](Self::for_each_player) for an effect that reaches only the players whose box meets `area`:
+    /// the same calls in the same order for every player `f` can change, with the guests whose box cannot meet `area`
+    /// (`Guest::bounds`, read from the hub's box index, `GuestList::each_meeting`) left out before their turn is
+    /// entered. `f` must do nothing to a player whose box does not meet `area`. The guest whose turn is running keeps
+    /// its place whatever its row says (its body is the one in play). A splash potion landing in a crowd
+    /// entered every player of it.
+    pub(in crate::game) fn for_each_player_meeting(
+        &mut self,
+        area: horizon_core::geometry::Aabb,
+        mut f: impl FnMut(&mut Self),
+    ) {
+        if self.player.is_some() && !self.lan_acting_fake {
+            f(self);
+        }
+        let acting = self.lan_acting;
+        let Some(host) = self.lan.as_ref() else {
+            return;
+        };
+        let guests = &host.hub.guests;
+        let mut rows: Vec<usize> = Vec::new();
+        guests.each_meeting(area, |i, _| rows.push(i));
+        if let Some(conn) = acting
+            && let Some(i) = guests.iter().position(|g| g.conn == conn)
+        {
+            rows.push(i);
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        let conns: Vec<u32> = rows
+            .into_iter()
+            .map(|i| &guests[i])
+            .filter(|g| host.hub.here(g) && g.loaded && !g.dead)
+            .map(|g| g.conn)
+            .collect();
+        for conn in conns {
+            self.as_guest(conn, &mut f);
+        }
+    }
+
     /// The game mode fields without `set_mode`'s side effects on the host.
     pub(super) fn set_mode_raw(&mut self, id: i32) {
         self.mode = crate::game::game_mode::mode_from_id(id);
@@ -1316,6 +1357,10 @@ impl Game<'_> {
 #[cfg(test)]
 #[path = "tests/crash_teardown_tests.rs"]
 mod crash_teardown_tests;
+
+#[cfg(test)]
+#[path = "tests/players_meeting_tests.rs"]
+mod players_meeting_tests;
 
 #[cfg(test)]
 mod name_buffer_tests {

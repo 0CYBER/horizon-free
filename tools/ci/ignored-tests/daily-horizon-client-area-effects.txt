@@ -1,0 +1,4 @@
+# Prepared-resource tests for the area effects that ask the guests' box index (splash potion, wind burst, explosion, sweep).
+# Rows: PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_actions::turns::players_meeting_tests::the_meeting_loop_reaches_whom_the_full_loop_reaches lib daily resources
+horizon-client game::lan_actions::turns::players_meeting_tests::wind_explosion_and_sweep_audiences_from_the_box_index_match_the_walk lib daily resources
