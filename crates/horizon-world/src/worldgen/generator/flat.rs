@@ -39,7 +39,9 @@ impl OverworldGenerator {
         Ok(Self {
             pipeline: Arc::new(Self::flat_pipeline(data, seed, flat, structures)?),
             noise_clamped: None,
-        })
+            chunk_shaper: None,
+        }
+        .with_chunk_shaper("minecraft:overworld", seed))
     }
     /// [`OverworldGenerator::flat`]'s pipeline.
     pub(super) fn flat_pipeline(

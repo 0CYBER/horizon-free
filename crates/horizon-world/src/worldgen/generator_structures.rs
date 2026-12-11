@@ -10,7 +10,7 @@ use super::{
         start::{
             Piece, Rings, StartContext, StructureDef, StructureKind, StructureRegistry,
             StructureStart, beardifier, create_starts, create_starts_with_saved, may_start,
-            try_generate,
+            trim_starts, try_generate,
         },
         stronghold::RingSearch,
     },
@@ -56,6 +56,9 @@ pub(super) struct StructureState {
     zone_reach: i32,
     /// The biome registry by name, for a `structure_terrain` provider's terrain.
     biome_names: super::structure_terrain::BiomeNames,
+    /// The level's chunk shaper, whose `keeps_piece` trims every new start
+    /// (`chunk_shaper::chunk_shaper_for`).
+    piece_filter: OnceLock<Arc<dyn horizon_core::chunk_shape::ChunkShaper>>,
 }
 
 /// generateRingPositions' biome searches, shared out. Vanilla runs each as
@@ -372,6 +375,7 @@ impl StructureState {
             ring_work: OnceLock::new(),
             ring_seed: None,
             fixed_biome: false,
+            piece_filter: OnceLock::new(),
         }))
     }
     /// `FlatLevelGeneratorSettings.structureOverrides`: only the structure sets named
@@ -575,7 +579,7 @@ impl StructureState {
                 if let Some(bounds) = start.bounds {
                     let made = generated.get_or_insert_with(|| {
                         let rings = self.rings_for(context, chunk);
-                        create_starts(
+                        self.trimmed(create_starts(
                             &self.registry,
                             &self.resources,
                             &self.bindings,
@@ -583,7 +587,7 @@ impl StructureState {
                             &self.possible_sets,
                             rings,
                             chunk,
-                        )
+                        ))
                         .into_iter()
                         .map(Arc::new)
                         .collect()
@@ -669,6 +673,19 @@ impl StructureState {
     }
     pub(super) fn set_saved_starts(&self, source: Arc<super::generator::SavedStructureStarts>) {
         let _ = self.saved.set(source);
+    }
+    /// Trims every start built from now on to the pieces `shaper` keeps.
+    pub(super) fn set_piece_filter(&self, shaper: Arc<dyn horizon_core::chunk_shape::ChunkShaper>) {
+        let _ = self.piece_filter.set(shaper);
+    }
+    /// `starts` trimmed by the level's chunk shaper, when it has one.
+    fn trimmed(&self, starts: Vec<StructureStart>) -> Vec<StructureStart> {
+        match self.piece_filter.get() {
+            Some(shaper) => trim_starts(&self.registry, starts, &|b| {
+                shaper.keeps_piece(b.min, b.max)
+            }),
+            None => starts,
+        }
     }
     /// `starts_at`, or `None` when another worker is building them and
     /// `wait` is false.
@@ -775,22 +792,22 @@ impl StructureState {
                     &self.bindings,
                 )
             })
-            .collect();
-        let starts: Starts = Arc::new(
-            create_starts_with_saved(
-                &self.registry,
-                &self.resources,
-                &self.bindings,
-                context,
-                possible,
-                rings,
-                chunk,
-                saved,
-            )
-            .into_iter()
-            .map(Arc::new)
-            .collect(),
+            .collect::<Vec<_>>();
+        // Saved starts stay whole: their blocks are in the saved chunks already, and neighbours
+        // still need every piece of them. Only new starts are trimmed to the shaper, each as it
+        // is made, so the saved ones are told apart by origin rather than by place in the list.
+        let starts = create_starts_with_saved(
+            &self.registry,
+            &self.resources,
+            &self.bindings,
+            context,
+            possible,
+            rings,
+            chunk,
+            saved,
+            |start| self.trimmed(vec![start]).pop(),
         );
+        let starts: Starts = Arc::new(starts.into_iter().map(Arc::new).collect());
         Some(self.starts.insert_first((chunk.x, chunk.z), starts))
     }
     /// `Structure.generate` for `/place structure`: the start `structure`
@@ -1424,6 +1441,7 @@ mod tests {
             ring_work: OnceLock::new(),
             ring_seed: None,
             fixed_biome: false,
+            piece_filter: OnceLock::new(),
             zone_reach: 0,
             biome_names: crate::worldgen::structure_terrain::BiomeNames::new(&[]),
         };
@@ -1657,6 +1675,7 @@ mod tests {
             ring_work: OnceLock::new(),
             ring_seed: None,
             fixed_biome: false,
+            piece_filter: OnceLock::new(),
             zone_reach: 0,
             biome_names: crate::worldgen::structure_terrain::BiomeNames::new(&[]),
         };
@@ -2456,6 +2475,7 @@ mod tests {
                 ring_work: OnceLock::new(),
                 ring_seed: None,
                 fixed_biome: false,
+                piece_filter: OnceLock::new(),
                 zone_reach: 0,
                 biome_names: crate::worldgen::structure_terrain::BiomeNames::new(&[]),
             }

@@ -159,15 +159,17 @@ impl Builder {
                         requests.current.insert(origin);
                         origin
                     };
-                    let result = decorated_batch(&mut state, key, BATCH, &worker.stop, |chunk| {
-                        let pos = chunk.position();
-                        let key = (pos.x, pos.z);
-                        worker.requests.lock().unwrap().finished.insert(key);
-                        let columns = columns(chunk, &terrain.biome_map, &terrain.dimension);
-                        if tx.send((key, columns)).is_err() {
-                            worker.stop.store(true, Ordering::Relaxed);
-                        }
-                    });
+                    let shaper = generator.chunk_shaper().map(|s| &**s);
+                    let result =
+                        decorated_batch(&mut state, key, BATCH, shaper, &worker.stop, |chunk| {
+                            let pos = chunk.position();
+                            let key = (pos.x, pos.z);
+                            worker.requests.lock().unwrap().finished.insert(key);
+                            let columns = columns(chunk, &terrain.biome_map, &terrain.dimension);
+                            if tx.send((key, columns)).is_err() {
+                                worker.stop.store(true, Ordering::Relaxed);
+                            }
+                        });
                     worker.requests.lock().unwrap().current.remove(&key);
                     match result {
                         Ok(_) => {}
@@ -209,11 +211,14 @@ impl Drop for Builder {
 
 /// Share the two-chunk terrain halo and one-chunk feature halo across adjacent
 /// targets. Emit each target only after all nine feature centers have run.
-/// These proto chunks never enter World, lighting or normal save queues.
+/// These proto chunks never enter World, lighting or normal save queues. A level's chunk shaper
+/// goes over each chunk as the real ones get it: on the terrain before decoration reads it, and
+/// again before the chunk is drawn, over what features wrote.
 fn decorated_batch(
     worker: &mut GeneratorWorker,
     origin: (i32, i32),
     size: i32,
+    shaper: Option<&dyn horizon_core::chunk_shape::ChunkShaper>,
     stop: &AtomicBool,
     mut emit: impl FnMut(&ProtoChunk),
 ) -> Result<FxHashMap<(i32, i32), ProtoChunk>, GeneratorError> {
@@ -227,7 +232,11 @@ fn decorated_batch(
                 return Ok(FxHashMap::default());
             }
             let key = (origin.0 + dx, origin.1 + dz);
-            chunks.insert(key, worker.generate_proto(ChunkPos::new(key.0, key.1))?);
+            let mut chunk = worker.generate_proto(ChunkPos::new(key.0, key.1))?;
+            if let Some(shaper) = shaper {
+                chunk.shape(shaper);
+            }
+            chunks.insert(key, chunk);
         }
     }
     let mut remaining: FxHashMap<_, u8> = (0..size)
@@ -259,7 +268,11 @@ fn decorated_batch(
                 if let Some(left) = remaining.get_mut(&key) {
                     *left -= 1;
                     if *left == 0 {
-                        emit(&chunks[&key]);
+                        let chunk = chunks.get_mut(&key).expect("generated target");
+                        if let Some(shaper) = shaper {
+                            chunk.shape(shaper);
+                        }
+                        emit(chunk);
                     }
                 }
             }
@@ -278,7 +291,7 @@ fn decorated_region(
     center: (i32, i32),
     stop: &AtomicBool,
 ) -> Result<Option<ProtoChunk>, GeneratorError> {
-    Ok(decorated_batch(worker, center, 1, stop, |_| {})?.remove(&center))
+    Ok(decorated_batch(worker, center, 1, None, stop, |_| {})?.remove(&center))
 }
 fn columns(chunk: &ProtoChunk, biome_map: &[u16], dimension: &str) -> Arc<[Column; 256]> {
     let states = chunk.data().block_states();
@@ -989,17 +1002,24 @@ mod tests {
         let separate = started.elapsed();
         let started = std::time::Instant::now();
         let mut emitted = FxHashMap::default();
-        let region = decorated_batch(&mut worker, key, BATCH, &AtomicBool::new(false), |chunk| {
-            let pos = chunk.position();
-            assert!(
-                emitted
-                    .insert(
-                        (pos.x, pos.z),
-                        columns(chunk, &terrain.biome_map, "minecraft:overworld")
-                    )
-                    .is_none()
-            );
-        })?;
+        let region = decorated_batch(
+            &mut worker,
+            key,
+            BATCH,
+            None,
+            &AtomicBool::new(false),
+            |chunk| {
+                let pos = chunk.position();
+                assert!(
+                    emitted
+                        .insert(
+                            (pos.x, pos.z),
+                            columns(chunk, &terrain.biome_map, "minecraft:overworld")
+                        )
+                        .is_none()
+                );
+            },
+        )?;
         eprintln!(
             "far generation: {} separate targets={separate:?}, shared targets={:?}",
             emitted.len(),
@@ -1031,6 +1051,7 @@ mod tests {
                 &mut generator.worker(),
                 center,
                 BATCH,
+                None,
                 &AtomicBool::new(false),
                 |_| emitted += 1,
             )?;
@@ -1054,6 +1075,55 @@ mod tests {
                 );
             }
         }
+        // A level's chunk shaper goes over far decoration's chunks as over the real ones: one that
+        // empties the target leaves nothing to draw there, trees and ores included.
+        #[derive(Debug)]
+        struct Empty((i32, i32));
+        impl horizon_core::chunk_shape::ChunkShaper for Empty {
+            fn shape(
+                &self,
+                cx: i32,
+                cz: i32,
+                fill: &mut dyn FnMut(horizon_core::chunk_shape::ShapedRun<'_>),
+            ) {
+                if (cx, cz) != self.0 {
+                    return;
+                }
+                for i in 0..256 {
+                    fill(horizon_core::chunk_shape::ShapedRun {
+                        x: cx * 16 + i % 16,
+                        z: cz * 16 + i / 16,
+                        y: -64,
+                        height: 448,
+                        block: "minecraft:air",
+                    });
+                }
+            }
+            fn keeps_piece(&self, _: [i32; 3], _: [i32; 3]) -> bool {
+                true
+            }
+        }
+        let mut shaped = None;
+        decorated_batch(
+            &mut terrain.generator.worker(),
+            key,
+            BATCH,
+            Some(&Empty(key)),
+            &AtomicBool::new(false),
+            |chunk| {
+                let pos = chunk.position();
+                if (pos.x, pos.z) == key {
+                    shaped = Some(columns(chunk, &terrain.biome_map, "minecraft:overworld"));
+                }
+            },
+        )?;
+        assert!(
+            shaped
+                .expect("target emitted")
+                .iter()
+                .all(|c| c.spans.is_empty()),
+            "an emptied chunk draws nothing far away"
+        );
         // Reuse the saved-proto bastion fixture. Repeated speculative regions
         // must reconstruct structures after their one-shot placement flags ran.
         let generator = OverworldGenerator::for_dimension(

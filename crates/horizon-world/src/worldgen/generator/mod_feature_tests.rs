@@ -91,6 +91,7 @@ fn generator(seed: i64) -> OverworldGenerator {
     OverworldGenerator {
         pipeline,
         noise_clamped: None,
+        chunk_shaper: None,
     }
 }
 

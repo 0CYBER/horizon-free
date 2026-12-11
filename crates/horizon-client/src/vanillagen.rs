@@ -396,17 +396,24 @@ impl VanillaTerrain {
         let mut ring = Vec::with_capacity(9);
         for dz in -1..=1 {
             for dx in -1..=1 {
-                ring.push(
-                    worker
-                        .generate_proto(ChunkPos::new(cx + dx, cz + dz))
-                        .map_err(|e| ScratchError::Failed(e.to_string()))?,
-                );
+                let mut proto = worker
+                    .generate_proto(ChunkPos::new(cx + dx, cz + dz))
+                    .map_err(|e| ScratchError::Failed(e.to_string()))?;
+                // As generation does: the level's shape goes on the terrain before decoration
+                // reads it, and on the centre again over what decoration wrote.
+                if let Some(shaper) = generator.chunk_shaper() {
+                    proto.shape(&**shaper);
+                }
+                ring.push(proto);
             }
         }
         let mut ring: [_; 9] = ring.try_into().unwrap_or_else(|_| unreachable!());
         worker
             .decorate(&mut ring)
             .map_err(|e| ScratchError::Failed(e.to_string()))?;
+        if let Some(shaper) = generator.chunk_shaper() {
+            ring[4].shape(&**shaper);
+        }
         let centre = &ring[4];
         let (min_y, height) = (centre.terrain.min_y(), centre.terrain.height());
         let (x0, z0) = (cx * 16, cz * 16);
@@ -1101,7 +1108,9 @@ impl ChunkGenerator for VanillaTerrain {
         if self.mod_terrain {
             return None;
         }
-        Some(self.client_surface(worker.surface_sample(x, z)?))
+        // A mod's shape is on the finished chunks, so it is on their surface too.
+        let sample = worker.surface_sample(x, z)?;
+        Some(self.client_surface(self.generator.shaped_surface(x, z, sample)?))
     }
     /// The structure starts a saved chunk references, as vanilla reads them
     /// with the chunk: read from the owning chunk's save (or regenerated for
@@ -1123,10 +1132,17 @@ impl ChunkGenerator for VanillaTerrain {
             std::sync::atomic::Ordering::Relaxed,
         );
         match worker.generate_proto(ChunkPos::new(x, z)) {
-            Ok(chunk) => Box::new(VanillaProto::Ready(Box::new(ResidentProto {
-                terrain_chunk: chunk,
-                saved_biomes: None,
-            }))),
+            Ok(mut chunk) => {
+                // A mod's shape goes on the terrain before anything reads it (far terrain samples
+                // proto chunks) or decorates it; `finish` lays it again over what features wrote.
+                if let Some(shaper) = self.generator.chunk_shaper() {
+                    chunk.shape(&**shaper);
+                }
+                Box::new(VanillaProto::Ready(Box::new(ResidentProto {
+                    terrain_chunk: chunk,
+                    saved_biomes: None,
+                })))
+            }
             Err(e) => {
                 log::warn!("Horizon: generating chunk {x} {z} failed: {e}");
                 Box::new(VanillaProto::Failed(x, z))
@@ -1169,12 +1185,40 @@ impl ChunkGenerator for VanillaTerrain {
             chunk.terrain.min_y().max(snapshot.min_y()),
             (chunk.terrain.min_y() + chunk.terrain.height()).min(snapshot.max_y()),
         );
+        // The finished chunk was shaped in `finish`; what decoration wrote into it since (an ore
+        // vein reaching over) is shaped again, so it can't undo the shape: each column's runs,
+        // later ones over earlier ones. Only cells decoration changed are shaped: a cell it left
+        // as the snapshot has it (a block a player mined, say) stays as it is.
+        let mut shaped: Vec<Vec<(i32, i32, u32)>> = vec![Vec::new(); 256];
+        if let Some(shaper) = self.generator.chunk_shaper() {
+            let registry = chunk.data().registry();
+            shaper.shape(snapshot.x, snapshot.z, &mut |run| {
+                let (x, z) = (run.x - bx, run.z - bz);
+                let Some(state) = registry.default_state(run.block) else {
+                    return;
+                };
+                if (0..16).contains(&x) && (0..16).contains(&z) {
+                    let top = (i64::from(run.y) + i64::from(run.height)).min(i64::from(i32::MAX));
+                    shaped[(z * 16 + x) as usize].push((run.y, top as i32, state.0));
+                }
+            });
+        }
         let mut writes = Vec::new();
         for y in lo..hi {
             for z in 0..16 {
                 for x in 0..16 {
-                    let state = chunk.block(bx + x, y, bz + z).0;
-                    if state != snapshot.get(x, y, z) {
+                    let decorated = chunk.block(bx + x, y, bz + z).0;
+                    let was = snapshot.get(x, y, z);
+                    if decorated == was {
+                        continue;
+                    }
+                    let runs = &shaped[(z * 16 + x) as usize];
+                    let state = runs
+                        .iter()
+                        .rev()
+                        .find(|(bottom, top, _)| (*bottom..*top).contains(&y))
+                        .map_or(decorated, |run| run.2);
+                    if state != was {
                         writes.push(([bx + x, y, bz + z], state));
                     }
                 }
@@ -1425,6 +1469,10 @@ impl ChunkGenerator for VanillaTerrain {
             VanillaProto::Ready(c) => c,
             VanillaProto::Failed(x, z) => return Chunk::with_layout(x, z, self.layout()),
         };
+        // A mod's shape goes on before the chunk is lit, saved or sent: nobody sees it without.
+        if let Some(shaper) = self.generator.chunk_shaper() {
+            chunk.shape(&**shaper);
+        }
         let mut out = chunk.column(self);
         let (block_entities, pending_loot) = crate::structure_blocks::block_entities(&chunk);
         out.block_entities = block_entities;

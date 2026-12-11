@@ -1156,10 +1156,14 @@ pub fn create_starts(
         rings,
         chunk,
         Vec::new(),
+        Some,
     )
 }
 /// Saved starts replace generation of their placement set; all other sets retain their
-/// usual placement checks, weighted choices and generation fallback.
+/// usual placement checks, weighted choices and generation fallback. Each newly generated start
+/// passes through `new_start` (a chunk shaper's trim) before it joins the list; saved starts
+/// never do, wherever they fall in the set order.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_starts_with_saved(
     registry: &StructureRegistry,
     resources: &StructureResources,
@@ -1169,6 +1173,7 @@ pub(crate) fn create_starts_with_saved(
     rings: &Rings,
     chunk: ChunkPos,
     mut saved: Vec<StructureStart>,
+    new_start: impl Fn(StructureStart) -> Option<StructureStart>,
 ) -> Vec<StructureStart> {
     let seed = context.seed();
     let mut starts = Vec::new();
@@ -1207,7 +1212,7 @@ pub(crate) fn create_starts_with_saved(
                 chunk,
                 false,
             ) {
-                starts.push(start);
+                starts.extend(new_start(start));
             }
             continue;
         }
@@ -1222,7 +1227,7 @@ pub(crate) fn create_starts_with_saved(
             if let Some(start) = try_generate(
                 registry, resources, bindings, context, selected.0, chunk, false,
             ) {
-                starts.push(start);
+                starts.extend(new_start(start));
                 break;
             }
             options.remove(index);
@@ -1230,6 +1235,47 @@ pub(crate) fn create_starts_with_saved(
     }
     starts.extend(saved);
     starts
+}
+/// `starts` with the pieces `keeps` refuses left out (`ChunkShaper::keeps_piece`), and without
+/// the starts whose first piece it refuses; a trimmed start's box is its kept pieces'. A legacy
+/// piece settles its height when it is placed (a shipwreck on the sea floor, a swamp hut on the
+/// ground), so it is asked about at every height a level can have (`DimensionType`'s -2032 to
+/// 2031): one it keeps is kept wherever it lands.
+pub(crate) fn trim_starts(
+    registry: &StructureRegistry,
+    starts: Vec<StructureStart>,
+    keeps: &dyn Fn(&BoundingBox) -> bool,
+) -> Vec<StructureStart> {
+    starts
+        .into_iter()
+        .filter_map(|start| {
+            let kept = |piece: &Piece| {
+                let mut b = piece.bounding_box();
+                if let Piece::Legacy(_) = piece {
+                    (b.min[1], b.max[1]) = (-2032, 2031);
+                }
+                keeps(&b)
+            };
+            if start.pieces.iter().all(kept) {
+                return Some(start);
+            }
+            if !start.pieces.first().is_some_and(kept) {
+                return None;
+            }
+            let StructureStart {
+                structure,
+                chunk,
+                references,
+                pieces,
+                ..
+            } = start;
+            let pieces: Vec<Piece> = pieces.into_iter().filter(kept).collect();
+            let mut trimmed =
+                StructureStart::new(structure, &registry.structures[structure], chunk, pieces);
+            trimmed.references = references;
+            Some(trimmed)
+        })
+        .collect()
 }
 // StructureSet uses a list of positive-int entries, not WeightedList: vanilla
 // does not reject oversized totals in its codec. Keep vanilla's int draw below
