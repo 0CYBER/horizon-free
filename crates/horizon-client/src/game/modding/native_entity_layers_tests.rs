@@ -36,10 +36,12 @@ fn routed(id: &str) -> bool {
     ["minecraft:zombie", "ruby:golem"].contains(&id)
 }
 
-/// Draws one stone quad a block wide, `height` blocks above the entity's feet; refuses its first
-/// `refuse` calls with an `Err`. `calls` counts the calls.
+/// Draws one stone quad a block wide, `height` blocks above the entity's feet (when `framed`,
+/// `height` blocks below the model's root, in vanilla's model frame, `draw.model_frame()`);
+/// refuses its first `refuse` calls with an `Err`. `calls` counts the calls.
 struct Raised {
     height: f32,
+    framed: bool,
     refuse: u32,
     calls: AtomicU32,
     /// The entity id of the last call.
@@ -52,7 +54,17 @@ impl Raised {
     fn refusing(height: f32, refuse: u32) -> Arc<Self> {
         Arc::new(Self {
             height,
+            framed: false,
             refuse,
+            calls: AtomicU32::new(0),
+            id: AtomicU32::new(u32::MAX),
+        })
+    }
+    fn framed(height: f32) -> Arc<Self> {
+        Arc::new(Self {
+            height,
+            framed: true,
+            refuse: 0,
             calls: AtomicU32::new(0),
             id: AtomicU32::new(u32::MAX),
         })
@@ -70,6 +82,9 @@ impl EntityRenderLayer for Raised {
     ) -> Result<(), String> {
         let call = self.calls.fetch_add(1, Ordering::Relaxed);
         self.id.store(entity.id, Ordering::Relaxed);
+        if self.framed && !draw.model_frame() {
+            return Err("no model frame in a layer".into());
+        }
         let (low, high) = (self.height, self.height + 1.0);
         let corners = [
             [0.0, high, 0.0],
@@ -173,6 +188,8 @@ struct Scene {
     wide: Arc<Raised>,
     slim: Arc<Raised>,
     pig: Arc<Raised>,
+    /// On the skeleton, in vanilla's model frame: from the model's root down to a block below it.
+    framed: Arc<Raised>,
 }
 
 /// The camera, south of the entity and looking at it.
@@ -242,6 +259,7 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
         wide: Raised::new(300.0),
         slim: Raised::new(400.0),
         pig: Raised::refusing(500.0, 1),
+        framed: Raised::framed(0.0),
     };
     /// A mod adding `layers` on every load.
     struct Layers(Vec<(LayerTarget, Arc<Raised>)>);
@@ -263,6 +281,7 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
         (LayerTarget::Player(PlayerModel::Wide), scene.wide.clone()),
         (LayerTarget::Player(PlayerModel::Slim), scene.slim.clone()),
         (entity("minecraft:pig"), scene.pig.clone()),
+        (entity("minecraft:skeleton"), scene.framed.clone()),
     ]);
     let second = Layers(vec![(entity("minecraft:zombie"), scene.second.clone())]);
     let mods = vec![
@@ -422,6 +441,27 @@ fn a_failing_layer_is_dropped_until_a_resource_reload_adds_it_again() {
             super::model_baking_completed_tests::reload(game);
             assert_eq!(quads(&layer_frame(game, "minecraft:pig", false)), [500.0]);
             assert_eq!(scene.pig.calls(), 2, "the reload added it again");
+        },
+    );
+}
+
+/// A layer that asks for vanilla's model frame draws under the model's pose: +y down from the
+/// model's root, 1.501 blocks above the feet of a standing skeleton.
+#[test]
+#[ignore = "daily"]
+fn a_layer_in_the_model_frame_draws_from_the_models_root() {
+    in_scene(
+        "a_layer_in_the_model_frame_draws_from_the_models_root",
+        |game, scene| {
+            let out = layer_frame(game, "minecraft:skeleton", false);
+            assert_eq!(scene.framed.calls(), 1);
+            assert_eq!(out.len(), 4, "one quad");
+            let heights: Vec<f32> = out.iter().map(above).collect();
+            let (low, high) = heights
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(l, h), &y| (l.min(y), h.max(y)));
+            assert!((high - 1.501).abs() < 1.0e-3, "the root: {high}");
+            assert!((low - 0.501).abs() < 1.0e-3, "a block below it: {low}");
         },
     );
 }

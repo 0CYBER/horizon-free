@@ -11,7 +11,7 @@ use super::{
     native_entity_renderers::Resolved,
     native_mob_draw::{entity_render_state, mob_pose},
 };
-use glam::DVec3;
+use glam::{DVec3, Mat4};
 use horizon_client::{
     fast_hash::FxHashMap,
     mesher::Vertex,
@@ -176,6 +176,14 @@ impl LayerTable {
     }
 }
 
+/// The step a layer's `draw.model_frame()` multiplies by: from `pose`, the layer's first pose (at
+/// the feet, turned with the body), to the pose the engine drew `mob`'s model in at `partial`
+/// from `camera` (`base_transform`: `LivingEntityRenderer.submit`'s stack after `setupRotations`,
+/// the flip, the renderer's scale and the `-1.501` offset). So `pose * step` is that pose.
+pub(super) fn model_frame_step(mob: &Mob, partial: f32, camera: DVec3, pose: Mat4) -> Mat4 {
+    pose.inverse() * horizon_client::mobs::render::base_transform(mob, partial, camera)
+}
+
 impl Game<'_> {
     /// The layers the last load resolved for `mob` (a player's model's for a player), looked up
     /// once per mob a frame: the answer both decides whether the draw keeps the mob's posed parts
@@ -208,7 +216,9 @@ impl Game<'_> {
 
     /// Draws `layers` over `mob`, told as the entity `id`, each from its frame (at the feet,
     /// turned with the body), in the order they were added; `parts` are its humanoid parts as the
-    /// vanilla draw posed them.
+    /// vanilla draw posed them. Each layer's draw can step into vanilla's model frame
+    /// (`draw.model_frame()`), made once for the mob from the same `partial` and `camera` its
+    /// model was drawn with, so the two agree in the world, in third person and on a screen.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn registered_layer_geometry(
         &self,
@@ -228,9 +238,11 @@ impl Game<'_> {
             feet - camera,
             entity.living.expect("mob living state").body_rot,
         );
+        let step = Some(model_frame_step(mob, partial, camera, pose));
         let block = [feet.x, feet.y, feet.z].map(|c| c.floor() as i32);
         for layer in layers.iter() {
-            self.guarded_entity_draw(&layer.failed, partial, block, pose, light, out, |draw| {
+            let failed = &layer.failed;
+            self.guarded_entity_draw(failed, partial, block, pose, step, light, out, |draw| {
                 layer.inner.submit(&entity, parts, draw)
             });
         }

@@ -220,6 +220,7 @@ impl Game<'_> {
             entity.partial,
             block,
             pose,
+            None,
             light,
             out,
             |draw| resolved.inner.submit(entity, draw),
@@ -227,7 +228,9 @@ impl Game<'_> {
     }
 
     /// Runs one mod renderer's or layer's `submit` on a draw posed at `pose` (`block` the block the
-    /// entity stands in, lit by `light`), adding to `out`: true when it drew. An `Err`, a panic and
+    /// entity stands in, lit by `light`), adding to `out`: true when it drew. `model_frame` is a
+    /// layer's step from `pose` to vanilla's model frame of the entity (`draw.model_frame()`), none
+    /// for a renderer. An `Err`, a panic and
     /// a refused or trapped wasm call (an `Err` from the proxy) all drop what it drew this frame,
     /// log once and set `failed`, after which it is asked no more until the next resource load
     /// resolves it again.
@@ -238,6 +241,7 @@ impl Game<'_> {
         partial: f32,
         block: [i32; 3],
         pose: Mat4,
+        model_frame: Option<Mat4>,
         light: u32,
         out: &mut Vec<Vertex>,
         submit: impl FnOnce(&mut dyn BlockEntityDrawContext) -> Result<(), String>,
@@ -255,7 +259,8 @@ impl Game<'_> {
             diffuse_lights(self.nether_lighting()),
             std::mem::take(out),
         )
-        .animated(self.animation_time());
+        .animated(self.animation_time())
+        .with_model_frame(model_frame);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             submit(&mut GameBlockEntityDrawContext {
                 game: self,

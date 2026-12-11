@@ -61,7 +61,10 @@ run layers yet (the armour stand, the ender dragon); the `Err` names the target,
 entity whose `render_living_pre` or `render_player_pre` a mod canceled draws none of its layers, as
 NeoForge's canceled `RenderLivingEvent.Pre` skips them. Several mods may add to one target: their layers
 draw in the order they were added, after the entity's model and its vanilla layers, each from the entity's
-frame (at its feet, turned with its body, as `render_living_pre` draws). `entity.yaw` is the body's turn
+frame (at its feet, turned with its body, as `render_living_pre` draws); `draw.model_frame()`, called
+once at the start, moves it into vanilla's model frame (the pose `LivingEntityRenderer` drew the model
+in: +y down, the front towards -z, the origin at the model's root, the swim, elytra, bed and death turns
+and the model's scale in), where the posed parts are. `entity.yaw` is the body's turn
 and `entity.pitch` the head's; `parts` has a humanoid model's posed parts, to attach to an arm or the
 head; they are kept from the model's draw only for a type or player model with a layer (or while a mod
 listens to the render hook pair). A layer that returns an `Err`, panics, or (in a wasm mod) has its call

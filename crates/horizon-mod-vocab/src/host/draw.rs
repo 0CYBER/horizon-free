@@ -394,6 +394,21 @@ pub trait BlockEntityDrawContext {
     fn set_glint(&mut self, glint: bool) {
         unimplemented!("BlockEntityDrawContext::draw_set_glint")
     }
+    /// In an entity layer (`EntityRenderLayer::submit`), moves what is drawn next into vanilla's
+    /// model frame of the entity: the pose `LivingEntityRenderer` draws the model and its layers
+    /// in, after the bed offset, the entity's scale, `setupRotations` (lying in a bed, the swim
+    /// and elytra tilt as they ease in and out, death, a riptide spin, upside down, the frozen
+    /// shake), `scale(-1, -1, 1)`, the renderer's own scale (15/16 for a player) and
+    /// `translate(0, -1.501, 0)`. There +y is down, the front is towards -z and the origin is the
+    /// model's root, 24 texels above the feet, in blocks: the frame a Java `RenderLayer` gets.
+    /// A humanoid's posed parts are in it, so a tree posed from them and drawn with `model_part`
+    /// lies on the body with no more steps. It multiplies the current pose by the step from the
+    /// layer's first pose (at the feet, turned with the body) to that frame, so call it once, at
+    /// the start. True when it did; false, with the pose unchanged, in any other draw (a block
+    /// entity, a render hook, an entity renderer).
+    fn model_frame(&mut self) -> bool {
+        unimplemented!("BlockEntityDrawContext::draw_model_frame")
+    }
     /// Draws a quad with `corners` in blocks under `draw`'s pose, in a model
     /// face's order (top left, bottom left, bottom right, top right as seen
     /// from its front), textured with the `uv` rectangle (u0, v0, u1, v1 in

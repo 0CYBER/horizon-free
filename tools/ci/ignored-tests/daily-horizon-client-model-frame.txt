@@ -1,0 +1,3 @@
+# A mod entity layer drawn in vanilla's model frame (draw.model_frame): a child-process game.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::native_entity_layers_tests::a_layer_in_the_model_frame_draws_from_the_models_root lib daily child-process

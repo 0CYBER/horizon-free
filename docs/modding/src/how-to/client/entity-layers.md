@@ -34,7 +34,8 @@ impl EntityRenderLayer for Halo {
 ```
 
 The pose stack starts in the entity's frame: at its feet, turned with its body, +z the way it faces,
-+x its left, +y up, in blocks, as `render_living_pre` draws. `entity.yaw` is the body's turn and
++x its left, +y up, in blocks, as `render_living_pre` draws. `draw.model_frame()` moves it into
+vanilla's model frame, the one a Java `RenderLayer` gets ([below](#vanillas-model-frame)). `entity.yaw` is the body's turn and
 `entity.pitch` the head's; `parts` has a humanoid model's parts as vanilla posed them this frame, to
 attach to an arm or the head (None for a model that isn't humanoid). `draw` also has the partial tick,
 the game time and the entity's light. Every entity of a target shares the one layer, so keep
@@ -104,3 +105,50 @@ own that don't run layers, so `add` refuses them.
 and player in view each frame, after their layers (NeoForge's `RenderLivingEvent.Post` and
 `RenderPlayerEvent.Post`), for a mod that draws over every entity rather than over one type's renderer
 ([model drawing](model-drawing.md)).
+
+## Vanilla's model frame
+
+A Java `RenderLayer` draws under the pose that `LivingEntityRenderer` drew the model with: after the
+bed offset, the entity's scale, `setupRotations`, `scale(-1, -1, 1)`, the renderer's own scale (15/16
+for a player) and `translate(0, -1.501, 0)`. A layer asks for the same pose with `draw.model_frame()`,
+once, at the start of `submit`:
+
+```rust,ignore
+fn submit(
+    &self,
+    _entity: &EntityRenderState,
+    parts: Option<&PosedParts>,
+    draw: &mut dyn BlockEntityDrawContext,
+) -> Result<(), String> {
+    let Some(body) = parts.and_then(|p| p.get(HumanoidPart::Body)) else {
+        return Ok(());
+    };
+    // `self.belt`: a model tree of the mod's own, baked once, with a part "body".
+    let mut belt = self.belt.lock().unwrap();
+    belt.get_child_mut("body").unwrap().load_pose(body.pose);
+    draw.push();
+    draw.model_frame();
+    let drawn = draw.model_part(&belt, "mymod:entity/belt", 0xFFFFFF);
+    draw.pop();
+    if drawn {
+        Ok(())
+    } else {
+        Err("no mymod:entity/belt sprite".into())
+    }
+}
+```
+
+- In the model frame +y is down, the front is towards -z, and the origin is the model's root, 24
+  texels above the feet. `parts` are in this frame, so a tree posed from them lies on the body with no
+  more steps.
+- The frame follows every turn of the body that the model follows, eased as the model is eased: lying
+  in a bed, the swim and elytra tilt as they start and end, death, a riptide spin, upside down
+  (Dinnerbone), the frozen shake, `minecraft:scale`, and each type's own `setupRotations` and scale.
+- It is made from the same frame as the model it draws over: in the world, for the own player in third
+  person, and for an entity a screen draws (`DrawContext::entity`).
+- It multiplies the current pose, as `PoseStack.mulPose` does: call it once, before other changes of
+  the pose. Calling it again at the same pose multiplies the step again, as a second `mulPose`
+  would, so call it once per pose (after a `pop()` back to the feet it may be called again). It
+  returns true in a layer. In any other draw (a block entity, the render hook pair, an entity
+  renderer) it returns false and changes nothing.
+- A layer that does not call it keeps the frame at the feet.

@@ -42,9 +42,12 @@ pub trait EntityRenderLayer: Send + Sync + 'static {
     /// `RenderLayer.submit`: draw over `entity` with `draw`'s helpers (`quad`, `cube`, `block`,
     /// `item`, `model_part`), after its model and the layers before this one. The pose stack starts
     /// in the entity's frame: at its feet, turned with its body, +z the way it faces, +x its left,
-    /// +y up, in blocks (`entity.yaw` is the body's turn, `entity.pitch` the head's). `parts` are a
-    /// humanoid model's parts as vanilla posed them this frame, to attach to an arm or the head;
-    /// None for a model that isn't humanoid. `draw` also has the partial tick, the game time and
+    /// +y up, in blocks (`entity.yaw` is the body's turn, `entity.pitch` the head's).
+    /// `draw.model_frame()`, once at the start, moves it into vanilla's model frame, the pose the
+    /// model was drawn in (+y down, the front towards -z, the origin at the model's root), as a
+    /// Java `RenderLayer` gets it. `parts` are a humanoid model's parts as vanilla posed them this
+    /// frame, in the model frame, to attach to an arm or the head; None for a model that isn't
+    /// humanoid. `draw` also has the partial tick, the game time and
     /// the entity's light. Asked once a frame for each entity of the target in view, but not for
     /// one whose `render_living_pre` or `render_player_pre` a mod canceled: as with NeoForge's
     /// canceled `RenderLivingEvent.Pre`, none of its layers draw then. A frame is
