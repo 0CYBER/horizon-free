@@ -113,6 +113,32 @@ impl std::fmt::Display for SettingError {
 
 impl std::error::Error for SettingError {}
 
+/// Why `Registrar::categorize_setting` refused a category. Its own type, not
+/// [`SettingError`]: a variant added to `SettingError` would change that enum's
+/// layout and break every already-published mod that calls `register_setting`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum CategorizeSettingError {
+    /// No setting with this key is registered by the calling mod.
+    UnknownSetting(String),
+    /// The category is empty.
+    EmptyCategory,
+}
+
+impl std::fmt::Display for CategorizeSettingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownSetting(key) => {
+                write!(f, "no setting {key:?} is registered by this mod")
+            }
+            Self::EmptyCategory => f.write_str("a setting's category is empty"),
+        }
+    }
+}
+
+impl std::error::Error for CategorizeSettingError {}
+
 impl SettingSpec {
     fn new(key: impl Into<String>, label: impl Into<String>, kind: SettingKind) -> Self {
         Self {
@@ -382,5 +408,36 @@ mod tests {
         assert_eq!(toggle.store(SettingValue::Choice(0)), None);
         assert_eq!(range.store(SettingValue::Range(4.5)), None);
         assert_eq!(color.store(SettingValue::Color(0x0100_0000)), None);
+    }
+
+    #[test]
+    fn an_old_sdk_payload_still_decodes() {
+        use crate::wire::{Reader, Wire, Writer};
+
+        // The exact bytes an old-SDK mod sends for `SettingSpec::toggle("on", "test.on", true)`:
+        // key "on", label "test.on", tooltip None, kind Toggle { default: true } — four fields
+        // and nothing else. A field added to `SettingSpec` would break this decode, and break
+        // every already-published WASM mod that registers a setting, so the shape stays pinned.
+        let old = [
+            0x02, 0x00, 0x00, 0x00, 0x6f, 0x6e, // "on"
+            0x07, 0x00, 0x00, 0x00, 0x74, 0x65, 0x73, 0x74, 0x2e, 0x6f, 0x6e, // "test.on"
+            0x00, // tooltip: None
+            0x00, 0x00, 0x00, 0x00, // kind: Toggle
+            0x01, // default: true
+        ];
+        let spec = SettingSpec::toggle("on", "test.on", true);
+        let mut reader = Reader::new(&old);
+        assert_eq!(
+            SettingSpec::take(&mut reader).expect("an old payload decodes"),
+            spec
+        );
+        assert!(
+            reader.rest().is_empty(),
+            "the payload holds nothing beyond the four fields"
+        );
+        // The struct's own encoding is exactly those bytes: its wire shape is the old one.
+        let mut writer = Writer::new();
+        spec.put(&mut writer);
+        assert_eq!(writer.bytes(), old.as_slice());
     }
 }

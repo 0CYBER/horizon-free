@@ -2757,30 +2757,49 @@ impl OptionsUi {
         let Some(page) = &m.native else {
             return rows;
         };
-        for (j, setting) in page.settings.iter().enumerate() {
-            let widget = match (&setting.value, u16::try_from(i), u16::try_from(j)) {
-                (crate::mod_list::NativeSettingValue::Range { .. }, Ok(i), Ok(j)) => Widget {
-                    x: 0.0,
-                    y: 0.0,
-                    w: 310.0,
-                    h: 20.0,
-                    kind: WKind::Slider {
-                        label: mod_setting_label(setting),
-                        value: setting.value.fraction(),
-                        opt: Opt::ModSetting(i, j),
+        // Settings sharing a category draw under one heading, even when registrations
+        // interleave categories: groups in first-appearance order, registration order
+        // within each, uncategorized settings headingless where they first appear. `j`
+        // stays the setting's index in the page, whatever order its row draws in.
+        let mut categories: Vec<Option<&str>> = Vec::new();
+        for setting in &page.settings {
+            let category = setting.category.as_deref();
+            if !categories.contains(&category) {
+                categories.push(category);
+            }
+        }
+        for group in categories {
+            if let Some(category) = group {
+                rows.push(Row::Heading(category.to_owned()));
+            }
+            for (j, setting) in page.settings.iter().enumerate() {
+                if setting.category.as_deref() != group {
+                    continue;
+                }
+                let widget = match (&setting.value, u16::try_from(i), u16::try_from(j)) {
+                    (crate::mod_list::NativeSettingValue::Range { .. }, Ok(i), Ok(j)) => Widget {
+                        x: 0.0,
+                        y: 0.0,
+                        w: 310.0,
+                        h: 20.0,
+                        kind: WKind::Slider {
+                            label: mod_setting_label(setting),
+                            value: setting.value.fraction(),
+                            opt: Opt::ModSetting(i, j),
+                        },
+                        list: false,
+                        row: 0,
                     },
-                    list: false,
-                    row: 0,
-                },
-                _ => button(
-                    0.0,
-                    0.0,
-                    310.0,
-                    mod_setting_label(setting),
-                    Act::NativeSetting(i, j),
-                ),
-            };
-            rows.push(Row::Buttons(widget, None));
+                    _ => button(
+                        0.0,
+                        0.0,
+                        310.0,
+                        mod_setting_label(setting),
+                        Act::NativeSetting(i, j),
+                    ),
+                };
+                rows.push(Row::Buttons(widget, None));
+            }
         }
         rows
     }
@@ -5454,6 +5473,7 @@ mod tests {
                     label: "Trails".into(),
                     tooltip: None,
                     value: crate::mod_list::NativeSettingValue::Toggle(true),
+                    category: None,
                 }],
                 ..Default::default()
             }),
@@ -5489,10 +5509,11 @@ mod tests {
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
         let size = (480.0, 240.0);
-        let setting = |key: &str, value: V| NativeSetting {
+        let setting = |key: &str, category: Option<&str>, value: V| NativeSetting {
             key: key.into(),
             label: key.into(),
             tooltip: None,
+            category: category.map(str::to_owned),
             value,
         };
         s.mods.installed.push(crate::mod_list::Installed {
@@ -5503,9 +5524,10 @@ mod tests {
             dev: false,
             native: Some(crate::mod_list::NativePage {
                 settings: vec![
-                    setting("trails", V::Toggle(true)),
+                    setting("trails", None, V::Toggle(true)),
                     setting(
                         "speed",
+                        Some("test.movement"),
                         V::Range {
                             min: 0.0,
                             max: 4.0,
@@ -5513,11 +5535,51 @@ mod tests {
                             value: 1.0,
                         },
                     ),
+                    setting("jump", Some("test.movement"), V::Toggle(false)),
+                    setting("sneak", Some("test.safety"), V::Toggle(false)),
+                    // Registered after another category began: still draws under the
+                    // movement heading, not a second one.
+                    setting("grip", Some("test.movement"), V::Toggle(false)),
                 ],
                 ..Default::default()
             }),
         });
         ui.show(Page::NativeMod(0));
+        // One heading per category, at its first setting; each setting's (i, j)
+        // is its index in the page, headings never taking one.
+        let rows = ui.native_rows(&s, 0);
+        let summary: Vec<String> = rows
+            .iter()
+            .map(|row| match row {
+                Row::Note(_) => "note".to_string(),
+                Row::Heading(key) => format!("heading:{key}"),
+                Row::Buttons(widget, _) => match &widget.kind {
+                    WKind::Button {
+                        act: Act::NativeSetting(_, j),
+                        ..
+                    } => format!("button:{j}"),
+                    WKind::Slider {
+                        opt: Opt::ModSetting(_, j),
+                        ..
+                    } => format!("slider:{j}"),
+                    _ => "other".to_string(),
+                },
+                _ => "other".to_string(),
+            })
+            .collect();
+        assert_eq!(
+            summary.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "note",
+                "button:0",
+                "heading:test.movement",
+                "slider:1",
+                "button:2",
+                "button:4",
+                "heading:test.safety",
+                "button:3",
+            ]
+        );
         let (widgets, ..) = ui.layout(&s, size.0, size.1);
         let toggle = widgets
             .iter()
@@ -5576,6 +5638,50 @@ mod tests {
                 step: 1.0,
                 value: 4.0
             }
+        );
+    }
+
+    #[test]
+    fn an_uncategorized_mod_page_has_no_headings() {
+        use crate::mod_list::{NativeSetting, NativeSettingValue as V};
+        let mut s = Settings::default();
+        let ui = OptionsUi::default();
+        let setting = |key: &str, value: V| NativeSetting {
+            key: key.into(),
+            label: key.into(),
+            tooltip: None,
+            category: None,
+            value,
+        };
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "native".into(),
+            title: "Native 1.0".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                settings: vec![
+                    setting("trails", V::Toggle(true)),
+                    setting(
+                        "speed",
+                        V::Range {
+                            min: 0.0,
+                            max: 4.0,
+                            step: 1.0,
+                            value: 1.0,
+                        },
+                    ),
+                ],
+                ..Default::default()
+            }),
+        });
+        let rows = ui.native_rows(&s, 0);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| matches!(row, Row::Heading(_)))
+                .count(),
+            0,
+            "uncategorized settings draw no headings"
         );
     }
 
@@ -6326,6 +6432,7 @@ mod tests {
                     label: "Trails".into(),
                     tooltip: None,
                     value: crate::mod_list::NativeSettingValue::Toggle(true),
+                    category: None,
                 }],
             }),
         });

@@ -66,7 +66,10 @@ Register each setting from `Hooks::register` with `Registrar::register_setting(S
 (`a-z`, `0-9`, `_`, `-` and `.`, not starting with `.`), translation keys for its label and tooltip, and its kind
 with the default. A setting the spec check refuses, or a key you registered already, comes back as the error.
 Settings are client settings and appear on your mod's page in **Options > Mods**, opened from its **Config**
-button.
+button. To group settings under a heading on that page, call
+`Registrar::categorize_setting(key, category)` after registering the key, with the heading's translation key
+as the category; settings sharing a category draw under one heading, and a key your mod never registered, or
+an empty category, is refused.
 
 - Read a setting with `host.setting(mod_id, key)` or a typed read. Typed reads are cached per data folder and key.
 - `host.set_setting(mod_id, key, value)` keeps a value. A successful write updates the cache; a failed one leaves
