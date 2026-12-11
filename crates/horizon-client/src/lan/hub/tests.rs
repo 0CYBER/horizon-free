@@ -96,6 +96,28 @@ fn direct_block_broadcasts_share_body_and_charge_each_sender() {
     drop(holding);
 }
 
+/// A broadcast to several guests shares one encoded body, while each sender is charged.
+#[test]
+fn broadcasts_share_body_and_charge_each_sender() {
+    let (mut hub, _first) = hub_with_a_guest();
+    let _second = add_broadcast_test_guest(&mut hub, 2);
+    let packet = C::GameEvent(play::GameEvent {
+        event: game_event::IMMEDIATE_RESPAWN,
+        param: 1.0,
+    });
+    let holding = Holding::start();
+    hub.broadcast(&packet);
+    let first = hub.guests[0].sender.held_bodies();
+    let second = hub.guests[1].sender.held_bodies();
+    assert!(matches!((&first[..], &second[..]),
+        ([Body::Shared(a)], [Body::Shared(b)]) if Arc::ptr_eq(a, b)));
+    let first_charge = hub.guests[0].sender.pending.load(Ordering::Relaxed);
+    let second_charge = hub.guests[1].sender.pending.load(Ordering::Relaxed);
+    assert_eq!(first_charge, second_charge);
+    assert!(first_charge > 0);
+    drop(holding);
+}
+
 /// A direct and viewed holder keep their own wire representation and packet order.
 #[test]
 fn block_broadcast_keeps_viewed_level_wrapping_separate() {

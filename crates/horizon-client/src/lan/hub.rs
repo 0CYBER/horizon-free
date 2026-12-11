@@ -1012,8 +1012,8 @@ impl Hub {
             if let C::RemoveEntities(p) = packet {
                 self.send_ordered_removal(g, &p.ids);
             } else {
-                g.sender
-                    .send(body.get_or_insert_with(|| packet.encode()).clone());
+                let body = body.get_or_insert_with(|| super::Body::shared(packet.encode()));
+                g.sender.send_many([body.clone()]);
             }
         }
     }
@@ -1164,8 +1164,8 @@ impl Hub {
     pub fn broadcast_level(&self, packet: &C) {
         let mut body = None;
         for g in self.guests.simulation_iter().filter(|g| self.watches(g)) {
-            g.sender
-                .send(body.get_or_insert_with(|| packet.encode()).clone());
+            let body = body.get_or_insert_with(|| super::Body::shared(packet.encode()));
+            g.sender.send_many([body.clone()]);
         }
     }
     /// [`Self::broadcast_level`] of a weather change, except to the players a mod gave a weather
@@ -1177,8 +1177,8 @@ impl Hub {
             .simulation_iter()
             .filter(|g| self.watches(g) && g.weather_override.is_none())
         {
-            g.sender
-                .send(body.get_or_insert_with(|| packet.encode()).clone());
+            let body = body.get_or_insert_with(|| super::Body::shared(packet.encode()));
+            g.sender.send_many([body.clone()]);
         }
     }
     /// [`Self::broadcast_level`] of a clock change (`packet`, a jump or a new `rate` of the level's
@@ -1188,9 +1188,10 @@ impl Hub {
         let mut body = None;
         for g in self.guests.simulation_iter().filter(|g| self.watches(g)) {
             match g.time_override {
-                None => g
-                    .sender
-                    .send(body.get_or_insert_with(|| packet.encode()).clone()),
+                None => {
+                    let body = body.get_or_insert_with(|| super::Body::shared(packet.encode()));
+                    g.sender.send_many([body.clone()]);
+                }
                 Some((_, true)) => g
                     .sender
                     .send(self.time_packet_for(world, rate, g.time_override).encode()),
@@ -1245,9 +1246,10 @@ impl Hub {
     /// `DedicatedServer.sendLowDiskSpaceWarning`: the players with
     /// `PermissionLevel.ADMINS` (3) or more get `ClientboundLowDiskSpaceWarningPacket`.
     pub fn send_low_disk_space_warning(&self) {
-        let body = C::LowDiskSpaceWarning(horizon_protocol::packets::Empty).encode();
+        let body =
+            super::Body::shared(C::LowDiskSpaceWarning(horizon_protocol::packets::Empty).encode());
         for g in self.guests.iter().filter(|g| g.placed && g.permission >= 3) {
-            g.sender.send(body.clone());
+            g.sender.send_many([body.clone()]);
         }
     }
     pub fn broadcast_except(&self, conn: u32, packet: &C) {
@@ -1257,8 +1259,8 @@ impl Hub {
             .simulation_iter()
             .filter(|g| g.placed && g.conn != conn && g.participates_online())
         {
-            g.sender
-                .send(body.get_or_insert_with(|| packet.encode()).clone());
+            let body = body.get_or_insert_with(|| super::Body::shared(packet.encode()));
+            g.sender.send_many([body.clone()]);
         }
     }
     /// PlayerList.broadcastSystemMessage.
@@ -1277,17 +1279,19 @@ impl Hub {
     /// `ServerPlayer.sendSystemMessage(Component, false)` to the placed guests `to` picks: not to one whose
     /// chat is hidden (`acceptsSystemMessages`: HIDDEN, 2, takes only an overlay).
     fn send_system(&self, content: Tag, to: impl Fn(&Guest) -> bool) {
-        let body = C::SystemChat(play::SystemChat {
-            content,
-            overlay: false,
-        })
-        .encode();
+        let body = super::Body::shared(
+            C::SystemChat(play::SystemChat {
+                content,
+                overlay: false,
+            })
+            .encode(),
+        );
         for g in self
             .guests
             .iter()
             .filter(|g| g.placed && g.info.chat_visibility != 2 && to(g))
         {
-            g.sender.send(body.clone());
+            g.sender.send_many([body.clone()]);
         }
     }
     /// `ServerPlayer.sendOverlayMessage` to every guest (the action bar).
