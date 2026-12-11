@@ -417,6 +417,15 @@ impl Game<'_> {
         let reach: f64 = self.entity_reach;
         let mut best: Option<(usize, f64)> = None;
         for (i, f) in self.item_frames.iter().enumerate() {
+            let mut canceled = false;
+            self.native_client_targeting(
+                if f.glow { "glow_item_frame" } else { "item_frame" },
+                f.id as i32,
+                &mut canceled,
+            );
+            if canceled {
+                continue;
+            }
             let (lo, hi) = f.bounds();
             let (mut t0, mut t1) = (0.0f64, reach);
             let mut hit = true;

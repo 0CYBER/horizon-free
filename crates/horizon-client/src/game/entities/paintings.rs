@@ -331,6 +331,11 @@ impl Game<'_> {
         let reach: f64 = self.entity_reach;
         let mut best: Option<(usize, f64)> = None;
         for (i, p) in self.paintings.iter().enumerate() {
+            let mut canceled = false;
+            self.native_client_targeting("painting", p.id as i32, &mut canceled);
+            if canceled {
+                continue;
+            }
             let (lo, hi) = p.bounds();
             let (mut t0, mut t1) = (0.0f64, reach);
             let mut hit = true;
