@@ -20,6 +20,7 @@ use std::{
     },
 };
 
+mod env_attributes;
 mod step_1_20_6;
 mod step_1_21_1;
 mod step_1_21_10;
@@ -1150,6 +1151,9 @@ impl ClientSession {
                 Some(synced::core_pack_down(self.version, payload)?)
             }
             (State::Configuration, cfg::REGISTRY_DATA) => {
+                // A data pack's environment attributes in what the client's release reads (26.3's `append`).
+                let attributed = env_attributes::registry_data(self.version, payload)?;
+                let payload = attributed.as_deref().unwrap_or(payload);
                 let renumbered = synced::registry_data(self.version, payload)?;
                 let mut guard = self.synced.lock().unwrap_or_else(|e| e.into_inner());
                 match renumbered {
@@ -1166,7 +1170,7 @@ impl ClientSession {
                                 Arc::make_mut(&mut guard).remove(&registry);
                             }
                         }
-                        None
+                        attributed
                     }
                 }
             }
