@@ -186,6 +186,10 @@ These read the local player as the client sees it. None of them sends packets.
   tab list draws it (`PlayerInfo.getLatency`): the server's smoothed keep-alive average, refreshed by
   the server's own broadcast. It reads 0 before the server's first measurement, as vanilla does, and
   `None` outside a world.
+- `ClientHost::client_session().client_server_brand()` is the connected server's brand as it sent
+  it on `minecraft:brand` (`ClientPacketListener.serverBrand`): "vanilla", "Paper", "horizon" and so
+  on, the integrated server's in single player. `None` outside a world or before the server sends
+  one.
 - `ClientHost::client_session().client_tab_list()` is the player list as the Tab overlay draws it:
   `ClientTabList { entries, header, footer }`. Each `ClientTabListEntry` has the profile `name`,
   `uuid`, `game_mode`, `latency` and the `display` text as drawn (`getNameForDisplay`: the display

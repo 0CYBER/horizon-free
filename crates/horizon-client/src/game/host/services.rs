@@ -24,6 +24,13 @@ impl ClientSession for Game<'_> {
         );
         self.native_client_latency()
     }
+    fn client_server_brand(&self) -> Option<String> {
+        mod_api::__private::check_access(
+            "client_server_brand",
+            mod_api::__private::LoadAccess::ClientSetup,
+        );
+        self.native_client_server_brand()
+    }
     fn client_tab_list(&self) -> Option<ClientTabList> {
         mod_api::__private::check_access(
             "client_tab_list",

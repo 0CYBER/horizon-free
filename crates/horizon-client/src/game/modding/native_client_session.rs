@@ -47,6 +47,13 @@ impl Game<'_> {
         Some(u32::try_from(latency).unwrap_or(0))
     }
 
+    /// `ClientPacketListener.serverBrand`: the brand the server sent on `minecraft:brand`;
+    /// None outside a logged-in client world or before it arrives.
+    pub(super) fn native_client_server_brand(&self) -> Option<String> {
+        let remote = self.native_session()?;
+        remote.brand_received.then(|| remote.brand.clone())
+    }
+
     /// The player list as the Tab overlay draws it ([`tab_list`]); None outside a logged-in
     /// client world.
     pub(super) fn native_client_tab_list(&self) -> Option<mod_api::ClientTabList> {
@@ -803,6 +810,35 @@ pub(super) mod tests {
             // A reconnect target must not be mistaken for the current session.
             game.extras_connecting("stale.example:25565", "OldPlayer", false);
             assert_eq!(game.client_session().client_server(), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_server_brand_reads_what_the_server_sent() {
+        with_client_game(|game| {
+            assert_eq!(game.client_session().client_server_brand(), None);
+            let _server = logged_client(game);
+            assert_eq!(
+                game.client_session().client_server_brand(),
+                None,
+                "not sent yet: the internal placeholder is not a received brand"
+            );
+            let remote = game.remote.as_mut().unwrap();
+            remote.brand = "Paper".into();
+            remote.brand_received = true;
+            assert_eq!(
+                game.client_session().client_server_brand().as_deref(),
+                Some("Paper")
+            );
+            game.remote.as_mut().unwrap().brand = String::new();
+            assert_eq!(
+                game.client_session().client_server_brand().as_deref(),
+                Some(""),
+                "an empty brand was still sent"
+            );
+            game.remote.as_mut().unwrap().logged_in = false;
+            assert_eq!(game.client_session().client_server_brand(), None);
         });
     }
 

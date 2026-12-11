@@ -266,6 +266,7 @@ impl Game<'_> {
                 Event::Brand(brand) => {
                     if let Some(remote) = &mut self.remote {
                         remote.brand = brand;
+                        remote.brand_received = true;
                     }
                 }
                 Event::QuietCommands => {

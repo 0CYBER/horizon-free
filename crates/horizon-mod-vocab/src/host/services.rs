@@ -90,6 +90,18 @@ pub trait ClientSession {
         )
     }
     /// Side: client.
+    /// The connected server's brand as it sent it on `minecraft:brand`
+    /// (`ClientPacketListener.serverBrand`): "vanilla", "Paper", "horizon" and so on, its
+    /// integrated server's in single player. None outside a logged-in client world or before
+    /// the server sends one. Sends nothing.
+    fn client_server_brand(&self) -> Option<String> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_server_brand",
+            "client_server_brand",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
     /// The player list as the Tab overlay draws it: each listed player's drawn name, profile
     /// name, UUID, game mode and latency in drawn order, at most the 80 it draws, with the
     /// header and footer. What this client has been sent; None outside a logged-in client
