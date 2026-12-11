@@ -1,0 +1,52 @@
+# stale-batch-001 verdicts (stale leads #1-50 at github/main 26dfd353b128)
+# No data rows: all 50 leads are false positives. Renamed vanilla citations already have a ported/mapped/trivial answer in base (named per lead), and the rest cite a Horizon Rust type, a JDK name, or NeoForge's tag remove, none of which is a vanilla 26.3 method a verdict row could key on without becoming a map gap (docs/port-ledger.md). 0 real gaps, 0 uncertain.
+#1 crates/horizon-anticheat/src/lib.rs:365 Player.vl_at - FP Rust: anticheat Player struct :335, vl_at :373; vanilla Player.java:126 chain Player/Avatar/LivingEntity/Entity has no vlAt
+#2 crates/horizon-anticheat/src/lib.rs:380 Player.flag_at - FP Rust: same anticheat Player :335, flag_at :387; no flagAt in the vanilla chain above
+#3 crates/horizon-antidupe/src/wal.rs:647 Writer.bind - FP Rust: antidupe Writer struct :853, bind :1098, cited as [`Writer::bind`]; long packet prefix is parser glue, vanilla ClientboundPlayerInfoUpdatePacket has no bind
+#4 crates/horizon-assets/src/item_model.rs:590 Double.compare - FP JDK: java.lang.Double.compare total order (Rust total_cmp :591); vanilla DoubleBlockCombiner.java:55,80 Double is a neighbor-result holder, no compare
+#5 crates/horizon-client-core/src/lang.rs:574 Language.load - FP Rust/rename: Rust Language::load ports vanilla Language.loadFromJson (Language.java:77), already mapped port rest-009.tsv:50 to Language::load
+#6 crates/horizon-client-core/src/lang.rs:1212 Font.split_lines - FP Rust/rename: Horizon Font::split_lines font.rs:2076 ports StringSplitter.splitLines (StringSplitter.java:156), already ported; vanilla Font itself has no splitLines
+#7 crates/horizon-client-input/src/gamepad.rs:123 Button.by_letter - FP Rust: gamepad Button enum :23, by_letter :91/:124; vanilla gui Button/AbstractButton chain has no byLetter
+#8 crates/horizon-client-input/src/window.rs:269 FramerateLimiter.limit_on_grid - FP Rust/Horizon pacing: own FramerateLimiter :171, end_frame_on_grid :271; vanilla FramerateLimiter only limitDisplayFPS (FramerateLimiter.java:15), already ported
+#9 crates/horizon-client-render/src/audio.rs:2574 SoundEngine.pause_source - FP Horizon mod API: comment says a client mod's sound_source_pause, own engine pause_source :2576; vanilla SoundEngine.java:488 has pauseAllExcept, no per-source pause
+#10 crates/horizon-client-render/src/block_entity_render.rs:1796 BlockEntityRenderer.load - FP Rust: own BlockEntityRenderer struct :1247, load :1788; vanilla BlockEntityRenderer interface has no load
+#11 crates/horizon-client-render/src/block_entity_render.rs:3571 SkullBlockRenderer.getRenderType - FP rename: current resolveSkullRenderType SkullBlockRenderer.java:131 + getSkullRenderType :142 (trivial), already mapped inline client-008.tsv:96 to render_one
+#12 crates/horizon-client-render/src/border_render.rs:33 Double.compare - FP JDK as #4; Rust java_double_compare :39 implements Double.compare NaN/bit order
+#13 crates/horizon-client-render/src/border_render.rs:38 Double.compare - FP JDK as #4/#12
+#14 crates/horizon-client-render/src/breaking.rs:27 LevelRenderer.destroyingBlocks - FP rename: current submitBlockDestroyAnimation LevelRenderer.java:1022 submits per-state progress :1040, already mapped port client2-001.tsv:95 to Renderer::draw_frame
+#15 crates/horizon-client-render/src/chat.rs:1006 Gui.renderChat - FP rename: Gui chat moved to Hud.extractChat Hud.java:399 calling ChatComponent.extractRenderState (pose.translate ChatComponent.java:162), already mapped port client2-009.tsv:75 to Chat::layout
+#16 crates/horizon-client-render/src/chat.rs:1132 ChatScreen.render - FP rename: ChatScreen.extractRenderState ChatScreen.java:274 ported to ChatScreen::draw; hover/click lookup is ChatComponent.captureClickableText ChatComponent.java:131, ported to Chat::style_at
+#17 crates/horizon-client-render/src/cit.rs:23 Rule.priority - FP Rust: horizon_optifine cit Rule (re-exported cit.rs:6), priority cit.rs:632 in horizon-optifine; vanilla packrat Rule.java is unrelated
+#18 crates/horizon-client-render/src/cit.rs:186 ItemStack.has_foil - FP Rust/rename: horizon_items ItemStack::has_foil item_data.rs:922 ports vanilla hasFoil ItemStack.java:986, already ported
+#19 crates/horizon-client-render/src/cit_assets.rs:109 CuboidModel.from_json - FP Rust/rename: horizon_assets CuboidModel::from_json model.rs:228; vanilla fromStream CuboidModel.java:39 is trivial and Deserializer.deserialize :44 already mapped client2-008.tsv:44 to CuboidModel::decode
+#20 crates/horizon-client-render/src/cit_glint.rs:50 ItemStack.crafting_enchantments - FP Rust accessor: horizon_items item_data.rs:876 (book stored else normal enchantments); vanilla counterpart getEnchantments ItemStack.java:1021 is a trivial accessor
+#21 crates/horizon-client-render/src/command_block.rs:40 Enum.ordinal - FP JDK: java.lang.Enum.ordinal; Rust Mode::ordinal :41 only mirrors the packet's mode ordinal
+#22 crates/horizon-client-render/src/connected.rs:121 Sprites.insert_file - FP Rust: render Sprites struct sprites.rs:247, insert_file :966; vanilla AdvancementTabType.Sprites is the advancements screen's nested enum, a homonym
+#23 crates/horizon-client-render/src/connected.rs:135 Sprites.keep_apart - FP Rust: same Sprites, keep_apart sprites.rs:579
+#24 crates/horizon-client-render/src/connected.rs:582 Rule.applies_at - FP Rust: horizon_optifine ctm Rule::applies_at ctm.rs:399; vanilla packrat Rule has no appliesAt
+#25 crates/horizon-client-render/src/datapack/slot_sources.rs:22 TagLoader.EntryWithSource.remove - FP NeoForge: vanilla EntryWithSource TagLoader.java:191 is (entry, source) and TagFile.java:7 is (entries, replace), no remove; Horizon deliberately implements NeoForge 26.3 tag remove (worldgen/tags.rs:50-51, tag_layers.rs:2-3), already noted rest-020.tsv:107
+#26 crates/horizon-client-render/src/effects.rs:412 Player.active_effects - FP Rust/NBT field: saved-player active_effects field save.rs:4571 and NBT key (LivingEntity.java:759 store, field :227, getActiveEffects :987 ported); vanilla Player has no activeEffects method
+#27 crates/horizon-client-render/src/effects.rs:423 Player.active_effects - FP as #26 (PlayerEffects::saved :424 converts the same saved list)
+#28 crates/horizon-client-render/src/effects.rs:703 MobEffects.java - FP file citation: MobEffects.java:58 INVISIBILITY register with -1.0 waypoint modifier :58-67 matches the Rust comment exactly; .java is not a method
+#29 crates/horizon-client-render/src/environment.rs:841 TagLoader.EntryWithSource.remove - FP NeoForge as #25 (timeline tag remove via TagLayers)
+#30 crates/horizon-client-render/src/environment.rs:1159 ClockManager.getTotalTicks - FP rename/trivial: ClockManager.java:6 only getInstance, ClockInstance.totalTicks ClockInstance.java:4, Timeline.getTotalTicks Timeline.java:126 is that one-liner (trivial); Horizon environment_system.rs:93 uses the getInstance form
+#31 crates/horizon-client-render/src/extras.rs:740 Item.caption_text - FP Rust: extras Item enum :614, caption_text :733; vanilla world/item Item has no captionText
+#32 crates/horizon-client-render/src/extras.rs:783 Item.description_text - FP Rust: same extras Item, description_text :737; vanilla Item has no descriptionText
+#33 crates/horizon-client-render/src/font.rs:1113 Font.resolve - FP Rust: render Font struct :447, resolve :1772; vanilla gui Font has no resolve
+#34 crates/horizon-client-render/src/font.rs:1114 Font.provider_advance - FP Rust: same Font, provider_advance :1970; no vanilla providerAdvance
+#35 crates/horizon-client-render/src/font.rs:1378 Font.epoch - FP Rust: same Font field/method epoch :1600 beside next_generation :1379; no vanilla epoch
+#36 crates/horizon-client-render/src/gfx.rs:442 Flat.draw_with - FP Rust: gfx flat::Flat struct flat.rs:102, draw_with :1248; vanilla WeightedList.java is util/random, parser glue
+#37 crates/horizon-client-render/src/gfx.rs:539 Flat.prepare - FP Rust: same Flat, prepare flat.rs:876
+#38 crates/horizon-client-render/src/gfx.rs:763 Frame.fog_environment - FP Rust shader-pack Frame: pack Frame fog_environment uniform (native_post.rs:1927); vanilla Frame.java:5 is the commands/execution record, a homonym
+#39 crates/horizon-client-render/src/gfx.rs:1080 SectionMesh.bounds - FP Rust: mesher SectionMesh struct mesher.rs:579, bounds field :621; vanilla SectionMesh.java interface has no bounds
+#40 crates/horizon-client-render/src/gfx.rs:4900 Flat.page_group - FP Rust: same Flat, page_group flat.rs:1196
+#41 crates/horizon-client-render/src/gfx.rs:6652 SectionMesh.block_entities - FP Rust: mesher SectionMesh block_entities field mesher.rs:613 and Renderer::block_entities gfx.rs:6653; vanilla SectionMesh getRenderableBlockEntities SectionMesh.java:27 is trivial/default, not this field
+#42 crates/horizon-client-render/src/gfx.rs:7353 Frame.skin - FP Rust: gfx Frame skin field gfx.rs:1427; vanilla commands Frame has no skin
+#43 crates/horizon-client-render/src/gfx.rs:9999 Flat.mirror_calls - FP Rust: same Flat, mirror_calls field flat.rs:161
+#44 crates/horizon-client-render/src/gfx.rs:10182 Tile.cull_bounds - FP Rust: lod Tile::cull_bounds lod.rs:431; vanilla GuiSpriteScaling.Tile GuiSpriteScaling.java:83 is record(width,height)
+#45 crates/horizon-client-render/src/gfx/cube_capture.rs:376 Frame.eye - FP Rust: gfx Frame eye field gfx.rs:1328
+#46 crates/horizon-client-render/src/gfx/entity_skin.rs:138 Frame.glowing - FP Rust: gfx Frame glowing field gfx.rs:1422
+#47 crates/horizon-client-render/src/gfx/flat.rs:456 Flat.mirror_calls - FP Rust as #43
+#48 crates/horizon-client-render/src/gfx/flat.rs:1299 Flat.place - FP Rust: same Flat, place flat.rs:722
+#49 crates/horizon-client-render/src/gfx/frame_gen.rs:254 Frame.entity_motion - FP Rust: gfx Frame entity_motion field gfx.rs:1415
+#50 crates/horizon-client-render/src/gfx/frame_gen.rs:321 Post.finish - FP Rust: world_post Post::finish world_post.rs:804, cited as Post::finish :321; vanilla has no Request.Post.finish
