@@ -317,6 +317,34 @@ impl SubAabbBuilder {
         if words[5] & super::packed::FULL != 0 {
             return false;
         }
+        if words[5] & super::packed::RECT != 0 {
+            let axis = ((words[5] >> 20) & 3) as usize;
+            if axis >= 3 {
+                return false;
+            }
+            let plane = (words[1] & 511) as f32 / 16.0;
+            let lo_u = ((words[1] >> 9) & 511) as f32 / 16.0;
+            let hi_u = (((words[1] >> 9) & 511) + ((words[1] >> 27) & 15) + 1) as f32 / 16.0;
+            let lo_w = ((words[1] >> 18) & 511) as f32 / 16.0;
+            let hi_w = (((words[1] >> 18) & 511) + ((words[5] >> 16) & 15) + 1) as f32 / 16.0;
+            let mut lo = [0.0f32; 3];
+            let mut hi = [0.0f32; 3];
+            lo[axis] = plane;
+            hi[axis] = plane;
+            lo[(axis + 1) % 3] = lo_u;
+            hi[(axis + 1) % 3] = hi_u;
+            lo[(axis + 2) % 3] = lo_w;
+            hi[(axis + 2) % 3] = hi_w;
+            for a in 0..3 {
+                if lo[a] < self.min_f[a] {
+                    self.min_f[a] = lo[a];
+                }
+                if hi[a] > self.max_f[a] {
+                    self.max_f[a] = hi[a];
+                }
+            }
+            return true;
+        }
         let orient = (words[5] >> 12) & 0x3_ffff;
         self.include_block(
             (orient & 15) as u8,
@@ -713,6 +741,34 @@ mod tests {
         assert_eq!(packed_only[0].flags & MeshletDesc::FLAG_FULL_VERTICES, 0);
         assert_eq!(packed_only[0].min_corner(), [2, 4, 4]);
         assert_eq!(packed_only[0].max_corner(), [6, 5, 7]);
+    }
+
+    #[test]
+    fn packed_rect_records_produce_exact_meshlet_bounds() {
+        // Slab top at y = 8.5, x in [10.25, 10.75], z in [12.0, 12.5].
+        let mut rect_quad = test_quad(10.0, 8.0, 12.0, super::super::OPAQUE_LAYER);
+        rect_quad[0].pos = [10.25, 8.5, 12.0];
+        rect_quad[1].pos = [10.75, 8.5, 12.0];
+        rect_quad[2].pos = [10.75, 8.5, 12.5];
+        rect_quad[3].pos = [10.25, 8.5, 12.5];
+        let rec = super::super::packed::pack_quad(&rect_quad, super::super::packed::WHITE)
+            .expect("1/16-grid partial face packs as RECT");
+        assert_ne!(rec[5] & super::super::packed::RECT, 0);
+
+        let quads = [rect_quad; 4];
+        let solid: Vec<_> = quads.into_iter().flatten().collect();
+        let packed = super::super::packed::layout(&solid, &[super::super::packed::WHITE; 4]);
+        assert!(!packed.is_empty());
+
+        let sides = Sides::unsorted(4);
+        let from_solid = build_section_meshlets(&sides, &solid, &packed);
+        let from_packed = build_section_meshlets(&sides, &[], &packed);
+        assert_eq!(from_packed.len(), 1);
+        assert_eq!(from_packed[0].flags & MeshletDesc::FLAG_FULL_VERTICES, 0);
+        assert_eq!(from_packed[0].min_corner(), from_solid[0].min_corner());
+        assert_eq!(from_packed[0].max_corner(), from_solid[0].max_corner());
+        assert_eq!(from_packed[0].min_corner(), [10, 8, 12]);
+        assert_eq!(from_packed[0].max_corner(), [11, 9, 13]);
     }
 
     #[test]
