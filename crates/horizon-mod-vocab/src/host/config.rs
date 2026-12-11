@@ -11,11 +11,26 @@ pub trait ConfigHost {
     /// Exact Minecraft version supported by this process.
     #[access(Metadata)]
     fn game_version(&self) -> &'static str;
+    /// The ids of every mod loaded at startup (`horizon-mod.toml` ids, native, wasm and content
+    /// packages), in dispatch order. Fabric's `FabricLoader.getAllMods` and NeoForge's `ModList`,
+    /// as Paper's `PluginManager.getPlugins` lists plugins; a mod is "enabled" in the sense of
+    /// Paper's `isPluginEnabled` when its id is in this list. Fixed for the process; a mod the
+    /// player turned off in Options > Mods (`on`) stays in the list.
+    #[access(Metadata)]
+    fn loaded_mod_ids(&self) -> Vec<String>;
     /// The engine's `DataVersion` written into level data and chunks.
     /// Constant on both sides, including before a world is open; this describes this
     /// game build, not the version of a remote server or an older save.
     #[access(Metadata)]
     fn server_data_version(&self) -> i32;
+    /// The network protocol number of this game build (`SharedConstants.getProtocolVersion()`, 777 for 26.3).
+    /// Constant on both sides, before a world is open.
+    #[access(Metadata)]
+    fn game_protocol_version(&self) -> i32;
+    /// The Minecraft version name of `protocol`, such as "26.3", for this build's own protocol number. None for any
+    /// other number: this build carries no names of older protocols.
+    #[access(Metadata)]
+    fn protocol_name(&self, protocol: i32) -> Option<&'static str>;
     /// Horizon version printed in crash reports.
     #[access(Metadata)]
     fn horizon_version(&self) -> &'static str;
@@ -101,6 +116,12 @@ pub trait ConfigServerHost {
     #[access(WorldOnly)]
     fn tick_stats(&self) -> (f32, f64);
     /// Side: server.
+    /// Whether the dedicated server runs in online mode (`online-mode` of server.properties,
+    /// Paper's `Bukkit.getOnlineMode`): its players sign in with their accounts. None off a
+    /// dedicated server and before it listens, so a client or an integrated game gives None.
+    #[access(WorldOnly)]
+    fn server_online_mode(&self) -> Option<bool>;
+    /// Side: server.
     /// The last 100 server ticks' durations in nanoseconds, as
     /// `MinecraftServer.getTickTimesNanos` lays them out: the tick numbered `n` at index
     /// `n % 100`, 0 where none was recorded yet. Sort a copy for percentiles; `tick_stats`
@@ -126,6 +147,17 @@ pub trait ConfigServerHost {
     /// mod. False on a client.
     #[access(WorldOnly)]
     fn count_packets(&mut self, on: bool) -> bool;
+    /// Side: server.
+    /// Names the clientbound play packet ids (`packet_id` of `server_packet`) the mod rules on, from
+    /// now on (`on`) or no longer. Only a packet of a watched id is offered to `server_packet`;
+    /// the others are sent at once. A watched packet and every packet sent to that player after
+    /// it in the same tick wait for the end of the tick, so the order is kept: watch the few ids
+    /// you need. Several mods may watch the same id; each stops on its own. The watch is
+    /// server-wide: `server_packet` is told every watched packet of every mod that listens to
+    /// it, so a mod that watches nothing hears the ids others watch, and filters on `packet_id`
+    /// itself. False on a client.
+    #[access(WorldOnly)]
+    fn watch_outgoing_packets(&mut self, ids: &[i32], on: bool) -> bool;
     /// Side: server.
     /// The server's view distance in chunks (`PlayerList.getViewDistance`, `view-distance`):
     /// how far players are sent chunks at most. None off a server open to players.

@@ -571,6 +571,12 @@ impl ItemStack {
         let name = self.component_value("minecraft:custom_name")?;
         host.text_from_nbt(name).ok().flatten()
     }
+    /// `display_name` as plain characters (`Text::plain`, no styling): what a mod compares a
+    /// custom name against, as Paper's `PlainTextComponentSerializer` over
+    /// `ItemMeta.displayName()`. None when `display_name` is.
+    pub fn display_name_plain(&self, host: &dyn crate::Host) -> Option<String> {
+        self.display_name(host).map(|name| name.plain())
+    }
     /// The stack's lore lines (`minecraft:lore`, `ItemMeta.lore`), top first, as `set_display`
     /// writes them. A line that is not one text component is left out; a stack with no lore
     /// of its own has none.
@@ -908,6 +914,20 @@ mod tests {
         assert_eq!(stack, before);
         stack.set_display(&TextNbt, None, &[]).unwrap();
         assert!(stack.components().is_none(), "both components removed");
+    }
+
+    /// `display_name_plain` is the unstyled characters of the custom name, None without one.
+    #[test]
+    fn display_name_plain_reads_the_custom_name_as_characters() {
+        let mut stack = ItemStack::of(ItemKey(0));
+        assert_eq!(stack.display_name_plain(&TextNbt), None);
+        stack
+            .set_display(&TextNbt, Some(&crate::Text::literal("Santa Hat")), &[])
+            .unwrap();
+        assert_eq!(
+            stack.display_name_plain(&TextNbt).as_deref(),
+            Some("Santa Hat")
+        );
     }
 
     /// The name and lore `set_display` wrote read back, a stack with none reads empty, a line that is

@@ -474,6 +474,29 @@ impl<E: Entry> UserList<E> {
         self.told(Change::Added(entry));
         Ok(true)
     }
+    /// `remove` with the same guarantee as `try_add`: when the file can't be written the error comes
+    /// back, the list is exactly as it was (its order included) and no watcher is told. A failed
+    /// save leaves the list as it was saved again, which replaces a recovery copy or emptied file.
+    pub fn try_remove(&mut self, user: &E::User) -> std::io::Result<bool> {
+        let key = JKey(E::key(user));
+        let mut staged = self.map.snapshot();
+        let Some(entry) = staged.remove(&key) else {
+            return Ok(false);
+        };
+        if let Err(e) = self.write(&Self::json_of(&staged)) {
+            if let Err(restore) = self.save() {
+                log::error!(
+                    "Could not save {} again as it was after a refused change ({restore}); \
+                     its next load may be missing the entry",
+                    self.file.display()
+                );
+            }
+            return Err(e);
+        }
+        self.map = staged;
+        self.told(Change::Removed(entry));
+        Ok(true)
+    }
     pub fn remove(&mut self, user: &E::User) -> bool {
         let Some(entry) = self.map.remove(&JKey(E::key(user))) else {
             return false;
@@ -1118,6 +1141,33 @@ mod tests {
             saved.contains("Caf\u{fffd}") && saved.contains("Kim"),
             "{saved}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_list_as_it_was() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-lists-trysave-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("whitelist.json");
+        let mut white = WhiteList::new(&file);
+        let kim = || WhiteEntry {
+            user: NameAndId::offline("Kim"),
+        };
+        assert!(white.try_add(kim()).unwrap());
+        // The file's place is taken by a directory, so a write cannot succeed.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(white.try_remove(&NameAndId::offline("Kim")).is_err());
+        assert!(white.contains(&NameAndId::offline("Kim")), "still listed");
+        let lee = WhiteEntry {
+            user: NameAndId::offline("Lee"),
+        };
+        assert!(white.try_add(lee).is_err());
+        assert!(!white.contains(&NameAndId::offline("Lee")), "never listed");
+        std::fs::remove_dir(&file).unwrap();
+        assert!(white.try_remove(&NameAndId::offline("Kim")).unwrap());
+        assert!(!white.try_remove(&NameAndId::offline("Kim")).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

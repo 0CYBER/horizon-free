@@ -44,6 +44,7 @@ pub mod import;
 mod io_pool;
 pub mod menu;
 pub mod menu_extra_rev;
+pub mod outgoing_watch;
 pub mod packet_counts;
 #[cfg(test)]
 mod payload_bounds_tests;
@@ -65,7 +66,7 @@ pub mod viewed_levels;
 pub mod waypoints;
 
 pub use body::Body;
-pub use conn::{Holding, PlayerSender, flush_all};
+pub use conn::{Holding, PlayerSender, Ruling, flush_all};
 use horizon_protocol::packets::play;
 use horizon_protocol::{
     GAME_VERSION, PROTOCOL_VERSION, crypto::uuid_string, packets::configuration::ClientInformation,

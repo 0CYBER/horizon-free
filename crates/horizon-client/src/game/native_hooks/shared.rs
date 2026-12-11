@@ -1934,6 +1934,7 @@ impl GameLevel<'_> {
                 speed: [speed; 3],
                 count,
                 randomization: 0,
+                force: false,
             });
         true
     }
@@ -3880,8 +3881,35 @@ fn client_packet_view(packet: &horizon_protocol::packets::play::Clientbound) -> 
     packet_view(&TYPES, packet.id(), payload)
 }
 
-/// `client_packet_send`'s view of a packet the game sends: as `client_packet_view`.
-fn serverbound_packet_view(packet: &horizon_protocol::packets::play::Serverbound) -> ClientPacket {
+/// `server_packet`'s view of a clientbound play packet already encoded: its type by `id`, and for a
+/// custom payload (`payload` is the bytes after the id) its channel and bytes. A custom payload whose
+/// channel does not read is shown as a plain packet.
+pub(in crate::game) fn clientbound_body_view(id: i32, payload: &[u8]) -> ClientPacket {
+    use horizon_protocol::packets::configuration::CustomPayload;
+    use mod_api::Identifier;
+    use std::sync::LazyLock;
+
+    static TYPES: LazyLock<Vec<Identifier>> =
+        LazyLock::new(|| packet_types(horizon_protocol::ids::play::clientbound::NAMES));
+    let custom = (id == horizon_protocol::ids::play::clientbound::CUSTOM_PAYLOAD)
+        .then(|| {
+            let mut reader = horizon_protocol::buf::Reader::new(payload);
+            use horizon_protocol::buf::{Codec, Ident};
+            let channel = Ident::read(&mut reader).ok()?;
+            Some(CustomPayload {
+                channel,
+                data: reader.rest().to_vec(),
+            })
+        })
+        .flatten();
+    packet_view(&TYPES, id, custom.as_ref())
+}
+
+/// `client_packet_send`'s view of a packet the game sends, and `serverbound_packet`'s of one a player
+/// sent: as `client_packet_view`.
+pub(in crate::game) fn serverbound_packet_view(
+    packet: &horizon_protocol::packets::play::Serverbound,
+) -> ClientPacket {
     use horizon_protocol::packets::play::Serverbound;
     use mod_api::Identifier;
     use std::sync::LazyLock;

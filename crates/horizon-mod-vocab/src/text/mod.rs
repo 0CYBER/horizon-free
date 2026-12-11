@@ -238,6 +238,67 @@ impl Text {
         self.style = style;
         self
     }
+
+    /// The characters of this component and its children, with no styling, as Adventure's
+    /// `PlainTextComponentSerializer` writes them, apart from translation placeholders (below). A component's own content comes first, then
+    /// its children in order.
+    ///
+    /// A translation has no language file here: its `fallback` template is used with each `%s`
+    /// replaced by the plain text of the next argument, and without a fallback the key is used. Only a
+    /// plain `%s` is replaced: `%1$s` and `%%` stay as written, unlike `render`, so for those forms
+    /// the result is not what Adventure's serializer gives.
+    /// A selector gives its pattern (it is not resolved), a keybind its key name; a score, an NBT
+    /// path and an inline object give nothing, as they need the game's context to resolve.
+    /// Styles, click and hover events are left out.
+    pub fn plain(&self) -> String {
+        // Translation arguments and children share one explicit work stack, so nesting depth
+        // never grows the call stack.
+        enum Work<'a> {
+            Text(&'a Text),
+            Str(&'a str),
+        }
+        let mut out = String::new();
+        let mut pending = vec![Work::Text(self)];
+        while let Some(work) = pending.pop() {
+            let text = match work {
+                Work::Str(piece) => {
+                    out.push_str(piece);
+                    continue;
+                }
+                Work::Text(text) => text,
+            };
+            // Pushed last-first: the content's own parts, then the children, pop in order.
+            let mut ahead = Vec::new();
+            match &text.content {
+                TextContent::Literal(value) => out.push_str(value),
+                TextContent::Translatable {
+                    key,
+                    fallback,
+                    arguments,
+                } => match fallback {
+                    Some(template) => {
+                        let mut arguments = arguments.iter();
+                        let mut rest = template.as_str();
+                        while let Some(at) = rest.find("%s") {
+                            ahead.push(Work::Str(&rest[..at]));
+                            if let Some(argument) = arguments.next() {
+                                ahead.push(Work::Text(argument));
+                            }
+                            rest = &rest[at + 2..];
+                        }
+                        ahead.push(Work::Str(rest));
+                    }
+                    None => out.push_str(key),
+                },
+                TextContent::Keybind(name) => out.push_str(name),
+                TextContent::Selector { pattern, .. } => out.push_str(pattern),
+                TextContent::Score { .. } | TextContent::Nbt { .. } | TextContent::Object(_) => {}
+            }
+            pending.extend(text.children.iter().rev().map(Work::Text));
+            pending.extend(ahead.into_iter().rev());
+        }
+        out
+    }
 }
 
 /// A player profile, including ordered signed properties and unknown data.
@@ -1199,6 +1260,48 @@ impl TryFrom<TextForm> for Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plain_text_joins_content_then_children_without_style() {
+        let text = Text::literal("Hi ")
+            .append(Text::literal("there"))
+            .append(Text::translate("missing.key", vec![Text::literal("x")]));
+        assert_eq!(text.plain(), "Hi theremissing.key");
+        let filled = Text::new(TextContent::Translatable {
+            key: "greet".into(),
+            fallback: Some("Hello %s, you have %s.".into()),
+            arguments: vec![Text::literal("Ada"), Text::literal("3")],
+        });
+        assert_eq!(filled.plain(), "Hello Ada, you have 3.");
+        assert_eq!(Text::literal("a").append(Text::literal("b")).plain(), "ab");
+    }
+
+    #[test]
+    fn plain_text_of_deeply_nested_arguments_does_not_recurse() {
+        let mut inner = Text::literal("core");
+        for _ in 0..100_000 {
+            inner = Text::new(TextContent::Translatable {
+                key: "wrap".into(),
+                fallback: Some("<%s>".into()),
+                arguments: vec![inner],
+            });
+        }
+        let plain = inner.plain();
+        assert_eq!(plain.len(), 4 + 2 * 100_000);
+        assert!(plain.starts_with("<<") && plain.ends_with(">>"));
+        // Drop iteratively: a recursive drop of this depth would overflow the test's own stack.
+        std::mem::forget(inner);
+        let mixed = Text::new(TextContent::Translatable {
+            key: "k".into(),
+            fallback: Some("a%sb%sc".into()),
+            arguments: vec![
+                Text::literal("1").append(Text::literal("2")),
+                Text::literal("3"),
+            ],
+        })
+        .append(Text::literal("!"));
+        assert_eq!(mixed.plain(), "a12b3c!");
+    }
+
     fn named(name: &str) -> TextProfile {
         TextProfile {
             name: Some(name.into()),

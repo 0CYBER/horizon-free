@@ -32,10 +32,20 @@ impl Game<'_> {
         packet_counts::set_counting(on);
         true
     }
+    /// The mod's watch on clientbound packet ids (`outgoing_watch::watch`). False on a client.
+    pub(super) fn watch_outgoing_packets(&mut self, ids: &[i32], on: bool) -> bool {
+        if !self.is_logical_server() {
+            return false;
+        }
+        let owner = mod_api::content::crash::current_native_mod().unwrap_or_default();
+        horizon_client::lan::outgoing_watch::watch_for(owner, ids, on);
+        true
+    }
     /// The server stopped: packet counting and the mod's mob sampling go off, so they cannot carry
     /// into a later server of this process.
     pub(in crate::game) fn stop_mod_diagnostics(&mut self) {
         packet_counts::set_counting(false);
+        horizon_client::lan::outgoing_watch::clear();
         super::tick_profile::set_mod_sampling(false);
         self.stop_profiling();
     }
