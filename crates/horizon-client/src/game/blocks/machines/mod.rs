@@ -4560,7 +4560,8 @@ mod stack_size_tests {
         if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
             return;
         }
-        let mut game = server_game();
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
         let chest = (2, 4, 3);
         let state = game
             .pack
@@ -4640,7 +4641,8 @@ mod stack_size_tests {
                 // Parts first: the game resolves its own parts table when it is made, and
                 // dispatch reads that table, not one installed after it.
                 install_parts(&mods).unwrap();
-                let mut game = server_game();
+                let mut resources = None;
+                let mut game = server_game(&mut resources);
                 let pos = (2, 4, 3);
                 let state = game
                     .pack

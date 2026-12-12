@@ -15,9 +15,13 @@ type Posted = (&'static str, [f64; 3], Option<Who>);
 /// A server game with a full cake at `POS`, `main` in the main hand and `off`
 /// in the off hand, the click forced onto the cake's top; `None` without
 /// prepared resources.
-fn cake_game(main: &str, off: &str) -> Option<Game<'static>> {
+fn cake_game<'a>(
+    main: &str,
+    off: &str,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Option<Game<'a>> {
     std::env::var_os("HORIZON_TEST_RESOURCES")?;
-    let mut game = server_game();
+    let mut game = server_game(resources);
     let cake = game.pack.assets.registry.default_state("minecraft:cake")?;
     let air = game.res.facts().air;
     game.world.set(POS[0], POS[1], POS[2], cake).unwrap();
@@ -82,7 +86,8 @@ fn posted() -> Vec<Posted> {
 /// into a candle cake, uses the candle up and posts BLOCK_CHANGE.
 #[test]
 fn the_off_hands_candle_goes_on_the_cake() {
-    let Some(mut game) = cake_game("minecraft:stick", "minecraft:candle") else {
+    let mut resources = None;
+    let Some(mut game) = cake_game("minecraft:stick", "minecraft:candle", &mut resources) else {
         return;
     };
     let candle_cake = state(&game, "minecraft:candle_cake");
@@ -128,7 +133,12 @@ fn the_off_hands_candle_goes_on_the_cake() {
 /// hand: its candle still goes on the cake, and only the off hand swings.
 #[test]
 fn a_refused_swap_leaves_the_other_hand_its_turn() {
-    let Some(mut game) = cake_game("minecraft:diamond_helmet", "minecraft:candle") else {
+    let mut resources = None;
+    let Some(mut game) = cake_game(
+        "minecraft:diamond_helmet",
+        "minecraft:candle",
+        &mut resources,
+    ) else {
         return;
     };
     let worn = ItemStack::new("minecraft:diamond_helmet", 1);
@@ -165,41 +175,17 @@ fn a_refused_swap_leaves_the_other_hand_its_turn() {
 /// A window that joined a server (so its own predictions run), with a player
 /// at `POS` whose click is forced onto that block's top, `main` in the main
 /// hand and `off` in the off hand; `None` without prepared resources.
-fn client_game(main: &str, off: Option<&str>) -> Option<Game<'static>> {
-    use crate::game::{
-        Audio, Options, Progress, Settings, execution_role::ExecutionRole, load_resources,
-    };
+fn client_game<'a>(
+    main: &str,
+    off: Option<&str>,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Option<Game<'a>> {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES")?);
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
-        ExecutionRole::Client,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = ExecutionRole::Client;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.clone(),
-        )),
-        None,
-    )
-    .unwrap();
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
+        crate::game::execution_role::ExecutionRole::Client,
+    );
     let (client, _server) = horizon_protocol::connection::Pipe::pair();
     game.connect_local(client, "OffhandTest").unwrap();
     game.world.chunks.insert(
@@ -239,7 +225,9 @@ fn client_game(main: &str, off: Option<&str>) -> Option<Game<'static>> {
 /// click and swings the off hand, so no UseItem follows for it.
 #[test]
 fn the_prediction_runs_the_off_hands_block_use() {
-    let Some(mut game) = client_game("minecraft:stick", Some("minecraft:candle")) else {
+    let mut resources = None;
+    let Some(mut game) = client_game("minecraft:stick", Some("minecraft:candle"), &mut resources)
+    else {
         return;
     };
     let cake = state(&game, "minecraft:cake");
@@ -266,7 +254,8 @@ fn the_prediction_runs_the_off_hands_block_use() {
 /// hand and draws the wick's smoke on this client.
 #[test]
 fn the_prediction_snuffs_the_off_hands_lit_candle() {
-    let Some(mut game) = client_game("minecraft:stick", None) else {
+    let mut resources = None;
+    let Some(mut game) = client_game("minecraft:stick", None, &mut resources) else {
         return;
     };
     let lit = state_with(&game, "minecraft:candle", "lit", "true");
@@ -296,7 +285,8 @@ fn the_prediction_snuffs_the_off_hands_lit_candle() {
 /// the server runs the block's own `useItemOn` for the off hand too.
 #[test]
 fn the_guests_off_hand_candle_goes_on_the_cake() {
-    let Some(mut game) = cake_game("minecraft:stick", "minecraft:candle") else {
+    let mut resources = None;
+    let Some(mut game) = cake_game("minecraft:stick", "minecraft:candle", &mut resources) else {
         return;
     };
     let candle_cake = state(&game, "minecraft:candle_cake");

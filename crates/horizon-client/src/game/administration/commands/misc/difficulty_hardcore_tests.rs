@@ -21,7 +21,8 @@ fn said(lines: &[Text]) -> Vec<String> {
 #[test]
 #[ignore = "daily"]
 fn difficulty_stays_hard_on_a_hardcore_world() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
     // A hardcore world is hard, and level.dat says so.

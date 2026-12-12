@@ -12,8 +12,8 @@ const PLAYER: [f64; 3] = [8.5, 100.0, 10.5];
 
 /// A server game with the player over a fresh wheat block at `POS`, the click
 /// forced onto the wheat's top face.
-fn game() -> Game<'static> {
-    let mut game = server_game();
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
+    let mut game = server_game(resources);
     game.options.dedicated = None;
     game.player =
         Some(PlayerMotion::new(game.motion, Vec3::new(PLAYER[0], PLAYER[1], PLAYER[2])).unwrap());
@@ -56,7 +56,8 @@ fn click(game: &mut Game<'_>) -> Vec<(&'static str, [f64; 3], Option<Who>)> {
 #[ignore = "daily"]
 fn bone_meal_vibrations_respect_remaining_count_and_use_effects() {
     let finish = [("minecraft:item_interact_finish", PLAYER, Some(Who::Player))];
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     // A stack of one is empty when vanilla checks its components.
     game.creative = false;
     hold(&mut game, ItemStack::new("minecraft:bone_meal", 1));

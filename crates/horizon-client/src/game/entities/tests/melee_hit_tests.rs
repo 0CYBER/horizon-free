@@ -7,41 +7,19 @@ use horizon_client::motion::PlayerMotion;
 use std::sync::Arc;
 
 /// A world with one player standing at (0.5, 64, 0.5) and nothing else.
-fn game(creative: bool) -> Game<'static> {
+fn game<'a>(
+    creative: bool,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
         crate::game::execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.to_path_buf(),
-        )),
-        None,
-    )
-    .unwrap();
+    );
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
     game.creative = creative;
     game.mode = if creative {
@@ -98,7 +76,8 @@ fn aim_at_mob(game: &mut Game<'_>) {
 #[test]
 #[ignore = "daily"]
 fn a_hit_that_deals_no_damage_has_no_knockback_anger_or_exhaustion() {
-    let mut game = game(false);
+    let mut resources = None;
+    let mut game = game(false, &mut resources);
     summon_pig(&mut game, "");
     set_base(
         game.player.as_mut().unwrap(),
@@ -155,7 +134,8 @@ fn aim_at_box(game: &mut Game<'_>, area: horizon_core::geometry::Aabb) {
 #[test]
 #[ignore = "daily"]
 fn a_hit_that_deals_no_damage_leaves_vehicles_bullets_and_players_alone() {
-    let mut game = game(true);
+    let mut resources = None;
+    let mut game = game(true, &mut resources);
     set_base(
         game.player.as_mut().unwrap(),
         "minecraft:attack_damage",
@@ -236,7 +216,8 @@ fn a_hit_that_deals_no_damage_leaves_vehicles_bullets_and_players_alone() {
 #[test]
 #[ignore = "daily"]
 fn the_melee_knockback_scales_with_the_attackers_attack_knockback() {
-    let mut game = game(false);
+    let mut resources = None;
+    let mut game = game(false, &mut resources);
     summon_pig(&mut game, "");
     // A held item, so `getKnockback` runs `EnchantmentHelper.modifyKnockback` over the
     // attribute value (no Knockback enchantment: it returns that value unchanged).
@@ -273,7 +254,8 @@ fn the_melee_knockback_scales_with_the_attackers_attack_knockback() {
 #[test]
 #[ignore = "daily"]
 fn a_creative_player_hurts_an_invulnerable_mob() {
-    let mut game = game(false);
+    let mut resources = None;
+    let mut game = game(false, &mut resources);
     summon_pig(&mut game, ",Invulnerable:1b");
     assert!(game.mobs[0].invulnerable_flag, "the pig is Invulnerable");
     aim_at_mob(&mut game);

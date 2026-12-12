@@ -9,8 +9,8 @@ use std::sync::Arc;
 /// full level, sky light 15 (an empty section holds it), nothing blocking the
 /// sky and a biome whose precipitation is rain, so the worldgen features the
 /// game installs when a world opens must be there too.
-fn raining_game() -> Game<'static> {
-    let mut game = server_game();
+fn raining_game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
+    let mut game = server_game(resources);
     game.install_live_features();
     game.world.weather.raining = true;
     game.world.weather.rain_level = (1.0, 1.0);
@@ -42,7 +42,8 @@ fn hisses(game: &Game<'_>) -> Vec<(String, [f64; 3], f32, f32)> {
 #[test]
 #[ignore = "daily"]
 fn rain_puts_a_burning_item_out_with_the_hiss() {
-    let mut game = raining_game();
+    let mut resources = None;
+    let mut game = raining_game(&mut resources);
     game.spawn_item(
         ItemStack::new("minecraft:oak_planks", 1),
         [8.5, 100.0, 8.5],
@@ -92,7 +93,8 @@ fn rain_puts_a_burning_item_out_with_the_hiss() {
 #[test]
 #[ignore = "daily"]
 fn rain_puts_out_what_a_fire_block_ignites_in_the_same_tick() {
-    let mut game = raining_game();
+    let mut resources = None;
+    let mut game = raining_game(&mut resources);
     let stone = game
         .pack
         .assets

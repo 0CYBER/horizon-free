@@ -6743,7 +6743,8 @@ mod merchant_restock_tests {
     #[test]
     #[ignore = "daily"]
     fn restock_refreshes_the_open_guest_menu_and_survives_close() {
-        let mut game = super::super::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = super::super::native_machines::tests::server_game(&mut resources);
         game.build_registries();
         game.set_allow_commands(true);
         let rx = super::world_spawn_sync_tests::host_for(&mut game);

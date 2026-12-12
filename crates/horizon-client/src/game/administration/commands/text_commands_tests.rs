@@ -8,8 +8,8 @@ use horizon_client::text::{GRAY, Text};
 use horizon_protocol::packets::play::Clientbound;
 
 /// A server's game with the local player standing at the origin.
-fn game() -> Game<'static> {
-    let mut game = crate::game::native_machines::tests::server_game();
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
+    let mut game = crate::game::native_machines::tests::server_game(resources);
     game.build_registries();
     game.set_allow_commands(true);
     game.player = Some(
@@ -53,7 +53,8 @@ fn guest_texts(
 #[test]
 #[ignore = "daily"]
 fn a_selector_joins_with_its_own_separator_and_a_gray_comma_space_by_default() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     for x in [0.5, 2.5, 4.5] {
         assert!(
             game.run_command(&format!("summon minecraft:pig {x} 200.0 0.5 {{NoAI:1b}}")),
@@ -126,7 +127,8 @@ fn a_title_score_wildcard_is_the_target_it_is_sent_to() {
     use horizon_client::lan::{Joined, NetConfig, PlayerSender, guest::Guest, hub::HubConfig};
     use horizon_protocol::packets::configuration::ClientInformation;
     use std::sync::{Arc, atomic::AtomicI32, mpsc};
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     game.lan_host(
         crate::game::lan::LanSettings {
             port: 0,

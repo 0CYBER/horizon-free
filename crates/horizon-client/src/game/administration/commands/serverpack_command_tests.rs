@@ -36,8 +36,9 @@ fn pack_packets(receiver: &mpsc::Receiver<Out>) -> Vec<Clientbound> {
 }
 
 /// A server with two guests on it (`conn` 2 and 7), as in the `/random` tests.
-fn server_with_guests() -> (Game<'static>, Vec<mpsc::Receiver<Out>>) {
-    let resources = Box::leak(Box::new(None));
+fn server_with_guests<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> (Game<'a>, Vec<mpsc::Receiver<Out>>) {
     let mut game = server_game(resources);
     // Vanilla registers /serverpack only in development builds
     // (`SharedConstants.DEBUG_DEV_COMMANDS`); run on that tree.
@@ -107,7 +108,8 @@ fn server_with_guests() -> (Game<'static>, Vec<mpsc::Receiver<Out>>) {
 #[test]
 #[ignore = "daily"]
 fn push_without_uuid_or_hash_reaches_every_connection() {
-    let (mut game, receivers) = server_with_guests();
+    let mut resources = None;
+    let (mut game, receivers) = server_with_guests(&mut resources);
     assert!(game.run_command("serverpack push \"https://example.test/pack.zip\""));
     for rx in &receivers {
         assert_eq!(
@@ -128,7 +130,8 @@ fn push_without_uuid_or_hash_reaches_every_connection() {
 #[test]
 #[ignore = "daily"]
 fn push_with_uuid_and_hash_then_pop() {
-    let (mut game, receivers) = server_with_guests();
+    let mut resources = None;
+    let (mut game, receivers) = server_with_guests(&mut resources);
     assert!(game.run_command(
         "serverpack push \"https://example.test/pack.zip\" 00112233-4455-6677-8899-aabbccddeeff abc123"
     ));
@@ -157,7 +160,8 @@ fn push_with_uuid_and_hash_then_pop() {
 #[test]
 #[ignore = "daily"]
 fn push_with_an_overlong_hash_sends_nothing() {
-    let (mut game, receivers) = server_with_guests();
+    let mut resources = None;
+    let (mut game, receivers) = server_with_guests(&mut resources);
     let hash = "a".repeat(41);
     assert!(!game.run_command(&format!(
         "serverpack push \"https://example.test/pack.zip\" 00112233-4455-6677-8899-aabbccddeeff {hash}"

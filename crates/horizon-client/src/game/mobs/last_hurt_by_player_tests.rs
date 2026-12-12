@@ -14,41 +14,16 @@ const WITNESS: &str = "00006097-0000-0000-0000-000000000004";
 const MURDERED: &str = "00006097-0000-0000-0000-000000000005";
 const PLAYER: [i32; 4] = [0, 0, 0, 101];
 
-fn game() -> Game<'static> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
-        execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.clone(),
-        )),
-        None,
-    )
-    .unwrap();
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
+        crate::game::execution_role::ExecutionRole::IntegratedServer,
+    );
     game.build_registries();
     game.load_server_loot();
     game.set_allow_commands(true);
@@ -158,7 +133,8 @@ fn summon(game: &mut Game<'_>, kind: &str, at: &str, n: i32, health: f32) {
 #[test]
 #[ignore = "daily"]
 fn a_death_without_a_causing_entity_is_no_murder() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     summon(&mut game, "villager", "4.5 100 4.5", 3, 20.0);
     summon(&mut game, "villager", "6.5 100 4.5", 4, 20.0);
     let victim = index(&mut game, VICTIM);

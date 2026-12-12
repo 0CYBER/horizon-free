@@ -10,8 +10,10 @@ use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
 /// A server with Bob (conn 2, beside the spawn) and Carol (conn 7, a hundred
 /// blocks away), each on its own connection.
-fn server_with_two_guests() -> (Game<'static>, [mpsc::Receiver<Out>; 2]) {
-    let mut game = server_game();
+fn server_with_two_guests<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> (Game<'a>, [mpsc::Receiver<Out>; 2]) {
+    let mut game = server_game(resources);
     game.build_registries();
     game.set_allow_commands(true);
     game.lan_host(
@@ -158,7 +160,8 @@ struct Kicked {
 #[test]
 #[ignore = "daily"]
 fn kick_kicks_the_selectors_players_only() {
-    let (mut game, [bob, carol]) = server_with_two_guests();
+    let mut resources = None;
+    let (mut game, [bob, carol]) = server_with_two_guests(&mut resources);
     assert!(game.run_command("team add red"));
     assert!(game.run_command("team join red Bob"));
     // Every case starts with nobody kicked: the hub only takes the kicks on

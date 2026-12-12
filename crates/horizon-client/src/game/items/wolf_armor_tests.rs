@@ -10,8 +10,10 @@ use horizon_core::geometry::Vec3;
 const WOLF: u32 = 9;
 const AT: [f64; 3] = [8.5, 64.0, 8.5];
 
-fn game_with_armoured_wolf() -> Game<'static> {
-    let mut game = server_game();
+fn game_with_armoured_wolf<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
+    let mut game = server_game(resources);
     let kind = game.res.mob_types().get("minecraft:wolf").unwrap().clone();
     let mut wolf = Mob::new(WOLF, kind, Vec3::new(AT[0], AT[1], AT[2]), 0.0);
     wolf.health = 100.0;
@@ -30,7 +32,8 @@ fn drain(game: &mut Game<'_>) {
 #[test]
 #[ignore = "daily"]
 fn thorns_wear_a_wolfs_body_piece_and_a_break_sends_its_event() {
-    let mut game = game_with_armoured_wolf();
+    let mut resources = None;
+    let mut game = game_with_armoured_wolf(&mut resources);
     let thorns = Damage {
         kind: DamageKind::Thorns,
         attacker: Some(Who::Player),
@@ -88,7 +91,8 @@ fn wolf_break_event_reaches_clients_before_the_empty_body_slot() {
     use horizon_client::lan::Out;
     use horizon_protocol::{buf::Reader, packets::play::Clientbound};
 
-    let mut game = game_with_armoured_wolf();
+    let mut resources = None;
+    let mut game = game_with_armoured_wolf(&mut resources);
     let rx = crate::game::lan::mob_swing_sync_tests::guest_at(&mut game, AT);
     game.lan
         .as_mut()

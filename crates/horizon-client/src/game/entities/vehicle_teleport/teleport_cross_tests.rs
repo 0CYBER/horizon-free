@@ -1,45 +1,20 @@
 //! `/tp` of hanging entities (`BlockAttachedEntity.setPos`) and of any entity
 //! kind into another dimension (`Entity.teleportCrossDimension`).
-use crate::game::{Audio, Dim, Game, Options, Progress, Settings, execution_role, load_resources};
+use crate::game::{Dim, Game};
 use horizon_client::chunk::Chunk;
 use horizon_core::position::ChunkPos;
 use std::sync::Arc;
 
-fn game() -> Game<'static> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
         crate::game::execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.to_path_buf(),
-        )),
-        None,
-    )
-    .unwrap();
+    );
     game.reset_entity_residency();
     game.native_lifecycle
         .begin_open(mod_api::Authority::IntegratedServer);
@@ -59,7 +34,8 @@ fn game() -> Game<'static> {
 #[test]
 #[ignore = "daily"]
 fn tp_moves_a_frame_and_a_painting() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     assert!(game.run_command("summon minecraft:painting 0 2 0 {facing:0b}"));
     assert!(game.run_command("summon minecraft:item_frame 0 2 2 {Facing:3b}"));
     assert!(game.run_command("tp @e[type=minecraft:painting,limit=1] 3 2 0"));
@@ -75,7 +51,8 @@ fn tp_moves_a_frame_and_a_painting() {
 #[test]
 #[ignore = "daily"]
 fn every_entity_kind_follows_a_cross_dimension_tp() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     let back = game.enter_command_level(Dim::Nether);
     assert_eq!(game.dim, Dim::Nether);
     game.world
@@ -155,7 +132,8 @@ fn every_entity_kind_follows_a_cross_dimension_tp() {
 #[test]
 #[ignore = "daily"]
 fn tp_accepts_the_spawnable_border_coordinates() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     assert!(game.run_command("summon minecraft:armor_stand 0.5 2 0.5"));
     for command in [
         "tp @e[type=minecraft:armor_stand,limit=1] -30000000 64 0",
@@ -180,7 +158,8 @@ fn tp_accepts_the_spawnable_border_coordinates() {
 #[ignore = "daily"]
 fn a_cross_level_tp_keeps_only_the_motion_of_its_relative_axes() {
     use horizon_core::geometry::Vec3;
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     let back = game.enter_command_level(Dim::Nether);
     game.world
         .chunks

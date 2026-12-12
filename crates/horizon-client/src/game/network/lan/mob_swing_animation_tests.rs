@@ -8,7 +8,8 @@ use horizon_client::spear::Kinetic;
 #[test]
 #[ignore = "daily"]
 fn a_mobs_spear_thrust_reaches_guests_as_a_stab() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
     assert!(game.run_command("difficulty normal"));

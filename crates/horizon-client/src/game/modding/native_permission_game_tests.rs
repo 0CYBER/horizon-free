@@ -90,7 +90,8 @@ fn a_gather_that_panics_keeps_no_node_and_refuses_every_query() {
     )]
     .into();
     mod_platform::testing::with_mods(mods, || {
-        let mut game = super::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = super::native_machines::tests::server_game(&mut resources);
         game.gather_permission_nodes("");
         let half = mod_api::PermissionNode::new("test.half", mod_api::PermissionValueType::Boolean);
         assert_eq!(
@@ -125,7 +126,8 @@ fn a_handler_gather_that_panics_refuses_every_query() {
     )]
     .into();
     mod_platform::testing::with_mods(mods, || {
-        let mut game = super::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = super::native_machines::tests::server_game(&mut resources);
         game.gather_permission_nodes("panicky.policy");
         let node = mod_api::PermissionNode::new("test.any", mod_api::PermissionValueType::Boolean);
         assert_eq!(

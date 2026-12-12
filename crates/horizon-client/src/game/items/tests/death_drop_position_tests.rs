@@ -10,41 +10,16 @@ use horizon_core::geometry::Vec3;
 use horizon_core::position::ChunkPos;
 use std::sync::Arc;
 
-fn game() -> Game<'static> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
-        execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.clone(),
-        )),
-        None,
-    )
-    .unwrap();
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
+        crate::game::execution_role::ExecutionRole::IntegratedServer,
+    );
     game.build_registries();
     // The server's loot tables, which opening a world loads; without them a
     // death rolls nothing and drops no experience.
@@ -74,7 +49,8 @@ fn game() -> Game<'static> {
 #[test]
 #[ignore = "daily"]
 fn a_dead_mobs_drops_and_orbs_start_at_its_feet() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     // The stone's top face at y = 100 is where the summoned cow's box starts.
     let feet = Vec3::new(4.5, 100.0, 4.5);
     assert!(game.run_command("summon minecraft:cow 4.5 100 4.5 {Health:1f,NoAI:1b}"));

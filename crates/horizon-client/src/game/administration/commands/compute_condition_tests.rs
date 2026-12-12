@@ -8,13 +8,16 @@ use crate::game::*;
 use horizon_client::motion::PlayerMotion;
 use std::sync::Arc;
 
-fn game() -> Game<'static> {
-    game_with(None)
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
+    game_with(None, resources)
 }
 
 /// A game over the prepared resources, with `providers` (a data-pack folder)
 /// as its context providers when one is given.
-fn game_with(providers: Option<&std::path::Path>) -> Game<'static> {
+fn game_with<'a>(
+    providers: Option<&std::path::Path>,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
@@ -44,7 +47,7 @@ fn game_with(providers: Option<&std::path::Path>) -> Game<'static> {
     let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
     options.resources = root.clone();
     options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
+    let res = resources.insert(loaded.resources);
     let mut game = Game::new(
         res,
         loaded.pack,
@@ -89,7 +92,8 @@ fn only(said: &[String]) -> &str {
 #[test]
 #[ignore = "daily"]
 fn a_conditional_reads_its_random_chance_provider() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     let conditional = |chance: &str| {
         format!(
             r#"compute default integer {{type:"minecraft:conditional",condition:{{type:"minecraft:random_chance",chance:{chance}}},on_true:5,on_false:7}}"#
@@ -123,7 +127,8 @@ fn a_conditional_reads_its_random_chance_provider() {
 #[test]
 #[ignore = "daily"]
 fn a_non_finite_binomial_probability_fails_the_command() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     let binomial =
         |p: &str| format!(r#"compute default integer {{type:"minecraft:binomial",n:3,p:{p}}}"#);
     let (ok, said) = run(
@@ -174,7 +179,8 @@ fn self_referencing_providers() -> std::path::PathBuf {
 #[ignore = "daily"]
 fn a_self_referencing_random_chance_provider_stops_at_the_depth_guard() {
     let providers = self_referencing_providers();
-    let mut game = game_with(Some(&providers));
+    let mut resources = None;
+    let mut game = game_with(Some(&providers), &mut resources);
     std::fs::remove_dir_all(&providers).unwrap();
     let (ok, said) = run(
         &mut game,

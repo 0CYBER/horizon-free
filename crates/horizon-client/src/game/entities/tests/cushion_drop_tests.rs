@@ -15,41 +15,16 @@ use std::sync::Arc;
 /// The cushion's position: `Vec3.atCenterOfWithY(4 199 4, 200.0)`.
 const AT: [f64; 3] = [4.5, 200.0, 4.5];
 
-fn game() -> Game<'static> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
         crate::game::execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.to_path_buf(),
-        )),
-        None,
-    )
-    .unwrap();
+    );
     game.build_registries();
     game.set_allow_commands(true);
     game.world
@@ -104,7 +79,8 @@ fn events() -> Vec<(&'static str, [f64; 3], Option<Who>)> {
 #[test]
 #[ignore = "daily"]
 fn a_placed_cushion_keeps_its_stacks_custom_name() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     game.creative = true;
     assert!(game.place_cushion(&top_hit(), &named_stack()));
     assert_eq!(game.cushions.len(), 1);
@@ -136,7 +112,8 @@ fn a_placed_cushion_keeps_its_stacks_custom_name() {
 #[test]
 #[ignore = "daily"]
 fn a_creative_blast_leaves_no_cushion_item() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     // (creative, the TNT's owner is a player, the guest behind it, drops)
     for (creative, owner_player, guest, dropped) in [
         // A creative player's TNT: no item.
@@ -195,7 +172,8 @@ fn a_creative_blast_leaves_no_cushion_item() {
 #[test]
 #[ignore = "daily"]
 fn a_cushion_that_loses_its_support_is_discarded_silently() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     game.creative = true;
     assert!(game.place_cushion(&top_hit(), &named_stack()));
     capture();

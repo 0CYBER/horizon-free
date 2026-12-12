@@ -91,7 +91,8 @@ mod motion_tests {
         if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
             return;
         }
-        let mut game = crate::game::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
         game.player = Some(
             horizon_client::motion::PlayerMotion::new(
                 game.motion,

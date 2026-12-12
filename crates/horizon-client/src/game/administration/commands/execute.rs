@@ -1894,8 +1894,8 @@ mod stopwatch_condition_tests {
     use super::*;
     use crate::game::native_machines::tests::server_game;
 
-    fn game() -> Game<'static> {
-        let mut game = server_game();
+    fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
+        let mut game = server_game(resources);
         game.build_registries();
         game.set_allow_commands(true);
         game
@@ -1918,7 +1918,8 @@ mod stopwatch_condition_tests {
     #[test]
     #[ignore = "daily"]
     fn an_existing_stopwatch_matches_its_range_and_a_missing_one_errors() {
-        let mut game = game();
+        let mut resources = None;
+        let mut game = game(&mut resources);
         assert!(game.run_command("stopwatch create foo"));
         let (ok, said) = say(&mut game, "execute if stopwatch foo 0.. run say in-range");
         assert!(

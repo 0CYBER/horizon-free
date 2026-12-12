@@ -13,9 +13,9 @@ use horizon_core::nbt::Tag;
 
 /// A server's game with the player standing at (0.5, 64, 0.5), or `None`
 /// without prepared resources.
-fn game() -> Option<Game<'static>> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Option<Game<'a>> {
     std::env::var_os("HORIZON_TEST_RESOURCES")?;
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut game = crate::game::native_machines::tests::server_game(resources);
     game.build_registries();
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
     Some(game)
@@ -47,7 +47,8 @@ fn a_breaking_hit_plays_no_block_sound_and_broadcasts_the_damage() {
     // `sound` is `onBlocked` having run (`blocked` with the component there, on
     // the fresh hurt path); the hits without it broadcast from
     // `finish_hurt_server`'s else branch already.
-    let Some(mut game) = game() else {
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
         return;
     };
     for (count, sound, block_sound, broadcasts) in [
@@ -110,7 +111,8 @@ fn a_breaking_hit_plays_no_block_sound_and_broadcasts_the_damage() {
 /// `bypassed_by` in any of those forms lets that damage type through.
 #[test]
 fn a_bypassed_by_list_lets_the_hit_through() {
-    let Some(mut game) = game() else {
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
         return;
     };
     let forms = [
@@ -148,7 +150,8 @@ fn a_bypassed_by_list_lets_the_hit_through() {
 /// both is eaten, and never raised as a shield.
 #[test]
 fn a_stack_with_a_consumable_is_eaten_not_raised() {
-    let Some(mut game) = game() else {
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
         return;
     };
     let mut apple = ItemStack::new("minecraft:golden_apple", 1);

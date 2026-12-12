@@ -22,7 +22,9 @@ const JUMP: &str = "minecraft:entity.horse.jump";
 /// tamed horse beside it. The horse is not silent: `Entity.playSound` plays
 /// nothing for a silent mob, so a silent horse would make no jump sound at
 /// all (`AbstractHorse.playJumpSound`).
-fn game() -> (Game<'static>, mpsc::Receiver<Out>) {
+fn game<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> (Game<'a>, mpsc::Receiver<Out>) {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
@@ -46,7 +48,7 @@ fn game() -> (Game<'static>, mpsc::Receiver<Out>) {
     options.game_dir =
         Some(std::env::temp_dir().join(format!("horizon-horse-jump-unit-{}", std::process::id())));
     options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
+    let res = resources.insert(loaded.resources);
     let mut game = Game::new(
         res,
         loaded.pack,
@@ -168,7 +170,8 @@ fn jump_sounds(game: &Game<'_>, rx: &mpsc::Receiver<Out>) -> Vec<(f32, f32)> {
 #[test]
 #[ignore = "daily"]
 fn a_guests_riding_jump_plays_the_jump_sound_once() {
-    let (mut game, rx) = game();
+    let mut resources = None;
+    let (mut game, rx) = game(&mut resources);
     for _ in 0..10 {
         tick_guest(&mut game, 16);
     }

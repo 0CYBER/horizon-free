@@ -3,11 +3,7 @@
 //! the level), and each FAIL ends `Minecraft.startUseItem`'s click before the
 //! off hand's turn.
 
-use crate::game::{
-    Audio, Game, Hit, Options, Progress, Settings, execution_role::ExecutionRole, load_resources,
-    native_machines::tests::server_game,
-};
-use horizon_assets::resource_source::{ResourceRoot, ResourceSource};
+use crate::game::{Game, Hit, native_machines::tests::server_game};
 use horizon_client::chunk::Chunk;
 use horizon_client::entities::ItemEntity;
 use horizon_client::first_person::Hand;
@@ -49,8 +45,11 @@ fn item_in_cell() -> ItemEntity {
 
 /// A server game with `block` at `POS`, an end crystal in the main hand and
 /// stone in the off hand, the click forced onto the block's top face.
-fn crystal_game(block: &str) -> Game<'static> {
-    let mut game = server_game();
+fn crystal_game<'a>(
+    block: &str,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
+    let mut game = server_game(resources);
     game.options.dedicated = None;
     let state = game.pack.assets.registry.default_state(block).unwrap();
     game.world.set(POS[0], POS[1], POS[2], state).unwrap();
@@ -75,39 +74,19 @@ fn crystal_game(block: &str) -> Game<'static> {
 
 /// This window as a client of a server (`MultiPlayerGameMode`), with `block` at
 /// `POS` in its level, the crystal in the main hand and stone in the off hand.
-fn client_game(block: &str) -> Game<'static> {
+fn client_game<'a>(
+    block: &str,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
-        ExecutionRole::Client,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = ExecutionRole::Client;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&ResourceSource::directory(root.clone())),
-        None,
-    )
-    .unwrap();
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
+        crate::game::execution_role::ExecutionRole::Client,
+    );
     game.reset_entity_residency();
     game.native_lifecycle
         .begin_open(mod_api::Authority::IntegratedServer);
@@ -139,7 +118,8 @@ fn air_above(game: &Game<'_>) -> bool {
 #[test]
 #[ignore = "daily"]
 fn a_dropped_item_in_the_cell_refuses_the_crystal() {
-    let mut game = crystal_game("minecraft:obsidian");
+    let mut resources = None;
+    let mut game = crystal_game("minecraft:obsidian", &mut resources);
     game.dropped.push(item_in_cell());
     assert_eq!(game.use_item().unwrap(), Some(Hand::Main));
     assert!(game.crystals.is_empty(), "no crystal on the dropped item");
@@ -170,7 +150,8 @@ fn a_dropped_item_in_the_cell_refuses_the_crystal() {
 #[test]
 #[ignore = "daily"]
 fn a_removed_mob_in_the_cell_does_not_refuse_the_crystal() {
-    let mut game = crystal_game("minecraft:obsidian");
+    let mut resources = None;
+    let mut game = crystal_game("minecraft:obsidian", &mut resources);
     let kind = game
         .res
         .mob_types()
@@ -203,7 +184,8 @@ fn a_removed_mob_in_the_cell_does_not_refuse_the_crystal() {
 #[test]
 #[ignore = "daily"]
 fn a_refused_crystal_ends_the_click_before_the_off_hand() {
-    let mut game = crystal_game("minecraft:dirt");
+    let mut resources = None;
+    let mut game = crystal_game("minecraft:dirt", &mut resources);
     assert_eq!(
         game.use_item().unwrap(),
         Some(Hand::Main),
@@ -228,7 +210,8 @@ fn a_refused_crystal_ends_the_click_before_the_off_hand() {
 #[test]
 #[ignore = "daily"]
 fn the_clicking_client_ends_the_click_where_the_crystal_is_refused() {
-    let mut game = client_game("minecraft:obsidian");
+    let mut resources = None;
+    let mut game = client_game("minecraft:obsidian", &mut resources);
     game.dropped.push(item_in_cell());
     assert!(
         game.remote_use_block(Hand::Main),
@@ -256,7 +239,8 @@ fn the_clicking_client_ends_the_click_where_the_crystal_is_refused() {
 #[test]
 #[ignore = "daily"]
 fn a_dragon_over_the_cell_refuses_the_crystal_and_its_flight_frees_it() {
-    let mut game = client_game("minecraft:obsidian");
+    let mut resources = None;
+    let mut game = client_game("minecraft:obsidian", &mut resources);
     let over_cell = [
         f64::from(ABOVE[0]) + 0.5,
         f64::from(ABOVE[1]),

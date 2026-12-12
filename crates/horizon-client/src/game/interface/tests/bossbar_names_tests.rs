@@ -12,41 +12,17 @@ use horizon_protocol::packets::configuration::ClientInformation;
 use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
 /// A host game with a window player and two other online players.
-fn game_with_two_guests() -> Game<'static> {
-    use crate::game::{Audio, Options, Progress, Settings, load_resources};
+fn game_with_two_guests<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES").expect("set HORIZON_TEST_RESOURCES"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
         crate::game::execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.to_path_buf(),
-        )),
-        None,
-    )
-    .unwrap();
+    );
     game.build_registries();
     game.set_allow_commands(true);
     game.player = Some(
@@ -127,7 +103,8 @@ fn guest_2_command(game: &mut Game<'_>, command: &str) -> Vec<Text> {
 #[test]
 #[ignore = "daily"]
 fn a_boss_bars_player_list_is_decorated_like_other_player_lists() {
-    let mut game = game_with_two_guests();
+    let mut resources = None;
+    let mut game = game_with_two_guests(&mut resources);
     assert!(game.run_command("bossbar add demo:bar Demo"));
     assert!(game.run_command("team add demo_team"));
     assert!(game.run_command("team modify demo_team color red"));

@@ -35,7 +35,8 @@ fn saved_score(game: &mut Game<'_>) -> i32 {
 #[test]
 #[ignore = "daily"]
 fn experience_points_raise_the_score_that_set_points_and_a_normal_respawn_drop() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.options.dedicated = None;
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(4.5, 100.0, 4.5)).unwrap());
     game.set_allow_commands(true);

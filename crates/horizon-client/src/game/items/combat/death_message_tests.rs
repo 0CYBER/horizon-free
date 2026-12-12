@@ -13,7 +13,8 @@ use horizon_core::geometry::Vec3;
 #[test]
 #[ignore = "daily"]
 fn a_trident_kills_with_the_trident_message() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.options.dedicated = None;
     game.build_registries();
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
@@ -73,7 +74,8 @@ fn a_trident_kills_with_the_trident_message() {
 #[test]
 #[ignore = "daily"]
 fn two_unnamed_zombies_are_the_same_attacker() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
     let knock_off = game
@@ -120,7 +122,8 @@ fn two_unnamed_zombies_are_the_same_attacker() {
 #[test]
 #[ignore = "daily"]
 fn the_bad_respawn_point_link_carries_its_click_and_hover() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     let source = game
         .health_resources
@@ -168,7 +171,8 @@ fn the_bad_respawn_point_link_carries_its_click_and_hover() {
 #[ignore = "daily"]
 fn combat_enter_and_leave_queue_their_packets_for_the_acting_guest() {
     use horizon_protocol::packets::play::Clientbound as C;
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
     let zombie = game

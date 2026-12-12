@@ -25,7 +25,8 @@ fn a_team_without_members_gives_the_mobs_none() {
 #[ignore = "daily"]
 fn team_pass_by_members_equals_the_full_pass() {
     {
-        let mut owned = crate::game::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut owned = crate::game::native_machines::tests::server_game(&mut resources);
         let game = &mut owned;
         game.build_registries();
         game.set_allow_commands(true);

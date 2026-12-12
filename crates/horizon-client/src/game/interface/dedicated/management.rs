@@ -889,7 +889,8 @@ mod tests {
     fn a_management_distance_change_moves_the_servers_tickets_too() {
         use crate::game::lan::LanSettings;
         use horizon_client::lan::{NetConfig, hub::HubConfig};
-        let mut game = crate::game::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
         game.build_registries();
         game.lan_host(
             LanSettings {

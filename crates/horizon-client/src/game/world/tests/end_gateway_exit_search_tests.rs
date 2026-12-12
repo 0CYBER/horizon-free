@@ -119,7 +119,8 @@ fn the_exit_search_does_not_stop_at_an_unloaded_candidate() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.dim = Dim::End;
     let stone = game
         .pack
@@ -167,7 +168,8 @@ fn the_exit_search_keeps_the_candidate_chunk_it_waits_for_loaded() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.dim = Dim::End;
     load_world(&mut game, false);
     wait_for_exit(&mut game);
@@ -190,7 +192,8 @@ fn the_exit_search_keeps_every_candidate_it_tested_until_it_ends() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.dim = Dim::End;
     load_world(&mut game, true);
     // The candidates (64, 0) and (65, 0) are empty, (66, 0) is not loaded.
@@ -249,7 +252,8 @@ fn the_exit_height_waits_for_the_chunks_next_to_the_landing_spot() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.dim = Dim::End;
     // Every chunk loaded: TALLER, then above(10).
     load_world(&mut game, true);
@@ -292,7 +296,8 @@ fn of_two_landing_spots_at_the_same_distance_the_lower_z_wins() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.dim = Dim::End;
     load_world(&mut game, true);
     put(&mut game, STONE, "minecraft:air");
@@ -312,7 +317,8 @@ fn a_known_exit_waits_for_the_chunks_find_exit_position_reads() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.dim = Dim::End;
     let job = GatewayJob::Known {
         exit: [200, 75, 0],

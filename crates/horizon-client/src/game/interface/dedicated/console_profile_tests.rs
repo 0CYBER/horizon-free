@@ -50,7 +50,9 @@ fn names(users: impl IntoIterator<Item = NameAndId>) -> Vec<String> {
 #[ignore = "daily"]
 fn console_profile_commands_take_selectors_and_refuse_extra_arguments() {
     let dir = crate::game::commands::world("console-profiles");
-    let (mut game, _alice, _bob) = crate::game::commands::server_with_two_operators(&dir);
+    let mut resources = None;
+    let (mut game, _alice, _bob) =
+        crate::game::commands::server_with_two_operators(&dir, &mut resources);
     let lists = game.server_lists.clone().unwrap();
     let mut state = state(lists.clone());
     let white = |l: &Lists| names(l.white.entries().iter().map(|e| e.user.clone()));

@@ -72,8 +72,11 @@ fn guest(
 
 /// A server with a creative game-master picker (conn 1) and another player's
 /// avatar (conn 2) beside it, both in the Overworld.
-fn lan_game(name: &str) -> (Game<'static>, mpsc::Receiver<Out>) {
-    let mut game = crate::game::native_machines::tests::server_game();
+fn lan_game<'a>(
+    name: &str,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> (Game<'a>, mpsc::Receiver<Out>) {
+    let mut game = crate::game::native_machines::tests::server_game(resources);
     game.build_registries();
     game.lan_host(
         crate::game::lan::LanSettings {
@@ -126,7 +129,8 @@ fn pass(game: &mut Game<'_>, conn: u32, packet: S) {
 #[test]
 #[ignore = "daily"]
 fn a_riding_player_double_jump_toggles_creative_flight() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     let (client, _server) = Pipe::pair();
     game.connect_local(client, "FlightTest").unwrap();
     game.remote.as_mut().unwrap().joined = true;
@@ -184,7 +188,8 @@ fn a_riding_player_double_jump_toggles_creative_flight() {
 #[test]
 #[ignore = "daily"]
 fn a_camel_second_passenger_cannot_toggle_creative_flight() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     let (client, _server) = Pipe::pair();
     game.connect_local(client, "FlightTest").unwrap();
     game.remote.as_mut().unwrap().joined = true;
@@ -242,7 +247,8 @@ fn a_refused_flight_toggle_keeps_the_servers_flying_speed_in_own_process() {
         )]
         .into(),
         || {
-            let (mut game, rx) = lan_game("flight-abilities-test");
+            let mut resources = None;
+            let (mut game, rx) = lan_game("flight-abilities-test", &mut resources);
             game.lan_flight_toggled(1, true);
             let abilities = output(&rx)
                 .into_iter()
@@ -263,7 +269,8 @@ fn a_refused_flight_toggle_keeps_the_servers_flying_speed_in_own_process() {
 #[test]
 #[ignore = "daily"]
 fn ctrl_pick_with_include_data_prints_another_players_profile() {
-    let (mut game, rx) = lan_game("flight-profile-test");
+    let mut resources = None;
+    let (mut game, rx) = lan_game("flight-profile-test", &mut resources);
     pass(
         &mut game,
         1,
@@ -307,7 +314,8 @@ fn ctrl_pick_with_include_data_prints_another_players_profile() {
 #[test]
 #[ignore = "daily"]
 fn fetchprofile_entity_prints_another_players_profile() {
-    let (mut game, rx) = lan_game("fetchprofile-entity-test");
+    let mut resources = None;
+    let (mut game, rx) = lan_game("fetchprofile-entity-test", &mut resources);
     pass(
         &mut game,
         1,
@@ -336,7 +344,8 @@ fn fetchprofile_entity_prints_another_players_profile() {
 #[test]
 #[ignore = "daily"]
 fn a_sitting_camel_first_passenger_cannot_toggle_creative_flight() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     let (client, _server) = Pipe::pair();
     game.connect_local(client, "FlightTest").unwrap();
     game.remote.as_mut().unwrap().joined = true;
@@ -379,7 +388,8 @@ fn a_sitting_camel_first_passenger_cannot_toggle_creative_flight() {
 #[test]
 #[ignore = "daily"]
 fn a_pending_auto_jump_from_walking_does_not_block_the_riders_toggle() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     let (client, _server) = Pipe::pair();
     game.connect_local(client, "FlightTest").unwrap();
     game.remote.as_mut().unwrap().joined = true;

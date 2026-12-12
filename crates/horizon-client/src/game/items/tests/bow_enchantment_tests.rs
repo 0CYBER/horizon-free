@@ -1,41 +1,19 @@
 //! `BowItem.releaseUsing` through `ProjectileWeaponItem.draw` and `shoot`: the
 //! bow's enchantment components decide the arrows it fires, and the ammunition
 //! is whatever `#minecraft:arrows` lists.
-use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
+use crate::game::Game;
 use horizon_client::items::ItemStack;
 
 /// A game on the prepared resources with a creative player (as `crossbow.rs`).
-fn game_with_player(root: &std::path::Path) -> Game<'static> {
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf()),
-        Vec::new(),
-        None,
-        root,
-        &settings,
-        std::time::Instant::now(),
-        false,
+fn game_with_player<'a>(
+    root: &std::path::Path,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.to_path_buf(),
         crate::game::execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.to_path_buf();
-    options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.to_path_buf(),
-        )),
-        None,
-    )
-    .unwrap();
+    );
     game.creative = true;
     game.player = Some(
         horizon_client::motion::PlayerMotion::new(
@@ -66,7 +44,8 @@ fn heading(p: &horizon_client::projectiles::Projectile) -> f32 {
 #[ignore = "daily"]
 fn a_piercing_bow_shoots_arrows_that_pierce_their_level() {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-    let mut game = game_with_player(&root);
+    let mut resources = None;
+    let mut game = game_with_player(&root, &mut resources);
     let mut bow = ItemStack::new("minecraft:bow", 1);
     bow.enchant("minecraft:piercing", 4);
     *game.held_mut() = Some(bow);
@@ -91,7 +70,8 @@ fn a_piercing_bow_shoots_arrows_that_pierce_their_level() {
 fn a_multishot_bow_fires_three_arrows_ten_degrees_apart() {
     use horizon_client::arrows::Pickup;
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-    let mut game = game_with_player(&root);
+    let mut resources = None;
+    let mut game = game_with_player(&root, &mut resources);
     // Not creative, with a stack of arrows to draw from.
     game.creative = false;
     let mut bow = ItemStack::new("minecraft:bow", 1);

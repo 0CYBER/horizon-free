@@ -5,9 +5,6 @@
 //! shelf's own block: two shelves at different places and facings draw different
 //! needles, where with no owner both drew the same one.
 use super::*;
-use crate::game::{
-    Audio, Options, Progress, Settings, execution_role::ExecutionRole, load_resources,
-};
 use horizon_client::{
     chunk::Chunk,
     containers::{BlockEntity, Shelf},
@@ -42,40 +39,15 @@ fn lodestone_compass() -> ItemStack {
 
 /// A client game that draws: its item models (the compass' `range_dispatch`) and
 /// atlas come from the resources, as `ShelfRenderer` gets them.
-fn drawing_game() -> Game<'static> {
+fn drawing_game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES").expect("HORIZON_TEST_RESOURCES"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
         crate::game::execution_role::ExecutionRole::Client,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = ExecutionRole::Client;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.to_path_buf(),
-        )),
-        None,
-    )
-    .unwrap();
+    );
     game.world
         .chunks
         .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
@@ -137,7 +109,8 @@ fn drawn_sprite(game: &Game<'_>, vertices: &[Vertex]) -> Option<String> {
 #[test]
 #[ignore = "daily"]
 fn a_compass_on_a_shelf_points_from_that_shelf() {
-    let mut game = drawing_game();
+    let mut resources = None;
+    let mut game = drawing_game(&mut resources);
     let compass = lodestone_compass();
     let south = [0, 200, 0];
     place_shelf(&mut game, south, "south", &compass);

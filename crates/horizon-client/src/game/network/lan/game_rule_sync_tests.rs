@@ -29,7 +29,8 @@ fn entity_events(rx: &mpsc::Receiver<Out>) -> Vec<(i32, i8)> {
 #[test]
 #[ignore = "daily"]
 fn reduced_debug_info_gamerule_reaches_a_servers_players() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
     let rx = guest_at(&mut game, [8.5, 80.0, 8.5]);

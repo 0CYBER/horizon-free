@@ -187,7 +187,8 @@ fn hostile_mobs_in_non_entity_ticking_chunks_do_not_despawn() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
     // The unopened fixture starts in Peaceful, which refuses /summon zombie.

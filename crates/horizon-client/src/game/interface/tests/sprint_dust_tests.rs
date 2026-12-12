@@ -6,7 +6,6 @@
 //! another player, but never a spectator (`!isSpectator()`).
 //! `Rabbit.canSpawnSprintParticle` is false whatever its flag.
 use super::*;
-use crate::game::{Audio, Options, Progress, Settings, execution_role, load_resources};
 use horizon_client::chunk::Chunk;
 use horizon_client::mobs::Mob;
 use horizon_client::motion::PlayerMotion;
@@ -18,38 +17,13 @@ use std::sync::Arc;
 /// has none and the tests then skip quietly) with a stone floor at y = 99
 /// under the whole origin chunk and the camera over it, so a crumb of that
 /// floor's dust reaches the particle engine.
-fn game() -> Option<Game<'static>> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Option<Game<'a>> {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES")?);
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
-        execution_role::ExecutionRole::Client,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = execution_role::ExecutionRole::Client;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.clone(),
-        )),
-        None,
-    )
-    .unwrap();
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
+        crate::game::execution_role::ExecutionRole::Client,
+    );
     game.world
         .chunks
         .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
@@ -130,7 +104,10 @@ fn crumbs(game: &mut Game<'_>) -> Vec<([f64; 3], [f64; 3])> {
 /// leaves its crumb, from its own `Entity.random`.
 #[test]
 fn a_flying_player_leaves_no_sprint_dust() {
-    let Some(mut game) = game() else { return };
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
+        return;
+    };
     let mut player = PlayerMotion::new(game.motion, Vec3::new(0.5, 100.0, 0.5)).unwrap();
     player.sprinting = true;
     player.flying = true;
@@ -166,7 +143,10 @@ fn a_flying_player_leaves_no_sprint_dust() {
 /// leaves none, and neither does a cat that is not sprinting nor a spectator.
 #[test]
 fn every_sprinting_client_entity_leaves_a_crumb() {
-    let Some(mut game) = game() else { return };
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
+        return;
+    };
     let cat = runner(&mut game, 13001, "minecraft:cat", 2.5, 2.5);
     game.mobs[cat].extra.sprinting = true;
     let ocelot = runner(&mut game, 13002, "minecraft:ocelot", 4.5, 4.5);

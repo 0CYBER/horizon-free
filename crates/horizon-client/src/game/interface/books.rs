@@ -2521,7 +2521,8 @@ mod lectern_page_resolution_tests {
     #[test]
     #[ignore = "daily"]
     fn a_lectern_resolves_its_books_pages_from_its_own_position() {
-        let mut game = server_game();
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
         game.set_allow_commands(true);
         game.player = Some(
             PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 10.5)).expect("a player position"),
@@ -2587,7 +2588,8 @@ mod lectern_page_resolution_tests {
     #[test]
     #[ignore = "daily"]
     fn a_saved_lecterns_book_resolves_when_its_chunk_loads() {
-        let mut game = server_game();
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
         game.set_allow_commands(true);
         game.player = Some(
             PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 10.5)).expect("a player position"),

@@ -22,7 +22,8 @@ fn take_events() -> Vec<Posted> {
 #[test]
 #[ignore = "daily"]
 fn a_cactus_hurts_an_item_a_point_a_tick_and_posts_entity_damage_for_each_hit() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 70.0, 8.5)).unwrap());
     game.update_chunk_tickets();
     assert!(
@@ -81,7 +82,8 @@ fn a_cactus_hurts_an_item_a_point_a_tick_and_posts_entity_damage_for_each_hit() 
 #[test]
 #[ignore = "daily"]
 fn a_burning_item_that_dies_in_a_cactus_is_heard_once_where_its_tick_started() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 70.0, 8.5)).unwrap());
     game.update_chunk_tickets();
     assert!(
@@ -122,7 +124,8 @@ fn a_burning_item_that_dies_in_a_cactus_is_heard_once_where_its_tick_started() {
 #[test]
 #[ignore = "daily"]
 fn an_item_expiring_in_a_cactus_is_hurt_before_it_despawns() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 70.0, 8.5)).unwrap());
     game.update_chunk_tickets();
     let cactus = game

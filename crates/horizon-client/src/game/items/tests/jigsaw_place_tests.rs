@@ -8,9 +8,9 @@ use crate::game::{Game, Hit, native_machines::tests::server_game};
 use horizon_client::{containers::BlockEntity, items::ItemStack, jigsaw_block::JointType};
 
 /// A server's game with nobody playing, or `None` without prepared resources.
-fn game() -> Option<Game<'static>> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Option<Game<'a>> {
     std::env::var_os("HORIZON_TEST_RESOURCES")?;
-    let mut game = server_game();
+    let mut game = server_game(resources);
     game.set_mode_id(1);
     game.ui.registries.permission = 2;
     Some(game)
@@ -77,7 +77,8 @@ fn joint(game: &Game<'_>, pos: [i32; 3]) -> Option<JointType> {
 /// it, whatever the facing.
 #[test]
 fn a_placed_jigsaw_keeps_its_default_or_its_items_joint() {
-    let Some(mut game) = game() else {
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
         return;
     };
     // The north side: `FrontAndTop.NORTH_UP`, a horizontal front whose

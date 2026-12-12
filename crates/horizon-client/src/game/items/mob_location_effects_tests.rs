@@ -8,8 +8,12 @@ use horizon_client::chunk::Chunk;
 use horizon_core::position::ChunkPos;
 use std::sync::Arc;
 
-fn game_over(floor: &str, boots: &str) -> Game<'static> {
-    let mut game = server_game();
+fn game_over<'a>(
+    floor: &str,
+    boots: &str,
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
+    let mut game = server_game(resources);
     game.build_registries();
     game.set_allow_commands(true);
     game.world
@@ -42,7 +46,8 @@ fn game_over(floor: &str, boots: &str) -> Game<'static> {
 #[test]
 #[ignore = "daily"]
 fn frost_walker_boots_freeze_the_water_under_a_zombie() {
-    let mut game = game_over("water", "\"minecraft:frost_walker\":2");
+    let mut resources = None;
+    let mut game = game_over("water", "\"minecraft:frost_walker\":2", &mut resources);
     game.tick_creatures().unwrap();
     // `replace_disk` around the feet, one block down: radius 4 at level 2.
     for (x, z) in [(8, 8), (5, 8), (8, 11)] {
@@ -59,7 +64,8 @@ fn frost_walker_boots_freeze_the_water_under_a_zombie() {
 #[test]
 #[ignore = "daily"]
 fn soul_speed_boots_speed_a_zombie_on_soul_sand_until_they_come_off() {
-    let mut game = game_over("soul_sand", "\"minecraft:soul_speed\":1");
+    let mut resources = None;
+    let mut game = game_over("soul_sand", "\"minecraft:soul_speed\":1", &mut resources);
     let walking = game.mobs[0].movement_speed();
     game.tick_creatures().unwrap();
     let m = &game.mobs[0];

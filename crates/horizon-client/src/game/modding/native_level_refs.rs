@@ -4057,7 +4057,8 @@ mod environment_read_tests {
         if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
             return;
         }
-        let mut game = crate::game::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));

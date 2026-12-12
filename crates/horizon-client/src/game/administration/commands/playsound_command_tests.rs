@@ -44,7 +44,8 @@ fn with_game(test: impl FnOnce(&mut Game<'_>)) {
             .join(format!("playsound-{:?}", std::thread::current().id())),
     );
     options.execution_role = ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
+    let mut resources = None;
+    let res = resources.insert(loaded.resources);
     let mut game = Game::new(
         res,
         loaded.pack,

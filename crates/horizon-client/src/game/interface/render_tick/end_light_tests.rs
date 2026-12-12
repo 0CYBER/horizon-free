@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 /// A game on the prepared resources whose column has no sky and no block light
 /// in its section 8 (y 64..79), or `None` without prepared resources.
-fn dark_column_game() -> Option<Game<'static>> {
+fn dark_column_game<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Option<Game<'a>> {
     std::env::var_os("HORIZON_TEST_RESOURCES")?;
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut game = crate::game::native_machines::tests::server_game(resources);
     let mut chunk = Chunk::empty(0, 0);
     chunk.sections[8] = Arc::new(Section {
         light: Light::Uniform(0),
@@ -23,7 +25,8 @@ fn dark_column_game() -> Option<Game<'static>> {
 
 #[test]
 fn the_end_lightmap_brightness_includes_its_ambient_light() {
-    let Some(mut game) = dark_column_game() else {
+    let mut resources = None;
+    let Some(mut game) = dark_column_game(&mut resources) else {
         return;
     };
     let eye = [0.5, 64.5, 0.5];

@@ -15,8 +15,10 @@ use std::sync::{Arc, atomic::AtomicI32, mpsc};
 const OWNER: [i32; 4] = [0, 0, 0, 1];
 
 /// A server with one placed guest, connection 1 and UUID 1, in the Overworld.
-fn server_with_guest() -> Game<'static> {
-    let mut game = crate::game::native_machines::tests::server_game();
+fn server_with_guest<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
+    let mut game = crate::game::native_machines::tests::server_game(resources);
     game.lan_host(
         LanSettings {
             port: 0,
@@ -97,7 +99,8 @@ fn pearls_of(game: &Game<'_>, owner: [i32; 4]) -> Vec<[f64; 3]> {
 #[test]
 #[ignore = "daily"]
 fn a_leaving_guests_pearl_goes_into_their_file() {
-    let mut game = server_with_guest();
+    let mut resources = None;
+    let mut game = server_with_guest(&mut resources);
     game.load_throwable(pearl(1, OWNER, [4.5, 101.0, 4.5]), Some([7, 7, 7, 1]), None);
     game.load_throwable(
         pearl(2, [9; 4], [6.5, 101.0, 6.5]),
@@ -139,7 +142,8 @@ fn a_leaving_guests_pearl_goes_into_their_file() {
 #[test]
 #[ignore = "daily"]
 fn a_joining_guests_pearls_come_back_with_a_ticket() {
-    let mut game = server_with_guest();
+    let mut resources = None;
+    let mut game = server_with_guest(&mut resources);
     let near = pearl(1, OWNER, [4.5, 101.0, 4.5]);
     let far = pearl(2, OWNER, [1000.5, 101.0, 2000.5]);
     let mut file = Tag::Compound(Default::default());

@@ -186,7 +186,8 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn particles_at_queues_every_position_or_none() {
-        let mut game = super::super::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = super::super::native_machines::tests::server_game(&mut resources);
         game.native_lifecycle_open_started();
         let level = game.level("minecraft:overworld").expect("a level");
         let flame = ParticleOptions::simple(ParticleType::Flame);

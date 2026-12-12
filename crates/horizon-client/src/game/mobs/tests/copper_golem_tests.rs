@@ -20,7 +20,8 @@ fn block_name(game: &Game<'_>, p: [i32; 3]) -> String {
 #[test]
 #[ignore = "daily"]
 fn copper_above_below_or_beside_the_pumpkin_builds_the_golem() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     let air = game.world.air;
     let head = [8, 64, 8];
     let (carved, copper) = {
@@ -79,7 +80,8 @@ fn copper_above_below_or_beside_the_pumpkin_builds_the_golem() {
 #[test]
 #[ignore = "daily"]
 fn carving_with_off_hand_shears_breaks_the_off_hand() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.options.dedicated = None;
     game.set_mode_id(0);
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)).unwrap());

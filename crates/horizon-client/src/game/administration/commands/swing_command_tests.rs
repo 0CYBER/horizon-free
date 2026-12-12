@@ -7,7 +7,8 @@ use horizon_client::mobs::ai::tick_swing;
 #[test]
 #[ignore = "daily"]
 fn a_second_swing_inside_a_mobs_first_half_is_refused() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
     assert!(game.run_command("summon minecraft:pig 0.5 100 0.5"));

@@ -17,7 +17,8 @@ mod registered_source_completion_qualification_v2 {
                 }
             }
         }
-        let mut game = crate::game::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
         // The fixture lives in the repository: tools/fixtures/registered_slot_sources.
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tools/fixtures/registered_slot_sources");

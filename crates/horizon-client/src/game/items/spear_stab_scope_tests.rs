@@ -37,7 +37,8 @@ fn only_a_spear_in_use_needs_the_players_to_stab() {
 #[test]
 #[ignore = "daily"]
 fn a_players_spear_skips_everyone_sharing_its_root_vehicle() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     let own = game.player.as_ref().map_or(0, |p| p.entity_id as u32);
     let kind = game.res.mob_types().get("minecraft:cow").unwrap().clone();
     let at = |id: u32, mount: Option<u32>| {

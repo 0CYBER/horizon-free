@@ -278,7 +278,8 @@ mod tests {
         .into();
         mod_api::testing::with_parts_scope(|| {
             mod_platform::testing::with_mods(mods.clone(), || {
-                let mut game = crate::game::native_machines::tests::server_game();
+                let mut resources = None;
+                let mut game = crate::game::native_machines::tests::server_game(&mut resources);
                 // The rounds run only on an authoritative server.
                 game.options.dedicated = Some(Vec::new());
                 install_parts(&mods).unwrap();
@@ -379,7 +380,8 @@ mod tests {
         .into();
         mod_api::testing::with_parts_scope(|| {
             mod_platform::testing::with_mods(mods.clone(), || {
-                let mut game = crate::game::native_machines::tests::server_game();
+                let mut resources = None;
+                let mut game = crate::game::native_machines::tests::server_game(&mut resources);
                 // The rounds run only on an authoritative server.
                 game.options.dedicated = Some(Vec::new());
                 install_parts(&mods).unwrap();

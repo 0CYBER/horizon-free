@@ -20,7 +20,8 @@ fn diamonds(game: &Game<'_>) -> u32 {
 #[test]
 #[ignore = "daily"]
 fn give_that_fits_spawns_a_fake_item_that_is_never_picked_up() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     let feet = Vec3::new(8.5, 100.0, 8.5);
     game.build_registries();
     game.player = Some(PlayerMotion::new(game.motion, feet).unwrap());
@@ -57,7 +58,8 @@ fn give_that_fits_spawns_a_fake_item_that_is_never_picked_up() {
 #[test]
 #[ignore = "daily"]
 fn give_that_fits_draws_from_the_players_random() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 100.0, 8.5)).unwrap());
     game.set_allow_commands(true);

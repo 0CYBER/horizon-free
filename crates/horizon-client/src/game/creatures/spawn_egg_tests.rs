@@ -7,9 +7,9 @@ use horizon_core::nbt::Tag;
 use horizon_core::random::{EntityRandom, LegacyRandom, RandomSource};
 use horizon_world::food::Difficulty;
 
-fn game() -> Option<Game<'static>> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Option<Game<'a>> {
     std::env::var_os("HORIZON_TEST_RESOURCES")?;
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut game = crate::game::native_machines::tests::server_game(resources);
     game.build_registries();
     game.set_allow_commands(true);
     game.player = None;
@@ -23,7 +23,10 @@ fn spawn(game: &mut Game<'_>, kind: &str) -> u32 {
 
 #[test]
 fn an_egg_child_takes_the_stacks_name_and_data() {
-    let Some(mut game) = game() else { return };
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
+        return;
+    };
     let parent = spawn(&mut game, "minecraft:pig");
     let index = game.mobs.iter().position(|m| m.id == parent).unwrap();
     let mut egg = ItemStack::new("minecraft:pig_spawn_egg", 1);
@@ -49,7 +52,10 @@ fn an_egg_child_takes_the_stacks_name_and_data() {
 
 #[test]
 fn a_block_egg_spawns_on_the_block_surface() {
-    let Some(mut game) = game() else { return };
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
+        return;
+    };
     let slab = game
         .pack
         .assets
@@ -97,7 +103,10 @@ fn a_block_egg_spawns_on_the_block_surface() {
 
 #[test]
 fn an_egg_born_zombie_rolls_can_pick_up_loot_from_the_parent() {
-    let Some(mut game) = game() else { return };
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
+        return;
+    };
     game.world.health_rules.difficulty = Difficulty::Hard;
     let parent = spawn(&mut game, "minecraft:zombie");
     let index = game.mobs.iter().position(|m| m.id == parent).unwrap();

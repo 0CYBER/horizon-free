@@ -4,9 +4,6 @@
 //! `VillagerRenderer` has no `WingsLayer`, so a villager draws none.
 //! Prepared resources only.
 use super::Game;
-use crate::game::{
-    Audio, Options, Progress, Settings, execution_role::ExecutionRole, load_resources,
-};
 use horizon_client::{
     items::ItemStack,
     mobs::{Mob, render::ARMOR_GLINT},
@@ -15,38 +12,13 @@ use horizon_client_render::render_geometry::Vertex;
 use horizon_core::geometry::Vec3;
 use horizon_items::equipment::CHEST;
 
-fn client_game() -> Game<'static> {
+fn client_game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
-        ExecutionRole::Client,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = ExecutionRole::Client;
-    let resources = Box::leak(Box::new(loaded.resources));
-    Game::new(
+    crate::game::game_tests::tests::loaded_game(
         resources,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.clone(),
-        )),
-        None,
+        root.clone(),
+        crate::game::execution_role::ExecutionRole::Client,
     )
-    .unwrap()
 }
 
 /// A mob of `id` at the origin wearing `chest` in its chest slot.
@@ -74,7 +46,8 @@ fn height(vertices: &[Vertex]) -> f32 {
 #[test]
 #[ignore = "daily"]
 fn humanoid_mobs_draw_the_elytra_they_wear() {
-    let game = client_game();
+    let mut resources = None;
+    let game = client_game(&mut resources);
     let elytra = || Some(ItemStack::new("minecraft:elytra", 1));
     for id in [
         "minecraft:zombie",

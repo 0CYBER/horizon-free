@@ -7,57 +7,25 @@
 //! The options are also decoded before anything is made, and the success line names the
 //! type's registry key (`ParticleArgument.readParticle`, `ParticleCommand.sendParticles`).
 use super::*;
-use crate::game::{
-    execution_role,
-    launch_options::Options,
-    resource_load::{Progress, load_resources},
-};
 use horizon_client::{
-    audio::Audio,
     chunk::Chunk,
     motion::PlayerMotion,
     particles::{ParticleLevel, ParticleOptions, ParticleType},
-    settings::Settings,
 };
 use horizon_core::geometry::Vec3;
 use mod_api::client::particles::PositionSource;
 use std::sync::Arc;
 
-fn game() -> Game<'static> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
         crate::game::execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.to_path_buf(),
-        )),
-        None,
-    )
-    .unwrap();
+    );
     game.build_registries();
     game.set_allow_commands(true);
     game.world
@@ -84,7 +52,8 @@ fn drawn(game: &mut Game<'_>, command: &str) -> ParticleOptions {
 #[test]
 #[ignore = "daily"]
 fn particle_options_carry_their_codec_data() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     // BlockParticleOption: `block_crumble` is the crumbs of the named block.
     let crumble = drawn(
         &mut game,
@@ -134,7 +103,8 @@ fn particle_options_carry_their_codec_data() {
 #[test]
 #[ignore = "daily"]
 fn block_crumble_draws_the_block_it_names() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     game.particles.created_requests = None;
     game.particles.clear();
     assert!(game.run_command(

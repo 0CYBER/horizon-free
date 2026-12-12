@@ -7,7 +7,8 @@ use crate::game::native_machines::tests::server_game;
 #[test]
 #[ignore = "daily"]
 fn respect_teams_spreads_a_guest_with_its_team() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
     let _rx = crate::game::lan::world_spawn_sync_tests::host_for(&mut game);

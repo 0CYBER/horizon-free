@@ -28,7 +28,8 @@ fn items_merge_only_up_to_their_own_max_stack_size() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     let counts = |game: &Game<'_>| {
         let mut counts: Vec<u32> = game.dropped.iter().map(|item| item.stack.count).collect();
         counts.sort_unstable();

@@ -146,7 +146,8 @@ fn change_game_mode(game: &mut Game<'_>, conn: u32, permission: u8, integrated: 
 #[test]
 #[ignore = "daily"]
 fn a_level_zero_operator_hears_another_operators_command() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     host(&mut game, false, 3, &[]);
     let mut host = game.lan.take().unwrap();
     // ops.json: the issuer at level 4, the second operator at level 0 (what
@@ -180,7 +181,8 @@ fn a_level_zero_operator_hears_another_operators_command() {
 #[test]
 #[ignore = "daily"]
 fn only_the_owner_hears_an_integrated_servers_guest_command() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     host(&mut game, true, 3, &[]);
     let mut host = game.lan.take().unwrap();
     // IntegratedServer.getProfilePermissions: the owner is the operator while
@@ -216,7 +218,8 @@ fn only_the_owner_hears_an_integrated_servers_guest_command() {
 #[test]
 #[ignore = "daily"]
 fn an_integrated_server_without_commands_tells_no_one() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     // `/trigger` is a level-0 command whose success vanilla broadcasts
     // (`TriggerCommand.sendSuccess(..., true)`), so a guest without command
     // access can queue an admin line.
@@ -267,7 +270,8 @@ fn an_integrated_server_without_commands_tells_no_one() {
 #[test]
 #[ignore = "daily"]
 fn a_level_zero_splitscreen_seat_hears_no_admin_line() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     // One splitscreen seat runs a level-0 command (`/trigger`) while another
     // seat, both at the owner's level 0 without commands, listens.
     host(
@@ -346,7 +350,8 @@ fn system_translates(rx: &mpsc::Receiver<Out>) -> Vec<String> {
 #[test]
 #[ignore = "daily"]
 fn a_guest_without_command_access_cannot_list_players() {
-    let mut game = crate::game::native_machines::tests::server_game();
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     host(&mut game, true, 2, &[]);
     let mut host = game.lan.take().unwrap();
     let (guest, guest_rx) = guest(BYSTANDER, "GuestA", 0, [8.5, 200.0, 8.5]);

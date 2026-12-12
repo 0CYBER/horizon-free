@@ -65,7 +65,8 @@ fn open_locked(game: &mut Game<'_>, pos: [i32; 3], block: &str) {
 #[test]
 #[ignore = "daily"]
 fn a_copper_chest_counts_as_a_chest_opened() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     // `ChestBlock.useWithoutItem` -> `getOpenChestStat()`: `Stats.OPEN_CHEST`
     // for every chest block, `Stats.TRIGGER_TRAPPED_CHEST` for the trapped one.
     let chests = [
@@ -122,7 +123,8 @@ fn a_copper_chest_counts_as_a_chest_opened() {
 #[test]
 #[ignore = "daily"]
 fn a_refused_locked_container_still_awards_its_open_stat() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     for (i, (block, stat)) in [
         ("minecraft:chest", "minecraft:open_chest"),
         ("minecraft:copper_chest", "minecraft:open_chest"),
@@ -162,7 +164,8 @@ fn a_refused_locked_container_still_awards_its_open_stat() {
 #[test]
 #[ignore = "daily"]
 fn a_locked_shulker_box_with_no_room_for_its_lid_says_nothing() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     let pos = [8, 64, 8];
     let stone = game
         .pack

@@ -10,41 +10,16 @@ use horizon_client::motion::PlayerMotion;
 use horizon_core::{geometry::Vec3, position::ChunkPos};
 use std::sync::Arc;
 
-fn game() -> Game<'static> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
-    let settings = Settings::default();
-    let loaded = load_resources(
-        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-        Vec::new(),
-        None,
-        &root,
-        &settings,
-        std::time::Instant::now(),
-        false,
+    let mut game = crate::game::game_tests::tests::loaded_game(
+        resources,
+        root.clone(),
         crate::game::execution_role::ExecutionRole::IntegratedServer,
-        &Progress::new(),
-        &mut |_, _| unreachable!(),
-    )
-    .unwrap();
-    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-    options.resources = root.clone();
-    options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
-    let mut game = Game::new(
-        res,
-        loaded.pack,
-        loaded.gui.unwrap(),
-        options,
-        settings,
-        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-            root.to_path_buf(),
-        )),
-        None,
-    )
-    .unwrap();
+    );
     game.build_registries();
     game.set_allow_commands(true);
     game.world
@@ -81,7 +56,8 @@ fn target(id: u32) -> Option<InteractTarget> {
 #[test]
 #[ignore = "daily"]
 fn a_click_that_does_nothing_still_keeps_the_nautilus() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     for (id, item) in [(7, ""), (8, "minecraft:dirt")] {
         spawn(&mut game, "minecraft:nautilus", id, [2.5, 64.0, 2.5]);
         game.inventory[0] = if item.is_empty() {
@@ -111,7 +87,8 @@ fn a_click_that_does_nothing_still_keeps_the_nautilus() {
 #[test]
 #[ignore = "daily"]
 fn a_tame_zombie_nautilus_at_full_health_falls_in_love() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     for (id, kind, eat) in [
         (
             11,

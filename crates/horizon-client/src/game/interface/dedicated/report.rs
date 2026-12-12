@@ -501,39 +501,15 @@ mod tests {
         assert!(mob_ns > 0.0 && mob_ns < 50_000.0, "{mob_ns}");
     }
 
-    fn server_game(root: &Path) -> Game<'static> {
-        use super::super::super::{Audio, Options, Progress, Settings, load_resources};
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf()),
-            Vec::new(),
-            None,
-            root,
-            &settings,
-            Instant::now(),
-            false,
-            super::super::super::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.to_path_buf();
-        options.execution_role =
-            super::super::super::execution_role::ExecutionRole::IntegratedServer;
-        let resources = Box::leak(Box::new(loaded.resources));
-        Game::new(
+    fn server_game<'a>(
+        root: &Path,
+        resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+    ) -> Game<'a> {
+        crate::game::game_tests::tests::loaded_game(
             resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.to_path_buf(),
-            )),
-            None,
+            root.to_path_buf(),
+            crate::game::execution_role::ExecutionRole::IntegratedServer,
         )
-        .unwrap()
     }
 
     /// A server that holds a seed, a world name, a player's name, a named mob and a sign writes a capture with none of them.
@@ -544,7 +520,8 @@ mod tests {
         use horizon_client::signs::{SignData, SignText};
         use std::io::Read;
         let root = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let mut game = server_game(&root);
+        let mut resources = None;
+        let mut game = server_game(&root, &mut resources);
         game.level.name = "SecretWorldName".into();
         game.level.seed = 8_675_309;
         game.options.player_name = Some("SteveSecret".into());

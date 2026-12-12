@@ -1812,6 +1812,52 @@ pub(in crate::game) mod tests {
         game
     }
 
+    /// A game over the prepared resources at `root`, loaded with `role` for both
+    /// the resource load and the game's execution role, borrowing the caller's
+    /// resource slot. The caller declares the slot (as its first local) before
+    /// the returned game, so the loaded resources and the game drop together at
+    /// the end of the caller's scope instead of leaking for the life of the
+    /// test process. Tests that need a different load role than execution role,
+    /// or options tweaked before the game is made, load their resources
+    /// themselves and insert them into the same kind of slot.
+    pub(in crate::game) fn loaded_game<'a>(
+        resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+        root: std::path::PathBuf,
+        role: crate::game::execution_role::ExecutionRole,
+    ) -> Game<'a> {
+        use crate::game::*;
+        let settings = Settings::default();
+        let loaded = load_resources(
+            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+            Vec::new(),
+            None,
+            &root,
+            &settings,
+            std::time::Instant::now(),
+            false,
+            role,
+            &Progress::new(),
+            &mut |_, _| unreachable!(),
+        )
+        .unwrap();
+        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+        options.resources = root.clone();
+        options.execution_role = role;
+        let res = resources.insert(loaded.resources);
+        Game::new(
+            res,
+            loaded.pack,
+            loaded.gui.unwrap(),
+            options,
+            settings,
+            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+                root.to_path_buf(),
+            )),
+            None,
+        )
+        .unwrap()
+    }
+
     fn info(block_based: bool, max_ticks: i32, setup_ticks: i32) -> Info {
         Info::new(
             1,

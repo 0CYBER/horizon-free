@@ -23,8 +23,11 @@ fn damage_events() -> Vec<Posted> {
 
 /// A forced-loaded chunk with a stone floor at y 99 and a cactus on sand at
 /// each of `cacti` (x, z) at y 100.
-fn scene(cacti: &[(i32, i32)]) -> Game<'static> {
-    let mut game = server_game();
+fn scene<'a>(
+    cacti: &[(i32, i32)],
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
+    let mut game = server_game(resources);
     game.build_registries();
     game.set_allow_commands(true);
     let registry = &game.pack.assets.registry;
@@ -55,7 +58,8 @@ fn scene(cacti: &[(i32, i32)]) -> Game<'static> {
 #[test]
 #[ignore = "daily"]
 fn a_boat_in_a_cactus_takes_two_hits_a_tick_and_each_is_heard() {
-    let mut game = scene(&[(4, 4)]);
+    let mut resources = None;
+    let mut game = scene(&[(4, 4)], &mut resources);
     assert!(game.run_command("summon minecraft:oak_boat 4.5 100 4.5"));
     capture();
     game.tick_world(true).unwrap();
@@ -80,7 +84,8 @@ fn a_boat_in_a_cactus_takes_two_hits_a_tick_and_each_is_heard() {
 #[test]
 #[ignore = "daily"]
 fn a_cactus_hurts_a_minecart_and_an_experience_orb() {
-    let mut game = scene(&[(10, 4), (4, 10)]);
+    let mut resources = None;
+    let mut game = scene(&[(10, 4), (4, 10)], &mut resources);
     assert!(game.run_command("summon minecraft:minecart 10.5 100 4.5"));
     assert!(
         game.run_command("summon minecraft:experience_orb 4.5 100.25 10.5 {Value:1s,Health:5s}")

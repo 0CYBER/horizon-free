@@ -12,7 +12,7 @@ use crate::game::{Audio, Game, Options, Progress, Settings, execution_role, load
 use horizon_core::nbt::Tag;
 use std::sync::Arc;
 
-fn game() -> Game<'static> {
+fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -> Game<'a> {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
@@ -37,7 +37,7 @@ fn game() -> Game<'static> {
     options.player_name = Some("TagLoad".into());
     options.execution_role = execution_role::ExecutionRole::IntegratedServer;
     let audio = Audio::silent(&loaded.pack.source);
-    let res: &'static _ = Box::leak(Box::new(loaded.resources));
+    let res = resources.insert(loaded.resources);
     let mut game = Game::new(
         res,
         loaded.pack,
@@ -91,7 +91,8 @@ fn saved_tags(game: &mut Game<'_>, t: Target) -> Vec<String> {
 #[test]
 #[ignore = "daily"]
 fn a_repeated_tag_loads_once_for_every_compound_horizon_keeps() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     // The item frame's extra data keeps the frame's item, which is not the
     // point here; `Facing:0b` is the down face it is summoned with.
     let kinds = [
@@ -145,7 +146,8 @@ fn a_repeated_tag_loads_once_for_every_compound_horizon_keeps() {
 #[test]
 #[ignore = "daily"]
 fn tag_remove_completes_from_the_targets_own_tags() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     assert!(game.run_command(
         "summon armor_stand 4.5 100 4.5 {UUID:[I;255,0,0,1],Tags:[\"b\",\"a\",\"aa\",\"foo_bar\",\"a\"]}"
     ));
@@ -222,7 +224,8 @@ fn tag_remove_completes_from_the_targets_own_tags() {
 #[test]
 #[ignore = "daily"]
 fn data_merge_writes_the_tag_set_of_an_armour_stand() {
-    let mut game = game();
+    let mut resources = None;
+    let mut game = game(&mut resources);
     assert!(game.run_command("summon armor_stand 4.5 100 4.5 {UUID:[I;254,0,0,1]}"));
     let target = game.target_with_uuid([254, 0, 0, 1]).unwrap();
     let Target::Stand(id) = target else {

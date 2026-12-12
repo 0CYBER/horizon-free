@@ -489,7 +489,8 @@ mod tests {
     #[ignore = "daily"]
     fn leaving_creative_keeps_the_carried_stack() {
         use horizon_client::{command::args::GameMode, items::ItemStack};
-        let mut game = crate::game::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
         game.set_mode(GameMode::Creative);
         game.screen = Screen::Creative;
         game.carried = Some(ItemStack {
@@ -511,7 +512,8 @@ mod tests {
     #[ignore = "daily"]
     fn the_tick_swap_out_of_creative_keeps_the_carried_stack() {
         use horizon_client::items::ItemStack;
-        let mut game = crate::game::native_machines::tests::server_game();
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
         // The window's lead runs on a client's own game only.
         game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
         game.screen = Screen::Creative;

@@ -22,7 +22,8 @@ fn slime_chance(game: &Game<'_>) -> f32 {
 #[test]
 #[ignore = "daily"]
 fn the_nether_and_the_end_keep_a_full_moon_whatever_the_overworld_clock_says() {
-    let mut game = server_game();
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
     game.build_registries();
     game.world.health_rules.difficulty = Difficulty::Normal;
     let at = [8.5, 100.0, 8.5];
