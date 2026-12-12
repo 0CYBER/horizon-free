@@ -3,17 +3,13 @@ use super::{Mob, Species, render::DYE_NAMES};
 use crate::items::ItemStack;
 use horizon_core::nbt::Tag;
 
-/// The sixteen vanilla DyeItems dispatch this interaction. Their DYE component
-/// can be overridden or removed without changing the underlying Item class.
-fn color(stack: &ItemStack) -> Option<u8> {
+/// The effective `minecraft:dye` colour id of a stack (`ItemStack.get(DYE)`):
+/// a removal patch means no colour, a value patch wins over the item's own
+/// default dye colour name, and anything else falls back to that default.
+pub fn dye_color(stack: &ItemStack, default: Option<&str>) -> Option<u8> {
     if stack.count == 0 {
         return None;
     }
-    let name = stack
-        .item
-        .strip_prefix("minecraft:")?
-        .strip_suffix("_dye")?;
-    let default = DYE_NAMES.iter().position(|&d| d == name)? as u8;
     if let Some(data) = stack.data() {
         if data.other("!minecraft:dye").is_some() {
             return None;
@@ -28,7 +24,22 @@ fn color(stack: &ItemStack) -> Option<u8> {
                 .map(|i| i as u8);
         }
     }
-    Some(default)
+    let default = default?;
+    DYE_NAMES
+        .iter()
+        .position(|&d| d == default)
+        .map(|i| i as u8)
+}
+
+/// The sixteen vanilla DyeItems dispatch this interaction. Their DYE component
+/// can be overridden or removed without changing the underlying Item class.
+fn color(stack: &ItemStack) -> Option<u8> {
+    let name = stack
+        .item
+        .strip_prefix("minecraft:")?
+        .strip_suffix("_dye")?;
+    DYE_NAMES.iter().position(|&d| d == name)?;
+    dye_color(stack, Some(name))
 }
 
 /// Whether this invocation plays DYE_USE. Client state is deliberately left
@@ -92,5 +103,36 @@ mod tests {
             .data_mut()
             .set_other("minecraft:dye", Some(Tag::String("red".into())));
         assert_eq!(color(&stone), None);
+    }
+
+    #[test]
+    fn effective_dye_component_patch_wins_removal_clears_and_default_fills_in() {
+        // A custom item with no dye of its own: only a value patch colours it.
+        let mut stone = ItemStack::new("minecraft:stone", 1);
+        assert_eq!(dye_color(&stone, None), None);
+        stone
+            .data_mut()
+            .set_other("minecraft:dye", Some(Tag::String("blue".into())));
+        assert_eq!(dye_color(&stone, None), Some(11));
+        // The patch wins over the item's default dye colour.
+        let mut red = ItemStack::new("minecraft:red_dye", 1);
+        assert_eq!(dye_color(&red, Some("red")), Some(14));
+        red.data_mut()
+            .set_other("minecraft:dye", Some(Tag::String("blue".into())));
+        assert_eq!(dye_color(&red, Some("red")), Some(11));
+        // A removed component means no colour, whatever the default.
+        red.data_mut()
+            .set_other("!minecraft:dye", Some(Tag::Compound(Default::default())));
+        assert_eq!(dye_color(&red, Some("red")), None);
+        // An unknown or malformed patch colour is no colour either.
+        let mut mauve = ItemStack::new("minecraft:red_dye", 1);
+        mauve
+            .data_mut()
+            .set_other("minecraft:dye", Some(Tag::String("mauve".into())));
+        assert_eq!(dye_color(&mauve, Some("red")), None);
+        mauve
+            .data_mut()
+            .set_other("minecraft:dye", Some(Tag::Int(3)));
+        assert_eq!(dye_color(&mauve, Some("red")), None);
     }
 }

@@ -119,7 +119,15 @@ impl Game<'_> {
                     Species::Parrot => tag("minecraft:parrot_poisonous_food"),
                     _ => false,
                 };
-                tamable_takes(m, item, self.remote_owns(m), tag)
+                // The dye colour is the held stack's effective `minecraft:dye`
+                // component, as the server reads it, not the item id's suffix.
+                let dye_color = stack.and_then(|s| {
+                    horizon_client::mobs::sheep_dye::dye_color(
+                        s,
+                        self.items().get(&s.item).and_then(|i| i.dye.as_deref()),
+                    )
+                });
+                tamable_takes(m, self.remote_owns(m), tag, dye_color)
             }
             // Allay.mobInteract: gives an item or takes it back.
             Species::Allay if !act => self.allay_would_take(i, hand, stack.cloned()),
@@ -335,19 +343,24 @@ fn tame_parrot(m: &Mob) -> bool {
 /// What a wolf's, cat's or parrot's `mobInteract` answers on a client for an
 /// item no earlier check took (leads, name tags, spawn eggs, age locks and an
 /// `Animal`'s food answer first). `owner` is `isOwnedBy(player)`; `tag` is
-/// whether the item is in `#wolf_collar_dyes` (a wolf) or
-/// `#parrot_poisonous_food` (a parrot). A PASS lets the client go on to the
-/// held item (`Minecraft.startUseItem`).
-fn tamable_takes(m: &Mob, item: &str, owner: bool, tag: bool) -> bool {
+/// whether the item is in `#wolf_collar_dyes` (a wolf)
+/// or `#parrot_poisonous_food` (a parrot); `dye_color` is the held
+/// stack's effective `minecraft:dye` component colour. A PASS lets the client
+/// go on to the held item (`Minecraft.startUseItem`).
+fn tamable_takes(m: &Mob, owner: bool, tag: bool, dye_color: Option<u8>) -> bool {
+    // A wolf collar-dye item of the collar's own colour (or with no dye
+    // component) falls through without sitting, as the server's dye branch passes.
+    let collar_blocked = tag && dye_color.is_none_or(|c| c == m.extra.color);
     match m.species() {
         // Wolf.mobInteract: an untamed wolf's bone is tamed on the server only
         // (`!isClientSide`). A tame one: the owner's collar dye of another
         // colour, armor, repair and sitting are all SUCCESS; one of the
         // collar's own colour falls to `super.mobInteract`'s PASS without
         // sitting. Anybody else's click reaches `super.mobInteract`: PASS.
-        Species::Wolf => m.extra.tame && owner && !(tag && dye_color(item) == Some(m.extra.color)),
+        Species::Wolf => m.extra.tame && owner && !collar_blocked,
         // Cat.mobInteract: the whole tame branch is `if (isOwnedBy(player))`,
-        // ending in sitting down (SUCCESS).
+        // ending in sitting down (SUCCESS) — a same-colour or colourless
+        // collar-dye item falls through to that sit, unlike the wolf's.
         Species::Cat => m.extra.tame && owner,
         // Parrot.mobInteract: #parrot_poisonous_food is SUCCESS on any parrot;
         // otherwise only its owner's click on a tame one that isn't flying
@@ -355,15 +368,6 @@ fn tamable_takes(m: &Mob, item: &str, owner: bool, tag: bool) -> bool {
         Species::Parrot => tag || m.extra.tame && owner && m.on_ground,
         _ => false,
     }
-}
-
-/// `DyeItem`'s `DataComponents.DYE`: the colour id of a `*_dye` item.
-fn dye_color(item: &str) -> Option<u8> {
-    let name = item.strip_prefix("minecraft:")?.strip_suffix("_dye")?;
-    horizon_client::mobs::render::DYE_NAMES
-        .iter()
-        .position(|d| *d == name)
-        .map(|c| c as u8)
 }
 
 /// [`Game::remote_mob_swings`] for mob `m` and the held `item`, the player's
@@ -538,39 +542,54 @@ mod tests {
         let Some(mut wolf) = mob("minecraft:wolf") else {
             return;
         };
-        let snowball = "minecraft:snowball";
-        assert!(!tamable_takes(&wolf, snowball, true, false), "untamed");
+        assert!(!tamable_takes(&wolf, true, false, None), "untamed");
         wolf.extra.tame = true;
-        assert!(
-            tamable_takes(&wolf, snowball, true, false),
-            "the owner sits it"
-        );
-        assert!(
-            !tamable_takes(&wolf, snowball, false, false),
-            "someone else"
-        );
+        assert!(tamable_takes(&wolf, true, false, None), "the owner sits it");
+        assert!(!tamable_takes(&wolf, false, false, None), "someone else");
+        // Red collar (14): a tagged item whose dye component is red passes,
+        // one carrying blue takes the click to dye, and a tagged item with
+        // no dye component at all never sits the wolf.
         wolf.extra.color = 14;
         assert!(
-            !tamable_takes(&wolf, "minecraft:red_dye", true, true),
+            !tamable_takes(&wolf, true, true, Some(14)),
             "the collar's own colour passes"
         );
         assert!(
-            tamable_takes(&wolf, "minecraft:blue_dye", true, true),
-            "a new colour"
+            tamable_takes(&wolf, true, true, Some(11)),
+            "a new colour, from the component of a custom tagged item"
+        );
+        assert!(
+            !tamable_takes(&wolf, true, true, None),
+            "a tagged item with no dye component does not sit it"
         );
         let mut cat = mob("minecraft:cat").unwrap();
         cat.extra.tame = true;
-        assert!(tamable_takes(&cat, snowball, true, false));
-        assert!(!tamable_takes(&cat, snowball, false, false));
+        cat.extra.color = 14;
+        assert!(tamable_takes(&cat, true, false, None));
+        assert!(!tamable_takes(&cat, false, false, None));
+        // Unlike the wolf, a cat's same-colour or colourless collar-dye item
+        // falls through to sitting (SUCCESS), as vanilla's branch does.
+        assert!(
+            tamable_takes(&cat, true, true, Some(14)),
+            "the cat collar's own colour still sits it"
+        );
+        assert!(
+            tamable_takes(&cat, true, true, Some(11)),
+            "a cat's new colour, from the component"
+        );
+        assert!(
+            tamable_takes(&cat, true, true, None),
+            "a tagged item with no dye component still sits the cat"
+        );
         let mut parrot = mob("minecraft:parrot").unwrap();
         parrot.extra.tame = true;
         parrot.on_ground = true;
-        assert!(tamable_takes(&parrot, snowball, true, false));
-        assert!(!tamable_takes(&parrot, snowball, false, false));
+        assert!(tamable_takes(&parrot, true, false, None));
+        assert!(!tamable_takes(&parrot, false, false, None));
         parrot.on_ground = false;
-        assert!(!tamable_takes(&parrot, snowball, true, false), "flying");
+        assert!(!tamable_takes(&parrot, true, false, None), "flying");
         assert!(
-            tamable_takes(&parrot, "minecraft:cookie", false, true),
+            tamable_takes(&parrot, false, true, None),
             "poisonous food, anybody's"
         );
         assert!(

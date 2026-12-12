@@ -210,3 +210,4 @@ horizon_client_render::gfx::surface_setup::mesh_shader::PreparedChunk  kind=stru
 horizon_client_render::gfx::surface_setup::mesh_shader::PreparedChunks  kind=enum  #11045
 horizon_client_render::gfx::surface_setup::mesh_shader::PreparedPass  kind=struct  #11045
 horizon_client_render::gfx::surface_setup::mesh_shader::MeshShaderConfig  kind=struct  #11045
+horizon_client::game::remote_mob_use::dye_color  kind=fn  #22244
