@@ -86,6 +86,18 @@ fn server_command_needs_confirm(args: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// The one console line `server_command` may send, without its leading `/`. A CR or LF in it
+/// would run further commands the player's confirm never named (each line sent to the
+/// console is a command of its own), and a NUL never belongs in one: refuse all three
+/// before anything is sent.
+fn server_command_line(args: &Value) -> Result<String, String> {
+    let command = arg_str(args, "command").ok_or("command is required")?;
+    if command.contains(['\r', '\n', '\0']) {
+        return Err("command must be a single line (no CR, LF or NUL)".into());
+    }
+    Ok(command.trim_start_matches('/').to_string())
+}
+
 /// `play`'s extra game arguments go to the game as they are: `--server HOST`, `--session-file
 /// PATH` (read, then deleted), `--smoke-report PATH` (written on exit), `--control-socket PATH`.
 /// Like `game-args`, they need the player's yes; `play` without them stays free.
@@ -204,10 +216,10 @@ impl Session {
             }
             "server_command" => {
                 server_command_needs_confirm(args)?;
+                let command = server_command_line(args)?;
                 let server = self.running_server()?;
                 let before = server.log.lock().unwrap().len();
-                let command = arg_str(args, "command").ok_or("command is required")?;
-                server.running.send(command.trim_start_matches('/'));
+                server.running.send(&command);
                 std::thread::sleep(Duration::from_millis(700));
                 let log = server.log.lock().unwrap();
                 let reply: Vec<_> = log.iter().skip(before.min(log.len())).cloned().collect();
@@ -464,6 +476,45 @@ mod tests {
         assert_eq!(
             tool["inputSchema"]["properties"]["confirm"]["type"],
             "boolean"
+        );
+    }
+
+    #[test]
+    fn server_command_refuses_line_breaks_before_sending_anything() {
+        // Each line written to the server console is a command of its own: one confirmed
+        // call must not smuggle in a second one after a CR or LF, nor carry a NUL.
+        for bad in ["list\nstop", "list\rstop", "list\0stop", "/say hi\nop Eve"] {
+            let args = json!({ "command": bad, "confirm": true });
+            assert!(
+                server_command_line(&args)
+                    .unwrap_err()
+                    .contains("single line"),
+                "{bad:?}"
+            );
+        }
+        // The refusal reaches the caller (and no server is touched) even with confirm given:
+        // validation runs before the running server is looked up, let alone sent to.
+        let mut session = Session {
+            server: None,
+            client: None,
+            sign_in: None,
+            game: None,
+        };
+        let err = session
+            .call(
+                "server_command",
+                &json!({ "command": "list\nstop", "confirm": true }),
+            )
+            .unwrap_err();
+        assert!(err.contains("single line"), "{err}");
+        // One ordinary line still goes, with the leading `/` stripped as before.
+        assert_eq!(
+            server_command_line(&json!({ "command": "/say hello", "confirm": true })).unwrap(),
+            "say hello"
+        );
+        assert_eq!(
+            server_command_line(&json!({ "command": "list", "confirm": true })).unwrap(),
+            "list"
         );
     }
 
