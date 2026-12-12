@@ -165,7 +165,16 @@ impl Game<'_> {
     /// What `set_screen` does once the hooks have answered: `screen` opens,
     /// and the mod `owner`'s own screen when one answered `ModScreen`.
     fn apply_screen(&mut self, screen: Screen, owner: Option<&str>) {
+        let leaving_mod_screen = self.screen == Screen::Mod && screen != Screen::Mod;
         self.screen = screen;
+        if leaving_mod_screen || owner.is_some() {
+            // The mod screen is removed, or a new mod screen takes
+            // ownership (`ModScreen` replacing a shown one): the menu
+            // detached for the old screen at a server close drops with
+            // it, so the new screen cannot inherit it. The hooks already
+            // ran, with the snapshot still serving their views.
+            self.mod_screen_detached_menu = None;
+        }
         if screen == Screen::Playing {
             // `Gui.setScreen(null)`: `SoundManager.resume` (the grab below
             // is its other half). A non-null screen never resumes here, so
@@ -251,6 +260,10 @@ impl Game<'_> {
                 .remote
                 .as_ref()
                 .and_then(|r| r.menu_title_snapshot())
+                .or_else(|| {
+                    self.detached_menu()
+                        .and_then(|detached| detached.title_snapshot.as_deref())
+                })
                 .filter(|_| !none),
             rect,
             slots: if none { 0 } else { self.slot_count() },
@@ -348,9 +361,15 @@ impl Game<'_> {
             id: view.id,
             overlay: self.screen == Screen::Playing,
             menu: view.menu.map(str::to_owned),
-            title: view
-                .title
-                .and_then(|_| self.remote.as_ref()?.shared_menu_title_snapshot()),
+            title: view.title.and_then(|_| {
+                self.remote
+                    .as_ref()
+                    .and_then(|r| r.shared_menu_title_snapshot())
+                    .or_else(|| {
+                        self.detached_menu()
+                            .and_then(|detached| detached.title_snapshot.clone())
+                    })
+            }),
             rect: view.rect,
             slots: view.slots,
             mouse: view.mouse,
@@ -974,7 +993,14 @@ impl Game<'_> {
         ScreenView::from(mod_api::__private::built::ScreenView {
             id: screen.id(),
             menu: self.screen_menu_name(screen),
-            title: self.remote.as_ref().and_then(|r| r.menu_title_snapshot()),
+            title: self
+                .remote
+                .as_ref()
+                .and_then(|r| r.menu_title_snapshot())
+                .or_else(|| {
+                    self.detached_menu()
+                        .and_then(|detached| detached.title_snapshot.as_deref())
+                }),
             rect,
             slots: self.slot_count(),
             mouse: self.cursor(),
@@ -2371,6 +2397,10 @@ impl Game<'_> {
             self.capture(true);
         }
         self.native_mod_screen = None;
+        // Removed now (or never up): the detached menu drops with the
+        // screen. Kept by a veto, the early return above leaves it up
+        // until a later close removes the screen.
+        self.mod_screen_detached_menu = None;
     }
     /// A data file of the game's resources, content mods' included
     /// (`data/mymod/machines.json`), when there is one: what a mod's content

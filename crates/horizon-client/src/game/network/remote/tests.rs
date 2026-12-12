@@ -184,6 +184,175 @@ fn menu_title_snapshot_follows_packet_and_close_paths() {
         assert!(game.test_observed_title().is_none());
     });
 }
+/// A server container close over a shown mod screen: the menu is
+/// detached for the screen before the live menu clears, so when a
+/// `screen_opening` hook vetoes taking the screen down, its menu reads
+/// and title stay live (during the vetoed close itself, after it, and in
+/// the frame's observed title) while gameplay treats the menu as closed
+/// and the screen's button and slot submits against it are refused. The
+/// snapshot drops when the screen is finally removed, by a later close
+/// or by a close nothing vetoes. A replacement menu opening over the kept
+/// screen drops it too (a later non-detaching close resurrects nothing),
+/// and with no connection it serves nothing.
+#[test]
+#[ignore = "daily"]
+fn a_vetoed_container_close_keeps_a_mod_screens_menu_reads_but_refuses_submits() {
+    use horizon_client::menu::Input;
+    use horizon_core::nbt::Tag;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    use mod_api::{ClientHost, Hooks, ModEntry, ScreenOpening, ScreenOpeningEvent};
+    use mod_platform::testing::with_mods;
+    use std::sync::{Arc, Mutex};
+
+    /// Vetoes every screen change while armed, recording the current
+    /// screen's title as the opening hook sees it.
+    struct Keeper {
+        armed: Arc<Mutex<bool>>,
+        titles: Arc<Mutex<Vec<Option<String>>>>,
+    }
+    #[mod_api::__subscriptions]
+    impl Hooks for Keeper {
+        fn screen_opening(
+            &self,
+            _host: &dyn ClientHost,
+            event: &mut ScreenOpeningEvent<'_>,
+        ) -> Option<ScreenOpening> {
+            self.titles
+                .lock()
+                .unwrap()
+                .push(event.current.title.map(|title| title.plain()));
+            self.armed
+                .lock()
+                .unwrap()
+                .then_some(ScreenOpening::Cancel)
+        }
+    }
+
+    let armed = Arc::new(Mutex::new(false));
+    let titles = Arc::new(Mutex::new(Vec::new()));
+    let mods = vec![ModEntry::new(
+        "keeper",
+        Box::new(Keeper {
+            armed: armed.clone(),
+            titles: titles.clone(),
+        }),
+    )]
+    .into();
+    with_mods(mods, || {
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "detached-menu-test").unwrap();
+            let chest = game
+                .remote
+                .as_ref()
+                .unwrap()
+                .builtin
+                .get("minecraft:menu")
+                .unwrap()
+                .id("minecraft:generic_9x3")
+                .unwrap();
+            let open_chest = |game: &mut super::Game<'_>, title: &str| {
+                game.handle_packet(C::OpenScreen(play::OpenScreen {
+                    container: 7,
+                    menu: chest,
+                    title: Tag::String(title.into()),
+                }))
+                .unwrap();
+            };
+            let close_chest = |game: &mut super::Game<'_>| {
+                game.handle_packet(C::ContainerClose(play::ContainerClose { container: 7 }))
+                    .unwrap();
+            };
+            open_chest(game, "Chest");
+            assert_eq!(game.screen, super::super::Screen::Inventory);
+            let title_before = game
+                .remote
+                .as_ref()
+                .unwrap()
+                .shared_menu_title_snapshot()
+                .unwrap();
+            // The mod's own screen shows over the chest menu.
+            game.screen = super::super::Screen::Mod;
+            game.native_mod_screen = Some("keeper".into());
+
+            // The server closes the container; the hook vetoes taking
+            // the mod screen down to the world.
+            *armed.lock().unwrap() = true;
+            close_chest(game);
+            assert_eq!(game.screen, super::super::Screen::Mod);
+            assert_eq!(game.mod_screen(), Some("keeper"));
+            // During the vetoed close the hook still saw the title.
+            assert_eq!(
+                titles.lock().unwrap().last().cloned(),
+                Some(Some("Chest".to_owned()))
+            );
+            // Gameplay treats the menu as closed...
+            assert_eq!(game.remote_menu(), (0, "inventory".to_owned()));
+            assert!(game.remote.as_ref().unwrap().menu.as_ref().is_none());
+            // ...but the shown screen's reads and title stay live.
+            assert_eq!(game.remote_menu_type(), Some("minecraft:generic_9x3"));
+            assert_eq!(game.screen_title().as_deref(), Some("Chest"));
+            assert!(Arc::ptr_eq(
+                &game.test_observed_title().unwrap(),
+                &title_before
+            ));
+            assert!(game.mod_screen_detached_menu.is_some());
+            // Its submits against the closed menu are refused.
+            assert!(!game.remote_button_click(0));
+            assert!(!game.remote_menu_ops(&[(Some(0), 0, Input::Pickup)]));
+            assert!(!game.remote_quick_move_unpredicted(0));
+
+            // Without a connection the snapshot serves nothing: a left
+            // server's menu is not this screen's to read.
+            let remote = game.remote.take();
+            assert!(game.detached_menu().is_none());
+            assert_eq!(game.screen_title(), None);
+            assert_eq!(game.remote_menu_type(), None);
+            game.remote = remote;
+            assert_eq!(game.screen_title().as_deref(), Some("Chest"));
+
+            // A new menu opening over the kept screen drops the old
+            // snapshot, so closing that menu by a non-detaching path
+            // resurrects nothing.
+            open_chest(game, "Second");
+            assert_eq!(game.screen, super::super::Screen::Mod);
+            assert!(game.mod_screen_detached_menu.is_none());
+            assert_eq!(game.screen_title().as_deref(), Some("Second"));
+            game.remote_close_container();
+            assert!(game.mod_screen_detached_menu.is_none());
+            assert_eq!(game.screen_title(), None);
+            assert_eq!(game.remote_menu_type(), None);
+
+            // A later close removes the screen: the snapshot drops.
+            *armed.lock().unwrap() = false;
+            game.close_mod_screen();
+            assert_eq!(game.screen, super::super::Screen::Playing);
+            assert!(game.mod_screen_detached_menu.is_none());
+            assert_eq!(game.remote_menu_type(), None);
+            assert_eq!(game.screen_title(), None);
+            assert!(game.test_observed_title().is_none());
+
+            // A close nothing vetoes removes the screen and drops the
+            // snapshot in the removal path, the hook having seen the
+            // title during the close.
+            open_chest(game, "Again");
+            game.screen = super::super::Screen::Mod;
+            game.native_mod_screen = Some("keeper".into());
+            titles.lock().unwrap().clear();
+            close_chest(game);
+            assert_eq!(game.screen, super::super::Screen::Playing);
+            assert_eq!(game.mod_screen(), None);
+            assert_eq!(
+                titles.lock().unwrap().last().cloned(),
+                Some(Some("Again".to_owned()))
+            );
+            assert!(game.mod_screen_detached_menu.is_none());
+            assert_eq!(game.screen_title(), None);
+            assert_eq!(game.remote_menu_type(), None);
+        });
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn stopping_a_retained_client_dig_aborts_only_once() {

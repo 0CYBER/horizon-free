@@ -165,6 +165,9 @@ impl Game<'_> {
         realm: bool,
     ) -> Result<()> {
         self.realm_session = realm;
+        // A new connection starts with no menu: a snapshot detached on a
+        // previous one has nothing to serve here.
+        self.mod_screen_detached_menu = None;
         self.reset_tutorial();
         self.perf.world_opening();
         // A server's own biomes come over the connection; the last local
@@ -803,6 +806,10 @@ impl Game<'_> {
     }
 
     fn leave_server_with(&mut self, reason: Option<Text>, transferring: bool) -> Result<()> {
+        // The connection this detached menu belonged to is ending: it
+        // must not be served again on a later connection, even if a
+        // vetoed screen change below keeps a mod screen up meanwhile.
+        self.mod_screen_detached_menu = None;
         // DisconnectedScreen's title: where the connection was when it ended.
         let ended = self.remote.as_ref().map_or_else(Default::default, |r| {
             horizon_client::multiplayer::DisconnectTitle::after(

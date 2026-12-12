@@ -1090,6 +1090,9 @@ impl Game<'_> {
         let closed = true;
         self.capture(false);
         if standalone {
+            // The replay's synthetic connection goes: no detached menu
+            // from it may outlive it.
+            self.mod_screen_detached_menu = None;
             if let Some(mut remote) = self.remote.take() {
                 remote.session.disconnect();
             }

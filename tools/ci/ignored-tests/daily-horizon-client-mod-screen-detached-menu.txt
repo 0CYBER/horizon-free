@@ -1,0 +1,2 @@
+# A vetoed container close over a shown mod screen needs prepared resources.
+horizon-client game::remote::tests::a_vetoed_container_close_keeps_a_mod_screens_menu_reads_but_refuses_submits lib daily resources
