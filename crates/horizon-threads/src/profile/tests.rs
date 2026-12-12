@@ -82,7 +82,7 @@ fn profiled(name: &'static str, config: Config, body: fn()) -> (Profile, Status)
     go.send(()).unwrap();
     let mut mid = session.status();
     while !worker.is_finished() {
-        thread::sleep(Duration::from_millis(20));
+        thread::yield_now();
         mid = session.status();
     }
     worker.join().unwrap();

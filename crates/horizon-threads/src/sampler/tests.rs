@@ -92,7 +92,7 @@ fn sampled<T: Send + 'static>(
     go.send(()).unwrap();
     let mut records = Vec::new();
     while !worker.is_finished() {
-        thread::sleep(Duration::from_millis(20));
+        thread::yield_now();
         session.drain(|_, r| records.push(*r));
     }
     let value = worker.join().unwrap();
