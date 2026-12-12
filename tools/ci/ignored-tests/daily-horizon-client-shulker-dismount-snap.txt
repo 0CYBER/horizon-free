@@ -1,0 +1,6 @@
+# A shulker a vehicle lets out on a server path lands centred on its block: cart, boat and horse tests, #22243.
+horizon-client game::boat_passengers::boat_callback_review_tests::a_shulker_ejected_from_a_broken_boat_lands_on_the_block_centre lib daily resources
+horizon-client game::boat_passengers::boat_callback_review_tests::a_shulker_getting_out_of_a_boat_over_water_lands_on_the_block_centre_on_top lib daily resources
+horizon-client game::passengers::off_level_tests::a_shulker_whose_vehicle_is_gone_is_centred_where_it_sat lib daily resources
+horizon-client game::minecarts::dismount_tests::a_shulker_getting_off_a_walled_in_horse_lands_on_the_block_centre lib daily resources
+horizon-client game::minecarts::dismount_tests::a_shulker_walled_in_by_a_cart_lands_on_the_block_centre_on_top lib daily resources

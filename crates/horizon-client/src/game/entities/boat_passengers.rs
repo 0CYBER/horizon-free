@@ -893,6 +893,8 @@ impl Game<'_> {
             m.extra.mount = None;
             m.extra.passenger = false;
             m.extra.boarding_cooldown = BOARDING_COOLDOWN;
+            // `setPos` after `removePassenger`: a shulker lands centred on its block.
+            let at = horizon_client::mobs::shulker::server_dismount_pos(m, at);
             m.position = at;
             m.previous = at;
             // `setPose`: the dismount pose the boat's search fit.
@@ -1295,6 +1297,74 @@ mod boat_callback_review_tests {
                 assert_eq!(game.mob_object(72).unwrap().position, original);
                 assert_eq!(game.mob_object(73).unwrap().position, original);
             });
+        });
+    }
+
+    /// `Shulker.setPos` after `removePassenger`: a shulker whose boat is over
+    /// water gets out on top of the boat, centred on its block.
+    #[test]
+    #[ignore = "daily"]
+    fn a_shulker_getting_out_of_a_boat_over_water_lands_on_the_block_centre_on_top() {
+        use horizon_client::chunk::Chunk;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            for (cx, cz) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+                game.world
+                    .chunks
+                    .insert((cx, cz), Arc::new(Chunk::empty(cx, cz)));
+            }
+            let water = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:water")
+                .unwrap();
+            // Below the spot ahead of a south-facing rider (the boat's top
+            // block's neighbour down): water there sends it out on top.
+            game.world.set(10, 63, -5, water).unwrap();
+            let at = Vec3::new(10.3, 64.2, -5.7);
+            game.boats
+                .push(super::super::boats::Boat::new(71, "oak".into(), at, 0.0));
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:shulker")
+                .unwrap()
+                .clone();
+            let mut rider = Mob::new(72, kind, at, 0.0);
+            rider.extra.mount = Some(71);
+            game.mobs.push(rider);
+            game.dismount_mob(72);
+            let rider = game.mob_object(72).unwrap();
+            assert_eq!(rider.position, Vec3::new(10.5, 65.0, -5.5));
+            assert_eq!(rider.extra.mount, None);
+        });
+    }
+
+    /// `ejectPassengers` off a broken boat: the shulker lands centred on its
+    /// block instead of keeping the raw removed-vehicle point.
+    #[test]
+    #[ignore = "daily"]
+    fn a_shulker_ejected_from_a_broken_boat_lands_on_the_block_centre() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.boats.push(super::super::boats::Boat::new(
+                71,
+                "oak".into(),
+                Vec3::new(4.3, 64.2, 4.7),
+                0.0,
+            ));
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:shulker")
+                .unwrap()
+                .clone();
+            let mut rider = Mob::new(72, kind, Vec3::new(6.3, 64.4, 7.7), 0.0);
+            rider.extra.mount = Some(71);
+            game.mobs.push(rider);
+            game.eject_boat_mobs(0, true);
+            let rider = game.mob_object(72).unwrap();
+            assert_eq!(rider.position, Vec3::new(6.5, 64.0, 7.5));
+            assert_eq!(rider.extra.mount, None);
         });
     }
 }

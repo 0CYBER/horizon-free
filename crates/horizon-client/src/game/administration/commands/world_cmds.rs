@@ -1856,6 +1856,8 @@ impl Game<'_> {
         let at = at.unwrap_or(m.position);
         m.extra.passenger = false;
         m.extra.boarding_cooldown = super::super::boat_passengers::BOARDING_COOLDOWN;
+        // `setPos` after `removePassenger`: a shulker lands centred on its block.
+        let at = horizon_client::mobs::shulker::server_dismount_pos(m, at);
         m.position = at;
         m.previous = at;
         // `setPose`: the dismount pose the vehicle's search fit.

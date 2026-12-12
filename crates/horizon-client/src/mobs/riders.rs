@@ -428,6 +428,8 @@ pub fn stop_riding(m: &mut Mob, at: Option<(Vec3, Option<mod_api::Pose>)>) {
     m.extra.passenger = false;
     m.extra.boarding_cooldown = BOARDING_COOLDOWN;
     if let Some((at, pose)) = at {
+        // `dismountTo` is a `setPos` off the vehicle: a shulker centres on its block.
+        let at = super::shulker::server_dismount_pos(m, at);
         super::living::teleports::snap_to(m, at);
         if let Some(pose) = pose {
             apply_dismount_pose(m, pose);
@@ -1543,6 +1545,24 @@ mod tests {
             super::super::sync::pose_id(&cat),
             super::super::sync::STANDING
         );
+    }
+
+    /// `stop_riding`'s placement is a `setPos` off the vehicle: a shulker
+    /// lands centred on its block, a pig at the raw dismount point.
+    #[test]
+    fn a_shulker_getting_off_is_centred_but_a_pig_keeps_the_raw_point() {
+        let at = Vec3::new(2.9, 64.4, -0.2);
+        let mut shulker = of(2, Species::Shulker);
+        shulker.extra.mount = Some(1);
+        shulker.extra.passenger = true;
+        stop_riding(&mut shulker, Some((at, None)));
+        assert_eq!(shulker.position, Vec3::new(2.5, 64.0, -0.5));
+        assert_eq!(shulker.previous, shulker.position);
+        let mut pig = of(2, Species::Pig);
+        pig.extra.mount = Some(1);
+        pig.extra.passenger = true;
+        stop_riding(&mut pig, Some((at, None)));
+        assert_eq!(pig.position, at);
     }
 
     /// `Strider.getDismountLocationForPassenger` for a mob passenger: the

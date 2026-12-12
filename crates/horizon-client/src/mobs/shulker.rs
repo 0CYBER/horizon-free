@@ -652,6 +652,18 @@ pub fn client_tick(m: &mut Mob) {
     ease_peek(m);
     m.body_yaw = 0.0;
 }
+/// `Shulker.setPos`'s centre snap, for a server write that is not a move
+/// packet: a rider a vehicle has just let out is no longer a passenger, so
+/// its dismount point lands on the block centre (x/z centred, y at the base
+/// of the block row `floor(y + 0.5)` picks). A rider still aboard and every
+/// other species keep the raw point.
+pub fn server_dismount_pos(m: &Mob, at: Vec3) -> Vec3 {
+    if m.species() == Species::Shulker && !m.extra.passenger {
+        Vec3::new(at.x.floor() + 0.5, (at.y + 0.5).floor(), at.z.floor() + 0.5)
+    } else {
+        at
+    }
+}
 /// `Shulker.setPos`. A shulker's interpolation handler is `NO_OP`, so a move
 /// packet lands here instead of being stepped. Not a passenger: the position
 /// snaps to the block centre. A block change after the first tick closes the
@@ -660,11 +672,7 @@ pub fn client_tick(m: &mut Mob) {
 /// packet and snaps `previous` so ordinary interpolation does not also run.
 pub fn client_set_pos(m: &mut Mob, x: f64, y: f64, z: f64) {
     let old = block_pos(m);
-    m.position = if m.extra.passenger {
-        Vec3::new(x, y, z)
-    } else {
-        Vec3::new(x.floor() + 0.5, (y + 0.5).floor(), z.floor() + 0.5)
-    };
+    m.position = server_dismount_pos(m, Vec3::new(x, y, z));
     // `setPos` sees `tickCount == 0` and starts nothing.
     if m.age == 0 {
         return;
@@ -1212,6 +1220,24 @@ mod tests {
         assert_eq!(m.position, Vec3::new(0.5, 3.0, 0.5));
         client_set_pos(&mut m, 2.9, 3.0, -0.2);
         assert_eq!(m.position, Vec3::new(2.5, 3.0, -0.5));
+    }
+
+    /// A server dismount write (`setPos` off the vehicle) centres a shulker
+    /// that is no longer riding; a riding shulker and a pig keep the raw point.
+    #[test]
+    fn a_dismounted_shulker_is_centred_but_a_riding_one_and_a_pig_are_not() {
+        let at = Vec3::new(2.9, 3.49, -0.2);
+        let mut m = shulker();
+        assert_eq!(server_dismount_pos(&m, at), Vec3::new(2.5, 3.0, -0.5));
+        assert_eq!(
+            server_dismount_pos(&m, Vec3::new(2.9, 3.5, -0.2)),
+            Vec3::new(2.5, 4.0, -0.5)
+        );
+        m.extra.passenger = true;
+        assert_eq!(server_dismount_pos(&m, at), at);
+        let mut pig = shulker();
+        Arc::make_mut(&mut pig.kind).species = Species::Pig;
+        assert_eq!(server_dismount_pos(&pig, at), at);
     }
 
     /// `Mth.clamp` saturates when the target is below the floor: a negative

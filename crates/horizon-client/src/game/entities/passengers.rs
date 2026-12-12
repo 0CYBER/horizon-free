@@ -178,6 +178,12 @@ impl Game<'_> {
                 let m = &mut self.mobs[i];
                 m.extra.mount = None;
                 m.extra.passenger = false;
+                if !m.removed && self.remote.is_none() {
+                    // Off its vehicle where it sat: a shulker centres on its block.
+                    let at = horizon_client::mobs::shulker::server_dismount_pos(m, m.position);
+                    m.position = at;
+                    m.previous = at;
+                }
             }
         }
         for m in &mut self.mobs {
@@ -740,6 +746,45 @@ mod off_level_tests {
                 );
             });
         }
+    }
+
+    /// A vehicle gone from the level lets its riders go where they sat
+    /// (`sync_riders`' plain path): a shulker centres on its block there, a
+    /// pig and a removed rider keep the raw seated point.
+    #[test]
+    #[ignore = "daily"]
+    fn a_shulker_whose_vehicle_is_gone_is_centred_where_it_sat() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+            let mut vehicle = Mob::new(161, cow.clone(), Vec3::ZERO, 0.0);
+            vehicle.removed = true;
+            game.mobs.push(vehicle);
+            let seated = Vec3::new(6.3, 64.4, 7.7);
+            for (id, kind_id, removed) in [
+                (162, "minecraft:shulker", false),
+                (163, "minecraft:pig", false),
+                (164, "minecraft:shulker", true),
+            ] {
+                let kind = game.res.mob_types().get(kind_id).unwrap().clone();
+                let mut rider = Mob::new(id, kind, seated, 0.0);
+                rider.extra.mount = Some(161);
+                rider.extra.passenger = true;
+                rider.removed = removed;
+                game.mobs.push(rider);
+            }
+            game.sync_riders();
+            let shulker = game.mob_object(162).unwrap();
+            assert_eq!(shulker.position, Vec3::new(6.5, 64.0, 7.5));
+            assert_eq!(shulker.previous, shulker.position);
+            assert_eq!(shulker.extra.mount, None);
+            let pig = game.mob_object(163).unwrap();
+            assert_eq!(pig.position, seated);
+            assert_eq!(pig.previous, seated);
+            let gone = game.mob_object(164).unwrap();
+            assert_eq!(gone.position, seated);
+            assert_eq!(gone.extra.mount, None);
+            assert!(!gone.extra.passenger);
+        });
     }
 
     #[test]

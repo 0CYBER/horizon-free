@@ -167,3 +167,103 @@ fn a_mob_walled_in_by_a_cart_gets_out_on_top_in_the_pose_that_fits() {
         assert_eq!(sync::pose_id(cat), sync::SITTING, "no pose fits above");
     });
 }
+
+/// The walled-in cart above at a fractional position: the shulker's on-top
+/// spot is centred on its block (`Shulker.setPos` after `removePassenger`),
+/// while a pig keeps the raw point on top of the cart.
+#[test]
+#[ignore = "daily"]
+fn a_shulker_walled_in_by_a_cart_lands_on_the_block_centre_on_top() {
+    use horizon_client::mobs::Mob;
+    with_game(|game| {
+        for (cx, cz) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+            game.world
+                .chunks
+                .insert((cx, cz), Arc::new(Chunk::empty(cx, cz)));
+        }
+        let registry = game.pack.assets.registry;
+        let (air, stone) = (
+            registry.default_state("minecraft:air").unwrap(),
+            registry.default_state("minecraft:stone").unwrap(),
+        );
+        for x in -1..=1 {
+            for z in -1..=1 {
+                for y in 62..=68 {
+                    game.world
+                        .set(x, y, z, if y == 63 { stone } else { air })
+                        .unwrap();
+                }
+            }
+        }
+        for x in -1..=1 {
+            for z in -1..=1 {
+                if x != 0 || z != 0 {
+                    game.world.set(x, 64, z, stone).unwrap();
+                    game.world.set(x, 65, z, stone).unwrap();
+                }
+            }
+        }
+        let seat = Vec3::new(0.3, 64.0625, 0.7);
+        let mut cart = Minecart::new(71, CartKind::Rideable, seat);
+        cart.yaw = 270.0;
+        game.carts.clear();
+        game.carts.push(cart);
+        let top = Vec3::new(0.3, 64.0625 + HEIGHT, 0.7);
+        for (id, kind_id, expected) in [
+            (72, "minecraft:shulker", Vec3::new(0.5, 65.0, 0.5)),
+            (73, "minecraft:pig", top),
+        ] {
+            let kind = game.res.mob_types().get(kind_id).unwrap().clone();
+            let mut rider = Mob::new(id, kind, seat, 0.0);
+            rider.extra.mount = Some(71);
+            game.mobs.push(rider);
+            game.dismount_mob(id);
+            let rider = game.mobs.iter().find(|m| m.id == id).unwrap();
+            assert_eq!(rider.position, expected, "{kind_id} off the cart");
+            assert_eq!(rider.extra.mount, None);
+        }
+    });
+}
+
+/// A horse walled in on both sides lets its rider out at its own feet
+/// (`AbstractHorse`'s fallback): fractional, so a shulker centres on its
+/// block there instead of keeping the horse's raw point.
+#[test]
+#[ignore = "daily"]
+fn a_shulker_getting_off_a_walled_in_horse_lands_on_the_block_centre() {
+    use horizon_client::mobs::Mob;
+    with_game(|game| {
+        for (cx, cz) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+            game.world
+                .chunks
+                .insert((cx, cz), Arc::new(Chunk::empty(cx, cz)));
+        }
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        for x in [7, 9] {
+            for y in 64..=67 {
+                game.world.set(x, y, 8, stone).unwrap();
+            }
+        }
+        let at = Vec3::new(8.3, 64.2, 8.7);
+        let horse = game.res.mob_types().get("minecraft:horse").unwrap().clone();
+        game.mobs.push(Mob::new(71, horse, at, 0.0));
+        let shulker = game
+            .res
+            .mob_types()
+            .get("minecraft:shulker")
+            .unwrap()
+            .clone();
+        let mut rider = Mob::new(72, shulker, at, 0.0);
+        rider.extra.mount = Some(71);
+        game.mobs.push(rider);
+        game.dismount_mob(72);
+        let rider = game.mobs.iter().find(|m| m.id == 72).unwrap();
+        assert_eq!(rider.position, Vec3::new(8.5, 64.0, 8.5));
+        assert_eq!(rider.extra.mount, None);
+    });
+}
