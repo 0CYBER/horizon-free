@@ -325,7 +325,7 @@ fn non_negative(v: &Value) -> Result<i32> {
     }
     Ok(i)
 }
-/// `ExtraCodecs.RGB_COLOR_CODEC`: an int, or three floats in 0..1.
+/// `ExtraCodecs.RGB_COLOR_CODEC`: an int (kept raw), or three floats in 0..1 (opaque).
 fn rgb(v: &Value) -> Result<i32> {
     if v.is_array() {
         let [r, g, b] = vector::<3>(v)?;

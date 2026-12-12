@@ -486,7 +486,10 @@ fn emit_skinned_layer(
         } else {
             -1
         };
-        let colors = AXES.map(|d| shaded(argb(color), normals.face(d), lights));
+        // Skinned layers are cutout-only (`submit_skinned_poses` rejects translucent and
+        // foil ones), so their vertex alpha is forced opaque like a cutout quad's.
+        let colors =
+            AXES.map(|d| cutout_vertex_color(shaded(argb(color), normals.face(d), lights), false));
         frame.jobs.push(SkinJob {
             first: run.first,
             count: run.count,
@@ -1714,6 +1717,17 @@ pub struct WorldSink<'a> {
     /// HDR output's tier (`ItemRenderState::hdr_tier`): rides in the layer's high bits.
     pub tier: u8,
 }
+/// The vertex colour a cutout item quad carries. Vanilla's cutout item pipelines test
+/// texel alpha before the tint and blend nothing, so the tint's alpha byte (0 for a
+/// bare-RGB dye default like BoatLabs' `16777215`, #22148) must not reach Horizon's
+/// blended entity pipeline. Translucent quads keep it, as the translucent sheet blends by it.
+fn cutout_vertex_color(color: u32, translucent: bool) -> u32 {
+    if translucent {
+        color
+    } else {
+        color | 0xFF00_0000
+    }
+}
 /// The vertex colour [`WorldSink`] gives a quad of `color` (ARGB) facing `normal`:
 /// shaded by `lights` (`None`: unshaded), as ABGR bytes.
 fn shaded(color: u32, normal: Vec3, lights: Option<(Vec3, Vec3)>) -> u32 {
@@ -1724,7 +1738,7 @@ fn shaded(color: u32, normal: Vec3, lights: Option<(Vec3, Vec3)>) -> u32 {
 }
 impl ItemSink for WorldSink<'_> {
     fn quad(&mut self, q: ItemQuad) {
-        let color = shaded(q.color, q.normal, self.lights);
+        let color = cutout_vertex_color(shaded(q.color, q.normal, self.lights), q.translucent);
         // `LightCoordsUtil.lightCoordsWithEmission`: block light at least the emission.
         let emission = u32::from(q.light_emission) * 16;
         let light = if (self.light >> 8 & 0xFF) < emission {
@@ -2618,6 +2632,40 @@ mod tests {
         assert_eq!(transform_normal(m, Vec3::X), Vec3::X);
         let r = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
         assert!((transform_normal(r, Vec3::Z) - Vec3::X).length() < 1e-6);
+    }
+
+    /// #22148: a bare-RGB dye tint (alpha 0) on a cutout quad reaches the blended
+    /// entity pipeline opaque, as vanilla's cutout sheet draws it; a translucent
+    /// quad keeps the tint alpha vanilla blends by.
+    #[test]
+    fn cutout_item_quads_carry_opaque_vertex_alpha_translucent_ones_keep_the_tints() {
+        let quad = |translucent: bool| ItemQuad {
+            pos: [Vec3::ZERO; 4],
+            uv: [[0.0, 0.0]; 4],
+            foil_uv: [[0.0, 0.0]; 4],
+            gui_glint_uv: None,
+            normal: Vec3::Z,
+            color: 0x00FF_FFFF,
+            foil: Foil::None,
+            light_emission: 0,
+            cull_back: false,
+            translucent,
+            oit: false,
+        };
+        let mut out = Vec::new();
+        let mut sink = WorldSink {
+            out: &mut out,
+            light: 0xF0F0,
+            lights: None,
+            glint: None,
+            tier: 0,
+        };
+        sink.quad(quad(false));
+        sink.quad(quad(true));
+        assert_eq!(out[0].color, 0xFFFF_FFFF);
+        assert_eq!(out[0].layer & 0xFFFF, 0);
+        assert_eq!(out[4].color, 0x00FF_FFFF);
+        assert_eq!(out[4].layer & 0xFFFF, crate::gfx::TRANSLUCENT_ITEM_OVERLAY);
     }
 
     /// Every vanilla item on the ground, held in either hand, framed and worn on the

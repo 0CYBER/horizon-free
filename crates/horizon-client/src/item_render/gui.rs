@@ -102,11 +102,14 @@ fn clip_triangle(tri: [Point; 3], rect: [f32; 4]) -> Vec<Point> {
     poly
 }
 
-/// RGBA vertex colour of a lit quad: `minecraft_mix_light` on the tint.
+/// RGBA vertex colour of a lit quad: `minecraft_mix_light` on the tint. A cutout
+/// quad's tint alpha is dropped (vanilla's `item.fsh` tests texel alpha first and
+/// blends nothing, #22148); a translucent quad keeps it.
 pub fn lit_color(q: &ItemQuad, lights: (Vec3, Vec3)) -> u32 {
     let light = crate::block_entity_render::diffuse(q.normal, lights);
     let [a, r, g, b] = q.color.to_be_bytes();
     let c = |v: u8| (f32::from(v) * light) as u8;
+    let a = if q.translucent { a } else { 255 };
     crate::hud::rgba(c(r), c(g), c(b), a)
 }
 fn emit(batch: &mut HudBatch, fan: &[Point], color: impl Fn(Vec2) -> u32, glint: Option<&Glint>) {
@@ -500,6 +503,7 @@ fn draw_quads_with(
                 && q.gui_glint_uv.is_some()
             {
                 let [a, red, green, blue] = q.color.to_be_bytes();
+                let a = if q.translucent { a } else { 255 };
                 let tint = crate::hud::rgba(red, green, blue, a);
                 for j in 1..fan.len() - 1 {
                     let corners = [fan[0], fan[j], fan[j + 1], fan[j + 1]];
@@ -731,6 +735,20 @@ mod tests {
             None,
         );
         assert_eq!(color_at(&batch, Vec2::new(4.0, 0.5)), Some(u32::MAX));
+    }
+
+    /// #22148: a bare-RGB dye tint (alpha 0) on a cutout GUI quad is opaque, as
+    /// vanilla's cutout item pipeline draws it; a translucent quad keeps its alpha.
+    #[test]
+    fn cutout_gui_quads_drop_the_tints_alpha_translucent_ones_keep_it() {
+        let mut cutout = face(0.0, 8.0, |_| 0.0, 0x00FF_FFFF);
+        let mut translucent = face(0.0, 8.0, |_| 0.0, 0x00FF_FFFF);
+        translucent.translucent = true;
+        let alpha = |q: &ItemQuad| lit_color(q, (Vec3::Z, Vec3::Z)) >> 24;
+        assert_eq!(alpha(&cutout), 255);
+        assert_eq!(alpha(&translucent), 0);
+        cutout.translucent = true;
+        assert_eq!(alpha(&cutout), 0);
     }
 
     #[test]

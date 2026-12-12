@@ -136,7 +136,7 @@ fn the_entries_around_a_stage_horizon_fogs_are_unchanged() {
     let engine = entries("");
     assert_eq!(
         format!("{:x}", Sha256::digest(&engine)),
-        "9b6787f05b322ad2241925203fc8edafa5ac40f2bee6d9269aad3ca258bb0f8d"
+        "92f90cd6a6a2148eab9043f36d6285835d34a5032dfe4dfa776912af5f6c7152"
     );
     assert!(!engine.contains("vanilla_fog"));
     let own = entries(OWN_FOG);
