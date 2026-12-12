@@ -342,10 +342,14 @@ impl SkullSkin {
                     .map(|name| horizon_protocol::crypto::offline_uuid(&name))
             })
             .map_or("entity/player/slim/steve", crate::tab_list::default_skin);
+        // The profile's skin patch, decoded in one place with vanilla's
+        // per-field drop: a bad texture or model leaves the other standing.
+        let patch = crate::skins::profile_patch_nbt(profile);
         Self {
             download,
             dynamic,
-            texture: crate::skins::profile_texture_nbt(profile),
+            texture: patch.texture,
+            slim: patch.slim,
             fallback,
         }
     }
@@ -1039,6 +1043,43 @@ mod tests {
         assert!(!c.idle(false));
         c.cooldown_tick();
         assert!(c.idle(false));
+    }
+
+    /// `SkullSkin::of` decodes the profile patch with vanilla's per-field
+    /// drop and carries the model beside the texture: a malformed texture
+    /// never takes a valid `wide` model with it.
+    #[test]
+    fn a_skull_skin_decodes_its_patch_field_by_field() {
+        use horizon_core::nbt::Tag;
+        let string = |s: &str| Tag::String(s.into());
+        let good = Tag::compound([
+            ("name", string("Notch")),
+            ("texture", string("minecraft:entity/player/steve")),
+            ("model", string("wide")),
+        ]);
+        let skin = SkullSkin::of(&good);
+        assert_eq!(
+            skin.texture.as_deref(),
+            Some("minecraft:entity/player/steve")
+        );
+        assert_eq!(skin.slim, Some(false));
+        let bad = Tag::compound([
+            ("texture", string("minecraft:Bad Path")),
+            ("model", string("wide")),
+        ]);
+        let skin = SkullSkin::of(&bad);
+        assert_eq!(skin.texture, None);
+        assert_eq!(skin.slim, Some(false));
+        let bad_model = Tag::compound([
+            ("texture", string("minecraft:entity/player/steve")),
+            ("model", string("default")),
+        ]);
+        let skin = SkullSkin::of(&bad_model);
+        assert_eq!(
+            skin.texture.as_deref(),
+            Some("minecraft:entity/player/steve")
+        );
+        assert_eq!(skin.slim, None);
     }
 
     /// The campfire sleeps while `idle`, so the tick its block runs (`cook_tick` lit,

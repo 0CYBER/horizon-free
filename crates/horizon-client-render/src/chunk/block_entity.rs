@@ -213,6 +213,10 @@ pub struct SkullSkin {
     /// `PlayerSkin.Patch.body`: the profile's `texture`, a resource pack
     /// texture drawn instead of any skin.
     pub texture: Option<String>,
+    /// `PlayerSkin.Patch.model` decoded beside the texture (`slim` is
+    /// `Some(true)`, `wide` `Some(false)`); a malformed model drops only
+    /// itself, as every patch field drops individually in vanilla.
+    pub slim: Option<bool>,
     pub fallback: &'static str,
 }
 /// `Either<String, UUID>`: the key a `Dynamic` `ResolvableProfile` resolves
