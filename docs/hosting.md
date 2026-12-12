@@ -86,9 +86,37 @@ horizon-prepare --prepare --server-jar /path/to/server.jar
 Add `--minecraft-dir PATH` if your launcher keeps the game elsewhere. The prepared files go to
 `game-files`, which updates keep.
 
-**On a headless machine** (a VPS, a home server), prepare on your own computer instead, with the launcher or
-`horizon-prepare`, and copy the prepared `26.3` folder to the server with `horizon-server import-resources DIR` (it checks the
-folder and its version first), or by hand: into
+**On a headless machine** (a VPS, a home server), `horizon-launcher` can do the whole job on the host itself —
+no official-launcher install played once, and no `server.jar` to fetch by hand. Section 1's installer puts only
+`horizon-server` and `horizon-prepare` on the host, so download the launcher for this OS and architecture from
+[playhorizon.dev/download](https://playhorizon.dev/download) first (Linux: the `.tar.gz` or the AppImage; macOS
+and Windows: the zip, Windows also `horizon-launcher-setup.exe`), put `horizon-launcher` on the PATH, and then:
+
+```sh
+horizon-launcher install latest
+horizon-launcher account sign-in
+horizon-launcher prepare --download
+horizon-launcher servers set-up
+horizon-launcher servers create --name "My server" --player Alex --accept-eula
+horizon-launcher servers run "My server" -- start
+```
+
+`account sign-in` prints a link and a code to enter in a browser (a device-code flow), so the host needs no
+display; use a Microsoft account that owns Minecraft: Java Edition. `prepare --download` checks that ownership
+again and, for an owner, downloads the pinned 26.3 files from Mojang itself — the version file, client jar,
+libraries and assets, each checked against Mojang's size and SHA-1. It downloads the server jar too (the
+`downloads.server` entry of that same version file, SHA-1 checked), and it runs on a Java 25 it finds on the
+host or on Mojang's own runtime, which it downloads when none is installed; on Linux x86-64 that Java download
+needs the glibc loader (`/lib64/ld-linux-x86-64.so.2`), so without it prepare needs a Java 25 already
+installed — and the Linux launcher itself needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and
+newer), so a host without that is better off with the copy route below. `servers set-up` copies
+the installed, prepared version's programs and game files into the launcher's server runtime, `servers create`
+writes the server folder (a new survival world, normal difficulty, 10 players, whitelist on, `--player` the
+first player and operator — say a name of your own for `Alex`), and `servers run … -- start` starts it in the
+background, as `horizon-server start` does in section 3.
+
+If you would rather prepare on your own computer instead, copy the prepared `26.3` folder to the server with
+`horizon-server import-resources DIR` (it checks the folder and its version first), or by hand: into
 `~/.local/share/horizon/game-files/horizon-client/26.3`, or into `resources/` in the server folder, or anywhere
 `[engine] resources` in `server.toml` names. A folder copied this way needs release v2026.10.17.07 or
 newer: older ones don't keep `registries.json` and `commands.json` with the prepared files, and the

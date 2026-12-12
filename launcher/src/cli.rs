@@ -3761,6 +3761,43 @@ mod tests {
         }
     }
 
+    /// The `docs/hosting.md` headless sequence (section 2) must keep parsing: a renamed
+    /// subcommand or flag there breaks a host following the guide, so it fails here first.
+    #[test]
+    fn documented_headless_hosting_commands_parse() {
+        let commands: &[&[&str]] = &[
+            &["horizon-launcher", "install", "latest"],
+            &["horizon-launcher", "account", "sign-in"],
+            &["horizon-launcher", "prepare", "--download"],
+            &["horizon-launcher", "servers", "set-up"],
+            &[
+                "horizon-launcher",
+                "servers",
+                "create",
+                "--name",
+                "My server",
+                "--player",
+                "Alex",
+                "--accept-eula",
+            ],
+            &[
+                "horizon-launcher",
+                "servers",
+                "run",
+                "My server",
+                "--",
+                "start",
+            ],
+        ];
+        for args in commands {
+            Cli::try_parse_from(args.iter().copied()).unwrap_or_else(|e| {
+                panic!(
+                    "documented command {args:?} no longer parses (docs/hosting.md section 2): {e}"
+                )
+            });
+        }
+    }
+
     #[test]
     fn attached_preserves_real_process_codes_and_unix_signals() {
         let mut codes = vec![0, 37];
