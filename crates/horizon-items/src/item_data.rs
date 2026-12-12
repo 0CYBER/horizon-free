@@ -1026,7 +1026,8 @@ impl ItemStack {
         self.data().and_then(|d| d.potion.as_deref())
     }
     /// `PotionContents.customEffects` as saved: (id, duration, amplifier). Both
-    /// default to 0 like `MobEffectInstance.CODEC`.
+    /// default to 0 like `MobEffectInstance.CODEC`. The amplifier is the
+    /// codec's unsigned byte: a saved byte of -1 reads as 255, not 0.
     pub fn custom_potion_effects(&self) -> Vec<(String, i32, i32)> {
         let Some((_, Tag::List(list))) = self
             .data()
@@ -1039,7 +1040,9 @@ impl ItemStack {
                 Some((
                     string(e.get("id")?)?,
                     e.get("duration").and_then(int).unwrap_or(0) as i32,
-                    e.get("amplifier").and_then(int).unwrap_or(0).clamp(0, 255) as i32,
+                    e.get("amplifier")
+                        .and_then(horizon_world::datafix::dynamic::as_number)
+                        .map_or(0, |n| i32::from(n.byte_value() as u8)),
                 ))
             })
             .collect()
@@ -4019,6 +4022,47 @@ mod tests {
             .data_mut()
             .set_loot_component("minecraft:potion_contents", &None);
         assert_eq!(swift.potion(), None);
+    }
+
+    /// `MobEffectInstance.Details` stores `amplifier` as an unsigned byte:
+    /// a saved byte of -1 (255) or -56 (200) must not clamp to 0, matching
+    /// active-effect loading. Other numeric tags go through
+    /// `Number.byteValue` first, as the codec does.
+    #[test]
+    fn saved_custom_potion_amplifier_decodes_as_an_unsigned_byte() {
+        let cases = [
+            (None, 0),
+            (Some(Tag::Byte(0)), 0),
+            (Some(Tag::Byte(3)), 3),
+            (Some(Tag::Byte(127)), 127),
+            (Some(Tag::Byte(-128)), 128),
+            (Some(Tag::Byte(-56)), 200),
+            (Some(Tag::Byte(-1)), 255),
+            (Some(Tag::Int(256)), 0),
+            (Some(Tag::Int(-1)), 255),
+            (Some(Tag::Long(9007199254740993)), 1),
+            (Some(Tag::Float(1.75f32.to_bits())), 1),
+            (Some(Tag::Double((-1.75f64).to_bits())), 255),
+        ];
+        for (value, expected) in cases {
+            let mut effect = vec![
+                ("id", Tag::String("minecraft:resistance".into())),
+                ("duration", Tag::Int(1800)),
+            ];
+            if let Some(value) = value.clone() {
+                effect.push(("amplifier", value));
+            }
+            let mut stack = ItemStack::new("minecraft:potion", 1);
+            stack.data_mut().potion_extra.push((
+                "custom_effects".into(),
+                Tag::List(vec![Tag::compound(effect)]),
+            ));
+            assert_eq!(
+                stack.custom_potion_effects(),
+                [("minecraft:resistance".to_owned(), 1800, expected)],
+                "{value:?}"
+            );
+        }
     }
 
     #[test]
