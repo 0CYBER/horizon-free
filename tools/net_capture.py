@@ -73,6 +73,51 @@ class Session:
         self.full = full
         self.start = time.time()
         self.closed = threading.Event()
+        self.pipes = []
+        self._close_lock = threading.Lock()
+
+    def _sockets(self):
+        socks = []
+        for pipe in self.pipes:
+            for sock in (pipe.src, pipe.dst):
+                if sock not in socks:
+                    socks.append(sock)
+        return socks
+
+    def close(self, timeout=5.0):
+        """Wake pipes blocked in recv/send, join them, mark the session done.
+
+        Idempotent. Shutting the sockets down first makes a blocked recv
+        return, so the joins normally finish immediately; a pipe that still
+        has not exited after `timeout` gets its sockets hard-closed and one
+        last brief join. Safe to call from a pipe thread itself.
+        """
+        with self._close_lock:
+            current = threading.current_thread()
+            live = [p for p in self.pipes if p.is_alive() and p is not current]
+            if self.closed.is_set() and not live:
+                return
+            for sock in self._sockets():
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            deadline = time.monotonic() + timeout
+            for pipe in live:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                pipe.join(remaining)
+            live = [p for p in live if p.is_alive()]
+            if live:
+                for sock in self._sockets():
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                for pipe in live:
+                    pipe.join(1.0)
+            self.closed.set()
 
     def name(self, direction, packet_id):
         table = self.names.get((self.state[direction], direction), [])
@@ -163,10 +208,13 @@ class Pipe(threading.Thread):
                     # answer, so forward each frame after recording it.
                     self.dst.sendall(frames.pop())
         except (OSError, ValueError, zlib.error) as e:
-            with s.lock:
-                s.out.write(json.dumps({"conn": s.id, "event": "error", "dir": self.direction,
-                                        "error": str(e)}) + "\n")
-                s.out.flush()
+            try:
+                with s.lock:
+                    s.out.write(json.dumps({"conn": s.id, "event": "error", "dir": self.direction,
+                                            "error": str(e)}) + "\n")
+                    s.out.flush()
+            except (OSError, ValueError):
+                pass
         finally:
             for sock in (self.src, self.dst):
                 try:
@@ -186,33 +234,49 @@ def serve(listen, target, out_path, full=False, ready=None, stop=None):
     server.settimeout(0.5)
     lock = threading.Lock()
     conn_id = 0
-    with open(out_path, "a") as out:
-        if ready:
-            ready.set()
-        while not (stop and stop.is_set()):
+    sessions = []
+    try:
+        with open(out_path, "a") as out:
+            if ready:
+                ready.set()
             try:
-                client, _ = server.accept()
-            except socket.timeout:
-                continue
-            conn_id += 1
-            try:
-                upstream = socket.create_connection((host, int(port)))
-            except OSError as e:
-                client.close()
-                with lock:
-                    out.write(json.dumps({"conn": conn_id, "event": "error",
-                                          "error": f"upstream: {e}"}) + "\n")
-                continue
-            for sock in (client, upstream):
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            session = Session(conn_id, out, names, lock, full)
-            Pipe(session, "serverbound", client, upstream).start()
-            Pipe(session, "clientbound", upstream, client).start()
-    server.close()
+                while not (stop and stop.is_set()):
+                    try:
+                        client, _ = server.accept()
+                    except socket.timeout:
+                        continue
+                    conn_id += 1
+                    try:
+                        upstream = socket.create_connection((host, int(port)))
+                    except OSError as e:
+                        client.close()
+                        with lock:
+                            out.write(json.dumps({"conn": conn_id, "event": "error",
+                                                  "error": f"upstream: {e}"}) + "\n")
+                        continue
+                    for sock in (client, upstream):
+                        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    session = Session(conn_id, out, names, lock, full)
+                    pipes = [Pipe(session, "serverbound", client, upstream),
+                             Pipe(session, "clientbound", upstream, client)]
+                    session.pipes.extend(pipes)
+                    sessions[:] = [s for s in sessions if any(p.is_alive() for p in s.pipes)]
+                    sessions.append(session)
+                    for pipe in pipes:
+                        pipe.start()
+            finally:
+                # Inside the `with`: every pipe must finish (last writes
+                # included) before `out` is closed by leaving the block.
+                for session in sessions:
+                    session.close()
+    finally:
+        server.close()
 
 
 def start_background(listen, target, out_path, full=False):
-    """Run the proxy on a thread; returns the stop event."""
+    """Run the proxy on a thread; returns the stop event. Setting it shuts
+    every session down on that thread (sockets shut, pipes joined) before
+    the capture file is closed."""
     ready, stop = threading.Event(), threading.Event()
     threading.Thread(target=serve, args=(listen, target, out_path, full, ready, stop),
                      daemon=True).start()
