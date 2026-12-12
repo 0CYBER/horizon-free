@@ -2158,6 +2158,11 @@ fn tooltip_text(s: &Settings, wd: &Widget) -> Option<Text> {
     }
     let key = match act {
         Act::Cycle(opt) => Some(opt.tooltip_key(s)),
+        // A toggle, choice or colour button carries its setting's tooltip, like its slider.
+        Act::NativeSetting(i, j) => u16::try_from(*i)
+            .ok()
+            .zip(u16::try_from(*j).ok())
+            .map(|(i, j)| Opt::ModSetting(i, j).tooltip_key(s)),
         Act::Push(Page::Language) => Some("options.language.tooltip".into()),
         Act::Push(Page::Accessibility) => Some("options.accessibility.tooltip".into()),
         Act::PvpPreset => Some("horizon.pvp.preset.tooltip".into()),
@@ -5735,6 +5740,112 @@ mod tests {
             0,
             "uncategorized settings draw no headings"
         );
+    }
+
+    #[test]
+    fn toggle_choice_and_colour_buttons_carry_their_settings_tooltips() {
+        use crate::mod_list::{NativeSetting, NativeSettingValue as V};
+        // Real bundled tooltip keys stand in for the ones a mod registers.
+        const TOGGLE: &str = "horizon.pages.mods.tooltip";
+        const CHOICE: &str = "horizon.pages.music.tooltip";
+        const COLOUR: &str = "horizon.pages.graphics.tooltip";
+        const RANGE: &str = "horizon.pages.settings.tooltip";
+        const MISSING: &str = "test.mod.absent.tooltip";
+        let setting = |key: &str, tooltip: Option<&str>, value: V| NativeSetting {
+            key: key.into(),
+            label: key.into(),
+            tooltip: tooltip.map(str::to_owned),
+            category: None,
+            value,
+        };
+        let mut s = Settings::default();
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "native".into(),
+            title: "Native 1.0".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                settings: vec![
+                    setting("trails", Some(TOGGLE), V::Toggle(true)),
+                    setting(
+                        "mode",
+                        Some(CHOICE),
+                        V::Choice {
+                            options: vec!["options.on".into(), "options.off".into()],
+                            index: 0,
+                        },
+                    ),
+                    setting("tint", Some(COLOUR), V::Color(0xF9801D)),
+                    setting("plain", None, V::Toggle(false)),
+                    setting("lost", Some(MISSING), V::Toggle(false)),
+                    setting(
+                        "speed",
+                        Some(RANGE),
+                        V::Range {
+                            min: 0.0,
+                            max: 4.0,
+                            step: 1.0,
+                            value: 1.0,
+                        },
+                    ),
+                ],
+                ..Default::default()
+            }),
+        });
+        let ui = OptionsUi::default();
+        let rows = ui.native_rows(&s, 0);
+        // Uncategorized settings draw in registration order, one row each.
+        let widgets: Vec<&Widget> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Buttons(widget, _) => Some(widget),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(widgets.len(), 6, "one row per setting");
+        let _ = lang::scoped(lang::Language::load(&[], "en_us"), || {
+            for key in [TOGGLE, CHOICE, COLOUR, RANGE] {
+                assert!(
+                    lang::has(key),
+                    "{key} is a bundled tooltip, not the key itself"
+                );
+            }
+            assert!(!lang::has(MISSING), "{MISSING} stays untranslated");
+            let hint = |widget: &Widget| {
+                let mut narration = crate::widgets::Narratable::button("", [0.0; 4], true);
+                narrate_widget(&mut narration, &s, widget, false, 0, [480, 240]);
+                narration.hint
+            };
+            for (j, key) in [(0, TOGGLE), (1, CHOICE), (2, COLOUR)] {
+                let expected = lang::get(key);
+                assert_eq!(
+                    tooltip_text(&s, widgets[j]).map(|tip| tip.plain()),
+                    Some(expected.clone()),
+                    "setting {j} shows its tooltip"
+                );
+                assert_eq!(
+                    hint(widgets[j]).as_deref(),
+                    Some(expected.as_str()),
+                    "setting {j} narrates its tooltip"
+                );
+            }
+            // No tooltip registered, or none in this language: nothing shows or narrates.
+            for j in [3, 4] {
+                assert_eq!(
+                    tooltip_text(&s, widgets[j]).map(|tip| tip.plain()),
+                    None,
+                    "setting {j} has no tooltip to show"
+                );
+                assert_eq!(hint(widgets[j]), None, "setting {j} narrates no hint");
+            }
+            // The slider beside them keeps its tooltip.
+            let expected = lang::get(RANGE);
+            assert_eq!(
+                tooltip_text(&s, widgets[5]).map(|tip| tip.plain()),
+                Some(expected)
+            );
+        });
     }
 
     /// Typing goes to the Mods search box once a click focuses it; the one match is selected,
