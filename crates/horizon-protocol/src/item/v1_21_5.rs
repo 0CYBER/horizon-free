@@ -27,7 +27,7 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
 fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Option<Vec<u8>>> {
     let mut w = Writer::new();
     match kind {
-        16 => {
+        component::ATTRIBUTE_MODIFIERS => {
             let n = r.count(65536)?;
             w.varint(n as i32);
             for _ in 0..n {

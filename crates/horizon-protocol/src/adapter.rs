@@ -10,7 +10,8 @@ pub mod client_session;
 pub mod ids;
 pub mod layout_26_2;
 mod legacy;
-pub(crate) mod pinned_ids;
+#[doc(hidden)]
+pub mod pinned_ids;
 pub mod session;
 pub mod splash_sound;
 mod translate;

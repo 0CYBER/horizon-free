@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn components_the_pinned_version_dropped_are_read_past() {
         use crate::buf::{Codec, Reader, Writer};
-        use crate::item::{Component, Slot};
+        use crate::item::{Component, Slot, component};
         let ids = crate::adapter::ServerVersion::V1_21_11.ids().unwrap();
         // A filled map (1104 in 1.21.11, 1238 in 26.3) as a 1.21.11 server sends it. Its patch adds
         // map_color (43, gone in 26.3), swing_animation (40, gone too), damage 5 (3 in both) and a
@@ -537,17 +537,17 @@ mod tests {
         assert_eq!(
             stack.added,
             [
-                (3, Component::Int(5)),
+                (component::DAMAGE, Component::Int(5)),
                 (
-                    18,
+                    component::TOOLTIP_DISPLAY,
                     Component::TooltipDisplay {
                         hide: false,
-                        hidden: vec![47],
+                        hidden: vec![component::DYED_COLOR],
                     },
                 ),
             ]
         );
-        assert_eq!(stack.removed, [53]);
+        assert_eq!(stack.removed, [component::POTION_CONTENTS]);
         // Written back to that server, the kept components take its numbers again.
         let mut w = Writer::new();
         {
@@ -560,14 +560,14 @@ mod tests {
     #[test]
     fn attack_animation_is_written_to_26_2_as_its_swing_animation() {
         use crate::buf::{Codec, Writer};
-        use crate::item::{Component, Slot, Stack};
+        use crate::item::{Component, Slot, Stack, component};
         let ids = crate::adapter::ServerVersion::V26_2.ids().unwrap();
         // A stone with a custom attack_animation (40, a SwingAnimation: type 1, duration 6) and a custom
         // interact_animation (41), which 26.2 lacks. 26.2 reads one swing_animation (40) and no more.
         let mut stack = Stack::new(1, 1);
         stack.added = vec![
-            (40, Component::Raw(vec![1, 6])),
-            (41, Component::Raw(vec![0, 6])),
+            (component::ATTACK_ANIMATION, Component::Raw(vec![1, 6])),
+            (component::INTERACT_ANIMATION, Component::Raw(vec![0, 6])),
         ];
         let mut w = Writer::new();
         {
@@ -581,7 +581,7 @@ mod tests {
     #[test]
     fn components_whose_layout_changed_are_read_in_the_servers() {
         use crate::buf::{Codec, Reader};
-        use crate::item::{Component, Slot};
+        use crate::item::{Component, Slot, component};
         let ids = crate::adapter::ServerVersion::V1_21_11.ids().unwrap();
         let read = |sent: &[u8]| {
             let _up = renumbering(ids, Way::Up);
@@ -603,9 +603,12 @@ mod tests {
             stack.added,
             [
                 // Only the left side holds an item: one sherd by its pinned id, no components.
-                (76, Component::Raw(vec![0, 1, 0xbe, 0x0c, 1, 0, 0, 0, 0])),
-                (27, Component::Raw(resistant)),
-                (66, Component::Raw(vec![3])),
+                (
+                    component::POT_DECORATIONS,
+                    Component::Raw(vec![0, 1, 0xbe, 0x0c, 1, 0, 0, 0, 0]),
+                ),
+                (component::DAMAGE_RESISTANT, Component::Raw(resistant)),
+                (component::JUKEBOX_PLAYABLE, Component::Raw(vec![3])),
             ]
         );
         // A song named by its key has no pinned holder: the component goes.
@@ -664,7 +667,7 @@ mod tests {
     #[test]
     fn items_inside_components_take_the_pinned_ids_and_layout() {
         use crate::buf::{Codec, Reader};
-        use crate::item::{Component, Slot};
+        use crate::item::{Component, Slot, component};
         let ids = crate::adapter::ServerVersion::V1_21_11.ids().unwrap();
         // A shulker box (581 in 1.21.11, 656 in 26.3) as a 1.21.11 server sends it. Its container (73, 77
         // in 26.3) lists ItemStacks, a count first: two diamonds (898, 1012 in 26.3) with a map_color (43,
@@ -683,8 +686,14 @@ mod tests {
         assert_eq!(
             stack.added,
             [
-                (77, Component::Raw(vec![2, 1, 0xf4, 0x07, 2, 0, 0, 0])),
-                (25, Component::Raw(vec![0xee, 0x07, 1, 0, 0])),
+                (
+                    component::CONTAINER,
+                    Component::Raw(vec![2, 1, 0xf4, 0x07, 2, 0, 0, 0]),
+                ),
+                (
+                    component::USE_REMAINDER,
+                    Component::Raw(vec![0xee, 0x07, 1, 0, 0])
+                ),
             ]
         );
     }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::item::Component;
+use crate::item::{Component, component};
 
 /// The ids vanilla 26.3 gave the names the cases use.
 struct Pinned;
@@ -16,10 +16,12 @@ impl Names for Pinned {
             ("minecraft:entity_type", 11) => "minecraft:bee",
             ("minecraft:entity_type", 30) => "minecraft:cow",
             ("minecraft:block_entity_type", 1) => "minecraft:chest",
-            ("minecraft:data_component_type", 1) => "minecraft:max_stack_size",
-            ("minecraft:data_component_type", 2) => "minecraft:max_damage",
-            ("minecraft:data_component_type", 3) => "minecraft:damage",
-            ("minecraft:data_component_type", 12) => "minecraft:rarity",
+            ("minecraft:data_component_type", component::MAX_STACK_SIZE) => {
+                "minecraft:max_stack_size"
+            }
+            ("minecraft:data_component_type", component::MAX_DAMAGE) => "minecraft:max_damage",
+            ("minecraft:data_component_type", component::DAMAGE) => "minecraft:damage",
+            ("minecraft:data_component_type", component::RARITY) => "minecraft:rarity",
             ("minecraft:villager_type", 0) => "minecraft:desert",
             ("minecraft:data_component_predicate_type", 0) => "minecraft:damage",
             ("minecraft:data_component_predicate_type", 1) => "minecraft:enchantments",
@@ -681,8 +683,12 @@ fn exact_components_in_predicates_hash_as_vanilla_does() {
     for (name, hex, expected) in cases {
         let bytes = unhex(hex);
         let mut r = Reader::new(&bytes);
-        let c = Component::read(14, &mut r).unwrap();
+        let c = Component::read(component::CAN_PLACE_ON, &mut r).unwrap();
         assert_eq!(r.remaining(), 0, "{name}");
-        assert_eq!(c.hash(14, &Pinned), Some(expected), "{name}");
+        assert_eq!(
+            c.hash(component::CAN_PLACE_ON, &Pinned),
+            Some(expected),
+            "{name}"
+        );
     }
 }

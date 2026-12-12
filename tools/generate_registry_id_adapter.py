@@ -103,6 +103,9 @@ PINNED_NAMES = {
     "particle_type": """
         dragon_breath effect entity_effect explosion explosion_emitter flash instant_effect
     """.split(),
+    # None selects every entry of the registry, in id order: the whole data component table, so a
+    # version that registers more components needs no edit here.
+    "data_component_type": None,
 }
 
 # What stands in for a pinned entry an older client lacks: (registries, pattern, replacement), the pattern matched
@@ -282,17 +285,42 @@ def const_name(registry):
     return registry.split(":", 1)[1].upper()
 
 
+def rust_identifier(name):
+    """A registry path (e.g. `villager/variant`) as a Rust constant name (`VILLAGER_VARIANT`)."""
+    return re.sub(r"[^0-9A-Za-z_]", "_", name).upper()
+
+
 def pinned_constants(report, names):
-    """Named ids for the translators; a removed or renamed entry must stop regeneration."""
+    """Named ids for the translators; a removed or renamed entry must stop regeneration.
+
+    A registry selected with None emits every entry in id order, plus its NAMES table of the
+    full identifiers in the same order.
+    """
     lines = []
     for registry, selected in names.items():
         ids = entries(report, f"minecraft:{registry}")
+        whole = selected is None
+        if whole:
+            selected = [name.split(":", 1)[1] for name, _ in sorted(ids.items(), key=lambda kv: kv[1])]
         lines.append(f"pub mod {registry} {{")
+        seen = set()
         for name in selected:
             key = f"minecraft:{name}"
             if key not in ids:
                 raise ValueError(f"pinned registry entry is absent: minecraft:{registry} / {key}")
-            lines.append(f"    pub const {name.upper()}: i32 = {ids[key]};")
+            identifier = rust_identifier(name)
+            if identifier in seen:
+                raise ValueError(f"pinned registry names collide as constants: minecraft:{registry} / {key}")
+            seen.add(identifier)
+            lines.append(f"    pub const {identifier}: i32 = {ids[key]};")
+        if whole:
+            lines.append(f"    /// `minecraft:{registry}` identifiers, indexed by id.")
+            lines.append("    #[rustfmt::skip]")
+            lines.append("    pub const NAMES: &[&str] = &[")
+            ordered = [name for name, _ in sorted(ids.items(), key=lambda kv: kv[1])]
+            for i in range(0, len(ordered), 4):
+                lines.append("        " + ", ".join(json.dumps(name) for name in ordered[i:i + 4]) + ",")
+            lines.append("    ];")
         lines.append("}")
     return lines
 

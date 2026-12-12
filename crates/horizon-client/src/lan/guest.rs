@@ -3206,7 +3206,9 @@ mod tests {
     fn builtin_predicate_streams_keep_typed_conjunctions_and_reject_whole_unknown_forms() {
         let ids = |registry: &str, name: &str| match (registry, name) {
             ("minecraft:block", "minecraft:chest") => Some(245),
-            ("minecraft:data_component_type", "minecraft:custom_name") => Some(6),
+            ("minecraft:data_component_type", "minecraft:custom_name") => {
+                Some(component::CUSTOM_NAME)
+            }
             ("minecraft:data_component_predicate_type", "minecraft:custom_data") => Some(4),
             _ => None,
         };
@@ -3500,8 +3502,10 @@ mod tests {
     #[test]
     fn a_stacks_tooltip_display_reaches_the_client() {
         let synced_id = |registry: &str, name: &str| match (registry, name) {
-            ("minecraft:data_component_type", "minecraft:enchantments") => Some(13),
-            ("minecraft:data_component_type", "minecraft:lore") => Some(9),
+            ("minecraft:data_component_type", "minecraft:enchantments") => {
+                Some(component::ENCHANTMENTS)
+            }
+            ("minecraft:data_component_type", "minecraft:lore") => Some(component::LORE),
             _ => None,
         };
         let mut pickaxe = ItemStack::new("minecraft:diamond_pickaxe", 1);
@@ -3530,7 +3534,7 @@ mod tests {
             sent.component(component::TOOLTIP_DISPLAY),
             Some(&Component::TooltipDisplay {
                 hide: true,
-                hidden: vec![13, 9],
+                hidden: vec![component::ENCHANTMENTS, component::LORE],
             })
         );
         // The raid captain's banner adds its hidden layers to the stack's own.
@@ -3548,7 +3552,7 @@ mod tests {
             sent.component(component::TOOLTIP_DISPLAY),
             Some(&Component::TooltipDisplay {
                 hide: false,
-                hidden: vec![9, component::BANNER_PATTERNS],
+                hidden: vec![component::LORE, component::BANNER_PATTERNS],
             })
         );
     }

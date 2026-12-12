@@ -2,9 +2,10 @@
 use super::*;
 use crate::Error;
 
-const FOOD: i32 = 23;
-const CONSUMABLE: i32 = 24;
-const FIRE_RESISTANT: i32 = 27;
+const FOOD: i32 = component::FOOD;
+const CONSUMABLE: i32 = component::CONSUMABLE;
+// The pinned name of the pre-1.21.2 fire_resistant component.
+const FIRE_RESISTANT: i32 = component::DAMAGE_RESISTANT;
 const OLD_FOOD: i32 = 20;
 const OLD_FIRE_RESISTANT: i32 = 21;
 
@@ -50,7 +51,9 @@ pub(super) fn read_stack(r: &mut Reader) -> Result<Option<Stack>> {
         }
         let kind = ids::component(old);
         let value = match kind {
-            16 if v1_20_5::active() => Component::Raw(v1_20_5::read_attributes(r)?),
+            component::ATTRIBUTE_MODIFIERS if v1_20_5::active() => {
+                Component::Raw(v1_20_5::read_attributes(r)?)
+            }
             component::POTION_CONTENTS => read_potion(r)?,
             component::INSTRUMENT => read_instrument(r)?,
             _ => match v1_21_4::read_added_legacy(old, r)? {
@@ -323,7 +326,7 @@ pub(super) fn write_stack(stack: Option<&Stack>, w: &mut Writer) {
                 continue;
             };
             body.bytes(&bytes);
-        } else if *kind == 16 && v1_20_5::active() {
+        } else if *kind == component::ATTRIBUTE_MODIFIERS && v1_20_5::active() {
             let Ok(bytes) = raw(value).and_then(v1_20_5::write_attributes) else {
                 continue;
             };

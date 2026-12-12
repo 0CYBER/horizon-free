@@ -11,10 +11,37 @@ pub(super) fn writing() -> bool {
 }
 // The components whose codec ends in a `show_in_tooltip` boolean until 1.21.4 (26.3 ids; the last is
 // jukebox_playable, whose flag 1.21.5 dropped like the others).
-pub(super) const TOOLTIP_FLAGS: &[i32] = &[4, 13, 14, 15, 16, 45, 47, 58, 64, 66];
+pub(super) const TOOLTIP_FLAGS: &[i32] = &[
+    component::UNBREAKABLE,
+    component::ENCHANTMENTS,
+    component::CAN_PLACE_ON,
+    component::CAN_BREAK,
+    component::ATTRIBUTE_MODIFIERS,
+    component::STORED_ENCHANTMENTS,
+    component::DYED_COLOR,
+    component::TRIM,
+    component::PROVIDES_TRIM_MATERIAL,
+    component::JUKEBOX_PLAYABLE,
+];
 // The old hide_additional_tooltip hid item-specific tooltip providers.
 pub(super) const ADDITIONAL: &[i32] = &[
-    74, 79, 62, 78, 52, 51, 77, 82, 70, 71, 63, 48, 109, 76, 53, 95, 57,
+    component::BANNER_PATTERNS,
+    component::BEES,
+    component::BLOCK_ENTITY_DATA,
+    component::BLOCK_STATE,
+    component::BUNDLE_CONTENTS,
+    component::CHARGED_PROJECTILES,
+    component::CONTAINER,
+    component::CONTAINER_LOOT,
+    component::FIREWORK_EXPLOSION,
+    component::FIREWORKS,
+    component::INSTRUMENT,
+    component::MAP_ID,
+    component::PAINTING_VARIANT,
+    component::POT_DECORATIONS,
+    component::POTION_CONTENTS,
+    component::TROPICAL_FISH_PATTERN,
+    component::WRITTEN_BOOK_CONTENT,
 ];
 
 pub(super) fn tooltip_ids() -> (i32, i32) {
@@ -122,7 +149,9 @@ pub(super) fn read_added_legacy(raw: i32, r: &mut Reader) -> Result<Option<(i32,
 
 pub(super) fn read_component(kind: i32, r: &mut Reader) -> Result<Component> {
     match kind {
-        14 | 15 | 28 => Ok(Component::Raw(rewrite(kind, r, true)?)),
+        component::CAN_PLACE_ON | component::CAN_BREAK | component::TOOL => {
+            Ok(Component::Raw(rewrite(kind, r, true)?))
+        }
         component::TRIM => {
             let material = r.varint()?;
             let pattern = r.varint()?;
@@ -195,7 +224,10 @@ pub(super) fn write_stack(stack: Option<&Stack>, w: &mut Writer) {
 
 pub(super) fn write_component(kind: i32, value: &Component, w: &mut Writer) {
     match (kind, value) {
-        (14 | 15 | 28, Component::Raw(bytes)) => {
+        (
+            component::CAN_PLACE_ON | component::CAN_BREAK | component::TOOL,
+            Component::Raw(bytes),
+        ) => {
             let rewritten =
                 rewrite(kind, &mut Reader::new(bytes), false).unwrap_or_else(|_| bytes.clone());
             w.bytes(&rewritten);
@@ -232,7 +264,7 @@ pub(super) fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Vec<u8>> {
     let n = r.count(65536)?;
     w.varint(n as i32);
     for _ in 0..n {
-        if kind == 28 {
+        if kind == component::TOOL {
             block_set(r, &mut w)?;
             let speed = r.bool()?;
             w.bool(speed);
@@ -261,7 +293,7 @@ pub(super) fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Vec<u8>> {
             }
         }
     }
-    if kind == 28 {
+    if kind == component::TOOL {
         w.f32(r.f32()?);
         w.varint(r.varint()?);
         if up {
@@ -448,7 +480,11 @@ mod tests {
                 .component(component::TOOLTIP_DISPLAY),
             Some(&Component::TooltipDisplay {
                 hide: true,
-                hidden: vec![4, 13, 47]
+                hidden: vec![
+                    component::UNBREAKABLE,
+                    component::ENCHANTMENTS,
+                    component::DYED_COLOR
+                ]
             })
         );
         let mut w = Writer::new();

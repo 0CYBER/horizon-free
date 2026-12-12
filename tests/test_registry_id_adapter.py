@@ -18,6 +18,33 @@ class RenamedBlockStates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "minecraft:removed"):
             pinned_constants(report, {"entity_type": ["removed"]})
 
+    def test_pinned_constants_emit_every_data_component_in_id_order_with_names(self):
+        report = {"minecraft:data_component_type": {"entries": {
+            "minecraft:villager/variant": {"protocol_id": 2},
+            "minecraft:custom_data": {"protocol_id": 0},
+            "minecraft:damage": {"protocol_id": 1},
+        }}}
+        self.assertEqual(pinned_constants(report, {"data_component_type": None}), [
+            "pub mod data_component_type {",
+            "    pub const CUSTOM_DATA: i32 = 0;",
+            "    pub const DAMAGE: i32 = 1;",
+            "    pub const VILLAGER_VARIANT: i32 = 2;",
+            "    /// `minecraft:data_component_type` identifiers, indexed by id.",
+            "    #[rustfmt::skip]",
+            "    pub const NAMES: &[&str] = &[",
+            '        "minecraft:custom_data", "minecraft:damage", "minecraft:villager/variant",',
+            "    ];",
+            "}",
+        ])
+
+    def test_pinned_constants_reject_names_colliding_as_constants(self):
+        report = {"minecraft:data_component_type": {"entries": {
+            "minecraft:a/b": {"protocol_id": 0},
+            "minecraft:a_b": {"protocol_id": 1},
+        }}}
+        with self.assertRaisesRegex(ValueError, "collide"):
+            pinned_constants(report, {"data_component_type": None})
+
     def test_a_reused_projectile_name_does_not_change_the_old_breeze_projectile(self):
         old = {"minecraft:wind_charge": 0, "minecraft:arrow": 1}
         new = {"minecraft:arrow": 0, "minecraft:breeze_wind_charge": 1, "minecraft:wind_charge": 2}

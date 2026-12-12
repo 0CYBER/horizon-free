@@ -279,17 +279,30 @@ fn normalized(mut stack: Option<Stack>) -> Option<Stack> {
                 Component::Enchantments(levels) => levels.sort_unstable(),
                 Component::TooltipDisplay { hidden, .. } => hidden.sort_unstable(),
                 Component::Raw(data)
-                    if matches!(*kind, 49 | 59 | 60 | 61 | 62 | 68 | 76 | 77 | 79 | 81 | 82) =>
+                    if matches!(
+                        *kind,
+                        component::MAP_DECORATIONS
+                            | component::DEBUG_STICK_STATE
+                            | component::ENTITY_DATA
+                            | component::BUCKET_ENTITY_DATA
+                            | component::BLOCK_ENTITY_DATA
+                            | component::RECIPES
+                            | component::POT_DECORATIONS
+                            | component::CONTAINER
+                            | component::BEES
+                            | component::LOCK
+                            | component::CONTAINER_LOOT
+                    ) =>
                 {
                     let mut r = Reader::new(data);
                     let mut w = Writer::new();
                     match *kind {
-                        60 | 62 => {
+                        component::ENTITY_DATA | component::BLOCK_ENTITY_DATA => {
                             w.varint(r.varint().unwrap());
                             w.nbt(&r.nbt().unwrap());
                         }
-                        76 | 77 => {
-                            let n = if *kind == 76 {
+                        component::POT_DECORATIONS | component::CONTAINER => {
+                            let n = if *kind == component::POT_DECORATIONS {
                                 4
                             } else {
                                 let n = r.varint().unwrap();
@@ -306,7 +319,7 @@ fn normalized(mut stack: Option<Stack>) -> Option<Stack> {
                                 }
                             }
                         }
-                        79 => {
+                        component::BEES => {
                             let n = r.varint().unwrap();
                             w.varint(n);
                             for _ in 0..n {
@@ -408,8 +421,12 @@ fn modified_764_grass_nested_stacks_and_predicates_keep_the_old_names() {
     let mut bundle = read(&bytes(
         "01fa06010a0900054974656d730a000000010800026964000f6d696e6563726166743a6772617373010005436f756e74020000",
     ));
-    let Component::Stacks(items) =
-        &mut bundle.added.iter_mut().find(|(id, _)| *id == 52).unwrap().1
+    let Component::Stacks(items) = &mut bundle
+        .added
+        .iter_mut()
+        .find(|(id, _)| *id == component::BUNDLE_CONTENTS)
+        .unwrap()
+        .1
     else {
         panic!("bundle")
     };
@@ -452,7 +469,12 @@ fn modified_764_projectile_entity_data_exposes_the_reverse_schema_limit() {
         Slot::read(&mut Reader::new(&old)).unwrap().unwrap()
     };
     assert!(cache.lock().unwrap().original(&stack).is_some());
-    let Component::Raw(data) = &mut stack.added.iter_mut().find(|(id, _)| *id == 60).unwrap().1
+    let Component::Raw(data) = &mut stack
+        .added
+        .iter_mut()
+        .find(|(id, _)| *id == component::ENTITY_DATA)
+        .unwrap()
+        .1
     else {
         panic!("entity data")
     };

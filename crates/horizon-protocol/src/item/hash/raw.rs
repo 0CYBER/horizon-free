@@ -6,7 +6,7 @@
 //! its codec's NBT, so that NBT converts to hashes as it is (`NbtOps.convertTo`).
 use super::*;
 use crate::buf::{Codec, Reader};
-use crate::item::{Profile, Template};
+use crate::item::{Profile, Template, component};
 use horizon_core::nbt::Tag;
 
 /// `DyeColor` names by id.
@@ -317,59 +317,77 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
     let r = &mut r;
     let code = match kind {
         // `Unit.CODEC`: an empty map.
-        34 | 120 => HashOps::empty_map(),
+        component::GLIDER | component::WAXED => HashOps::empty_map(),
         // Persistent codecs only: the stream form is the codec's NBT.
         // intangible_projectile, map_decorations, debug_stick_state, recipes,
         // lock (an `ItemPredicate`) and container_loot.
-        22 | 49 | 59 | 68 | 81 | 82 => HashOps::from_nbt(&r.nbt().ok()?, &[]),
+        component::INTANGIBLE_PROJECTILE
+        | component::MAP_DECORATIONS
+        | component::DEBUG_STICK_STATE
+        | component::RECIPES
+        | component::LOCK
+        | component::CONTAINER_LOOT => HashOps::from_nbt(&r.nbt().ok()?, &[]),
         // `Codec.FLOAT`: minimum_attack_charge, potion_duration_scale.
-        7 | 54 => float(r)?,
+        component::MINIMUM_ATTACK_CHARGE | component::POTION_DURATION_SCALE => float(r)?,
         // `Identifier.CODEC`: tooltip_style, note_block_sound.
-        35 | 73 => string(&r.string(32767).ok()?),
+        component::TOOLTIP_STYLE | component::NOTE_BLOCK_SOUND => string(&r.string(32767).ok()?),
         // `Enchantable`, `VillagerFood`.
-        31 => int_record("value", r)?,
-        44 => int_record("nutrition", r)?,
+        component::ENCHANTABLE => int_record("value", r)?,
+        component::VILLAGER_FOOD => int_record("nutrition", r)?,
         // `DyeColor.CODEC`: dye, wolf/collar, tropical_fish/base_color and
         // pattern_color, cat/collar, sheep/color, shulker/color, cushion/color.
-        46 | 91 | 96 | 97 | 114 | 115 | 116 | 121 => dye(r.varint().ok()?)?,
-        8 => registry_entry("minecraft:damage_type", names, r)?,
-        43 => registry_entry("minecraft:block_transformer", names, r)?,
-        88 => registry_entry("minecraft:villager_type", names, r)?,
-        89 => registry_entry("minecraft:wolf_variant", names, r)?,
-        90 => registry_entry("minecraft:wolf_sound_variant", names, r)?,
-        100 => registry_entry("minecraft:pig_variant", names, r)?,
-        101 => registry_entry("minecraft:pig_sound_variant", names, r)?,
-        102 => registry_entry("minecraft:cow_variant", names, r)?,
-        103 => registry_entry("minecraft:cow_sound_variant", names, r)?,
-        104 => registry_entry("minecraft:chicken_variant", names, r)?,
-        105 => registry_entry("minecraft:chicken_sound_variant", names, r)?,
-        106 => registry_entry("minecraft:zombie_nautilus_variant", names, r)?,
-        107 => registry_entry("minecraft:frog_variant", names, r)?,
-        112 => registry_entry("minecraft:cat_variant", names, r)?,
-        113 => registry_entry("minecraft:cat_sound_variant", names, r)?,
-        117 => registry_entry("minecraft:decorated_pot_pattern", names, r)?,
+        component::DYE
+        | component::WOLF_COLLAR
+        | component::TROPICAL_FISH_BASE_COLOR
+        | component::TROPICAL_FISH_PATTERN_COLOR
+        | component::CAT_COLLAR
+        | component::SHEEP_COLOR
+        | component::SHULKER_COLOR
+        | component::CUSHION_COLOR => dye(r.varint().ok()?)?,
+        component::DAMAGE_TYPE => registry_entry("minecraft:damage_type", names, r)?,
+        component::BLOCK_TRANSFORMER => registry_entry("minecraft:block_transformer", names, r)?,
+        component::VILLAGER_VARIANT => registry_entry("minecraft:villager_type", names, r)?,
+        component::WOLF_VARIANT => registry_entry("minecraft:wolf_variant", names, r)?,
+        component::WOLF_SOUND_VARIANT => registry_entry("minecraft:wolf_sound_variant", names, r)?,
+        component::PIG_VARIANT => registry_entry("minecraft:pig_variant", names, r)?,
+        component::PIG_SOUND_VARIANT => registry_entry("minecraft:pig_sound_variant", names, r)?,
+        component::COW_VARIANT => registry_entry("minecraft:cow_variant", names, r)?,
+        component::COW_SOUND_VARIANT => registry_entry("minecraft:cow_sound_variant", names, r)?,
+        component::CHICKEN_VARIANT => registry_entry("minecraft:chicken_variant", names, r)?,
+        component::CHICKEN_SOUND_VARIANT => {
+            registry_entry("minecraft:chicken_sound_variant", names, r)?
+        }
+        component::ZOMBIE_NAUTILUS_VARIANT => {
+            registry_entry("minecraft:zombie_nautilus_variant", names, r)?
+        }
+        component::FROG_VARIANT => registry_entry("minecraft:frog_variant", names, r)?,
+        component::CAT_VARIANT => registry_entry("minecraft:cat_variant", names, r)?,
+        component::CAT_SOUND_VARIANT => registry_entry("minecraft:cat_sound_variant", names, r)?,
+        component::PROVIDES_POTTERY_PATTERN => {
+            registry_entry("minecraft:decorated_pot_pattern", names, r)?
+        }
         // The mob variants that are enums.
-        92 => named(&FOX, r)?,
-        93 => named(&SALMON, r)?,
-        94 => named(&PARROT, r)?,
-        95 => {
+        component::FOX_VARIANT => named(&FOX, r)?,
+        component::SALMON_SIZE => named(&SALMON, r)?,
+        component::PARROT_VARIANT => named(&PARROT, r)?,
+        component::TROPICAL_FISH_PATTERN => {
             let id = r.varint().ok()?;
             string(TROPICAL.iter().find(|(packed, _)| *packed == id)?.1)
         }
-        98 => named(&MOOSHROOM, r)?,
-        99 => match r.varint().ok()? {
+        component::MOOSHROOM_VARIANT => named(&MOOSHROOM, r)?,
+        component::RABBIT_VARIANT => match r.varint().ok()? {
             99 => string("evil"),
             id => pick(&RABBIT, id)?,
         },
-        108 => named(&HORSE, r)?,
-        110 => named(&LLAMA, r)?,
-        111 => named(&AXOLOTL, r)?,
+        component::HORSE_VARIANT => named(&HORSE, r)?,
+        component::LLAMA_VARIANT => named(&LLAMA, r)?,
+        component::AXOLOTL_VARIANT => named(&AXOLOTL, r)?,
         // `TypedEntityData` (entity_data, block_entity_data) and `CustomData`.
-        60 => typed_data("minecraft:entity_type", names, r)?,
-        62 => typed_data("minecraft:block_entity_type", names, r)?,
-        61 => HashOps::from_nbt(&r.nbt().ok()?, &[]),
+        component::ENTITY_DATA => typed_data("minecraft:entity_type", names, r)?,
+        component::BLOCK_ENTITY_DATA => typed_data("minecraft:block_entity_type", names, r)?,
+        component::BUCKET_ENTITY_DATA => HashOps::from_nbt(&r.nbt().ok()?, &[]),
         // `BlockItemStateProperties`: a string map.
-        78 => {
+        component::BLOCK_STATE => {
             let n = r.count(r.remaining()).ok()?;
             let mut entries = r.vec_for(n).ok()?;
             for _ in 0..n {
@@ -382,7 +400,7 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
         // `ArmorTrim`, `InstrumentComponent`, `provides_trim_material` and
         // `BannerPatternLayers` holders (a reference stays typed in Horizon but
         // a direct one comes here).
-        58 => {
+        component::TRIM => {
             let material = holder_or("minecraft:trim_material", names, r, trim_material)?;
             let pattern = holder_or("minecraft:trim_pattern", names, r, trim_pattern)?;
             RecordHash::new()
@@ -390,9 +408,13 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
                 .field("pattern", pattern)
                 .build()
         }
-        63 => holder_or("minecraft:instrument", names, r, |r| instrument(r, names))?,
-        64 => holder_or("minecraft:trim_material", names, r, trim_material)?,
-        74 => list(r, |r| {
+        component::INSTRUMENT => {
+            holder_or("minecraft:instrument", names, r, |r| instrument(r, names))?
+        }
+        component::PROVIDES_TRIM_MATERIAL => {
+            holder_or("minecraft:trim_material", names, r, trim_material)?
+        }
+        component::BANNER_PATTERNS => list(r, |r| {
             let pattern = holder_or("minecraft:banner_pattern", names, r, banner_pattern)?;
             let color = dye(r.varint().ok()?)?;
             Some(
@@ -403,9 +425,9 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
             )
         })?,
         // `SulfurCubeContent`: one template.
-        80 => template_code(r, names)?,
+        component::SULFUR_CUBE_CONTENT => template_code(r, names)?,
         // `PotDecorations`: back, left, right, front.
-        76 => {
+        component::POT_DECORATIONS => {
             let mut rec = RecordHash::new();
             for side in ["back", "left", "right", "front"] {
                 rec = rec.optional(side, optional(r, |r| template_code(r, names))?);
@@ -413,7 +435,7 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
             rec.build()
         }
         // `ItemContainerContents`: the occupied slots as `{slot, item}`.
-        77 => {
+        component::CONTAINER => {
             let n = r.count(256).ok()?;
             let mut slots = Vec::new();
             for slot in 0..n {
@@ -429,7 +451,7 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
             HashOps::create_list(slots)
         }
         // `Bees`: occupants.
-        79 => list(r, |r| {
+        component::BEES => list(r, |r| {
             let data = typed_data("minecraft:entity_type", names, r)?;
             let ticks = r.varint().ok()?;
             let min = r.varint().ok()?;
@@ -442,7 +464,7 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
             )
         })?,
         // `SignText`: messages, the filtered ones when they differ, colour, glow.
-        118 | 119 => {
+        component::SIGN_TEXT_FRONT | component::SIGN_TEXT_BACK => {
             let (messages, code) = four_texts(r)?;
             // `filteredMessagesForSerialization`: absent when equal to the messages.
             let filtered = if r.bool().ok()? {
