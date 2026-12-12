@@ -3,7 +3,8 @@
 //! the world pass at the stages they were given (`render_level_stage`), the last one after the
 //! entities and before the first-person hand. They draw
 //! into the world's targets, so they take the world's reversed depth, its draw resolution and
-//! TAA's jitter; a mod never touches wgpu for them.
+//! TAA's jitter; a mod never touches wgpu for them. Under a Java shader pack they draw over the
+//! pack's picture instead (`pack_primitives`).
 
 use super::Vertex;
 use glam::Mat4;

@@ -110,8 +110,9 @@ pipeline that cannot be built does.
 
 `pipeline_quads` works wherever a `WorldDrawContext` is given: `submit_custom_geometry` and each
 `render_level_stage`. Within a stage, pipeline quads draw after that stage's plain quads and
-lines, in the order submitted. Under a shader pack they follow the plain quads: a stage the pack
-draws itself is drawn with the next stage the game reaches.
+lines, in the order submitted. Under a shader pack every stage draws over the pack's finished
+picture, before the hand, depth tested against the pack's depth; pipeline quads still follow
+each stage's plain quads.
 
 ## Sampling a texture
 

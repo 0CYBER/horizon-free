@@ -234,6 +234,10 @@ impl super::Renderer {
             if let Some(mesh_terrain) = &mut self.mesh_terrain {
                 mesh_terrain.forget_uploads();
             }
+            // Its depth target may be one the dropped encoder made, or failed to make.
+            if let Some(primitives) = &mut self.pack_primitives {
+                primitives.release();
+            }
         }
         self.frame_lost |= encoder.is_none();
         let mut encoder = encoder.unwrap_or_else(|| {
