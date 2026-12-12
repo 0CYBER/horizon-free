@@ -365,11 +365,16 @@ fn fault_reason(error: &wasmtime::Error, budget: u64, limits: &mut Limits) -> St
 enum CallError {
     Refused(wasmtime::Error),
     Fault(wasmtime::Error),
+    /// The call ran and answered, but its answer could not be decoded as the
+    /// type the caller asked for. Kept apart from a refused call so a load
+    /// refusal can describe the answer as broken, not the call as failed.
+    Undecodable(WireError),
 }
 impl CallError {
     fn into_error(self) -> wasmtime::Error {
         match self {
             Self::Refused(error) | Self::Fault(error) => error,
+            Self::Undecodable(error) => error.into(),
         }
     }
 }
@@ -377,6 +382,33 @@ impl std::fmt::Display for CallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused(error) | Self::Fault(error) => write!(f, "{error:#}"),
+            Self::Undecodable(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// Why a load-time call produced no answer, for the refusal that names it.
+/// `call` flattens both into `None` for runtime dispatch; loading keeps the
+/// category so it does not tell a broken mod to rebuild as if it were outdated.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LoadCallFailure {
+    /// The call itself trapped, was refused, busy or absent. The message is why.
+    Failed(String),
+    /// The call answered, but the answer failed to decode. The message is the decode error.
+    Undecodable(String),
+}
+
+/// How a call ended, before `call` flattens every failure to `None`.
+enum CallOutcome<R> {
+    Answered(R),
+    Failed(String),
+    Undecodable(String),
+}
+impl<R> CallOutcome<R> {
+    fn into_option(self) -> Option<R> {
+        match self {
+            Self::Answered(value) => Some(value),
+            Self::Failed(_) | Self::Undecodable(_) => None,
         }
     }
 }
@@ -511,7 +543,7 @@ impl WeakWasmMod {
             },
         );
         match result {
-            Ok(Some(())) => {}
+            Ok(CallOutcome::Answered(())) => {}
             Err(_) => {
                 // The guest never received the preparation.
                 let mut slots = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
@@ -520,7 +552,7 @@ impl WeakWasmMod {
                 pending.committed = true;
                 return None;
             }
-            Ok(None) => return None,
+            Ok(CallOutcome::Failed(_) | CallOutcome::Undecodable(_)) => return None,
         }
         pending.committed = true;
         Some(token)
@@ -562,9 +594,9 @@ impl WeakWasmMod {
             },
             |r| r.take::<()>(),
         ) {
-            Ok(Some(())) => module.finish_prepared_release(slot),
+            Ok(CallOutcome::Answered(())) => module.finish_prepared_release(slot),
             Err(_) => self.prepared_releases.push((slot, generation)),
-            Ok(None) => module.disable(),
+            Ok(CallOutcome::Failed(_) | CallOutcome::Undecodable(_)) => module.disable(),
         }
     }
     /// Refusals answer unavailable without stopping the group; faults stop all members.
@@ -594,7 +626,7 @@ impl WeakWasmMod {
         match module.try_call(CallMode::Payload, frame, id, handler, args, reply) {
             Err(Busy::Payload(holder)) => Err(holder),
             Err(Busy::Refused) => Ok(None),
-            Ok(answer) => Ok(answer),
+            Ok(outcome) => Ok(outcome.into_option()),
         }
     }
 
@@ -1110,7 +1142,35 @@ impl WasmMod {
     ) -> Option<R> {
         self.try_call(CallMode::Ordinary(class), frame, id, handler, args, reply)
             .ok()
-            .flatten()
+            .and_then(CallOutcome::into_option)
+    }
+
+    /// A load-time call (`CallClass::Load`) that keeps why it produced no answer:
+    /// a trapped or refused call apart from an answer that fails to decode.
+    pub(crate) fn call_at_load<R>(
+        &self,
+        frame: Frame,
+        id: u32,
+        args: impl FnOnce(&mut Writer),
+        reply: impl FnOnce(&mut Reader<'_>) -> Result<R, WireError>,
+    ) -> Result<R, LoadCallFailure> {
+        match self.try_call(
+            CallMode::Ordinary(CallClass::Load),
+            frame,
+            id,
+            None,
+            args,
+            reply,
+        ) {
+            Ok(CallOutcome::Answered(value)) => Ok(value),
+            Ok(CallOutcome::Failed(why)) => Err(LoadCallFailure::Failed(why)),
+            Ok(CallOutcome::Undecodable(why)) => Err(LoadCallFailure::Undecodable(why)),
+            Err(Busy::Refused) => Err(LoadCallFailure::Failed(take_refusal())),
+            Err(Busy::Payload(holder)) => Err(LoadCallFailure::Failed(format!(
+                "its group is busy: held by mod {} export {} on thread {} for {} ms",
+                holder.owner, holder.export, holder.thread, holder.held_millis
+            ))),
+        }
     }
 
     fn try_call<R>(
@@ -1121,7 +1181,7 @@ impl WasmMod {
         handler: Option<Id>,
         args: impl FnOnce(&mut Writer),
         reply: impl FnOnce(&mut Reader<'_>) -> Result<R, WireError>,
-    ) -> Result<Option<R>, Busy> {
+    ) -> Result<CallOutcome<R>, Busy> {
         let (class, payload) = match mode {
             CallMode::Ordinary(class) => (class, false),
             CallMode::Payload => (CallClass::Callback, true),
@@ -1130,17 +1190,20 @@ impl WasmMod {
         // guards. Their destructors must not reenter the still-lent guest.
         if std::thread::panicking() {
             self.disable();
-            note("called while the thread unwinds".into());
-            return Ok(None);
+            let why = "called while the thread unwinds".to_owned();
+            note(why.clone());
+            return Ok(CallOutcome::Failed(why));
         }
         if let Err(error) = horizon_guest_stack::check_current() {
             log::error!("wasm mod {}: {error}", self.mod_id());
-            note(error.into());
-            return Ok(None);
+            let why: String = error.into();
+            note(why.clone());
+            return Ok(CallOutcome::Failed(why));
         }
         if self.running.poisoned.load(Ordering::Relaxed) {
-            note("its group has stopped after an earlier fault".into());
-            return Ok(None);
+            let why = "its group has stopped after an earlier fault".to_owned();
+            note(why.clone());
+            return Ok(CallOutcome::Failed(why));
         }
         let key = Arc::as_ptr(&self.running) as usize;
         // A synchronous import can call any provider/handler, not just a named
@@ -1234,8 +1297,9 @@ impl WasmMod {
             if store.data().depth == 0 {
                 drop(std::mem::take(&mut store.data_mut().cx.held));
             }
-            note("its group has stopped after an earlier fault".into());
-            return Ok(None);
+            let why = "its group has stopped after an earlier fault".to_owned();
+            note(why.clone());
+            return Ok(CallOutcome::Failed(why));
         }
         let budget = store.data().epoch_budget;
         let depth = store.data().depth + 1;
@@ -1244,8 +1308,9 @@ impl WasmMod {
             if store.data_mut().refusals.insert(path.clone()) {
                 log::warn!("wasm depth refusal: {path}");
             }
-            note(format!("nested past depth 64: {path}"));
-            return Ok(None);
+            let why = format!("nested past depth 64: {path}");
+            note(why.clone());
+            return Ok(CallOutcome::Failed(why));
         }
         store.data_mut().depth = depth;
         if store.data().replies.len() <= depth {
@@ -1315,9 +1380,9 @@ impl WasmMod {
             args(&mut w);
             self.invoke(&mut store, id, &w, &mut output)?;
             let mut r = Reader::new(&output);
-            let value = reply(&mut r)?;
+            let value = reply(&mut r).map_err(CallError::Undecodable)?;
             if !r.rest().is_empty() {
-                return Err(WireError::Trailing.into());
+                return Err(CallError::Undecodable(WireError::Trailing));
             }
             Ok(value)
         })();
@@ -1346,16 +1411,22 @@ impl WasmMod {
             drop(panic_stop);
             drop(resources);
             drop(scope);
-            note(format!("{} was built before export {id}", self.id));
-            return Ok(None);
+            let why = format!("{} was built before export {id}", self.id);
+            note(why.clone());
+            return Ok(CallOutcome::Failed(why));
         }
         if result.is_err() {
             horizon_mod_runtime::dispatch_failures::record_dispatch_failure();
         }
         let first_failure = matches!(result, Err(CallError::Fault(_)))
             && !self.running.poisoned.swap(true, Ordering::Relaxed);
-        if let Err(CallError::Refused(error)) = &result {
-            let reason = format!("{} hook {id}: {error:#}", self.id);
+        let refused = match &result {
+            Err(CallError::Refused(error)) => Some(format!("{error:#}")),
+            Err(CallError::Undecodable(error)) => Some(error.to_string()),
+            _ => None,
+        };
+        if let Some(error) = refused {
+            let reason = format!("{} hook {id}: {error}", self.id);
             if store
                 .data_mut()
                 .refusals
@@ -1368,10 +1439,15 @@ impl WasmMod {
         drop(resources);
         drop(scope);
         match result {
-            Ok(value) => Ok(Some(value)),
+            Ok(value) => Ok(CallOutcome::Answered(value)),
             Err(CallError::Refused(e)) => {
-                note(format!("refused: {e:#}"));
-                Ok(None)
+                let why = format!("refused: {e:#}");
+                note(why.clone());
+                Ok(CallOutcome::Failed(why))
+            }
+            Err(CallError::Undecodable(e)) => {
+                note(format!("refused: {e}"));
+                Ok(CallOutcome::Undecodable(e.to_string()))
             }
             Err(CallError::Fault(e)) => {
                 let reason = fault.unwrap_or_default();
@@ -1381,8 +1457,8 @@ impl WasmMod {
                         self.id
                     );
                 }
-                note(reason);
-                Ok(None)
+                note(reason.clone());
+                Ok(CallOutcome::Failed(reason))
             }
         }
     }

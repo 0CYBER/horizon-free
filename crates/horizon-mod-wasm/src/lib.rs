@@ -22,7 +22,7 @@ mod prepared;
 mod registration_capabilities;
 mod runtime;
 // Why this thread's last guest call answered nothing, for the generated proxies' errors.
-use runtime::take_refusal as wasm_call_refusal;
+use runtime::{LoadCallFailure, take_refusal as wasm_call_refusal};
 #[allow(
     dead_code,
     unused_variables,
@@ -787,15 +787,21 @@ fn load_with_cache(
                 let mut checked = Vec::new();
                 for mut module in mods {
                     let subscriptions: mod_api::wire::SubscribedAnswer = module
-                        .call(
-                            CallClass::Load,
-                            boundary::Frame::default(),
-                            boundary::SUBSCRIBED,
-                            None,
-                            |_| {},
-                            |r| r.take(),
-                        )
-                        .ok_or_else(|| Refusal::Runtime("subscriptions failed".into()))?;
+                        .call_at_load(boundary::Frame::default(), boundary::SUBSCRIBED, |_| {}, |r| {
+                            r.take()
+                        })
+                        .map_err(|failure| {
+                            Refusal::Runtime(match failure {
+                                LoadCallFailure::Failed(why) => {
+                                    format!("`Hooks::subscribed` call failed: {why}")
+                                }
+                                LoadCallFailure::Undecodable(why) => {
+                                    format!(
+                                        "`Hooks::subscribed` call answered broken subscription data: {why}"
+                                    )
+                                }
+                            })
+                        })?;
                     registration_capabilities::check(&subscriptions)?;
                     module
                         .check_prepared_hooks(
@@ -1048,6 +1054,86 @@ mod tests {
                 reason.contains("can_equip") && reason.contains("prepare_can_equip"),
                 "{reason}"
             );
+        });
+    }
+
+    /// The minimal std member a hand-written guest links against.
+    fn subscription_std() -> Vec<u8> {
+        wat::parse_str(r#"(module (@custom "dylink.0" "\01\04\00\00\00\00"))"#).unwrap()
+    }
+
+    /// A guest answering `CALLS` as a current mod and running `body` for every other
+    /// hook, with the given `horizon_layout`.
+    fn subscription_guest(layout: u64, body: &str) -> Vec<u8> {
+        wat::parse_str(format!(
+            r#"(module
+                (@custom "dylink.0" "\01\04\00\00\00\00")
+                (import "env" "memory" (memory 1))
+                (func (export "horizon_layout") (result i64) i64.const {layout})
+                (func (export "horizon_in") (param i32) (result i32) i32.const 512)
+                (func (export "horizon_hook") (param i32) (result i64) {})
+            )"#,
+            crate::calls::answering::<&str>(&[], body),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn undecodable_subscriptions_are_broken_data_not_outdated() {
+        crate::test_stack::on_guest_stack(|| {
+            // Four 0xff bytes: a list length no buffer of that size can hold.
+            let stores = [0xffu8; 4]
+                .iter()
+                .enumerate()
+                .map(|(i, b)| format!("i32.const {} i32.const {b} i32.store8 ", 1024 + i))
+                .collect::<String>();
+            let mut package = package("garbage_subscriptions", "1.0.0", "", 'b', "t", "");
+            package.module = subscription_guest(
+                *mod_api::wire::LAYOUT,
+                &format!("{stores} i64.const {}", (1024u64 << 32) | 4),
+            );
+            let loaded = load(&subscription_std(), vec![package]);
+            assert!(loaded.mods.is_empty());
+            assert_eq!(loaded.refused.len(), 1);
+            assert!(matches!(loaded.refused[0].1, Refusal::Runtime(_)));
+            let reason = loaded.refused[0].1.to_string();
+            assert!(reason.contains("`Hooks::subscribed`"), "{reason}");
+            assert!(reason.contains("broken subscription data"), "{reason}");
+            assert!(!reason.contains("rebuild"), "{reason}");
+        });
+    }
+
+    #[test]
+    fn a_trapping_subscription_call_names_the_call_and_the_trap() {
+        crate::test_stack::on_guest_stack(|| {
+            let mut package = package("trapping_subscriptions", "1.0.0", "", 'c', "t", "");
+            package.module = subscription_guest(*mod_api::wire::LAYOUT, "unreachable");
+            let loaded = load(&subscription_std(), vec![package]);
+            assert!(loaded.mods.is_empty());
+            assert_eq!(loaded.refused.len(), 1);
+            assert!(matches!(loaded.refused[0].1, Refusal::Runtime(_)));
+            let reason = loaded.refused[0].1.to_string();
+            assert!(
+                reason.contains("`Hooks::subscribed` call failed"),
+                "{reason}"
+            );
+            assert!(reason.contains("unreachable"), "{reason}");
+            assert!(!reason.contains("broken subscription data"), "{reason}");
+            assert!(!reason.contains("rebuild"), "{reason}");
+        });
+    }
+
+    #[test]
+    fn a_layout_mismatch_still_advises_rebuilding() {
+        crate::test_stack::on_guest_stack(|| {
+            let mut package = package("outdated_layout", "1.0.0", "", 'd', "t", "");
+            package.module = subscription_guest(*mod_api::wire::LAYOUT ^ 1, "i64.const 0");
+            let loaded = load(&subscription_std(), vec![package]);
+            assert!(loaded.mods.is_empty());
+            assert_eq!(loaded.refused.len(), 1);
+            assert!(matches!(loaded.refused[0].1, Refusal::Layout { .. }));
+            let reason = loaded.refused[0].1.to_string();
+            assert!(reason.contains("rebuild it"), "{reason}");
         });
     }
 
