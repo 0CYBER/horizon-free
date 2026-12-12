@@ -32,6 +32,63 @@ impl OwnProfile {
     }
 }
 
+/// The live tab list for the spectator menu (`PlayerInfo` by UUID), holding
+/// only the fields the lookup reads so it can be passed alongside the menu
+/// while the menu itself is mutably borrowed. A player no longer listed
+/// resolves to `None`; the menu then stands by its frozen member values.
+pub(in crate::game) struct SpectatorLive<'a> {
+    remote: Option<&'a Remote>,
+    downloads: &'a std::cell::RefCell<horizon_client::skins::Downloader>,
+    slots: &'a horizon_client::skins::SkinSlots,
+    atlas: &'a horizon_client::hud::HudAtlas,
+}
+impl horizon_client::spectator_menu::LivePlayers for SpectatorLive<'_> {
+    fn live_player(
+        &self,
+        uuid: u128,
+    ) -> Option<horizon_client::spectator_menu::LivePlayer> {
+        let r = self.remote?;
+        if !r.listed.contains(&uuid) {
+            return None;
+        }
+        let enabled = r.tab_players.get(&uuid)?.game_mode != SPECTATOR;
+        let skin = r
+            .skins
+            .get(&uuid)
+            .cloned()
+            .unwrap_or_else(|| horizon_client::tab_list::default_skin(uuid).to_owned());
+        // `face_skin` for the tab list and spectator menu: the downloaded
+        // skin once it is in the atlas, until then the profile's default.
+        let skin = if (skin.starts_with("skins/") || skin == "horizon/offline_skin")
+            && !skin_resident(self.downloads, self.slots, self.atlas, &skin)
+        {
+            horizon_client::tab_list::default_skin(uuid).to_owned()
+        } else {
+            skin
+        };
+        Some(horizon_client::spectator_menu::LivePlayer { skin, enabled })
+    }
+}
+
+/// Whether a downloaded skin or cape is in the atlas to draw, marking it
+/// drawn; if not (new, or its slot taken), its image is queued for upload
+/// again and it is drawn from the next frame.
+fn skin_resident(
+    downloads: &std::cell::RefCell<horizon_client::skins::Downloader>,
+    slots: &horizon_client::skins::SkinSlots,
+    atlas: &horizon_client::hud::HudAtlas,
+    location: &str,
+) -> bool {
+    let mut downloads = downloads.borrow_mut();
+    if slots.contains(location) && atlas.sprites.contains_key(location) {
+        downloads.drawn(location);
+        true
+    } else {
+        downloads.again(location);
+        false
+    }
+}
+
 impl Game<'_> {
     /// The player list's view of the connection: the listed players (with
     /// their downloaded skins once ready), online mode, and which players
@@ -491,15 +548,29 @@ impl Game<'_> {
     /// drawn; if not (new, or its slot taken), its image is queued for upload
     /// again and it is drawn from the next frame.
     pub(super) fn again_skin_body(&mut self, location: &str) -> bool {
-        let mut downloads = self.skin_downloads.borrow_mut();
         // A slot without its sprite (the atlas was rebuilt, or the upload
         // never happened) counts as missing, so the skin is stored again.
-        if self.skin_slots.contains(location) && self.gui.atlas.sprites.contains_key(location) {
-            downloads.drawn(location);
-            true
-        } else {
-            downloads.again(location);
-            false
+        skin_resident(
+            &self.skin_downloads,
+            &self.skin_slots,
+            &self.gui.atlas,
+            location,
+        )
+    }
+    /// The live tab-list lookup the spectator menu resolves its members
+    /// through, from the caller's own field borrows so it can be passed
+    /// while `spectator_gui` is borrowed mutably; see [`SpectatorLive`].
+    pub(super) fn spectator_live_parts_body<'a>(
+        remote: Option<&'a Remote>,
+        downloads: &'a std::cell::RefCell<horizon_client::skins::Downloader>,
+        slots: &'a horizon_client::skins::SkinSlots,
+        atlas: &'a horizon_client::hud::HudAtlas,
+    ) -> SpectatorLive<'a> {
+        SpectatorLive {
+            remote,
+            downloads,
+            slots,
+            atlas,
         }
     }
     /// A player's skin and model as drawn: the downloaded skin once it is in
