@@ -712,6 +712,28 @@ pub(crate) fn row_menu_after_press(
     Some((id.to_owned(), false))
 }
 
+/// The row menu a press on row `id` leaves open when that same press may first have closed
+/// a menu from outside it: `closed_at` is where the press went down and whose menu it
+/// closed, `press_at` where this row's press went down. A press on the row whose menu just
+/// closed leaves it closed; a press on another row moves the menu there; any other press
+/// (a new one, at another position, or a keyboard click) toggles as
+/// [`row_menu_after_press`] does.
+pub(crate) fn row_menu_after_press_closed(
+    open: Option<(String, bool)>,
+    closed_at: Option<(Point<Pixels>, String)>,
+    press_at: Option<Point<Pixels>>,
+    id: &str,
+) -> Option<(String, bool)> {
+    let closed_owner = closed_at
+        .filter(|(at, _)| press_at.as_ref() == Some(at))
+        .map(|(_, owner)| owner);
+    match closed_owner.as_deref() {
+        Some(owner) if owner == id => None,
+        Some(_) => Some((id.to_owned(), false)),
+        None => row_menu_after_press(open, id),
+    }
+}
+
 pub(crate) fn disabled(b: Stateful<Div>) -> Stateful<Div> {
     b.opacity(theme::DISABLED).cursor_default().tab_stop(false)
 }

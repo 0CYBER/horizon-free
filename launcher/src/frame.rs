@@ -125,6 +125,9 @@ impl Rail {
 #[derive(Clone, Default)]
 pub struct RowMenu {
     pub open: Option<(String, bool)>,
+    /// Where a press outside the open menu went down and whose menu it closed, so the
+    /// row that press lands on can tell a toggle from a move to that row.
+    pub closed_at: Option<(Point<Pixels>, String)>,
     /// Where each row was drawn last, by instance id: the menu opens beside its row.
     pub rows: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
 }
@@ -353,11 +356,19 @@ impl Launcher {
                     )
                     .on_click(cx.listener(
                         move |this, event: &ClickEvent, _, cx| {
-                            if this.closed_by_this_press(event) {
-                                return;
-                            }
-                            this.row_menu.open =
-                                row_menu_after_press(this.row_menu.open.take(), &menu_id);
+                            // Consume the shared close record too, so this press cannot
+                            // swallow a later one at the same position.
+                            this.menu_closed_at = None;
+                            let press_at = match event {
+                                ClickEvent::Mouse(click) => Some(click.down.position),
+                                _ => None,
+                            };
+                            this.row_menu.open = row_menu_after_press_closed(
+                                this.row_menu.open.take(),
+                                this.row_menu.closed_at.take(),
+                                press_at,
+                                &menu_id,
+                            );
                             cx.notify();
                         },
                     )),
@@ -403,13 +414,15 @@ impl Launcher {
                             gpui::MouseButton::Right,
                             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                                 // The open menu's mouse-down-out already closed it on this
-                                // press: reopening here would make the toggle a no-op.
-                                if this.menu_closed_at.take() == Some(event.position) {
-                                    cx.notify();
-                                    return;
-                                }
-                                this.row_menu.open =
-                                    row_menu_after_press(this.row_menu.open.take(), &right_id);
+                                // press: `closed_at` says whose it was, so this row's own
+                                // menu stays closed while another row's opens instead.
+                                this.menu_closed_at = None;
+                                this.row_menu.open = row_menu_after_press_closed(
+                                    this.row_menu.open.take(),
+                                    this.row_menu.closed_at.take(),
+                                    Some(event.position),
+                                    &right_id,
+                                );
                                 cx.notify();
                             }),
                         ),
@@ -1341,7 +1354,11 @@ impl Launcher {
             .id("row-menu")
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.row_menu.open = None;
+                this.row_menu.closed_at = this
+                    .row_menu
+                    .open
+                    .take()
+                    .map(|(owner, _)| (event.position, owner));
                 this.menu_closed_at = Some(event.position);
                 cx.notify();
             }))
