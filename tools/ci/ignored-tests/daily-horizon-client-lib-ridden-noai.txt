@@ -1,0 +1,2 @@
+horizon-client-lib mobs::ai::ridden_tests::a_no_ai_client_moved_mount_only_turns_and_an_unridden_one_stays_put lib daily resources
+horizon-client-lib mobs::ai::ridden_tests::a_no_ai_saddled_mount_turns_and_travels_under_its_rider lib daily resources

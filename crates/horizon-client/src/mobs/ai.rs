@@ -1235,12 +1235,38 @@ fn ai_and_finish_tick(
         // travel, but the motion below 0.003 is still dropped, the blocks'
         // effects still apply (a bubble column's lift, kept for the next
         // tick's move) and pushEntities still runs, so a NoAI mob pushes what
-        // it overlaps (and is pushed back by its own push).
+        // it overlaps (and is pushed back by its own push). A mount its rider
+        // controls is the exception: the ridden step `serverAiStep` runs for
+        // it, and the jump and travel that follow it in `aiStep`, still run
+        // here as they do in an AI mob's tick, so a NoAI saddled mount turns
+        // and moves under its rider — moved by the rider's client, it only
+        // turns and stops, waiting for the client's vehicle moves.
         drop_tiny_motion(m);
+        let ridden = m.alive() && !m.ai.ai_paused && super::equine::controlled(m);
+        if ridden {
+            super::equine::ridden_step(m, w.loop_context);
+        }
         // A mod asked this mob's navigation and move control to run on (`BehaviourFlags::
         // navigation_ticks`): what `serverAiStep` does after the decisions, then the jump and
         // `travel` of `aiStep`, as an AI mob's tick has them, and the same order.
-        if m.behaviour.navigation_ticks && m.alive() && !m.ai.ai_paused {
+        if ridden {
+            m.handle_jumping(w);
+            let input = Vec3::new(
+                f64::from(m.ai.xxa),
+                f64::from(m.ai.yya),
+                f64::from(m.ai.zza),
+            );
+            if super::equine::moved_by_client(m) {
+                // LivingEntity.travelRidden, as in `ai_step`: the rider's
+                // client moves it, so the server only stops it.
+                m.velocity = Vec3::ZERO;
+            } else {
+                m.travel(w, level, input, events);
+                // A fall's hurt (checkFallDamage) teleports at once.
+                hurt_teleports(m, w, events);
+            }
+            m.apply_effects_from_blocks(w, events);
+        } else if m.behaviour.navigation_ticks && m.alive() && !m.ai.ai_paused {
             no_ai_navigation_step(m, w, level, events);
         } else {
             m.apply_effects_from_blocks(w, events);
@@ -5748,19 +5774,24 @@ mod ridden_tests {
     /// #2920: a saddled horse ridden forward, ticked on the server; with
     /// `client` its rider's client moves it (`travelRidden` without
     /// `canSimulateMovement`): it only turns to the rider's look and stops.
-    fn ridden(client: bool) -> Option<Mob> {
+    /// With `no_ai` the horse is summoned NoAI, and with `rider` nobody
+    /// rides it.
+    fn ridden(client: bool, no_ai: bool, rider: bool) -> Option<Mob> {
         let mut out = None;
         with_test_world(&[], |w, types| {
             let kind = std::sync::Arc::new(types.types["minecraft:horse"].clone());
             let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
             m.set_saddle(Some(crate::items::ItemStack::new("minecraft:saddle", 1)));
             m.persistent = true;
-            m.rider = Some(super::super::equine::Rider {
-                forward: 1.0,
-                yaw: 90.0,
-                client,
-                ..Default::default()
-            });
+            m.no_ai = no_ai;
+            if rider {
+                m.rider = Some(super::super::equine::Rider {
+                    forward: 1.0,
+                    yaw: 90.0,
+                    client,
+                    ..Default::default()
+                });
+            }
             let (mut test_level, mut events) = (crate::health::TestLevel::new(0), Vec::new());
             let level = &mut test_level.level();
             for _ in 0..5 {
@@ -5774,16 +5805,49 @@ mod ridden_tests {
     #[test]
     #[ignore = "daily"]
     fn the_server_leaves_a_horse_to_its_riders_client() {
-        let Some(moved) = ridden(false) else {
+        let Some(moved) = ridden(false, false, true) else {
             return;
         };
         // The host's own ride: the horse walks west and falls through the air.
         assert!(moved.position.x < 0.4, "{:?}", moved.position);
         assert!(moved.position.y < 64.0, "{:?}", moved.position);
-        let held = ridden(true).unwrap();
+        let held = ridden(true, false, true).unwrap();
         assert_eq!(held.position, Vec3::new(0.5, 64.0, 0.5));
         assert_eq!(held.velocity, Vec3::ZERO);
         assert_eq!(held.yaw, 90.0, "tickRidden still turns it");
+    }
+
+    /// NoAI skips `serverAiStep`, but a saddled mount its rider controls
+    /// still takes the ridden step and travels under its rider.
+    #[test]
+    #[ignore = "daily"]
+    fn a_no_ai_saddled_mount_turns_and_travels_under_its_rider() {
+        let Some(moved) = ridden(false, true, true) else {
+            return;
+        };
+        assert_eq!(moved.yaw, 90.0, "tickRidden still turns it");
+        // The rider presses forward along yaw 90: the horse walks west.
+        assert!(moved.position.x < 0.4, "{:?}", moved.position);
+    }
+
+    /// A NoAI mount its rider's client moves only turns and stops, waiting
+    /// for the client's vehicle moves; an unridden NoAI mount neither turns
+    /// nor travels.
+    #[test]
+    #[ignore = "daily"]
+    fn a_no_ai_client_moved_mount_only_turns_and_an_unridden_one_stays_put() {
+        let Some(held) = ridden(true, true, true) else {
+            return;
+        };
+        assert_eq!(held.position, Vec3::new(0.5, 64.0, 0.5));
+        assert_eq!(held.velocity, Vec3::ZERO);
+        assert_eq!(held.yaw, 90.0, "tickRidden still turns it");
+        let Some(unridden) = ridden(false, true, false) else {
+            return;
+        };
+        assert_eq!(unridden.position, Vec3::new(0.5, 64.0, 0.5));
+        assert_eq!(unridden.velocity, Vec3::ZERO);
+        assert_eq!(unridden.yaw, 0.0, "no rider to turn it");
     }
 }
 
