@@ -246,6 +246,12 @@ pub trait SpawnerLevel: NaturalLevel {
     fn spawner_blocks_work(&self) -> bool;
     /// `EntityType.byString`: the entity type exists.
     fn entity_exists(&self, id: &str) -> bool;
+    /// The registered dimensions `[width, height]` of a type that is not a
+    /// mob (`EntityType.getDimensions`), for a spawner's spawn box; None when
+    /// the level knows none.
+    fn entity_dimensions(&self, _id: &str) -> Option<[f32; 2]> {
+        None
+    }
     /// Entities of the exact class of `id` whose box meets `bounds`.
     fn count_entities(&self, id: &str, bounds: Aabb) -> usize;
 }

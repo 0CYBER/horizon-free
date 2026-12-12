@@ -1269,6 +1269,9 @@ impl horizon_client::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
     fn entity_exists(&self, id: &str) -> bool {
         self.game.res.mob_types().contains_key(id) || self.game.entity_type_exists(id)
     }
+    fn entity_dimensions(&self, id: &str) -> Option<[f32; 2]> {
+        self.game.registered_entity_dimensions(id)
+    }
     fn count_entities(&self, id: &str, bounds: Aabb) -> usize {
         let mobs = self
             .mobs_near(bounds)

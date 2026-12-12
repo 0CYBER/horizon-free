@@ -129,14 +129,14 @@ impl Game<'_> {
 
     /// Pinned EntityType: player has a null factory; FishingHook has a real
     /// factory, but its type cannot serialize. Registry authority stays shared.
-    pub(super) fn passenger_creatable(&self, tag: &Tag) -> bool {
+    pub(in crate::game) fn passenger_creatable(&self, tag: &Tag) -> bool {
         entity_nbt::kind(tag).is_some_and(|kind| {
             kind != "minecraft:player"
                 && (self.entity_type_exists(&kind) || self.res.mob_types().contains_key(&kind))
         })
     }
 
-    pub(super) fn saved_vehicle_accepts(&self, tag: &Tag) -> bool {
+    pub(in crate::game) fn saved_vehicle_accepts(&self, tag: &Tag) -> bool {
         entity_nbt::kind(tag).is_some_and(|kind| {
             kind != "minecraft:marker" && crate::game::spawner::entity_type_saves(&kind)
         })

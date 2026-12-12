@@ -1,0 +1,4 @@
+horizon-client game::trial_spawner::nonmob_tests::a_trial_spawner_spawns_tracks_and_discards_an_armor_stand lib daily resources
+horizon-client game::trial_spawner::nonmob_tests::a_trial_spawner_spawns_and_tracks_a_boat lib daily resources
+horizon-client game::trial_spawner::nonmob_tests::a_trial_spawner_spawns_and_tracks_primed_tnt lib daily resources
+horizon-client game::trial_spawner::nonmob_tests::a_trial_spawner_still_spawns_a_mob_as_before lib daily resources

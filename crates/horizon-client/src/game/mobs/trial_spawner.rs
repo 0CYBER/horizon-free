@@ -68,20 +68,30 @@ impl TrialSpawnerLevel for GameLevel<'_, '_> {
     }
     fn entity_block(&self, uuid: Uuid) -> Option<[i32; 3]> {
         let (id, _) = self.game.persist.uuids.iter().find(|(_, u)| **u == uuid)?;
-        let m = self.game.mobs.iter().find(|m| m.id == *id)?;
-        (!m.removed && m.alive())
-            .then(|| [m.position.x, m.position.y, m.position.z].map(|v| v.floor() as i32))
+        if let Some(m) = self.game.mobs.iter().find(|m| m.id == *id) {
+            return (!m.removed && m.alive())
+                .then(|| [m.position.x, m.position.y, m.position.z].map(|v| v.floor() as i32));
+        }
+        // Any other family the spawner spawned (a stand, a boat, primed
+        // TNT): `level.getEntity(uuid)` answers for every entity.
+        let at = self.game.target_position(self.game.level_entity(*id as i32)?)?;
+        Some(at.map(|v| v.floor() as i32))
     }
     fn entity_box(&self, uuid: Uuid) -> Option<([f64; 3], f32)> {
         let (id, _) = self.game.persist.uuids.iter().find(|(_, u)| **u == uuid)?;
-        let m = self.game.mobs.iter().find(|m| m.id == *id)?;
-        let b = m.bounds();
-        (!m.removed && m.alive()).then(|| {
-            (
-                [m.position.x, m.position.y, m.position.z],
-                (b.max_position().y - b.min_position().y) as f32,
-            )
-        })
+        if let Some(m) = self.game.mobs.iter().find(|m| m.id == *id) {
+            let b = m.bounds();
+            return (!m.removed && m.alive()).then(|| {
+                (
+                    [m.position.x, m.position.y, m.position.z],
+                    (b.max_position().y - b.min_position().y) as f32,
+                )
+            });
+        }
+        let target = self.game.level_entity(*id as i32)?;
+        let at = self.game.target_position(target)?;
+        let height = self.game.registered_entity_dimensions(&self.game.target_type(target))?[1];
+        Some((at, height))
     }
     fn no_block_collision(&self, block: [i32; 3]) -> bool {
         self.w
@@ -200,7 +210,8 @@ impl Game<'_> {
             let mut spawn = |l: &GameLevel, rng: &mut LevelRandom, r: &SpawnerSpawn| {
                 let added = l.game.plan_spawner_mob(l, r, source, &mut planned, rng)?;
                 let uuid = match planned.last_mut() {
-                    Some(Planned::Loaded(Tag::Compound(tag), _, _)) => {
+                    Some(Planned::Loaded(Tag::Compound(tag), _, _))
+                    | Some(Planned::LoadedEntity(Tag::Compound(tag), _)) => {
                         let tag_uuid =
                             horizon_client::entity_nbt::uuid(&Tag::Compound(tag.clone()));
                         tag_uuid.unwrap_or_else(|| {
@@ -293,14 +304,29 @@ impl Game<'_> {
                 TrialEvent::TrialOmen(uuid) => self.bad_omen_to_trial_omen(uuid),
                 TrialEvent::Discard(uuid) => {
                     let (at, dropped) = {
-                        let id = self.persist.uuids.iter().find(|(_, u)| **u == uuid);
-                        if let Some((id, _)) = id
-                            && let Some(m) = self.mobs.iter_mut().find(|m| m.id == *id)
+                        let id = self
+                            .persist
+                            .uuids
+                            .iter()
+                            .find(|(_, u)| **u == uuid)
+                            .map(|(id, _)| *id);
+                        if let Some(id) = id
+                            && let Some(m) = self.mobs.iter_mut().find(|m| m.id == id)
                         {
+                            // A mob: its preserved equipment drops, as before.
                             let at = m.position;
                             let dropped = horizon_client::mobs::drops::drop_preserved_equipment(m);
                             m.removed = true;
                             (Some(at), dropped)
+                        } else if let Some(id) = id {
+                            // Any other family: the entity leaves its own
+                            // list (no preserved equipment to drop).
+                            let at = self
+                                .level_entity(id as i32)
+                                .and_then(|t| self.target_position(t))
+                                .map(|p| Vec3::new(p[0], p[1], p[2]));
+                            self.take_passenger_entities(&[id], false);
+                            (at, Vec::new())
                         } else {
                             (None, Vec::new())
                         }
@@ -493,5 +519,167 @@ mod omen_tests {
             Some(OmenHolder::Guest(1))
         );
         assert_eq!(omen_holder([0, 0, 0, 3], None, None, guests), None);
+    }
+}
+
+#[cfg(test)]
+mod nonmob_tests {
+    use super::*;
+    use horizon_client::{
+        effects::EffectInstance,
+        mobs::{
+            spawner::{SpawnData, SpawnDataExt},
+            trial_spawner::TrialSpawnerLevel,
+        },
+    };
+
+    const AT: (i32, i32, i32) = (2, 70, 2);
+
+    /// A survival player near the spawner and empty lit chunks around the
+    /// origin, as the trial spawner check tests set up.
+    fn world(game: &mut Game<'_>) {
+        use horizon_client::chunk::Chunk;
+        use std::sync::Arc;
+        game.load_entity_types();
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(0.5, 70.0, 0.5))
+                .unwrap(),
+        );
+        for cx in -2..=4 {
+            for cz in -2..=4 {
+                let mut chunk = Chunk::empty(cx, cz);
+                chunk.lit = true;
+                game.world.chunks.insert((cx, cz), Arc::new(chunk));
+            }
+        }
+    }
+    fn spawner(kind: &str) -> TrialSpawner {
+        let mut entity = horizon_core::nbt::Compound::new();
+        entity.insert("id".into(), Tag::String(kind.into()));
+        TrialSpawner {
+            next_spawn_data: Some(SpawnData::new(entity, None, None)),
+            ..Default::default()
+        }
+    }
+    fn tick(game: &mut Game<'_>, spawner: &mut TrialSpawner) {
+        game.world.random.set_seed(9);
+        game.server_tick_trial_spawner(AT, spawner, TrialState::Active, false)
+            .unwrap();
+    }
+    /// The one tracked uuid and where the level answers it now sits.
+    fn tracked(game: &Game<'_>, spawner: &TrialSpawner) -> (Uuid, [f64; 3], f32) {
+        assert_eq!(spawner.current_mobs.len(), 1, "one tracked spawn");
+        let uuid = spawner.current_mobs[0];
+        let level = game.natural_level();
+        let block = level.entity_block(uuid).expect("tracked alive by uuid");
+        let (at, height) = level.entity_box(uuid).expect("tracked box by uuid");
+        assert_eq!(block, at.map(|v| v.floor() as i32));
+        (uuid, at, height)
+    }
+
+    /// Spawn data naming an armor stand: the stand spawns once, the spawner
+    /// tracks it by uuid, and turning ominous discards it from its list.
+    #[test]
+    #[ignore = "daily"]
+    fn a_trial_spawner_spawns_tracks_and_discards_an_armor_stand() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            world(game);
+            let mut spawner = spawner("minecraft:armor_stand");
+            tick(game, &mut spawner);
+            assert_eq!(game.armor_stands.len(), 1, "the named stand spawns");
+            let stand = game.armor_stands.iter().next().unwrap();
+            let (id, at) = (stand.id, stand.position);
+            assert_eq!(game.persist.uuids.get(&id), spawner.current_mobs.first());
+            let (uuid, tracked_at, height) = tracked(game, &spawner);
+            assert_eq!(tracked_at, [at.x, at.y, at.z]);
+            assert!((height - 1.975).abs() < 1e-6, "stand height {height}");
+            tick(game, &mut spawner);
+            assert_eq!(game.armor_stands.len(), 1, "spawns once");
+            assert_eq!(spawner.total_mobs_spawned, 1);
+
+            // Bad Omen in the detect slot: the spawner turns ominous and
+            // discards what it tracked (`resetAfterBecomingOminous`). Its
+            // block is in place for the state change the tick writes.
+            let block = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:trial_spawner")
+                .unwrap();
+            game.world.set(AT.0, AT.1, AT.2, block).unwrap();
+            game.potions
+                .effects
+                .add(EffectInstance::new("bad_omen", 100, 0));
+            let packed = horizon_core::position::BlockPos::new(AT.0, AT.1, AT.2).pack();
+            game.world.game_time = (20 - packed.rem_euclid(20)) % 20;
+            tick(game, &mut spawner);
+            assert!(game.armor_stands.is_empty(), "discard removes the stand");
+            assert!(spawner.current_mobs.is_empty());
+            let level = game.natural_level();
+            assert_eq!(level.entity_block(uuid), None);
+        });
+    }
+
+    /// Spawn data naming a boat: the boat spawns once and is tracked by uuid.
+    #[test]
+    #[ignore = "daily"]
+    fn a_trial_spawner_spawns_and_tracks_a_boat() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            world(game);
+            let mut spawner = spawner("minecraft:oak_boat");
+            tick(game, &mut spawner);
+            assert_eq!(game.boats.len(), 1, "the named boat spawns");
+            let boat = game.boats.iter().next().unwrap();
+            assert_eq!(&*boat.wood, "oak");
+            let (id, at) = (boat.id, boat.position);
+            assert_eq!(game.persist.uuids.get(&id), spawner.current_mobs.first());
+            let (_, tracked_at, height) = tracked(game, &spawner);
+            assert_eq!(tracked_at, [at.x, at.y, at.z]);
+            assert!((height - 0.5625).abs() < 1e-6, "boat height {height}");
+            tick(game, &mut spawner);
+            assert_eq!(game.boats.len(), 1, "spawns once");
+            assert_eq!(spawner.total_mobs_spawned, 1);
+        });
+    }
+
+    /// Spawn data naming primed TNT: the TNT spawns once, loaded with the
+    /// default fuse, and is tracked by uuid.
+    #[test]
+    #[ignore = "daily"]
+    fn a_trial_spawner_spawns_and_tracks_primed_tnt() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            world(game);
+            let mut spawner = spawner("minecraft:tnt");
+            tick(game, &mut spawner);
+            assert_eq!(game.tnts.len(), 1, "the named primed TNT spawns");
+            let tnt = game.tnts.iter().next().unwrap();
+            assert_eq!(tnt.fuse, 80, "PrimedTnt's default fuse");
+            let (id, at) = (tnt.id, tnt.position);
+            assert_eq!(game.persist.uuids.get(&id), spawner.current_mobs.first());
+            let (_, tracked_at, height) = tracked(game, &spawner);
+            assert_eq!(tracked_at, [at.x, at.y, at.z]);
+            assert!((height - 0.98).abs() < 1e-6, "tnt height {height}");
+            tick(game, &mut spawner);
+            assert_eq!(game.tnts.len(), 1, "spawns once");
+            assert_eq!(spawner.total_mobs_spawned, 1);
+        });
+    }
+
+    /// A mob-table type keeps the mob path: finalized, persistent for a
+    /// trial spawner, and tracked by uuid.
+    #[test]
+    #[ignore = "daily"]
+    fn a_trial_spawner_still_spawns_a_mob_as_before() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            world(game);
+            let mut spawner = spawner("minecraft:sulfur_cube");
+            tick(game, &mut spawner);
+            assert_eq!(game.mobs.len(), 1, "the mob spawns");
+            assert!(game.mobs.iter().next().unwrap().persistent);
+            let _ = tracked(game, &spawner);
+            tick(game, &mut spawner);
+            assert_eq!(game.mobs.len(), 1, "spawns once");
+            assert_eq!(spawner.total_mobs_spawned, 1);
+        });
     }
 }

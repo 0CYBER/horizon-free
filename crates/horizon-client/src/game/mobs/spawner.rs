@@ -36,6 +36,10 @@ pub(super) enum Planned {
     /// A mob loaded from the spawn data (with its passengers) and its
     /// `equipment`; the provisional id its events carry.
     Loaded(Tag, Option<Tag>, u32),
+    /// A non-mob entity loaded from the spawn data (with its passengers);
+    /// the provisional id its events carry. `finalizeSpawn` and `equipment`
+    /// are a mob's alone (`TrialSpawner.spawnMob`, `BaseSpawner`).
+    LoadedEntity(Tag, u32),
 }
 
 /// What the spawner code keeps between ticks.
@@ -163,6 +167,7 @@ impl Game<'_> {
         let mut finalized: Vec<Mob> = Vec::new();
         let mut gears: Vec<Option<Tag>> = Vec::new();
         let mut loads: Vec<(Tag, Option<Tag>, u32)> = Vec::new();
+        let mut entities: Vec<(Tag, u32)> = Vec::new();
         for plan in planned {
             match plan {
                 Planned::Finalized(mob, equipment) => {
@@ -170,6 +175,7 @@ impl Game<'_> {
                     gears.push(equipment);
                 }
                 Planned::Loaded(tag, equipment, key) => loads.push((tag, equipment, key)),
+                Planned::LoadedEntity(tag, key) => entities.push((tag, key)),
             }
         }
         // Real ids for finalizeSpawn's provisional mobs, in spawn order, the
@@ -200,10 +206,58 @@ impl Game<'_> {
                 ids.insert(key, id);
             }
         }
+        for (tag, key) in entities {
+            // `EntityType.loadEntityRecursive` then
+            // `tryAddFreshEntityWithPassengers`, as `/summon` joins every
+            // family: the generic loader after the tick, its root's real id
+            // mapped from the provisional one the spawner's events carry.
+            let kind = horizon_client::entity_nbt::kind(&tag).unwrap_or_default();
+            let from = self.mobs.len();
+            let first = self.next_entity + 1;
+            let deferred = (self.tnts.len(), self.falling.len(), self.rockets.len());
+            let target = self.spawn_entity_from_nbt(tag);
+            self.native_mobs_joined(from, false);
+            let mut real = target.and_then(crate::game::native_entities::target_id);
+            // Roots that take their id as they load (`native_entities::summon`).
+            if kind == "minecraft:tnt" && deferred.0 < self.tnts.len() {
+                real = Some(crate::game::entity_residency::assign_resident_id!(
+                    self.tnts,
+                    deferred.0,
+                    e,
+                    &mut self.next_entity,
+                    None
+                ));
+            } else if kind == "minecraft:falling_block" && deferred.1 < self.falling.len() {
+                real = Some(crate::game::entity_residency::assign_resident_id!(
+                    self.falling,
+                    deferred.1,
+                    f,
+                    &mut self.next_entity,
+                    Some(&f.attachment_lifetime)
+                ));
+            } else if kind == "minecraft:firework_rocket" && deferred.2 < self.rockets.len() {
+                real = Some(crate::game::entity_residency::assign_resident_id!(
+                    self.rockets,
+                    deferred.2,
+                    e,
+                    &mut self.next_entity,
+                    None
+                ));
+            }
+            if real.is_none() {
+                real = self
+                    .level_entity(first as i32)
+                    .and_then(crate::game::native_entities::target_id);
+            }
+            if let Some(id) = real {
+                ids.insert(key, id);
+            }
+        }
         ids
     }
     /// The spawner's `loadEntityRecursive` and `tryAddFreshEntityWithPassengers`:
-    /// the mob it will add (created after the tick) and its box.
+    /// the entity it will add (created after the tick) and its box. A type
+    /// outside the mob table loads as its own family, never finalized.
     pub(super) fn plan_spawner_mob(
         &self,
         l: &super::natural_spawning::GameLevel,
@@ -212,10 +266,10 @@ impl Game<'_> {
         planned: &mut Vec<Planned>,
         random: &mut horizon_core::random::LegacyRandom,
     ) -> Option<SpawnerAdded> {
-        let kind = self.res.mob_types().get(r.id)?.clone();
+        let kind = self.res.mob_types().get(r.id).cloned();
         let [x, y, z] = r.position;
         let at = Vec3::new(x, y, z);
-        let (bounds, key) = if r.finalize {
+        let (bounds, key, mob) = if let Some(kind) = kind.clone().filter(|_| r.finalize) {
             // The mob a listened position check created, else a new one.
             let mut mob = l
                 .take_checked(r.id, r.position, r.yaw)
@@ -262,8 +316,8 @@ impl Game<'_> {
             let bounds = mob.bounds();
             let key = mob.id;
             planned.push(Planned::Finalized(mob, r.equipment.cloned()));
-            (bounds, key)
-        } else {
+            (bounds, key, true)
+        } else if kind.is_some() {
             // A UUID already in the level is refused.
             let mut tag = r.entity.clone();
             if let Some(uuid) = horizon_client::entity_nbt::uuid(&Tag::Compound(tag.clone()))
@@ -299,15 +353,74 @@ impl Game<'_> {
             let bounds = mob.bounds();
             let key = l.provisional_id();
             planned.push(Planned::Loaded(tag, r.equipment.cloned(), key));
-            (bounds, key)
+            (bounds, key, true)
+        } else {
+            // Not a mob: `TrialSpawner.spawnMob` loads any entity type this
+            // way, and only a mob of the stack is finalized, made persistent
+            // or equipped, so none of that happens here. A type outside the
+            // entity registry spawns nothing (`EntityType.by` is empty).
+            if r.id == "minecraft:player" || !self.entity_type_exists(r.id) {
+                return None;
+            }
+            let [width, height] = self
+                .registered_entity_dimensions(r.id)
+                .unwrap_or([1.0, 1.0]);
+            let mut tag = r.entity.clone();
+            let double = |v: f64| Tag::Double(v.to_bits());
+            tag.insert(
+                "Pos".into(),
+                Tag::List(vec![double(x), double(y), double(z)]),
+            );
+            tag.insert(
+                "Rotation".into(),
+                Tag::List(vec![
+                    Tag::Float(r.yaw.to_bits()),
+                    Tag::Float(0f32.to_bits()),
+                ]),
+            );
+            let mut tag = Tag::Compound(tag);
+            // The placement callback reaches every passenger, as above.
+            super::commands::place_summoned(&mut tag, r.position);
+            // Inside the level borrow nothing joins yet: a tree the generic
+            // loader would refuse whole (a UUID already in the level) fails
+            // planning here instead of vanishing after the tick.
+            if self.spawner_tree_uuid_refused(&tag) {
+                return None;
+            }
+            let bounds = horizon_client::mobs::spawn_selection::spawn_box(
+                x, y, z, width, height,
+            );
+            let key = l.provisional_id();
+            planned.push(Planned::LoadedEntity(tag, key));
+            (bounds, key, false)
         };
         l.pending.borrow_mut().push(bounds);
         l.pending_ids.borrow_mut().push((r.id.to_owned(), bounds));
         Some(SpawnerAdded {
             id: key,
             bounds,
-            mob: true,
+            mob,
         })
+    }
+    /// Whether any UUID of the loadable tree `tag` is already held by an
+    /// entity of the level (`summon_tree_uuids`' refusal, read without
+    /// joining): the generic loader refuses the whole tree for it.
+    fn spawner_tree_uuid_refused(&self, tag: &Tag) -> bool {
+        fn walk(game: &Game<'_>, tag: &Tag) -> bool {
+            if game.uuid_admission_refused(horizon_client::entity_nbt::uuid(tag)) {
+                return true;
+            }
+            if !game.saved_vehicle_accepts(tag) {
+                return false;
+            }
+            let Some(Tag::List(list)) = tag.get("Passengers") else {
+                return false;
+            };
+            list.iter()
+                .filter(|p| game.passenger_creatable(p))
+                .any(|p| walk(game, p))
+        }
+        walk(self, tag)
     }
     /// What a spawner's tick or a spawn egg did, shown and sent.
     fn apply_spawner_events(

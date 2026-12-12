@@ -1076,14 +1076,29 @@ impl TrialSpawnerExt for TrialSpawner {
                 [x, y, z]
             }
         };
-        // Entity types Horizon cannot create spawn nothing.
-        let (species, width, height, _) = l.mob_type(&id)?;
-        let spawn_box = spawn_selection::spawn_aabb(species, at[0], at[1], at[2], width, height);
+        // A mob type's species and dimensions, else the registered entity
+        // dimensions: `TrialSpawner.spawnMob` spawns any entity type, with
+        // `getSpawnAABB` from its dimensions.
+        let (species, width, height) = match l.mob_type(&id) {
+            Some((s, w, h, _)) => (Some(s), w, h),
+            None => {
+                let [w, h] = l.entity_dimensions(&id).unwrap_or([1.0, 1.0]);
+                (None, w, h)
+            }
+        };
+        let spawn_box = match species {
+            Some(s) => spawn_selection::spawn_aabb(s, at[0], at[1], at[2], width, height),
+            None => spawn_selection::spawn_box(at[0], at[1], at[2], width, height),
+        };
         if !l.no_collision(spawn_box) || !in_line_of_sight(l, center(pos), at) {
             return None;
         }
         let block = at.map(|v| v.floor() as i32);
-        if !spawn_rules::check_spawn_rules(&id, species, l, Reason::TrialSpawner, random, block) {
+        // `SpawnPlacements.checkSpawnRules`: no entry for a non-mob type, so
+        // it passes (peaceful is `canSpawnInLevel`'s refusal above this).
+        if let Some(s) = species
+            && !spawn_rules::check_spawn_rules(&id, s, l, Reason::TrialSpawner, random, block)
+        {
             return None;
         }
         if let Some(rules) = data.custom_spawn_rules
@@ -1092,39 +1107,36 @@ impl TrialSpawnerExt for TrialSpawner {
             return None;
         }
         let yaw = random.next_float() * 360.0;
-        let placed = spawner::entity_position(species, at);
-        let own = placed.map(|v| v.floor() as i32);
-        let scale = spawner::cube_scale(&id, &data.entity);
-        let bounds = spawn_selection::spawn_box(
-            placed[0],
-            placed[1],
-            placed[2],
-            width * scale,
-            height * scale,
-        );
-        let pending = spawn_selection::Pending {
-            yaw,
-            fresh: data.unconfigured(),
-        };
-        if !spawn_selection::position_ok(l, &id, Reason::TrialSpawner, placed, pending, || {
-            spawn_selection::spawn_obstruction(
-                species,
-                l,
-                bounds,
-                Some(&[]),
-                own[0],
-                own[1],
-                own[2],
-            )
-        }) {
-            return None;
+        let placed = species.map_or(at, |s| spawner::entity_position(s, at));
+        if let Some(s) = species {
+            let own = placed.map(|v| v.floor() as i32);
+            let scale = spawner::cube_scale(&id, &data.entity);
+            let bounds = spawn_selection::spawn_box(
+                placed[0],
+                placed[1],
+                placed[2],
+                width * scale,
+                height * scale,
+            );
+            let pending = spawn_selection::Pending {
+                yaw,
+                fresh: data.unconfigured(),
+            };
+            // `Mob.checkSpawnObstruction`: a mob's alone; a non-mob entity
+            // is added as it loaded.
+            if !spawn_selection::position_ok(l, &id, Reason::TrialSpawner, placed, pending, || {
+                spawn_selection::spawn_obstruction(s, l, bounds, Some(&[]), own[0], own[1], own[2])
+            }) {
+                return None;
+            }
         }
         let request = SpawnerSpawn {
             entity: &data.entity,
             id: &id,
             position: placed,
             yaw,
-            finalize: data.unconfigured(),
+            // `finalizeSpawn` runs only on a mob (`hasNoConfiguration`).
+            finalize: species.is_some() && data.unconfigured(),
             equipment: data.equipment.as_ref(),
             trial: true,
         };
