@@ -4184,6 +4184,121 @@ fn dust_on_a_downward_piston_survives_extend_and_retract() {
 }
 
 #[test]
+fn wire_uses_the_positioned_face_of_an_open_shulker_beside_it() {
+    // `RedstoneWireBlock.getConnectionState` asks the positioned neighbour
+    // whether the face toward the wire is sturdy, not its exported facts:
+    // an open shulker box's facts are a closed full cube, but only its base
+    // plate supports. Facing down, the plate is its top face, which holds
+    // the wire above it, while its west face is the open lid side.
+    let mut w = world!();
+    let wire_pos = BlockPos::new(0, 3, 0);
+    let relative = BlockPos::new(1, 3, 0);
+    let wire = w.id("redstone_wire", &[]);
+    w.put(wire_pos, wire);
+    w.put(BlockPos::new(1, 4, 0), wire);
+    w.put(BlockPos::new(1, 2, 0), w.id("stone", &[]));
+    let east = |w: &mut World<'_>| {
+        let connected =
+            w.f.behaviours
+                .sim(&mut w.level, &mut w.ticks)
+                .wire_connection_state(wire, wire_pos);
+        w.f.registry.state(connected).unwrap().properties["east"].clone()
+    };
+    w.put(relative, w.id("shulker_box", &[("facing", "down")]));
+    w.level.shulker_closed.insert(relative, false);
+    assert_eq!(east(&mut w), "side", "open box: the lid side is not sturdy");
+    w.level.shulker_closed.remove(&relative);
+    assert_eq!(east(&mut w), "up", "a shut box is a full cube");
+    w.put(relative, w.id("stone", &[]));
+    assert_eq!(east(&mut w), "up", "a plain neighbour is unchanged");
+}
+
+#[test]
+fn wire_climbs_beside_a_finishing_piston_base() {
+    // A retracting base is a `moving_piston` until it lands; a wire beside
+    // it asks the positioned block, whose shape while retracting is the
+    // extended base (no full top face here), and once progress reaches 1.0
+    // the finished base supports like the retracted full cube it is about
+    // to place. An extending head at 1.0 likewise sits in its cell, its
+    // front plate face full where the raw `moving_piston` facts say none.
+    let mut w = world!();
+    let relative = BlockPos::new(1, 3, 0);
+    let west_wire = BlockPos::new(0, 3, 0);
+    let east_wire = BlockPos::new(2, 3, 0);
+    let wire = w.id("redstone_wire", &[]);
+    let moving = w.id("moving_piston", &[("facing", "east"), ("type", "normal")]);
+    for pos in [west_wire, east_wire, BlockPos::new(1, 4, 0)] {
+        w.put(pos, wire);
+    }
+    w.put(BlockPos::new(1, 2, 0), w.id("stone", &[]));
+    w.put(relative, moving);
+    let side = |w: &mut World<'_>, pos: BlockPos, direction: &str| {
+        let connected =
+            w.f.behaviours
+                .sim(&mut w.level, &mut w.ticks)
+                .wire_connection_state(wire, pos);
+        w.f.registry.state(connected).unwrap().properties[direction].clone()
+    };
+    let base = w.id("piston", &[("facing", "east"), ("extended", "false")]);
+    for (progress, expected) in [(0.5, "none"), (1.0, "up")] {
+        w.ticks.add_moving_piston(
+            relative,
+            super::pistons::MovingPiston {
+                moved_state: base,
+                direction: Direction::East,
+                extending: false,
+                source: true,
+                progress,
+                progress_o: 0.0,
+                last_ticked: 0,
+                death_ticks: 0,
+                id: 0,
+            },
+        );
+        assert_eq!(
+            side(&mut w, west_wire, "east"),
+            expected,
+            "west wire at progress {progress}"
+        );
+        assert_eq!(
+            side(&mut w, east_wire, "west"),
+            expected,
+            "east wire at progress {progress}"
+        );
+        w.ticks.take_moving_piston(relative);
+    }
+    let head = w.id(
+        "piston_head",
+        &[("facing", "east"), ("short", "false"), ("type", "normal")],
+    );
+    for (progress, sturdy) in [(0.5, false), (1.0, true)] {
+        w.ticks.add_moving_piston(
+            relative,
+            super::pistons::MovingPiston {
+                moved_state: head,
+                direction: Direction::East,
+                extending: true,
+                source: true,
+                progress,
+                progress_o: 0.0,
+                last_ticked: 0,
+                death_ticks: 0,
+                id: 0,
+            },
+        );
+        {
+            let sim = w.b().sim(&mut w.level, &mut w.ticks);
+            assert_eq!(
+                sim.sturdy(relative, Direction::East),
+                sturdy,
+                "extending head at progress {progress}"
+            );
+        }
+        w.ticks.take_moving_piston(relative);
+    }
+}
+
+#[test]
 fn diodes_on_downward_pistons_survive_retraction() {
     // DiodeBlock.canSurviveOn asks `isFaceSturdy(level, pos, UP, RIGID)` of
     // the block below, both in canSurvive and in updateShape with the

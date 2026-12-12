@@ -289,6 +289,25 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
         if self.b.is_block(state, self.b.named.moving_piston)
             && let Some(piston) = self.moving_piston(pos)
         {
+            // A finished source supports like the block it is about to place,
+            // as the non-source case below: at progress 1.0 the extended
+            // progress is 0, so an extending head sits in its cell (its front
+            // plate face is full) and a retracting base is home as its
+            // retracted full cube.
+            if piston.source
+                && piston.progress >= 1.0
+                && ((!piston.extending
+                    && (self.b.is_block(piston.moved_state, self.b.named.piston)
+                        || self
+                            .b
+                            .is_block(piston.moved_state, self.b.named.sticky_piston)))
+                    || (piston.extending
+                        && self
+                            .b
+                            .is_block(piston.moved_state, self.b.named.piston_head)))
+            {
+                return piston.moved_state;
+            }
             // `PistonMovingBlockEntity.getCollisionShape`: only a piston base.
             if piston.source
                 && !piston.extending
