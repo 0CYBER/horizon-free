@@ -3921,6 +3921,164 @@ mod tests {
             "{dropped:?}"
         );
     }
+
+    /// A worldgen fluid tag binds against every registered fluid, not the five
+    /// vanilla ids: a registered mod fluid (source and flowing) survives
+    /// `GeneratorData` loading intact, an unregistered id is dropped with the
+    /// tag builder's warning, and vanilla fluids still resolve.
+    #[test]
+    fn a_worldgen_fluid_tag_binds_against_registered_fluids() {
+        crate::fluid::register_mod_fluid(crate::fluid::ModFluidType {
+            id: "fluidtag:oil".into(),
+            flowing_id: "fluidtag:flowing_oil".into(),
+            bucket: None,
+            rules: crate::fluid::ModFluidRules {
+                tick_delay: 5,
+                drop_off: 1,
+                slope_find_distance: 4,
+                converts_to_source: true,
+            },
+        })
+        .expect("register test mod fluid");
+
+        let dir = TempDirGuard::create("horizon-wg-fluid-tags");
+        let block_specs: [(&str, bool, bool); 6] = [
+            ("minecraft:air", true, false),
+            ("minecraft:stone", false, false),
+            ("minecraft:grass_block", false, false),
+            ("minecraft:mycelium", false, false),
+            ("minecraft:dirt", false, false),
+            ("minecraft:bedrock", false, false),
+        ];
+        let states_json: Vec<Value> = block_specs
+            .iter()
+            .map(|&(name, air, fluid)| serde_json::json!([name, air, fluid, "x", name]))
+            .collect();
+        let defaults_json: serde_json::Map<String, Value> = block_specs
+            .iter()
+            .enumerate()
+            .map(|(i, &(name, _, _))| (name.to_owned(), Value::from(i)))
+            .collect();
+        let facts_bytes = serde_json::to_vec(&serde_json::json!({
+            "states": states_json,
+            "defaults": defaults_json,
+        }))
+        .expect("serialize synthetic block facts");
+        let (registry, _) =
+            BlockRegistry::from_facts_json_bytes(&facts_bytes).expect("build block registry");
+        let registry: &'static BlockRegistry = Box::leak(Box::new(registry));
+
+        let write_json = |rel: &str, value: &Value| {
+            fs::write(
+                dir.path().join(rel),
+                serde_json::to_vec(value).expect("serialize bundle file"),
+            )
+            .expect("write bundle file");
+        };
+        let write_bundle = |rel: &str, entries: &[(&str, Value)]| {
+            let map: serde_json::Map<String, Value> = entries
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        (*k).to_owned(),
+                        Value::String(serde_json::to_string(v).expect("serialize bundle entry")),
+                    )
+                })
+                .collect();
+            write_json(rel, &Value::Object(map));
+        };
+
+        let flags: Vec<(bool, bool)> = block_specs
+            .iter()
+            .map(|&(_, air, fluid)| (air, fluid))
+            .collect();
+        write_json("block_flags.json", &serde_json::json!(flags));
+        write_bundle(
+            "block_tags.json",
+            &[
+                (
+                    "minecraft:blocks_motion_in_heightmap",
+                    serde_json::json!({"values": ["minecraft:stone"]}),
+                ),
+                (
+                    "minecraft:blocks_motion_in_heightmap_no_leaves",
+                    serde_json::json!({"values": ["minecraft:stone"]}),
+                ),
+                (
+                    "minecraft:uncarvable",
+                    serde_json::json!({"values": ["minecraft:bedrock"]}),
+                ),
+            ],
+        );
+        write_bundle("biome_tags.json", &[]);
+        write_bundle("conditions.json", &[]);
+        write_bundle("carvers.json", &[]);
+        write_bundle("noises.json", &[]);
+        write_bundle("densities.json", &[]);
+        write_bundle("rules.json", &[]);
+        write_bundle("settings.json", &[]);
+        write_bundle("world_presets.json", &[]);
+        write_bundle("features.json", &[]);
+        write_bundle("placed_features.json", &[]);
+        write_bundle(
+            "biomes.json",
+            &[(
+                "test:one",
+                serde_json::json!({
+                    "temperature": 0.5,
+                    "downfall": 0.5,
+                    "has_precipitation": true,
+                    "carvers": []
+                }),
+            )],
+        );
+        write_bundle(
+            "fluid_tags.json",
+            &[
+                (
+                    "test:all_fluids",
+                    serde_json::json!({
+                        "values": [
+                            "minecraft:water",
+                            "fluidtag:oil",
+                            "fluidtag:flowing_oil"
+                        ]
+                    }),
+                ),
+                (
+                    "test:gone_fluids",
+                    serde_json::json!({"values": ["fluidtag:gone"]}),
+                ),
+            ],
+        );
+
+        // A pack fluid tag makes the builder drop (not fail on) the
+        // unregistered entry, leaving the warning this load reports.
+        let mut ov = WorldgenOverrides::default();
+        ov.add_tag(
+            "fluid_tags",
+            "test:extra",
+            "file/p",
+            r#"{"values":["minecraft:lava"]}"#.into(),
+        );
+        let data =
+            GeneratorData::load_with(dir.path(), registry, &ov).expect("load synthetic data");
+
+        let resources = data.feature_resources.as_ref().expect("feature resources");
+        assert_eq!(
+            resources.fluid_tags["test:all_fluids"],
+            ["minecraft:water", "fluidtag:oil", "fluidtag:flowing_oil"]
+        );
+        assert_eq!(resources.fluid_tags["test:extra"], ["minecraft:lava"]);
+        assert!(!resources.fluid_tags.contains_key("test:gone_fluids"));
+        assert!(
+            data.warnings()
+                .iter()
+                .any(|w| w.contains("fluid_tags") && w.contains("fluidtag:gone")),
+            "{:?}",
+            data.warnings()
+        );
+    }
     /// A pack's level on a generator nobody registered: opening it is an
     /// error for the caller to report, and the noise levels still build.
     #[test]

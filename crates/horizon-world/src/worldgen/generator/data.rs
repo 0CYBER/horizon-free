@@ -197,14 +197,7 @@ impl GeneratorData {
         )?;
         let fluid_tags = match read_optional_bundle(dir, ov, "fluid_tags")? {
             Some(raw) => build_tags(&raw, ov, "fluid_tags", &mut warnings, |id| {
-                matches!(
-                    id,
-                    "minecraft:water"
-                        | "minecraft:flowing_water"
-                        | "minecraft:lava"
-                        | "minecraft:flowing_lava"
-                        | "minecraft:empty"
-                )
+                crate::fluid::FluidKind::from_name(id).is_some()
             })?,
             None => BTreeMap::new(),
         };
