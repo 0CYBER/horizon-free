@@ -15,7 +15,7 @@ fn release(nightly: Option<&str>) -> (tempfile::TempDir, PublicKey) {
 fn release_in(base: &Path, build: &str, nightly: Option<&str>) -> PublicKey {
     let folder = base.join(format!("sdk-{build}"));
     fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join(SURFACE), r#"{"hash":"ab"}"#).unwrap();
+    fs::write(folder.join(SURFACE), r#"{"schema":2,"hash":"ab"}"#).unwrap();
     // Any archive the unpack reads stands in for the API source and the build data.
     for archive in [API_SOURCE, build_data::ARCHIVE] {
         fs::write(
@@ -80,6 +80,39 @@ fn a_signed_release_is_unpacked_once_and_reused() {
             .name,
         pinned.name
     );
+}
+
+#[test]
+fn a_fetched_sdk_keeps_its_verified_surface_bytes_after_the_file_changes() {
+    let (base, key) = release(None);
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path().join(DIR);
+    let base = Base::Folder(base.path().to_owned());
+    // Fresh fetch: the retained bytes are the verified ones, even once the file on disk is
+    // replaced afterwards.
+    let pinned = fetch(&base, &trusting(key), BUILD, &dir, false).unwrap();
+    assert_eq!(pinned.surface_bytes, br#"{"schema":2,"hash":"ab"}"#);
+    fs::write(dir.join(SURFACE), br#"{"schema":2,"hash":"zz"}"#).unwrap();
+    let surface = crate::uses_table::surface_of(&pinned).unwrap();
+    assert_eq!(surface.hash, "ab");
+    // Parsed once: a second look is the cached value, not a re-read or a re-parse.
+    assert!(std::ptr::eq(
+        surface,
+        crate::uses_table::surface_of(&pinned).unwrap()
+    ));
+    // Kept entry: the bytes retained on the way in are likewise the verified ones, even once
+    // the file is gone.
+    fs::write(dir.join(SURFACE), br#"{"schema":2,"hash":"ab"}"#).unwrap();
+    let gone = Base::Folder(project.path().join("nowhere"));
+    let pinned = fetch(&gone, &trusting(key), BUILD, &dir, false).unwrap();
+    assert_eq!(pinned.surface_bytes, br#"{"schema":2,"hash":"ab"}"#);
+    fs::remove_file(dir.join(SURFACE)).unwrap();
+    let surface = crate::uses_table::surface_of(&pinned).unwrap();
+    assert_eq!(surface.hash, "ab");
+    assert!(std::ptr::eq(
+        surface,
+        crate::uses_table::surface_of(&pinned).unwrap()
+    ));
 }
 
 #[test]

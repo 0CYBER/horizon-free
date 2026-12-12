@@ -21,6 +21,7 @@ use horizon_release_sign::{
     dist::{self, Releases},
     dist_store::{self, Anchor},
 };
+use mod_surface::Surface;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
@@ -57,8 +58,14 @@ pub(crate) struct PinnedSdk {
     /// The form people read: `nightly-2026-11-13 (afe471c)`, or the short sha.
     pub(crate) name: String,
     pub(crate) dir: PathBuf,
-    /// The build's surface export, `surface.json` in `dir`.
+    /// The build's surface export, `surface.json` in `dir`: named for diagnostics; the surface
+    /// itself is read from `surface_bytes`, never reopened after verification.
     pub(crate) surface: PathBuf,
+    /// The verified `surface.json` bytes retained from the fetch (or the kept entry's check),
+    /// bounded by the size the signed index lists for it.
+    pub(crate) surface_bytes: Vec<u8>,
+    /// The surface parsed from `surface_bytes` on first use, and its parse error if it has one.
+    pub(crate) surface_parsed: std::sync::OnceLock<Result<Surface, String>>,
 }
 
 /// The SDK the project at `project` pins, in its `.horizon/sdk/`, fetched first when the folder is
@@ -632,11 +639,12 @@ fn first<T>(
     Err(why)
 }
 
-/// `dir`'s index when its stamp names `build` and the entry still checks under `trust`: its
-/// `sdk.json` still trusted, its surface the one that index lists, and the releases list's pins
-/// for the surface (and, with `api`, the API source) that index's own. The API source in `dir` is
-/// the one that index lists: a fetch swaps the whole entry in.
-fn kept(trust: &Trust, build: &str, dir: &Path, api: bool) -> Option<Index> {
+/// `dir`'s index and verified surface bytes when its stamp names `build` and the entry still
+/// checks under `trust`: its `sdk.json` still trusted, its surface the one that index lists
+/// (read no larger than the size that index lists), and the releases list's pins for the surface
+/// (and, with `api`, the API source) that index's own. The API source in `dir` is the one that
+/// index lists: a fetch swaps the whole entry in.
+fn kept(trust: &Trust, build: &str, dir: &Path, api: bool) -> Option<(Index, Vec<u8>)> {
     let read = |name: &str| fs::read(dir.join(name)).ok();
     if read(STAMP)? != build.as_bytes() {
         return None;
@@ -646,8 +654,15 @@ fn kept(trust: &Trust, build: &str, dir: &Path, api: bool) -> Option<Index> {
     let index = Index::read(&bytes, build).ok()?;
     let listed = (trust.list.as_ref()).and_then(|list| list.tag(&format!("sdk-{build}")));
     agrees(listed, &index, SURFACE).ok()?;
-    index.verify(SURFACE, read(SURFACE)?.as_slice()).ok()?;
-    (!api || agrees(listed, &index, API_SOURCE).is_ok()).then_some(index)
+    let surface_path = dir.join(SURFACE);
+    let surface = capped(
+        fs::File::open(&surface_path).ok()?,
+        &surface_path.display().to_string(),
+        index.asset(SURFACE).ok()?.size,
+    )
+    .ok()?;
+    index.verify(SURFACE, surface.as_slice()).ok()?;
+    (!api || agrees(listed, &index, API_SOURCE).is_ok()).then_some((index, surface))
 }
 
 /// `build`'s verified SDK in `dir`: reused while the entry there still checks under `trust`
@@ -660,35 +675,43 @@ pub(crate) fn fetch(
     dir: &Path,
     api: bool,
 ) -> Result<PinnedSdk, String> {
-    if let Some(index) = kept(trust, build, dir, api) {
-        return Ok(pinned(&index, dir));
+    if let Some((index, surface)) = kept(trust, build, dir, api) {
+        return Ok(pinned(&index, dir, surface));
     }
-    Ok(pinned(&fresh(base, trust, build, dir, api)?, dir))
+    let (index, surface) = fresh(base, trust, build, dir, api)?;
+    Ok(pinned(&index, dir, surface))
 }
 
 /// `build`'s SDK fetched whole into a staging folder of this call's own, checked there, and only
-/// then swapped in for the entry `dir`: the index it verified. Every SDK fetch takes this one path,
-/// and nothing else writes or deletes a cache entry.
-fn fresh(base: &Base, trust: &Trust, build: &str, dir: &Path, api: bool) -> Result<Index, Unread> {
+/// then swapped in for the entry `dir`: the index it verified and its verified surface bytes.
+/// Every SDK fetch takes this one path, and nothing else writes or deletes a cache entry.
+fn fresh(
+    base: &Base,
+    trust: &Trust,
+    build: &str,
+    dir: &Path,
+    api: bool,
+) -> Result<(Index, Vec<u8>), Unread> {
     let staging = claim_staging(dir, build)?;
-    let fetched = fetch_into(base, trust, build, &staging, api).and_then(|index| {
+    let fetched = fetch_into(base, trust, build, &staging, api).and_then(|verified| {
         publish(&staging, dir)?;
-        Ok(index)
+        Ok(verified)
     });
     let _ = fs::remove_dir_all(&staging);
     fetched
 }
 
-/// `build`'s SDK verified into the empty folder `dir`, stamped last: its index. `missing` when
-/// every host answered it has no such release: no `sdk.json` where the releases list pins one, else
-/// no `SHA256SUMS` to fetch it by name.
+/// `build`'s SDK verified into the empty folder `dir`, stamped last: its index and the verified
+/// surface bytes (read no larger than the size that index lists). `missing` when every host
+/// answered it has no such release: no `sdk.json` where the releases list pins one, else no
+/// `SHA256SUMS` to fetch it by name.
 fn fetch_into(
     base: &Base,
     trust: &Trust,
     build: &str,
     dir: &Path,
     api: bool,
-) -> Result<Index, Unread> {
+) -> Result<(Index, Vec<u8>), Unread> {
     let tag = format!("sdk-{build}");
     let hosts = base.hosts(trust);
     let listed = trust.list.as_ref().and_then(|list| list.tag(&tag));
@@ -735,7 +758,7 @@ fn fetch_into(
     }
     write(sdk::INDEX, &bytes)?;
     write(STAMP, build.as_bytes())?;
-    Ok(index)
+    Ok((index, surface))
 }
 
 /// An unlisted SDK's `sdk.json` from `host`, with the `SHA256SUMS` and signature that vouch for it.
@@ -872,7 +895,7 @@ fn unpack(
     })
 }
 
-fn pinned(index: &Index, dir: &Path) -> PinnedSdk {
+fn pinned(index: &Index, dir: &Path, surface_bytes: Vec<u8>) -> PinnedSdk {
     let build = index.build.commit.clone();
     let short = &build[..7];
     PinnedSdk {
@@ -883,6 +906,8 @@ fn pinned(index: &Index, dir: &Path) -> PinnedSdk {
         build,
         dir: dir.to_owned(),
         surface: dir.join(SURFACE),
+        surface_bytes,
+        surface_parsed: std::sync::OnceLock::new(),
     }
 }
 
@@ -1011,8 +1036,8 @@ fn build_data_from(
     // checks under today's roles or releases list ([`kept`]). Otherwise the SDK is fetched again,
     // as any miss is, and the index that fetch verified is the one used.
     let index = match kept(trust, build, &dir, false) {
-        Some(index) => index,
-        None => fresh(base, trust, build, &dir, false).map_err(refused)?,
+        Some((index, _surface)) => index,
+        None => fresh(base, trust, build, &dir, false).map_err(refused)?.0,
     };
     agrees(
         trust

@@ -12,15 +12,15 @@ use mod_surface::{Surface, leaf};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// The surface export a fetched SDK holds.
-pub(crate) fn surface_of(sdk: &PinnedSdk) -> Result<Surface, String> {
-    read_surface(&sdk.surface)
-}
-
-/// A surface file read and checked.
-fn read_surface(path: &Path) -> Result<Surface, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Surface::read(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+/// The surface export a fetched SDK holds: parsed from the verified bytes retained on `sdk` on
+/// first use and cached there, so later calls in the same run never reopen `sdk.surface`.
+pub(crate) fn surface_of(sdk: &PinnedSdk) -> Result<&Surface, String> {
+    match sdk.surface_parsed.get_or_init(|| {
+        Surface::read(&sdk.surface_bytes).map_err(|e| format!("{}: {e}", sdk.surface.display()))
+    }) {
+        Ok(surface) => Ok(surface),
+        Err(e) => Err(e.clone()),
+    }
 }
 
 /// What the scan of a mod folder found.
@@ -153,7 +153,7 @@ pub(crate) fn scan_for_sdk(
         let build_data = crate::sdk_fetch::build_data(root, &sdk.build)?;
         mod_surface::build_data::game_fingerprints(&build_data)?
     };
-    scan_with_game(entry, root, &surface, &game_fingerprints)
+    scan_with_game(entry, root, surface, &game_fingerprints)
 }
 
 /// The Nightly compatibility hint for a native package.
@@ -453,6 +453,8 @@ mod tests {
             name: "nightly-2026-11-13 (afe471c)".into(),
             dir: "sdk".into(),
             surface: "sdk/surface.json".into(),
+            surface_bytes: Vec::new(),
+            surface_parsed: std::sync::OnceLock::new(),
         };
         assert_eq!(
             summary("Greeter", &uses, &sdk),
