@@ -270,21 +270,55 @@ def table_blobs_in_revisions(revisions, range_spec, remember=False):
     return {path for path, blob in candidates if blob in guilty}
 
 
+_HISTORY_CHUNK_SIZE = 64 * 1024
+
+
 def paths_in_repository(history=False, revisions=None):
+    """Distinct non-empty tracked paths: the index, or every path in the selected history.
+
+    History streams through a pipe in bounded chunks: a long history repeats a few thousand
+    paths millions of times, and materialising it whole cost ~1.9 GiB. Only the partial path
+    after the last NUL carries across a chunk boundary; each completed path joins the result
+    set directly, so no caller needs a second copy.
+    """
     if not history:
         result = subprocess.check_output(["git", "ls-files", "-z"])
-        return result.decode("utf-8").split("\0")
+        return {path for path in result.decode("utf-8").split("\0") if path}
     # An empty push (including deletions only) must not fall back to HEAD or --all.
     if revisions is not None and not revisions:
-        return []
+        return set()
     roots = ["--all"] if revisions is None else revisions
     # Include diffs against merge parents so merge-resolution-only artifacts are caught.
     # --no-renames: a rename is listed as a deletion and an addition, so both paths still show, and git skips its
     # rename search on every large merge diff (53 s -> 8 s on main's whole history).
     # Git pushes the stored objects, not the history presented by local replace refs.
-    result = subprocess.check_output(["git", "--no-replace-objects", "log", "--format=", "--name-only",
-                                      "-z", "-m", "--no-renames", *roots, "--"])
-    return [path.lstrip("\n") for path in result.decode("utf-8").split("\0")]
+    found = set()
+    # File-backed stderr cannot fill up and block git while stdout is drained (see table_blobs).
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(["git", "--no-replace-objects", "log", "--format=", "--name-only",
+                                    "-z", "-m", "--no-renames", *roots, "--"],
+                                   stdout=subprocess.PIPE, stderr=errors)
+        try:
+            pending = b""
+            while chunk := process.stdout.read(_HISTORY_CHUNK_SIZE):
+                fields = (pending + chunk).split(b"\0")
+                pending = fields.pop()
+                for field in fields:
+                    path = field.decode("utf-8").lstrip("\n")
+                    if path:
+                        found.add(path)
+            if pending:
+                path = pending.decode("utf-8").lstrip("\n")
+                if path:
+                    found.add(path)
+        finally:
+            process.stdout.close()
+            process.wait()
+        if process.returncode != 0:
+            errors.seek(0)
+            detail = errors.read().decode("utf-8", "replace").strip()
+            raise RuntimeError(f"git log failed: {detail}")
+    return found
 
 
 def pushed_revisions(stream):
@@ -310,7 +344,7 @@ def main():
                  else ["HEAD"] if args.history else None)
     history = args.history or args.pre_push or bool(args.range)
     # Millions of entries in a long history repeat a few thousand paths: judge each path once.
-    rejected = sorted(path for path in set(paths_in_repository(history, revisions)) if path and prohibited(path))
+    rejected = sorted(path for path in paths_in_repository(history, revisions) if path and prohibited(path))
     tables = set()
     if history:
         # History/range/push modes judge only the selected committed objects. The index can hold

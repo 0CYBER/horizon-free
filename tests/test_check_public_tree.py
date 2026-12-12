@@ -1,10 +1,20 @@
 """The public-tree check scans HEAD's history, not every branch's."""
+import importlib.util
+import io
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "tools/check_public_tree.py"
+
+
+def load_check_public_tree():
+    spec = importlib.util.spec_from_file_location("check_public_tree_streaming", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def git(repo, *args):
@@ -55,6 +65,51 @@ class HistoryScopeTests(unittest.TestCase):
             git(directory, "add", "-A")
             git(directory, "commit", "-qm", "other")
             self.assertEqual(check(directory, "--history").returncode, 1)
+
+
+class _FakeProcess:
+    """A stubbed `git log` process: a BytesIO stdout pipe and a fixed exit code."""
+
+    def __init__(self, data, returncode=0):
+        self.stdout = io.BytesIO(data)
+        self.returncode = returncode
+
+    def wait(self):
+        return self.returncode
+
+
+class StreamedHistoryPathsTests(unittest.TestCase):
+    """History paths stream in chunks; only a partial path carries across a boundary."""
+
+    def history_paths(self, data, returncode=0, error=b""):
+        module = load_check_public_tree()
+        self.process = _FakeProcess(data, returncode)
+
+        def popen(command, stdout=None, stderr=None):
+            self.assertEqual(command[:3], ["git", "--no-replace-objects", "log"])
+            if error:
+                stderr.write(error)
+            return self.process
+
+        # 8-byte chunks: the stream below is several chunks long and its paths straddle them.
+        with mock.patch.object(module.subprocess, "Popen", side_effect=popen), \
+                mock.patch.object(module, "_HISTORY_CHUNK_SIZE", 8):
+            return module.paths_in_repository(True, ["HEAD"])
+
+    def test_paths_straddling_chunk_boundaries_are_collected_once(self):
+        data = b"first.txt\0\nsecond-long-path.txt\0first.txt\0\0tail.txt"
+        self.assertEqual(self.history_paths(data), {"first.txt", "second-long-path.txt", "tail.txt"})
+        self.assertTrue(self.process.stdout.closed)
+
+    def test_a_nonzero_exit_raises_with_stderr_and_closes_the_pipe(self):
+        with self.assertRaisesRegex(RuntimeError, "git log failed: fatal: bad revision"):
+            self.history_paths(b"partial.txt\0", returncode=128, error=b"fatal: bad revision\n")
+        self.assertTrue(self.process.stdout.closed)
+
+    def test_invalid_utf8_raises_and_closes_the_pipe(self):
+        with self.assertRaises(UnicodeDecodeError):
+            self.history_paths(b"\xffbad.txt\0")
+        self.assertTrue(self.process.stdout.closed)
 
 
 TABLE = "".join(f'"minecraft:stone.{index}": 1,\n' for index in range(60))
