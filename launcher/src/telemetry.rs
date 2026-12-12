@@ -21,13 +21,13 @@ pub const SWITCHES: [(Kind, &str, &str, &str); 4] = [
         Kind::Perf,
         "Performance statistics",
         "How smoothly Horizon runs on your computer, so slowdowns can be found and fixed.",
-        "After each session: frame-time percentiles and a 14-bucket histogram, tick times, peak memory and startup times, with your machine (OS, CPU and its cores and clocks, memory size, GPU, its memory and driver, drive type, screen size and refresh rate, laptop or desktop, on battery or not) and the settings that change performance.",
+        "After each session: how long it lasted, frame-time percentiles and a 14-bucket histogram, tick times, peak memory and startup times, slow frames of 250 ms or more counted by the step of the frame they spent most of their time in (the step's name, how many such frames, and the longest frame and step times), with your machine (OS, CPU and its cores and clocks, memory size, GPU, its memory and driver, drive type, screen size and refresh rate, laptop or desktop, on battery or not) and the settings that change performance.",
     ),
     (
         Kind::Crash,
         "Crash reports",
         "A short report when the game crashes, so the crash can be fixed.",
-        "When the game crashes: the error, where in Horizon's code it happened, your graphics adapter and settings. No log, no world or server, no user name in paths.",
+        "When the game crashes: the game version, the error (naming the native mod and hook, and a converted package's export and call site, when the crash happened in one), stack lines, the crashing thread, your graphics adapter and render settings, and the full machine record (OS, CPU, memory, GPU, its driver, drive type, screen, laptop or desktop, on battery or not). No log, no world or server, no user name in paths.",
     ),
     (
         Kind::Bug,
@@ -641,6 +641,28 @@ mod tests {
     #[test]
     fn every_kind_has_a_switch() {
         assert!(Kind::ALL.iter().all(|&k| !label(k).is_empty()));
+    }
+
+    /// The help names what the reports hold beyond the summaries: a perf report's slow
+    /// frames by their longest step, and a crash report's stack, thread, version, the
+    /// native mod it names, and the full machine record.
+    #[test]
+    fn the_help_describes_slow_frames_and_the_full_crash_record() {
+        let what = |kind: Kind| SWITCHES.iter().find(|s| s.0 == kind).map_or("", |s| s.3);
+        let perf = what(Kind::Perf);
+        for needle in ["slow frames", "250 ms", "step"] {
+            assert!(perf.contains(needle), "{needle:?} missing from: {perf}");
+        }
+        let crash = what(Kind::Crash);
+        for needle in ["version", "stack", "thread", "native mod", "machine record"] {
+            assert!(crash.contains(needle), "{needle:?} missing from: {crash}");
+        }
+        for assurance in ["No log", "no world or server", "no user name in paths"] {
+            assert!(
+                crash.contains(assurance),
+                "{assurance:?} missing from: {crash}"
+            );
+        }
     }
 
     /// With sending turned off the server can't be asked, so "Delete my data" keeps the install's
