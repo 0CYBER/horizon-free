@@ -2898,7 +2898,7 @@ pub(super) mod tests {
             held.data_mut().custom_name = Some(horizon_core::nbt::Tag::String("kept".into()));
             game.inventory[game.selected] = Some(held.clone());
             game.mobs.push(Mob::new(12, kind.clone(), Vec3::ZERO, 0.0));
-            assert!(game.interact_sulfur_cube(0, &item));
+            assert!(game.interact_sulfur_cube(0, &item).unwrap());
             assert_eq!(game.inventory[game.selected].as_ref().unwrap().count, 2);
             held.count = 1;
             assert_eq!(game.mobs[0].equipment_stacks()[6], Some(held.clone()));

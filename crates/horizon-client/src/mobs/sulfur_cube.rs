@@ -19,8 +19,8 @@ use std::sync::OnceLock;
 // Sulfur cube state (on top of `cube`'s `size`, `counter` jump delay,
 // `flag` aggressive, `flag2` was on ground, `vector[0]` direction):
 // `head` the swallowed block, `counter2` the fuse plus one (0 unprimed),
-// `ints[3]` the pickup timer, `scratch[1]` the sounds pending (1 a fuse just
-// lit, 2 a hit),
+// `ints[3]` the pickup timer, `scratch[1]` the hit sound pending (2, played
+// by `ai_step`; the primed sound is queued in the outbox at once),
 // `scratch[2]` the push sound cooldown, `scratch[3]` from a bucket,
 // `point` the item it is after.
 pub const PICKUP_TIMER: i32 = 100;
@@ -701,23 +701,56 @@ mod burning_arrow_tests {
         }
     }
 
-    /// the arrow's knock, then the fuse lit: the next tick plays
-    /// `entity.tnt.primed`, then the archetype's hit sound.
+    /// `primeTime` plays `entity.tnt.primed` and fires `PRIME_FUSE` as the
+    /// fuse lights; the arrow's knock hit sound is the one deferred to the
+    /// next `ai_step`, so the primed sound comes first and only once.
     #[test]
     #[ignore = "daily"]
     fn a_knock_and_a_lit_fuse_both_sound() {
         let mut test_level = crate::health::TestLevel::new(0);
         let level = &mut test_level.level();
         let mut events = Vec::new();
+        let mut immediate = Vec::new();
         let ran = crate::mobs::world::with_test_world(&[], |w, _| {
             let mut m = cube(Some("minecraft:tnt"));
             m.damage(level, 5.0, Damage::player([2.0, 0.0, 0.0]));
             assert!(burning_arrow_hit(&mut m));
+            // Lit just now: the primed sound and event are already queued,
+            // before any `ai_step` runs.
+            immediate = std::mem::take(&mut m.outbox);
             ai_step(&mut m, w, &mut events);
+            // `ai_step` does not repeat the primed sound.
+            assert!(m.outbox.is_empty(), "nothing deferred: {:?}", m.outbox);
         });
         if !ran {
             return; // needs the prepared 26.3 data
         }
+        let sound_ids = |list: &[MobEvent]| -> Vec<&str> {
+            list.iter()
+                .filter_map(|e| match e {
+                    MobEvent::Sound(id, ..) => Some(*id),
+                    MobEvent::SourcedSound(id, ..) => Some(*id),
+                    _ => None,
+                })
+                .filter(|id| *id == "entity.tnt.primed")
+                .collect()
+        };
+        assert_eq!(sound_ids(&immediate), ["entity.tnt.primed"]);
+        assert_eq!(
+            immediate
+                .iter()
+                .filter(|e| matches!(
+                    e,
+                    MobEvent::GameEvent {
+                        event: "minecraft:prime_fuse",
+                        ..
+                    }
+                ))
+                .count(),
+            1,
+            "one PRIME_FUSE as the fuse lights: {immediate:?}"
+        );
+        let hit = archetype_of("minecraft:tnt").unwrap().hit_sound;
         let sounds: Vec<&str> = events
             .iter()
             .filter_map(|e| match e {
@@ -725,8 +758,60 @@ mod burning_arrow_tests {
                 _ => None,
             })
             .collect();
-        let hit = archetype_of("minecraft:tnt").unwrap().hit_sound;
-        assert_eq!(sounds, ["entity.tnt.primed", hit]);
+        assert_eq!(sounds, [hit], "only the deferred hit sound remains");
+    }
+
+    /// `primeTime`'s sound and event go out at once, once: a silent cube
+    /// plays nothing but still fires `PRIME_FUSE`, a second lighting is
+    /// refused silently, and a knockback after the lighting keeps both its
+    /// own pending hit sound and the priming already queued.
+    #[test]
+    fn priming_sounds_at_once_and_only_once() {
+        fn primed_sounds(m: &Mob) -> usize {
+            m.outbox
+                .iter()
+                .filter(|e| match e {
+                    MobEvent::Sound(id, ..) | MobEvent::SourcedSound(id, ..) => {
+                        *id == "entity.tnt.primed"
+                    }
+                    _ => false,
+                })
+                .count()
+        }
+        fn prime_fuse_events(m: &Mob) -> usize {
+            m.outbox
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        MobEvent::GameEvent {
+                            event: "minecraft:prime_fuse",
+                            ..
+                        }
+                    )
+                })
+                .count()
+        }
+        for silent in [false, true] {
+            let mut m = cube(Some("minecraft:tnt"));
+            m.silent = silent;
+            assert!(prime(&mut m, false), "silent: {silent}");
+            assert_eq!(primed_sounds(&m), usize::from(!silent), "silent: {silent}");
+            assert_eq!(prime_fuse_events(&m), 1, "silent: {silent}");
+            // A knock after the lighting must not clobber the priming: the
+            // queued sound/event stand, and the hit sound joins them pending.
+            assert!(
+                knockback(&mut m, (1.0, 0.0), Some([1.0, 0.0, 0.0]), 4.0, None),
+                "silent: {silent}"
+            );
+            assert_eq!(m.extra.scratch[1] & 2, 2, "hit pending, silent: {silent}");
+            assert_eq!(primed_sounds(&m), usize::from(!silent), "silent: {silent}");
+            assert_eq!(prime_fuse_events(&m), 1, "silent: {silent}");
+            // Lit once: lighting again emits nothing more.
+            assert!(!prime(&mut m, false), "silent: {silent}");
+            assert_eq!(primed_sounds(&m), usize::from(!silent), "silent: {silent}");
+            assert_eq!(prime_fuse_events(&m), 1, "silent: {silent}");
+        }
     }
 
     /// `SulfurCube.ageBoundaryReached` runs only where `AgeableMob.setAge`
@@ -972,7 +1057,21 @@ pub fn prime_with_fuse(m: &mut Mob, imminent: bool, fuse: i32) -> bool {
     };
     m.invulnerable_flag = true;
     m.extra.counter2 = t + 1;
-    m.extra.scratch[1] |= 1;
+    // `primeTime`: `makeSound(TNT_PRIMED)` and `gameEvent(PRIME_FUSE)` at
+    // once, as the fuse lights — not deferred to `ai_step`. `makeSound`
+    // draws the voice pitch even for a silent cube, whose `playSound` then
+    // plays nothing; the game event goes out either way.
+    let pitch = m.voice_pitch();
+    if !m.silent {
+        m.outbox
+            .push(m.played_sound("entity.tnt.primed", super::ai::sound_volume(m), pitch));
+    }
+    m.outbox.push(MobEvent::GameEvent {
+        event: "minecraft:prime_fuse",
+        at: [m.position.x, m.position.y, m.position.z],
+        source: m.id,
+        state: horizon_world::registry::BlockStateId(0),
+    });
     true
 }
 /// `#sulfur_cube_with_block_immune_to`: the damage a cube with a block shrugs off and is only
@@ -1191,8 +1290,9 @@ pub fn knockback(
         m.velocity.y + delta[1],
         m.velocity.z + delta[2],
     );
-    // The hit sound plays on the next tick (no event queue here).
-    m.extra.scratch[1] = 2;
+    // The hit sound plays on the next tick (no event queue here). OR the
+    // bit in: an assignment would drop any other pending sound.
+    m.extra.scratch[1] |= 2;
     // needsSync: the push reaches the other players at once.
     m.needs_sync = true;
     true
@@ -1236,12 +1336,9 @@ pub fn tick_fuse(m: &mut Mob, events: &mut Vec<MobEvent>) {
 /// the timers, a swallowed block's stillness, buoyancy and
 /// facing, growing up, and players pushing it.
 pub fn ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
-    // primeTime's sound, then knockback's: a burning arrow plays both.
-    let pending = m.extra.scratch[1];
-    if pending & 1 != 0 {
-        events.push(MobEvent::Sound("entity.tnt.primed", m.center(), 1.0, 1.0));
-    }
-    if pending & 2 != 0
+    // Knockback's hit sound, deferred to this tick. The primed sound and
+    // `PRIME_FUSE` already went out when the fuse lit (`prime_with_fuse`).
+    if m.extra.scratch[1] & 2 != 0
         && let Some(a) = archetype(m)
     {
         events.push(MobEvent::Sound(a.hit_sound, m.center(), 1.0, 1.0));

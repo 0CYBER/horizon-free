@@ -1662,13 +1662,11 @@ impl Game<'_> {
                 .bool_at(horizon_client::gamerules::vanilla::TNT_EXPLODES)
                 && sulfur_cube::prime(&mut self.mobs[i], false)
             {
-                let m = &mut self.mobs[i];
-                let (at, id) = (m.position, m.id);
-                let mut events = Vec::new();
-                m.voice("entity.tnt.primed", &mut events);
+                // `primeTime` queued its primed sound and `PRIME_FUSE` in
+                // the cube's outbox; run them now, as the dispense lights
+                // the fuse. No second emission of either here.
+                let events = std::mem::take(&mut self.mobs[i].outbox);
                 self.handle_mob_events(events)?;
-                let ctx = self.who_context(Some(horizon_client::mobs::Who::Mob(id)), None);
-                self.post_game_event("minecraft:prime_fuse", [at.x, at.y, at.z], ctx);
             }
             return Ok((self.hurt_and_break(stack, 1), CLICK));
         }
@@ -3258,6 +3256,62 @@ mod tests {
             assert_eq!(
                 game.mobs[0].equipment_stacks()[6],
                 Some(ItemStack::new("minecraft:dirt", 1))
+            );
+        });
+    }
+
+    /// `tryIgniteExplosiveEntities`: a flint-and-steel dispenser lights the
+    /// cube in front of it, and the primed sound plays exactly once — the
+    /// shared `primeTime` emission, with nothing left queued to sound again.
+    #[test]
+    #[ignore = "daily"]
+    fn a_dispenser_primes_a_sulfur_cube_once() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:sulfur_cube")
+                .unwrap()
+                .clone();
+            let mut mob = Mob::new(
+                12,
+                kind,
+                horizon_core::geometry::Vec3::new(1.5, 0.0, 0.5),
+                0.0,
+            );
+            mob.extra.set_body(Some("minecraft:tnt".into()));
+            mob.extra.armor_attributes = game.motion.attributes.create(&mob.kind.id).map(Box::new);
+            sulfur_cube::adopt_body(&mut mob);
+            game.mobs.push(mob);
+            game.audio.capture = Some(Vec::new());
+            let (left, event) = game
+                .dispense_flint_and_steel(
+                    (0, 0, 0),
+                    Direction::East,
+                    ItemStack::new("minecraft:flint_and_steel", 1),
+                )
+                .unwrap();
+            assert_eq!(event, CLICK);
+            assert_eq!(left.map(|s| s.damage), Some(1), "the steel took the wear");
+            let cube = &game.mobs[0];
+            assert!(sulfur_cube::primed(cube), "the fuse is lit");
+            let heard = game.audio.capture.take().unwrap_or_default();
+            assert_eq!(
+                heard
+                    .iter()
+                    .filter(|s| s.event == "minecraft:entity.tnt.primed")
+                    .count(),
+                1,
+                "one primed sound at the dispense: {heard:?}"
+            );
+            assert!(
+                cube.outbox.is_empty(),
+                "nothing queued to sound a second time: {:?}",
+                cube.outbox
             );
         });
     }

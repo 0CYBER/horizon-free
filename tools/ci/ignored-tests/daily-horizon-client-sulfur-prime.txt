@@ -1,0 +1,2 @@
+horizon-client game::dispenser::tests::a_dispenser_primes_a_sulfur_cube_once lib daily resources
+horizon-client game::sulfur_cubes::tests::player_ignition_primes_a_sulfur_cube_at_once lib daily resources

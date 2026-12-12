@@ -115,16 +115,20 @@ impl Game<'_> {
         self.spawn_item(item, at, [0.0, 0.2, 0.0], 10);
     }
     /// `SulfurCube.mobInteract`. Returns whether the click was used.
-    pub(super) fn interact_sulfur_cube(&mut self, index: usize, item: &str) -> bool {
+    pub(super) fn interact_sulfur_cube(
+        &mut self,
+        index: usize,
+        item: &str,
+    ) -> horizon_client::Result<bool> {
         let m = &self.mobs[index];
         if m.species() != Species::SulfurCube || !m.alive() {
-            return false;
+            return Ok(false);
         }
         if m.is_baby() {
             // Slime balls grow a baby up by a tenth (`canAgeUp`: not while an
             // age lock holds it).
             if !m.kind.food.iter().any(|f| f == item) || !horizon_client::mobs::ai::can_age_up(m) {
-                return false;
+                return Ok(false);
             }
             let m = &mut self.mobs[index];
             let secs = (-m.extra.age / 20) as f32 * 0.1;
@@ -132,10 +136,10 @@ impl Game<'_> {
             horizon_client::mobs::ai::age_up(m, secs as i32, false);
             self.consume_held();
             self.sulfur_sound(index, "entity.small_sulfur_cube.eat");
-            return true;
+            return Ok(true);
         }
         if sulfur_cube::primed(m) {
-            return false;
+            return Ok(false);
         }
         let explosive = sulfur_cube::archetype(m).is_some_and(|a| a.explosion.is_some());
         if explosive && matches!(item, "minecraft:flint_and_steel" | "minecraft:fire_charge") {
@@ -146,16 +150,22 @@ impl Game<'_> {
             {
                 let message = Text::translate("block.minecraft.tnt.disabled", &[]);
                 self.send_overlay_message(message);
-                return false;
+                return Ok(false);
             }
-            sulfur_cube::prime(&mut self.mobs[index], false);
+            if sulfur_cube::prime(&mut self.mobs[index], false) {
+                // `primeTime` queued its primed sound and `PRIME_FUSE` in
+                // the cube's outbox; run them now, as the click lights the
+                // fuse, not at the next mob tick's outbox drain.
+                let events = std::mem::take(&mut self.mobs[index].outbox);
+                self.handle_mob_events(events)?;
+            }
             if item == "minecraft:flint_and_steel" {
                 self.damage_held_tool();
             } else {
                 self.consume_held();
             }
             self.award_stat("used", item, 1);
-            return true;
+            return Ok(true);
         }
         if item == "minecraft:shears" && sulfur_cube::has_body(m) {
             // shear: out comes the block, and nothing is swallowed for 5 s.
@@ -177,12 +187,12 @@ impl Game<'_> {
                     &target,
                 );
             }
-            return true;
+            return Ok(true);
         }
         if sulfur_cube::swallowable(m, item) {
             // equipItem: not the same block again; the old one comes out.
             if m.extra.body_id() == Some(item) {
-                return false;
+                return Ok(false);
             }
             self.eject_sulfur_block(index);
             let held = self.held().cloned().map(|s| ItemStack { count: 1, ..s });
@@ -193,13 +203,13 @@ impl Game<'_> {
             let (id, at) = (self.mobs[index].id, self.mobs[index].position);
             let ctx = self.who_context(Some(Who::Mob(id)), None);
             self.post_game_event("minecraft:entity_interact", [at.x, at.y, at.z], ctx);
-            return true;
+            return Ok(true);
         }
         if item == "minecraft:bucket" {
             self.bucket_sulfur_cube(index);
-            return true;
+            return Ok(true);
         }
-        false
+        Ok(false)
     }
     /// `Bucketable.bucketMobPickup` for a sulfur cube
     /// (`SulfurCube.canBePickedUpWithBucket`: an empty bucket), as the water
@@ -464,6 +474,55 @@ mod tests {
         assert_eq!(counts(&dropped), [(6, 1), (7, 2)]);
         // Splitting an item's last one empties it, for `remove_dropped`.
         assert_eq!(split_one(&mut dropped, 6), Some((0, true)));
+    }
+
+    /// `SulfurCube.mobInteract` with flint and steel or a fire charge:
+    /// `primeTime`'s primed sound and `PRIME_FUSE` go out with the click —
+    /// the interact drains the cube's outbox itself, so neither waits for
+    /// the next mob tick's drain.
+    #[test]
+    #[ignore = "daily"]
+    fn player_ignition_primes_a_sulfur_cube_at_once() {
+        use horizon_core::geometry::Vec3;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.creative = false;
+            sulfur_cube::set_tnt_explodes(true);
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:sulfur_cube")
+                .unwrap()
+                .clone();
+            for (id, item) in [(12, "minecraft:flint_and_steel"), (13, "minecraft:fire_charge")] {
+                game.mobs.clear();
+                let mut mob = Mob::new(id, kind.clone(), Vec3::ZERO, 0.0);
+                mob.extra.set_body(Some("minecraft:tnt".into()));
+                mob.extra.armor_attributes =
+                    game.motion.attributes.create(&mob.kind.id).map(Box::new);
+                sulfur_cube::adopt_body(&mut mob);
+                game.mobs.push(mob);
+                game.inventory[game.selected] = Some(ItemStack::new(item, 1));
+                game.audio.capture = Some(Vec::new());
+                assert!(game.interact_sulfur_cube(0, item).unwrap(), "{item}");
+                let cube = &game.mobs[0];
+                assert!(sulfur_cube::primed(cube), "{item}: the fuse is lit");
+                assert!(
+                    cube.outbox.is_empty(),
+                    "{item}: the outbox is drained at once, left {:?}",
+                    cube.outbox
+                );
+                let heard = game.audio.capture.take().unwrap_or_default();
+                assert_eq!(
+                    heard
+                        .iter()
+                        .filter(|s| s.event == "minecraft:entity.tnt.primed")
+                        .count(),
+                    1,
+                    "{item}: one primed sound with the click: {heard:?}"
+                );
+                assert!(!game.interact_sulfur_cube(0, item).unwrap(), "{item}");
+            }
+        });
     }
 }
 
