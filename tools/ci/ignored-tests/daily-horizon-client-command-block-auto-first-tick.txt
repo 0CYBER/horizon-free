@@ -1,0 +1,2 @@
+# A placed command block carrying automatic data schedules and runs its first tick, using prepared vanilla resources.
+horizon-client game::command_blocks::tests::a_placed_automatic_block_carrying_data_runs_on_the_next_tick lib daily resources
