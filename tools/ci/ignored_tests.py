@@ -474,8 +474,10 @@ def bounded_record(record, remaining):
 def failure_diagnostics(output):
     """One record per failed result occurrence, including repeated names across targets.
 
-    Panic contexts use libtest's name model and the first panic for that name.
-    They cannot disambiguate identical names in different targets.
+    Panic contexts use libtest's name model and the latest panic for that name
+    wins within the captured output, so a deliberate caught panic earlier in a
+    test does not hide the panic that actually failed it. They cannot
+    disambiguate identical names in different targets.
     """
     failures = []
     contexts = {}
@@ -531,12 +533,14 @@ def failure_diagnostics(output):
                 failures.append(found[1])
         if found := PANIC.match(line):
             context = []
-            if found[1] not in contexts:
-                if len(contexts) < DIAGNOSTIC_CONTEXTS:
-                    contexts[found[1]] = context
-                else:
-                    skipped_contexts += 1
-                    continue
+            # The latest panic for a name replaces the stored one. Replacing a key
+            # adds no context, so it is not subject to the retention cap; the
+            # per-test and total byte budgets still bound what is printed below.
+            if found[1] in contexts or len(contexts) < DIAGNOSTIC_CONTEXTS:
+                contexts[found[1]] = context
+            else:
+                skipped_contexts += 1
+                continue
             location = re.fullmatch(r"(.+\.rs):(\d+):(\d+)", found[2])
             path = location[1] if location else ""
             if any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in path):

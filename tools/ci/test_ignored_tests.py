@@ -1,4 +1,6 @@
 """Resource-backed test processes receive private, disposable homes."""
+import contextlib
+import io
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -94,6 +96,43 @@ class IgnoredTestsHomeTest(unittest.TestCase):
             self.assertEqual(environments[1]["RUST_MIN_STACK"], "33554432")
             self.assertNotEqual(homes[0], homes[1])
             self.assertTrue(all(not home.parent.exists() for home in homes))
+
+
+class FailureDiagnosticsTest(unittest.TestCase):
+    def test_latest_panic_for_a_name_wins_and_context_cap_still_bounds_new_names(self):
+        path = "crates/fixture/src/lib.rs"
+        locations = {}
+        output = (
+            "test suite::case ... FAILED\n"
+            "test suite::other ... FAILED\n"
+            f"thread 'suite::case' panicked at {path}:1:1:\n"
+            "explicit deliberate panic\n"
+            f"thread 'suite::case' panicked at {path}:3:2:\n"
+            "assertion `left == right` failed\n"
+            " left: PRIVATE\n"
+            " right: PRIVATE\n"
+            f"thread 'suite::other' panicked at {path}:2:1:\n"
+            "attempt to divide by zero\n"
+        )
+        # One retained context: the deliberate panic fills it, so the later
+        # assertion panic for the same name proves replacement is not counted
+        # against the cap, while the new name is still skipped.
+        with patch.object(ignored_tests, "tracked_rust_paths", return_value={path}), \
+                patch.object(ignored_tests, "source_lines", return_value=["", "", ""]), \
+                patch.object(ignored_tests, "DIAGNOSTIC_CONTEXTS", 1), \
+                patch.object(ignored_tests, "_active_budget", None), \
+                patch.object(ignored_tests, "_panic_locations", locations), \
+                contextlib.redirect_stdout(io.StringIO()) as log:
+            ignored_tests.failure_diagnostics(output)
+        shown = log.getvalue()
+        self.assertIn("  failed test: suite::case\n"
+                      f"  panicked at {path}:3:2\n"
+                      "  panic reason: assertion equality failed; payload withheld (resource privacy)\n", shown)
+        self.assertNotIn(f"panicked at {path}:1:1", shown)
+        self.assertNotIn("PRIVATE", shown)
+        self.assertEqual(locations["suite::case"], f"{path}:3:2")
+        self.assertIn("  failed test: suite::other\n  panic context missing from captured output\n", shown)
+        self.assertIn("1 contexts skipped (retention bound)", shown)
 
 
 if __name__ == "__main__":
