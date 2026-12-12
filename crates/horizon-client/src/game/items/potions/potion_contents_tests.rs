@@ -308,6 +308,95 @@ fn a_lingering_cloud_skips_a_spectator() {
     );
 }
 
+/// `AreaEffectCloud.serverTick` takes a victim only when at least one of
+/// its effects `canBeAffected` it: a player none of the cloud's effects can
+/// affect (here a mod denies the cloud's effect for the player) standing in
+/// a lingering cloud takes no victim slot and costs no `radiusOnUse`, while
+/// an affectable mob in the same cloud is dosed and costs it.
+#[test]
+#[ignore = "daily"]
+fn a_lingering_cloud_skips_a_player_no_effect_can_affect() {
+    use mod_api::{EffectApplicable, Hooks, MobEffectApplicableEvent, ModEntry, ServerHost};
+
+    struct DenyPlayer(i32);
+    #[mod_api::__subscriptions]
+    impl Hooks for DenyPlayer {
+        fn mob_effect_applicable(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut MobEffectApplicableEvent,
+        ) -> Option<EffectApplicable> {
+            (event.entity.entity().id() == self.0 as u32).then_some(EffectApplicable::Deny)
+        }
+    }
+
+    let mut resources = None;
+    let mut game = player_game(&mut resources);
+    game.mode = horizon_client::command::args::GameMode::Survival;
+    let stack =
+        ItemStack::new("minecraft:lingering_potion", 1).with_potion("minecraft:night_vision");
+    game.splash(
+        &stack,
+        Vec3::new(0.5, 64.0, 0.5),
+        None,
+        None,
+        0,
+        &PotionOwner::default(),
+        true,
+        Vec3::ZERO,
+    );
+    assert_eq!(game.breath_clouds.len(), 1, "the lingering cloud");
+    let radius = |game: &Game<'_>| game.breath_clouds[0].radius;
+    let shrink = game.breath_clouds[0]
+        .potion
+        .as_ref()
+        .unwrap()
+        .radius_per_tick;
+    let start = radius(&game);
+    let kind = game
+        .res
+        .mob_types()
+        .get("minecraft:zombie")
+        .unwrap()
+        .clone();
+    game.mobs
+        .push(Mob::new(9001, kind, Vec3::new(1.5, 64.0, 0.5), 0.0));
+    let player_id = game.player.as_ref().unwrap().entity_id;
+    let mods: mod_api::Mods = vec![ModEntry::new(
+        "deny-cloud-player",
+        Box::new(DenyPlayer(player_id)),
+    )]
+    .into();
+    // The first dose falls at age 10, the end of the cloud's wait.
+    mod_platform::testing::with_mods(mods, || {
+        for _ in 0..LINGERING_WAIT {
+            game.tick_potion_clouds();
+        }
+    });
+    assert!(
+        game.potions.effects.get("night_vision").is_none(),
+        "the denied player gets no effect"
+    );
+    assert!(
+        game.mobs[0].has_effect(mob_effect_id("night_vision").unwrap()),
+        "the mob is dosed"
+    );
+    let victims = &game.breath_clouds[0].potion.as_ref().unwrap().victims;
+    assert_eq!(victims.len(), 1, "only one victim takes a reapplication slot");
+    assert!(
+        matches!(victims[0].0, Victim::Mob(9001)),
+        "the mob is the victim, not the denied player"
+    );
+    // Age 10 is the cloud's first tick of `radiusPerTick`, and the mob's
+    // dose costs `radiusOnUse`; the denied player costs nothing.
+    let ticked = start + shrink - 0.5;
+    assert!(
+        (radius(&game) - ticked).abs() < 1.0e-4,
+        "only the mob's dose costs radiusOnUse: {} vs {ticked}",
+        radius(&game)
+    );
+}
+
 /// A stack whose `custom_effects` carry `MobEffectInstance.Details`' flags:
 /// `(effect, duration, [(flag, value)])`, each flag a byte as `/give` writes it.
 fn with_flagged_effects(mut stack: ItemStack, effects: &[(&str, i32, &[(&str, i8)])]) -> ItemStack {
