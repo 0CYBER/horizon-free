@@ -51,7 +51,8 @@ pub struct World {
     /// `icon.png`, the picture the game took of it: drawn only through [`icon_picture`].
     pub icon: Option<PathBuf>,
     /// The ids of the mods it was last saved with: the code mods of `fml.LoadingModList`, then the
-    /// content mods of Horizon's `horizon.ContentModList`, as the game writes them.
+    /// content mods of Horizon's `horizon.ContentModList`, as the game writes them, plus any
+    /// recorded only in the backup `level.dat_old`, deduplicated in first-seen order.
     pub mods: Vec<String>,
 }
 
@@ -167,16 +168,28 @@ fn read(path: &Path) -> Option<World> {
             .filter(|id| !id.is_empty())
             .collect()
     };
-    let mut mods = listed(
-        root.as_ref()
-            .and_then(|r| r.get("fml"))
-            .and_then(|fml| fml.get("LoadingModList")),
-    );
-    mods.extend(listed(
-        root.as_ref()
-            .and_then(|r| r.get("horizon"))
-            .and_then(|horizon| horizon.get("ContentModList")),
-    ));
+    let mods_of = |root: Option<&Tag>| -> Vec<String> {
+        let mut ids = listed(
+            root.and_then(|r| r.get("fml"))
+                .and_then(|fml| fml.get("LoadingModList")),
+        );
+        ids.extend(listed(
+            root.and_then(|r| r.get("horizon"))
+                .and_then(|horizon| horizon.get("ContentModList")),
+        ));
+        ids
+    };
+    let mut mods = mods_of(root.as_ref());
+    // Mods recorded only in the backup level file still count: a world last saved with them was
+    // saved with them however the current save has moved on. Display fields above keep coming
+    // from `level.dat`; a missing or unreadable backup reads as none.
+    if let Some(backup) = level_dat(&path.join("level.dat_old")) {
+        for id in mods_of(Some(&backup)) {
+            if !mods.contains(&id) {
+                mods.push(id);
+            }
+        }
+    }
     Some(World {
         name: text(field("LevelName"))
             .filter(|n| !n.trim().is_empty())
