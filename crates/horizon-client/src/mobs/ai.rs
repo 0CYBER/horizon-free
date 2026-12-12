@@ -2416,7 +2416,7 @@ pub(super) fn play_ambient(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>
     }
     let sound = match m.species() {
         // Warden.getAmbientSound: by anger, silent while roaring or digging.
-        Species::Warden => match super::warden::ambient_sound(m) {
+        Species::Warden => match super::warden::ambient_sound(m, w) {
             Some(sound) => sound,
             None => return,
         },

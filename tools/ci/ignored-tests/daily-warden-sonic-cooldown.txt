@@ -1,0 +1,2 @@
+# `Warden.getTarget` validation reads the prepared vanilla test world (#22275).
+horizon-client-lib mobs::warden::warden_target_tests::an_invulnerable_stored_target_reads_as_none_and_the_slot_survives lib daily resources

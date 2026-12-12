@@ -983,7 +983,8 @@ impl B {
                 };
                 let alive = cx.w.target_info(target).is_some_and(|t| t.alive);
                 let can = warden::can_target(cx.w, m.id, target);
-                let angry = warden::anger_level(m).is_angry();
+                // `WardenAi`'s stop condition asks `getAngerLevel()`.
+                let angry = warden::anger_level_in(m, cx.w).is_angry();
                 if can && alive && angry {
                     return true;
                 }
@@ -1656,6 +1657,83 @@ mod warden_owned_memory_tests {
             }
         });
         assert!(ran, "prepared actual MobWorld prerequisite must run");
+    }
+    /// `MemoryModuleType.SONIC_BOOM_COOLDOWN` is a `Unit` memory with an
+    /// expiry (`SonicBoom.setCooldown`): a warden saved mid-cooldown
+    /// reloads with the cooldown present and its remaining ttl, writes
+    /// the same Unit entry back, and the brain's ticks run it out on
+    /// that schedule.
+    #[test]
+    fn a_saved_sonic_boom_cooldown_reloads_and_expires_on_schedule() {
+        let raw = Tag::compound([
+            ("id", string("minecraft:warden")),
+            ("UUID", Tag::IntArray(vec![29, 0, 0, 1])),
+            ("Pos", doubles(&[2.5, 3.0, 2.5])),
+            ("Motion", doubles(&[0.0; 3])),
+            ("Health", Tag::Float(10f32.to_bits())),
+            (
+                "Brain",
+                Tag::compound([(
+                    "memories",
+                    Tag::compound([("minecraft:sonic_boom_cooldown", entry(Some(3)))]),
+                )]),
+            ),
+        ]);
+        let mut m = mob_from_nbt(&raw, &types(), 94, None).unwrap();
+        let slot = &m
+            .extra
+            .warden
+            .as_ref()
+            .unwrap()
+            .brain
+            .mem
+            .sonic_boom_cooldown;
+        assert!(slot.present(), "the saved cooldown reloads");
+        assert_eq!(slot.ttl(), 3);
+        let saved = mob_to_nbt(&m, [29, 0, 0, 1], None, None, |_| None);
+        assert_eq!(
+            saved
+                .get("Brain")
+                .and_then(|b| b.get("memories"))
+                .and_then(|b| b.get("minecraft:sonic_boom_cooldown")),
+            Some(&entry(Some(3))),
+        );
+        // `MemorySlot.tick`: the ttl counts down, rests at zero for a
+        // tick, and is gone on the next.
+        for expected in [2, 1, 0] {
+            m.extra.warden.as_mut().unwrap().brain.mem.tick();
+            let slot = &m
+                .extra
+                .warden
+                .as_ref()
+                .unwrap()
+                .brain
+                .mem
+                .sonic_boom_cooldown;
+            assert!(slot.present(), "still cooling down at ttl {expected}");
+            assert_eq!(slot.ttl(), expected);
+        }
+        m.extra.warden.as_mut().unwrap().brain.mem.tick();
+        assert!(
+            !m.extra
+                .warden
+                .as_ref()
+                .unwrap()
+                .brain
+                .mem
+                .sonic_boom_cooldown
+                .present(),
+            "the cooldown expires on schedule"
+        );
+        let saved = mob_to_nbt(&m, [29, 0, 0, 1], Some(&raw), None, |_| None);
+        assert!(
+            saved
+                .get("Brain")
+                .and_then(|b| b.get("memories"))
+                .and_then(|b| b.get("minecraft:sonic_boom_cooldown"))
+                .is_none(),
+            "an expired cooldown saves as no memory, not the stale raw one"
+        );
     }
 }
 
