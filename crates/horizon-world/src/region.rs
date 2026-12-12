@@ -357,11 +357,34 @@ fn read_record(
 fn create_folders(names: &mut BTreeSet<PathBuf>, folder: &Path) -> io::Result<()> {
     let mut missing = Vec::new();
     let mut at = folder;
-    while !at.as_os_str().is_empty() && !at.exists() {
-        missing.push(at.to_owned());
-        match at.parent() {
-            Some(parent) => at = parent,
-            None => break,
+    while !at.as_os_str().is_empty() {
+        match fs::symlink_metadata(at) {
+            Ok(meta) if meta.file_type().is_dir() => break,
+            Ok(meta) if meta.file_type().is_symlink() && !missing.is_empty() => {
+                // The world itself may be a link to a selected folder. Once a child folder has
+                // been found, links inside that trusted root are refused by world validation.
+                break;
+            }
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is a symbolic link", at.display()),
+                ));
+            }
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    format!("{} is not a directory", at.display()),
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                missing.push(at.to_owned());
+                match at.parent() {
+                    Some(parent) => at = parent,
+                    None => break,
+                }
+            }
+            Err(e) => return Err(e),
         }
     }
     for folder in missing.into_iter().rev() {
@@ -369,7 +392,10 @@ fn create_folders(names: &mut BTreeSet<PathBuf>, folder: &Path) -> io::Result<()
             Ok(()) => {
                 names.insert(folder);
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && folder.is_dir() => {}
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(&folder)
+                        .is_ok_and(|meta| meta.file_type().is_dir()) => {}
             Err(e) => return Err(e),
         }
     }
@@ -416,11 +442,15 @@ impl RegionFile {
                     uncommitted().remove(&path);
                     file
                 }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => options.open(&path)?,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    horizon_core::no_follow::open(&options, &path)?
+                }
                 Err(e) => return Err(e),
             }
         } else {
-            options.open(&path)?
+            // Chunks are written in place: a region file that is a link is refused, never
+            // written where it points.
+            horizon_core::no_follow::open(&options, &path)?
         };
         Self::from_file(path, Disk::File(file), true)
     }
@@ -579,11 +609,10 @@ impl RegionFile {
         let temporary = directory.join(format!(".c.{}.{}.mcc.tmp", chunk.x, chunk.z));
         let mut data = Vec::with_capacity(sectors * SECTOR);
         if external {
-            let written = File::create(&temporary).and_then(|mut f| {
-                f.write_all(&record.compressed)?;
-                // The region's sync only covers the stub, not this external payload.
-                f.sync_all()
-            });
+            // A link at the temporary's name is replaced, never written through; the rename
+            // then replaces a link at the `.mcc`'s own name.
+            // The region's sync only covers the stub, not this external payload: synced here.
+            let written = horizon_core::no_follow::write(&temporary, &record.compressed, true);
             if let Err(e) = written {
                 let _ = fs::remove_file(&temporary);
                 self.free(start, sectors);
@@ -1306,6 +1335,46 @@ mod tests {
         // The next region's chunk.
         assert!(header.read_chunk(ChunkPos::new(0, 64)).is_err());
         assert!(RegionHeader::read(dir.join("r.5.5.mca")).is_err());
+    }
+
+    /// Links planted in a region folder never take a write outside it: one at
+    /// an oversized chunk's temporary or `.mcc` name is replaced by the chunk's
+    /// file, and a region file that is a link is not opened for writing.
+    #[cfg(unix)]
+    #[test]
+    fn planted_links_do_not_redirect_region_writes() {
+        let dir = scratch_folder();
+        let outside = scratch_folder();
+        for name in ["tmp", "mcc", "mca"] {
+            fs::write(outside.join(name), b"keep").unwrap();
+        }
+        let link = |target: &str, name: &str| {
+            std::os::unix::fs::symlink(outside.join(target), dir.join(name)).unwrap();
+        };
+        link("tmp", ".c.3.4.mcc.tmp");
+        link("mcc", "c.3.4.mcc");
+        let path = dir.join("r.0.0.mca");
+        let big = ChunkRecord {
+            compression: Compression::None,
+            compressed: vec![7; 256 * SECTOR],
+            timestamp: 7,
+        };
+        let mut region = RegionFile::open_writable(&path, true).unwrap();
+        region.write(ChunkPos::new(3, 4), &big).unwrap();
+        region.sync().unwrap();
+        drop(region);
+        let mcc = fs::symlink_metadata(dir.join("c.3.4.mcc")).unwrap();
+        assert!(mcc.is_file());
+        let read = RegionFile::open(&path).unwrap().read(ChunkPos::new(3, 4));
+        assert_eq!(read.unwrap().unwrap().compressed, big.compressed);
+
+        link("mca", "r.1.0.mca");
+        for create in [true, false] {
+            assert!(RegionFile::open_writable(dir.join("r.1.0.mca"), create).is_err());
+        }
+        for name in ["tmp", "mcc", "mca"] {
+            assert_eq!(fs::read(outside.join(name)).unwrap(), b"keep", "{name}");
+        }
     }
 
     /// A chunk's `.mcc` stays while the header on the disk names its stub:

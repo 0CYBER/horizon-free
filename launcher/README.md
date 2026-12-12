@@ -18,7 +18,9 @@ The opening, then Play ([clip](docs/opening.webm)):
   folder, and removes it again. **Import a game build…** takes a `horizon-client` you have (one
   built on your fork's Actions, or the zip holding it) and installs it as `imported-<date>-<sha>`:
   a copy of the selected release or Nightly's folder, game files included, with that program as the
-  game. Imported builds are listed apart as unsigned, and no update replaces them.
+  game. Nothing signed that program, so the launcher asks first and imports it only if you trust it
+  (so does dropping one on the window). Imported builds are listed apart as unsigned, and no update
+  replaces them.
 - **Move data to another drive**: Settings → About → Data folder → Move… copies the launcher's
   installations, downloads and account files, the game's worlds and instances, and managed native
   build data to an empty folder. Close games and servers and wait for active jobs first. The launcher

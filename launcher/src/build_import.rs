@@ -6,8 +6,11 @@
 //! research-lock.json, preparer sources and prepared resources) with the picked program in
 //! place of that version's own, as a native build is (`native_mods::install`).
 //!
-//! Nothing signed it: the Versions page says so. Its tag (`imported-<date>-<sha>`) is no
-//! release's, so no update replaces it, prunes it or moves the selection off it.
+//! Nothing signed it, so every import needs the player's explicit trust (`import`'s
+//! `trust_unsigned`): `import-build --trust-unsigned`, or the window's question before it imports
+//! a picked or dropped build. Agents get no tool for it, and the Versions page says it is
+//! unsigned. Its tag (`imported-<date>-<sha>`) is no release's, so no update replaces it, prunes
+//! it or moves the selection off it.
 
 use crate::backend::{self, CLIENT};
 use crate::i18n::{tr, trf};
@@ -94,16 +97,30 @@ fn base_for(
 /// Installs the game program at `path` (or the one inside an archive there) as a new version on
 /// the game files of `requested` (default: [`base_for`]), prepared from another version where it
 /// can be, and uses it for the selected Horizon instance. Importing the same program again uses
-/// the version it made before.
-pub fn import(path: &Path, requested: Option<&str>) -> Result<String, String> {
-    import_for(path, requested, &crate::instances::selected())
+/// the version it made before. Refused before anything is read unless the player said they trust
+/// the build (`trust_unsigned`), as a developer installation is (`developer_install::install`).
+pub fn import(
+    path: &Path,
+    requested: Option<&str>,
+    trust_unsigned: bool,
+) -> Result<String, String> {
+    import_for(
+        path,
+        requested,
+        &crate::instances::selected(),
+        trust_unsigned,
+    )
 }
 
 pub fn import_for(
     path: &Path,
     requested: Option<&str>,
     instance: &crate::instances::Instance,
+    trust_unsigned: bool,
 ) -> Result<String, String> {
+    if !trust_unsigned {
+        return Err(tr("An imported build is unsigned: Horizon can't check where it came from. If you trust it, pass --trust-unsigned.").into());
+    }
     let file = path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),

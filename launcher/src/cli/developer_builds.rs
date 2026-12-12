@@ -36,10 +36,7 @@ pub(super) fn import(
     trust_unsigned: bool,
     as_json: bool,
 ) -> Result<(), String> {
-    if !trust_unsigned {
-        return Err(tr("An imported build is unsigned: Horizon can't check where it came from. If you trust it, pass --trust-unsigned.").into());
-    }
-    let tag = build_import::import(path, version)?;
+    let tag = build_import::import(path, version, trust_unsigned)?;
     let prepared = backend::check_prepared(&tag);
     if as_json {
         super::json(serde_json::json!({ "imported": tag, "prepared": prepared }));

@@ -163,12 +163,16 @@ impl Installed {
         Self::load(home)?;
         let path = home.join(MANIFEST);
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        let part = tempfile::NamedTempFile::new_in(home)
+        let mut part = tempfile::Builder::new()
+            .prefix(&format!(".{MANIFEST}."))
+            .suffix(".part")
+            .tempfile_in(home)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        fs::write(part.path(), bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::io::Write::write_all(&mut part, &bytes)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         part.persist(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(())
+            .map(|_| ())
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     pub fn find(&self, source: SourceId, project: &str) -> Option<&Entry> {
@@ -653,14 +657,21 @@ pub fn install_datapack(
     if project.kind != Kind::DataPack && !project.loaders.iter().any(|l| l == "datapack") {
         return Err(format!("{} isn't a data pack.", project.title));
     }
-    let folder = std::env::temp_dir().join(format!(
-        "horizon-launcher-datapack-{}-{}",
-        std::process::id(),
-        project.id
-    ));
+    // A new private folder of its own, removed when dropped: a fixed name in the shared temp
+    // folder could be made beforehand by another user of the computer, who could then swap the
+    // checked file before it is copied into the world.
+    let mut staging = tempfile::Builder::new();
+    staging.prefix("horizon-launcher-datapack-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        staging.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let staged = staging.tempdir().map_err(|e| e.to_string())?;
+    let folder = staged.path();
     // The registry's are checked against its index (signature, `pack.mcmeta` and `data/`).
     let fetched = match project.source {
-        SourceId::Horizon => super::horizon::fetch_datapack(project, &folder, progress),
+        SourceId::Horizon => super::horizon::fetch_datapack(project, folder, progress),
         _ => {
             let versions = source.versions(project)?;
             let version = pick(Kind::DataPack, &versions, everything).ok_or_else(|| {
@@ -677,11 +688,11 @@ pub fn install_datapack(
             })?;
             let file = version.file().expect("pick keeps versions with a file");
             source
-                .fetch(file, &folder, progress)
+                .fetch(file, folder, progress)
                 .map(|zip| (zip, version.number.clone()))
         }
     };
-    let result = fetched.and_then(|(zip, number)| {
+    fetched.and_then(|(zip, number)| {
         let coverage = crate::datapacks::coverage(&zip)?;
         if coverage.read.is_empty() {
             return Err(crate::i18n::trf(
@@ -695,9 +706,7 @@ pub fn install_datapack(
             number,
             coverage,
         })
-    });
-    let _ = fs::remove_dir_all(&folder);
-    result
+    })
 }
 
 #[cfg(test)]

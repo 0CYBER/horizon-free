@@ -300,12 +300,29 @@ impl Launcher {
                 Msg::DiskUse(disk) => self.disk = disk,
                 Msg::Storage(result) => self.storage_arrived(result),
                 Msg::Imported(result) => {
+                    let dropped_route = self.active_build_import_route.take();
+                    let dropped = dropped_route.is_some_and(|route| route.dropped);
                     self.importing_build = false;
                     self.installed = backend::installed();
                     match result {
                         // Import already used the build for the selected instance on disk.
-                        Ok(_) => self.reload_instances(),
+                        Ok(tag) => {
+                            self.reload_instances();
+                            if dropped {
+                                self.importing.note = Some(Ok(trf(
+                                    "Imported build {version}.",
+                                    &[("version", &tag)],
+                                )));
+                            }
+                        }
+                        Err(e) if dropped => self.importing.note = Some(Err(e)),
                         Err(e) => self.import_error = Some(e),
+                    }
+                    if let Some(route) = dropped_route.filter(|route| route.dropped) {
+                        self.build_import_origin = Some(route.origin);
+                        self.build_import_dropped = true;
+                    } else {
+                        self.clear_build_import_notice();
                     }
                 }
                 Msg::Pruned(gone) => {
@@ -428,7 +445,11 @@ impl Launcher {
                             .selected_instance()
                             .is_some_and(|i| Some(&i.id) == wanted.as_ref() && i.version == built);
                     if play_now {
-                        self.play();
+                        if self.pending_build_import.is_some() {
+                            self.deferred_play_after_build = wanted.zip(built);
+                        } else {
+                            self.play();
+                        }
                     }
                 }
                 Msg::LauncherProgress(p) => {

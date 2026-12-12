@@ -7,6 +7,7 @@
 //! shared pin, patch applier and identity contract for source builds and delivery canaries.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -60,7 +61,24 @@ pub fn apply(root: &Path, patch: &str) -> Result<(), String> {
         {
             return Err(format!("{path}: the patch names a path outside its root"));
         }
-        let file = root.join(path);
+        // A source tree can hold links: the file and every folder between it and `root` must be
+        // real ones, so the patch neither reads nor writes outside `root`.
+        let relative = Path::new(path);
+        let mut file = root.to_path_buf();
+        let mut components = relative.components().peekable();
+        while let Some(part) = components.next() {
+            file.push(part);
+            match fs::symlink_metadata(&file) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(format!("{path}: the patch names a linked path"));
+                }
+                Ok(meta) if components.peek().is_some() && !meta.is_dir() => {
+                    return Err(format!("{path}: the patch path is not a directory"));
+                }
+                Ok(_) | Err(_) => {}
+            }
+        }
+        horizon_core::no_follow::check_parents(&file, root).map_err(|e| format!("{path}: {e}"))?;
         let text = fs::read_to_string(&file).map_err(|e| format!("{path}: {e}"))?;
         let old: Vec<&str> = text.lines().collect();
         let mut new: Vec<String> = Vec::new();
@@ -108,8 +126,14 @@ pub fn apply(root: &Path, patch: &str) -> Result<(), String> {
     if changed.is_empty() {
         return Err("the patch changes no file".into());
     }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).truncate(true);
     for (file, text) in changed {
-        fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+        horizon_core::no_follow::check_parents(&file, root)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        horizon_core::no_follow::open(&options, &file)
+            .and_then(|mut out| out.write_all(text.as_bytes()))
+            .map_err(|e| format!("{}: {e}", file.display()))?;
     }
     Ok(())
 }
@@ -143,6 +167,32 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("src/lib.rs")).unwrap(),
             "one\ntwo\nthree, narrowed\nthree and a half\nfour\nfive\n"
+        );
+    }
+
+    /// A source file that is a link, or sits in a linked folder, is refused: the file it names
+    /// keeps its bytes.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_source_is_refused_and_its_target_left_alone() {
+        let outside = tree("one\ntwo\nthree\nfour\n");
+        let linked_file = tempfile::tempdir().unwrap();
+        fs::create_dir_all(linked_file.path().join("src")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("src/lib.rs"),
+            linked_file.path().join("src/lib.rs"),
+        )
+        .unwrap();
+        let linked_folder = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path().join("src"), linked_folder.path().join("src"))
+            .unwrap();
+        for root in [linked_file.path(), linked_folder.path()] {
+            let why = apply(root, DIFF).unwrap_err();
+            assert!(why.contains("linked path"), "{why}");
+        }
+        assert_eq!(
+            fs::read_to_string(outside.path().join("src/lib.rs")).unwrap(),
+            "one\ntwo\nthree\nfour\n"
         );
     }
 

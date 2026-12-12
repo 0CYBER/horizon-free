@@ -119,6 +119,27 @@ fn home(name: &str) -> PathBuf {
     dir
 }
 
+/// Manifest staging does not use predictable names that a planted link can occupy.
+#[cfg(unix)]
+#[test]
+fn manifest_save_does_not_write_through_predictable_part_names() {
+    let home = home("manifest-links");
+    let outside = home.join("outside");
+    fs::write(&outside, b"keep").unwrap();
+    for id in 0..1024 {
+        std::os::unix::fs::symlink(
+            &outside,
+            home.join(format!(".{MANIFEST}.{}-{id}.part", std::process::id())),
+        )
+        .unwrap();
+    }
+
+    Installed::default().save(&home).unwrap();
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
+    assert!(home.join(MANIFEST).is_file());
+    fs::remove_dir_all(&home).unwrap();
+}
+
 const NONE: &dyn Fn(&str, f32) = &|_, _| {};
 
 #[test]

@@ -3259,16 +3259,15 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
                         pack.slug
                     );
                 }
-                // A game build is its own command: it installs a version
-                // rather than touching an instance, and takes a `--version` to
-                // say which release's game files it plays with.
+                // A game build is its own command: nothing signed it, so only
+                // `import-build --trust-unsigned` installs one. This command is
+                // also the agents' `instance_import` tool, which must never
+                // trust a program for the player.
                 Dropped::Build => {
-                    let tag = horizon_launcher::build_import::import(&file, None)?;
-                    if as_json {
-                        json(serde_json::json!({ "version": tag }));
-                    } else {
-                        println!("Imported the build as {tag}, and selected it.");
-                    }
+                    return Err(trf(
+                        "{file} is an unsigned game build: if you trust it, import it with horizon-launcher import-build --trust-unsigned.",
+                        &[("file", &file.display().to_string())],
+                    ));
                 }
                 Dropped::Pack(_) => {
                     let i = match instance {

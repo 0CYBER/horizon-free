@@ -16,7 +16,7 @@ use horizon_core::{
     nbt,
     nbt::{Compound, JavaString, Limits, NamedTag, Tag},
 };
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -106,42 +106,38 @@ pub fn write_dat(path: &Path, tag: &Tag) -> io::Result<()> {
 fn write_via_temporary(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // A sibling written and synced, then renamed over the file: a stop or a
     // full disk leaves the old file whole, never an emptied one.
-    // A linked file is written where the link points, as `fs::write` did.
-    // A dangling link is replaced by the file, at the link's path.
-    let resolved;
-    let path = match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => match fs::canonicalize(path) {
-            Ok(target) => {
-                resolved = target;
-                &resolved
-            }
-            Err(_) => path,
-        },
-        _ => path,
-    };
+    // A link at `path` is replaced by the file, at the link's path, and what
+    // it names is left as it was: a link a downloaded world planted must not
+    // send the write outside it (vanilla's `Util.safeReplaceFile` replaces a
+    // link the same way).
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temporary = path.with_file_name(format!("{name}.horizon-new"));
-    // A stale temporary from a stopped write is ours to replace; anything
-    // else with its name (a link, a folder) makes `create_new` fail.
-    if fs::symlink_metadata(&temporary).is_ok_and(|meta| meta.file_type().is_file()) {
-        fs::remove_file(&temporary)?;
-    }
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    let options = fs::OpenOptions::new();
     // A renamed sibling is created with the default mode; keep the file's own
     // (owner-only, say), as writing in place kept it.
     #[cfg(unix)]
-    if let Ok(meta) = fs::metadata(path) {
-        let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777;
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
-    }
-    let written = options
-        .open(&temporary)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&temporary, path));
+    let options = {
+        let mut options = options;
+        if let Ok(meta) = fs::symlink_metadata(path)
+            && meta.is_file()
+        {
+            let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777;
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+        }
+        options
+    };
+    // A stale temporary from a stopped write, or a link, is replaced; a folder
+    // with its name makes this fail.
+    let written = horizon_core::no_follow::create_with(
+        options,
+        &temporary,
+        temporary.parent().unwrap_or(Path::new(".")),
+    )
+    .and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })
+    .and_then(|()| fs::rename(&temporary, path));
     if let Err(e) = written {
         if fs::symlink_metadata(&temporary).is_ok_and(|meta| meta.file_type().is_file()) {
             let _ = fs::remove_file(&temporary);
@@ -175,6 +171,14 @@ fn resolve(base: &Path, relative: &str) -> PathBuf {
     base.join(relative.trim_start_matches('/'))
 }
 
+fn is_plain_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+}
+
+fn is_plain_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+}
+
 /// `FileFixUtil.moveFile`: nothing when the source is missing, an error when
 /// the target exists.
 fn move_file(base: &Path, from: &str, to: &str) -> io::Result<()> {
@@ -202,7 +206,7 @@ fn move_file(base: &Path, from: &str, to: &str) -> io::Result<()> {
 /// `FileFixUtil.deleteFileOrEmptyDirectory`.
 fn delete(base: &Path, relative: &str) -> io::Result<()> {
     let path = resolve(base, relative);
-    if path.is_dir() {
+    if is_plain_dir(&path) {
         let entries: Vec<_> = fs::read_dir(&path)?.collect::<Result<_, _>>()?;
         if entries.len() == 1 && entries[0].file_name() == ".DS_Store" {
             let _ = fs::remove_file(entries[0].path());
@@ -223,7 +227,7 @@ pub(super) fn subdirectories(path: &Path) -> Vec<PathBuf> {
         .map(|r| {
             r.filter_map(Result::ok)
                 .map(|e| e.path())
-                .filter(|p| p.is_dir())
+                .filter(|p| is_plain_dir(p))
                 .collect()
         })
         .unwrap_or_default();
@@ -239,7 +243,7 @@ fn dimensions(base: &Path) -> Vec<PathBuf> {
             .map(|d| base.join("dimensions/minecraft").join(d))
             .to_vec()
     };
-    if !root.exists() {
+    if !is_plain_dir(&root) {
         return defaults();
     }
     let found: Vec<PathBuf> = subdirectories(&root)
@@ -390,7 +394,7 @@ fn fix_4772(base: &Path) -> io::Result<()> {
 
 /// `RegexMove` over the files of a folder.
 fn regex_move(folder: &Path, rename: impl Fn(&str) -> Option<String>) -> io::Result<()> {
-    if !folder.is_dir() {
+    if !is_plain_dir(folder) {
         return Ok(());
     }
     let mut names: Vec<String> = fs::read_dir(folder)?
@@ -769,32 +773,35 @@ pub fn adopt_dimension_saved_data(base: &Path) -> io::Result<Vec<&'static str>> 
     let root = base.join("data/minecraft");
     let overworld = base.join("dimensions/minecraft/overworld/data/minecraft");
     let marker = root.join(ADOPTING_MARKER);
-    let pending: Vec<&'static str> = if marker.is_file() {
+    let pending: Vec<&'static str> = if is_plain_file(&marker) {
         let listed = fs::read_to_string(&marker)?;
         SERVER_SAVED_DATA
             .into_iter()
             .filter(|f| listed.lines().any(|l| l == *f))
             .collect()
     } else {
-        if SERVER_SAVED_DATA.iter().any(|f| root.join(f).is_file()) {
+        if SERVER_SAVED_DATA
+            .iter()
+            .any(|f| is_plain_file(&root.join(f)))
+        {
             return Ok(Vec::new());
         }
         let wanted: Vec<&'static str> = SERVER_SAVED_DATA
             .into_iter()
-            .filter(|f| overworld.join(f).is_file())
+            .filter(|f| is_plain_file(&overworld.join(f)))
             .collect();
         if wanted.is_empty() {
             return Ok(Vec::new());
         }
         fs::create_dir_all(&root)?;
-        fs::write(&marker, wanted.join("\n"))?;
+        horizon_core::no_follow::write(&marker, wanted.join("\n").as_bytes(), false)?;
         wanted
     };
     let resumed = marker_resumed(&root, &pending);
     let mut copied = Vec::new();
     for file in pending {
         let from = overworld.join(file);
-        if root.join(file).is_file() || !from.is_file() {
+        if is_plain_file(&root.join(file)) || !is_plain_file(&from) {
             continue;
         }
         if let Err(e) = adopt_one(&from, &root, file) {
@@ -818,7 +825,7 @@ pub fn adopt_dimension_saved_data(base: &Path) -> io::Result<Vec<&'static str>> 
 /// Whether the root already holds one of the files the marker lists, the sign of a resumed
 /// adoption.
 fn marker_resumed(root: &Path, pending: &[&str]) -> bool {
-    pending.iter().any(|f| root.join(f).is_file())
+    pending.iter().any(|f| is_plain_file(&root.join(f)))
 }
 
 /// Copies one saved data file into the root through a temporary name, so a failed copy never
@@ -826,7 +833,24 @@ fn marker_resumed(root: &Path, pending: &[&str]) -> bool {
 fn adopt_one(from: &Path, root: &Path, file: &str) -> io::Result<()> {
     fs::create_dir_all(root)?;
     let partial = root.join(format!("{file}.adopting"));
-    let copied = fs::copy(from, &partial).and_then(|_| fs::rename(&partial, root.join(file)));
+    // A link at the partial's name is replaced, never copied through.
+    let mut source_options = OpenOptions::new();
+    source_options.read(true);
+    let copied = horizon_core::no_follow::open(&source_options, from)
+        .and_then(|mut source| {
+            let permissions = source.metadata()?.permissions();
+            let options = OpenOptions::new();
+            #[cfg(unix)]
+            let options = {
+                let mut options = options;
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                options
+            };
+            let mut copy = horizon_core::no_follow::create_with(options, &partial, root)?;
+            io::copy(&mut source, &mut copy)?;
+            copy.set_permissions(permissions)
+        })
+        .and_then(|_| fs::rename(&partial, root.join(file)));
     if copied.is_err() {
         let _ = fs::remove_file(&partial);
     }
@@ -886,7 +910,7 @@ fn files_with_suffix(folder: &Path, suffix: &str) -> Vec<PathBuf> {
         .map(|r| {
             r.filter_map(Result::ok)
                 .map(|e| e.path())
-                .filter(|p| p.is_file() && p.to_string_lossy().ends_with(suffix))
+                .filter(|p| is_plain_file(p) && p.to_string_lossy().ends_with(suffix))
                 .collect()
         })
         .unwrap_or_default();
@@ -1295,16 +1319,16 @@ impl Progress<'_> {
 /// `SavedDataStorage.readTagFromDisk` over every known file of a data folder.
 fn saved_data_files(data: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    if !data.is_dir() {
+    if !is_plain_dir(data) {
         return Ok(files);
     }
     let mut stack = vec![data.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir)?.filter_map(Result::ok) {
             let p = entry.path();
-            if p.is_dir() {
+            if is_plain_dir(&p) {
                 stack.push(p);
-            } else if p.to_string_lossy().ends_with(".dat") {
+            } else if is_plain_file(&p) && p.to_string_lossy().ends_with(".dat") {
                 files.push(p);
             }
         }
@@ -2301,11 +2325,11 @@ mod upgrade_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A link at the temporary's name is not written through: the write
-    /// fails, the old file and the link's target stay as they were.
+    /// A link at the temporary's name is not written through: it is replaced,
+    /// the file is written and the link's target stays as it was.
     #[cfg(unix)]
     #[test]
-    fn a_linked_dat_temporary_is_refused() {
+    fn a_linked_dat_temporary_is_replaced_not_written_through() {
         let dir = std::env::temp_dir().join(format!("horizon-dat-link-tmp-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let file = dir.join("level.dat");
@@ -2315,58 +2339,55 @@ mod upgrade_tests {
         std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("level.dat.horizon-new"))
             .unwrap();
 
-        assert!(write_dat(&file, &Tag::compound([("DataVersion", Tag::Int(CURRENT))])).is_err());
-        assert_eq!(read_dat(&file).unwrap(), Some(old));
+        let new = Tag::compound([("DataVersion", Tag::Int(CURRENT))]);
+        write_dat(&file, &new).unwrap();
+        assert_eq!(read_dat(&file).unwrap(), Some(new));
         assert_eq!(fs::read(dir.join("elsewhere")).unwrap(), b"keep");
+        assert!(!dir.join("level.dat.horizon-new").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A linked `.dat` is written where the link points, as before.
+    /// A linked `.dat` is not written where the link points: the file replaces
+    /// the link at its own path, as `Util.safeReplaceFile` does, and the file
+    /// outside is left as it was.
     #[cfg(unix)]
     #[test]
-    fn a_linked_dat_is_written_through() {
+    fn a_linked_dat_is_replaced_not_written_through() {
         let dir = std::env::temp_dir().join(format!("horizon-dat-link-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("real")).unwrap();
-        let real = dir.join("real/level.dat");
-        write_dat(&real, &Tag::compound([("DataVersion", Tag::Int(4000))])).unwrap();
+        fs::create_dir_all(dir.join("outside")).unwrap();
+        let outside = dir.join("outside/level.dat");
+        let before = Tag::compound([("DataVersion", Tag::Int(4000))]);
+        write_dat(&outside, &before).unwrap();
         let link = dir.join("level.dat");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
 
         let new = Tag::compound([("DataVersion", Tag::Int(CURRENT))]);
         write_dat(&link, &new).unwrap();
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(read_dat(&real).unwrap(), Some(new));
+        assert!(fs::symlink_metadata(&link).unwrap().is_file());
+        assert_eq!(read_dat(&link).unwrap(), Some(new));
+        assert_eq!(read_dat(&outside).unwrap(), Some(before));
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A linked stats file is written where the link points, as before: the
-    /// link stays a link and no temporary is left beside it.
+    /// A linked stats file is upgraded into a file at the link's path; the
+    /// file outside is left as it was and no temporary is left beside it.
     #[cfg(unix)]
     #[test]
-    fn a_linked_stats_file_is_written_through() {
+    fn a_linked_stats_file_is_replaced_not_written_through() {
         let dir = std::env::temp_dir().join(format!("horizon-json-link-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("real")).unwrap();
-        let real = dir.join("real/player.json");
+        fs::create_dir_all(dir.join("outside")).unwrap();
+        let outside = dir.join("outside/player.json");
         let before = format!("{{ \"DataVersion\": {CURRENT} }}");
-        fs::write(&real, before.as_bytes()).unwrap();
+        fs::write(&outside, before.as_bytes()).unwrap();
         let link = dir.join("player.json");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
 
         upgrade_json(&link, Ty::Stats).unwrap();
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        let after = fs::read_to_string(&real).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_file());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), before);
+        let after = fs::read_to_string(&link).unwrap();
         assert_ne!(after, before);
         let units: Vec<u16> = after.encode_utf16().collect();
         let parsed = json::parse_lenient(&units).expect("the upgraded file parses");
@@ -2402,6 +2423,50 @@ mod upgrade_tests {
         write_dat(&file, &Tag::compound([("Payload", payload())])).unwrap();
         assert!(whole(&read_dat(&file).unwrap().unwrap()));
         assert!(whole(&read_saved_dat(&file).unwrap().unwrap()));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// File discovery never follows links planted in a world tree.
+    #[cfg(unix)]
+    #[test]
+    fn discovery_ignores_linked_directories_and_files() {
+        let base =
+            std::env::temp_dir().join(format!("horizon-datafix-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let outside = base.join("outside");
+        fs::create_dir_all(outside.join("saved")).unwrap();
+        fs::write(outside.join("region.mca"), b"outside").unwrap();
+        fs::write(outside.join("saved/world.dat"), b"outside").unwrap();
+
+        let dimensions = base.join("dimensions");
+        fs::create_dir_all(&dimensions).unwrap();
+        std::os::unix::fs::symlink(&outside, dimensions.join("linked")).unwrap();
+        assert!(subdirectories(&dimensions).is_empty());
+
+        let region = base.join("region");
+        fs::create_dir_all(&region).unwrap();
+        std::os::unix::fs::symlink(outside.join("region.mca"), region.join("r.0.0.mca")).unwrap();
+        assert!(files_with_suffix(&region, ".mca").is_empty());
+
+        let data = base.join("data");
+        fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(outside.join("saved"), data.join("linked")).unwrap();
+        assert!(saved_data_files(&data).unwrap().is_empty());
+
+        let overworld = base.join("dimensions/minecraft/overworld/data/minecraft");
+        fs::create_dir_all(&overworld).unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("saved/world.dat"),
+            overworld.join("weather.dat"),
+        )
+        .unwrap();
+        assert!(adopt_dimension_saved_data(&base).unwrap().is_empty());
+        assert!(!base.join("data/minecraft/weather.dat").exists());
+        assert_eq!(
+            fs::read(outside.join("saved/world.dat")).unwrap(),
+            b"outside"
+        );
+
         let _ = fs::remove_dir_all(&base);
     }
 }
@@ -2457,6 +2522,29 @@ mod paper_layout_tests {
         assert_eq!(
             seed.get("data").and_then(|d| d.get("seed")),
             Some(&Tag::Long(-4172144997902289642))
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Adoption keeps the source file's permissions when it publishes the copy.
+    #[cfg(unix)]
+    #[test]
+    fn paper_adoption_keeps_source_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = world("permissions");
+        let source = base.join(OVERWORLD).join("weather.dat");
+        write_saved_data(&source, settings(7), 4899).unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o754)).unwrap();
+
+        assert_eq!(adopt_dimension_saved_data(&base).unwrap(), ["weather.dat"]);
+        assert_eq!(
+            fs::metadata(base.join("data/minecraft/weather.dat"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o754
         );
         let _ = fs::remove_dir_all(&base);
     }

@@ -2169,6 +2169,50 @@ fn session_lock_is_exclusive() {
     assert!(super::SessionLock::acquire(&dir).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
+/// Links a downloaded world planted at the names the game writes never take a write outside it:
+/// a linked `session.lock` is refused, and a link at `level.dat_new` (the staged file) or at
+/// `level.dat` itself is replaced by the saved file, as vanilla's `Util.safeReplaceFile` replaces
+/// it.
+#[cfg(unix)]
+#[test]
+fn planted_links_do_not_redirect_world_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (world, outside) = (dir.path().join("world"), dir.path().join("outside"));
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    for name in ["lock", "staged", "level", "durable"] {
+        std::fs::write(outside.join(name), b"keep").unwrap();
+    }
+    let link = |target: &str, name: &str| {
+        std::os::unix::fs::symlink(outside.join(target), world.join(name)).unwrap();
+    };
+    link("lock", "session.lock");
+    assert!(!super::SessionLock::is_locked(&world));
+    assert!(super::SessionLock::acquire(&world).is_err());
+
+    link("staged", "level.dat_new");
+    link("level", "level.dat");
+    let tag = Tag::compound([("n", Tag::Int(1))]);
+    super::write_dat(&world.join("level.dat"), tag.clone()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(world.join("level.dat"))
+            .unwrap()
+            .is_file()
+    );
+    assert_eq!(super::read_dat(&world.join("level.dat")), Some(tag.clone()));
+
+    link("durable", "player.dat_new");
+    super::write_dat_durable(&world.join("player.dat"), tag.clone()).unwrap();
+    assert_eq!(super::read_dat(&world.join("player.dat")), Some(tag));
+    for name in ["lock", "staged", "level", "durable"] {
+        assert_eq!(
+            std::fs::read(outside.join(name)).unwrap(),
+            b"keep",
+            "{name}"
+        );
+    }
+}
+
 /// #749: a copy of the lock's descriptor (a child process spawned on
 /// another thread holds one until it execs) must not keep a released
 /// world locked.

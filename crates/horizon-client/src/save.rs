@@ -279,11 +279,11 @@ impl SessionLock {
     pub fn acquire(world: &Path) -> Result<Self> {
         use std::io::Write;
         fs::create_dir_all(world)?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(world.join("session.lock"))?;
+        // A `session.lock` that is a link (one a downloaded world planted) is refused, not
+        // emptied and written where it points.
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        let mut file = horizon_core::no_follow::open(&options, &world.join("session.lock"))?;
         try_lock(&file)
             .map_err(|_| format!("{} is already open in another instance", world.display()))?;
         file.set_len(0)?;
@@ -295,11 +295,12 @@ impl SessionLock {
     /// A world without the file is not locked; one whose file may not be opened
     /// is.
     pub fn is_locked(world: &Path) -> bool {
-        let file = match fs::OpenOptions::new()
-            .write(true)
-            .open(world.join("session.lock"))
-        {
+        let mut options = fs::OpenOptions::new();
+        options.write(true);
+        let file = match horizon_core::no_follow::open(&options, &world.join("session.lock")) {
             Ok(file) => file,
+            // A symlink (`InvalidInput`) is refused by `acquire` and reported by
+            // `world_management::symlinks`, not misclassified as another running instance.
             Err(e) => return e.kind() == std::io::ErrorKind::PermissionDenied,
         };
         match try_lock(&file) {
@@ -4244,16 +4245,9 @@ pub fn write_durable_io(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
     let temporary = path.with_file_name(format!("{file}_new"));
-    write_synced(&temporary, bytes)?;
+    horizon_core::no_follow::write(&temporary, bytes, true)?;
     fs::rename(&temporary, path)?;
     sync_folder(path)
-}
-
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file = fs::File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 /// The folder of `path` synced, so that a rename into it is on the disk (POSIX; Windows has
@@ -4318,11 +4312,9 @@ fn stage_dat_bytes(path: &Path, bytes: &[u8], durable: bool) -> Result<PathBuf> 
         .and_then(|n| n.to_str())
         .unwrap_or("data.dat");
     let temporary = path.with_file_name(format!("{file}_new"));
-    if durable {
-        write_synced(&temporary, &compressed)?;
-    } else {
-        fs::write(&temporary, compressed)?;
-    }
+    // A link at `<name>_new` is replaced, never written through. The rename then replaces a
+    // link at `path` itself, as vanilla's `Util.safeReplaceFile` does.
+    horizon_core::no_follow::write(&temporary, &compressed, durable)?;
     Ok(temporary)
 }
 

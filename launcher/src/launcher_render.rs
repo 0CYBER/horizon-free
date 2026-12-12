@@ -211,7 +211,11 @@ impl Render for Launcher {
             .id("root")
             .track_focus(&self.root_focus)
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" && this.pending_consent.is_some() {
+                if ev.keystroke.key == "escape" && this.pending_build_import.is_some() {
+                    this.cancel_build_import();
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if ev.keystroke.key == "escape" && this.pending_consent.is_some() {
                     this.cancel_native_consent();
                     cx.stop_propagation();
                     cx.notify();
@@ -351,6 +355,7 @@ impl Render for Launcher {
         if self.asking_owner() {
             root = root.child(self.owner_screen(cx));
         }
+        root = root.children(self.build_import_consent(window, cx));
         root = root.children(self.toast_float());
         div()
             .flex()

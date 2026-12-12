@@ -157,22 +157,20 @@ fn save_kept(home: &Path, list: &[Kept]) -> Result<(), String> {
         let _ = fs::remove_file(&path);
         return Ok(());
     }
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let part = home.join(format!(
-        "mod-browser/.replaced.{}-{id}.part",
-        std::process::id()
-    ));
     let text = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let res = fs::write(&part, text).and_then(|()| fs::rename(&part, &path));
-    if let Err(e) = res {
-        let _ = fs::remove_file(&part);
-        return Err(format!("{}: {e}", path.display()));
-    }
-    Ok(())
+    let mut part = tempfile::Builder::new()
+        .prefix(".replaced.")
+        .suffix(".part")
+        .tempfile_in(path.parent().unwrap_or(home))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    std::io::Write::write_all(&mut part, text.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    part.persist(&path)
+        .map(|_| ())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Older launchers could leave a half-written archive behind with its old entry.

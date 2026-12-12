@@ -307,7 +307,7 @@ impl Launcher {
             } else {
                 self.owner
             },
-            self.preparing || any_game_active,
+            self.preparing || any_game_active || self.pending_build_import.is_some(),
         ) {
             PlayPress::Nothing => play = disabled(play),
             PlayPress::Play => {

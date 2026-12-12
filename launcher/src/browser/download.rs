@@ -141,8 +141,8 @@ impl Hasher {
 }
 
 /// Copies `reader` into `<folder>/<name>`, `name` being the file's [`plain_name`], hashing on the
-/// way, and keeps it only when the size and checksum match: until then it is `.<name>.part`,
-/// removed on any failure.
+/// way, and keeps it only when the size and checksum match: until then it is a new
+/// `.<name>.<random>.part` of its own ([`part_file`]), removed on any failure.
 /// `progress` gets the fraction done.
 pub fn save(
     file: &FileRef,
@@ -170,44 +170,57 @@ pub(super) fn save_from_anywhere(
     let name = plain_name(&file.name).expect("refuse checks it");
     fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let target = folder.join(&name);
-    let part = folder.join(format!(".{name}.part"));
-    let result = (|| {
-        let mut out = fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-        let mut hasher = Hasher::for_file(file);
-        let (mut done, mut buf) = (0u64, vec![0u8; 1 << 16]);
-        loop {
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| format!("Download interrupted: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            done += n as u64;
-            if done > MAX || (file.size > 0 && done > file.size) {
-                return Err("The download is larger than its source says.".to_string());
-            }
-            hasher.update(&buf[..n]);
-            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-            progress(done as f32 / file.size.max(1) as f32);
+    // Dropped (and so removed) on every early return below.
+    let mut part = part_file(folder, &name).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let out = part.as_file_mut();
+    let mut hasher = Hasher::for_file(file);
+    let (mut done, mut buf) = (0u64, vec![0u8; 1 << 16]);
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Download interrupted: {e}"))?;
+        if n == 0 {
+            break;
         }
-        if file.size > 0 && done != file.size {
-            return Err(format!("Got {done} bytes of {}.", file.size));
+        done += n as u64;
+        if done > MAX || (file.size > 0 && done > file.size) {
+            return Err("The download is larger than its source says.".to_string());
         }
-        let got = hasher.hex();
-        if !got.eq_ignore_ascii_case(want) {
-            return Err(format!(
-                "The {algo} checksum doesn't match: the file isn't the one its source lists. \
-                 Nothing was installed."
-            ));
-        }
-        out.sync_all().map_err(|e| e.to_string())?;
-        drop(out);
-        fs::rename(&part, &target).map_err(|e| format!("{}: {e}", target.display()))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&part);
+        hasher.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        progress(done as f32 / file.size.max(1) as f32);
     }
-    result.map(|()| target)
+    if file.size > 0 && done != file.size {
+        return Err(format!("Got {done} bytes of {}.", file.size));
+    }
+    let got = hasher.hex();
+    if !got.eq_ignore_ascii_case(want) {
+        return Err(format!(
+            "The {algo} checksum doesn't match: the file isn't the one its source lists. \
+             Nothing was installed."
+        ));
+    }
+    out.sync_all().map_err(|e| e.to_string())?;
+    part.persist(&target)
+        .map_err(|e| format!("{}: {}", target.display(), e.error))?;
+    Ok(target)
+}
+
+/// A new, empty file in `folder` that only this download writes to. A fixed name would be shared
+/// by two downloads of the same name at once, and opened through a link someone left there: the
+/// file renamed into place could then hold other bytes than the ones hashed. It is created
+/// exclusively under a random name, and its permissions are what `File::create` gives.
+fn part_file(folder: &Path, name: &str) -> std::io::Result<tempfile::NamedTempFile> {
+    let prefix = format!(".{name}.");
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(&prefix).suffix(".part");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The umask then applies, as it does to `File::create` (tempfile's own default is 0600).
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    builder.tempfile_in(folder)
 }
 
 /// Downloads `file` into `folder`, checked as [`save`] does.

@@ -3245,3 +3245,27 @@ fn create_world_reads_the_seed_as_java_does() {
         assert_eq!(seed, Some(expected), "{typed:?}");
     }
 }
+
+/// A world opened by its path (a dedicated server's `level-name`, a world named on the command
+/// line) is refused when it holds a link, as one opened from the list is; as vanilla's
+/// `validateDirectory(levelPath, true)`, the world folder itself may be a link to a clean folder,
+/// and a world not made yet passes.
+#[cfg(unix)]
+#[test]
+fn a_world_opened_by_path_holding_a_link_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path().join("world");
+    fs::create_dir_all(world.join("region")).unwrap();
+    fs::write(dir.path().join("outside"), b"keep").unwrap();
+    assert!(world_management::validate_world_folder(&world).is_ok());
+    assert!(world_management::validate_world_folder(&dir.path().join("new")).is_ok());
+    std::os::unix::fs::symlink(&world, dir.path().join("linked")).unwrap();
+    assert!(world_management::validate_world_folder(&dir.path().join("linked")).is_ok());
+
+    std::os::unix::fs::symlink(dir.path().join("outside"), world.join("region/r.0.0.mca")).unwrap();
+    let why = world_management::validate_world_folder(&world)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("Found forbidden symlinks"), "{why}");
+    assert!(world_management::validate_world_folder(&dir.path().join("linked")).is_err());
+}
