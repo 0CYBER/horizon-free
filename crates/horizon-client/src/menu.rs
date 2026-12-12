@@ -1700,7 +1700,7 @@ impl Menu {
     }
 
     fn is_fuel(env: &Env, stack: &ItemStack) -> bool {
-        env.items.get(&stack.item).is_some_and(|i| i.fuel.is_some())
+        crate::providers::cooking_fuel(env.items, stack).is_some()
     }
 
     // ---- Slot ----
@@ -3464,6 +3464,79 @@ pub(crate) mod tests {
         assert!(!menu.may_place(&env, 4, &ordinary));
         menu.set_slot(&env, 5, Some(ordinary));
         assert!(!menu.quick_move_landing(&env, 5).contains(&4));
+    }
+
+    /// `AbstractFurnaceMenu.isFuel` is `stack.has(COOKING_FUEL)`: a patched-in
+    /// component admits a non-fuel item to the fuel slot (and quick-move sends
+    /// it there), a patched-out one refuses a fuel item.
+    #[test]
+    fn furnace_fuel_slot_and_quick_move_use_stack_components() {
+        let root = std::env::temp_dir().join(format!("horizon-menu-fuel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data/minecraft/recipe")).unwrap();
+        std::fs::write(
+            root.join("items.json"),
+            r#"{"minecraft:coal": {"minecraft:cooking_fuel": {"burn_time": 1600, "speed_multiplier": 1.0}}, "minecraft:stone": {}}"#,
+        )
+        .unwrap();
+        let defaults = horizon_world::item_defaults::read(&root).unwrap();
+        let items = Items::catalog(&root, &PackOverlay::NONE, &defaults).unwrap();
+        let recipes = Recipes::empty();
+        let brewing = Brewing::load(std::path::Path::new(""), &items, &PackOverlay::NONE);
+        let banners = Banners::default();
+        let station_recipes = crate::stations::StationRecipes::default();
+        let enchantments = crate::enchant::Enchantments::default();
+        let names = crate::creative::Names::default();
+        let env = Env {
+            crafting_remainder: None,
+            player: None,
+            player_entity_id: None,
+            loop_context: &crate::test_resources::loop_context(LoopSide::Server),
+            items: &items,
+            recipes: &recipes,
+            brewing: &brewing,
+            banners: &banners,
+            station_recipes: &station_recipes,
+            stonecutting: None,
+            enchantments: &enchantments,
+            names: &names,
+            trade: None,
+            maps: None,
+            limited_crafting: false,
+            can_equip: None,
+            known_recipes: None,
+            slot_rules: None,
+        };
+        let mut menu = Menu::new(Kind::Furnace("smelting"));
+        menu.creative = false;
+        let mut added = ItemStack::new("minecraft:stone", 2);
+        added.data_mut().set_loot_component(
+            "minecraft:cooking_fuel",
+            &Some(
+                horizon_core::json_nbt::json_to_tag(
+                    &serde_json::json!({"burn_time": 20, "speed_multiplier": 1.0}),
+                )
+                .unwrap(),
+            ),
+        );
+        assert!(menu.may_place(&env, 1, &added));
+        menu.set_slot(&env, 30, Some(added));
+        assert_eq!(menu.quick_move_landing(&env, 30), vec![1]);
+        menu.set_slot(&env, 30, None);
+
+        let mut removed = ItemStack::new("minecraft:coal", 2);
+        removed.data_mut().set_other(
+            "!minecraft:cooking_fuel",
+            Some(horizon_core::nbt::Tag::Compound(Default::default())),
+        );
+        assert!(!menu.may_place(&env, 1, &removed));
+        menu.set_slot(&env, 30, Some(removed));
+        assert!(!menu.quick_move_landing(&env, 30).contains(&1));
+        menu.set_slot(&env, 30, None);
+
+        assert!(menu.may_place(&env, 1, &ItemStack::new("minecraft:coal", 1)));
+        assert!(!menu.may_place(&env, 1, &ItemStack::new("minecraft:stone", 1)));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// MerchantResultSlot's removal tally and quick-craft check reset before onTake.

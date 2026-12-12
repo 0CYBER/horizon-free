@@ -1,0 +1,1 @@
+horizon-client game::machines::furnace_fuel_transfer_tests::hopper_furnace_fuel_transfer_respects_stack_components lib daily resources
