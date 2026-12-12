@@ -7153,6 +7153,9 @@ impl Game<'_> {
         self.sleeping = None;
         self.sleep_timer = 0;
         self.player_beds.clear();
+        // Every write is finished and no save follows: forget the failed
+        // entity reads before the parked levels they belong to are dropped.
+        self.clear_failed_entity_reads();
         self.clear_entities();
         self.set_screen(Screen::Playing);
         self.clear_lod();

@@ -3145,6 +3145,12 @@ pub struct SaveDir {
     section_palettes: Arc<SavedPaletteBudget>,
     /// Lazy cache of the block entity tags saved here, by store revision.
     block_entities: Arc<block_entity_cache::BlockEntityCache>,
+    /// Chunks whose entity record failed to read ([`Self::load_entities`]):
+    /// a later entity save must not write their (empty) list over the stored
+    /// record it could not read, which would delete it. Cleared per chunk by
+    /// a successful read, and whole when the level closes
+    /// ([`Self::clear_failed_entity_reads`]).
+    failed_entity_reads: Mutex<HashSet<(i32, i32)>>,
 }
 fn intern_saved_fluids(root: &NamedTag) {
     if let Some(Tag::List(entities)) = root.tag.get("block_entities") {
@@ -3319,6 +3325,7 @@ impl SaveDir {
             blending_lookup: OnceLock::new(),
             section_palettes: section_nbt::new_budget(),
             block_entities: Arc::default(),
+            failed_entity_reads: Default::default(),
         }
     }
     /// Mark this as a server-owned world save, not a remote cache.
@@ -3823,14 +3830,51 @@ impl SaveDir {
         self.queue(Folder::Region, records, false)
     }
     /// Entities saved for a chunk in `entities/` (an old chunk's own list: [`Self::load`]).
+    ///
+    /// `try_read_record` tells a record that isn't there from one that failed
+    /// to read, and already reported the failure (`chunk_io::report_load_failure`:
+    /// logged, checked for low disk space, toasted). A failed read returns no
+    /// entities — the chunk's terrain still loads — but is remembered in
+    /// `failed_entity_reads`, so a later entity save skips the chunk instead
+    /// of deleting the stored record by writing this empty list over it. A
+    /// successful read, present or absent, clears the mark: the next read is
+    /// authoritative again.
     pub fn load_entities(&self, x: i32, z: i32) -> Vec<Tag> {
         let mut out = Vec::new();
-        if let Some(root) = self.read_record("entities", x, z)
-            && let Some(Tag::List(list)) = root.tag.get("Entities")
-        {
-            out.extend(list.iter().cloned());
+        match self.try_read_record("entities", x, z) {
+            Ok(root) => {
+                self.forget_entity_read_failure(x, z);
+                if let Some(root) = root
+                    && let Some(Tag::List(list)) = root.tag.get("Entities")
+                {
+                    out.extend(list.iter().cloned());
+                }
+            }
+            Err(()) => self.note_entity_read_failure(x, z),
         }
         out
+    }
+    fn note_entity_read_failure(&self, x: i32, z: i32) {
+        self.failed_entity_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((x, z));
+    }
+    fn forget_entity_read_failure(&self, x: i32, z: i32) {
+        self.failed_entity_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(x, z));
+    }
+    /// Forget every failed entity read: called when a level closes (and so
+    /// when the world switches, with every level closing), after that
+    /// level's final save. A level that opens again gets its own `SaveDir`,
+    /// and reads the record afresh there.
+    pub fn clear_failed_entity_reads(&self) {
+        self.failed_entity_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
     /// Write `chunks` into their region files and wait until they are on disk.
     pub fn save(
@@ -3918,6 +3962,12 @@ impl SaveDir {
     /// writer thread: returns before the files change, and loads see the chunks gone meanwhile (the
     /// pending write answers them). The caller keeps loaded chunks out of the list.
     pub fn delete_chunks(&self, chunks: &[(i32, i32)]) -> Result<()> {
+        // An erase asked for on purpose is not held back by a failed entity
+        // read: the records go, and with them any read failure marked for them.
+        self.failed_entity_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|key| !chunks.contains(key));
         for folder in ["region", "entities", "poi"] {
             let records = chunks.iter().map(|&key| (key, None)).collect();
             self.write_records(folder, records, false)?;
@@ -4021,20 +4071,33 @@ impl SaveDir {
         self.write_entities(chunks, false)
     }
     fn write_entities(&self, chunks: Vec<((i32, i32), Vec<Tag>)>, wait: bool) -> Result<()> {
-        let records = chunks
-            .into_iter()
-            .map(|((x, z), entities)| {
-                let tag = (!entities.is_empty()).then(|| NamedTag {
-                    name: "".into(),
-                    tag: Tag::compound([
-                        ("DataVersion", Tag::Int(DATA_VERSION)),
-                        ("Position", Tag::IntArray(vec![x, z])),
-                        ("Entities", Tag::List(entities)),
-                    ]),
-                });
-                ((x, z), tag)
-            })
-            .collect();
+        // A chunk whose entity read failed keeps its stored record: writing
+        // its list here (empty, since nothing was read) would delete the very
+        // record that could not be read. Healthy chunks in the same batch
+        // still save.
+        let records = {
+            let failed = self
+                .failed_entity_reads
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            chunks
+                .into_iter()
+                .filter(|((x, z), _)| !failed.contains(&(*x, *z)))
+                .map(|((x, z), entities)| {
+                    let tag = (!entities.is_empty()).then(|| NamedTag {
+                        name: "".into(),
+                        tag: Tag::compound([
+                            ("DataVersion", Tag::Int(DATA_VERSION)),
+                            ("Position", Tag::IntArray(vec![x, z])),
+                            ("Entities", Tag::List(entities)),
+                        ]),
+                    });
+                    ((x, z), tag)
+                })
+                .collect()
+        };
+        // The lock is released here: `write_records` waits for the disk when
+        // `wait`, and chunk loaders reading entities must not stall behind it.
         self.write_records("entities", records, wait)
     }
 }

@@ -152,6 +152,9 @@ impl Game<'_> {
     fn discard_parked_level(&mut self, dim: Dim) -> horizon_client::Result<()> {
         let back = self.dim;
         self.enter_level(dim)?;
+        // Discarded without a save and reopened from a new seed: its failed
+        // entity reads go with the level.
+        self.save.clear_failed_entity_reads();
         // A border changed since the last save lives only in memory, and the border is kept.
         self.save_border();
         let chunks: Vec<_> = self.world.chunks.values().cloned().collect();

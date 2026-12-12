@@ -2135,6 +2135,78 @@ fn write_completion_polls_without_waiting_and_keeps_latest_snapshot() {
 }
 
 #[test]
+fn a_failed_entity_read_preserves_the_stored_record_while_terrain_and_neighbours_save() {
+    use super::section_nbt::tests::{test_biomes, test_registry};
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+    let registry = test_registry(&["minecraft:air", "minecraft:stone"], false);
+    let biomes = test_biomes(&["plains"]);
+    // Terrain for the chunk whose entities will fail to read, and its neighbour.
+    let chunks: Vec<Arc<Chunk>> = [0, 1]
+        .iter()
+        .map(|&x| Arc::new(Chunk::empty(x, 0)))
+        .collect();
+    save.save(&chunks, &registry, &biomes).unwrap();
+    let kept = Tag::compound([("id", string("minecraft:pig"))]);
+    save.save_entities(vec![
+        ((0, 0), vec![kept.clone()]),
+        ((1, 0), vec![kept.clone()]),
+    ])
+    .unwrap();
+    // Corrupt (0, 0)'s entity record in its region file: its bytes no longer decode.
+    let path = save.region_path("entities", 0, 0);
+    let region = super::cached_region(&save.entity_regions, (0, 0), &path, true)
+        .unwrap()
+        .unwrap();
+    {
+        let mut region = region.lock().unwrap();
+        region
+            .write(
+                ChunkPos::new(0, 0),
+                &horizon_world::region::ChunkRecord {
+                    compression: Compression::Gzip,
+                    compressed: vec![0xff; 16],
+                    timestamp: 7,
+                },
+            )
+            .unwrap();
+        region.flush().unwrap();
+    }
+    let stored = |save: &SaveDir| {
+        let region = super::cached_region(
+            &save.entity_regions,
+            (0, 0),
+            &save.region_path("entities", 0, 0),
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        let record = region
+            .lock()
+            .unwrap()
+            .read(ChunkPos::new(0, 0))
+            .unwrap()
+            .expect("the stored record stays");
+        (record.compression, record.compressed)
+    };
+    let before = stored(&save);
+    // The terrain still loads; the entity read fails and reads as no entities.
+    assert!(save.load(0, 0, &registry, &biomes).is_some());
+    assert!(save.load_entities(0, 0).is_empty());
+    // A later entity save in one batch writes nothing for (0, 0) — the
+    // empty-list delete that would erase the unread record — leaves its
+    // stored bytes untouched, and still saves the healthy neighbour.
+    let moved = Tag::compound([("id", string("minecraft:cow"))]);
+    save.save_entities(vec![((0, 0), vec![]), ((1, 0), vec![moved.clone()])])
+        .unwrap();
+    save.flush().unwrap();
+    assert_eq!(stored(&save), before);
+    assert_eq!(save.load_entities(1, 0), vec![moved]);
+    assert_eq!(stored(&save), before);
+}
+
+#[test]
 fn failed_async_writes_are_readable_and_never_reported_durable() {
     let dir = std::env::temp_dir().join(format!("horizon-save-failure-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
