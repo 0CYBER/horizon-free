@@ -41,12 +41,16 @@ impl Written {
 pub struct GuestList {
     rows: Vec<Guest>,
     simulation: Vec<usize>,
-    connections: FxHashMap<u32, usize>,
+    /// The rows by connection id: the first row with the connection and how many rows have it
+    /// (two rows can share a connection, e.g. fake actors with conn 0). See [`GuestList::find_index_by_conn`].
+    connections: FxHashMap<u32, (usize, u32)>,
     /// The rows by entity id: the first row with the id and how many rows have it (two rows can share an id,
     /// e.g. a fake player). See [`GuestList::entity_row`].
     entities: FxHashMap<i32, (usize, u32)>,
     identities: FxHashMap<(u128, u32), usize>,
-    uuids: FxHashMap<u128, usize>,
+    /// The rows by player UUID: the first row with the UUID and how many rows have it (two rows can share a
+    /// UUID, e.g. during a duplicate login takeover or with fake players). See [`GuestList::find_index_by_uuid`].
+    uuids: FxHashMap<u128, (usize, u32)>,
     /// The rows by [`name_key`] (a hash of the name in ASCII lower case), ascending: the rows a name can match in
     /// any ASCII case (`PlayerList.getPlayerByName`) without a visit of every row. A lookup checks each row's name,
     /// so two names with one key cost a comparison, never a wrong answer.
@@ -297,6 +301,17 @@ impl GuestList {
         Some(self.update(index, update))
     }
 
+    /// Edit the first guest matching `uuid` and `keep` using the indexed lookup.
+    pub fn update_by_uuid<T>(
+        &mut self,
+        uuid: u128,
+        keep: impl Fn(&Guest) -> bool,
+        update: impl FnOnce(&mut Guest) -> T,
+    ) -> Option<T> {
+        let index = self.find_index_by_uuid(uuid, keep)?;
+        Some(self.update(index, update))
+    }
+
     /// Edit rows in join order, through the same bounded mutation scope.
     pub fn update_all(&mut self, mut update: impl FnMut(&mut Guest)) {
         for index in 0..self.rows.len() {
@@ -477,7 +492,36 @@ impl GuestList {
     }
 
     pub fn connection_index(&self, conn: u32) -> Option<usize> {
+        self.connections.get(&conn).map(|&(first, _)| first)
+    }
+    /// The first row with `conn` and how many rows share it.
+    pub fn connection_row_info(&self, conn: u32) -> Option<(usize, u32)> {
         self.connections.get(&conn).copied()
+    }
+    /// The first row, in row order, whose connection is `conn` and for which `keep` holds: what
+    /// `iter().position(|g| g.conn == conn && keep(g))` finds, in O(1) when the connection is unique.
+    /// `keep` must have no side effects.
+    pub fn find_index_by_conn(&self, conn: u32, keep: impl Fn(&Guest) -> bool) -> Option<usize> {
+        let walked = || self.rows.iter().position(|g| g.conn == conn && keep(g));
+        let found = match self.connections.get(&conn) {
+            None => None,
+            Some(&(first, 1)) => Some(first).filter(|&row| keep(&self.rows[row])),
+            Some(&(first, _)) => self.rows[first..]
+                .iter()
+                .position(|g| g.conn == conn && keep(g))
+                .map(|offset| first + offset),
+        };
+        debug_assert_eq!(
+            found,
+            walked(),
+            "the connection index disagrees with a walk for connection {conn}"
+        );
+        found
+    }
+    /// [`Self::find_index_by_conn`]'s guest.
+    pub fn find_by_conn(&self, conn: u32, keep: impl Fn(&Guest) -> bool) -> Option<&Guest> {
+        self.find_index_by_conn(conn, keep)
+            .map(|row| &self.rows[row])
     }
     /// The first row, in row order, whose entity id is `id` and for which `keep` holds: what
     /// `iter().position(|g| g.entity_id == id && keep(g))` finds, without a visit to every row (a hit on a
@@ -505,7 +549,36 @@ impl GuestList {
         self.identities.get(&(uuid, entity)).copied()
     }
     pub fn uuid_index(&self, uuid: u128) -> Option<usize> {
+        self.uuids.get(&uuid).map(|&(first, _)| first)
+    }
+    /// The first row with `uuid` and how many rows share it.
+    pub fn uuid_row_info(&self, uuid: u128) -> Option<(usize, u32)> {
         self.uuids.get(&uuid).copied()
+    }
+    /// The first row, in row order, whose UUID is `uuid` and for which `keep` holds: what
+    /// `iter().position(|g| g.uuid == uuid && keep(g))` finds, in O(1) when the UUID is unique.
+    /// `keep` must have no side effects.
+    pub fn find_index_by_uuid(&self, uuid: u128, keep: impl Fn(&Guest) -> bool) -> Option<usize> {
+        let walked = || self.rows.iter().position(|g| g.uuid == uuid && keep(g));
+        let found = match self.uuids.get(&uuid) {
+            None => None,
+            Some(&(first, 1)) => Some(first).filter(|&row| keep(&self.rows[row])),
+            Some(&(first, _)) => self.rows[first..]
+                .iter()
+                .position(|g| g.uuid == uuid && keep(g))
+                .map(|offset| first + offset),
+        };
+        debug_assert_eq!(
+            found,
+            walked(),
+            "the uuid index disagrees with a walk for uuid {uuid}"
+        );
+        found
+    }
+    /// [`Self::find_index_by_uuid`]'s guest.
+    pub fn find_by_uuid(&self, uuid: u128, keep: impl Fn(&Guest) -> bool) -> Option<&Guest> {
+        self.find_index_by_uuid(uuid, keep)
+            .map(|row| &self.rows[row])
     }
     /// The rows whose name is `name` in any ASCII case (`str::eq_ignore_ascii_case`), ascending: what a walk of
     /// every row comparing names finds, from the name index.
@@ -551,12 +624,12 @@ impl GuestList {
     }
     pub fn push(&mut self, guest: Guest) {
         let index = self.rows.len();
-        self.connections.entry(guest.conn).or_insert(index);
+        self.connections.entry(guest.conn).or_insert((index, 0)).1 += 1;
         self.entities.entry(guest.entity_id).or_insert((index, 0)).1 += 1;
         self.identities
             .entry((guest.uuid, guest.entity_id as u32))
             .or_insert(index);
-        self.uuids.entry(guest.uuid).or_insert(index);
+        self.uuids.entry(guest.uuid).or_insert((index, 0)).1 += 1;
         let key = name_key(&guest.name);
         self.names.entry(key).or_default().push(index);
         self.name_keys.push(key);
@@ -642,12 +715,12 @@ impl GuestList {
             if guest.participates_in_player_simulation() {
                 self.simulation.push(index);
             }
-            self.connections.entry(guest.conn).or_insert(index);
+            self.connections.entry(guest.conn).or_insert((index, 0)).1 += 1;
             self.entities.entry(guest.entity_id).or_insert((index, 0)).1 += 1;
             self.identities
                 .entry((guest.uuid, guest.entity_id as u32))
                 .or_insert(index);
-            self.uuids.entry(guest.uuid).or_insert(index);
+            self.uuids.entry(guest.uuid).or_insert((index, 0)).1 += 1;
             let key = name_key(&guest.name);
             self.names.entry(key).or_default().push(index);
             self.name_keys.push(key);
@@ -1676,5 +1749,78 @@ mod tests {
         list.update_all(|row| row.position[0] += 1.0);
         assert!(list.iter().all(|row| row.position[0] == 1.0));
         assert_eq!(list.connection_index(1), Some(1));
+    }
+
+    #[test]
+    fn count_aware_uuid_and_conn_indexes_handle_duplicates_and_match_linear_scan() {
+        let mut list = GuestList::default();
+
+        // Duplicate UUID (42): row 0 unplaced, row 2 placed.
+        let mut g0 = guest(1);
+        g0.uuid = 42;
+        g0.placed = false;
+
+        let mut g1 = guest(2);
+        g1.uuid = 99;
+        g1.placed = true;
+
+        let mut g2 = guest(3);
+        g2.uuid = 42;
+        g2.placed = true;
+
+        // Duplicate conn (0, e.g. fake actors): row 3 unplaced, row 4 placed.
+        let mut g3 = guest(0);
+        g3.uuid = 1001;
+        g3.placed = false;
+
+        let mut g4 = guest(0);
+        g4.uuid = 1002;
+        g4.placed = true;
+
+        list.extend([g0, g1, g2, g3, g4]);
+
+        assert_eq!(list.uuid_row_info(42), Some((0, 2)));
+        assert_eq!(list.uuid_row_info(99), Some((1, 1)));
+        assert_eq!(list.uuid_row_info(777), None);
+        assert_eq!(list.uuid_index(42), Some(0));
+        assert_eq!(list.find_index_by_uuid(42, |g| g.placed), Some(2));
+        assert_eq!(list.find_index_by_uuid(42, |g| !g.placed), Some(0));
+        assert_eq!(list.find_by_uuid(42, |g| g.placed).map(|g| g.conn), Some(3));
+        assert_eq!(list.find_index_by_uuid(99, |g| g.placed), Some(1));
+        assert_eq!(list.find_index_by_uuid(99, |g| !g.placed), None);
+
+        // `update_by_uuid` updates the first matching row (row 2), not row 0.
+        assert_eq!(
+            list.update_by_uuid(
+                42,
+                |g| g.placed,
+                |g| {
+                    g.moved = true;
+                    g.conn
+                }
+            ),
+            Some(3)
+        );
+        assert!(!list[0].moved);
+        assert!(list[2].moved);
+
+        assert_eq!(list.connection_row_info(0), Some((3, 2)));
+        assert_eq!(list.connection_index(0), Some(3));
+        assert_eq!(list.find_index_by_conn(0, |g| g.placed), Some(4));
+        assert_eq!(
+            list.find_by_conn(0, |g| g.placed).map(|g| g.uuid),
+            Some(1002)
+        );
+        assert_eq!(list.find_index_by_conn(0, |g| !g.placed), Some(3));
+        assert_eq!(list.find_index_by_conn(2, |g| g.placed), Some(1));
+        assert_eq!(list.find_index_by_conn(2, |g| !g.placed), None);
+
+        // Removing row 0 drops UUID 42 count back to 1 (O(1) fast path).
+        let _ = list.remove(0);
+        assert_eq!(list.uuid_row_info(42), Some((1, 1)));
+        assert_eq!(list.find_index_by_uuid(42, |g| g.placed), Some(1));
+        assert_eq!(list.find_index_by_uuid(42, |g| !g.placed), None);
+        assert_eq!(list.connection_row_info(0), Some((2, 2)));
+        assert_eq!(list.find_index_by_conn(0, |g| g.placed), Some(3));
     }
 }

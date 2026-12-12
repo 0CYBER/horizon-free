@@ -406,6 +406,9 @@ pub struct Hub {
     /// Players `refresh_player` hid from everyone: the level a mod hid them
     /// at before (`hidden`), and the tick it began.
     refreshing: Vec<(u128, u64)>,
+    /// Scratch buffers reused by `sync_hidden` to avoid O(N² * |tab_hidden|) scans and per-call allocations.
+    tab_hidden_scratch: crate::fast_hash::FxHashSet<u128>,
+    hidden_candidates_scratch: Vec<usize>,
     pub lan: Lan,
     pub config: HubConfig,
     /// What the hooks fired inside a click or a name format are given; the
@@ -947,6 +950,8 @@ impl Hub {
             pong_listened: false,
             hidden: Default::default(),
             refreshing: Vec::new(),
+            tab_hidden_scratch: Default::default(),
+            hidden_candidates_scratch: Vec::new(),
             teams: Vec::new(),
             nicknames: std::collections::HashMap::new(),
             list_names: std::collections::HashMap::new(),
@@ -1008,10 +1013,12 @@ impl Hub {
         let mut stack = stack_to_network(item_id, |registry, name| sync.id(registry, name), s)?;
         // `ResolvableProfile` resolution: a head of a player who is on shows their skin.
         super::guest::resolve_profile(&mut stack, |id, name| {
-            let g = self.guests.iter().find(|g| match id {
-                Some(id) => g.uuid == id,
-                None => name.is_some_and(|n| g.name.eq_ignore_ascii_case(n)),
-            })?;
+            let g = match id {
+                Some(id) => self.guests.uuid_index(id).map(|i| &self.guests[i]),
+                None => name
+                    .and_then(|n| self.guests.name_indexes(n).next())
+                    .map(|i| &self.guests[i]),
+            }?;
             // The mods' overrides replace the login's properties of the same name.
             let properties = g
                 .properties
@@ -1199,17 +1206,23 @@ impl Hub {
     }
     /// Resolve a player attachment holder in the level in place.
     pub fn holder_guest(&self, uuid: u128, dimension: &str) -> Option<&Guest> {
-        self.guests
-            .iter()
-            .find(|g| g.placed && g.uuid == uuid && g.participates_online())
-            .or_else(|| {
-                self.guests.iter().find(|g| {
-                    g.placed
-                        && g.uuid == uuid
-                        && !g.participates_online()
-                        && g.dimension == dimension
-                })
-            })
+        match self.guests.uuid_row_info(uuid)? {
+            (first, 1) => {
+                let g = &self.guests[first];
+                (g.placed && (g.participates_online() || g.dimension == dimension)).then_some(g)
+            }
+            (first, _) => self.guests[first..]
+                .iter()
+                .find(|g| g.placed && g.uuid == uuid && g.participates_online())
+                .or_else(|| {
+                    self.guests[first..].iter().find(|g| {
+                        g.placed
+                            && g.uuid == uuid
+                            && !g.participates_online()
+                            && g.dimension == dimension
+                    })
+                }),
+        }
     }
 
     /// Placed network players in join order.
@@ -1535,8 +1548,7 @@ impl Hub {
     pub fn drop_held(&mut self, uuid: u128) -> bool {
         let Some(index) = self
             .guests
-            .iter()
-            .position(|g| g.uuid == uuid && g.held && !g.placed)
+            .find_index_by_uuid(uuid, |g| g.held && !g.placed)
         else {
             return false;
         };
@@ -1650,13 +1662,15 @@ impl Hub {
         entity: u128,
         hidden: bool,
     ) -> Option<bool> {
-        let index = (0..self.guests.len())
-            .find(|&i| self.guests[i].uuid == viewer && self.guests[i].placed)?;
-        Some(self.guests.update(index, |g| {
-            let changed = g.tracker.set_entity_hidden(entity, hidden);
-            g.moved |= changed;
-            changed
-        }))
+        self.guests.update_by_uuid(
+            viewer,
+            |g| g.placed,
+            |g| {
+                let changed = g.tracker.set_entity_hidden(entity, hidden);
+                g.moved |= changed;
+                changed
+            },
+        )
     }
     /// Runs `f` on the entity tracker of the placed player `viewer`; `None` when there is none.
     /// A native mod keeps per-client entity state there (data it watches, fake entities).
@@ -1665,9 +1679,8 @@ impl Hub {
         viewer: u128,
         f: impl FnOnce(&mut super::entity::Tracker) -> R,
     ) -> Option<R> {
-        let index = (0..self.guests.len())
-            .find(|&i| self.guests[i].uuid == viewer && self.guests[i].placed)?;
-        Some(self.guests.update(index, |g| f(&mut g.tracker)))
+        self.guests
+            .update_by_uuid(viewer, |g| g.placed, |g| f(&mut g.tracker))
     }
     /// An entity type's registry id by name, for a fake entity.
     pub fn entity_type_id(&mut self, kind: &str) -> Option<i32> {
@@ -1675,7 +1688,7 @@ impl Hub {
     }
     /// Whether `Player.hideEntity` hid the entity `entity` from the placed player `viewer`.
     pub fn entity_hidden_from(&self, viewer: u128, entity: u128) -> Option<bool> {
-        let guest = self.guests.iter().find(|g| g.uuid == viewer && g.placed)?;
+        let guest = self.guests.find_by_uuid(viewer, |g| g.placed)?;
         Some(guest.tracker.entity_hidden(entity))
     }
 
@@ -1691,66 +1704,76 @@ impl Hub {
         {
             return;
         }
-        let candidates: Vec<usize> = (0..self.guests.len())
-            .filter(|&j| {
-                let u = self.guests[j].uuid;
-                self.guests[j].placed
-                    && self.guests[j].participates_online()
-                    && (self.hidden.contains_key(&u)
-                        || self.refreshing.iter().any(|r| r.0 == u)
-                        || self.guests.iter().any(|g| g.tab_hidden.contains(&u)))
-            })
-            .collect();
-        for i in 0..self.guests.len() {
-            // A held client (waiting for its hand-over) keeps a picture of the players, the refresh included.
-            if !(self.guests[i].placed || self.guests[i].held)
-                || !self.guests[i].participates_online()
+        self.tab_hidden_scratch.clear();
+        for g in self.guests.iter() {
+            self.tab_hidden_scratch.extend(g.tab_hidden.iter().copied());
+        }
+        for &(u, _) in &self.refreshing {
+            self.tab_hidden_scratch.insert(u);
+        }
+        let mut candidates = std::mem::take(&mut self.hidden_candidates_scratch);
+        candidates.clear();
+        for j in 0..self.guests.len() {
+            let g = &self.guests[j];
+            let u = g.uuid;
+            if g.placed
+                && g.participates_online()
+                && (self.hidden.contains_key(&u) || self.tab_hidden_scratch.contains(&u))
             {
-                continue;
-            }
-            for &j in &candidates {
-                let (viewer, other) = (&self.guests[i], &self.guests[j]);
-                if i == j {
-                    continue;
-                }
-                let hide = !self.sees_from(viewer, other.uuid);
-                if hide == viewer.tab_hidden.contains(&other.uuid) {
-                    continue;
-                }
-                let packet = if hide {
-                    C::PlayerInfoRemove(play::PlayerInfoRemove {
-                        uuids: vec![other.uuid],
-                    })
-                } else {
-                    C::PlayerInfoUpdate(play::PlayerInfoUpdate {
-                        actions: Self::INFO_ACTIONS,
-                        entries: vec![self.player_info(
-                            other.uuid,
-                            &other.name,
-                            other.game_mode,
-                            other.latency.load(Ordering::Relaxed),
-                        )],
-                    })
-                };
-                let uuid = other.uuid;
-                self.guests.update(i, |viewer| {
-                    viewer.send(&packet);
-                    if hide {
-                        viewer.tab_hidden.insert(uuid);
-                    } else {
-                        viewer.tab_hidden.remove(&uuid);
-                    }
-                    viewer.moved = true;
-                });
+                candidates.push(j);
             }
         }
+        if !candidates.is_empty() {
+            for i in 0..self.guests.len() {
+                // A held client (waiting for its hand-over) keeps a picture of the players, the refresh included.
+                if !(self.guests[i].placed || self.guests[i].held)
+                    || !self.guests[i].participates_online()
+                {
+                    continue;
+                }
+                for &j in &candidates {
+                    let (viewer, other) = (&self.guests[i], &self.guests[j]);
+                    if i == j {
+                        continue;
+                    }
+                    let hide = !self.sees_from(viewer, other.uuid);
+                    if hide == viewer.tab_hidden.contains(&other.uuid) {
+                        continue;
+                    }
+                    let packet = if hide {
+                        C::PlayerInfoRemove(play::PlayerInfoRemove {
+                            uuids: vec![other.uuid],
+                        })
+                    } else {
+                        C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+                            actions: Self::INFO_ACTIONS,
+                            entries: vec![self.player_info(
+                                other.uuid,
+                                &other.name,
+                                other.game_mode,
+                                other.latency.load(Ordering::Relaxed),
+                            )],
+                        })
+                    };
+                    let uuid = other.uuid;
+                    self.guests.update(i, |viewer| {
+                        viewer.send(&packet);
+                        if hide {
+                            viewer.tab_hidden.insert(uuid);
+                        } else {
+                            viewer.tab_hidden.remove(&uuid);
+                        }
+                        viewer.moved = true;
+                    });
+                }
+            }
+        }
+        candidates.clear();
+        self.hidden_candidates_scratch = candidates;
     }
 
     fn player_info(&self, uuid: u128, name: &str, mode: i32, latency: i32) -> play::PlayerInfo {
-        let guest = self
-            .guests
-            .iter()
-            .find(|g| g.uuid == uuid && g.participates_online());
+        let guest = self.guests.find_by_uuid(uuid, |g| g.participates_online());
         play::PlayerInfo {
             uuid,
             name: Some(name.to_owned()),
@@ -1850,7 +1873,7 @@ impl Hub {
     /// game then asks the permission nodes with the player placed and sends the tree itself
     /// (`send_commands`).
     pub fn place_new_player_with(&mut self, conn: u32, ctx: &mut TickCtx, send_tree: bool) {
-        let Some(i) = self.guests.iter().position(|g| g.conn == conn) else {
+        let Some(i) = self.guests.connection_index(conn) else {
             return;
         };
         if !self.guests[i].participates_online() {
@@ -2148,8 +2171,7 @@ impl Hub {
     /// confirmation committed): a retry of either, whose reply was lost, is answered the same.
     pub fn placed_arrival(&self, uuid: u128, id: u128) -> Option<usize> {
         self.guests
-            .iter()
-            .position(|g| g.uuid == uuid && g.placed && g.arrival_handover == Some(id))
+            .find_index_by_uuid(uuid, |g| g.placed && g.arrival_handover == Some(id))
     }
 
     /// The guest index of the held player `uuid` whose record of the hand-over `id` was
@@ -2157,8 +2179,7 @@ impl Hub {
     pub fn imported_arrival(&self, uuid: u128, id: u128) -> Result<usize, &'static str> {
         let Some(i) = self
             .guests
-            .iter()
-            .position(|g| g.uuid == uuid && g.held && !g.placed)
+            .find_index_by_uuid(uuid, |g| g.held && !g.placed)
         else {
             return Err("no player with that unique id is held");
         };
@@ -2753,13 +2774,10 @@ impl Hub {
                 }
                 NetEvent::Joined(j) => {
                     credits.push(credit);
-                    // The uuid index says at once that no row of this uuid exists (the usual join): the scan
-                    // over every guest ran once per join.
-                    while let Some(i) = self.guests.uuid_index(j.uuid).and_then(|_| {
-                        self.guests
-                            .iter()
-                            .position(|g| g.uuid == j.uuid && !g.participates_online())
-                    }) {
+                    while let Some(i) = self
+                        .guests
+                        .find_index_by_uuid(j.uuid, |g| !g.participates_online())
+                    {
                         let guest = self.guests.remove(i);
                         events.push(self.leave_event(guest));
                     }
@@ -2790,7 +2808,7 @@ impl Hub {
                 }
                 NetEvent::Left(conn, reason) => {
                     credits.push(credit);
-                    if let Some(i) = self.guests.iter().position(|g| g.conn == conn) {
+                    if let Some(i) = self.guests.connection_index(conn) {
                         let g = self.remove_guest(i, &reason);
                         events.push(self.leave_event(g));
                     }
@@ -3089,7 +3107,7 @@ impl Hub {
         if let Some(ac) = self.anticheat.as_deref_mut() {
             // The same player already in again (a second login took over): it goes on with the
             // lower of the two credits; otherwise the credit waits for a reconnect.
-            if let Some(j) = self.guests.iter().position(|o| o.uuid == g.uuid) {
+            if let Some(j) = self.guests.uuid_index(g.uuid) {
                 let lag =
                     super::prediction::LagCredit::of(g.replay.as_deref(), g.record.as_deref());
                 self.guests.update(j, |o| {
@@ -3174,7 +3192,7 @@ impl Hub {
 
     /// The guest index of the player `uuid` while it is frozen for the hand-over `id`.
     pub fn handover_of(&self, uuid: u128, id: u128) -> Result<usize, &'static str> {
-        let Some(i) = self.guests.iter().position(|g| g.uuid == uuid) else {
+        let Some(i) = self.guests.uuid_index(uuid) else {
             return Err("that player is not connected to this server");
         };
         let g = &self.guests[i];
@@ -4524,8 +4542,8 @@ impl Hub {
         if !Arc::ptr_eq(&self.sync, &task.sync) {
             return None;
         }
-        self.guests.iter().position(|g| {
-            g.conn == task.conn && g.uuid == task.player && g.entity_id == task.entity_id
+        self.guests.find_index_by_conn(task.conn, |g| {
+            g.uuid == task.player && g.entity_id == task.entity_id
         })
     }
 
@@ -4619,7 +4637,7 @@ impl Hub {
     /// since (`ServerRecipeBook.addRecipes`), once the player's first tick
     /// has sent their advancements.
     pub fn flush_progress(&mut self, conn: u32) {
-        if let Some(i) = self.guests.iter().position(|g| g.conn == conn)
+        if let Some(i) = self.guests.connection_index(conn)
             && self.guests[i].sent_health.is_some()
         {
             self.flush_advancements(i, true);
@@ -5191,7 +5209,7 @@ impl Hub {
     /// only a tick with no move of either zeroes the known movement. A guest that left
     /// mid-drain has nothing to reset.
     pub fn client_tick_end(&mut self, conn: u32) {
-        let Some(i) = self.guests.iter().position(|g| g.conn == conn) else {
+        let Some(i) = self.guests.connection_index(conn) else {
             return;
         };
         self.guests.update(i, |g| {
@@ -5670,11 +5688,7 @@ impl Hub {
             Some(n) => self.nicknames.insert(uuid, n),
             None => self.nicknames.remove(&uuid),
         };
-        let Some(guest) = self
-            .guests
-            .iter()
-            .find(|g| g.uuid == uuid && g.participates_online())
-        else {
+        let Some(guest) = self.guests.find_by_uuid(uuid, |g| g.participates_online()) else {
             return;
         };
         let display_name = self.tab_list_name(uuid, &guest.name);
@@ -5700,8 +5714,7 @@ impl Hub {
     ) -> bool {
         let Some(index) = self
             .guests
-            .iter()
-            .position(|g| g.uuid == viewer && g.participates_online())
+            .find_index_by_uuid(viewer, |g| g.participates_online())
         else {
             return false;
         };
@@ -5732,8 +5745,7 @@ impl Hub {
         }
         let Some(index) = self
             .guests
-            .iter()
-            .position(|g| g.uuid == viewer && g.participates_online())
+            .find_index_by_uuid(viewer, |g| g.participates_online())
         else {
             return false;
         };
@@ -5757,8 +5769,7 @@ impl Hub {
         }
         let Some(index) = self
             .guests
-            .iter()
-            .position(|g| g.uuid == viewer && g.participates_online())
+            .find_index_by_uuid(viewer, |g| g.participates_online())
         else {
             return false;
         };
@@ -5776,11 +5787,7 @@ impl Hub {
             Some(name) => self.list_names.insert(uuid, name),
             None => self.list_names.remove(&uuid),
         };
-        let Some(guest) = self
-            .guests
-            .iter()
-            .find(|g| g.uuid == uuid && g.participates_online())
-        else {
+        let Some(guest) = self.guests.find_by_uuid(uuid, |g| g.participates_online()) else {
             return;
         };
         let display_name = self.tab_list_name(uuid, &guest.name);
@@ -6723,5 +6730,430 @@ mod blatant_moved_too_quickly_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod guest_lookup_and_sync_hidden_tests {
+    use super::*;
+    use crate::lan::guest::GuestKind;
+    use crate::lan::{NetConfig, Out, data};
+    use horizon_protocol::ids::play::clientbound as id;
+    use std::sync::mpsc::{Receiver, channel};
+
+    fn test_hub() -> Hub {
+        let mut sync = data::SyncData::empty();
+        sync.builtin.registries.insert(
+            "minecraft:entity_type".to_string(),
+            horizon_protocol::registry::Ids::from_names(vec!["minecraft:player".to_string()]),
+        );
+        let sync = Arc::new(sync);
+        let net = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "LookupTest".into(), 4)
+        };
+        let lan = Lan::start_with(sync.clone(), net).unwrap();
+        let encoder = ChunkEncoder::new(
+            [] as [(Arc<str>, bool); 0],
+            &horizon_protocol::registry::Builtin::default(),
+            &[],
+            &[],
+        );
+        let config = HubConfig {
+            default_game_mode: 0,
+            guest_commands: false,
+            force_game_mode: false,
+            hardcore: false,
+            view_distance: 4,
+            simulation_distance: 4,
+            dimension: "minecraft:overworld".into(),
+            allow_flight: false,
+            seed: 0,
+            max_players: 600,
+            integrated: false,
+            levels: Default::default(),
+            level_seeds: Default::default(),
+        };
+        Hub::new(
+            lan,
+            sync,
+            encoder,
+            config,
+            crate::test_resources::loop_context(
+                horizon_world::native_load_context::LoopSide::Server,
+            ),
+        )
+    }
+
+    fn make_guest(conn: u32, uuid: u128, name: &str) -> (Guest, Receiver<Out>) {
+        let (tx, rx) = channel();
+        let g = Guest::new(
+            super::super::Joined {
+                conn,
+                uuid,
+                name: name.into(),
+                properties: Vec::new(),
+                info: horizon_protocol::packets::configuration::ClientInformation::new(4),
+                brand: "vanilla".into(),
+                sender: super::super::PlayerSender::new(tx, Arc::default()),
+                latency: Arc::new(std::sync::atomic::AtomicI32::new(0)),
+                address: "127.0.0.1:25565".parse().unwrap(),
+                expected: false,
+            },
+            conn as i32 + 100,
+            [0.5, 64.0, 0.5],
+            4,
+        );
+        (g, rx)
+    }
+
+    fn drain_packet_ids(rx: &Receiver<Out>) -> Vec<i32> {
+        let mut ids = Vec::new();
+        let mut one = |body: &[u8]| {
+            let mut r = horizon_protocol::buf::Reader::new(body);
+            if let Ok(pid) = r.varint() {
+                ids.push(pid);
+            }
+        };
+        while let Ok(out) = rx.try_recv() {
+            match out {
+                Out::Packet(bytes) => one(&bytes),
+                Out::Packets(batch) => batch.iter().for_each(|b| one(b)),
+                Out::Disconnect(_) => {}
+            }
+        }
+        ids
+    }
+
+    #[test]
+    fn duplicate_uuid_lookups_match_linear_scan() {
+        let mut hub = test_hub();
+
+        // Duplicate UUID 42: row 0 unplaced, row 1 placed.
+        let (mut g0, _rx0) = make_guest(1, 42, "DupPlayer");
+        g0.placed = false;
+        let (mut g1, _rx1) = make_guest(2, 42, "DupPlayer");
+        g1.placed = true;
+        // Single UUID 77 unplaced, single UUID 78 placed.
+        let (mut g2, _rx2) = make_guest(3, 77, "UnplacedSolo");
+        g2.placed = false;
+        let (mut g3, _rx3) = make_guest(4, 78, "PlacedSolo");
+        g3.placed = true;
+
+        hub.guests.extend([g0, g1, g2, g3]);
+
+        // entity_hidden_from / set_entity_hidden_from / with_viewer_tracker
+        assert_eq!(hub.entity_hidden_from(42, 999), Some(false));
+        assert_eq!(hub.set_entity_hidden_from(42, 999, true), Some(true));
+        assert_eq!(hub.entity_hidden_from(42, 999), Some(true));
+        assert!(!hub.guests[0].tracker.entity_hidden(999));
+        assert!(hub.guests[1].tracker.entity_hidden(999));
+        assert_eq!(
+            hub.with_viewer_tracker(42, |t| t.entity_hidden(999)),
+            Some(true)
+        );
+        assert_eq!(hub.entity_hidden_from(77, 999), None);
+        assert_eq!(hub.entity_hidden_from(78, 999), Some(false));
+
+        // holder_guest: duplicate UUID 55 with fake in nether (row 4), unplaced network (row 5), placed network (row 6).
+        let (mut f0, _) = make_guest(0, 55, "FakeHolder");
+        f0.kind = GuestKind::Fake;
+        f0.placed = true;
+        f0.dimension = "minecraft:the_nether".into();
+        let (mut n0, _) = make_guest(10, 55, "OfflineHolder");
+        n0.placed = false;
+        let (mut n1, _) = make_guest(11, 55, "OnlineHolder");
+        n1.placed = true;
+        n1.dimension = "minecraft:overworld".into();
+
+        // Single-row fake (uuid 56) and single-row online (uuid 57).
+        let (mut f1, _) = make_guest(0, 56, "SoloFake");
+        f1.kind = GuestKind::Fake;
+        f1.placed = true;
+        f1.dimension = "minecraft:the_end".into();
+        let (mut n2, _) = make_guest(12, 57, "SoloOnline");
+        n2.placed = true;
+        n2.dimension = "minecraft:the_end".into();
+
+        hub.guests.extend([f0, n0, n1, f1, n2]);
+
+        // Online placed row takes priority over fake in matching dimension.
+        assert_eq!(
+            hub.holder_guest(55, "minecraft:the_nether").map(|g| g.conn),
+            Some(11)
+        );
+        // Remove the placed online row (index 6): now falls back to placed fake in matching dimension.
+        let _ = hub.guests.remove(6);
+        assert_eq!(
+            hub.holder_guest(55, "minecraft:the_nether").map(|g| g.conn),
+            Some(0)
+        );
+        assert!(hub.holder_guest(55, "minecraft:overworld").is_none());
+        // Single-row fast paths:
+        assert_eq!(
+            hub.holder_guest(56, "minecraft:the_end").map(|g| g.uuid),
+            Some(56)
+        );
+        assert!(hub.holder_guest(56, "minecraft:overworld").is_none());
+        assert_eq!(
+            hub.holder_guest(57, "minecraft:overworld").map(|g| g.conn),
+            Some(12)
+        );
+
+        // resolve_profile index parity (UUID and ASCII case-insensitive name).
+        assert_eq!(
+            hub.guests.uuid_index(42).map(|i| hub.guests[i].conn),
+            Some(1)
+        );
+        assert_eq!(
+            hub.guests
+                .name_indexes("placedsolo")
+                .next()
+                .map(|i| hub.guests[i].conn),
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn duplicate_conn_lookups_for_tick_end_and_flush_progress() {
+        let mut hub = test_hub();
+
+        let (mut f0, _) = make_guest(0, 1001, "Fake0");
+        f0.kind = GuestKind::Fake;
+        f0.known_movement = [1.0, 2.0, 3.0];
+        f0.movement_this_tick = false;
+        f0.sent_health = Some((20.0, 20, false));
+        f0.post_effects_dirty = true;
+
+        let (mut f1, _) = make_guest(0, 1002, "Fake1");
+        f1.kind = GuestKind::Fake;
+        f1.known_movement = [4.0, 5.0, 6.0];
+        f1.movement_this_tick = false;
+        f1.sent_health = Some((20.0, 20, false));
+        f1.post_effects_dirty = true;
+
+        let (mut p0, _) = make_guest(5, 1005, "Player5");
+        p0.known_movement = [7.0, 8.0, 9.0];
+        p0.movement_this_tick = false;
+        p0.sent_health = Some((20.0, 20, false));
+        p0.post_effects_dirty = true;
+
+        hub.guests.extend([f0, f1, p0]);
+
+        hub.client_tick_end(0);
+        assert_eq!(hub.guests[0].known_movement, [0.0; 3]);
+        assert_eq!(hub.guests[1].known_movement, [4.0, 5.0, 6.0]);
+
+        hub.client_tick_end(5);
+        assert_eq!(hub.guests[2].known_movement, [0.0; 3]);
+
+        hub.flush_progress(0);
+        assert!(!hub.guests[0].post_effects_dirty);
+        assert!(hub.guests[1].post_effects_dirty);
+
+        hub.flush_progress(5);
+        assert!(!hub.guests[2].post_effects_dirty);
+    }
+
+    #[test]
+    fn sync_hidden_updates_tab_hidden_and_sends_exact_packets() {
+        let mut hub = test_hub();
+
+        let (mut alice, rx_alice) = make_guest(1, 101, "Alice");
+        alice.placed = true;
+        alice.permission = 0;
+
+        let (mut bob, rx_bob) = make_guest(2, 102, "Bob");
+        bob.placed = true;
+        bob.permission = 0;
+
+        let (mut carol, rx_carol) = make_guest(3, 103, "Carol");
+        carol.placed = true;
+        carol.permission = 2;
+
+        let (mut dave, rx_dave) = make_guest(4, 104, "Dave");
+        dave.placed = true;
+        dave.permission = 1;
+
+        hub.guests.extend([alice, bob, carol, dave]);
+
+        // Hide Bob from players with permission < 2.
+        hub.hidden.insert(102, 2);
+        hub.sync_hidden();
+
+        assert!(hub.guests[0].tab_hidden.contains(&102));
+        assert!(!hub.guests[1].tab_hidden.contains(&102));
+        assert!(!hub.guests[2].tab_hidden.contains(&102));
+        assert!(hub.guests[3].tab_hidden.contains(&102));
+        assert_eq!(drain_packet_ids(&rx_alice), vec![id::PLAYER_INFO_REMOVE]);
+        assert!(drain_packet_ids(&rx_bob).is_empty());
+        assert!(drain_packet_ids(&rx_carol).is_empty());
+        assert_eq!(drain_packet_ids(&rx_dave), vec![id::PLAYER_INFO_REMOVE]);
+
+        // Unhide Bob: candidates must still include Bob via `tab_hidden_scratch`.
+        hub.hidden.remove(&102);
+        hub.sync_hidden();
+
+        assert!(hub.guests[0].tab_hidden.is_empty());
+        assert!(hub.guests[3].tab_hidden.is_empty());
+        assert_eq!(drain_packet_ids(&rx_alice), vec![id::PLAYER_INFO_UPDATE]);
+        assert!(drain_packet_ids(&rx_bob).is_empty());
+        assert!(drain_packet_ids(&rx_carol).is_empty());
+        assert_eq!(drain_packet_ids(&rx_dave), vec![id::PLAYER_INFO_UPDATE]);
+
+        // Subsequent sync_hidden is a no-op.
+        hub.sync_hidden();
+        assert!(drain_packet_ids(&rx_alice).is_empty());
+        assert!(drain_packet_ids(&rx_dave).is_empty());
+    }
+
+    #[test]
+    fn bench_guest_lookups_and_sync_hidden_scaling() {
+        let mut hub = test_hub();
+        let n = 512_u32;
+        let mut rxs = Vec::with_capacity(n as usize);
+        for c in 1..=n {
+            let (mut g, rx) = make_guest(c, u128::from(c) + 10_000, &format!("P{c}"));
+            g.placed = true;
+            g.sent_health = Some((20.0, 20, false));
+            hub.guests.push(g);
+            rxs.push(rx);
+        }
+
+        // 1. client_tick_end + flush_progress (512 players x 20 ticks): indexed vs linear scan
+        let ticks = 20;
+        let t0 = std::time::Instant::now();
+        let mut acc_lin = 0usize;
+        for _ in 0..ticks {
+            for c in 1..=n {
+                if let Some(i) = hub.guests.iter().position(|g| g.conn == c) {
+                    acc_lin = acc_lin.wrapping_add(i);
+                }
+                if let Some(i) = hub.guests.iter().position(|g| g.conn == c) {
+                    acc_lin = acc_lin.wrapping_add(i);
+                }
+            }
+        }
+        let dt_conn_lin = t0.elapsed();
+
+        let t1 = std::time::Instant::now();
+        let mut acc_idx = 0usize;
+        for _ in 0..ticks {
+            for c in 1..=n {
+                if let Some(i) = hub.guests.connection_index(c) {
+                    acc_idx = acc_idx.wrapping_add(i);
+                }
+                if let Some(i) = hub.guests.connection_index(c) {
+                    acc_idx = acc_idx.wrapping_add(i);
+                }
+            }
+        }
+        let dt_conn_idx = t1.elapsed();
+        assert_eq!(acc_lin, acc_idx);
+
+        // 2. holder_guest (512 players x 20 passes): indexed vs linear scan
+        let t2 = std::time::Instant::now();
+        let mut h_lin = 0u32;
+        for _ in 0..ticks {
+            for c in 1..=n {
+                let uuid = u128::from(c) + 10_000;
+                let g = hub
+                    .guests
+                    .iter()
+                    .find(|g| g.placed && g.uuid == uuid && g.participates_online())
+                    .or_else(|| {
+                        hub.guests.iter().find(|g| {
+                            g.placed
+                                && g.uuid == uuid
+                                && !g.participates_online()
+                                && g.dimension == "minecraft:overworld"
+                        })
+                    });
+                if let Some(g) = g {
+                    h_lin = h_lin.wrapping_add(g.conn);
+                }
+            }
+        }
+        let dt_holder_lin = t2.elapsed();
+
+        let t3 = std::time::Instant::now();
+        let mut h_idx = 0u32;
+        for _ in 0..ticks {
+            for c in 1..=n {
+                let uuid = u128::from(c) + 10_000;
+                if let Some(g) = hub.holder_guest(uuid, "minecraft:overworld") {
+                    h_idx = h_idx.wrapping_add(g.conn);
+                }
+            }
+        }
+        let dt_holder_idx = t3.elapsed();
+        assert_eq!(h_lin, h_idx);
+
+        // 3. sync_hidden candidate scan (512 guests, 32 hidden): old O(N^2 * |tab_hidden|) vs new O(N)
+        for c in 1..=32_u32 {
+            hub.hidden.insert(u128::from(c) + 10_000, 2);
+        }
+        hub.sync_hidden();
+
+        let sync_iters = 5;
+        let t4 = std::time::Instant::now();
+        let mut c_old = 0usize;
+        for _ in 0..sync_iters {
+            let candidates: Vec<usize> = (0..hub.guests.len())
+                .filter(|&j| {
+                    let u = hub.guests[j].uuid;
+                    hub.guests[j].placed
+                        && hub.guests[j].participates_online()
+                        && (hub.hidden.contains_key(&u)
+                            || hub.refreshing.iter().any(|r| r.0 == u)
+                            || hub.guests.iter().any(|g| g.tab_hidden.contains(&u)))
+                })
+                .collect();
+            c_old += candidates.len();
+        }
+        let dt_sync_old = t4.elapsed();
+
+        let t5 = std::time::Instant::now();
+        let mut c_new = 0usize;
+        for _ in 0..sync_iters {
+            hub.tab_hidden_scratch.clear();
+            for g in hub.guests.iter() {
+                hub.tab_hidden_scratch.extend(g.tab_hidden.iter().copied());
+            }
+            for &(u, _) in &hub.refreshing {
+                hub.tab_hidden_scratch.insert(u);
+            }
+            let mut candidates = std::mem::take(&mut hub.hidden_candidates_scratch);
+            candidates.clear();
+            for j in 0..hub.guests.len() {
+                let g = &hub.guests[j];
+                let u = g.uuid;
+                if g.placed
+                    && g.participates_online()
+                    && (hub.hidden.contains_key(&u) || hub.tab_hidden_scratch.contains(&u))
+                {
+                    candidates.push(j);
+                }
+            }
+            c_new += candidates.len();
+            candidates.clear();
+            hub.hidden_candidates_scratch = candidates;
+        }
+        let dt_sync_new = t5.elapsed();
+        assert_eq!(c_old, c_new);
+
+        eprintln!(
+            "BENCH hub 512 guests | conn (20 ticks x2): lin={:.3}ms idx={:.3}ms ({:.1}x) | holder_guest (20x): lin={:.3}ms idx={:.3}ms ({:.1}x) | sync_hidden candidates (5x, 32 hidden): old={:.3}ms new={:.3}ms ({:.1}x)",
+            dt_conn_lin.as_secs_f64() * 1e3,
+            dt_conn_idx.as_secs_f64() * 1e3,
+            dt_conn_lin.as_secs_f64() / dt_conn_idx.as_secs_f64().max(1e-9),
+            dt_holder_lin.as_secs_f64() * 1e3,
+            dt_holder_idx.as_secs_f64() * 1e3,
+            dt_holder_lin.as_secs_f64() / dt_holder_idx.as_secs_f64().max(1e-9),
+            dt_sync_old.as_secs_f64() * 1e3,
+            dt_sync_new.as_secs_f64() * 1e3,
+            dt_sync_old.as_secs_f64() / dt_sync_new.as_secs_f64().max(1e-9),
+        );
     }
 }
