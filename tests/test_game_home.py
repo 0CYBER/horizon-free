@@ -75,6 +75,15 @@ class GameEnvTests(unittest.TestCase):
             self.assertTrue(Path(first[key]).is_dir(), key)
             self.assertNotEqual(first[key], second[key], key)
 
+    def test_gives_spawned_threads_a_16_mib_minimum_stack_unless_the_caller_set_one(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("RUST_MIN_STACK", None)
+            self.assertEqual(lab.game_env()["RUST_MIN_STACK"], "16777216")
+            self.assertEqual(lab.game_env({"RUST_MIN_STACK": "33554432"})["RUST_MIN_STACK"], "33554432")
+            os.environ["RUST_MIN_STACK"] = "67108864"
+            self.assertEqual(lab.game_env()["RUST_MIN_STACK"], "67108864")
+            self.assertEqual(lab.game_env(RUST_MIN_STACK="4194304")["RUST_MIN_STACK"], "4194304")
+
     def test_keeps_the_callers_folders(self):
         with tempfile.TemporaryDirectory() as temp:
             env = lab.game_env({"PATH": "x", "HORIZON_HOME": "/from/base"}, HORIZON_LAUNCHER_HOME=Path(temp), A=1)

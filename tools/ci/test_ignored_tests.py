@@ -46,6 +46,55 @@ class IgnoredTestsHomeTest(unittest.TestCase):
             self.assertNotEqual(homes[0], homes[1])
             self.assertTrue(all(not home.parent.exists() for home in homes))
 
+    def test_one_process_each_runs_with_a_game_env_environment(self):
+        environments = []
+        homes = []
+        case = self
+
+        class FakeProcess:
+            def __init__(self, command, **kwargs):
+                env = kwargs["env"]
+                environments.append(env)
+                home = Path(env["HORIZON_HOME"])
+                case.assertTrue(home.is_dir())
+                case.assertFalse((home / "fixture-state").exists())
+                (home / "fixture-state").touch()
+                case.assertEqual(env["HORIZON_FAKE_NEEDS"], "prepared-fixture")
+                # The parent's homes are overridden, not reused across processes.
+                case.assertNotEqual(env["HORIZON_HOME"], "parent-home")
+                case.assertNotEqual(env["XDG_DATA_HOME"], "parent-xdg")
+                case.assertNotEqual(env["HORIZON_LAUNCHER_TRASH"], "parent-trash")
+                for key in ("HORIZON_LAUNCHER_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+                    case.assertTrue(Path(env[key]).is_dir())
+                    case.assertEqual(Path(env[key]).parent, home.parent)
+                for key in ("HORIZON_LAUNCHER_TRASH", "HORIZON_LAUNCHER_CLIPBOARD", "HORIZON_LAUNCHER_DESKTOP"):
+                    case.assertEqual(Path(env[key]).parent, home.parent)
+                homes.append(home)
+                self.stdout = ["test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured\n"]
+
+            def wait(self):
+                return 0
+
+        command = ["cargo", "test", "-p", "horizon-client", "--lib", "--", "--exact", "fixture"]
+        with patch.dict(os.environ, HORIZON_FAKE_NEEDS="prepared-fixture", HORIZON_HOME="parent-home",
+                        XDG_DATA_HOME="parent-xdg", HORIZON_LAUNCHER_TRASH="parent-trash"):
+            os.environ.pop("RUST_MIN_STACK", None)
+            with patch.object(ignored_tests, "needs_commands", return_value=[command]):
+                with patch.object(ignored_tests.subprocess, "Popen", FakeProcess):
+                    self.assertEqual(ignored_tests.run_one_process_each("HORIZON_FAKE_NEEDS"), 0)
+                self.assertEqual(environments[0]["HORIZON_FAKE_NEEDS"], "prepared-fixture")
+                self.assertEqual(environments[0]["RUST_MIN_STACK"], "16777216")
+                # The scratch folder went away with the process it served.
+                self.assertFalse(homes[0].parent.exists())
+                self.assertEqual(os.environ["HORIZON_HOME"], "parent-home")
+                # A caller's explicit stack still wins over the game_env default.
+                os.environ["RUST_MIN_STACK"] = "33554432"
+                with patch.object(ignored_tests.subprocess, "Popen", FakeProcess):
+                    self.assertEqual(ignored_tests.run_one_process_each("HORIZON_FAKE_NEEDS"), 0)
+            self.assertEqual(environments[1]["RUST_MIN_STACK"], "33554432")
+            self.assertNotEqual(homes[0], homes[1])
+            self.assertTrue(all(not home.parent.exists() for home in homes))
+
 
 if __name__ == "__main__":
     unittest.main()

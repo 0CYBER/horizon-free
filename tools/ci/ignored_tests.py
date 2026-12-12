@@ -55,6 +55,7 @@ payloads: the prepared data is Mojang's. Compile/list failures expose bounded co
 """
 
 import argparse
+import contextlib
 import json
 import os
 import errno
@@ -326,6 +327,24 @@ def write_report(path, report):
         Path(path).write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")
 
 
+@contextlib.contextmanager
+def scratch_env():
+    """A `lab.game_env` in a fresh scratch folder, removed on exit.
+
+    Resource-backed fixtures need a fresh home, not the runner user's game
+    files, so every home variable is pointed at the scratch folder even when
+    the runner already set it (a bare `game_env` would keep those)."""
+    with tempfile.TemporaryDirectory(prefix="horizon-ignored-") as scratch:
+        homes = {}
+        for key in ("HORIZON_HOME", "HORIZON_LAUNCHER_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+            home = Path(scratch) / key.lower()
+            home.mkdir()
+            homes[key] = home
+        for key in ("HORIZON_LAUNCHER_TRASH", "HORIZON_LAUNCHER_CLIPBOARD", "HORIZON_LAUNCHER_DESKTOP"):
+            homes[key] = Path(scratch) / key.lower()
+        yield lab.game_env(**homes)
+
+
 def run_one_process_each(variable, jobs=None, report=None):
     """Run each test that needs `variable` in its own process; 1 unless every run reports exactly one passed test."""
     if not os.environ.get(variable):
@@ -336,17 +355,22 @@ def run_one_process_each(variable, jobs=None, report=None):
         # needs_commands ends each command with the test's exact name, after `-p PACKAGE`.
         entry = {"package": command[command.index("-p") + 1], "test": safe_identity(command[-1])}
         print(f"$ {shlex.join(command)}", flush=True)
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-        passed = False
-        for line in process.stdout:
-            print(line, end="", flush=True)
-            passed |= line.startswith("test result: ok. 1 passed;")
-        if process.wait() or not passed:
-            print(f"::error::expected 1 passing test from: {shlex.join(command)}", flush=True)
-            failed.append(command)
-            verdict["problems"].append({**entry, "kind": "failed", "panic": None, "policy": None})
-        else:
-            verdict["passed"].append(entry)
+        # Each process gets its own scratch_env (fresh isolated homes, removed
+        # afterwards, and the 16 MiB minimum thread stack), keeping the
+        # required harness variable itself.
+        with scratch_env() as env:
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                       errors="replace", env=env)
+            passed = False
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                passed |= line.startswith("test result: ok. 1 passed;")
+            if process.wait() or not passed:
+                print(f"::error::expected 1 passing test from: {shlex.join(command)}", flush=True)
+                failed.append(command)
+                verdict["problems"].append({**entry, "kind": "failed", "panic": None, "policy": None})
+            else:
+                verdict["passed"].append(entry)
     write_report(report, verdict)
     print(f"{variable}: {len(failed)} of the runs failed" if failed else f"{variable}: every run passed its one test")
     return 1 if failed else 0
@@ -725,16 +749,7 @@ def run(package, skip, number=None, count=None, only=None):
     When it returns None, `_stopped` says why (stopped())."""
     started = time.monotonic()
     kills_before = cgroup_memory()["oom_kills"]
-    # Resource-backed fixtures need a fresh home, not the runner user's game files.
-    with tempfile.TemporaryDirectory(prefix="horizon-ignored-") as scratch:
-        homes = {}
-        for key in ("HORIZON_HOME", "HORIZON_LAUNCHER_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
-            home = Path(scratch) / key.lower()
-            home.mkdir()
-            homes[key] = home
-        for key in ("HORIZON_LAUNCHER_TRASH", "HORIZON_LAUNCHER_CLIPBOARD", "HORIZON_LAUNCHER_DESKTOP"):
-            homes[key] = Path(scratch) / key.lower()
-        env = lab.game_env(**homes)
+    with scratch_env() as env:
         if package == "horizon-client-lib":
             # Worldgen must meet its real-time deadlines without disabling test assertions.
             env["CARGO_PROFILE_TEST_OPT_LEVEL"] = "3"

@@ -114,6 +114,10 @@ def game_env(base=None, **extra):
     # Local fixtures use real TCP, but need no inbound access from other machines.
     # Network/discovery suites can explicitly set HORIZON_TEST_LOOPBACK=0.
     env.setdefault("HORIZON_TEST_LOOPBACK", "1")
+    # Large server fixtures overflow the default spawned-thread stack; the parity
+    # harnesses already pass 16 MiB explicitly, so tool-driven runs default to it
+    # here (a caller's own RUST_MIN_STACK, in base or extra, still wins).
+    env.setdefault("RUST_MIN_STACK", "16777216")
     for key, prefix in (("HORIZON_HOME", "horizon-home-"), ("HORIZON_LAUNCHER_HOME", "horizon-launcher-home-"),
                         ("XDG_DATA_HOME", "horizon-xdg-data-"), ("XDG_CONFIG_HOME", "horizon-xdg-config-")):
         if not env.get(key):

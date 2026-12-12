@@ -1,0 +1,2 @@
+# A server-role menu load reads the prepared 26.3 data and prepares no window textures (#22216).
+horizon-client game::resource_load::scope_tests::a_server_role_load_prepares_no_window_textures lib daily resources

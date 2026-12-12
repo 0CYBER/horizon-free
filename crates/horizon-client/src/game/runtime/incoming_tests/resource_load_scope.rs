@@ -89,3 +89,42 @@ fn loader_workers_keep_owning_mod_sets_and_share_only_matching_numeric_payloads(
     assert!(std::ptr::eq(state(loaded[0]), state(loaded[1])));
     assert!(!std::ptr::eq(state(loaded[0]), state(loaded[2])));
 }
+
+/// A menu load for a role with no window (a dedicated server) prepares the
+/// game's own handoff tables but no renderer textures: nothing uploads them,
+/// and preparing them is what panicked an isolated server load.
+#[test]
+#[ignore = "daily"]
+fn a_server_role_load_prepares_no_window_textures() {
+    let root = std::path::PathBuf::from(
+        std::env::var_os("HORIZON_TEST_RESOURCES").expect("prepared resources are required"),
+    );
+    let settings = Settings::default();
+    let loaded = load_resources(
+        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+        Vec::new(),
+        None,
+        &root,
+        &settings,
+        Instant::now(),
+        true,
+        crate::game::execution_role::ExecutionRole::DedicatedServer,
+        &Progress::new(),
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let Loaded {
+        game_cpu,
+        renderer_cpu,
+        rest_loader,
+        ..
+    } = loaded;
+    if let Some(rest) = rest_loader {
+        let _ = rest.handle.join();
+    }
+    assert!(game_cpu.is_some(), "the game's handoff tables still prepare");
+    assert!(
+        renderer_cpu.is_none(),
+        "a server role prepares no window textures"
+    );
+}
