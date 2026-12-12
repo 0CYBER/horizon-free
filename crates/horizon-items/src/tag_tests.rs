@@ -71,7 +71,7 @@ fn item_tag_cycle_rejects_every_member_and_its_dependents() {
     ];
     let tags = load_tag_lists(Path::new(""), "item", &PackOverlay::new(&files)).unwrap();
     for id in ["c:dough", "c:doughs", "c:foods/dough", "test:dependent"] {
-        assert!(tags[id].is_empty(), "{id}");
+        assert!(!tags.contains_key(id), "{id}");
     }
 }
 
@@ -121,10 +121,10 @@ fn item_tag_diamond_resolves_past_the_old_depth_limit() {
 }
 
 /// #20838 `TagLoader.build`: a world pack's block tag naming a block the
-/// registry doesn't have fails to load and is left empty, the game's own
+/// registry doesn't have fails to load and is omitted, the game's own
 /// stone with it; another tag of the same registry still loads.
 #[test]
-fn pack_block_tag_missing_a_required_block_is_left_empty() {
+fn pack_block_tag_missing_a_required_block_is_omitted() {
     let root = std::env::temp_dir().join(format!("horizon-tag-required-{}", std::process::id()));
     let tags = root.join("data/minecraft/tags/block/mineable");
     fs::create_dir_all(&tags).unwrap();
@@ -153,7 +153,7 @@ fn pack_block_tag_missing_a_required_block_is_left_empty() {
     ];
     let loaded = load_tag_lists(&root, "block", &PackOverlay::new(&files)).unwrap();
     fs::remove_dir_all(&root).unwrap();
-    assert!(loaded["minecraft:mineable/pickaxe"].is_empty());
+    assert!(!loaded.contains_key("minecraft:mineable/pickaxe"));
     assert_eq!(loaded["minecraft:logs"], ["minecraft:oak_log"]);
 }
 

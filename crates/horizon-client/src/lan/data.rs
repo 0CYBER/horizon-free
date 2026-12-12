@@ -921,9 +921,11 @@ impl SyncData {
     /// One registry's tags of the pack stack: the resource root's files, then
     /// each world pack's in order (`TagLoader`: a file adds its values, or
     /// replaces the earlier ones with `"replace": true`), nested tags expanded
-    /// to the registry's ids. A tag missing a required entry, an id the
-    /// registry doesn't have or a `#tag` that didn't load, is sent empty, as
-    /// `TagLoader.build` leaves it (`TagLayers::resolve_all`).
+    /// to the registry's ids. `TagLoader.build` publishes only the tags that
+    /// built, and `TagNetworkSerialization` sends only those, so a tag
+    /// missing a required entry, an id the registry doesn't have or a `#tag`
+    /// that didn't load is absent here, never sent empty; its siblings still
+    /// sync. A tag that built empty is sent, with no ids.
     fn merge_registry_tags(
         tags: &mut UpdateTags,
         root: &Path,
@@ -933,11 +935,10 @@ impl SyncData {
         key: &str,
         kind: &str,
     ) {
-        use horizon_world::tag_layers::TagLayers;
         let Some(names) = Self::registry_names(builtin, dynamic, key) else {
             return;
         };
-        let mut raw: HashMap<String, TagLayers> = HashMap::new();
+        let mut layers: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut own = BTreeMap::new();
         walk(&root.join("tags").join(kind), &mut own, false);
         // A pack's filter hides the game's own tag files.
@@ -945,35 +946,90 @@ impl SyncData {
         for (name, value) in own {
             let id = qualified(&name);
             if !overlay.hides_id(&folder, &id) {
-                raw.entry(id).or_default().push(&value);
+                layers.entry(id).or_default().push(value);
             }
         }
         for (id, packs) in overlay.tag_kind(kind) {
             for bytes in packs {
                 if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
-                    raw.entry(id.clone()).or_default().push(&value);
+                    layers.entry(id.clone()).or_default().push(value);
                 }
             }
         }
-        let resolved: BTreeMap<_, _> = TagLayers::resolve_all(raw, |id| names.contains_key(id))
-            .into_iter()
-            .collect();
-        let entries: Vec<_> = resolved
-            .into_iter()
-            .map(|(name, members)| TagEntry {
-                name,
-                ids: members
-                    .iter()
-                    .filter_map(|member| names.get(member.as_str()).copied())
-                    .collect(),
-            })
-            .collect();
+        let entries = Self::synced_tag_entries(layers, &names);
         tags.registries.retain(|r| r.registry != key);
         if !entries.is_empty() {
             tags.registries.push(RegistryTags {
                 registry: key.into(),
                 tags: entries,
             });
+        }
+    }
+
+    /// `TagLoader.build` over one registry's layered tag files, as network
+    /// ids: the shared binder (`TagDefinitions::build`, Java map order and
+    /// `DependencySorter` cycle pruning, as the damage tags bind), which
+    /// publishes only the tags whose required entries all resolved. The
+    /// binder's depth/size caps exceed vanilla `TagLoader`, which has none,
+    /// so a refusal falls back to the iterative `TagLayers::resolve_all`
+    /// (which also omits failed tags) instead of dropping the registry.
+    fn synced_tag_entries(
+        layers: BTreeMap<String, Vec<Value>>,
+        names: &HashMap<&str, i32>,
+    ) -> Vec<TagEntry> {
+        use horizon_world::tag_layers::TagLayers;
+        use horizon_world::worldgen::tags::TagDefinitions;
+        // ResourceManager lists stacks in Identifier file order (path first,
+        // namespace second); insertion order matters when cycles are pruned.
+        let mut stack: Vec<(String, Vec<Value>)> = layers.into_iter().collect();
+        stack.sort_by_cached_key(|(id, _)| {
+            let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+            (format!("{path}.json"), ns.to_owned())
+        });
+        let mut definitions = TagDefinitions::default();
+        for (id, versions) in &stack {
+            for value in versions {
+                if let Err(e) = definitions.apply_json(id, "pack", &value.to_string()) {
+                    log::warn!("Horizon: tag {id} is not read: {e}");
+                }
+            }
+        }
+        match definitions.build(|id, _| names.get(id).copied()) {
+            Ok(built) => {
+                for (id, missing) in &built.missing {
+                    let missing: Vec<String> =
+                        missing.iter().map(|entry| entry.entry.display()).collect();
+                    log::error!(
+                        "Couldn't load tag {id} as it is missing following references: {}",
+                        missing.join(", ")
+                    );
+                }
+                built
+                    .tags
+                    .into_iter()
+                    .map(|(name, ids)| TagEntry { name, ids })
+                    .collect()
+            }
+            Err(e) => {
+                log::warn!("Horizon: tag binder refused synced tags ({e}); resolving iteratively");
+                let mut raw: HashMap<String, TagLayers> = HashMap::new();
+                for (id, versions) in &stack {
+                    let layers = raw.entry(id.clone()).or_default();
+                    for value in versions {
+                        layers.push(value);
+                    }
+                }
+                TagLayers::resolve_all(raw, |id| names.contains_key(id))
+                    .into_iter()
+                    .map(|(name, members)| TagEntry {
+                        name,
+                        ids: members
+                            .iter()
+                            .filter_map(|member| names.get(member.as_str()).copied())
+                            .collect(),
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -1028,63 +1084,19 @@ impl SyncData {
             let Some(names) = Self::registry_names(builtin, dynamic, &key) else {
                 continue;
             };
-            let mut tags = Vec::new();
-            for name in files.keys() {
-                let mut ids = Vec::new();
-                let mut seen = HashSet::new();
-                Self::expand(&files, name, &names, &mut ids, &mut seen);
-                tags.push(TagEntry {
-                    name: format!("minecraft:{name}"),
-                    ids,
+            let layers: BTreeMap<String, Vec<Value>> = files
+                .into_iter()
+                .map(|(name, value)| (format!("minecraft:{name}"), vec![value]))
+                .collect();
+            let tags = Self::synced_tag_entries(layers, &names);
+            if !tags.is_empty() {
+                registries.push(RegistryTags {
+                    registry: key,
+                    tags,
                 });
             }
-            registries.push(RegistryTags {
-                registry: key,
-                tags,
-            });
         }
         UpdateTags { registries }
-    }
-
-    fn expand(
-        files: &BTreeMap<String, Value>,
-        tag: &str,
-        names: &HashMap<&str, i32>,
-        out: &mut Vec<i32>,
-        seen: &mut HashSet<String>,
-    ) {
-        if !seen.insert(tag.to_owned()) {
-            return;
-        }
-        if let Some(file) = files.get(tag) {
-            let members =
-                horizon_world::tag_layers::TagLayers::from_file(file).build(|reference| {
-                    let mut ids = Vec::new();
-                    Self::expand(
-                        files,
-                        reference.trim_start_matches("minecraft:"),
-                        names,
-                        &mut ids,
-                        seen,
-                    );
-                    ids.into_iter()
-                        .filter_map(|id| {
-                            names
-                                .iter()
-                                .find(|(_, n)| **n == id)
-                                .map(|(name, _)| (*name).to_owned())
-                        })
-                        .collect()
-                });
-            for member in members {
-                if let Some(&id) = names.get(qualified(&member).as_str())
-                    && !out.contains(&id)
-                {
-                    out.push(id);
-                }
-            }
-        }
-        seen.remove(tag);
     }
 }
 
@@ -1161,10 +1173,11 @@ mod tests {
     }
 
     /// #20838 `TagLoader.build`: a pack's block tag naming a block the
-    /// registry doesn't have fails to load and is sent empty, the root's
-    /// stone included; an optional missing block adds nothing.
+    /// registry doesn't have fails to load and is absent from the synced
+    /// tags, the root's stone included; a sibling tag still syncs, and an
+    /// optional missing block adds nothing.
     #[test]
-    fn pack_tag_missing_a_required_block_is_sent_empty() {
+    fn pack_tag_missing_a_required_block_is_not_sent() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("tags/block/mineable")).unwrap();
         std::fs::write(
@@ -1210,13 +1223,12 @@ mod tests {
                 .find(|t| t.name == tag)
                 .map(|t| t.ids.clone())
         };
-        assert_eq!(sent("minecraft:mineable/pickaxe"), Some(vec![]));
+        assert_eq!(sent("minecraft:mineable/pickaxe"), None);
         assert_eq!(sent("minecraft:climbable"), Some(vec![1]));
     }
 
     #[test]
     fn included_child_can_be_removed_again() {
-        let names = HashMap::from([("test:one", 1)]);
         let root = tempfile::tempdir().unwrap();
         let files = vec![
             (
@@ -1256,18 +1268,10 @@ mod tests {
                 .find(|t| t.name == tag)
                 .map(|t| t.ids.clone())
         };
+        // The parent built empty (its child added, then removed), so it is
+        // still sent; only a tag that failed to build is absent.
         assert_eq!(sent("test:parent"), Some(vec![]));
         assert_eq!(sent("test:child"), Some(vec![1]));
-        let mut out = Vec::new();
-        let files = BTreeMap::from([
-            (
-                "parent".into(),
-                serde_json::json!({"values":["#child"], "remove":["#child"]}),
-            ),
-            ("child".into(), serde_json::json!({"values":["test:one"]})),
-        ]);
-        SyncData::expand(&files, "parent", &names, &mut out, &mut HashSet::new());
-        assert!(out.is_empty());
     }
 
     #[test]

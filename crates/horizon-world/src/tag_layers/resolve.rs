@@ -9,10 +9,10 @@ impl TagLayers {
     /// (`TagEntry.build` returns `!required`): a `#tag` that isn't defined or
     /// failed itself, or an element `known` doesn't have
     /// (`ElementLookup.fromFrozenRegistry`). `TagLoader.build` publishes only
-    /// the tags that built, so a failed tag resolves to no members here, as
-    /// the registry binds it after the reload. A missing optional entry adds
-    /// nothing, and a removal never fails its tag. As in `loot/tags.rs`, a
-    /// cycle fails every tag on it.
+    /// the tags that built, so a failed tag is omitted here, as the registry
+    /// binds it after the reload; a tag that built empty stays, with no
+    /// members. A missing optional entry adds nothing, and a removal never
+    /// fails its tag. As in `loot/tags.rs`, a cycle fails every tag on it.
     ///
     /// Graph traversal is O(V + E), plus the work of applying members in
     /// entry order for successfully built tags.
@@ -78,7 +78,12 @@ impl TagLayers {
             );
         }
 
-        names.into_iter().zip(resolved).collect()
+        names
+            .into_iter()
+            .zip(resolved)
+            .zip(failed)
+            .filter_map(|((name, members), failed)| (!failed).then_some((name, members)))
+            .collect()
     }
 }
 
@@ -171,7 +176,7 @@ mod tests {
             |_| true,
         );
         for id in ["minecraft:a", "minecraft:b", "minecraft:c", "minecraft:e"] {
-            assert!(resolved[id].is_empty(), "{id}");
+            assert!(!resolved.contains_key(id), "{id}");
         }
         assert_eq!(resolved["minecraft:d"], ["minecraft:stone"]);
     }
@@ -185,7 +190,7 @@ mod tests {
             )]),
             |_| true,
         );
-        assert!(resolved["minecraft:a"].is_empty());
+        assert!(!resolved.contains_key("minecraft:a"));
     }
 
     #[test]
@@ -210,6 +215,8 @@ mod tests {
             resolved["minecraft:a"],
             ["minecraft:stick", "minecraft:apple"]
         );
+        // A tag that built empty is still published, unlike a failed one.
+        assert_eq!(resolved["minecraft:empty"], Vec::<String>::new());
     }
 
     #[test]
@@ -246,7 +253,7 @@ mod tests {
             "minecraft:typo_ref",
             "minecraft:requires_failed",
         ] {
-            assert!(resolved[id].is_empty(), "{id}");
+            assert!(!resolved.contains_key(id), "{id}");
         }
         assert_eq!(resolved["minecraft:optional_failed"], ["minecraft:dirt"]);
         assert_eq!(resolved["minecraft:removes_missing"], ["minecraft:stone"]);
@@ -268,8 +275,7 @@ mod tests {
 
         let resolved =
             work_budget::with_limit(4 * TAGS * TAGS, || TagLayers::resolve_all(tags, |_| true));
-        assert_eq!(resolved.len(), TAGS);
-        assert!(resolved.values().all(Vec::is_empty));
+        assert!(resolved.is_empty());
     }
 
     #[test]
