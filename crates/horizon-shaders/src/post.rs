@@ -281,8 +281,8 @@ pub struct PostProgram {
     /// with [`STARS_BLEND`] and the sunset fan with `blend`.
     pub vanilla_sky_blends: bool,
     /// `gbuffers_block` (or its fallback) without a `blend.*` of its own: banner patterns blend
-    /// with [`TRANSLUCENT_BLEND`] and write no depth (`RenderPipelines.BANNER_PATTERN`), as Iris
-    /// keeps a render type's own blend where a pack doesn't override it.
+    /// with [`TRANSLUCENT_BLEND`] (`RenderPipelines.BANNER_PATTERN`), as Iris keeps a render
+    /// type's own blend where a pack doesn't override it. They write no depth either way.
     pub vanilla_translucent_parts: bool,
     /// Per-buffer blend overrides, keyed by colortex index (not output location).
     pub buffer_blends: Vec<(u32, Option<Blend>)>,

@@ -2094,6 +2094,20 @@ fn build_pass(
                 .flags
                 .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
                 && !pack.unblendable.contains(&format);
+            let wants = own.map_or(p.blend, |(_, b)| *b).is_some()
+                || (extra == ExtraPipeline::TranslucentPart && p.vanilla_translucent_parts);
+            if wants && pack.unblendable.contains(&format) {
+                let name = if p.group.shadow() {
+                    "shadowcolor"
+                } else {
+                    "colortex"
+                };
+                let note =
+                    format!("{name}{buffer} ({format:?}) can't blend on this GPU; drawn unblended");
+                if !notes.contains(&note) {
+                    notes.push(note);
+                }
+            }
             if let (Some(t), Some(b)) = (&mut state, own.map_or(p.blend, |(_, b)| *b))
                 && blendable
             {
@@ -2257,9 +2271,15 @@ fn build_pass(
             )
         });
         // The beam glow's pipeline: the same program, without depth writes. Banner patterns'
-        // also blends translucently, a buffer's own `blend.<program>.<buffer>` kept.
+        // too (`RenderPipelines.BANNER_PATTERN`), blending translucently where the program has
+        // no `blend.*` of its own, a buffer's own `blend.<program>.<buffer>` kept; with one, Iris
+        // overrides only the blend.
         let translucent = extra == ExtraPipeline::TranslucentPart && p.vanilla_translucent_parts;
-        let no_depth_write = (extra == ExtraPipeline::NoDepthWrite || translucent).then(|| {
+        let no_depth_write = matches!(
+            extra,
+            ExtraPipeline::NoDepthWrite | ExtraPipeline::TranslucentPart
+        )
+        .then(|| {
             let blend = blend_state(horizon_shaders::TRANSLUCENT_BLEND);
             let targets = (job.targets.iter().enumerate())
                 .map(|(l, t)| {
