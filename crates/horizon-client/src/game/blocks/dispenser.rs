@@ -2132,6 +2132,43 @@ impl Game<'_> {
             None => world_items!(self).loot_table(table, false, held, &mut self.world.random),
         }
     }
+    /// `LivingEntity.dropFromEntityInteractLootTable`:
+    /// `LootTable.getRandomItems` of `table` under
+    /// `LootContextParamSets.ENTITY_INTERACT` — `target` as TARGET_ENTITY,
+    /// `interacting` as INTERACTING_ENTITY (none for a dispenser, whose
+    /// null brusher vanilla passes), `held` as TOOL, and no THIS_ENTITY
+    /// and no ORIGIN — from the table's random sequence when it names
+    /// one, else the level's. Without loot data to test entities
+    /// against, the plain roll stands.
+    pub(super) fn sequence_loot_entity_interact(
+        &mut self,
+        table: &str,
+        held: Option<&ItemStack>,
+        target: Option<&horizon_world::loot::LootEntity>,
+        interacting: Option<&horizon_world::loot::LootEntity>,
+    ) -> Vec<ItemStack> {
+        let Some(data) = horizon_client::structure_blocks::loot_data(
+            &self.options.resources,
+            &self.pack_files(),
+            self.res.item_defaults(),
+        ) else {
+            return self.sequence_loot(table, table, held);
+        };
+        let matcher = |predicate: &serde_json::Value, entity: &horizon_world::loot::LootEntity| {
+            data.entity_matches(predicate, Some(entity))
+        };
+        let items = world_items!(self);
+        match items.loot_sequence(table) {
+            Some(sequence) => {
+                let random = self.rand_sequences.get(&sequence, self.level.seed);
+                items.loot_table_entity_interact(table, held, target, interacting, &matcher, random)
+            }
+            None => {
+                let random = &mut self.world.random;
+                items.loot_table_entity_interact(table, held, target, interacting, &matcher, random)
+            }
+        }
+    }
     /// `Entity.spawnAtLocation(level, stack, offset)`: an item at the entity's
     /// feet plus the offset, moving as `new ItemEntity` makes it.
     pub(super) fn spawn_at_location(
@@ -2461,10 +2498,24 @@ impl Game<'_> {
                 continue;
             }
             let at = self.mobs[i].position;
-            let drops = self.sequence_loot(
-                "minecraft:brush/armadillo",
+            let (id, kind) = (self.mobs[i].id, self.mobs[i].kind.id.clone());
+            let target = horizon_client::mobs::drops::loot_entity(&self.mobs[i], None);
+            let mut drops = self.sequence_loot_entity_interact(
                 "minecraft:brush/armadillo",
                 Some(&stack),
+                Some(&target),
+                None,
+            );
+            // The interact-drop route the player brush takes, with the
+            // armadillo as its entity and no brusher: a dispenser has none.
+            self.native_use_drops(
+                "minecraft:brush/armadillo",
+                [at.x, at.y, at.z],
+                None,
+                Some((id, &kind)),
+                None,
+                Some(&stack),
+                &mut drops,
             );
             for d in drops {
                 self.spawn_at_location(at, 0.0, d);
@@ -3242,6 +3293,128 @@ mod tests {
                 mod_dispensed(Some((None, 0)), game.items()),
                 Some((None, 0))
             );
+        });
+    }
+
+    /// `BrushDispenseItemBehavior` brushes through
+    /// `dropFromEntityInteractLootTable` (`ENTITY_INTERACT`): the table
+    /// rolls with the brushed armadillo as TARGET_ENTITY, so a datapack
+    /// table gating an entry on `target_entity` drops it, while entries
+    /// on `interacting_entity` (a dispenser names no brusher) and on
+    /// `this` (not in that param set) fail. A use listener hears the
+    /// brush with that armadillo named and no player. The unconditional
+    /// scute still drops and the brush still loses 16.
+    #[test]
+    #[ignore = "daily"]
+    fn a_dispenser_brush_rolls_its_table_against_the_armadillo() {
+        use horizon_client::chunk::Chunk;
+        use std::sync::{Arc, Mutex};
+
+        // (table, entity, player, used, tool item)
+        type Heard = (
+            String,
+            Option<(u32, String)>,
+            Option<u128>,
+            bool,
+            Option<String>,
+        );
+        struct BrushProbe(Arc<Mutex<Vec<Heard>>>);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for BrushProbe {
+            fn loot_drops(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::LootDropsEvent<'_>,
+            ) {
+                let ctx = &event.context;
+                self.0.lock().unwrap().push((
+                    ctx.table.to_owned(),
+                    ctx.entity.map(|(id, kind)| (id, kind.to_owned())),
+                    ctx.player,
+                    ctx.used,
+                    ctx.tool.and_then(|tool| {
+                        mod_api::__private::item_key_id(tool.item()).map(str::to_owned)
+                    }),
+                ));
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("brush-loot-{}", std::process::id()));
+        let dir = root.join("data/minecraft/loot_table/brush");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("armadillo.json"),
+            r#"{"pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:emerald",
+                    "condition":{"type":"minecraft:entity_properties","entity":"target_entity","predicate":{
+                        "minecraft:entity_type":"minecraft:armadillo"}}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond",
+                    "condition":{"type":"minecraft:entity_properties","entity":"interacting_entity","predicate":{
+                        "minecraft:entity_type":"minecraft:player"}}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stick",
+                    "condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{
+                        "minecraft:entity_type":"minecraft:armadillo"}}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:armadillo_scute"}]}
+            ]}"#,
+        )
+        .unwrap();
+        let tables =
+            horizon_world::loot::shared_tables(&root, &horizon_world::loot::PackOverlay::NONE)
+                .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let mut items = game.items().clone();
+            items.set_loot_tables(tables);
+            game.server_items = Some(Arc::new(items));
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:armadillo")
+                .unwrap()
+                .clone();
+            game.mobs
+                .push(Mob::new(77, kind, Vec3::new(6.5, 64.0, 5.5), 0.0));
+            let heard = Arc::new(Mutex::new(Vec::new()));
+            let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+                "brush_probe",
+                Box::new(BrushProbe(heard.clone())),
+            )]
+            .into();
+            mod_platform::testing::with_mods(mods, || {
+                let (left, _) = game.dispense_brush(
+                    (5, 64, 5),
+                    Direction::East,
+                    ItemStack::new("minecraft:brush", 1),
+                );
+                assert_eq!(
+                    left.map(|s| s.damage),
+                    Some(16),
+                    "the dispensed brush loses its 16"
+                );
+                let drops: Vec<&str> = game.dropped.iter().map(|d| &*d.stack.item).collect();
+                assert_eq!(
+                    drops,
+                    ["minecraft:emerald", "minecraft:armadillo_scute"],
+                    "the target_entity entry drops beside the unconditional scute; \
+                     interacting_entity and this entries fail"
+                );
+                assert_eq!(
+                    *heard.lock().unwrap(),
+                    [(
+                        "minecraft:brush/armadillo".to_owned(),
+                        Some((77, "minecraft:armadillo".to_owned())),
+                        None,
+                        true,
+                        Some("minecraft:brush".to_owned()),
+                    )],
+                    "the use is reported with the armadillo as entity and no brusher"
+                );
+            });
         });
     }
 

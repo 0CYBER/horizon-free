@@ -7951,7 +7951,16 @@ impl Game<'_> {
         let feet = [at.x, at.y, at.z];
         let tool = self.held().cloned();
         let table = "minecraft:brush/armadillo";
-        let mut stacks = self.sequence_loot(table, table, tool.as_ref());
+        // `dropFromEntityInteractLootTable`: the armadillo is the target
+        // entity and the brushing player the interacting entity.
+        let target = horizon_client::mobs::drops::loot_entity(&self.mobs[index], None);
+        let interacting = self.killer_loot_entity(None);
+        let mut stacks = self.sequence_loot_entity_interact(
+            table,
+            tool.as_ref(),
+            Some(&target),
+            Some(&interacting),
+        );
         let kind = super::native_hooks::mob_kind(&self.mobs[index]);
         let player = Some(self.native_acting_id());
         self.native_use_drops(
@@ -10223,6 +10232,8 @@ mod shulker_arrow_tests {
     }
 }
 
+#[cfg(test)]
+mod armadillo_brush_tests;
 #[cfg(test)]
 mod breeding_tests;
 #[cfg(test)]

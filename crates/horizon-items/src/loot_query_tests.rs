@@ -354,6 +354,8 @@ fn queried_ability_tags_use_prepared_item_sets() {
         entity_levels: None,
         block_levels: None,
         target: None,
+        interact_target: None,
+        interact_actor: None,
         location: None,
         keep_empty: false,
     };
