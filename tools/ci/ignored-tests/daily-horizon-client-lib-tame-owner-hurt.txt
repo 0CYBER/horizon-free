@@ -1,0 +1,2 @@
+# A tamed pet targets a player its owner hurt or was hurt by, only under the pvp rule and their teams, using prepared vanilla resources.
+horizon-client-lib mobs::tame::owner_hurt_player_tests::a_pet_targets_the_player_its_owner_hurt_only_when_pvp_and_teams_allow lib daily resources

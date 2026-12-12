@@ -581,6 +581,7 @@ fn view_player(at: [f64; 3]) -> horizon_client::mobs::PlayerView {
         gold_armor: false,
         hurt_by: None,
         last_hurt: None,
+        team: None,
         velocity: Vec3::ZERO,
         yaw: 0.0,
         sprinting: false,

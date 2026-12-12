@@ -7,7 +7,7 @@ use super::{Game, commands::Target};
 mod infested_roll_tests;
 use horizon_client::{
     health::{Attack, HealthEvent},
-    mobs::{Damage, Mob, Species, Who, stuck::Stuck},
+    mobs::{Damage, HurtWho, Mob, Species, Who, stuck::Stuck},
     motion::MotionEvent,
     particles::{ParticleOptions, ParticleType},
     text::{ClickEvent, Style, Text},
@@ -390,10 +390,21 @@ impl Game<'_> {
             None => Text::translate(&format!("entity.{}", m.kind.id.replace(':', ".")), &[]),
         })
     }
-    /// `getLastHurtByMob`: the last mob to hurt the player, for 100 ticks.
-    pub(super) fn player_hurt_by(&self) -> Option<(horizon_client::mobs::Who, i64)> {
+    /// `getLastHurtByMob`: who hurt the player last, for 100 ticks. The
+    /// recorded entity id is classified itself (mob, guest, acting player
+    /// or host — `hurt_mob_who`), never raced against the
+    /// `lastHurtByPlayer` kill credit: a player's hit writes both records
+    /// at the same tick, and a tame wolf's hit credits its owner at the
+    /// wolf's tick, while `getLastHurtByMob` names the wolf. A tamed pet
+    /// reads this to avenge its owner, so a player attacker must be
+    /// named, not just marked.
+    pub(super) fn player_hurt_by(&self) -> Option<(HurtWho, i64)> {
         let ((id, _), at) = self.combat.last_hurt_by.as_ref()?;
-        (self.world.game_time - at <= 100).then_some((horizon_client::mobs::Who::Mob(*id), *at))
+        let own_id = self
+            .player
+            .as_ref()
+            .and_then(|p| u32::try_from(p.entity_id).ok());
+        (self.world.game_time - at <= 100).then_some((self.hurt_mob_who(*id, own_id), *at))
     }
     /// Remember who deals the next `damage_type` damage to the player.
     pub(super) fn note_attacker(&mut self, damage_type: &str, mob: u32) {
@@ -1321,6 +1332,52 @@ mod pet_credit_tests {
                 game.resolve_player_responsible_for_player(7);
                 assert_eq!(game.combat.last_hurt_by_player.map(|(c, _)| c.0), credit);
             }
+        });
+    }
+
+    /// `getLastHurtByMob` names the entity that hit, classified by its id:
+    /// a guest's hit at tick T writes the mob record (the guest's entity
+    /// id) and the kill credit (the guest's UUID) at the same T, and a
+    /// tame wolf's hit credits its owner at the wolf's tick — the record
+    /// must still name the guest, and the wolf, never the credit. During
+    /// a guest's own view the host (body swapped out, in neither the
+    /// guest list nor the body in place) still resolves by id.
+    #[test]
+    #[ignore = "daily"]
+    fn hurt_by_names_the_attacker_by_id_not_the_kill_credit() {
+        use horizon_client::mobs::HurtWho;
+        use horizon_client::text::Text;
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let wolf_kind = game.res.mob_types().get("minecraft:wolf").cloned().unwrap();
+            game.mobs.push(Mob::new(7, wolf_kind, Vec3::ZERO, 0.0));
+            let at = game.world.game_time;
+            for (id, credit, expected) in [
+                (13, 13, HurtWho::Player(uuid_ints(13))),
+                (7, 12, HurtWho::Mob(7)),
+            ] {
+                game.combat.last_hurt_by = Some(((id, Text::literal("attacker")), at));
+                game.combat.last_hurt_by_player = Some((super::PlayerCredit(credit), at));
+                assert_eq!(
+                    game.player_hurt_by(),
+                    Some((expected, at)),
+                    "attacker id {id}, credit {credit}"
+                );
+            }
+            // A guest's view of a hit on the host: the host's body is
+            // swapped out, so their id resolves through the identity the
+            // view carries for them.
+            let host_id = u32::try_from(game.player.as_ref().unwrap().entity_id).unwrap();
+            let host_uuid = game.level.ensure_player_uuid();
+            game.as_guest(13, |g| {
+                g.guest_view_host = Some((host_uuid, host_id));
+                g.combat.last_hurt_by = Some(((host_id, Text::literal("host")), at));
+                assert_eq!(
+                    g.player_hurt_by(),
+                    Some((HurtWho::Player(host_uuid), at)),
+                    "the host hit the guest in place"
+                );
+            })
+            .unwrap();
         });
     }
 }

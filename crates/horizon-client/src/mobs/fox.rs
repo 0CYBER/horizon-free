@@ -140,7 +140,7 @@ fn hurt_by(w: &MobWorld, who: Who) -> (Option<Who>, i64) {
             .player
             .as_ref()
             .and_then(|p| p.hurt_by)
-            .map_or((None, 0), |(by, at)| (Some(by), at)),
+            .map_or((None, 0), |(by, at)| (Some(by.who()), at)),
         Who::Mob(id) => w
             .seen(id)
             .and_then(|s| s.hurt_by)
@@ -2497,7 +2497,7 @@ mod defend_tests {
                 let mut player = test_player(Vec3::new(0.5, 64.0, 1.5));
                 player.uuid = TRUSTED;
                 // `getLastHurtByMob` of the trusted player, and when.
-                player.hurt_by = Some((Who::Mob(ZOMBIE), world.game_time));
+                player.hurt_by = Some((crate::mobs::HurtWho::Mob(ZOMBIE), world.game_time));
                 world.player = Some(player);
                 let kind = Arc::new(types.types["minecraft:fox"].clone());
                 let mut fox = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);

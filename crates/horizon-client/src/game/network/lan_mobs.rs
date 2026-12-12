@@ -193,10 +193,41 @@ impl Game<'_> {
                 (g.conn, g.uuid, moved)
             })
             .collect();
+        // The host's identity, for the views below: while a guest is swapped
+        // in, the host is in neither the body in place nor the guest list,
+        // so a hurt record naming the host by entity id resolves through
+        // `guest_view_host` (`hurt_mob_who`).
+        let host_identity = if self.lan_acting_uuid.is_none() && !self.lan_acting_fake {
+            match (self.level.player_uuid, self.player.as_ref()) {
+                (Some(uuid), Some(p)) => u32::try_from(p.entity_id).ok().map(|id| (uuid, id)),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let mut views = Vec::new();
         for (conn, uuid, moved) in conns {
-            if let Some(Some(v)) = self.guest_player_view(conn, Self::player_view) {
-                views.push((conn, guest_view(v, uuid, moved)));
+            let previous_host = self.guest_view_host;
+            self.guest_view_host = host_identity;
+            let view = self.guest_player_view(conn, Self::player_view);
+            self.guest_view_host = previous_host;
+            if let Some(Some(v)) = view {
+                let mut v = guest_view(v, uuid, moved);
+                // The light guest view reads the acting player's team; name
+                // the guest's own, as `player_may_harm` asks it, so a pet's
+                // `canHarmPlayer` sees the guest owner's team.
+                if let Some(name) = self
+                    .lan
+                    .as_ref()
+                    .and_then(|host| host.hub.guest(conn))
+                    .map(|g| g.name.clone())
+                {
+                    v.team =
+                        self.score.board.players_team(&name).map(|t| {
+                            (std::sync::Arc::from(t.name.as_str()), t.allow_friendly_fire)
+                        });
+                }
+                views.push((conn, v));
             }
         }
         views
@@ -731,11 +762,17 @@ mod tests {
     #[test]
     fn a_guests_view_keeps_who_hurt_them_and_who_they_hurt() {
         let mut v = view(0.0, false);
-        v.hurt_by = Some((Who::Mob(7), 90));
-        v.last_hurt = Some((Who::Mob(8), 95));
+        v.hurt_by = Some((horizon_client::mobs::HurtWho::Mob(7), 90));
+        v.last_hurt = Some((horizon_client::mobs::HurtWho::Mob(8), 95));
         let seen = guest_view(v, 5, [1.0, 0.0, 0.0]);
-        assert_eq!(seen.hurt_by, Some((Who::Mob(7), 90)));
-        assert_eq!(seen.last_hurt, Some((Who::Mob(8), 95)));
+        assert_eq!(
+            seen.hurt_by,
+            Some((horizon_client::mobs::HurtWho::Mob(7), 90))
+        );
+        assert_eq!(
+            seen.last_hurt,
+            Some((horizon_client::mobs::HurtWho::Mob(8), 95))
+        );
         assert!(seen.remote);
         assert_eq!(seen.velocity, Vec3::new(1.0, 0.0, 0.0));
     }
@@ -765,6 +802,7 @@ mod tests {
             gold_armor: false,
             hurt_by: None,
             last_hurt: None,
+            team: None,
             velocity: Vec3::ZERO,
             yaw: 0.0,
             sprinting: false,

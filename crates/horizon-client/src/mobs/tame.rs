@@ -2,7 +2,7 @@
 //! sitting, following and defending the owner, begging, anger and shaking
 //! off water (`Wolf`, `WolfModel`).
 use super::{
-    Mob, MobEvent, MobWorld, PlayerView, Species, Who,
+    HurtWho, Mob, MobEvent, MobWorld, PlayerView, Species, Who,
     anim::{Poses, State},
     goals::{
         Breed, Cx, Float, Goal, HurtByTarget, JUMP, LOOK, LeapAtTarget, LookAtPlayer, MOVE,
@@ -77,8 +77,20 @@ pub fn register(m: &mut Mob) {
     g.add(9, Beg { food, ticks: 0 });
     g.add(10, LookAtPlayer::new(8.0));
     g.add(10, RandomLookAround::default());
-    m.ai.targets.add(1, OwnerHurtBy { timestamp: 0 });
-    m.ai.targets.add(2, OwnerHurt { timestamp: 0 });
+    m.ai.targets.add(
+        1,
+        OwnerHurtBy {
+            timestamp: 0,
+            record: None,
+        },
+    );
+    m.ai.targets.add(
+        2,
+        OwnerHurt {
+            timestamp: 0,
+            record: None,
+        },
+    );
     m.ai.targets.add(3, HurtByTarget::new().alert());
     m.ai.targets
         .add(4, NearestTarget::player(true).when(angry_at_player));
@@ -239,14 +251,24 @@ pub fn set_tame(m: &mut Mob, tame: bool) {
         m.attrs.max_health = if tame { 40.0 } else { 8.0 };
     }
 }
-/// `TamableAnimal.getOwner`: the player the saved owner UUID names, when it
-/// is the one this mob sees; anyone else nearby is not its owner.
+/// `TamableAnimal.getOwner`: the player the saved owner UUID names, among
+/// every player this tick sees — a nearer bystander does not hide the
+/// owner. Without a tick selection (the ordinary one-player view) it is
+/// the selected player when the saved UUID names them.
 fn owner_view<'a>(m: &Mob, w: &'a MobWorld) -> Option<&'a PlayerView> {
     if !m.extra.tame {
         return None;
     }
-    let p = w.selected_player()?;
-    (m.extra.owner == Some(p.uuid)).then_some(p)
+    let owner = m.extra.owner?;
+    if let Some(selection) = w.player_selection
+        && let Some(p) = selection
+            .players()
+            .find(|p| owned_by(Some(owner), p.view.uuid))
+    {
+        return Some(&p.view);
+    }
+    w.selected_player()
+        .filter(|p| owned_by(Some(owner), p.uuid))
 }
 /// The owner's position, eye height and spectator flag when tame.
 fn owner(m: &Mob, w: &MobWorld) -> Option<(Vec3, f64, bool)> {
@@ -522,10 +544,37 @@ impl Goal for FollowOwner {
         }
     }
 }
+/// Whether an owner-defence goal's player or mob target is still there to
+/// attack: a player victim by the UUID the record named (the generic
+/// `Who::Player` target alone would read the selected player instead), a
+/// mob victim as before.
+fn owner_target_alive(m: &Mob, w: &MobWorld, record: Option<(HurtWho, i64)>) -> bool {
+    match record {
+        // `TargetGoal.canContinueToUse`: the target must still be attackable
+        // — alive, in survival or adventure, not on peaceful, and not an
+        // ally of the owner (the pet's team is its owner's).
+        Some((HurtWho::Player(uuid), _)) => {
+            m.ai.target == Some(Who::Player)
+                && w.difficulty.base != 0
+                && owner_view(m, w).is_some_and(|owner| {
+                    w.player_by_uuid(uuid).is_some_and(|p| {
+                        p.alive && !p.creative && !p.spectator && !allied(&owner.team, &p.team)
+                    })
+                })
+        }
+        _ => {
+            m.ai.target
+                .and_then(|t| w.target_info(t))
+                .is_some_and(|t| t.alive)
+        }
+    }
+}
 /// `OwnerHurtByTargetGoal`: attack what hurt the owner.
 #[derive(Clone, Debug)]
 struct OwnerHurtBy {
     timestamp: i64,
+    /// The owner's hurt record `can_use` accepted, for `start`/`can_continue`.
+    record: Option<(HurtWho, i64)>,
 }
 impl Goal for OwnerHurtBy {
     goal_clone!();
@@ -536,23 +585,27 @@ impl Goal for OwnerHurtBy {
         if !m.extra.tame || m.extra.sitting {
             return false;
         }
-        let Some((who, at)) = owner_view(m, cx.w).and_then(|p| p.hurt_by) else {
+        let Some(record @ (who, at)) = owner_view(m, cx.w).and_then(|p| p.hurt_by) else {
             return false;
         };
-        at != self.timestamp && wants_to_attack(m, cx.w, who)
+        let accepted = at != self.timestamp && wants_to_attack(m, cx.w, who);
+        self.record = accepted.then_some(record);
+        accepted
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        m.ai.target
-            .and_then(|t| cx.w.target_info(t))
-            .is_some_and(|t| t.alive)
+        owner_target_alive(m, cx.w, self.record)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        if let Some((who, at)) = owner_view(m, cx.w).and_then(|p| p.hurt_by) {
-            m.set_ai_target(cx.w, Some(who));
+        if let Some((who, at)) = self.record {
+            if let HurtWho::Player(uuid) = who {
+                select_hurt_player(cx.w.player_selection, uuid);
+            }
+            m.set_ai_target(cx.w, Some(who.who()));
             self.timestamp = at;
         }
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.record = None;
         m.set_ai_target(cx.w, None);
     }
 }
@@ -560,6 +613,8 @@ impl Goal for OwnerHurtBy {
 #[derive(Clone, Debug)]
 struct OwnerHurt {
     timestamp: i64,
+    /// The owner's hurt record `can_use` accepted, for `start`/`can_continue`.
+    record: Option<(HurtWho, i64)>,
 }
 impl Goal for OwnerHurt {
     goal_clone!();
@@ -570,24 +625,43 @@ impl Goal for OwnerHurt {
         if !m.extra.tame || m.extra.sitting {
             return false;
         }
-        let Some((who, at)) = owner_view(m, cx.w).and_then(|p| p.last_hurt) else {
+        let Some(record @ (who, at)) = owner_view(m, cx.w).and_then(|p| p.last_hurt) else {
             return false;
         };
-        at != self.timestamp && wants_to_attack(m, cx.w, who)
+        let accepted = at != self.timestamp && wants_to_attack(m, cx.w, who);
+        self.record = accepted.then_some(record);
+        accepted
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        m.ai.target
-            .and_then(|t| cx.w.target_info(t))
-            .is_some_and(|t| t.alive)
+        owner_target_alive(m, cx.w, self.record)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        if let Some((who, at)) = owner_view(m, cx.w).and_then(|p| p.last_hurt) {
-            m.set_ai_target(cx.w, Some(who));
+        if let Some((who, at)) = self.record {
+            if let HurtWho::Player(uuid) = who {
+                select_hurt_player(cx.w.player_selection, uuid);
+            }
+            m.set_ai_target(cx.w, Some(who.who()));
             self.timestamp = at;
         }
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.record = None;
         m.set_ai_target(cx.w, None);
+    }
+}
+/// Make the tick's selected player the victim the owner's record named, so
+/// everything downstream that acts on `Who::Player` (melee, leaps, the
+/// tick's player binding) reaches that player, not the owner or whoever
+/// was nearer. Without a tick selection there is no other player to
+/// switch to.
+fn select_hurt_player(
+    selection: Option<&super::player_selection::PlayerSelection>,
+    uuid: [i32; 4],
+) {
+    if let Some(selection) = selection
+        && let Some(player) = selection.by_uuid(uuid)
+    {
+        selection.select(player.entity_id);
     }
 }
 /// `Wolf.wantsToAttack`, in vanilla's branch order: never creepers, ghasts
@@ -596,10 +670,70 @@ impl Goal for OwnerHurt {
 /// donkeys, mules, llamas and trader llamas, the undead horses, camels and
 /// camel husks); and any other tamed `TamableAnimal` (cats, parrots,
 /// nautili), whoever owns it.
-fn wants_to_attack(m: &Mob, w: &MobWorld, who: Who) -> bool {
-    let Who::Mob(id) = who else {
+fn wants_to_attack(m: &Mob, w: &MobWorld, who: HurtWho) -> bool {
+    match who {
+        HurtWho::Mob(id) => wants_to_attack_mob(m, w, id),
+        HurtWho::Player(uuid) => wants_to_attack_player(m, w, uuid),
+    }
+}
+/// `Wolf.wantsToAttack`'s player branch: the named player, never the owner
+/// themself, alive and in survival or adventure, only past
+/// `owner.canHarmPlayer(victim)` — the `pvp` rule on and their teams
+/// allowing it (`ServerPlayer.canHarmPlayer`, `Player.canHarmPlayer`).
+/// A victim this tick does not see cannot be taken as a target here.
+fn wants_to_attack_player(m: &Mob, w: &MobWorld, uuid: [i32; 4]) -> bool {
+    let Some(owner) = owner_view(m, w) else {
         return false;
     };
+    player_victim_accepted(
+        owner,
+        w.player_by_uuid(uuid),
+        uuid,
+        w.pvp,
+        w.difficulty.base,
+    )
+}
+/// The player branch over the views alone: never the owner themself, a
+/// victim this tick sees, alive and in survival or adventure, off peaceful
+/// (`LivingEntity.canAttack` refuses a player target there), and only past
+/// `canHarmPlayer`.
+fn player_victim_accepted(
+    owner: &PlayerView,
+    victim: Option<&PlayerView>,
+    uuid: [i32; 4],
+    pvp: bool,
+    difficulty_base: u8,
+) -> bool {
+    if owner.uuid == uuid {
+        return false;
+    }
+    let Some(victim) = victim else {
+        return false;
+    };
+    difficulty_base != 0
+        && victim.alive
+        && !victim.creative
+        && !victim.spectator
+        && can_harm_player(pvp, owner, victim)
+}
+/// Whether two players are on the same scoreboard team.
+fn allied(
+    a: &Option<(std::sync::Arc<str>, bool)>,
+    b: &Option<(std::sync::Arc<str>, bool)>,
+) -> bool {
+    matches!((a, b), (Some((na, _)), Some((nb, _))) if na == nb)
+}
+/// The goals ask `canAttack(target, TargetingConditions.DEFAULT)` before
+/// `wantsToAttack`, and DEFAULT refuses an allied target outright — the
+/// pet's team is its owner's (`TamableAnimal.considersEntityAsAlly`), so
+/// a player on the owner's team is never taken, friendly fire or not.
+/// Past that gate, `ServerPlayer.canHarmPlayer` asks the `pvp` rule (its
+/// team test can no longer refuse: non-allies always pass it).
+fn can_harm_player(pvp: bool, owner: &PlayerView, victim: &PlayerView) -> bool {
+    pvp && !allied(&owner.team, &victim.team)
+}
+/// `Wolf.wantsToAttack` for a mob target.
+fn wants_to_attack_mob(m: &Mob, w: &MobWorld, id: u32) -> bool {
     if id == m.id {
         return false;
     }
@@ -2570,12 +2704,18 @@ mod tests {
                     ..world
                 };
                 let mut p = p;
-                p.hurt_by = Some((Who::Mob(2), 5));
+                p.hurt_by = Some((HurtWho::Mob(2), 5));
                 let world = crate::mobs::MobWorld {
                     player: Some(p),
                     ..world
                 };
-                wolf.ai.targets.add(1, OwnerHurtBy { timestamp: 0 });
+                wolf.ai.targets.add(
+                    1,
+                    OwnerHurtBy {
+                        timestamp: 0,
+                        record: None,
+                    },
+                );
                 let mut lr = TestLevel::new(0);
                 let mut events = Vec::new();
                 let mut cx = Cx {
@@ -2639,12 +2779,18 @@ mod tests {
                     ..world
                 };
                 let mut p = p;
-                p.hurt_by = Some((Who::Mob(2), 5));
+                p.hurt_by = Some((HurtWho::Mob(2), 5));
                 let world = crate::mobs::MobWorld {
                     player: Some(p),
                     ..world
                 };
-                wolf.ai.targets.add(1, OwnerHurtBy { timestamp: 0 });
+                wolf.ai.targets.add(
+                    1,
+                    OwnerHurtBy {
+                        timestamp: 0,
+                        record: None,
+                    },
+                );
                 let mut lr = TestLevel::new(0);
                 let mut events = Vec::new();
                 let mut cx = Cx {
@@ -3139,3 +3285,307 @@ mod texture_table_tests {
 #[cfg(test)]
 #[path = "wolf_whine_tests.rs"]
 mod wolf_whine_tests;
+
+#[cfg(test)]
+mod owner_hurt_player_tests {
+    use super::*;
+    use crate::mobs::player_selection::{PlayerSelection, TickPlayer};
+    use crate::mobs::world::{test_player, with_test_world};
+    use std::sync::Arc;
+
+    const OWNER: [i32; 4] = [1, 0, 0, 0];
+    const VICTIM: [i32; 4] = [2, 0, 0, 0];
+    const BYSTANDER: [i32; 4] = [3, 0, 0, 0];
+
+    fn view(uuid: [i32; 4], x: f64, team: Option<(&str, bool)>) -> PlayerView {
+        let mut p = test_player(Vec3::new(x, 64.0, 0.5));
+        p.uuid = uuid;
+        p.team = team.map(|(name, fire)| (Arc::from(name), fire));
+        p
+    }
+
+    /// The player branch itself, over views alone: `pvp` off, peaceful, an
+    /// ally (friendly fire or not — DEFAULT targeting refuses allies
+    /// before `canHarmPlayer` is asked), an unseen, creative, spectator or
+    /// dead victim, and the owner themself are all refused; anyone else
+    /// the owner may harm is accepted.
+    #[test]
+    fn only_a_player_the_owner_may_harm_is_accepted() {
+        let owner = view(OWNER, 0.0, Some(("red", false)));
+        let victim = view(VICTIM, 1.0, None);
+        let accepted = |owner: &PlayerView, victim: Option<&PlayerView>, uuid, pvp| {
+            player_victim_accepted(owner, victim, uuid, pvp, 2)
+        };
+        assert!(accepted(&owner, Some(&victim), VICTIM, true));
+        assert!(!accepted(&owner, Some(&victim), VICTIM, false), "pvp off");
+        assert!(
+            !player_victim_accepted(&owner, Some(&victim), VICTIM, true, 0),
+            "peaceful"
+        );
+        assert!(!accepted(&owner, None, VICTIM, true), "victim not seen");
+        assert!(!accepted(&owner, Some(&owner), OWNER, true), "the owner");
+        let ally = view(VICTIM, 1.0, Some(("red", false)));
+        assert!(
+            !accepted(&owner, Some(&ally), VICTIM, true),
+            "ally, no fire"
+        );
+        let ally_fire = view(VICTIM, 1.0, Some(("red", true)));
+        let owner_fire = view(OWNER, 0.0, Some(("red", true)));
+        assert!(
+            !accepted(&owner_fire, Some(&ally_fire), VICTIM, true),
+            "ally, fire: DEFAULT targeting still refuses allies"
+        );
+        let foe = view(VICTIM, 1.0, Some(("blue", false)));
+        assert!(accepted(&owner, Some(&foe), VICTIM, true), "other team");
+        let mut creative = victim.clone();
+        creative.creative = true;
+        assert!(!accepted(&owner, Some(&creative), VICTIM, true), "creative");
+        let mut spectator = victim.clone();
+        spectator.spectator = true;
+        assert!(
+            !accepted(&owner, Some(&spectator), VICTIM, true),
+            "spectator"
+        );
+        let mut dead = victim.clone();
+        dead.alive = false;
+        assert!(!accepted(&owner, Some(&dead), VICTIM, true), "dead");
+    }
+
+    /// Starting on a player victim switches the tick's selected player to
+    /// that victim, so the pet's attacks reach them, not the owner or a
+    /// nearer bystander.
+    #[test]
+    fn starting_on_a_player_victim_selects_them() {
+        let selection = PlayerSelection::new(
+            vec![
+                TickPlayer {
+                    entity_id: 10,
+                    connection: None,
+                    view: view(OWNER, 0.0, None),
+                },
+                TickPlayer {
+                    entity_id: 11,
+                    connection: Some(7),
+                    view: view(VICTIM, 1.0, None),
+                },
+                TickPlayer {
+                    entity_id: 12,
+                    connection: Some(8),
+                    view: view(BYSTANDER, 0.5, None),
+                },
+            ],
+            Some(12),
+        )
+        .unwrap();
+        select_hurt_player(Some(&selection), VICTIM);
+        assert_eq!(selection.selected().unwrap().view.uuid, VICTIM);
+        assert!(selection.has_switched());
+    }
+
+    /// `OwnerHurtByTargetGoal`/`OwnerHurtTargetGoal` against a player victim
+    /// the owner's record names by UUID: the pet takes that player only
+    /// while the `pvp` rule is on, the difficulty is not peaceful, and the
+    /// victim is not the owner's teammate (friendly fire or not), finds
+    /// its owner by UUID even when a bystander is the selected player,
+    /// switches the tick's selection to the victim, and never takes the
+    /// owner or an invalid (creative, dead) victim. Mob victims are
+    /// covered by `tests::a_pet_does_not_avenge_its_owner_on_a_dead_attacker`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_pet_targets_the_player_its_owner_hurt_only_when_pvp_and_teams_allow() {
+        // (record is hurt_by, pvp, owner team, victim team, victim named,
+        // victim creative, victim alive, bystander selected, peaceful,
+        // pet targets)
+        let cases: &[(
+            bool,
+            bool,
+            Option<(&str, bool)>,
+            Option<(&str, bool)>,
+            [i32; 4],
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+        )] = &[
+            (
+                true, true, None, None, VICTIM, false, true, false, false, true,
+            ),
+            (
+                true, false, None, None, VICTIM, false, true, false, false, false,
+            ),
+            (
+                true, true, None, None, VICTIM, false, true, false, true, false,
+            ),
+            (
+                true,
+                true,
+                Some(("red", false)),
+                Some(("red", false)),
+                VICTIM,
+                false,
+                true,
+                false,
+                false,
+                false,
+            ),
+            (
+                true,
+                true,
+                Some(("red", true)),
+                Some(("red", true)),
+                VICTIM,
+                false,
+                true,
+                false,
+                false,
+                false,
+            ),
+            (
+                true,
+                true,
+                Some(("red", false)),
+                Some(("blue", false)),
+                VICTIM,
+                false,
+                true,
+                false,
+                false,
+                true,
+            ),
+            (
+                false, true, None, None, VICTIM, false, true, true, false, true,
+            ),
+            (
+                true, true, None, None, VICTIM, true, true, false, false, false,
+            ),
+            (
+                true, true, None, None, VICTIM, false, false, false, false, false,
+            ),
+            (
+                true, true, None, None, OWNER, false, true, false, false, false,
+            ),
+        ];
+        let mut outcomes = Vec::new();
+        if !with_test_world(&[], |w, types| {
+            for &(
+                hurt_by,
+                pvp,
+                owner_team,
+                victim_team,
+                named,
+                creative,
+                alive,
+                hide,
+                peaceful,
+                _,
+            ) in cases
+            {
+                let mut owner = view(OWNER, 1.5, owner_team);
+                let record = Some((HurtWho::Player(named), 5));
+                if hurt_by {
+                    owner.hurt_by = record;
+                } else {
+                    owner.last_hurt = record;
+                }
+                let mut victim = view(VICTIM, 2.5, victim_team);
+                victim.creative = creative;
+                victim.alive = alive;
+                let bystander = view(BYSTANDER, 0.5, None);
+                let selection = PlayerSelection::new(
+                    vec![
+                        TickPlayer {
+                            entity_id: 10,
+                            connection: None,
+                            view: owner,
+                        },
+                        TickPlayer {
+                            entity_id: 11,
+                            connection: Some(7),
+                            view: victim,
+                        },
+                        TickPlayer {
+                            entity_id: 12,
+                            connection: Some(8),
+                            view: bystander,
+                        },
+                    ],
+                    Some(if hide { 12 } else { 10 }),
+                )
+                .unwrap();
+                let mut world = w.clone();
+                world.player_selection = Some(&selection);
+                world.pvp = pvp;
+                if peaceful {
+                    world.difficulty =
+                        crate::mobs::spawning::LocalDifficulty::new(0, 18000, 0, 0.0);
+                }
+                let kind = Arc::new(types.types["minecraft:wolf"].clone());
+                let mut wolf = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                wolf.extra.tame = true;
+                wolf.extra.owner = Some(OWNER);
+                if hurt_by {
+                    wolf.ai.targets.add(
+                        1,
+                        OwnerHurtBy {
+                            timestamp: 0,
+                            record: None,
+                        },
+                    );
+                } else {
+                    wolf.ai.targets.add(
+                        1,
+                        OwnerHurt {
+                            timestamp: 0,
+                            record: None,
+                        },
+                    );
+                }
+                let mut lr = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w: &world,
+                    level: &mut lr.level(),
+                    events: &mut events,
+                };
+                let mut goals = std::mem::take(&mut wolf.ai.targets);
+                goals.tick(&mut wolf, &mut cx);
+                let running = goals.is_running(if hurt_by { "OwnerHurtBy" } else { "OwnerHurt" });
+                outcomes.push((
+                    running,
+                    wolf.ai.target,
+                    selection.selected().map(|p| p.view.uuid),
+                ));
+                wolf.ai.targets = goals;
+            }
+        }) {
+            return;
+        }
+        let expected: Vec<(bool, Option<Who>, Option<[i32; 4]>)> = cases
+            .iter()
+            .map(|&(_, _, _, _, _, _, _, hide, _, targets)| {
+                (
+                    targets,
+                    targets.then_some(Who::Player),
+                    // Starting switches the selection to the victim; a
+                    // refused case leaves the initial selection in place.
+                    Some(if targets {
+                        VICTIM
+                    } else if hide {
+                        BYSTANDER
+                    } else {
+                        OWNER
+                    }),
+                )
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            expected,
+            "hurt_by/last_hurt = {:?} rows: pvp, peaceful and team rules gate the player \
+             victim, the owner is found by UUID behind a bystander, the selection switches \
+             to the victim, and the owner is never the target",
+            cases.iter().map(|c| c.0).collect::<Vec<_>>()
+        );
+    }
+}

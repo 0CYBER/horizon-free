@@ -1,0 +1,2 @@
+# A player's hurt-by record names the attacker by entity id (guest, wolf or host), not the same-tick kill credit, using prepared vanilla resources.
+horizon-client game::combat::pet_credit_tests::hurt_by_names_the_attacker_by_id_not_the_kill_credit lib daily resources

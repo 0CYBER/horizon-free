@@ -49,7 +49,7 @@ impl Game<'_> {
         // No attacker named: the mob the player was last hurt by.
         let credited;
         let attack = if attack.attacker == 0
-            && let Some((Who::Mob(id), _)) = self.player_hurt_by()
+            && let Some((horizon_client::mobs::HurtWho::Mob(id), _)) = self.player_hurt_by()
         {
             credited = self.attack_of(id as i32);
             &credited

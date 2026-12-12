@@ -581,7 +581,7 @@ impl MobTypes {
         Ok(Self { types: out })
     }
 }
-pub use horizon_client_core::who::Who;
+pub use horizon_client_core::who::{HurtWho, Who};
 /// A native damage type's registry name and the tags consumed by mob combat.
 ///
 /// Native code supplies a static name and flags matching its data-pack damage
@@ -3460,10 +3460,15 @@ pub struct PlayerView {
     pub on_climbable: bool,
     /// `PiglinAi.isWearingSafeArmor`: some golden armour.
     pub gold_armor: bool,
-    /// `getLastHurtByMob` (within 100 ticks) and when.
-    pub hurt_by: Option<(Who, i64)>,
-    /// `getLastHurtMob` and when.
-    pub last_hurt: Option<(Who, i64)>,
+    /// `getLastHurtByMob` (within 100 ticks) and when: a player who hurt
+    /// this player is named by UUID (`HurtWho::Player`), not the generic
+    /// `Who::Player` marker, so a pet can tell them from a bystander.
+    pub hurt_by: Option<(HurtWho, i64)>,
+    /// `getLastHurtMob` and when, player victims named likewise.
+    pub last_hurt: Option<(HurtWho, i64)>,
+    /// This player's scoreboard team as (name, `allowFriendlyFire`), for
+    /// `Player.canHarmPlayer` between two players; None on no team.
+    pub team: Option<(Arc<str>, bool)>,
     pub velocity: Vec3,
     pub yaw: f32,
     /// `Player.isSprinting` and `isPassenger` (what scares an armadillo).
@@ -3619,6 +3624,9 @@ pub struct MobWorld<'a> {
     pub universal_anger: bool,
     /// The `mob_drops` game rule (`shouldDropLoot`).
     pub mob_drops: bool,
+    /// The `pvp` game rule (`ServerPlayer.canHarmPlayer`): whether a player
+    /// may hurt another player at all, before their teams are asked.
+    pub pvp: bool,
     /// The `max_entity_cramming` game rule.
     pub max_entity_cramming: i32,
     /// `getCurrentDifficultyAt` at the mob being ticked (near the player
@@ -3714,6 +3722,19 @@ impl MobWorld<'_> {
             Some(selection) => selection.selected().map(|player| &player.view),
             None => self.player.as_ref(),
         }
+    }
+
+    /// The player in this tick's level whose UUID is `uuid`, selected or
+    /// not: among every player a tick selection carries, else the selected
+    /// player when they are the one named. A nearer bystander never hides
+    /// the named player from a lookup by identity.
+    pub fn player_by_uuid(&self, uuid: [i32; 4]) -> Option<&PlayerView> {
+        if let Some(selection) = self.player_selection
+            && let Some(player) = selection.by_uuid(uuid)
+        {
+            return Some(&player.view);
+        }
+        self.selected_player().filter(|p| p.uuid == uuid)
     }
 
     /// UUID and entity ID of the currently selected player, if any.

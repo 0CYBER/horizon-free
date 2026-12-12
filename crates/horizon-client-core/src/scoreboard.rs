@@ -576,9 +576,18 @@ pub fn teams_allied(own: Option<&Team>, other: Option<&Team>) -> bool {
 /// `Entity.doTeamsAllowDamage`: an entity may hurt another unless they are
 /// allies on a team without friendly fire (also `Player.canHarmPlayer`).
 pub fn teams_allow_damage(own: Option<&Team>, other: Option<&Team>) -> bool {
+    team_names_allow_damage(
+        own.map(|t| (t.name.as_str(), t.allow_friendly_fire)),
+        other.map(|t| (t.name.as_str(), t.allow_friendly_fire)),
+    )
+}
+
+/// [`teams_allow_damage`] over (team name, `allowFriendlyFire`) pairs, for a
+/// caller that carries only those two facts about each side's team.
+pub fn team_names_allow_damage(own: Option<(&str, bool)>, other: Option<(&str, bool)>) -> bool {
     match own {
         None => true,
-        Some(t) => !teams_allied(own, other) || t.allow_friendly_fire,
+        Some((name, friendly)) => !matches!(other, Some((other, _)) if other == name) || friendly,
     }
 }
 /// `EntitySelector.pushableBy(entity).test(input)` on the server (or for the

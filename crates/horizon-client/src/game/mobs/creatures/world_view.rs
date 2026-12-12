@@ -78,6 +78,10 @@ impl Game<'_> {
                 .ui
                 .rules
                 .bool_at(horizon_client::gamerules::vanilla::UNIVERSAL_ANGER),
+            pvp: self
+                .ui
+                .rules
+                .bool_at(horizon_client::gamerules::vanilla::PVP),
             mob_drops: self
                 .ui
                 .rules

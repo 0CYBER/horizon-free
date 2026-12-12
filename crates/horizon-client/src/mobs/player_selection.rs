@@ -70,6 +70,16 @@ impl PlayerSelection {
         self.players.iter().find(|player| player.entity_id == id)
     }
 
+    /// Every player in this tick's level, in level order.
+    pub fn players(&self) -> impl Iterator<Item = &TickPlayer> {
+        self.players.iter()
+    }
+
+    /// Find a real player in this tick's level by UUID, selected or not.
+    pub fn by_uuid(&self, uuid: [i32; 4]) -> Option<&TickPlayer> {
+        self.players.iter().find(|player| player.view.uuid == uuid)
+    }
+
     /// Find a player riding this mob, independently of the combat target.
     pub fn rider(&self, mob_id: u32) -> Option<&TickPlayer> {
         self.players
@@ -131,6 +141,19 @@ mod tests {
         assert_eq!(players.initial().unwrap().entity_id, 1);
         assert_eq!(players.rider(77).unwrap().entity_id, 2);
         assert!(players.rider(88).is_none());
+    }
+
+    #[test]
+    fn by_uuid_finds_a_player_who_is_not_selected() {
+        let mut owner = player(2, Some(42));
+        owner.view.uuid = [7, 0, 0, 0];
+        let players = PlayerSelection::new(vec![player(1, None), owner], Some(1)).unwrap();
+        // The selected player is id 1, nearer or not: the owner is found by
+        // UUID among every player, and an unknown UUID finds nobody.
+        assert_eq!(players.selected().unwrap().entity_id, 1);
+        assert_eq!(players.by_uuid([7, 0, 0, 0]).unwrap().entity_id, 2);
+        assert!(players.by_uuid([9, 0, 0, 0]).is_none());
+        assert_eq!(players.players().count(), 2);
     }
 
     #[test]

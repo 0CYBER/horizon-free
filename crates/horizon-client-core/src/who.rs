@@ -7,6 +7,29 @@ pub enum Who {
     Mob(u32),
 }
 
+/// Who a player's hurt record names: a mob by id, or a player by UUID.
+///
+/// `Who::Player` alone cannot tell the player a record names from any other
+/// player in the level, so a record that must name one (`LivingEntity.
+/// getLastHurtByMob`, `getLastHurtMob`) carries the UUID instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HurtWho {
+    /// A player, by UUID.
+    Player([i32; 4]),
+    /// A mob, by id.
+    Mob(u32),
+}
+
+impl HurtWho {
+    /// The targeting form: a player record targets as `Who::Player`.
+    pub fn who(self) -> Who {
+        match self {
+            Self::Player(_) => Who::Player,
+            Self::Mob(id) => Who::Mob(id),
+        }
+    }
+}
+
 /// A game event can originate from any entity, including non-living ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EventSource {
