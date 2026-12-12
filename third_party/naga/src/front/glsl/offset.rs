@@ -18,7 +18,7 @@ use super::{
     error::{Error, ErrorKind},
     Nesting, Result, Span,
 };
-use crate::{proc::Alignment, Handle, Scalar, Type, TypeInner, UniqueArena};
+use crate::{proc::Alignment, valid::MAX_TYPE_SIZE, Handle, Scalar, Type, TypeInner, UniqueArena};
 
 /// Struct with information needed for defining a struct member.
 ///
@@ -87,10 +87,15 @@ pub(super) fn calculate_offset(
             };
 
             let span = match size {
-                crate::ArraySize::Constant(size) => size.get() * stride,
+                crate::ArraySize::Constant(size) => size.get().checked_mul(stride),
                 crate::ArraySize::Pending(_) => unreachable!(),
-                crate::ArraySize::Dynamic => stride,
-            };
+                crate::ArraySize::Dynamic => Some(stride),
+            }
+            .filter(|span| *span <= MAX_TYPE_SIZE)
+            .ok_or(Error {
+                kind: ErrorKind::TypeTooLarge,
+                meta,
+            })?;
 
             let ty_span = types.get_span(ty);
             ty = types.insert(
@@ -164,10 +169,22 @@ pub(super) fn calculate_offset(
                 member.ty = info.ty;
                 member.offset = span;
 
-                span += info.span;
+                span = span
+                    .checked_add(info.span)
+                    .filter(|span| *span <= MAX_TYPE_SIZE)
+                    .ok_or(Error {
+                        kind: ErrorKind::TypeTooLarge,
+                        meta,
+                    })?;
             }
 
             span = align.round_up(span);
+            if span > MAX_TYPE_SIZE {
+                return Err(Error {
+                    kind: ErrorKind::TypeTooLarge,
+                    meta,
+                });
+            }
 
             let ty_span = types.get_span(ty);
             ty = types.insert(

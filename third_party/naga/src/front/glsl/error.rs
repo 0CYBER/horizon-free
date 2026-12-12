@@ -15,7 +15,7 @@ use super::token::TokenValue;
 #[cfg(feature = "stderr")]
 use crate::error::ErrorWrite;
 use crate::{error::replace_control_chars, SourceLocation};
-use crate::{proc::ConstantEvaluatorError, Span};
+use crate::{proc::ConstantEvaluatorError, valid::MAX_TYPE_SIZE, Span};
 
 fn join_with_comma(list: &[ExpectedToken]) -> String {
     let mut string = "".to_string();
@@ -125,6 +125,9 @@ pub enum ErrorKind {
     /// A variable with the same name already exists in the current scope.
     #[error("Variable already declared: {0}")]
     VariableAlreadyDeclared(String),
+    /// A type exceeds the maximum size Naga can lay out.
+    #[error("Size exceeds limit of {MAX_TYPE_SIZE} bytes")]
+    TypeTooLarge,
     /// A semantic error was detected in the shader.
     #[error("{0}")]
     SemanticError(Cow<'static, str>),

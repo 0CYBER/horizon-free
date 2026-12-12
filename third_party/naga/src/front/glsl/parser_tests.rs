@@ -152,6 +152,72 @@ fn each_array_dimension_is_a_nesting_step() {
 }
 
 #[test]
+fn oversized_array_declaration_is_an_error_not_a_panic() {
+    let options = Options::from(ShaderStage::Vertex);
+    // 536_870_912 floats at a 4-byte stride is 2^31 bytes, past Naga's
+    // `i32::MAX` type-size limit.
+    let oversized = [
+        "#version 450\nfloat values[536870912];\nvoid main() {}",
+        // A second dimension (or a following declaration) used to trip the
+        // layouter `unwrap()` on the pending oversized type.
+        "#version 450\nfloat values[536870912][1];\nvoid main() {}",
+        "#version 450\nfloat first[536870912];\nfloat second[1];\nvoid main() {}",
+        "#version 450\nstruct Big { float values[536870912]; };\nvoid main() {}",
+        // Each member fits, the struct as a whole does not.
+        "#version 450\nstruct Big { float a[536870911]; float b[536870911]; };\nvoid main() {}",
+        // std140 rounds the stride to 16, past the limit in the block layout.
+        "#version 450\nlayout(std140) uniform Block { float values[134217729]; };\nvoid main() {}",
+        // An oversized interface array is refused at its declaration too.
+        "#version 450\nlayout(location = 0) out float values[536870912];\nvoid main() {}",
+    ];
+    for source in oversized {
+        let errors = Frontend::default().parse(&options, source).unwrap_err();
+        assert!(
+            errors
+                .errors
+                .iter()
+                .any(|e| e.kind == ErrorKind::TypeTooLarge),
+            "{source}: {errors:?}"
+        );
+    }
+
+    // The error is reported at the oversized declaration itself.
+    let source = oversized[0];
+    let errors = Frontend::default().parse(&options, source).unwrap_err();
+    assert_eq!(errors.errors.len(), 1, "{errors:?}");
+    let error = &errors.errors[0];
+    assert_eq!(error.kind, ErrorKind::TypeTooLarge);
+    let range = error.meta.to_range().unwrap();
+    assert!(
+        source.get(range).is_some_and(|d| d.contains("536870912")),
+        "{source}: {error:?}"
+    );
+
+    // An array just under the limit still parses, and a frontend that
+    // refused an oversized array still parses the next shader.
+    let mut frontend = Frontend::default();
+    frontend.parse(&options, oversized[0]).unwrap_err();
+    frontend
+        .parse(
+            &options,
+            "#version 450\nfloat values[536870911];\nvoid main() {}",
+        )
+        .unwrap();
+
+    // Interface locations past `u32::MAX` are a clean error, not an overflow.
+    let source =
+        "#version 450\nlayout(location = 4294967295u) out float values[2];\nvoid main() {}";
+    let errors = frontend.parse(&options, source).unwrap_err();
+    assert!(
+        errors.errors.iter().any(|e| matches!(
+            &e.kind,
+            ErrorKind::SemanticError(m) if m.contains("Interface location")
+        )),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn version() {
     let mut frontend = Frontend::default();
 

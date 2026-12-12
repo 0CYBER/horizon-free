@@ -1397,6 +1397,7 @@ impl Frontend {
                         .insert(value, crate::proc::ExpressionKind::Runtime);
                     ctx.body
                         .push(Statement::Store { pointer, value }, Default::default());
+                    Ok(())
                 },
             )?
         }
@@ -1442,7 +1443,20 @@ impl Frontend {
                         offset: span,
                     });
 
-                    span += ctx.module.types[ty].inner.size(ctx.module.to_ctx());
+                    let size = ctx.module.types[ty]
+                        .inner
+                        .try_size(ctx.module.to_ctx())
+                        .ok_or_else(|| Error {
+                            kind: ErrorKind::TypeTooLarge,
+                            meta: ctx.module.types.get_span(ty),
+                        })?;
+                    span = span
+                        .checked_add(size)
+                        .filter(|span| *span <= crate::valid::MAX_TYPE_SIZE)
+                        .ok_or_else(|| Error {
+                            kind: ErrorKind::TypeTooLarge,
+                            meta: ctx.module.types.get_span(ty),
+                        })?;
 
                     let len = ctx.expressions.len();
                     let load = ctx
@@ -1454,7 +1468,8 @@ impl Frontend {
                         Statement::Emit(ctx.expressions.range_from(len)),
                         Default::default(),
                     );
-                    components.push(load)
+                    components.push(load);
+                    Ok(())
                 },
             )?
         }
@@ -1538,7 +1553,7 @@ impl Context<'_> {
             Handle<Expression>,
             Handle<Type>,
             crate::Binding,
-        ),
+        ) -> Result<()>,
     ) -> Result<()> {
         match self.module.types[ty].inner {
             // TODO: Better error reporting
@@ -1579,7 +1594,12 @@ impl Context<'_> {
                         blend_src: None,
                         per_primitive: false,
                     };
-                    location += 1;
+                    location = location.checked_add(1).ok_or(Error {
+                        kind: ErrorKind::SemanticError(
+                            "Interface location exceeds the maximum location".into(),
+                        ),
+                        meta: self.module.types.get_span(ty),
+                    })?;
 
                     self.arg_type_walker(name.clone(), binding, member_pointer, base, f)?
                 }
@@ -1616,7 +1636,12 @@ impl Context<'_> {
                                 blend_src: None,
                                 per_primitive: false,
                             };
-                            location += 1;
+                            location = location.checked_add(1).ok_or(Error {
+                                kind: ErrorKind::SemanticError(
+                                    "Interface location exceeds the maximum location".into(),
+                                ),
+                                meta: self.module.types.get_span(ty),
+                            })?;
                             binding
                         }
                     };
@@ -1624,7 +1649,9 @@ impl Context<'_> {
                     self.arg_type_walker(member.name, binding, member_pointer, member.ty, f)?
                 }
             }
-            _ => f(self, name, pointer, ty, binding),
+            _ => {
+                f(self, name, pointer, ty, binding)?;
+            }
         }
 
         Ok(())

@@ -641,6 +641,7 @@ impl ParsingContext<'_> {
     ) -> Result<u32> {
         let mut span = 0;
         let mut align = Alignment::ONE;
+        let mut last_meta: Span;
 
         loop {
             // TODO: type_qualifier
@@ -653,6 +654,7 @@ impl ParsingContext<'_> {
                 self.parse_array_specifier(frontend, ctx, &mut meta, &mut ty)?;
 
                 meta.subsume(name_meta);
+                last_meta = meta;
 
                 let info = offset::calculate_offset(
                     ty,
@@ -674,7 +676,13 @@ impl ParsingContext<'_> {
                     offset: span,
                 });
 
-                span += info.span;
+                span = span
+                    .checked_add(info.span)
+                    .filter(|span| *span <= crate::valid::MAX_TYPE_SIZE)
+                    .ok_or(Error {
+                        kind: ErrorKind::TypeTooLarge,
+                        meta,
+                    })?;
 
                 if self.bump_if(frontend, TokenValue::Comma).is_none() {
                     break;
@@ -689,6 +697,12 @@ impl ParsingContext<'_> {
         }
 
         span = align.round_up(span);
+        if span > crate::valid::MAX_TYPE_SIZE {
+            return Err(Error {
+                kind: ErrorKind::TypeTooLarge,
+                meta: last_meta,
+            });
+        }
 
         Ok(span)
     }
