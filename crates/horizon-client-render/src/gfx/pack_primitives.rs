@@ -100,11 +100,20 @@ impl PackPrimitives {
         }
     }
 
-    /// Lets go of the pack's depth texture and the converted depth, on a frame that draws no
-    /// mod primitives over a pack: a pack turned off, reloaded or resized keeps none of them.
+    /// Lets go of the pack's depth texture and the converted depth: no pack writes depth.
     pub(super) fn release(&mut self) {
         self.group = None;
         self.depth = None;
+    }
+
+    /// Keeps only the converted depth, while it fits a picture `size` pixels big. The bind
+    /// group goes: it holds the pack's `depthtex0`, which the pack may replace later this frame
+    /// (a resize or a render scale), and `depth` makes it again cheaply.
+    pub(super) fn keep_for(&mut self, size: [u32; 2]) {
+        self.group = None;
+        if (self.depth.as_ref()).is_some_and(|(t, _)| [t.width(), t.height()] != size) {
+            self.depth = None;
+        }
     }
 
     /// Writes the world's depth of `pack_depth` (the pack's `depthtex0`) into a target `size`
