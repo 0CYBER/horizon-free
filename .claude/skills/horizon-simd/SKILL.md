@@ -20,7 +20,7 @@ Full crate reference: `crates/horizon-simd/README.md`.
 - **Every helper generic over `S: Simd` must be `#[inline(always)]`.** Uninlined helpers compile without `#[target_feature]`, causing out-of-line intrinsic calls and register spills.
 - **Never capture or touch `S::F32` / `F32<S>` in a closure.** Rust closures do not inherit `#[target_feature]`. Extract an `#[inline(always)]` free function or struct method instead.
 - **Keep IEEE-754 parity strict.** Never enable `fma` on x86 thunks or fuse `a * b + c` when matching vanilla worldgen or deterministic gameplay math.
-- **Respect Core 2 / Penryn (no `POPCNT`) on SSE2 / SSE4.1.** `Avx2Token` and `Avx512FToken` enable `popcnt,bmi1,bmi2`; SSE2 and SSE4.1 intentionally do not.
+- **Never enable `popcnt` or `lzcnt` on x86 thunks.** `tools/check_cpu_baseline.py` forbids both anywhere in x86-64 release binaries (Windows binaries have no symbols to separate guarded from unguarded uses).
 - **Never regress sparse or tail workloads.** Gate wide/LUT paths with `const` traits (`S::F32_LANES`, `S::HAS_FAST_LUT16`) so sparse inputs fall back cleanly to scalar.
 
 ## 3. Extending `horizon-simd` when an op is missing

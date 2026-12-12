@@ -545,27 +545,25 @@ def build(out: Path, server: bool) -> None:
     if sys.platform == "darwin":
         rustflags += " -C rpath"
     features = cargo_features(server, sys.platform)
-    # Linux's executable RUNPATH doesn't cover transitive dependencies: the game itself must find
-    # the wasm runtime beside it. macOS's @rpath install names use the executable's rpath.
+    # Linux's executable RUNPATH doesn't cover transitive dependencies: every shipped dylib must
+    # find its sibling dylibs (e.g. horizon-mod-wasm, horizon-simd) beside it. macOS's @rpath
+    # install names use the executable's rpath.
     rpath = ["-C", "link-arg=-Wl,-rpath,$ORIGIN"] if sys.platform == "linux" else []
     # Encoded flags take precedence over RUSTFLAGS in Cargo.
     environment = {key: value for key, value in os.environ.items() if key != "CARGO_ENCODED_RUSTFLAGS"}
     # --timings writes target/prebuilt/cargo-timings/, outside the package; the workflow uploads it on its own.
     common = [*(["--timings"] if os.environ.get(TIMINGS) else []), "--target", host, "--profile", PROFILE,
               "--message-format", "json-render-diagnostics"]
+    flags = " ".join([rustflags, *rpath])
     if server:
         # The dedicated server's game is horizon-client's, with no Horizon part (docs/layers.md, "What players get").
-        command = ["cargo", "rustc", "--locked", "-p", GAME, "--lib", "--crate-type", "dylib", *common, *features,
-                   *(["--", *rpath] if rpath else [])]
-        flags = rustflags
+        command = ["cargo", "rustc", "--locked", "-p", GAME, "--lib", "--crate-type", "dylib", *common, *features]
     else:
         # The client's executable registers Horizon's official parts, as the release's does. They build in the game
         # library's own build, so features resolve once and every crate they share with it compiles once.
-        # `cargo build` passes no flags to one crate: on Linux every library of the build gets the rpath.
         command = ["cargo", "build", "--locked", "-p", GAME, "-p", OFFICIAL, "--lib", *common,
                    *(f"{GAME}/{flag}" if previous == "--features" else flag
                      for previous, flag in zip([None, *features], features))]
-        flags = " ".join([rustflags, *rpath])
         # The release profile's thin LTO never reaches the dylib build: a dylib root builds every crate as plain
         # objects. horizon-official, an rlib root, would make the crates only it uses bitcode only, which rustc
         # refuses with prefer-dynamic on Windows and the executable's plain link can't use anywhere.
@@ -622,7 +620,10 @@ def build(out: Path, server: bool) -> None:
     game = next(script for script in scripts if script["package_id"].split("#")[0].endswith("/horizon-client"))
     for manifest in BUILD_DATA:
         shutil.copy2(staged / manifest, out / manifest)
-    output = Path(game["out_dir"]).parent / "output"
+    build_dir = Path(game["out_dir"]).parent
+    output = build_dir / "output"
+    if not output.is_file():
+        output = build_dir / "run" / "stdout"
     link_args = executable_link_args(output)
     parts = None if server else official_link(artifacts, target_dir / host, target_dir / "official-link")
     sliced = slices(metadata, copied, api_route(out, link_args, parts))

@@ -210,28 +210,27 @@ impl private::Sealed for Avx2Token {}
 impl Avx2Token {
     #[inline]
     pub fn try_new() -> Option<Self> {
-        // Require x86-64-v3 bit-manipulation baseline (`popcnt`, `bmi1`, `bmi2`) alongside AVX2
-        // so bitmask loops (`count_ones`, `trailing_zeros`, `x & (x - 1)`) compile to single
-        // hardware instructions rather than ~12-instruction software popcount fallbacks.
-        // Deliberately excludes `fma` to preserve strict IEEE-754 bit-exactness.
+        // Require `bmi1` and `bmi2` alongside AVX2 so bitmask loops (`trailing_zeros`,
+        // `x & (x - 1)`) compile cleanly. Deliberately excludes `fma` (strict IEEE-754
+        // bit-exactness) and `popcnt` / `lzcnt` (`tools/check_cpu_baseline.py` forbids both
+        // anywhere in x86-64 release binaries because Windows binaries have no symbols to
+        // separate guarded from unguarded uses).
         (is_x86_feature_detected!("avx")
             && is_x86_feature_detected!("avx2")
-            && is_x86_feature_detected!("popcnt")
             && is_x86_feature_detected!("bmi1")
             && is_x86_feature_detected!("bmi2"))
         .then_some(Self { _private: () })
     }
 }
 
-#[target_feature(enable = "avx2,popcnt,bmi1,bmi2")]
+#[target_feature(enable = "avx2,bmi1,bmi2")]
 unsafe fn run_avx2_inner<Op: WithSimd>(tok: Avx2Token, op: Op) -> Op::Output {
     op.with_simd(tok)
 }
 
 #[inline]
 pub(crate) fn run_avx2<Op: WithSimd>(tok: Avx2Token, op: Op) -> Op::Output {
-    // SAFETY: `Avx2Token` can only be constructed when AVX, AVX2, POPCNT, BMI1, and BMI2 are
-    // supported.
+    // SAFETY: `Avx2Token` can only be constructed when AVX, AVX2, BMI1, and BMI2 are supported.
     unsafe { run_avx2_inner(tok, op) }
 }
 
@@ -320,25 +319,25 @@ impl private::Sealed for Avx512FToken {}
 impl Avx512FToken {
     #[inline]
     pub fn try_new() -> Option<Self> {
-        // Deliberately excludes `fma` to preserve strict IEEE-754 bit-exactness.
+        // Deliberately excludes `fma` (strict IEEE-754 bit-exactness) and `popcnt` / `lzcnt`
+        // (`tools/check_cpu_baseline.py` forbids both anywhere in x86-64 release binaries).
         (is_x86_feature_detected!("avx512f")
             && is_x86_feature_detected!("avx2")
-            && is_x86_feature_detected!("popcnt")
             && is_x86_feature_detected!("bmi1")
             && is_x86_feature_detected!("bmi2"))
         .then_some(Self { _private: () })
     }
 }
 
-#[target_feature(enable = "avx512f,avx2,popcnt,bmi1,bmi2")]
+#[target_feature(enable = "avx512f,avx2,bmi1,bmi2")]
 unsafe fn run_avx512f_inner<Op: WithSimd>(tok: Avx512FToken, op: Op) -> Op::Output {
     op.with_simd(tok)
 }
 
 #[inline]
 pub(crate) fn run_avx512f<Op: WithSimd>(tok: Avx512FToken, op: Op) -> Op::Output {
-    // SAFETY: `Avx512FToken` can only be constructed when AVX-512F, AVX2, POPCNT, BMI1, and BMI2
-    // are supported.
+    // SAFETY: `Avx512FToken` can only be constructed when AVX-512F, AVX2, BMI1, and BMI2 are
+    // supported.
     unsafe { run_avx512f_inner(tok, op) }
 }
 

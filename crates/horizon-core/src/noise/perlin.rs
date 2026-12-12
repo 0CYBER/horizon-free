@@ -1343,7 +1343,8 @@ horizon_simd::kernel! {
 }
 
 /// Attempts an `S::F32_LANES`-wide masked SIMD step at `y` (using `u16` nibble masks on 4-lane
-/// ISAs to stay POPCNT-free on Core 2 / Penryn, and hardware `popcnt` on AVX2 / AVX-512F).
+/// ISAs and `count_ones` on wide ISAs; x86 thunks intentionally omit `popcnt` for
+/// `tools/check_cpu_baseline.py`).
 #[inline(always)]
 fn try_masked_simd_window<S: Simd>(
     col: &ColCtx<'_, S>,
@@ -1385,7 +1386,7 @@ fn try_masked_simd_window<S: Simd>(
         }
         return false;
     }
-    // Wide ISAs (`n > 4`: AVX2 = 8, AVX-512F = 16; hardware POPCNT guaranteed by token).
+    // Wide ISAs (`n > 4`: AVX2 = 8, AVX-512F = 16).
     let n_mask = if n >= 64 { u64::MAX } else { (1_u64 << n) - 1 };
     let bits = ((*rem >> y) & n_mask).count_ones();
     let same_min_bits = (n as u32 / 2).max(2);

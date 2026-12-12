@@ -8,8 +8,8 @@ Zero-dependency, Google Highway-inspired portable SIMD and FFTW3-style CPU dispa
 
 | ISA | Width | Hardware features | LUT16 implementation |
 | :--- | ---: | :--- | :--- |
-| `Avx512F` | 16× `f32` | `avx512f,avx2,popcnt,bmi1,bmi2` | `vpmovzxbd` + single `_mm512_permutexvar_ps` |
-| `Avx2` | 8× `f32` | `avx,avx2,popcnt,bmi1,bmi2` | `vpmovzxbd` + Highway `TwoTablesLookupLanes` |
+| `Avx512F` | 16× `f32` | `avx512f,avx2,bmi1,bmi2` | `vpmovzxbd` + single `_mm512_permutexvar_ps` |
+| `Avx2` | 8× `f32` | `avx,avx2,bmi1,bmi2` | `vpmovzxbd` + Highway `TwoTablesLookupLanes` |
 | `Sse41` | 4× `f32` | `sse4.1` (Core 2 / Penryn safe, no `popcnt`) | Direct `_mm_set_ps` (`HAS_FAST_LUT16 = false`) |
 | `Sse2` | 4× `f32` | `sse2` (x86_64 baseline, no `popcnt`) | Direct `_mm_set_ps` (`HAS_FAST_LUT16 = false`) |
 | `Neon` | 4× `f32` | `aarch64` little-endian | Single `vqtbl4q_u8` |
@@ -65,7 +65,7 @@ pub fn run_saxpy(a: f32, x: &[f32], y: &mut [f32]) {
 1. **Dispatch once outside the hot loop.** Pass `&WISDOM` or an `Isa` at the volume/batch boundary — never per sample or per row — so branch dispatch and x86 `vzeroupper` transitions stay amortized.
 2. **Mark every helper generic over `S: Simd` as `#[inline(always)]`.** Any non-inlined function generic over `S` is compiled without the thunk's `#[target_feature]`, forcing out-of-line intrinsic calls and stack spills.
 3. **Never touch `S::F32` or `F32<S>` inside closures.** Rust closures do not inherit `#[target_feature]` from enclosing functions. Use `#[inline(always)]` helper functions or methods instead.
-4. **Never assume `POPCNT` on SSE2 / SSE4.1.** Horizon supports Core 2 / Penryn CPUs without `POPCNT`. `Avx2Token` and `Avx512FToken` guarantee `popcnt`, `bmi1`, and `bmi2`; use nibble lookup tables or branchless bit ops on 4-lane x86 paths.
+4. **Never enable `popcnt` or `lzcnt` on x86 thunks.** `tools/check_cpu_baseline.py` forbids both instructions anywhere in x86-64 release binaries (Windows binaries lack symbols to distinguish guarded from unguarded uses). Use nibble lookup tables or branchless bit ops on hot bitmask paths.
 5. **Never regress sparse or scalar workloads.** Verify across `HORIZON_SIMD=scalar|sse2|sse41|avx2` (and `avx512` / `neon` where available). Use `S::HAS_FAST_LUT16` and `S::F32_LANES` (both `const`) to gate paths that only pay off on hardware-LUT or wide ISAs.
 
 ## Testing & debugging
