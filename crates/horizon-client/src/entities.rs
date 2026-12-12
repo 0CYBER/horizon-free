@@ -2690,34 +2690,20 @@ impl ArmorStand {
     /// cut the move short, a move cut to almost nothing is not made, and an
     /// axis that hits something loses its speed
     /// (`restituteMovementAfterCollisions`: a stand does not bounce, so the
-    /// speed becomes `-speed * 0`).
-    ///
-    /// The stand has already travelled this tick (stands tick before mobs
-    /// here). `travels_after` says vanilla ticks it after the shulker (it
-    /// joined the level later, as a stand placed on the shell does), so
-    /// there the push comes first and its own travel follows:
-    /// - a push nothing stops leaves `on_ground` and the speed as that
-    ///   travel left them (it lands the stand again on the risen lid);
-    /// - a push down that something stops: the travel that follows starts
-    ///   with no vertical speed, moves nothing vertically (`on_ground`
-    ///   false) and ends with gravity's speed only, which the stand's own
-    ///   travel, stopped by the same floor, already gave it;
-    /// - a push up that a ceiling stops loses the vertical speed, so the
-    ///   stand stays pinned on the next tick as vanilla's does (vanilla
-    ///   shows gravity's speed by then, and once the lid stops, the stand
-    ///   falls through it one tick later than vanilla's).
-    ///
-    /// Otherwise vanilla ticks it before the shulker, as here, and the push
-    /// sets `on_ground` and the block under the feet itself. Left out: the
-    /// block speed factor on the horizontal speed, the fall distance a push
-    /// down through the air adds, and a slime or bed bounce.
+    /// speed becomes `-speed * 0`). The move sets `on_ground` and the block
+    /// under the feet itself, as `Entity.move` does after any move: the
+    /// stand's own travel this tick runs before the push when it joined
+    /// before the shulker and after it when it joined after (the game's
+    /// join-order split in `tick_world`), and either way the travel that
+    /// follows a push starts from the ground state this move left. Left
+    /// out: the block speed factor on the horizontal speed, the fall
+    /// distance a push down through the air adds, and a slime or bed bounce.
     pub fn shove(
         &mut self,
         scene: SceneCollisions,
         delta: Vec3,
         border: Option<&BorderGeometry>,
         entities: &[Aabb],
-        travels_after: bool,
         mover: horizon_world::entity_move::MoverType,
         context: &horizon_world::native_load_context::LoopContext,
     ) {
@@ -2758,21 +2744,11 @@ impl ArmorStand {
             self.velocity.z = -self.velocity.z * 0.0;
         }
         let vertical = moved.y != delta.y;
-        if travels_after {
-            if vertical {
-                self.on_ground = false;
-                if delta.y > 0.0 {
-                    self.velocity.y = -self.velocity.y * 0.0;
-                }
-                self.ground_support(&mut scene, moved);
-            }
-        } else {
-            if vertical && delta.y != 0.0 {
-                self.velocity.y = -self.velocity.y * 0.0;
-            }
-            self.on_ground = vertical && delta.y < 0.0;
-            self.ground_support(&mut scene, moved);
+        if vertical && delta.y != 0.0 {
+            self.velocity.y = -self.velocity.y * 0.0;
         }
+        self.on_ground = vertical && delta.y < 0.0;
+        self.ground_support(&mut scene, moved);
     }
     /// `Entity.checkSupportingBlock` after a move by `movement`: the block
     /// under the feet while `on_ground`, none otherwise.
@@ -4659,7 +4635,6 @@ mod armor_stand_motion_tests {
             Vec3::new(0.4, 0.0, 0.0),
             None,
             &[],
-            false,
             horizon_world::entity_move::MoverType::Shulker,
             crate::test_resources::server_loop_context(),
         );

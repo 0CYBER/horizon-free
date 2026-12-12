@@ -12,7 +12,7 @@ use horizon_client::{
     entities::ArmorStand,
     items::ItemStack,
     mesher::Vertex,
-    mobs::{Mob, Part, Who, anim::Poses},
+    mobs::{Mob, Part, Species, Who, anim::Poses},
     trims::{TrimOverride, TrimRegistry, TrimTexture},
 };
 use horizon_core::{
@@ -335,6 +335,17 @@ pub(super) fn worn_equipment_layers<'a>(
         Some(horizon_client::mobs::render::WornPiece { layers, trim })
     });
     horizon_client::mobs::render::WornArmor { armor, body }
+}
+/// One armor-stand pass's shared state: the obstacle grid a stand's move
+/// collides with (built at the first travelling stand), the scratch for its
+/// neighbours, whether anything stops movers at all (asked once, by the first
+/// stand that wants it, for the rest key), and the stands environment damage
+/// killed this pass, broken once the pass ends.
+struct StandTickPass {
+    obstacles: Option<horizon_client::entities::ObstacleGrid>,
+    nearby: Vec<Aabb>,
+    obstacle_free: Option<bool>,
+    dead: Vec<(u32, &'static str)>,
 }
 impl Game<'_> {
     /// OptiFine CIT: the winning armour or elytra rule (`kind`) of the worn `stack`. No lookup
@@ -1219,275 +1230,317 @@ impl Game<'_> {
     ) {
         self.entity_event_by(event, at, by);
     }
+    #[allow(dead_code)]
     pub(super) fn tick_armor_stands(&mut self) -> Result<()> {
+        self.tick_armor_stands_if(|_| true)
+    }
+    /// Ticks, in list order, the stands whose join satisfies `take`, sharing
+    /// one obstacle grid and rest-key answer across the pass (`StandTickPass`).
+    /// `tick_world` splits the stands by the shulker join cutoff: stands that
+    /// joined before every shulker tick before the mobs, and those that joined
+    /// after one tick after them, so an opening lid's push lands before a
+    /// later stand travels, as in vanilla's join-order tick.
+    pub(super) fn tick_armor_stands_if(
+        &mut self,
+        mut take: impl FnMut(horizon_client::join_seq::JoinSeq) -> bool,
+    ) -> Result<()> {
         // `LivingEntity.getDefaultGravity` reads the gravity attribute: a
         // stand whose saved gravity no map holds yet builds its map before
         // any stand falls, so its first tick already reads it.
         self.build_stand_gravity_maps();
-        let mut dead = Vec::new();
         // ServerLevel.tick: only entities in entity-ticking chunks tick.
         let ticking = self.entity_ticking_area();
-        // EntityGetter.getEntityCollisions: the boxes that stop a stand's move
-        // (a living shulker, a boat, a happy ghast held still), gathered when
-        // the first stand travels. A server's stand rides nothing (`vehicle`
-        // is set on a server's client only), but mobs can ride it (`/ride`):
-        // `isPassengerOfSameVehicle` leaves those riders out.
-        let mut obstacles: Option<horizon_client::entities::ObstacleGrid> = None;
-        let mut nearby = Vec::new();
-        // Whether anything stops movers at all, asked once, by the first stand that wants it.
-        let mut obstacle_free: Option<bool> = None;
+        let mut pass = StandTickPass {
+            obstacles: None,
+            nearby: Vec::new(),
+            obstacle_free: None,
+            dead: Vec::new(),
+        };
         for i in 0..self.armor_stands.len() {
-            let at = self.armor_stands[i].position;
-            if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
-                // Written only if it changes: a `&mut` is a touch, and a stand out of range that
-                // rests does not need to be told again.
-                if self.armor_stands[i].previous != at
-                    || self.armor_stands[i].previous_yaw != self.armor_stands[i].yaw
-                {
-                    self.armor_stands[i].previous = at;
-                    self.armor_stands[i].previous_yaw = self.armor_stands[i].yaw;
-                }
+            if !take(self.armor_stands[i].join) {
                 continue;
             }
-            if self.armor_stands[i].first_tick {
-                self.armor_stands[i].first_tick = false;
-            }
-            // Entity.baseTick: the saved invulnerability window counts down
-            // (arismoko/horizon#916).
-            self.tick_saved_invulnerable_time(self.armor_stands[i].id);
-            self.armor_stand_location_effects(i, false);
-            // ArmorStand.travel: a marker or a NoGravity stand does not move.
-            let travels = !self.armor_stands[i].marker && !self.armor_stands[i].no_gravity;
-            if travels && obstacles.is_none() {
-                obstacles = Some(self.stand_entity_collisions());
-            }
-            // LivingEntity.baseTick: air below the max refills by 4 a tick
-            // (increaseAirSupply), in water too, as armor_stand is in the
-            // can_breathe_under_water tag. A stand's air is its loaded tag's.
-            let id = self.armor_stands[i].id;
-            if let Some(horizon_core::nbt::Tag::Compound(map)) = self.persist.raw.get_mut(&id)
-                && let Some(air) = map
-                    .get(&"Air".into())
-                    .and_then(horizon_client::nbt_path::int_value)
-                && air < 300
-            {
-                let air = (air + 4).min(300) as i16;
-                map.insert("Air".into(), horizon_core::nbt::Tag::Short(air));
-            }
-            // A stand whose last tick changed nothing, and whose surroundings are as they were,
-            // changes nothing again: see `StandRestKey`.
-            let rest_key = {
-                let free = *obstacle_free.get_or_insert_with(|| !self.stand_obstacles_exist());
-                self.stand_rest_key(i, free)
-            };
-            if rest_key.is_some() && rest_key == self.armor_stands[i].rest {
-                {
-                    let a = &self.armor_stands[i];
-                    if a.previous != a.position || a.previous_yaw != a.yaw || !a.speed_instance {
-                        let a = &mut self.armor_stands[i];
-                        a.previous = a.position;
-                        a.previous_yaw = a.yaw;
-                        a.speed_instance = true;
-                    }
-                }
-                let a = &self.armor_stands[i];
-                let (id, at) = (a.id, a.position);
-                self.entity_section_step(id, [at.x, at.y, at.z], [at.x, at.y, at.z]);
-                continue;
-            }
-            let dead_before = dead.len();
-            let mut loud = false;
-            let a = &mut self.armor_stands[i];
-            a.previous = a.position;
-            a.previous_yaw = a.yaw;
-            // aiStep's freezing step (removeFrost) makes the speed instance.
-            a.speed_instance = true;
-            // LivingEntity.aiStep -> EntityEquipment.tick, before movement.
-            let a = &mut self.armor_stands[i];
-            super::inventory_tick::equipment_inventory_tick(
-                &self.world,
-                self.res.facts(),
-                self.dim.id(),
-                &mut a.equipment,
-            );
-            let (water_height, lava_height) =
-                a.push_by_fluid(&self.world, &self.res.motion().fluids, &self.loop_context);
-            let in_water = water_height > 0.0;
-            let medium =
-                horizon_client::entities::StandMedium::from_heights(water_height, lava_height);
-            // Entity.collide asks for the entities meeting the box stretched
-            // by this tick's movement (the fluid push is already in it).
-            nearby.clear();
-            if let Some(grid) = obstacles.as_mut().filter(|_| travels) {
-                let area = a.bounds().expand_towards(a.velocity);
-                let area = area.inflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7));
-                grid.near_except(area, Some(a.id), &mut nearby);
-            }
-            let (world, registry, facts, collision, climbing) = (
-                &self.world,
-                self.pack.assets.registry,
-                self.res.facts(),
-                self.collision,
-                world_climbing!(self),
-            );
-            let mut scene = horizon_client::collisions::SceneCollisions {
-                world,
-                binding: collision,
-                subject: None,
-            };
-            let mut tops: Vec<BlockPos> = Vec::new();
-            // Entity.checkFallDamage: a stand not yet in water looks again after its move
-            // (`updateInWaterStateAndDoWaterCurrentPushing`, water alone), so the move that
-            // takes it into water resets its fall and adds that water's current, as a mob's.
-            let fluids = &self.res.motion().fluids;
-            let mut entered = false;
-            let mut look = |a: &mut horizon_client::entities::ArmorStand| {
-                if !in_water && horizon_client::entity_rules::EntityRules::is_pushed_by_fluid(a) {
-                    let water = horizon_client::entities::update_entity_water(
-                        a.bounds(),
-                        a.position,
-                        a.fluid_eye_y(),
-                        &mut a.velocity,
-                        world,
-                        fluids,
-                        &self.loop_context,
-                    );
-                    entered = water > 0.0;
-                }
-            };
-            if let Some(step) = a.tick_move_looking(
-                &mut scene,
-                facts,
-                climbing,
-                in_water,
-                Some(self.border.geometry()),
-                &nearby,
-                &self.loop_context,
-                &mut look,
-            ) {
-                // LivingEntity.aiStep: `travel` first, then the blocks' push.
-                a.tick_settle(medium, step);
-                a.push_by_bubble_column_over(world, registry, facts, collision, |pos| {
-                    tops.push(pos)
-                });
-            }
-            let section_step = (a.id, a.previous, a.position);
-            loud |= !tops.is_empty();
-            for pos in tops {
-                self.bubble_column_particles(pos);
-            }
-            let a = &mut self.armor_stands[i];
-            let in_water = in_water || entered;
-            if in_water {
-                a.enchantment_fall_distance = 0.0;
-            } else {
-                // Entity.checkFallDamage narrows each movement before adding to the double.
-                a.enchantment_fall_distance +=
-                    f64::from((a.previous.y - a.position.y).max(0.0) as f32);
-            }
-            let landed = a.on_ground && a.enchantment_fall_distance > 0.0;
-            if a.on_ground {
-                a.enchantment_fall_distance = 0.0;
-            }
-            // LivingEntity.checkFallDamage: onChangedBlock before the block's
-            // fallOn, then aiStep's applyEffectsFromBlocks (stepOn, then the
-            // blocks it is inside).
-            loud |= landed;
-            if landed {
-                self.armor_stand_location_effects(i, true);
-            }
-            self.armor_stand_turtle_eggs(i, landed)?;
-            if landed {
-                let stand = &self.armor_stands[i];
-                let (position, bounds) = (stand.position, stand.bounds());
-                self.post_landing_event(position, bounds, true);
-            }
-            self.armor_stands[i].apply_honey_slide(&self.world, self.res.facts());
-            self.armor_stands[i].stick_in_blocks(&self.world, self.res.facts());
-            let a = &self.armor_stands[i];
-            if !a.marker && !a.no_gravity {
-                self.entity_powder_snow_particles(
-                    a.previous,
-                    a.position,
-                    a.bounds(),
-                    a.velocity,
-                    true,
-                );
-            }
-            // LivingEntity.aiStep calls pushEntities after travel. The stand's
-            // own doPush is empty; only this shove runs.
-            self.push_rideable_minecarts(i);
-            let id = self.armor_stands[i].id;
-            let saved = ["minecraft:on_fire", "minecraft:in_fire"]
-                .map(|damage| self.saved_refuses_damage(id, damage, false));
-            let tags = world_items!(self);
-            let registry = self.pack.assets.registry;
-            let block_registries = &self.pack.block_registries;
-            let hooks = &self.damage_hooks;
-            if let Some(damage_type) = self.armor_stands[i].environment_tick_with_hook(
-                &mut self.world,
-                self.res.facts(),
-                registry,
-                |world, damage| {
-                    let vanilla = if damage == "minecraft:on_fire" {
-                        saved[0]
-                    } else {
-                        saved[1]
-                    };
-                    let source = horizon_client::health::HurtSource {
-                        damage_type: damage,
-                        causing: 0,
-                        direct: 0,
-                        position: None,
-                    };
-                    horizon_client::health::DamageLevel::of(
-                        world,
-                        registry,
-                        Some(tags),
-                        Some(block_registries),
-                        hooks,
-                    )
-                    .invulnerability_check(
-                        horizon_client::health::Hurting::ArmorStand(id as i32, source),
-                        vanilla,
-                    )
-                },
-            ) {
-                dead.push((id, damage_type));
-            }
-            // Thawing and powder snow act on the stand whatever its key: a stand they touched
-            // is not at rest.
-            loud |= self.armor_stand_powder_snow_tick(i);
-            // This tick started from `rest_key` and, loud or not, may have left the stand at the
-            // same key: then every phase above is a fixed point there.
-            let after = if !loud && dead.len() == dead_before {
-                let free = obstacle_free.unwrap_or(false);
-                self.stand_rest_key(i, free)
-            } else {
-                None
-            };
-            self.armor_stands[i].rest = if rest_key.is_some() && rest_key == after {
-                after
-            } else {
-                None
-            };
-            let (id, from, to) = section_step;
-            self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
+            self.tick_one_armor_stand(i, &mut pass, &ticking)?;
         }
         // By id: a damage listener run for an earlier death may have removed a stand.
-        for (id, damage_type) in dead {
+        for (id, damage_type) in pass.dead {
             if let Some(i) = self.armor_stands.iter().position(|a| a.id == id) {
                 self.break_armor_stand_by_anything(i, damage_type, 0);
             }
         }
         Ok(())
     }
+    /// The lowest join among the level's shulkers, or `JoinSeq::MAX` when it
+    /// has none: stands at or after it joined after a shulker (one placed on
+    /// its shell does), so they tick after the mobs, behind its lid push.
+    pub(super) fn first_shulker_join(&self) -> horizon_client::join_seq::JoinSeq {
+        self.mobs
+            .iter()
+            .filter(|m| m.species() == Species::Shulker)
+            .map(|m| m.join)
+            .min()
+            .unwrap_or(horizon_client::join_seq::JoinSeq::MAX)
+    }
+    /// One stand's tick (`tick_armor_stands_if`'s loop body), over the pass's
+    /// shared grid and scratch.
+    fn tick_one_armor_stand(
+        &mut self,
+        i: usize,
+        pass: &mut StandTickPass,
+        ticking: &impl Fn(i32, i32) -> bool,
+    ) -> Result<()> {
+        let at = self.armor_stands[i].position;
+        if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
+            // Written only if it changes: a `&mut` is a touch, and a stand out of range that
+            // rests does not need to be told again.
+            if self.armor_stands[i].previous != at
+                || self.armor_stands[i].previous_yaw != self.armor_stands[i].yaw
+            {
+                self.armor_stands[i].previous = at;
+                self.armor_stands[i].previous_yaw = self.armor_stands[i].yaw;
+            }
+            return Ok(());
+        }
+        if self.armor_stands[i].first_tick {
+            self.armor_stands[i].first_tick = false;
+        }
+        // Entity.baseTick: the saved invulnerability window counts down
+        // (arismoko/horizon#916).
+        self.tick_saved_invulnerable_time(self.armor_stands[i].id);
+        self.armor_stand_location_effects(i, false);
+        // ArmorStand.travel: a marker or a NoGravity stand does not move.
+        // The pass's grid holds the boxes that stop a stand's move (a
+        // living shulker, a boat, a happy ghast held still), gathered at
+        // the first stand that travels; a server's stand rides nothing
+        // (`vehicle` is set on a server's client only), but mobs can ride
+        // it (`/ride`): `isPassengerOfSameVehicle` leaves those riders out.
+        let travels = !self.armor_stands[i].marker && !self.armor_stands[i].no_gravity;
+        if travels && pass.obstacles.is_none() {
+            pass.obstacles = Some(self.stand_entity_collisions());
+        }
+        // LivingEntity.baseTick: air below the max refills by 4 a tick
+        // (increaseAirSupply), in water too, as armor_stand is in the
+        // can_breathe_under_water tag. A stand's air is its loaded tag's.
+        let id = self.armor_stands[i].id;
+        if let Some(horizon_core::nbt::Tag::Compound(map)) = self.persist.raw.get_mut(&id)
+            && let Some(air) = map
+                .get(&"Air".into())
+                .and_then(horizon_client::nbt_path::int_value)
+            && air < 300
+        {
+            let air = (air + 4).min(300) as i16;
+            map.insert("Air".into(), horizon_core::nbt::Tag::Short(air));
+        }
+        // A stand whose last tick changed nothing, and whose surroundings are as they were,
+        // changes nothing again: see `StandRestKey`.
+        let rest_key = {
+            let free = *pass
+                .obstacle_free
+                .get_or_insert_with(|| !self.stand_obstacles_exist());
+            self.stand_rest_key(i, free)
+        };
+        if rest_key.is_some() && rest_key == self.armor_stands[i].rest {
+            {
+                let a = &self.armor_stands[i];
+                if a.previous != a.position || a.previous_yaw != a.yaw || !a.speed_instance {
+                    let a = &mut self.armor_stands[i];
+                    a.previous = a.position;
+                    a.previous_yaw = a.yaw;
+                    a.speed_instance = true;
+                }
+            }
+            let a = &self.armor_stands[i];
+            let (id, at) = (a.id, a.position);
+            self.entity_section_step(id, [at.x, at.y, at.z], [at.x, at.y, at.z]);
+            return Ok(());
+        }
+        let dead_before = pass.dead.len();
+        let mut loud = false;
+        let a = &mut self.armor_stands[i];
+        a.previous = a.position;
+        a.previous_yaw = a.yaw;
+        // aiStep's freezing step (removeFrost) makes the speed instance.
+        a.speed_instance = true;
+        // LivingEntity.aiStep -> EntityEquipment.tick, before movement.
+        let a = &mut self.armor_stands[i];
+        super::inventory_tick::equipment_inventory_tick(
+            &self.world,
+            self.res.facts(),
+            self.dim.id(),
+            &mut a.equipment,
+        );
+        let (water_height, lava_height) =
+            a.push_by_fluid(&self.world, &self.res.motion().fluids, &self.loop_context);
+        let in_water = water_height > 0.0;
+        let medium =
+            horizon_client::entities::StandMedium::from_heights(water_height, lava_height);
+        // Entity.collide asks for the entities meeting the box stretched
+        // by this tick's movement (the fluid push is already in it).
+        pass.nearby.clear();
+        if let Some(grid) = pass.obstacles.as_mut().filter(|_| travels) {
+            let area = a.bounds().expand_towards(a.velocity);
+            let area = area.inflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7));
+            grid.near_except(area, Some(a.id), &mut pass.nearby);
+        }
+        let (world, registry, facts, collision, climbing) = (
+            &self.world,
+            self.pack.assets.registry,
+            self.res.facts(),
+            self.collision,
+            world_climbing!(self),
+        );
+        let mut scene = horizon_client::collisions::SceneCollisions {
+            world,
+            binding: collision,
+            subject: None,
+        };
+        let mut tops: Vec<BlockPos> = Vec::new();
+        // Entity.checkFallDamage: a stand not yet in water looks again after its move
+        // (`updateInWaterStateAndDoWaterCurrentPushing`, water alone), so the move that
+        // takes it into water resets its fall and adds that water's current, as a mob's.
+        let fluids = &self.res.motion().fluids;
+        let mut entered = false;
+        let mut look = |a: &mut horizon_client::entities::ArmorStand| {
+            if !in_water && horizon_client::entity_rules::EntityRules::is_pushed_by_fluid(a) {
+                let water = horizon_client::entities::update_entity_water(
+                    a.bounds(),
+                    a.position,
+                    a.fluid_eye_y(),
+                    &mut a.velocity,
+                    world,
+                    fluids,
+                    &self.loop_context,
+                );
+                entered = water > 0.0;
+            }
+        };
+        if let Some(step) = a.tick_move_looking(
+            &mut scene,
+            facts,
+            climbing,
+            in_water,
+            Some(self.border.geometry()),
+            &pass.nearby,
+            &self.loop_context,
+            &mut look,
+        ) {
+            // LivingEntity.aiStep: `travel` first, then the blocks' push.
+            a.tick_settle(medium, step);
+            a.push_by_bubble_column_over(world, registry, facts, collision, |pos| {
+                tops.push(pos)
+            });
+        }
+        let section_step = (a.id, a.previous, a.position);
+        loud |= !tops.is_empty();
+        for pos in tops {
+            self.bubble_column_particles(pos);
+        }
+        let a = &mut self.armor_stands[i];
+        let in_water = in_water || entered;
+        if in_water {
+            a.enchantment_fall_distance = 0.0;
+        } else {
+            // Entity.checkFallDamage narrows each movement before adding to the double.
+            a.enchantment_fall_distance +=
+                f64::from((a.previous.y - a.position.y).max(0.0) as f32);
+        }
+        let landed = a.on_ground && a.enchantment_fall_distance > 0.0;
+        if a.on_ground {
+            a.enchantment_fall_distance = 0.0;
+        }
+        // LivingEntity.checkFallDamage: onChangedBlock before the block's
+        // fallOn, then aiStep's applyEffectsFromBlocks (stepOn, then the
+        // blocks it is inside).
+        loud |= landed;
+        if landed {
+            self.armor_stand_location_effects(i, true);
+        }
+        self.armor_stand_turtle_eggs(i, landed)?;
+        if landed {
+            let stand = &self.armor_stands[i];
+            let (position, bounds) = (stand.position, stand.bounds());
+            self.post_landing_event(position, bounds, true);
+        }
+        self.armor_stands[i].apply_honey_slide(&self.world, self.res.facts());
+        self.armor_stands[i].stick_in_blocks(&self.world, self.res.facts());
+        let a = &self.armor_stands[i];
+        if !a.marker && !a.no_gravity {
+            self.entity_powder_snow_particles(
+                a.previous,
+                a.position,
+                a.bounds(),
+                a.velocity,
+                true,
+            );
+        }
+        // LivingEntity.aiStep calls pushEntities after travel. The stand's
+        // own doPush is empty; only this shove runs.
+        self.push_rideable_minecarts(i);
+        let id = self.armor_stands[i].id;
+        let saved = ["minecraft:on_fire", "minecraft:in_fire"]
+            .map(|damage| self.saved_refuses_damage(id, damage, false));
+        let tags = world_items!(self);
+        let registry = self.pack.assets.registry;
+        let block_registries = &self.pack.block_registries;
+        let hooks = &self.damage_hooks;
+        if let Some(damage_type) = self.armor_stands[i].environment_tick_with_hook(
+            &mut self.world,
+            self.res.facts(),
+            registry,
+            |world, damage| {
+                let vanilla = if damage == "minecraft:on_fire" {
+                    saved[0]
+                } else {
+                    saved[1]
+                };
+                let source = horizon_client::health::HurtSource {
+                    damage_type: damage,
+                    causing: 0,
+                    direct: 0,
+                    position: None,
+                };
+                horizon_client::health::DamageLevel::of(
+                    world,
+                    registry,
+                    Some(tags),
+                    Some(block_registries),
+                    hooks,
+                )
+                .invulnerability_check(
+                    horizon_client::health::Hurting::ArmorStand(id as i32, source),
+                    vanilla,
+                )
+            },
+        ) {
+            pass.dead.push((id, damage_type));
+        }
+        // Thawing and powder snow act on the stand whatever its key: a stand they touched
+        // is not at rest.
+        loud |= self.armor_stand_powder_snow_tick(i);
+        // This tick started from `rest_key` and, loud or not, may have left the stand at the
+        // same key: then every phase above is a fixed point there.
+        let after = if !loud && pass.dead.len() == dead_before {
+            let free = pass.obstacle_free.unwrap_or(false);
+            self.stand_rest_key(i, free)
+        } else {
+            None
+        };
+        self.armor_stands[i].rest = if rest_key.is_some() && rest_key == after {
+            after
+        } else {
+            None
+        };
+        let (id, from, to) = section_step;
+        self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
+        Ok(())
+    }
     /// A lid's `Entity.move` for armor stand `i`, one with physics (vanilla's
     /// `!noPhysics`: not a marker, not `NoGravity`), from the game's one lid
-    /// push: the stand's own `shove` by `delta`. Stands tick
-    /// before mobs here, while vanilla ticks a stand that joined after the
-    /// pushing `shulker` (one placed on it) after the shulker: `shove` makes
-    /// up for the order. A shulker box's lid moves it after every entity's tick.
+    /// push: the stand's own `shove` by `delta`. Against a shulker the stand
+    /// ticks in join order (`tick_armor_stands_if`'s cutoff in `tick_world`):
+    /// one that joined after the shulker has not travelled yet when the push
+    /// lands, and one that joined before has, as vanilla's `Entity.move` runs
+    /// either way. A shulker box's lid moves it after every entity's tick.
     /// `grid` holds the stands' obstacles, built once per lid at its first stand.
     pub(super) fn lid_shoves_armor_stand(
         &mut self,
@@ -1496,7 +1549,6 @@ impl Game<'_> {
         delta: Vec3,
         grid: &mut Option<horizon_client::entities::ObstacleGrid>,
     ) {
-        let joined = shulker.and_then(|id| self.mobs.iter().find(|m| m.id == id).map(|m| m.join));
         let grid = grid.get_or_insert_with(|| self.stand_entity_collisions());
         let mut nearby = Vec::new();
         let a = &mut self.armor_stands[i];
@@ -1509,13 +1561,11 @@ impl Game<'_> {
             binding: self.collision,
             subject: None,
         };
-        let travels_after = joined.is_some_and(|joined| a.join > joined);
         a.shove(
             scene,
             delta,
             Some(self.border.geometry()),
             &nearby,
-            travels_after,
             if shulker.is_some() {
                 horizon_world::entity_move::MoverType::Shulker
             } else {
@@ -4209,6 +4259,74 @@ mod postbaseline_lodestone_controls {
                 .copied()
                 .collect::<std::collections::HashSet<_>>(),
             chunks
+        );
+    }
+}
+
+#[cfg(test)]
+mod stand_shulker_join_order_tests {
+    use horizon_client::motion::PlayerMotion;
+    use horizon_core::{geometry::Vec3, position::BlockPos};
+
+    /// A shulker hanging from a ceiling block opens its lid downward onto an
+    /// armor stand falling toward the floor under it, the stand having joined
+    /// the level after the shulker. The fall step (0.026) alone does not
+    /// reach the floor 0.03 below the stand; the lid's first push (0.006)
+    /// makes up the difference. Vanilla ticks the stand after the shulker,
+    /// so the push lands first and the stand's own travel then lands it on
+    /// the floor that same tick, grounded. Ticking the stand first instead
+    /// leaves it short of the floor — and fallen out of the lid's swept box
+    /// — so the push never reaches it that tick.
+    #[test]
+    #[ignore = "daily"]
+    fn a_later_stand_stays_grounded_when_a_shulker_lid_push_is_stopped_by_the_floor() {
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.player = Some(
+            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
+        );
+        game.block_ticks
+            .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
+            .unwrap();
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("fill 0 199 0 15 199 15 stone"));
+        assert!(game.run_command("setblock 8 203 8 stone"));
+        // The shulker joins first, hanging lid-down from the ceiling block.
+        // The stand joins after it, falling toward the floor with its head
+        // in the swept lid box (the shell's bottom face is at y 202, the
+        // stand's top just above it).
+        assert!(game
+            .run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
+        assert!(game.run_command(
+            "summon minecraft:armor_stand 8.5 200.03 8.5 {Health:20f,Motion:[0.0d,-0.026d,0.0d]}"
+        ));
+        assert_eq!(game.armor_stands.len(), 1);
+        // Open the lid: its first step down pushes the falling stand, whose
+        // own tick then lands it on the floor.
+        let shulker = game
+            .mobs
+            .iter()
+            .position(|m| m.species() == horizon_client::mobs::Species::Shulker)
+            .expect("the shulker");
+        assert!(
+            game.armor_stands[0].join > game.mobs[shulker].join,
+            "the stand joined after the shulker"
+        );
+        game.mobs[shulker].extra.counter = 100;
+        game.tick_world(true).unwrap();
+        let a = &game.armor_stands[0];
+        assert_eq!(a.position.y, 200.0, "landed on the floor top that tick");
+        assert!(
+            a.on_ground,
+            "grounded at the end of the tick the lid pushed it: vel.y {}",
+            a.velocity.y
+        );
+        assert!(
+            a.velocity.y < 0.0,
+            "gravity's speed after its travel: {}",
+            a.velocity.y
         );
     }
 }

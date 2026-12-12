@@ -1,0 +1,2 @@
+# A stand that joined after a shulker ticks after its lid push and stays grounded when the floor stops the push.
+horizon-client game::armor_stands::stand_shulker_join_order_tests::a_later_stand_stays_grounded_when_a_shulker_lid_push_is_stopped_by_the_floor lib daily resources
