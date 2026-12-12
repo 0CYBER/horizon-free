@@ -326,11 +326,11 @@ def reconstruct_calls(sha: str) -> bytes:
                            cwd=root, stdout=output, check=True)
         source = folder / "source"
         source.mkdir()
-        subprocess.run(["tar", "-xf", str(archive)], cwd=source, check=True)
+        subprocess.run(["tar", "-xf", str(archive)], cwd=source, stdout=sys.stderr, stderr=sys.stderr, check=True)
         calls = folder / "calls.json"
         subprocess.run(["cargo", "run", "--locked", "--release", "-q", "-p", "horizon-mod-api-gen", "--bin",
                         "horizon-stage", "--", "surface", str(source), str(folder / "surface.json"), "--calls",
-                        str(calls)], cwd=root, check=True)
+                        str(calls)], cwd=root, stdout=sys.stderr, stderr=sys.stderr, check=True)
         return calls.read_bytes()
 
 

@@ -1,0 +1,3 @@
+ids = ["method:Hooks::living_breathe"]
+why = "The living_breathe hook now passes an entity's current and maximum air as a read-only [air, max_air] pair, so mods can make breathing decisions with the entity's actual air supply. The hook call signature changes while its server-side behavior and writable answers stay the same."
+migrate = "Wasm mods must rebuild against this SDK because the living_breathe hook call signature changed."

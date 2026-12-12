@@ -1,0 +1,3 @@
+ids = ["method:Hooks::server_list_ping"]
+why = "The server_list_ping hook now passes the request's address as a read-only string, using the proxy address when one is present and an empty string for an integrated server's own player."
+migrate = "Wasm mods must rebuild against this SDK because the server_list_ping hook call signature changed."

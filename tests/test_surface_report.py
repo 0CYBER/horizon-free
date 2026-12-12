@@ -28,6 +28,20 @@ SINGLE = "tree t\nparent aaaa\nauthor x\n\nA commit\n"
 
 
 class BaseCommitTests(unittest.TestCase):
+    def test_previous_sdk_is_the_nearest_published_ancestor(self):
+        answers = {
+            ("for-each-ref", "--merged", "base", "--format=%(refname:strip=2)", "refs/tags/sdk-*"): "sdk-a\nsdk-b\n",
+            ("rev-parse", "sdk-a^{}"): "a\n",
+            ("rev-parse", "sdk-b^{}"): "b\n",
+            ("rev-list", "--count", "a..base"): "4\n",
+            ("rev-list", "--count", "b..base"): "2\n",
+        }
+
+        def git(*args):
+            return answers[args]
+
+        self.assertEqual(surface_report.previous_sdk("base", git), "b")
+
     def test_a_pull_request_compares_against_its_merge_commits_first_parent(self):
         sha, _ = surface_report.base_commit("pull_request", "", lambda *a: MERGE, None)
         self.assertEqual(sha, "aaaa")

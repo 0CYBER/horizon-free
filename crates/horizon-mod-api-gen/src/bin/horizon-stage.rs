@@ -17,9 +17,11 @@
 //! does not fit, 2 error.
 //!
 //! `horizon-stage surface-diff OLD NEW [--calls OLD_CALLS NEW_CALLS [--layouts OLD_LAYOUTS NEW_LAYOUTS]]
-//! [--notes DIR] [--base-notes DIR]
+//! [--historical SURFACE] [--historical-calls CALLS] [--notes DIR] [--base-notes DIR]
 //! [--json OUT] [--gate]`: print what changed between two surface exports, breaking changes first.
 //! `--calls` adds the changes to the calls and core both builds' wasm mods are checked by;
+//! `--historical` supplies the previous published SDK's surface so a note for a change already
+//! in the base can be checked against that SDK;
 //! `--layouts` adds the two builds' compiled hashes (`horizon-mod-api`'s `wire_layouts` example)
 //! for the changes the source does not show. `--notes` attaches
 //! the change notes of DIR (`crates/horizon-mod-vocab/changes`) whose file names are not in
@@ -208,10 +210,11 @@ fn surface_diff(args: &[PathBuf]) -> ! {
     use horizon_mod_api_gen::surface::notes;
     let [old, new, options @ ..] = args else {
         fail(
-            "usage: horizon-stage surface-diff OLD NEW [--calls OLD_CALLS NEW_CALLS [--layouts OLD_LAYOUTS NEW_LAYOUTS]] [--notes DIR] [--base-notes DIR] [--json OUT] [--gate]",
+            "usage: horizon-stage surface-diff OLD NEW [--calls OLD_CALLS NEW_CALLS [--layouts OLD_LAYOUTS NEW_LAYOUTS]] [--historical SURFACE] [--historical-calls CALLS] [--notes DIR] [--base-notes DIR] [--json OUT] [--gate]",
         )
     };
-    let (mut notes_dir, mut base_notes, mut json, mut gate) = (None, None, None, false);
+    let (mut notes_dir, mut base_notes, mut historical, mut historical_calls, mut json, mut gate) =
+        (None, None, None, None, None, false);
     let (mut calls, mut layouts) = (None, None);
     let mut options = options.iter();
     while let Some(option) = options.next() {
@@ -234,6 +237,8 @@ fn surface_diff(args: &[PathBuf]) -> ! {
                 layouts = Some((old, new));
                 continue;
             }
+            Some("--historical") => &mut historical,
+            Some("--historical-calls") => &mut historical_calls,
             Some("--notes") => &mut notes_dir,
             Some("--base-notes") => &mut base_notes,
             Some("--json") => &mut json,
@@ -245,6 +250,7 @@ fn surface_diff(args: &[PathBuf]) -> ! {
         *slot = Some(value);
     }
     let (old, new) = (read_surface(old), read_surface(new));
+    let historical = historical.map(|path| read_surface(path));
     let mut diff = mod_surface::diff(&old, &new);
     let bytes = |path: &PathBuf| {
         std::fs::read(path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())))
@@ -256,22 +262,48 @@ fn surface_diff(args: &[PathBuf]) -> ! {
         };
         (read(old), read(new))
     });
-    if let Some((old_calls, new_calls)) = calls {
+    let current_calls = calls.map(|(old, new)| {
         let read = |path: &PathBuf| {
             mod_surface::boundary::Boundary::read(&bytes(path))
                 .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())))
         };
+        (read(old), read(new))
+    });
+    if let Some((old_calls, new_calls)) = current_calls.as_ref() {
         mod_surface::boundary::apply(
             &mut diff,
             &old,
             &new,
-            &read(old_calls),
-            &read(new_calls),
+            old_calls,
+            new_calls,
             compiled.as_ref().map(|(old, new)| (old, new)),
         );
     } else if compiled.is_some() {
         fail("--layouts needs --calls")
     }
+    if historical_calls.is_some() && historical.is_none() {
+        fail("--historical-calls needs --historical")
+    }
+    let historical_changes = historical.map(|previous| {
+        let mut changes = mod_surface::diff(&previous, &old);
+        if let (Some(previous_calls), Some((_, base_calls))) = (
+            historical_calls.map(|path| {
+                mod_surface::boundary::Boundary::read(&bytes(path))
+                    .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())))
+            }),
+            current_calls.as_ref(),
+        ) {
+            mod_surface::boundary::apply(
+                &mut changes,
+                &previous,
+                &old,
+                &previous_calls,
+                base_calls,
+                None,
+            );
+        }
+        changes
+    });
     let mut stale = Vec::new();
     if let Some(dir) = notes_dir {
         // Without the base's notes every older note would read as new, and stale.
@@ -279,10 +311,18 @@ fn surface_diff(args: &[PathBuf]) -> ! {
         let found = notes::read(dir, base).unwrap_or_else(|e| fail(e));
         for file in found {
             for id in diff.attach(&file.note, &file.ids) {
-                stale.push(format!(
-                    "change note {} names {id}, which did not change",
-                    file.note.file
-                ));
+                let changed_since_previous = historical_changes.as_ref().is_some_and(|changes| {
+                    changes
+                        .changes
+                        .iter()
+                        .any(|change| change.id == id || change.members.contains(&id))
+                });
+                if !changed_since_previous {
+                    stale.push(format!(
+                        "change note {} names {id}, which did not change",
+                        file.note.file
+                    ));
+                }
             }
         }
     }
@@ -323,7 +363,7 @@ fn main() {
     }
     let usage = || {
         eprintln!(
-            "usage: horizon-stage ROOT POINTS_JSON INTERNALS_JSON COMMIT [--sync-internals]\n       horizon-stage surface ROOT OUT [--calls CALLS]\n       horizon-stage surface-diff OLD NEW [--calls OLD_CALLS NEW_CALLS] [--notes DIR] [--base-notes DIR] [--json OUT] [--gate]\n       horizon-stage uses SURFACE MOD_DIR [--json OUT --made-for BUILD]\n       horizon-stage fits USES_JSON TARGET_SURFACE [--build-data DIR]"
+            "usage: horizon-stage ROOT POINTS_JSON INTERNALS_JSON COMMIT [--sync-internals]\n       horizon-stage surface ROOT OUT [--calls CALLS]\n       horizon-stage surface-diff OLD NEW [--calls OLD_CALLS NEW_CALLS] [--historical SURFACE] [--historical-calls CALLS] [--notes DIR] [--base-notes DIR] [--json OUT] [--gate]\n       horizon-stage uses SURFACE MOD_DIR [--json OUT --made-for BUILD]\n       horizon-stage fits USES_JSON TARGET_SURFACE [--build-data DIR]"
         );
         std::process::exit(2)
     };

@@ -1,6 +1,10 @@
 //! `horizon-stage surface-diff` end to end: exit codes, notes and the gate, on two small
 //! surfaces written here.
-use mod_surface::{Behaviour, BehaviourContract, Function, FunctionContract, Surface};
+use mod_surface::boundary::{Boundary, Call, SCHEMA as BOUNDARY_SCHEMA};
+use mod_surface::{
+    Behaviour, BehaviourContract, Function, FunctionContract, Method, MethodContract, Role, Side,
+    Surface, Trait, TraitContract,
+};
 use std::path::Path;
 use std::process::Output;
 
@@ -29,6 +33,64 @@ fn surface(functions: &[&str]) -> Surface {
         vec![],
         vec![],
     )
+}
+
+fn hook_methods_surface(signature: &str) -> Surface {
+    let methods = ["living_breathe", "server_list_ping"]
+        .into_iter()
+        .map(|name| {
+            Method::new(
+                format!("method:Hooks::{name}"),
+                "",
+                MethodContract {
+                    signature: format!("fn {name}({signature})"),
+                    required: false,
+                    wasm: true,
+                    refs: vec![],
+                },
+            )
+        })
+        .collect();
+    Surface::new(
+        vec![],
+        vec![Trait::new(
+            "trait:Hooks",
+            "",
+            TraitContract {
+                role: Role::Call,
+                side: Side::Server,
+                generics: String::new(),
+                bounds: vec![],
+                required: vec![],
+                refs: vec![],
+            },
+            methods,
+            vec![],
+        )],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+    )
+}
+
+fn hook_methods_boundary(signature: &str) -> Boundary {
+    Boundary {
+        schema: BOUNDARY_SCHEMA,
+        core: "core".into(),
+        core_owned: vec![],
+        calls: ["living_breathe", "server_list_ping"]
+            .into_iter()
+            .map(|name| Call {
+                key: format!("Hooks::{name}"),
+                signature: format!("{name}-{signature}"),
+                export: false,
+                owned: vec![],
+            })
+            .collect(),
+    }
 }
 
 /// A folder with `old.json` (fn:spawn, fn:keep) and `new.json` (fn:keep, fn:summon): one
@@ -175,6 +237,85 @@ fn a_new_note_naming_an_unchanged_id_fails_and_an_old_or_edited_one_is_ignored()
     let (code, _, err) = run(dir.path(), &["--notes", "changes"]);
     assert_eq!(code, 2);
     assert!(err.contains("--notes needs --base-notes"), "{err}");
+}
+
+#[test]
+#[ignore = "daily"]
+fn historical_notes_cover_changes_since_the_previous_sdk_but_real_orphans_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("historical.json"),
+        hook_methods_surface("old").to_json(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("old.json"),
+        hook_methods_surface("new").to_json(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("new.json"),
+        hook_methods_surface("new").to_json(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("historical-calls.json"),
+        hook_methods_boundary("old").to_json(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("base-calls.json"),
+        hook_methods_boundary("new").to_json(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("new-calls.json"),
+        hook_methods_boundary("new").to_json(),
+    )
+    .unwrap();
+    note(
+        dir.path(),
+        "changes",
+        "living-breathe-air.toml",
+        "ids = [\"method:Hooks::living_breathe\"]\nwhy = \"Air.\"\n",
+    );
+    note(
+        dir.path(),
+        "changes",
+        "server-list-ping-address.toml",
+        "ids = [\"method:Hooks::server_list_ping\"]\nwhy = \"Address.\"\n",
+    );
+    note(
+        dir.path(),
+        "changes",
+        "orphan.toml",
+        "ids = [\"method:Hooks::unrelated\"]\nwhy = \"Nothing.\"\n",
+    );
+    let args = [
+        "--historical",
+        "historical.json",
+        "--historical-calls",
+        "historical-calls.json",
+        "--calls",
+        "base-calls.json",
+        "new-calls.json",
+        "--notes",
+        "changes",
+        "--base-notes",
+        "base",
+    ];
+    let (code, _, err) = run(dir.path(), &args);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("change note orphan.toml names method:Hooks::unrelated"),
+        "{err}"
+    );
+    assert!(!err.contains("living-breathe-air.toml"), "{err}");
+    assert!(!err.contains("server-list-ping-address.toml"), "{err}");
+
+    std::fs::remove_file(dir.path().join("changes/orphan.toml")).unwrap();
+    let (code, _, err) = run(dir.path(), &args);
+    assert_eq!(code, 0, "{err}");
 }
 
 #[test]

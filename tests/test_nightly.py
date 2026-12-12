@@ -1,6 +1,7 @@
 import contextlib
 import copy
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -862,6 +863,32 @@ class SdkPairTests(unittest.TestCase):
             self.assertEqual(nightly.previous_calls(build), b"reconstructed")
             reconstruct.assert_called_once_with(build)
 
+    def test_sdk_previous_stdout_is_only_the_build_and_reconstruction_diagnostics_stay_on_stderr(self):
+        build = "f1bb66f353cf67f2aa4665293fc75c8d91186fc7"
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(nightly, "previous_sdk", return_value=build), \
+                mock.patch.object(nightly, "released", return_value=b"surface"), \
+                mock.patch.object(nightly, "previous_calls", side_effect=lambda _: print(
+                    "reconstructing calls", file=sys.stderr) or b"calls"), \
+                mock.patch.object(sys, "argv", ["nightly.py", "sdk-previous", "c" * 40,
+                                                 str(Path(folder) / "surface.json"), str(Path(folder) / "calls.json")]), \
+                contextlib.redirect_stdout(stdout := io.StringIO()), \
+                contextlib.redirect_stderr(stderr := io.StringIO()):
+            nightly.main()
+        self.assertEqual(stdout.getvalue(), build + "\n")
+        self.assertEqual(stderr.getvalue(), "reconstructing calls\n")
+
+    def test_legacy_reconstruction_sends_tool_output_to_stderr(self):
+        def run_tool(command, **kwargs):
+            if command[0] == "cargo":
+                Path(command[-1]).write_bytes(b"calls")
+
+        with mock.patch.object(nightly.subprocess, "run", side_effect=run_tool) as run:
+            nightly.reconstruct_calls("f1bb66f353cf67f2aa4665293fc75c8d91186fc7")
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list[1:]:
+            self.assertIs(call.kwargs["stdout"], sys.stderr)
+            self.assertIs(call.kwargs["stderr"], sys.stderr)
     def test_fork_pick_refuses_explicit_prs_ignores_saved_prs_and_upstream_keeps_both(self):
         main = nightly.Ref("main", "a" * 40, T)
         saved = [{"number": 17, "head": "b" * 40}]
