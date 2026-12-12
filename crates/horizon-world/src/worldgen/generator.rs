@@ -3870,6 +3870,57 @@ mod tests {
         let none = WorldgenOverrides::default();
         assert!(build_tags(&broken, &none, "biome_tags", &mut dropped, known).is_err());
     }
+    #[test]
+    fn malformed_pack_block_tag_layers_are_skipped_without_clearing_valid_ones() {
+        let raw = BTreeMap::from([
+            (
+                "minecraft:valid".to_owned(),
+                r#"{"values":["minecraft:a"]}"#.to_owned(),
+            ),
+            (
+                "minecraft:target".to_owned(),
+                r#"{"values":["minecraft:x"]}"#.to_owned(),
+            ),
+        ]);
+        let known = |id: &str| id != "minecraft:gone";
+        let mut ov = WorldgenOverrides::default();
+        ov.add_tag(
+            "block_tags",
+            "minecraft:valid",
+            "file/p",
+            r#"{"values":["minecraft:b"]}"#.into(),
+        );
+        ov.add_tag(
+            "block_tags",
+            "minecraft:target",
+            "file/p",
+            r#"{"replace":true,"values":[false]}"#.into(),
+        );
+        ov.add_tag(
+            "block_tags",
+            "p:broken",
+            "file/p",
+            r#"{"values":["minecraft:gone"]}"#.into(),
+        );
+        let mut dropped = Vec::new();
+        let tags = build_tags(&raw, &ov, "block_tags", &mut dropped, known).unwrap();
+        assert_eq!(tags["minecraft:valid"], ["minecraft:a", "minecraft:b"]);
+        // The skipped replace layer cleared nothing.
+        assert_eq!(tags["minecraft:target"], ["minecraft:x"]);
+        // The unresolved tag is omitted on its own; its siblings built.
+        assert!(!tags.contains_key("p:broken"));
+        assert_eq!(dropped.len(), 2, "{dropped:?}");
+        assert!(
+            dropped
+                .iter()
+                .any(|w| w.contains("file/p") && w.contains("minecraft:target")),
+            "{dropped:?}"
+        );
+        assert!(
+            dropped.iter().any(|w| w.contains("p:broken")),
+            "{dropped:?}"
+        );
+    }
     /// A pack's level on a generator nobody registered: opening it is an
     /// error for the caller to report, and the noise levels still build.
     #[test]
