@@ -205,6 +205,8 @@ pub(super) enum PendingWorldEntry {
     },
     Server {
         address: String,
+        /// The joined saved row's name, for the resource-pack answer's entry.
+        server_name: Option<String>,
         name: String,
         lan: bool,
         realm: bool,

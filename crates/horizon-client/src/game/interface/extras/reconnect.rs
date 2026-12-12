@@ -69,6 +69,7 @@ impl Game<'_> {
                 None,
                 retry.lan,
                 self.realm_session,
+                None,
             )?;
         }
         Ok(())

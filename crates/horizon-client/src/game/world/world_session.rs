@@ -59,12 +59,14 @@ impl Game<'_> {
                 address,
                 lan,
                 realm,
+                server_name,
             } => self.connect_server_with_options(
                 &address,
                 &self.options.player_name(),
                 None,
                 lan,
                 realm,
+                server_name.as_deref(),
             )?,
             Action::DataPacks { dir, selected } => {
                 self.keys.clear();

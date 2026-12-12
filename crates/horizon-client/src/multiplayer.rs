@@ -283,6 +283,9 @@ pub enum Outcome {
     Connect {
         address: String,
         lan: bool,
+        /// The joined saved row's name (`None` for a direct, friend or LAN join):
+        /// the row the server's resource-pack answer is saved to.
+        server_name: Option<String>,
     },
     /// Another multiplayer screen (`Minecraft.setScreen`): the title opens it
     /// through `Title::set_mode`, so a mod's `screen_opening` answer is heard
@@ -527,10 +530,15 @@ pub fn save_server_icon(saves: &Path, address: &str, png: &[u8]) {
     }
 }
 
-/// The address and kind of list row `index`: saved servers, then discovered LAN games.
-fn entry_address(servers: &[ServerEntry], lan: &Scanner, index: usize) -> Option<(String, bool)> {
+/// The address, kind and saved name of list row `index`: saved servers, then
+/// discovered LAN games (which have no saved row to answer for).
+fn entry_address(
+    servers: &[ServerEntry],
+    lan: &Scanner,
+    index: usize,
+) -> Option<(String, bool, Option<String>)> {
     match servers.get(index) {
-        Some(s) => Some((s.ip.clone(), false)),
+        Some(s) => Some((s.ip.clone(), false, Some(s.name.clone()))),
         None => lan
             .games()
             .into_iter()
@@ -538,7 +546,7 @@ fn entry_address(servers: &[ServerEntry], lan: &Scanner, index: usize) -> Option
             // A LAN game joins its sender's IP and announced port, never the
             // listed text as a host name. One that names no port passes its
             // listed text, which the LAN connection refuses as an invalid address.
-            .map(|g| (g.join.map_or(g.address, |a| a.to_string()), true)),
+            .map(|g| (g.join.map_or(g.address, |a| a.to_string()), true, None)),
     }
 }
 
@@ -1694,6 +1702,7 @@ impl Screen {
             Self::Direct { address } if servers::is_valid_address(address) => Outcome::Connect {
                 address: direct_address(address),
                 lan: false,
+                server_name: None,
             },
             Self::List {
                 servers,
@@ -1701,7 +1710,11 @@ impl Screen {
                 lan,
                 ..
             } => match selected.and_then(|i| entry_address(servers, lan, i)) {
-                Some((address, lan)) => Outcome::Connect { address, lan },
+                Some((address, lan, server_name)) => Outcome::Connect {
+                    address,
+                    lan,
+                    server_name,
+                },
                 None => Outcome::None,
             },
             _ => Outcome::None,
@@ -1751,9 +1764,14 @@ impl Screen {
                 },
                 Some(40),
             ) => {
-                if let Some((address, lan)) = selected.and_then(|i| entry_address(servers, lan, i))
+                if let Some((address, lan, server_name)) =
+                    selected.and_then(|i| entry_address(servers, lan, i))
                 {
-                    return Outcome::Connect { address, lan };
+                    return Outcome::Connect {
+                        address,
+                        lan,
+                        server_name,
+                    };
                 }
             }
             (Self::List { .. }, Some(41)) => {
@@ -1855,6 +1873,7 @@ impl Screen {
                         return Outcome::Connect {
                             address: servers[k].ip.clone(),
                             lan: false,
+                            server_name: Some(servers[k].name.clone()),
                         };
                     }
                     let to = if k > 0 && over_top_left(rx, ry) {
@@ -1883,10 +1902,14 @@ impl Screen {
                     None => None,
                 };
                 if let Some(index) = index
-                    && let Some((address, lan)) = entry_address(servers, lan, index)
+                    && let Some((address, lan, server_name)) = entry_address(servers, lan, index)
                 {
                     if *selected == Some(index) {
-                        return Outcome::Connect { address, lan };
+                        return Outcome::Connect {
+                            address,
+                            lan,
+                            server_name,
+                        };
                     }
                     *selected = Some(index);
                     // The press that selects a saved server can drag it.
@@ -1995,6 +2018,7 @@ impl Screen {
                 return Outcome::Connect {
                     address,
                     lan: false,
+                    server_name: None,
                 };
             }
             (Self::Friend { code, relay, .. }, Some(56)) => {
@@ -2004,6 +2028,7 @@ impl Screen {
                     return Outcome::Connect {
                         address: format!("{}{code}", crate::net::FRIEND),
                         lan: false,
+                        server_name: None,
                     };
                 }
             }
@@ -2559,13 +2584,14 @@ mod tests {
             scroll: Default::default(),
             held: None,
         };
-        for (index, expected_lan) in [(0, false), (1, true)] {
+        for (index, expected_lan, expected_name) in [(0, false, Some("Saved")), (1, true, None)] {
             if let Screen::List { selected, .. } = &mut screen {
                 *selected = Some(index);
             }
             let Outcome::Connect {
                 address: actual,
                 lan,
+                server_name,
             } = click(
                 &mut screen,
                 Some(40),
@@ -2579,6 +2605,7 @@ mod tests {
             };
             assert_eq!(actual, address);
             assert_eq!(lan, expected_lan);
+            assert_eq!(server_name.as_deref(), expected_name);
         }
         let direct = Screen::Direct {
             address: address.into(),
@@ -2965,7 +2992,7 @@ mod tests {
         let size = (427.0, 240.0);
         assert!(screen.arrow(false, false, size, &saves));
         match screen.confirm() {
-            Outcome::Connect { address, lan } => {
+            Outcome::Connect { address, lan, .. } => {
                 assert_eq!(address, "127.0.0.1:2");
                 assert!(!lan);
             }
@@ -2974,7 +3001,7 @@ mod tests {
         // Down picks the next server, and Enter joins that one.
         assert!(screen.arrow(false, false, size, &saves));
         match screen.confirm() {
-            Outcome::Connect { address, lan } => {
+            Outcome::Connect { address, lan, .. } => {
                 assert_eq!(address, "127.0.0.1:3");
                 assert!(!lan);
             }
@@ -3113,7 +3140,7 @@ mod tests {
             size,
             &saves,
         ) {
-            Outcome::Connect { address, lan } => {
+            Outcome::Connect { address, lan, .. } => {
                 assert_eq!(address, list[2].ip);
                 assert!(!lan);
             }

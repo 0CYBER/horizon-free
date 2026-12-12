@@ -132,6 +132,7 @@ impl Game<'_> {
             }
             Some(PendingWorldEntry::Server {
                 address,
+                server_name,
                 name,
                 cookies,
                 lan,
@@ -141,7 +142,14 @@ impl Game<'_> {
                 if quick_play {
                     self.connect_quick_play(&address, &name)?;
                 } else {
-                    self.connect_server_with_options(&address, &name, cookies, lan, realm)?;
+                    self.connect_server_with_options(
+                        &address,
+                        &name,
+                        cookies,
+                        lan,
+                        realm,
+                        server_name.as_deref(),
+                    )?;
                 }
             }
             Some(PendingWorldEntry::StudioReplay(path)) => {

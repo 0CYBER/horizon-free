@@ -83,6 +83,7 @@ impl Game<'_> {
     pub(super) fn connect_quick_play_body(&mut self, address: &str, name: &str) -> Result<()> {
         if self.defer_world_entry(super::super::PendingWorldEntry::Server {
             address: address.to_owned(),
+            server_name: None,
             name: name.to_owned(),
             cookies: None,
             lan: false,
@@ -105,7 +106,7 @@ impl Game<'_> {
         name: &str,
         cookies: Option<horizon_client::net::Cookies>,
     ) -> Result<()> {
-        self.connect_server_with_options(address, name, cookies, false, false)
+        self.connect_server_with_options(address, name, cookies, false, false, None)
     }
     /// `ConnectScreen.startConnecting`: keep LAN discovery's server kind through loading.
     pub(super) fn connect_server_with_options_body(
@@ -115,6 +116,7 @@ impl Game<'_> {
         cookies: Option<horizon_client::net::Cookies>,
         lan: bool,
         realm: bool,
+        server_name: Option<&str>,
     ) -> Result<()> {
         super::super::world_loading::preload_server_loot(
             &self.options.resources,
@@ -122,6 +124,7 @@ impl Game<'_> {
         );
         if self.defer_world_entry(super::super::PendingWorldEntry::Server {
             address: address.to_owned(),
+            server_name: server_name.map(str::to_owned),
             name: name.to_owned(),
             cookies: cookies.clone(),
             lan,
@@ -132,7 +135,8 @@ impl Game<'_> {
         }
         self.join_world_rest()?;
         self.client_logging_out();
-        if let Err(error) = self.join_server(address, name, None, cookies, lan, realm) {
+        if let Err(error) = self.join_server(address, name, None, cookies, lan, realm, server_name)
+        {
             log::warn!("Horizon: could not join server: {error}");
             // A failed transfer leaves no packs of the connection it replaced behind.
             self.server_packs_disconnect();
@@ -163,6 +167,7 @@ impl Game<'_> {
         cookies: Option<horizon_client::net::Cookies>,
         lan: bool,
         realm: bool,
+        server_name: Option<&str>,
     ) -> Result<()> {
         self.realm_session = realm;
         // A new connection starts with no menu: a snapshot detached on a
@@ -206,7 +211,12 @@ impl Game<'_> {
             |a| (a.name.clone(), a.uuid),
         );
         let transferred = local.is_none() && cookies.is_some();
-        self.server_packs_connect_for(local.is_none().then_some(address), user, cookies.is_some());
+        self.server_packs_connect_for(
+            local.is_none().then_some(address),
+            server_name,
+            user,
+            cookies.is_some(),
+        );
         let external_server = local.is_none();
         self.insecure_chat.connect(cookies.is_some());
         let session = match local {
@@ -545,7 +555,7 @@ impl Game<'_> {
             },
             |a| (a.name.clone(), a.uuid),
         );
-        self.server_packs_connect(None, user);
+        self.server_packs_connect(None, None, user);
         let session = Session::replay(name);
         let player_type = super::super::perspective::player_type(&root);
         let mut streaming = Streaming::new(

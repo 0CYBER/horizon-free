@@ -962,8 +962,9 @@ impl Game<'_> {
         cookies: Option<horizon_client::net::Cookies>,
         lan: bool,
         realm: bool,
+        server_name: Option<&str>,
     ) -> Result<()> {
-        self.connect_server_with_options_body(address, name, cookies, lan, realm)
+        self.connect_server_with_options_body(address, name, cookies, lan, realm, server_name)
     }
     pub(super) fn connect_remote_session(
         &mut self,
@@ -973,8 +974,9 @@ impl Game<'_> {
         cookies: Option<horizon_client::net::Cookies>,
         lan: bool,
         realm: bool,
+        server_name: Option<&str>,
     ) -> Result<()> {
-        self.connect_remote_session_body(address, name, local, cookies, lan, realm)
+        self.connect_remote_session_body(address, name, local, cookies, lan, realm, server_name)
     }
     pub(super) fn init_remote_for_replay(&mut self) -> Result<()> {
         self.init_remote_for_replay_body()

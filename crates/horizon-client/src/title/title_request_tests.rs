@@ -23,7 +23,7 @@ fn a_join_is_direct_connections_and_keeps_the_address() {
     let action = f.title.direct_join("play.example.net:25566");
     assert!(matches!(
         action,
-        Some(Action::Connect { ref address, lan: false, realm: false }) if address == "play.example.net:25566"
+        Some(Action::Connect { ref address, lan: false, realm: false, server_name: None }) if address == "play.example.net:25566"
     ));
     // Kept as the last direct address, a hidden entry of the server list.
     let (shown, hidden) =

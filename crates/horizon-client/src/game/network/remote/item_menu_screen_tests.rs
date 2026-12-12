@@ -455,6 +455,7 @@ fn item_menu_layout_keeps_held_slots_and_selects_the_matching_screen() {
                 None,
                 false,
                 false,
+                None,
             )
             .unwrap();
             Some(listener)

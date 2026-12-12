@@ -207,6 +207,7 @@ fn dimension_transition_draw_distinguishes_login_death_respawn_and_travel() {
                 None,
                 false,
                 false,
+                None,
             )
             .unwrap();
             check_packet_transitions(game, &probe);

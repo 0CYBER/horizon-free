@@ -113,6 +113,9 @@ pub(super) struct ServerPackState {
     pub(super) prompt: Option<PackPrompt>,
     /// The server list entry the setting is saved to (none: a direct join).
     pub(super) address: Option<String>,
+    /// That entry's joined row name, beside its address: with it the answer
+    /// is saved to that row alone, even when another row shares the address.
+    pub(super) server_name: Option<String>,
     /// The account the downloads are made for (the download headers).
     user: (String, u128),
     /// The packs loaded on top of the player's own, bottom first.
@@ -240,6 +243,62 @@ pub(super) fn saves() -> PathBuf {
     std::env::current_dir().unwrap_or_default().join("saves")
 }
 
+/// The saved entry a join answers for (`ServerList.set`): the first shown
+/// entry matching the joined row's name and address, else the first hidden
+/// one — so rows sharing an address keep separate settings, and duplicate
+/// name+address rows resolve to the first. Without a joined row's name (a
+/// direct, friend or Realm join) the address alone matches, which is how a
+/// direct join's hidden entry is still found.
+fn joined_entry<'a>(
+    shown: &'a [servers::ServerEntry],
+    hidden: &'a [servers::ServerEntry],
+    server_name: Option<&str>,
+    address: &str,
+) -> Option<&'a servers::ServerEntry> {
+    let matches = |entry: &servers::ServerEntry| {
+        entry.ip == address && server_name.is_none_or(|name| entry.name == name)
+    };
+    shown.iter().find(|e| matches(e)).or_else(|| {
+        hidden
+            .iter()
+            .find(|e| matches(e))
+    })
+}
+
+/// `joined_entry`, mutably.
+fn joined_entry_mut<'a>(
+    shown: &'a mut [servers::ServerEntry],
+    hidden: &'a mut [servers::ServerEntry],
+    server_name: Option<&str>,
+    address: &str,
+) -> Option<&'a mut servers::ServerEntry> {
+    let matches = |entry: &servers::ServerEntry| {
+        entry.ip == address && server_name.is_none_or(|name| entry.name == name)
+    };
+    match shown.iter_mut().find(|e| matches(e)) {
+        Some(entry) => Some(entry),
+        None => hidden.iter_mut().find(|e| matches(e)),
+    }
+}
+
+/// `ServerList.saveSingleServer`, for the texture setting alone: only the
+/// joined row's entry takes it. Whether one was found to take it.
+fn save_pack_setting(
+    shown: &mut [servers::ServerEntry],
+    hidden: &mut [servers::ServerEntry],
+    server_name: Option<&str>,
+    address: &str,
+    setting: Option<bool>,
+) -> bool {
+    match joined_entry_mut(shown, hidden, server_name, address) {
+        Some(entry) => {
+            entry.accept_textures = setting;
+            true
+        }
+        None => false,
+    }
+}
+
 /// `WorldOpenFlows.WORLD_PACK_ID`: the id of a world's own resource pack.
 const WORLD_PACK_ID: u128 = 0x640a6a92_b6cb_48a0_b391_831586500359;
 
@@ -260,14 +319,20 @@ impl Game<'_> {
     /// `ConnectScreen`: the server's setting decides what its packs do
     /// (`configureForServerControl`); single player's own server takes them
     /// all, quietly (`configureForLocalWorld`).
-    pub(super) fn server_packs_connect(&mut self, address: Option<&str>, user: (String, u128)) {
-        self.server_packs_connect_for(address, user, false);
+    pub(super) fn server_packs_connect(
+        &mut self,
+        address: Option<&str>,
+        server_name: Option<&str>,
+        user: (String, u128),
+    ) {
+        self.server_packs_connect_for(address, server_name, user, false);
     }
     /// `server_packs_connect` for a connection that carries a transfer's cookies: the
     /// packs of the connection it replaces stay mounted.
     pub(super) fn server_packs_connect_for(
         &mut self,
         address: Option<&str>,
+        server_name: Option<&str>,
         user: (String, u128),
         transferring: bool,
     ) {
@@ -277,15 +342,22 @@ impl Game<'_> {
         }
         let Some(address) = address else {
             state.address = None;
+            state.server_name = None;
             state.packs.local_world();
             return;
         };
         let file = multiplayer::servers_file(&saves());
-        // ServerList.get: the shown entries, then the hidden ones.
+        // ServerList.get: the shown entries, then the hidden ones, by the
+        // joined row's name and address together.
         let (shown, hidden) = servers::load_all(&file);
-        let entry = shown.into_iter().chain(hidden).find(|s| s.ip == address);
-        let setting = entry.as_ref().and_then(|e| e.accept_textures);
-        state.address = entry.map(|e| e.ip);
+        let entry = joined_entry(&shown, &hidden, server_name, address);
+        let setting = entry.and_then(|e| e.accept_textures);
+        state.address = entry.as_ref().map(|e| e.ip.clone());
+        // The joined row's name beside its address, so the answer is saved
+        // to that row alone. Kept `None` when the join named no row, even
+        // though an entry matched by address: answering then falls back to
+        // the first entry with that address (a direct join's hidden one).
+        state.server_name = entry.and_then(|_| server_name.map(str::to_owned));
         state.packs.connect(Prompt::for_server(setting));
         // GetServerDetailsTask.scheduleResourcePackDownload: the Realm's own pack, which the
         // player agreed to before connecting (`allowServerPacks`, then `pushPack`).
@@ -396,22 +468,20 @@ impl Game<'_> {
         for (id, url, hash) in prompt.requests {
             self.server_packs.packs.push(id, &url, parse_sha1(&hash));
         }
-        // ServerList.saveSingleServer.
+        // ServerList.saveSingleServer: only the joined row's entry (by name
+        // and address together, or by address alone when the join named no
+        // row) takes the setting.
         if let Some(address) = &self.server_packs.address {
             let file = multiplayer::servers_file(&saves());
             let _guard = servers::lock();
             let (mut list, mut hidden) = servers::load_all(&file);
-            let mut found = false;
-            for entry in list.iter_mut().filter(|s| &s.ip == address) {
-                entry.accept_textures = setting;
-                found = true;
-            }
-            // Not among the shown entries: the hidden ones (a Direct Connection's).
-            if !found {
-                for entry in hidden.iter_mut().filter(|s| &s.ip == address) {
-                    entry.accept_textures = setting;
-                }
-            }
+            save_pack_setting(
+                &mut list,
+                &mut hidden,
+                self.server_packs.server_name.as_deref(),
+                address,
+                setting,
+            );
             if let Err(e) = servers::save_all(&file, &list, &hidden) {
                 log::warn!("Horizon: could not save {}: {e}", file.display());
             }
@@ -774,6 +844,42 @@ mod tests {
         assert_eq!(state.packs.prompt(), Prompt::Pending);
     }
 
+    #[test]
+    fn answering_a_prompt_saves_only_to_the_joined_row() {
+        // Two saved rows sharing one address, plus a duplicate of the joined
+        // row: joining the second by name starts from its own setting, and
+        // answering changes only it (the first duplicate match).
+        let entry = |name: &str, accept_textures| {
+            let mut entry = servers::ServerEntry::new(name, "hub.example:25565");
+            entry.accept_textures = accept_textures;
+            entry
+        };
+        let (mut shown, mut hidden) = (
+            vec![
+                entry("First", Some(false)),
+                entry("Second", None),
+                entry("Second", Some(false)),
+            ],
+            Vec::new(),
+        );
+        assert_eq!(
+            joined_entry(&shown, &hidden, Some("Second"), "hub.example:25565")
+                .unwrap()
+                .accept_textures,
+            None
+        );
+        assert!(save_pack_setting(
+            &mut shown,
+            &mut hidden,
+            Some("Second"),
+            "hub.example:25565",
+            Some(true),
+        ));
+        assert_eq!(shown[0].accept_textures, Some(false));
+        assert_eq!(shown[1].accept_textures, Some(true));
+        assert_eq!(shown[2].accept_textures, Some(false));
+    }
+
     fn notifier(total: usize, events: &[download::Progress]) -> PackNotifier {
         let (send, receive) = std::sync::mpsc::channel();
         for event in events {
@@ -887,7 +993,12 @@ mod tests {
 
         with_game(|game| {
             // Direct connect: no servers.dat entry (`address == None`).
-            game.server_packs_connect_for(Some("127.0.0.1:25565"), ("Player".into(), 1), false);
+            game.server_packs_connect_for(
+                Some("127.0.0.1:25565"),
+                None,
+                ("Player".into(), 1),
+                false,
+            );
             assert!(game.server_packs.address.is_none());
 
             // Pushing a replacement pack updates `required` and `prompt` from the latest push

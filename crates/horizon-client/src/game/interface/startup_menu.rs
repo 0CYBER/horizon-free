@@ -62,6 +62,7 @@ fn quick_play_server(saves: &std::path::Path, address: &str, name: String) -> Pe
     horizon_client::multiplayer::remember_direct_join(saves, address);
     PendingWorldEntry::Server {
         address: address.to_owned(),
+        server_name: None,
         name,
         cookies: None,
         lan: false,
@@ -269,8 +270,10 @@ impl StartupMenu {
                 address,
                 lan,
                 realm,
+                server_name,
             } => PendingWorldEntry::Server {
                 address,
+                server_name,
                 name: player_name,
                 cookies: None,
                 lan,
@@ -2059,12 +2062,13 @@ mod tests {
                 address: "localhost:25565".into(),
                 lan: true,
                 realm: false,
+                server_name: Some("Hub".into()),
             },
             "Guest".into(),
         );
         assert!(
-            matches!(menu.pending.take(), Some(PendingWorldEntry::Server { address, name, lan: true, .. })
-            if address == "localhost:25565" && name == "Guest")
+            matches!(menu.pending.take(), Some(PendingWorldEntry::Server { address, server_name, name, lan: true, .. })
+            if address == "localhost:25565" && name == "Guest" && server_name.as_deref() == Some("Hub"))
         );
         assert!(menu.pending.take().is_none(), "an entry is consumed once");
     }
