@@ -208,6 +208,7 @@ impl Game<'_> {
         let Some(r) = self.remote.as_mut() else {
             return;
         };
+        r.settle_skin_signatures();
         let local = local.unwrap_or(r.profile);
         let mut entries = skin_entries(
             &r.level_players,
@@ -222,11 +223,18 @@ impl Game<'_> {
         // from `/minecraft/profile` when the server sent none (single player) or
         // only a skin without the equipped cape.
         if let Some(own) = own.filter(|_| !replay) {
-            if let Some((_, t)) = entries.iter_mut().find(|(u, _)| *u == local) {
-                fill_from_account(t, &own);
+            if let Some((_, stored)) = entries.iter_mut().find(|(u, _)| *u == local) {
+                fill_from_account(&mut stored.textures, &own);
             } else if own.skin.is_some() || own.cape.is_some() {
                 entries.retain(|(u, _)| *u != local);
-                entries.push((local, own));
+                entries.push((
+                    local,
+                    super::StoredTextures {
+                        textures: own,
+                        property: None,
+                        verified: true,
+                    },
+                ));
             }
         }
         let mut resolved: Vec<(u128, String)> = Vec::new();
@@ -234,23 +242,30 @@ impl Game<'_> {
         let mut slim = std::collections::HashSet::new();
         // PlayerSkin.cape of each resolved skin.
         let mut capes: HashMap<u128, String> = HashMap::new();
-        for (uuid, textures) in entries {
+        for (uuid, stored) in entries {
+            let textures = stored.textures;
             // PlayerInfo.createSkinLookup: only the local player's own skin
-            // may be unsigned.
+            // may be unsigned (`requireSecure`); the signature state itself
+            // was verified against the profile-property keys, not presence.
             let skin = {
                 let mut downloads = self.skin_downloads.borrow_mut();
                 horizon_client::skins::lookup(&textures, uuid != local, |kind, url| {
                     downloads.state(kind, url)
                 })
             };
+            // The set resolves whole or not at all: only a resolved set's
+            // cape applies, and a set naming no skin leaves the body to the
+            // UUID-default skin (`skin_of` below).
             if let Some(skin) = skin {
-                if textures.slim {
-                    slim.insert(uuid);
+                if let Some(skin) = skin {
+                    if textures.slim {
+                        slim.insert(uuid);
+                    }
+                    resolved.push((uuid, skin));
                 }
                 if let Some(cape) = horizon_client::skins::cape(&textures) {
                     capes.insert(uuid, cape);
                 }
-                resolved.push((uuid, skin));
             }
         }
         // An offline name's skin from the launcher, where neither the server
@@ -356,6 +371,15 @@ impl Game<'_> {
     /// take precedence, falling back to `properties["textures"]` or a dynamic
     /// `name`/`id` lookup.
     pub(super) fn update_mannequin_skins(&mut self) {
+        // `ClientMannequin` resolves through `PlayerSkinRenderCache` into
+        // `SkinManager.get`, which has no require-secure filter; the
+        // signature state is still verified (never presence) so `signed`
+        // stays truthful for any secure consumer of the same textures.
+        let property_keys = self
+            .remote
+            .as_ref()
+            .map(|r| r.property_keys())
+            .unwrap_or_default();
         let mut resolved: Vec<(usize, Option<String>, bool)> = Vec::new();
         for (i, m) in self.mobs.iter().enumerate() {
             if &*m.kind.id != "minecraft:mannequin" {
@@ -377,11 +401,11 @@ impl Game<'_> {
             }
             let t = profile.properties.iter().find(|p| p.name == "textures");
             let textures = if let Some(t) = t {
-                let signature = if t.signature.is_some() {
-                    horizon_client::skins::Signature::Signed
-                } else {
-                    horizon_client::skins::Signature::Unsigned
-                };
+                let signature = horizon_client::skins::verify_property(
+                    &t.value,
+                    t.signature.as_deref(),
+                    &property_keys,
+                );
                 horizon_client::skins::unpack_known(&t.value, signature)
             } else {
                 // `ResolvableProfile.resolveProfile`: no `textures` and
@@ -394,9 +418,11 @@ impl Game<'_> {
                 key.and_then(|key| {
                     match self.skin_profiles.borrow_mut().state_for_game(&key) {
                         horizon_client::skins::Resolve::Done(Some(resolved_profile)) => {
-                            resolved_profile.textures().map(|(value, signature)| {
-                                horizon_client::skins::unpack_known(&value, signature)
-                            })
+                            resolved_profile
+                                .textures(&property_keys)
+                                .map(|(value, signature)| {
+                                    horizon_client::skins::unpack_known(&value, signature)
+                                })
                         }
                         _ => None,
                     }
@@ -405,9 +431,12 @@ impl Game<'_> {
             };
             let skin = {
                 let mut downloads = self.skin_downloads.borrow_mut();
+                // Insecure lookup (above); a resolved set naming no skin
+                // leaves the mannequin at its default body.
                 horizon_client::skins::lookup(&textures, false, |kind, url| {
                     downloads.state(kind, url)
                 })
+                .flatten()
             };
             let slim = profile
                 .slim

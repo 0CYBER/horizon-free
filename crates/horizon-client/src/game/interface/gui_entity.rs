@@ -278,7 +278,7 @@ impl Game<'_> {
         &self,
         profile: skins::ResolvedProfile,
     ) -> Result<(String, Rect, bool), GuiPlayerProfileError> {
-        let Some((value, signature)) = profile.textures() else {
+        let Some((value, signature)) = profile.textures(skins::profile_property_keys()) else {
             return self.default_profile_sprite(profile.id);
         };
         let textures = preview_profile_textures(&value, signature)?;

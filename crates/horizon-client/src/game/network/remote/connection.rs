@@ -311,16 +311,27 @@ impl Game<'_> {
         // sends none: the game's own, plus the commands native mods own.
         let chat_tree = self.chat_tree_for(None);
         // Minecraft.services() has the keys wherever the game is played, single player's own
-        // server included: its guests' chat keys are checked against them.
+        // server included: its guests' chat keys are checked against the
+        // player-certificate keys, and remote profiles' `textures`
+        // properties against the profile-property keys.
         let services_keys = Arc::new(std::sync::Mutex::new(ServicesKeys::Pending));
         let slot = services_keys.clone();
         let _ = std::thread::Builder::new()
             .name("Services keys".into())
             .spawn(move || {
                 use horizon_server_files::profiles;
-                let keys = profiles::fetch_profile_key_keys(&profiles::discovery_url());
+                let keys = profiles::fetch_services_key_sets(&profiles::discovery_url());
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = match keys {
-                    Ok(keys) if !keys.is_empty() => ServicesKeys::Ready(keys),
+                    // Settled when either set landed, so profile-property
+                    // keys can settle skins even with no certificate keys;
+                    // `canValidateProfileKeys()` still checks the
+                    // player-certificate set alone downstream.
+                    Ok(sets)
+                        if !sets.player_certificate.is_empty()
+                            || !sets.profile_property.is_empty() =>
+                    {
+                        ServicesKeys::Ready(sets)
+                    }
                     Ok(_) => ServicesKeys::Missing,
                     Err(why) => {
                         log::error!("Horizon: {why}");
@@ -591,7 +602,9 @@ impl Game<'_> {
         self.clear_waypoints();
         self.boss_overlay.reset();
         let chat_tree = self.chat_tree_for(None);
-        let services_keys = Arc::new(std::sync::Mutex::new(ServicesKeys::Ready(Vec::new())));
+        let services_keys = Arc::new(std::sync::Mutex::new(ServicesKeys::Ready(
+            ServicesKeySets::default(),
+        )));
 
         self.ui.registries.selector_tokens.clear();
         self.replay.connections += 1;

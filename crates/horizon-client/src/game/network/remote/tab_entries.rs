@@ -36,11 +36,12 @@ impl Remote {
         };
         let textures = match (self.skin_textures.get(&self.profile), account) {
             (Some(server), Some(account)) => {
-                let mut textures = server.clone();
+                let mut textures = server.textures.clone();
                 super::skins::fill_from_account(&mut textures, account);
                 Some(textures)
             }
-            (Some(textures), None) | (None, Some(textures)) => Some(textures.clone()),
+            (Some(textures), None) => Some(textures.textures.clone()),
+            (None, Some(textures)) => Some(textures.clone()),
             (None, None) => None,
         };
         Some(horizon_client::studio::recorder::recorder_entry(

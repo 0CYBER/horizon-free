@@ -3,6 +3,7 @@
 //! `SkinManager` lookup (which texture a player shows, and when the default
 //! one) and `SkinTextureDownloader.processLegacySkin`.
 
+use horizon_protocol::rsa::{RsaPublicKey, SignatureHash};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -15,6 +16,82 @@ pub enum Signature {
     Unsigned,
     Signed,
     Invalid,
+}
+
+/// Authlib's `MinecraftServicesKeyInfo.validateProperty` over the services'
+/// `profilePropertyKeys` (ServicesKeyType.PROFILE_PROPERTY):
+/// `SHA1withRSA` over the property's value bytes, the signature base64
+/// decoded. No signature is unsigned; a signature no key vouches for —
+/// including while the keys are pending or missing, when the set is empty —
+/// is invalid, never signed on presence alone.
+pub fn verify_property(value: &str, signature: Option<&str>, keys: &[RsaPublicKey]) -> Signature {
+    let Some(signature) = signature else {
+        return Signature::Unsigned;
+    };
+    let Some(signature) = base64_decode(signature) else {
+        return Signature::Invalid;
+    };
+    if keys
+        .iter()
+        .any(|k| k.verify(SignatureHash::Sha1, value.as_bytes(), &signature))
+    {
+        Signature::Signed
+    } else {
+        Signature::Invalid
+    }
+}
+
+static PROPERTY_KEYS: std::sync::OnceLock<Vec<RsaPublicKey>> = std::sync::OnceLock::new();
+static PROPERTY_KEYS_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// The services' profile-property keys, fetched once off the main thread
+/// like the connection's chat keys: empty while the fetch is still out or
+/// failed, so a signed property verifies as invalid until they land.
+pub fn profile_property_keys() -> &'static [RsaPublicKey] {
+    PROPERTY_KEYS_STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("Profile property keys".into())
+            .spawn(|| {
+                let _ = PROPERTY_KEYS.set(fetch_profile_property_keys());
+            });
+    });
+    PROPERTY_KEYS.get().map_or(&[], Vec::as_slice)
+}
+
+fn fetch_profile_property_keys() -> Vec<RsaPublicKey> {
+    let Some(doc) = crate::auth::discovery().ok() else {
+        return Vec::new();
+    };
+    let Some(url) = crate::auth::endpoint(&doc, "authentication", "getPublicKeys") else {
+        return Vec::new();
+    };
+    let Some(body) = http_get(&url) else {
+        return Vec::new();
+    };
+    parse_profile_property_keys(&body)
+}
+
+/// The `profilePropertyKeys` of a `getPublicKeys` answer; one bad key makes
+/// the whole answer malformed, as authlib's parseList throws.
+fn parse_profile_property_keys(body: &[u8]) -> Vec<RsaPublicKey> {
+    use base64::Engine;
+    let Ok(doc) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let Some(entries) = doc.get("profilePropertyKeys").and_then(|e| e.as_array()) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .map(|e| {
+            let text = e.get("publicKey")?.as_str()?;
+            let der = base64::engine::general_purpose::STANDARD
+                .decode(text)
+                .ok()?;
+            RsaPublicKey::from_der(&der).ok()
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 /// `MinecraftProfileTextures`: the texture URLs a profile names. Empty when
@@ -228,11 +305,12 @@ pub fn pack(textures: &Textures) -> String {
 }
 
 /// The skin URL of a `minecraft:profile` component's property list. Player
-/// heads and mannequins read their profile this way, and `SkinManager` lets
-/// those textures be unsigned (`getInsecureSkinInformation`).
+/// heads and mannequins read their profile this way: vanilla resolves them
+/// through `PlayerSkinRenderCache` into `SkinManager.get`, which applies no
+/// secure filter, so the signature state does not gate the skin here.
 pub fn profile_skin_url(profile: &serde_json::Value) -> Option<String> {
-    let (value, signature) = parse_profile(profile).textures?;
-    unpack(&value, signature, texture_uris()).skin
+    let (value, _) = parse_profile(profile).textures?;
+    unpack(&value, Signature::Unsigned, texture_uris()).skin
 }
 
 /// The textures of a Minecraft services `/minecraft/profile` answer: the
@@ -337,21 +415,14 @@ pub struct ResolvedProfile {
     pub properties: Vec<(String, String, Option<String>)>,
 }
 impl ResolvedProfile {
-    /// `SessionService.getPackedTextures`: the `textures` property.
-    pub fn textures(&self) -> Option<(String, Signature)> {
+    /// `SessionService.getPackedTextures`: the `textures` property, its
+    /// signature verified against the profile-property `keys`
+    /// ([`verify_property`]): a signature string alone never counts.
+    pub fn textures(&self, keys: &[RsaPublicKey]) -> Option<(String, Signature)> {
         self.properties
             .iter()
             .find(|(n, _, _)| n == "textures")
-            .map(|(_, v, s)| {
-                (
-                    v.clone(),
-                    if s.is_some() {
-                        Signature::Signed
-                    } else {
-                        Signature::Unsigned
-                    },
-                )
-            })
+            .map(|(_, v, s)| (v.clone(), verify_property(v, s.as_deref(), keys)))
     }
 }
 
@@ -598,8 +669,10 @@ impl Resolver {
 pub struct ProfileInfo {
     /// `GameProfile.id` (`DefaultPlayerSkin.get`).
     pub id: u128,
-    /// The `textures` property's value and signature state, when present.
-    pub textures: Option<(String, Signature)>,
+    /// The `textures` property's raw value and signature, when present. The
+    /// signature is carried unverified: only [`verify_property`] against the
+    /// profile-property keys may call it signed.
+    pub textures: Option<(String, Option<String>)>,
     /// `Dynamic` profiles resolve by name or id.
     pub dynamic: Option<NameOrId>,
 }
@@ -644,11 +717,9 @@ pub fn parse_profile(v: &serde_json::Value) -> ProfileInfo {
         .and_then(|p| {
             Some((
                 p.get("value")?.as_str()?.to_owned(),
-                if p.get("signature").is_some() {
-                    Signature::Signed
-                } else {
-                    Signature::Unsigned
-                },
+                p.get("signature")
+                    .and_then(|s| s.as_str())
+                    .map(str::to_owned),
             ))
         });
     // `ResolvableProfile.create`: a Partial is Dynamic with no properties
@@ -698,8 +769,12 @@ struct HeadProfile {
 
 fn prepare_head(profile: &serde_json::Value) -> HeadProfile {
     let info = parse_profile(profile);
-    let skin = info.textures.as_ref().and_then(|(value, signature)| {
-        let url = unpack(value, *signature, texture_uris()).skin?;
+    // Heads resolve insecurely (`PlayerSkinRenderCache` into
+    // `SkinManager.get`, with no require-secure filter), so the carried
+    // signature never gates which skin is taken; it is kept raw in `info`
+    // for a secure consumer to verify.
+    let skin = info.textures.as_ref().and_then(|(value, _)| {
+        let url = unpack(value, Signature::Unsigned, texture_uris()).skin?;
         let location = skin_location(&texture_hash(&url)?);
         Some((url, location))
     });
@@ -710,7 +785,7 @@ fn prepare_head(profile: &serde_json::Value) -> HeadProfile {
 struct HeadProfiles {
     entries: std::collections::HashMap<serde_json::Value, std::sync::Arc<HeadProfile>>,
     nbt: std::collections::HashMap<horizon_core::nbt::Tag, std::sync::Arc<serde_json::Value>>,
-    resolved: [std::collections::HashMap<String, std::sync::Arc<HeadProfile>>; 2],
+    resolved: std::collections::HashMap<(String, Option<String>), std::sync::Arc<HeadProfile>>,
 }
 
 impl HeadProfiles {
@@ -772,22 +847,26 @@ pub fn head_skin(
                     .properties
                     .iter()
                     .find(|(n, _, _)| n == "textures")?;
-                let cache = &mut resolver.heads.resolved[usize::from(signature.is_some())];
-                if let Some(parsed) = cache.get(value) {
+                let cache_key = (value.clone(), signature.clone());
+                if let Some(parsed) = resolver.heads.resolved.get(&cache_key) {
                     return Some(parsed.clone());
                 }
-                if cache.len() >= MAX_HEAD_PROFILES {
-                    cache.clear();
+                if resolver.heads.resolved.len() >= MAX_HEAD_PROFILES {
+                    resolver.heads.resolved.clear();
                 }
-                let property = if signature.is_some() {
-                    serde_json::json!({"name": "textures", "value": value, "signature": ""})
-                } else {
-                    serde_json::json!({"name": "textures", "value": value})
+                let property = match signature {
+                    Some(signature) => {
+                        serde_json::json!({"name": "textures", "value": value, "signature": signature})
+                    }
+                    None => serde_json::json!({"name": "textures", "value": value}),
                 };
                 let parsed = std::sync::Arc::new(prepare_head(
                     &serde_json::json!({"properties": [property]}),
                 ));
-                cache.insert(value.clone(), parsed.clone());
+                resolver
+                    .heads
+                    .resolved
+                    .insert(cache_key, parsed.clone());
                 Some(parsed)
             }
             _ => None,
@@ -1015,14 +1094,19 @@ pub enum Kind {
     Elytra,
 }
 
-/// `SkinManager.createLookup(profile, requireSecure).get()`: the skin
-/// texture a player shows, or `None` for their default skin. `download`
-/// tells how the skin, cape and elytra texture downloads stand.
+/// `SkinManager.createLookup(profile, requireSecure).get()` joined with
+/// `registerTextures`: the whole set resolves together or not at all.
+/// `None` while any named texture is still downloading or failed, a URL
+/// has no hash, or secure textures were required of an unsigned profile —
+/// the caller shows the default `PlayerSkin` whole. `Some(None)` when the
+/// set resolved but names no skin: the UUID-default body shows, with the
+/// cape or elytra the set names. `Some(Some(..))` is the skin's location.
+/// `download` tells how the downloads stand.
 pub fn lookup(
     textures: &Textures,
     require_secure: bool,
     mut download: impl FnMut(Kind, &str) -> Download,
-) -> Option<String> {
+) -> Option<Option<String>> {
     let mut skin = None;
     let mut state = Download::Ready;
     let urls = [
@@ -1050,7 +1134,7 @@ pub fn lookup(
     if state != Download::Ready || require_secure && !textures.signed {
         return None;
     }
-    skin
+    Some(skin)
 }
 
 /// One mod's skin processor, and whether it has panicked (then it is asked no more).
@@ -2129,7 +2213,7 @@ mod tests {
     }
     #[test]
     fn profiles_parse_like_resolvable_profiles() {
-        use super::{NameOrId, Signature, parse_profile};
+        use super::{NameOrId, parse_profile};
         // A bare name is `createUnresolved`: dynamic by name, and its partial
         // id is the name's offline UUID.
         let p = parse_profile(&serde_json::json!("Notch"));
@@ -2165,11 +2249,12 @@ mod tests {
             "properties": [{"name": "textures", "value": "v"}]
         }));
         assert!(p.dynamic.is_none());
-        assert_eq!(p.textures, Some(("v".into(), Signature::Unsigned)));
+        assert_eq!(p.textures, Some(("v".into(), None)));
         let p = parse_profile(&serde_json::json!({
             "properties": [{"name": "textures", "value": "v", "signature": "s"}]
         }));
-        assert_eq!(p.textures, Some(("v".into(), Signature::Signed)));
+        // Carried raw: presence alone never reads as signed here.
+        assert_eq!(p.textures, Some(("v".into(), Some("s".into()))));
         // Empty properties leave it dynamic.
         let p = parse_profile(&serde_json::json!({"name": "Notch", "properties": []}));
         assert_eq!(p.dynamic, Some(NameOrId::Name("Notch".into())));
@@ -2485,7 +2570,7 @@ mod tests {
             slim: false,
         };
         let all_ready = super::lookup(&textures, true, |_, _| super::Download::Ready);
-        assert_eq!(all_ready, Some(super::skin_location("skin1")));
+        assert_eq!(all_ready, Some(Some(super::skin_location("skin1"))));
         for failing in [super::Kind::Skin, super::Kind::Cape, super::Kind::Elytra] {
             let skin = super::lookup(&textures, true, |kind, _| {
                 if kind == failing {
@@ -2502,6 +2587,138 @@ mod tests {
         };
         assert_eq!(
             super::lookup(&bad_cape_url, true, |_, _| super::Download::Ready),
+            None
+        );
+    }
+
+    /// Authlib's property check with a test RSA key: its own signature over
+    /// the value verifies (`SHA1withRSA`), a signature over anything else
+    /// or unreadable base64 is invalid, no signature is unsigned, and no
+    /// keys vouch for nothing.
+    #[test]
+    fn a_textures_signature_verifies_against_the_property_keys() {
+        use base64::Engine;
+        use horizon_protocol::rsa::{RsaPrivateKey, SignatureHash};
+        let key = RsaPrivateKey::generate(1024).unwrap();
+        let value = super::pack(&super::Textures {
+            skin: Some("https://textures.minecraft.net/texture/skin1".into()),
+            cape: Some("https://textures.minecraft.net/texture/cape1".into()),
+            ..super::Textures::default()
+        });
+        let sign = |payload: &str| {
+            base64::engine::general_purpose::STANDARD
+                .encode(key.sign(SignatureHash::Sha1, payload.as_bytes()).unwrap())
+        };
+        let valid = sign(&value);
+        let keys = [key.public.clone()];
+        assert_eq!(
+            super::verify_property(&value, Some(&valid), &keys),
+            super::Signature::Signed
+        );
+        assert_eq!(
+            super::verify_property(&value, Some(&sign("forged")), &keys),
+            super::Signature::Invalid
+        );
+        assert_eq!(
+            super::verify_property(&value, Some("not base64!"), &keys),
+            super::Signature::Invalid
+        );
+        assert_eq!(
+            super::verify_property(&value, None, &keys),
+            super::Signature::Unsigned
+        );
+        assert_eq!(
+            super::verify_property(&value, Some(&valid), &[]),
+            super::Signature::Invalid
+        );
+        // The resolved-profile form carries the verified state, not presence.
+        let profile = super::ResolvedProfile {
+            id: 7,
+            name: "Notch".into(),
+            properties: vec![("textures".into(), value.clone(), Some(valid.clone()))],
+        };
+        assert_eq!(
+            profile.textures(&keys),
+            Some((value.clone(), super::Signature::Signed))
+        );
+        let forged = super::ResolvedProfile {
+            properties: vec![("textures".into(), value.clone(), Some(sign("forged")))],
+            ..profile
+        };
+        assert_eq!(
+            forged.textures(&keys),
+            Some((value, super::Signature::Invalid))
+        );
+    }
+
+    /// A remote profile whose `textures` signature the property keys do not
+    /// vouch for resolves to the default skin under a secure lookup, while
+    /// the same payload validly signed resolves whole.
+    #[test]
+    fn a_forged_textures_signature_resolves_to_the_default_skin() {
+        use base64::Engine;
+        use horizon_protocol::rsa::{RsaPrivateKey, SignatureHash};
+        let key = RsaPrivateKey::generate(1024).unwrap();
+        let other = RsaPrivateKey::generate(1024).unwrap();
+        let value = super::pack(&super::Textures {
+            skin: Some("https://textures.minecraft.net/texture/skin1".into()),
+            ..super::Textures::default()
+        });
+        let encode = |payload: &[u8]| base64::engine::general_purpose::STANDARD.encode(payload);
+        // Signed by another key entirely: presence alone used to count.
+        let forged = encode(&other.sign(SignatureHash::Sha1, value.as_bytes()).unwrap());
+        let valid = encode(&key.sign(SignatureHash::Sha1, value.as_bytes()).unwrap());
+        for (signature, expected) in [
+            (valid.as_str(), Some(Some(super::skin_location("skin1")))),
+            (forged.as_str(), None),
+        ] {
+            let state =
+                super::verify_property(&value, Some(signature), std::slice::from_ref(&key.public));
+            let textures = super::unpack(&value, state, &super::TEXTURE_URIS);
+            assert_eq!(
+                super::lookup(&textures, true, |_, _| super::Download::Ready),
+                expected
+            );
+        }
+    }
+
+    /// A set naming only a cape (or only an elytra) resolves with no skin
+    /// URL: the caller falls back to the UUID-default body, and the cape
+    /// the set names still applies.
+    #[test]
+    fn a_cape_only_set_falls_back_to_the_default_body() {
+        for textures in [
+            super::Textures {
+                cape: Some("https://textures.minecraft.net/texture/cape1".into()),
+                signed: true,
+                ..super::Textures::default()
+            },
+            super::Textures {
+                elytra: Some("https://textures.minecraft.net/texture/elytra1".into()),
+                signed: true,
+                ..super::Textures::default()
+            },
+        ] {
+            assert_eq!(
+                super::lookup(&textures, true, |_, _| super::Download::Ready),
+                Some(None)
+            );
+        }
+        let cape_only = super::Textures {
+            cape: Some("https://textures.minecraft.net/texture/cape1".into()),
+            signed: true,
+            ..super::Textures::default()
+        };
+        assert_eq!(super::cape(&cape_only), Some(super::cape_location("cape1")));
+        // Still nothing while the cape itself is not downloaded.
+        assert_eq!(
+            super::lookup(&cape_only, true, |kind, _| {
+                if kind == super::Kind::Cape {
+                    super::Download::Pending
+                } else {
+                    super::Download::Ready
+                }
+            }),
             None
         );
     }

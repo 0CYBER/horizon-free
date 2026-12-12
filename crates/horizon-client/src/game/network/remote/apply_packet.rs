@@ -1910,18 +1910,27 @@ impl Game<'_> {
                                 });
                                 if let Some(t) = e.properties.iter().find(|p| p.name == "textures")
                                 {
-                                    // Without the services' profile property keys a
-                                    // signature can't be checked; a signed property
-                                    // counts as genuine.
+                                    // The raw property travels with the
+                                    // unpacked textures: `signed` is settled
+                                    // against the services' profile-property
+                                    // keys (`Remote::settle_skin_signatures`),
+                                    // never from the signature's presence.
                                     use horizon_client::skins::{self, Signature};
-                                    let signature = if t.signature.is_some() {
-                                        Signature::Signed
-                                    } else {
-                                        Signature::Unsigned
-                                    };
-                                    let textures =
-                                        skins::unpack(&t.value, signature, skins::texture_uris());
-                                    r.skin_textures.entry(e.uuid).or_insert(textures);
+                                    let textures = skins::unpack(
+                                        &t.value,
+                                        Signature::Unsigned,
+                                        skins::texture_uris(),
+                                    );
+                                    r.skin_textures
+                                        .entry(e.uuid)
+                                        .or_insert(super::StoredTextures {
+                                            textures,
+                                            property: Some((
+                                                t.value.clone(),
+                                                t.signature.clone(),
+                                            )),
+                                            verified: false,
+                                        });
                                 }
                             }
                         }
