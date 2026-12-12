@@ -298,6 +298,19 @@ impl Limits {
         }
     }
 
+    /// Vanilla's trusted network NBT policy (`NbtAccounter.unlimitedHeap()`:
+    /// quota `Long.MAX_VALUE`, depth 512): no heap, byte or node cap, so a
+    /// field is bounded only by the bytes actually received (the connection's
+    /// frame limits) and the reader's retained-heap charge. Depth stays 512,
+    /// exactly as vanilla keeps it for unlimited accounter.
+    pub const fn network_trusted() -> Self {
+        Self {
+            max_bytes: usize::MAX,
+            max_nodes: usize::MAX,
+            max_depth: 512,
+        }
+    }
+
     /// The prepared per-state block tables (`cached-collision.nbt`,
     /// `block-properties.nbt`, ...): trusted files with a row per block
     /// state, which content mods' states grow past the default caps

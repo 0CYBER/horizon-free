@@ -54,8 +54,8 @@ impl Codec<UpdateAdvancements> for UpdateAdvancements {
                 None
             };
             let display = if r.bool()? {
-                let title = r.nbt()?;
-                let description = r.nbt()?;
+                let title = r.nbt_trusted()?;
+                let description = r.nbt_trusted()?;
                 let icon = crate::item::Template::read(r)?;
                 let frame = r.varint()?;
                 let flags = r.i32()?;

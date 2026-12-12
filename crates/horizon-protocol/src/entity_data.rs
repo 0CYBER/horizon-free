@@ -472,13 +472,13 @@ fn read_value(kind: i32, r: &mut Reader) -> Result<Option<Value>> {
         COMPONENT => Value::Text(if ids::quirks().components_as_json {
             crate::adapter::read_legacy_component(r)?
         } else {
-            r.nbt()?
+            r.nbt_trusted()?
         }),
         OPTIONAL_COMPONENT => Value::OptText(if r.bool()? {
             Some(if ids::quirks().components_as_json {
                 crate::adapter::read_legacy_component(r)?
             } else {
-                r.nbt()?
+                r.nbt_trusted()?
             })
         } else {
             None

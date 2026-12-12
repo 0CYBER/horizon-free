@@ -60,7 +60,11 @@ impl Codec<PlayerInfoUpdate> for PlayerInfoUpdate {
                 e.latency = Some(r.varint()?);
             }
             if actions & 32 != 0 {
-                e.display_name = Some(if r.bool()? { Some(r.nbt()?) } else { None });
+                e.display_name = Some(if r.bool()? {
+                    Some(r.nbt_trusted()?)
+                } else {
+                    None
+                });
             }
             if actions & 64 != 0 {
                 e.list_order = Some(r.varint()?);

@@ -3,8 +3,8 @@
 use crate::{
     Result,
     buf::{
-        Bool, Byte, Codec, Ident, Int, List, ListN, Long, Nbt, Opt, Reader, Str, StrN, UByte, Uuid,
-        VarInt, Writer,
+        Bool, Byte, Codec, Ident, Int, List, ListN, Long, Nbt, Opt, Reader, Str, StrN, TrustedNbt,
+        UByte, Uuid, VarInt, Writer,
     },
     packet, packet_enum,
     packets::Empty,
@@ -14,8 +14,9 @@ use horizon_core::nbt::Tag;
 packet!(CookieRequest { key: String => Ident });
 pub use super::custom_payload::CustomPayload;
 packet!(
-    /// Common disconnect: a chat component (NBT).
-    Disconnect { reason: Tag => Nbt }
+    /// Common disconnect: a chat component (NBT). Vanilla:
+    /// `ComponentSerialization.TRUSTED_CONTEXT_FREE_STREAM_CODEC`.
+    Disconnect { reason: Tag => TrustedNbt }
 );
 packet!(KeepAlive { id: i64 => Long });
 packet!(Ping { id: i32 => Int });
@@ -31,7 +32,7 @@ packet!(ResourcePackPush {
     url: String => Str,
     hash: String => StrN<40>,
     required: bool => Bool,
-    prompt: Option<Tag> => Opt<Nbt>,
+    prompt: Option<Tag> => Opt<TrustedNbt>,
 });
 /// Vanilla's cookie payloads are `ByteBufCodecs.byteArray(5120)`.
 pub const MAX_COOKIE: usize = 5120;
@@ -85,7 +86,7 @@ impl Codec<ServerLink> for ServerLink {
         let kind = if Bool::read(r)? {
             ServerLinkKind::Known(VarInt::read(r)?)
         } else {
-            ServerLinkKind::Custom(Nbt::read(r)?)
+            ServerLinkKind::Custom(r.nbt_trusted()?)
         };
         Ok(Self {
             kind,
@@ -113,8 +114,9 @@ packet!(
 );
 packet!(
     /// ClientboundShowDialogPacket.CONTEXT_FREE_STREAM_CODEC: the dialog
-    /// itself (`Dialog.DIRECT_CODEC` as NBT).
-    ShowDialog { dialog: Tag => Nbt }
+    /// itself (`Dialog.DIRECT_CODEC` as NBT). Vanilla's context-free codec
+    /// is `fromCodecTrusted` (unlimited heap).
+    ShowDialog { dialog: Tag => TrustedNbt }
 );
 packet!(
     /// ServerboundCustomClickActionPacket: a `custom` click event's id and

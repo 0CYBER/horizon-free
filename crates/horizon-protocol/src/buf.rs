@@ -295,6 +295,15 @@ impl<'a> Reader<'a> {
     pub fn nbt(&mut self) -> Result<Tag> {
         self.nbt_within(nbt::Limits::network())
     }
+    /// A trusted network NBT tag: vanilla's `unlimitedHeap` codecs
+    /// (`ByteBufCodecs.TRUSTED_TAG`/`TRUSTED_COMPOUND_TAG`,
+    /// `ComponentSerialization.TRUSTED_*`, `Dialog` trusted codecs). Depth
+    /// stays 512 and the packet heap charge in [`Self::nbt_within`] still
+    /// bounds the decoded value; everything else is bounded only by the
+    /// bytes actually received.
+    pub fn nbt_trusted(&mut self) -> Result<Tag> {
+        self.nbt_within(nbt::Limits::network_trusted())
+    }
     /// [`Self::nbt`] within `limits`, for a codec whose writer uses the same ones.
     pub fn nbt_within(&mut self, limits: nbt::Limits) -> Result<Tag> {
         let (tag, used) = nbt::read_network(&self.data[self.pos..], limits)
@@ -594,6 +603,17 @@ pub struct Nbt;
 impl Codec<Tag> for Nbt {
     fn read(r: &mut Reader) -> Result<Tag> {
         r.nbt()
+    }
+    fn write(v: &Tag, w: &mut Writer) {
+        w.nbt(v)
+    }
+}
+/// A trusted network NBT tag (`ByteBufCodecs.TRUSTED_TAG`): read under
+/// [`nbt::Limits::network_trusted`]; written exactly like [`Nbt`].
+pub struct TrustedNbt;
+impl Codec<Tag> for TrustedNbt {
+    fn read(r: &mut Reader) -> Result<Tag> {
+        r.nbt_trusted()
     }
     fn write(v: &Tag, w: &mut Writer) {
         w.nbt(v)
@@ -968,6 +988,65 @@ mod tests {
         );
         let refused = Reader::new(&over).nbt().unwrap_err().to_string();
         assert!(refused.contains("node limit"), "{refused}");
+    }
+
+    #[test]
+    fn trusted_network_nbt_accepts_past_the_bounded_quota() {
+        // Vanilla's trusted codecs (`unlimitedHeap`) accept a value past the
+        // 2 MiB bounded quota; the bounded reader and codec refuse the same
+        // bytes.
+        let tag = Tag::ByteArray(vec![0; NBT_QUOTA + 1024]);
+        let bytes = tag.to_network_bytes().unwrap();
+        assert!(bytes.len() > NBT_QUOTA);
+        assert!(Reader::new(&bytes).nbt().is_err());
+        assert!(Nbt::read(&mut Reader::new(&bytes)).is_err());
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.nbt_trusted().unwrap(), tag);
+        assert_eq!(r.remaining(), 0);
+        assert_eq!(TrustedNbt::read(&mut Reader::new(&bytes)).unwrap(), tag);
+        // Packet fields: the trusted block-entity-data packet round-trips the
+        // value, while the bounded chunk block-entity tag refuses it.
+        let packet = crate::packets::play::BlockEntityData {
+            pos: [0, 0, 0],
+            kind: 0,
+            tag: tag.clone(),
+        };
+        round::<crate::packets::play::BlockEntityData, crate::packets::play::BlockEntityData>(
+            packet,
+        );
+        let bounded = crate::chunk::BlockEntityInfo {
+            packed_xz: 0,
+            y: 0,
+            kind: 0,
+            tag,
+        };
+        let mut w = Writer::new();
+        <crate::chunk::BlockEntityInfo as Codec<crate::chunk::BlockEntityInfo>>::write(
+            &bounded, &mut w,
+        );
+        assert!(
+            <crate::chunk::BlockEntityInfo as Codec<crate::chunk::BlockEntityInfo>>::read(
+                &mut Reader::new(&w.data)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn trusted_network_nbt_still_refuses_excess_depth() {
+        // 600 nested one-element lists around a byte: past the 512 depth both
+        // policies keep (vanilla's `unlimitedHeap` still caps depth at 512).
+        // A list element's payload carries no type byte of its own (the
+        // header's element type governs), hence the bare headers below.
+        let mut bytes = vec![9, 9, 0, 0, 0, 1];
+        for _ in 0..598 {
+            bytes.extend_from_slice(&[9, 0, 0, 0, 1]);
+        }
+        bytes.extend_from_slice(&[1, 0, 0, 0, 1, 7]);
+        assert!(Reader::new(&bytes).nbt().is_err());
+        let refused = Reader::new(&bytes).nbt_trusted().unwrap_err().to_string();
+        assert!(refused.contains("depth"), "{refused}");
+        assert!(TrustedNbt::read(&mut Reader::new(&bytes)).is_err());
     }
 
     #[test]
