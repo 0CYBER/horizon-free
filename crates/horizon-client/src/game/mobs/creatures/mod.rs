@@ -5360,7 +5360,7 @@ impl Game<'_> {
         let impact = matches!(
             p.kind,
             ProjectileKind::Arrow { .. }
-                | ProjectileKind::Trident
+                | ProjectileKind::Trident { .. }
                 | ProjectileKind::Snowball
                 | ProjectileKind::Thrown(_)
                 | ProjectileKind::Egg
@@ -5423,7 +5423,7 @@ impl Game<'_> {
             // SpeleothemBlock.onProjectileHit (pointed dripstone and sulfur spikes): a
             // thrown trident faster than 0.6 breaks it.
             "minecraft:pointed_dripstone" | "minecraft:sulfur_spike"
-                if matches!(p.kind, ProjectileKind::Trident)
+                if matches!(p.kind, ProjectileKind::Trident { .. })
                     && p.arrow.as_ref().is_some_and(|a| a.hit_speed > 0.6) =>
             {
                 entity = None;
@@ -5915,7 +5915,7 @@ impl Game<'_> {
         match (&p.kind, hit) {
             // ThrownTrident.onHitEntity: 8 damage (Impaling on aquatic mobs),
             // dealt whether or not the hurt lands, then it bounces off.
-            (ProjectileKind::Trident, Hit::Entity { who, .. }) => {
+            (ProjectileKind::Trident { .. }, Hit::Entity { who, .. }) => {
                 let mut trident = p.clone();
                 let victim = match who {
                     Who::Mob(id) => self
@@ -5944,7 +5944,7 @@ impl Game<'_> {
                 self.finish_arrow_hit(trident, outcome);
             }
             // AbstractArrow.onHitBlock plays its sound itself (ArrowEvent).
-            (ProjectileKind::Trident, Hit::Block { .. }) => {}
+            (ProjectileKind::Trident { .. }, Hit::Block { .. }) => {}
             // AbstractArrow.onHitEntity on a ghast's fireball or a wind charge:
             // `hurtOrSimulate` fails (`AbstractHurtingProjectile.hurtServer` is
             // false; the projectile turned in `Projectile.onHit`, which already
@@ -9015,7 +9015,7 @@ impl Game<'_> {
                 continue;
             }
             // ThrownTridentRenderer.
-            if matches!(a.kind, ProjectileKind::Trident) {
+            if matches!(a.kind, ProjectileKind::Trident { .. }) {
                 let Some(model) = self.trident_model.as_ref() else {
                     continue;
                 };
@@ -11188,7 +11188,7 @@ mod enchanted_block_loot_breaker_tests {
                 assert_eq!(take(), [Some(78)]);
 
                 place(game, "minecraft:pointed_dripstone");
-                let mut trident = projectile(ProjectileKind::Trident, 79);
+                let mut trident = projectile(ProjectileKind::Trident { critical: false }, 79);
                 trident.arrow.as_mut().unwrap().hit_speed = 1.0;
                 game.projectile_breaks_block(&trident, POS);
                 assert_eq!(take(), [None]);

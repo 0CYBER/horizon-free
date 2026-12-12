@@ -660,12 +660,15 @@ impl Game<'_> {
                     _ => {}
                 }
             } else if let Some(t) = self.tridents.iter_mut().find(|t| t.id == id) {
-                // AbstractArrow.ID_FLAGS (no physics) and IN_GROUND, and
+                // AbstractArrow.ID_FLAGS (critical, no physics) and IN_GROUND, and
                 // ThrownTrident.ID_LOYALTY.
                 match (index, value) {
                     // Clients retain the server's fire flag until the next update.
                     (0, Value::Byte(flags)) => t.fire_ticks = i32::from(flags & 1),
-                    (8, Value::Byte(flags)) => t.no_physics = flags & 2 != 0,
+                    (8, Value::Byte(flags)) => {
+                        t.critical = flags & 1 != 0;
+                        t.no_physics = flags & 2 != 0;
+                    }
                     (10, Value::Bool(in_ground)) => t.in_ground = *in_ground,
                     (11, Value::Byte(loyalty)) => t.loyalty = u32::from(*loyalty as u8),
                     _ => {}

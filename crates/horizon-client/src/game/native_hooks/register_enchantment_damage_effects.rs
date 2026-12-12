@@ -185,7 +185,7 @@ mod tests {
                         assert_eq!(before - game.mobs[0].health, expected);
                     }
                     let mut trident = horizon_client::projectiles::Projectile::new(
-                        horizon_client::projectiles::ProjectileKind::Trident,
+                        horizon_client::projectiles::ProjectileKind::Trident { critical: false },
                         Vec3::ZERO,
                         Some(horizon_client::mobs::Who::Player),
                     );

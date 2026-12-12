@@ -528,7 +528,7 @@ fn thrown_item_projectiles_round_trip_their_flight_item_and_owner() {
         (ProjectileKind::Snowball, true),
         (ProjectileKind::WindCharge, true),
         (ProjectileKind::BreezeWindCharge, true),
-        (ProjectileKind::Trident, false),
+        (ProjectileKind::Trident { critical: false }, false),
     ];
     for (kind, saved) in kinds {
         let p = Projectile::new(kind, Vec3::ZERO, None);

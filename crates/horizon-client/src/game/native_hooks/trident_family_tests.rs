@@ -150,7 +150,7 @@ fn throw_mob(game: &mut Game<'_>) -> (u32, ItemStack) {
     game.mobs.push(owner);
     let stack = weapon();
     let mut shot = Projectile::new(
-        ProjectileKind::Trident,
+        ProjectileKind::Trident { critical: false },
         Vec3::new(4.5, 80.5, 4.5),
         Some(Who::Mob(42)),
     );
@@ -344,11 +344,11 @@ fn unlistened_projectile_factory_keeps_family_without_copying_weapon() {
                             critical: false,
                             effect: None,
                         },
-                        ProjectileKind::Trident,
+                        ProjectileKind::Trident { critical: false },
                         ProjectileKind::Snowball,
                     ] {
                         let is_arrow =
-                            matches!(kind, ProjectileKind::Arrow { .. } | ProjectileKind::Trident);
+                            matches!(kind, ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. });
                         let mut shot = Projectile::new(kind, Vec3::ZERO, None);
                         shot.id = 71;
                         if let Some(arrow) = shot.arrow.as_mut() {

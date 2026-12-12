@@ -160,7 +160,7 @@ fn weapon_case(item: &str, enchantment: &str, level: u32, projectile: bool, swap
             if projectile {
                 let trident = item == "minecraft:trident";
                 let kind = if trident {
-                    ProjectileKind::Trident
+                    ProjectileKind::Trident { critical: false }
                 } else {
                     ProjectileKind::Arrow {
                         base_damage: 2.0,

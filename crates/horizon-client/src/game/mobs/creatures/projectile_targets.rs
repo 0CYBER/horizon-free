@@ -84,7 +84,7 @@ impl Game<'_> {
         }
         let damage_type = match p.kind {
             ProjectileKind::Arrow { .. } => "minecraft:arrow",
-            ProjectileKind::Trident => "minecraft:trident",
+            ProjectileKind::Trident { .. } => "minecraft:trident",
             // `DamageSources.fireball`: `unattributed_fireball` without an owner.
             ProjectileKind::SmallFireball | ProjectileKind::LargeFireball { .. } => {
                 if p.owner.is_some() {

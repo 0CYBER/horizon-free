@@ -352,14 +352,19 @@ impl Game<'_> {
         })
     }
 
-    /// `AbstractArrow.isCritArrow`, for an arrow.
+    /// `AbstractArrow.isCritArrow`, for an arrow or a mob's trident.
     pub(super) fn projectile_critical(&self, projectile: ProjectileRef) -> Option<bool> {
         let p = self.native_projectile(projectile)?;
-        matches!(p.kind, ProjectileKind::Arrow { .. }).then(|| p.critical())
+        matches!(
+            p.kind,
+            ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. }
+        )
+        .then(|| p.critical())
     }
 
     /// `AbstractArrow.setCritArrow`; clients see the flag at once through the
-    /// entity data. False for a stale handle or a projectile that is not an arrow.
+    /// entity data. False for a stale handle or a projectile that is neither
+    /// an arrow nor a trident.
     pub(super) fn projectile_set_critical(
         &mut self,
         projectile: ProjectileRef,
@@ -369,7 +374,10 @@ impl Game<'_> {
             return false;
         };
         self.creatures.projectiles.update(index, |p| {
-            if !matches!(p.kind, ProjectileKind::Arrow { .. }) {
+            if !matches!(
+                p.kind,
+                ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. }
+            ) {
                 return false;
             }
             p.set_critical(critical);
@@ -468,7 +476,7 @@ mod tests {
             ));
             let boat = game.entity(boat_id).unwrap();
             game.add_projectile(Projectile::new(
-                ProjectileKind::Trident,
+                ProjectileKind::Trident { critical: false },
                 Vec3::new(3.0, 0.0, 0.0),
                 None,
             ));

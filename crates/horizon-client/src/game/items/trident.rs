@@ -316,6 +316,7 @@ impl Game<'_> {
             life: 0,
             shake: 0,
             dealt_damage: false,
+            critical: false,
             no_physics: false,
             returning: 0,
             pickup: if self.creative {
@@ -379,7 +380,7 @@ impl Game<'_> {
         t.stack = one;
         t.pickup = Pickup::Allowed;
         let mut shot = horizon_client::projectiles::Projectile::new(
-            horizon_client::projectiles::ProjectileKind::Trident,
+            horizon_client::projectiles::ProjectileKind::Trident { critical: false },
             at,
             None,
         );
@@ -1030,6 +1031,8 @@ impl Game<'_> {
                         t.in_ground = true;
                         t.last_state = Some(self.world.block(block.x, block.y, block.z));
                         t.shake = 7;
+                        // `AbstractArrow.onHitBlock`: `setCritArrow(false)`.
+                        t.critical = false;
                         let sound = t.hit_ground_sound();
                         self.audio
                             .play(&sound, Some([stop.x, stop.y, stop.z]), 1.0, 1.0);

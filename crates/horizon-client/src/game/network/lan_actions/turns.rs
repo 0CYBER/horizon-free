@@ -787,7 +787,7 @@ impl Game<'_> {
                 horizon_client::projectiles::ProjectileKind::EnderPearl => {
                     Some("minecraft:ender_pearl".to_owned())
                 }
-                horizon_client::projectiles::ProjectileKind::Trident => {
+                horizon_client::projectiles::ProjectileKind::Trident { .. } => {
                     Some("minecraft:trident".to_owned())
                 }
                 horizon_client::projectiles::ProjectileKind::Potion(stack, _) => {

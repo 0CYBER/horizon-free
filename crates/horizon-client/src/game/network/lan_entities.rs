@@ -915,11 +915,11 @@ impl Game<'_> {
                 }
                 // ThrownTrident.ID_LOYALTY (none for a mob's) and ID_FOIL, on
                 // AbstractArrow's flags.
-                K::Trident => {
+                K::Trident { critical } => {
                     let a = p.arrow.as_deref();
                     push_arrow_meta(
                         &mut e.meta,
-                        false,
+                        *critical,
                         a.is_some_and(|a| a.no_physics),
                         0,
                         a.is_some_and(|a| a.in_ground) || p.stuck,
@@ -990,8 +990,8 @@ impl Game<'_> {
                             joined.meta.push((11, serializer::INT, Value::Int(color)));
                         }
                     }
-                    K::Trident => {
-                        push_arrow_meta(&mut joined.meta, false, a.no_physics, 0, false);
+                    K::Trident { critical } => {
+                        push_arrow_meta(&mut joined.meta, *critical, a.no_physics, 0, false);
                         if a.pickup_item.has_any_enchantments() {
                             joined
                                 .meta
@@ -1056,7 +1056,7 @@ impl Game<'_> {
             // Projectile.getAddEntityPacket: the owner's id, the guest's that
             // threw it.
             e.data = data;
-            push_arrow_meta(&mut e.meta, false, t.no_physics, 0, t.in_ground);
+            push_arrow_meta(&mut e.meta, t.critical, t.no_physics, 0, t.in_ground);
             // Entity.DATA_SHARED_FLAGS_ID: FLAG_ONFIRE.
             if t.fire_ticks > 0 {
                 e.meta.push((0, serializer::BYTE, Value::Byte(1)));

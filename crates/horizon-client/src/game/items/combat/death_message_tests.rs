@@ -36,7 +36,7 @@ fn a_trident_kills_with_the_trident_message() {
     game.mobs.push(pet);
     game.chat_capture = Some(Vec::new());
     let trident = Projectile::new(
-        ProjectileKind::Trident,
+        ProjectileKind::Trident { critical: false },
         Vec3::new(0.5, 64.0, 0.5),
         Some(Who::Mob(90)),
     );

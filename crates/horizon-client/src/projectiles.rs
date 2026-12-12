@@ -171,7 +171,10 @@ pub enum ProjectileKind {
     /// `ThrownTrident` of a mob (a drowned's): flies and sticks with
     /// `AbstractArrow`'s tick; the trident itself is the arrow state's
     /// `pickup_item`.
-    Trident,
+    Trident {
+        /// `AbstractArrow.isCritArrow`, as a summoned trident's `crit` NBT.
+        critical: bool,
+    },
     Snowball,
     Egg,
     EnderPearl,
@@ -237,7 +240,7 @@ impl ProjectileKind {
     /// wind charges, else the default 0.85 of the box height.
     pub fn eye_height(&self) -> f64 {
         match self {
-            Self::Arrow { .. } | Self::Trident => f64::from(0.13_f32),
+            Self::Arrow { .. } | Self::Trident { .. } => f64::from(0.13_f32),
             Self::WindCharge | Self::BreezeWindCharge => 0.0,
             _ => f64::from(self.size() as f32 * 0.85_f32),
         }
@@ -245,7 +248,7 @@ impl ProjectileKind {
     /// The width and height of its entity type's `sized(...)`.
     pub fn size(&self) -> f64 {
         match self {
-            Self::Arrow { .. } | Self::Trident => 0.5,
+            Self::Arrow { .. } | Self::Trident { .. } => 0.5,
             Self::Snowball
             | Self::Egg
             | Self::EnderPearl
@@ -265,7 +268,7 @@ impl ProjectileKind {
     pub fn id(&self) -> &'static str {
         match self {
             Self::Arrow { .. } => "minecraft:arrow",
-            Self::Trident => "minecraft:trident",
+            Self::Trident { .. } => "minecraft:trident",
             Self::Snowball => "minecraft:snowball",
             Self::Egg => "minecraft:egg",
             Self::EnderPearl => "minecraft:ender_pearl",
@@ -587,7 +590,7 @@ impl crate::entity_rules::EntityRules for Projectile {
     /// Each projectile class's `getDefaultGravity`.
     fn get_default_gravity(&self) -> f64 {
         match &self.kind {
-            ProjectileKind::Arrow { .. } | ProjectileKind::Trident => 0.05,
+            ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. } => 0.05,
             ProjectileKind::SmallFireball
             | ProjectileKind::LargeFireball { .. }
             | ProjectileKind::DragonFireball
@@ -664,7 +667,10 @@ impl Projectile {
         self.owner_vehicle.map(Who::Mob).or(self.owner)
     }
     pub fn new(kind: ProjectileKind, position: Vec3, owner: Option<Who>) -> Self {
-        let kind_is_arrow = matches!(kind, ProjectileKind::Arrow { .. } | ProjectileKind::Trident);
+        let kind_is_arrow = matches!(
+            kind,
+            ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. }
+        );
         // `Fireball.defineSynchedData`: DATA_ITEM_STACK starts as a fire charge.
         let item = kind
             .is_item_fireball()
@@ -791,11 +797,18 @@ impl Projectile {
     }
     /// `AbstractArrow.isCritArrow`.
     pub fn critical(&self) -> bool {
-        matches!(self.kind, ProjectileKind::Arrow { critical: true, .. })
+        matches!(
+            self.kind,
+            ProjectileKind::Arrow { critical: true, .. }
+                | ProjectileKind::Trident { critical: true }
+        )
     }
     pub fn set_critical(&mut self, value: bool) {
-        if let ProjectileKind::Arrow { critical, .. } = &mut self.kind {
-            *critical = value;
+        match &mut self.kind {
+            ProjectileKind::Arrow { critical, .. } | ProjectileKind::Trident { critical } => {
+                *critical = value;
+            }
+            _ => {}
         }
     }
     /// `AbstractArrow.tick`: critical streaks and submerged bubble trails.
@@ -1843,7 +1856,7 @@ impl Projectile {
                 self.apply_hurting_inertia(water);
             }
             // Arrows and tridents tick with `arrows::tick`.
-            ProjectileKind::Arrow { .. } | ProjectileKind::Trident => {}
+            ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. } => {}
             // LlamaSpit.tick: gone in water; drag and gravity follow the move.
             ProjectileKind::LlamaSpit => {
                 if water {
@@ -2054,7 +2067,9 @@ impl Projectile {
             ProjectileKind::WitherSkull { dangerous: false } => "entity/wither/wither",
             ProjectileKind::WitherSkull { dangerous: true } => "entity/wither/wither_invulnerable",
             // Drawn as their models by the game.
-            ProjectileKind::Arrow { .. } | ProjectileKind::Trident | ProjectileKind::Thrown(_) => {
+            ProjectileKind::Arrow { .. }
+            | ProjectileKind::Trident { .. }
+            | ProjectileKind::Thrown(_) => {
                 return None;
             }
         })
@@ -3272,6 +3287,21 @@ mod trail_tests {
         let mut p = arrow(true);
         p.stuck = true;
         assert!(p.arrow_trail(true).is_empty());
+    }
+    /// `AbstractArrow.isCritArrow` on a mob's trident: the flag a summoned
+    /// critical trident carries, cleared by `onHitBlock`'s `setCritArrow(false)`.
+    #[test]
+    fn a_mob_trident_carries_the_critical_flag() {
+        let mut p = Projectile::new(
+            ProjectileKind::Trident { critical: false },
+            Vec3::ZERO,
+            None,
+        );
+        assert!(!p.critical());
+        p.set_critical(true);
+        assert!(p.critical());
+        p.set_critical(false);
+        assert!(!p.critical());
     }
 }
 #[cfg(test)]

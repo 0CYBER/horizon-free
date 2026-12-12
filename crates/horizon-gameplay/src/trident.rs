@@ -31,6 +31,9 @@ pub struct ThrownTrident {
     /// `AbstractArrow.shakeTime`: seven ticks after sticking, no pickup.
     pub shake: i32,
     pub dealt_damage: bool,
+    /// `AbstractArrow.isCritArrow`: a summoned critical trident trails crit
+    /// particles in flight; sticking in a block clears it.
+    pub critical: bool,
     pub loyalty: u32,
     pub no_physics: bool,
     pub returning: u32,
@@ -106,6 +109,7 @@ impl ThrownTrident {
         self.in_ground_time = 0;
         self.shake = n.shake;
         self.dealt_damage = n.dealt_damage;
+        self.critical = n.critical;
         self.pickup = n.pickup;
         self.left_owner = n.left_owner;
         self.has_been_shot = n.has_been_shot;
@@ -134,6 +138,7 @@ impl ThrownTrident {
                 life: self.life,
                 shake: self.shake,
                 dealt_damage: self.dealt_damage,
+                critical: self.critical,
                 pickup: self.pickup,
                 left_owner: self.left_owner,
                 has_been_shot: self.has_been_shot,
@@ -179,6 +184,7 @@ impl ThrownTrident {
             life: 0,
             shake: 0,
             dealt_damage: false,
+            critical: false,
             loyalty: 0,
             no_physics: false,
             returning: 0,
@@ -213,6 +219,8 @@ impl ThrownTrident {
                 self.shake = 7;
             }
             self.in_ground = true;
+            // `AbstractArrow.onHitBlock`: `setCritArrow(false)`.
+            self.critical = false;
         }
         self.canceled_impact_inside &= inside;
     }
@@ -379,6 +387,7 @@ impl ThrownTrident {
                 self.velocity = Vec3::ZERO;
                 self.in_ground = true;
                 self.shake = 7;
+                self.critical = false;
                 return;
             }
             None => self.position = to,
@@ -738,6 +747,36 @@ mod tests {
         let loaded = horizon_client::entity_nbt::trident_from_nbt(&tag).unwrap();
         let back = ThrownTrident::from_nbt(loaded, &tag, &registry);
         assert_eq!(fall(&back.to_nbt([1; 4], &registry, None)), Some(5.0));
+    }
+
+    /// `AbstractArrow`: a summoned critical trident (`crit: 1b`) keeps its
+    /// flag through a save and reload, and sticking in a block clears it
+    /// (`onHitBlock`'s `setCritArrow(false)`).
+    #[test]
+    fn a_critical_trident_keeps_its_flag_across_a_reload_and_clears_when_it_sticks() {
+        use horizon_core::nbt::Tag;
+        let registry = stone_registry();
+        let tag = Tag::compound([
+            ("Pos", Tag::List(vec![Tag::Double(0.0_f64.to_bits()); 3])),
+            ("crit", Tag::Byte(1)),
+        ]);
+        let n = horizon_client::entity_nbt::trident_from_nbt(&tag).unwrap();
+        assert!(n.critical);
+        let back = ThrownTrident::from_nbt(n, &tag, &registry);
+        assert!(back.critical);
+        let saved = back.to_nbt([1; 4], &registry, None);
+        assert_eq!(saved.get("crit"), Some(&Tag::Byte(1)));
+        let n = horizon_client::entity_nbt::trident_from_nbt(&saved).unwrap();
+        let mut stuck = ThrownTrident::from_nbt(n, &saved, &registry);
+        assert!(stuck.critical);
+        stuck.first_tick = false;
+        stuck.settle_inside_block(true);
+        assert!(stuck.in_ground);
+        assert!(!stuck.critical);
+        assert_eq!(
+            stuck.to_nbt([1; 4], &registry, None).get("crit"),
+            Some(&Tag::Byte(0))
+        );
     }
 
     /// `AbstractArrow.startFalling` on `new Random(42)`: its first three

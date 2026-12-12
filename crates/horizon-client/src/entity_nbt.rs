@@ -3286,7 +3286,7 @@ pub fn saved_with_chunk(p: &Projectile) -> bool {
         ProjectileKind::Arrow { .. } => p.arrow.is_some(),
         // Not written yet: tridents save from their own list. Wither skulls and
         // bullets are written now.
-        ProjectileKind::Trident => false,
+        ProjectileKind::Trident { .. } => false,
     }
 }
 

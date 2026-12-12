@@ -770,7 +770,7 @@ pub fn finish_entity_hit(p: &mut Projectile, scene: &ArrowScene, outcome: Entity
     let Some(mut st) = p.arrow.take() else {
         return false;
     };
-    let trident = matches!(p.kind, ProjectileKind::Trident);
+    let trident = matches!(p.kind, ProjectileKind::Trident { .. });
     let mut ticker = Ticker {
         p,
         st: &mut st,
@@ -822,7 +822,7 @@ impl Ticker<'_, '_, '_, '_> {
     /// Whether this is a `ThrownTrident` (`AbstractArrow` with its own water
     /// inertia, sounds and hit).
     fn trident(&self) -> bool {
-        matches!(self.p.kind, ProjectileKind::Trident)
+        matches!(self.p.kind, ProjectileKind::Trident { .. })
     }
     fn tick(&mut self, targets: &[(Who, Aabb)], impact: bool) -> Hit {
         // ThrownTrident.tick.

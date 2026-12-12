@@ -1021,6 +1021,7 @@ fn rocket_and_trident_round_trip() {
             life: 9,
             shake: 3,
             dealt_damage: true,
+            critical: true,
             pickup: Pickup::CreativeOnly,
             left_owner: true,
             has_been_shot: true,
@@ -1044,6 +1045,9 @@ fn rocket_and_trident_round_trip() {
     assert_eq!(tag.get("OnGround"), Some(&Tag::Byte(1)));
     assert_eq!((t.in_ground, t.life, t.shake), (true, 9, 3));
     assert_eq!((t.dealt_damage, t.pickup), (true, Pickup::CreativeOnly));
+    // `AbstractArrow`: the crit flag round-trips through `crit`.
+    assert!(t.critical);
+    assert_eq!(tag.get("crit"), Some(&Tag::Byte(1)));
     assert!(t.left_owner && t.has_been_shot);
     assert_eq!(t.owner, Some([5, 6, 7, 8]));
     assert_eq!((t.yaw, t.pitch), (10.0, 20.0));
@@ -2141,6 +2145,8 @@ fn summoned_trident_defaults_are_not_pickable_or_already_shot() {
         ("LeftOwner", Tag::Byte(0)),
     ]);
     let loaded = trident_from_nbt(&raw).unwrap();
+    // `getBooleanOr("crit", false)`: absent is not critical.
+    assert!(!loaded.critical);
     assert_eq!(loaded.pickup, Pickup::Disallowed);
     assert!(!loaded.left_owner && !loaded.has_been_shot);
     let trident = ItemStack::new("minecraft:trident", 1);
@@ -2154,6 +2160,7 @@ fn summoned_trident_defaults_are_not_pickable_or_already_shot() {
             life: 0,
             shake: 0,
             dealt_damage: false,
+            critical: loaded.critical,
             pickup: loaded.pickup,
             left_owner: loaded.left_owner,
             has_been_shot: loaded.has_been_shot,

@@ -152,7 +152,7 @@ fn mob_thorns_melee_projectiles_and_non_attacks() {
                 },
                 true,
             ),
-            (ProjectileKind::Trident, true),
+            (ProjectileKind::Trident { critical: false }, true),
             (ProjectileKind::SmallFireball, true),
             (ProjectileKind::LargeFireball { power: 0 }, true),
             (ProjectileKind::LlamaSpit, true),
