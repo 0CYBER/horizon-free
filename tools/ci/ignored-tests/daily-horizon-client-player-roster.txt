@@ -1,0 +1,2 @@
+horizon-client game::remote::tests::add_entity_refuses_a_player_with_no_player_info_entry lib daily resources
+horizon-client game::remote::tests::add_entity_spawns_a_known_but_unlisted_player lib daily resources

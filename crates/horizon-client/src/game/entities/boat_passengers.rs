@@ -1440,6 +1440,20 @@ mod server_passenger_order_tests {
             game.player = Some(PlayerMotion::new(game.motion, Vec3::new(5.0, 64.0, 5.0)).unwrap());
             add(game, 30, "minecraft:oak_boat");
             add(game, 31, "minecraft:oak_boat");
+            // Vanilla refuses a player entity with no player-info entry, so
+            // the riders' roster entries land before their spawns.
+            game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+                actions: 1,
+                entries: [41, 42]
+                    .into_iter()
+                    .map(|uuid| play::PlayerInfo {
+                        uuid,
+                        name: Some(format!("Player{uuid}")),
+                        ..Default::default()
+                    })
+                    .collect(),
+            }))
+            .unwrap();
             add(game, 41, "minecraft:player");
 
             set(game, 30, vec![41, 7]);

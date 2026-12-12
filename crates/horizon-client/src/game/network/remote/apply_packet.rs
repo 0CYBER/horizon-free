@@ -370,7 +370,6 @@ impl Game<'_> {
                 .audio
                 .stop_sounds(p.sound.as_deref(), p.source.map(|s| s as usize)),
             C::AddEntity(p) => {
-                self.audio.remove_sound_entity(p.id as u32);
                 let kind = self
                     .remote
                     .as_ref()
@@ -381,6 +380,24 @@ impl Game<'_> {
                             .map(str::to_owned)
                     })
                     .unwrap_or_default();
+                // ClientPacketListener.createEntityFromPacket: a player
+                // whose UUID has no player-info entry yet is refused before
+                // anything is removed, sounded or spawned. The gate is the
+                // roster entry alone (`tab_players`, vanilla's
+                // `playerInfoMap`): a known-but-unlisted player still spawns.
+                if kind == "minecraft:player"
+                    && self
+                        .remote
+                        .as_ref()
+                        .is_some_and(|r| !r.tab_players.contains_key(&p.uuid))
+                {
+                    log::warn!(
+                        "Server attempted to add player prior to sending player info (Player id {})",
+                        horizon_protocol::crypto::uuid_string(p.uuid)
+                    );
+                    return Ok(());
+                }
+                self.audio.remove_sound_entity(p.id as u32);
                 let rotation =
                     [p.yaw, p.pitch, p.head_yaw].map(horizon_protocol::buf::unpack_degrees);
                 if let Some(r) = self.remote.as_mut() {

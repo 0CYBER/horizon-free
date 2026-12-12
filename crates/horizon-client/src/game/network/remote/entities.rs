@@ -35,6 +35,15 @@ impl Game<'_> {
         rotation: [f32; 3],
     ) {
         self.detach_remote_tracking_entity(id);
+        // ClientLevel.addEntity removes the entity under this id first
+        // (removeEntity, DISCARDED): a camera on the entity it replaces
+        // returns to the local player, with its spectator chain cleared.
+        if self.remote.as_ref().is_some_and(|r| r.camera == Some(id)) {
+            if let Some(r) = self.remote.as_mut() {
+                r.camera = None;
+            }
+            self.check_entity_post_effect(true);
+        }
         let [yaw, pitch, head] = rotation;
         let at = Vec3::new(position[0], position[1], position[2]);
         let mob_type = if kind == "minecraft:player" {

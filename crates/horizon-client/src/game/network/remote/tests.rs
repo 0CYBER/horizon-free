@@ -2939,6 +2939,283 @@ fn client_camera_entity_returns_to_player_after_removal() {
     });
 }
 
+/// `ClientPacketListener.createEntityFromPacket`: an `AddEntity` for a
+/// player with no player-info entry is refused whole — the entity under
+/// its id, the camera on it and its bound sound stay put — until the
+/// roster entry arrives, after which the admitted replacement spawns
+/// and the camera returns to the local player. Later packets for the
+/// refused player create no stub entity.
+#[test]
+#[ignore = "daily"]
+fn add_entity_refuses_a_player_with_no_player_info_entry() {
+    use super::super::{
+        native_entity_refs::tests::with_client_game, native_lifecycle::NativeLifecycle,
+    };
+    use horizon_client::{level_loading::Reason, motion::PlayerMotion};
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::{
+        connection::Pipe,
+        entity_data::Value,
+        packets::play::{self, Clientbound as C, MoveEntity, SpawnInfo},
+    };
+    use mod_api::ClientHost;
+
+    with_client_game(|game| {
+        game.native_lifecycle = NativeLifecycle::default();
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "RosterGateTest").unwrap();
+        game.enter_remote_dimension(
+            &SpawnInfo {
+                dimension_type: 0,
+                dimension: "minecraft:overworld".into(),
+                seed: 0,
+                game_type: 3,
+                previous_game_type: None,
+                debug: false,
+                flat: true,
+                last_death: None,
+                portal_cooldown: 0,
+                sea_level: 63,
+            },
+            false,
+            Reason::Other,
+        );
+        let remote = game.remote.as_mut().unwrap();
+        remote.logged_in = true;
+        remote.entity_id = 7;
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+        assert!(
+            (game as &dyn ClientHost).camera_entity().is_some(),
+            "the local player is the camera"
+        );
+
+        let kind = |name: &str| {
+            game.remote
+                .as_ref()
+                .unwrap()
+                .builtin
+                .get("minecraft:entity_type")
+                .unwrap()
+                .id(name)
+                .unwrap()
+        };
+        let creeper = kind("minecraft:creeper");
+        let player = kind("minecraft:player");
+        let stranger: u128 = 0x2222_3333_4444_5555_6666_7777_8888_9999;
+        let add_player = |id: i32| {
+            C::AddEntity(play::AddEntity {
+                id,
+                uuid: stranger,
+                kind: player,
+                position: [0.0, 64.0, 0.0],
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            })
+        };
+
+        // The camera entity, with a sound bound to it.
+        game.handle_packet(C::AddEntity(play::AddEntity {
+            id: 31,
+            uuid: 9,
+            kind: creeper,
+            position: [10.0, 64.0, 12.0],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        }))
+        .unwrap();
+        game.audio.engine.loaded = true;
+        game.audio.engine.registry.add_file(
+            "minecraft",
+            br#"{"entity.creeper.ambient": {"sounds": ["creeper"]}}"#,
+            &|_, _| true,
+        );
+        game.handle_packet(C::SoundEntity(play::SoundEntity {
+            sound: (0, Some(("minecraft:entity.creeper.ambient".into(), None))),
+            source: mod_api::SoundSource::Players as i32,
+            id: 31,
+            volume: 2.0,
+            pitch: 0.5,
+            seed: -17,
+        }))
+        .unwrap();
+        let bound = game.audio.engine.bound_entities();
+        assert_eq!(bound.len(), 1, "the creeper's sound binds to it");
+        assert_eq!(bound[0].id, 31);
+        assert!(!bound[0].state().removed);
+        game.remote_set_camera(31);
+        assert!(!game.controls_camera());
+        assert!(game.hides_as_camera(31));
+        assert!(game.spectated_post_effect.is_some());
+
+        // No roster entry yet: the packet changes nothing at all.
+        game.handle_packet(add_player(31)).unwrap();
+        let remote = game.remote.as_ref().unwrap();
+        assert_eq!(remote.entities[&31].kind, "minecraft:creeper");
+        assert_eq!(remote.entities[&31].position, [10.0, 64.0, 12.0]);
+        assert_eq!(remote.camera, Some(31));
+        assert_eq!(remote.level_players.get(&31), None);
+        assert!(!remote.seen_players.contains(&stranger));
+        assert!(!bound[0].state().removed, "its sound is untouched");
+        assert!(!game.controls_camera());
+        assert!(game.hides_as_camera(31));
+        assert!(game.spectated_post_effect.is_some());
+        assert_eq!(
+            game.persist.uuids.get(&31),
+            Some(&horizon_client::lan::playerdata::uuid_ints(9)),
+            "the creeper keeps its UUID"
+        );
+
+        // Later packets for the refused player (a fresh id) spawn nothing.
+        game.handle_packet(add_player(32)).unwrap();
+        game.handle_packet(C::MoveEntityRot(play::MoveEntityRot(MoveEntity {
+            id: 32,
+            delta: None,
+            rotation: Some((64, 0)),
+            on_ground: true,
+        })))
+        .unwrap();
+        game.handle_packet(C::SetEntityData(play::SetEntityData {
+            id: 32,
+            values: vec![(6, 0, Value::Id(5))],
+        }))
+        .unwrap();
+        game.handle_packet(C::SetEquipment(play::SetEquipment {
+            id: 32,
+            slots: vec![(0, None)],
+        }))
+        .unwrap();
+        let remote = game.remote.as_ref().unwrap();
+        assert!(!remote.entities.contains_key(&32));
+        assert_eq!(remote.level_players.get(&32), None);
+        assert!(!remote.seen_players.contains(&stranger));
+        assert!(game.mobs.iter().all(|m| m.id != 32));
+
+        // The roster entry arrives (unlisted): the same packet now spawns
+        // the player in the creeper's place and returns the view home.
+        game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+            actions: 1,
+            entries: vec![play::PlayerInfo {
+                uuid: stranger,
+                name: Some("Stranger".into()),
+                listed: Some(false),
+                ..Default::default()
+            }],
+        }))
+        .unwrap();
+        game.handle_packet(add_player(31)).unwrap();
+        let remote = game.remote.as_ref().unwrap();
+        assert_eq!(remote.entities[&31].kind, "minecraft:player");
+        assert_eq!(remote.level_players.get(&31), Some(&stranger));
+        assert!(remote.seen_players.contains(&stranger));
+        assert_eq!(remote.camera, None);
+        assert!(game.controls_camera());
+        assert!(!game.hides_as_camera(31));
+        assert!(game.spectated_post_effect.is_none());
+        assert!(
+            bound[0].state().removed,
+            "the admitted replacement retires the old sound"
+        );
+        assert_eq!(
+            game.persist.uuids.get(&31),
+            Some(&horizon_client::lan::playerdata::uuid_ints(stranger))
+        );
+        let mob = game.mobs.iter().find(|m| m.id == 31).unwrap();
+        assert_eq!(&*mob.kind.id, "minecraft:player");
+    });
+}
+
+/// The roster gate is the `tab_players` entry alone: a player the server
+/// sent player info for but did not list still spawns, and is a seen
+/// player in the level.
+#[test]
+#[ignore = "daily"]
+fn add_entity_spawns_a_known_but_unlisted_player() {
+    use super::super::{
+        native_entity_refs::tests::with_client_game, native_lifecycle::NativeLifecycle,
+    };
+    use horizon_client::{level_loading::Reason, motion::PlayerMotion};
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::{
+        connection::Pipe,
+        packets::play::{self, Clientbound as C, SpawnInfo},
+    };
+
+    with_client_game(|game| {
+        game.native_lifecycle = NativeLifecycle::default();
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "UnlistedPlayerTest").unwrap();
+        game.enter_remote_dimension(
+            &SpawnInfo {
+                dimension_type: 0,
+                dimension: "minecraft:overworld".into(),
+                seed: 0,
+                game_type: 3,
+                previous_game_type: None,
+                debug: false,
+                flat: true,
+                last_death: None,
+                portal_cooldown: 0,
+                sea_level: 63,
+            },
+            false,
+            Reason::Other,
+        );
+        let remote = game.remote.as_mut().unwrap();
+        remote.logged_in = true;
+        remote.entity_id = 7;
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+
+        let known: u128 = 0x1111_2222_3333_4444_5555_6666_7777_8888;
+        game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+            actions: 1,
+            entries: vec![play::PlayerInfo {
+                uuid: known,
+                name: Some("Known".into()),
+                listed: Some(false),
+                ..Default::default()
+            }],
+        }))
+        .unwrap();
+        let remote = game.remote.as_ref().unwrap();
+        assert!(remote.tab_players.contains_key(&known));
+        assert!(!remote.listed.contains(&known), "known, but unlisted");
+
+        let player = game
+            .remote
+            .as_ref()
+            .unwrap()
+            .builtin
+            .get("minecraft:entity_type")
+            .unwrap()
+            .id("minecraft:player")
+            .unwrap();
+        game.handle_packet(C::AddEntity(play::AddEntity {
+            id: 41,
+            uuid: known,
+            kind: player,
+            position: [3.0, 64.0, 3.0],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        }))
+        .unwrap();
+        let remote = game.remote.as_ref().unwrap();
+        assert_eq!(remote.entities[&41].kind, "minecraft:player");
+        assert_eq!(remote.level_players.get(&41), Some(&known));
+        assert!(remote.seen_players.contains(&known));
+        let mob = game.mobs.iter().find(|m| m.id == 41).unwrap();
+        assert_eq!(&*mob.kind.id, "minecraft:player");
+    });
+}
+
 /// The local player's own state reads answer on a client from what the
 /// server sent it (`LocalPlayer`); another player reads None there.
 #[test]
@@ -5728,6 +6005,17 @@ fn npc_skin_survives_same_frame_player_info_remove_and_respawn_clears_weather() 
             .unwrap()
             .id("minecraft:player")
             .unwrap();
+        // Vanilla refuses a player entity with no player-info entry, so the
+        // roster entry lands first, then the spawn, then its removal below.
+        game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+            actions: 1,
+            entries: vec![play::PlayerInfo {
+                uuid: npc_uuid,
+                name: Some("Npc".into()),
+                ..Default::default()
+            }],
+        }))
+        .unwrap();
         game.handle_packet(C::AddEntity(play::AddEntity {
             id: 901,
             uuid: npc_uuid,

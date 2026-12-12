@@ -308,6 +308,17 @@ fn client_login_tracking_and_retracking_initialize_the_client_store_once() {
                 .get("minecraft:entity_type")
                 .unwrap()
                 .clone();
+            // Vanilla refuses a player entity with no player-info entry, so
+            // player 22's roster entry lands before its spawns below.
+            game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+                actions: 1,
+                entries: vec![play::PlayerInfo {
+                    uuid: 22,
+                    name: Some("Player22".into()),
+                    ..Default::default()
+                }],
+            }))
+            .unwrap();
             for (id, kind) in [
                 (20, "minecraft:pig"),
                 (21, "minecraft:arrow"),
