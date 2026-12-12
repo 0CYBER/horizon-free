@@ -370,6 +370,9 @@ mod glide;
 #[cfg(test)]
 #[path = "no_ai_chicken_tests.rs"]
 mod no_ai_chicken_tests;
+#[cfg(test)]
+#[path = "no_ai_species_tests.rs"]
+mod no_ai_species_tests;
 use glide::update_fall_flying;
 #[cfg(test)]
 #[path = "cramming_tests.rs"]
@@ -1219,11 +1222,13 @@ fn ai_and_finish_tick(
         // AbstractHorse.aiStep (it overrides LivingEntity.aiStep, which NoAI
         // doesn't skip) and AbstractHorse.tick: a NoAI horse still swishes
         // its tail before super.aiStep, then heals, grazes and runs its
-        // stand counter and animations.
+        // stand counter and animations. Camel.aiStep calls that super step
+        // first too, so a NoAI camel swishes its tail the same way.
         let horse = super::equine::is_equine(m.species())
             && !super::camel::is_camel(m.species())
             && !super::llama::is_llama(m.species());
-        if horse {
+        let camel = super::camel::is_camel(m.species());
+        if horse || camel {
             super::equine::tail_tick(m);
         }
         // LivingEntity.aiStep: without AI there is no serverAiStep and no
@@ -1252,7 +1257,23 @@ fn ai_and_finish_tick(
             super::allay::passive_heal(m, w.loop_context);
             super::allay::update_duplication_cooldown(m);
         }
-        if horse {
+        // Bee.aiStep, Guardian.aiStep and WanderingTrader.aiStep run after
+        // their super step with or without AI, after the block effects
+        // above: a NoAI bee's hive and flower cooldowns still run down, a
+        // guardian out of water still flops (and in water still refills its
+        // air), and a wandering trader's despawn delay still counts down to
+        // discarding it. Their serverAiStep parts stay AI-only.
+        if m.species() == Species::Bee {
+            super::bee::ai_step(m, w);
+        }
+        if matches!(m.species(), Species::Guardian | Species::ElderGuardian) {
+            super::guardian::ai_step(m, w, events);
+        }
+        if m.species() == Species::WanderingTrader {
+            super::villager::ai_step(m, w, events);
+            super::trader::ai_step(m, w);
+        }
+        if horse || camel {
             super::equine::ai_step(m, w, events);
         }
         // LivingEntity.aiStep ends in the water's hurt with or without AI;
