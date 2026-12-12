@@ -107,7 +107,8 @@ class RealWorkspaceTests(unittest.TestCase):
         found = reads(self.workspace)
         self.assertIn("crates/horizon-client/assets/horizon/lang", found["horizon-client-core"])
         self.assertIn("docs/api/server-reference.md", found["horizon-server"])
-        self.assertIn("crates/horizon-core", found["horizon-world"])
+        self.assertIn("research-lock.json", found["horizon-prepare"])
+        self.assertNotIn("crates/horizon-core", found.get("horizon-world", {}))
         self.assertIn("crates", found["horizon-client-core"])
 
 

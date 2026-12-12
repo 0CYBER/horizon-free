@@ -3,8 +3,10 @@
 //! registry snapshots), so a later start skips parsing `gameplay-facts.json`
 //! and `block-behaviours.json`.
 //!
-//! The key holds this crate's build hash (`build.rs`), `horizon-world`'s, the
-//! block sources' digest and the registry. The fluid columns are not kept:
+//! The key holds this snapshot's format version ([`VERSION`]), the block
+//! sources' digest and the registry — no build hash (see
+//! `horizon_world::level::data::snapshots`), so loader or layout changes must
+//! bump `VERSION`. The fluid columns are not kept:
 //! they depend on the mod fluids registered at the time, and are read again
 //! from each state on restore. Any miss, mismatch or error falls back to the
 //! source loader.
@@ -22,9 +24,9 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"HZFACTS\0";
-const VERSION: u32 = 1;
-const FILE_NAME: &str = "block-facts-v1.bin";
-const LABEL: &str = "horizon block facts 1";
+const VERSION: u32 = 2;
+const FILE_NAME: &str = "block-facts-v2.bin";
+const LABEL: &str = "horizon block facts 2";
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
@@ -305,7 +307,7 @@ impl Snapshot {
 }
 
 fn fingerprint(registry: &BlockRegistry, root: &Path) -> io::Result<[u8; 32]> {
-    snapshots::fingerprint(LABEL, &[env!("HORIZON_ITEMS_SOURCES")], registry, root)
+    snapshots::fingerprint(LABEL, VERSION, registry, root)
 }
 
 pub(super) fn load_in(dir: &Path, root: &Path, registry: &BlockRegistry) -> Option<BlockFacts> {

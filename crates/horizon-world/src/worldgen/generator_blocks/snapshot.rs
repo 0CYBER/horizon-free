@@ -4,9 +4,10 @@
 //! 21 MB of NBT took 150 to 200 ms of every world's opening, on the path the
 //! generator's other tables wait for. The tables depend on those files and the
 //! block registry alone (not on the data packs, which only change the tags the
-//! survival rules bind afterwards), so the key is the build, the files' contents
-//! and every registry state ([`keyed_snapshots::key`]). Any miss or error loads
-//! the files.
+//! survival rules bind afterwards), so the key is this snapshot's format
+//! version, the files' contents and every registry state
+//! ([`keyed_snapshots::key`]) — no build hash, so loader or layout changes
+//! must bump `VERSION`. Any miss or error loads the files.
 use crate::{
     block_properties::{BlockDefinitionProperties, BlockPropertiesRegistry, BoundOcclusionFaces},
     block_support::{BlockSupportRegistry, CachedBlockSupportRegistry},
@@ -24,8 +25,8 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"HZWGBLK\0";
-const VERSION: u32 = 2;
-const FILE_NAME: &str = "worldgen-blocks-v1.bin";
+const VERSION: u32 = 3;
+const FILE_NAME: &str = "worldgen-blocks-v2.bin";
 /// The files the tables are read from, under the bundle's `blocks/`.
 const SOURCES: [&str; 3] = [
     "cached-collision.nbt",
@@ -83,11 +84,17 @@ fn key(dir: &Path, registry: &BlockRegistry) -> io::Result<[u8; 32]> {
         .and_then(Path::parent)
         .ok_or_else(|| io::Error::other("worldgen blocks outside a resource root"))?;
     let files: Vec<PathBuf> = SOURCES.iter().map(|name| dir.join(name)).collect();
-    keyed_snapshots::key("horizon worldgen block tables 1", registry, root, &files)
+    keyed_snapshots::key(
+        "horizon worldgen block tables 2",
+        VERSION,
+        registry,
+        root,
+        &files,
+    )
 }
 
 /// The tables from the cache folder's snapshot, if one was made for these
-/// files, this registry and this build.
+/// files, this registry and this snapshot format version.
 pub(super) fn read(dir: &Path, registry: &'static BlockRegistry) -> Option<Tables> {
     read_from(keyed_snapshots::dir()?, dir, registry)
 }
