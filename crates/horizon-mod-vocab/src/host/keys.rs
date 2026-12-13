@@ -60,17 +60,19 @@ pub trait KeysHost {
     fn item_keys(&self) -> Vec<ItemKey>;
     /// Side: both.
     /// Every built-in entity-type key in registry order (`BuiltInRegistries.ENTITY_TYPE`
-    /// order): vanilla's first, then mod types in the order they registered.
+    /// order): vanilla's first, then mod types in the order they registered. Empty when
+    /// unavailable.
     #[access(Metadata)]
     fn entity_type_keys(&self) -> Vec<EntityTypeKey>;
     /// Side: both.
     /// Every built-in menu-type key in registry order (`BuiltInRegistries.MENU` order):
-    /// vanilla's first, then mod types in the order they registered.
+    /// vanilla's first, then mod types in the order they registered. Empty when unavailable.
     #[access(Metadata)]
     fn menu_keys(&self) -> Vec<MenuKey>;
     /// Side: both.
     /// Every enchantment key in global sorted loaded-registry order, including
     /// vanilla and mod data-pack entries together (`RegistryDataLoader` sorts by id).
+    /// Empty when unavailable.
     #[access(Metadata)]
     fn enchantment_keys(&self) -> Vec<EnchantmentKey>;
     /// Side: both.
@@ -101,15 +103,18 @@ pub trait KeysBackend {
     fn game_event_key_id(&self, key: GameEventKey) -> Result<String, GameEventKeyError>;
     /// Side: both.
     /// The canonical block id retained by the load-owned registration slot. An invalid slot
-    /// is a boundary error, including when a wasm guest supplies it.
+    /// is a boundary error, including when a wasm guest supplies it. Returns an empty string
+    /// when registry reads are unavailable on the host.
     #[access(Metadata)]
     fn block_key_id(&self, key: BlockKey) -> String;
     /// Side: both.
-    /// The canonical item id retained by the load-owned registration slot.
+    /// The canonical item id retained by the load-owned registration slot. Returns an empty
+    /// string when registry reads are unavailable on the host.
     #[access(Metadata)]
     fn item_key_id(&self, key: ItemKey) -> String;
     /// Side: both.
-    /// The canonical effect id retained by the load-owned registration slot.
+    /// The canonical effect id retained by the load-owned registration slot. Returns an empty
+    /// string when registry reads are unavailable on the host.
     #[access(Metadata)]
     fn effect_key_id(&self, key: EffectKey) -> String;
     /// Side: both. Registered MobEffect.getCategory(); unavailable before registry completion.
@@ -117,23 +122,28 @@ pub trait KeysBackend {
     fn effect_category(&self, key: EffectKey) -> Option<EffectCategory>;
     /// Side: both.
     /// The canonical fluid id of a key from the completed registry, `minecraft:water`. An
-    /// invalid slot is a boundary error, including when a wasm guest supplies it.
+    /// invalid slot is a boundary error, including when a wasm guest supplies it. Returns an
+    /// empty string when registry reads are unavailable on the host.
     #[access(Metadata)]
     fn fluid_key_id(&self, key: FluidKey) -> String;
     /// Side: both.
-    /// The canonical block entity type id retained by the load-owned slot.
+    /// The canonical block entity type id retained by the load-owned slot. Returns an empty
+    /// string when registry reads are unavailable on the host.
     #[access(WorldOnly)]
     fn block_entity_type_key_id(&self, key: BlockEntityTypeKey) -> String;
     /// Side: both.
-    /// The canonical entity type id retained by the load-owned slot.
+    /// The canonical entity type id retained by the load-owned slot. Returns an empty string
+    /// when registry reads are unavailable on the host.
     #[access(Metadata)]
     fn entity_type_key_id(&self, key: EntityTypeKey) -> String;
     /// Side: both.
-    /// The canonical menu type id retained by the load-owned slot.
+    /// The canonical menu type id retained by the load-owned slot. Returns an empty string
+    /// when registry reads are unavailable on the host.
     #[access(Metadata)]
     fn menu_key_id(&self, key: MenuKey) -> String;
     /// Side: both.
-    /// The canonical enchantment id retained by the load-owned slot.
+    /// The canonical enchantment id retained by the load-owned slot. Returns an empty string
+    /// when registry reads are unavailable on the host.
     #[access(Metadata)]
     fn enchantment_key_id(&self, key: EnchantmentKey) -> String;
 }

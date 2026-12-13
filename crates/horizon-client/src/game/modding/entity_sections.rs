@@ -185,9 +185,138 @@ struct LiveSectionHost {
     current: Option<(u32, [f64; 3])>,
 }
 
-mod_api::impl_host_areas!(LiveSectionHost);
+mod_api::impl_host_areas!(LiveSectionHost, except(keys, items, block_states));
 mod_api::impl_server_host_areas!(LiveSectionHost);
-mod_api::impl_backend_areas!(LiveSectionHost, except(entities));
+mod_api::impl_backend_areas!(LiveSectionHost, except(entities, keys, levels));
+
+impl mod_api::prelude::KeysHost for LiveSectionHost {
+    fn biome_key(&self, _: &str) -> Option<mod_api::BiomeKey> {
+        None
+    }
+
+    fn game_event_key(&self, _: &str) -> Option<mod_api::GameEventKey> {
+        None
+    }
+
+    fn block_key(&self, _: &str) -> Option<mod_api::BlockKey> {
+        None
+    }
+
+    fn effect_key(&self, _: &str) -> Option<mod_api::EffectKey> {
+        None
+    }
+
+    fn registry_entry(&self, _: &str, _: &str) -> Option<mod_api::RegistryEntry> {
+        None
+    }
+
+    fn registry_entries(&self, _: &str) -> Option<Vec<mod_api::Identifier>> {
+        None
+    }
+
+    fn registry_entry_in_tag(&self, _: &mod_api::RegistryEntry, _: &str) -> Option<bool> {
+        None
+    }
+
+    fn registry_entry_key_slot(&self, _: &mod_api::RegistryEntry) -> Option<u32> {
+        None
+    }
+
+    fn block_keys(&self) -> Vec<mod_api::BlockKey> {
+        Vec::new()
+    }
+
+    fn item_keys(&self) -> Vec<mod_api::ItemKey> {
+        Vec::new()
+    }
+
+    fn entity_type_keys(&self) -> Vec<mod_api::EntityTypeKey> {
+        Vec::new()
+    }
+
+    fn menu_keys(&self) -> Vec<mod_api::MenuKey> {
+        Vec::new()
+    }
+
+    fn enchantment_keys(&self) -> Vec<mod_api::EnchantmentKey> {
+        Vec::new()
+    }
+
+    fn registry_protocol_id(
+        &self,
+        _: &mod_api::Identifier,
+        _: &mod_api::Identifier,
+    ) -> Option<i32> {
+        None
+    }
+}
+
+impl mod_api::prelude::ItemsHost for LiveSectionHost {
+    fn item_key(&self, _: &mod_api::Identifier) -> Option<mod_api::ItemKey> {
+        None
+    }
+}
+
+impl mod_api::prelude::BlockStatesHost for LiveSectionHost {
+    fn fluid_key(&self, _: &str) -> Option<mod_api::FluidKey> {
+        None
+    }
+}
+
+impl mod_api::prelude::KeysBackend for LiveSectionHost {
+    fn biome_key_id(&self, _: mod_api::BiomeKey) -> Result<String, mod_api::BiomeKeyError> {
+        Err(mod_api::BiomeKeyError::Unavailable)
+    }
+
+    fn game_event_key_id(
+        &self,
+        _: mod_api::GameEventKey,
+    ) -> Result<String, mod_api::GameEventKeyError> {
+        Err(mod_api::GameEventKeyError::Unavailable)
+    }
+
+    fn block_key_id(&self, _: mod_api::BlockKey) -> String {
+        String::new()
+    }
+
+    fn item_key_id(&self, _: mod_api::ItemKey) -> String {
+        String::new()
+    }
+
+    fn effect_key_id(&self, _: mod_api::EffectKey) -> String {
+        String::new()
+    }
+
+    fn effect_category(&self, _: mod_api::EffectKey) -> Option<mod_api::EffectCategory> {
+        None
+    }
+
+    fn fluid_key_id(&self, _: mod_api::FluidKey) -> String {
+        String::new()
+    }
+
+    fn block_entity_type_key_id(&self, _: mod_api::BlockEntityTypeKey) -> String {
+        String::new()
+    }
+
+    fn entity_type_key_id(&self, _: mod_api::EntityTypeKey) -> String {
+        String::new()
+    }
+
+    fn menu_key_id(&self, _: mod_api::MenuKey) -> String {
+        String::new()
+    }
+
+    fn enchantment_key_id(&self, _: mod_api::EnchantmentKey) -> String {
+        String::new()
+    }
+}
+
+impl mod_api::prelude::LevelsBackend for LiveSectionHost {
+    fn dimension_key_id(&self, _: DimensionKey) -> Option<String> {
+        None
+    }
+}
 
 impl mod_api::prelude::EntitiesBackend for LiveSectionHost {
     fn entity_position(&self, entity: EntityRef) -> Option<[f64; 3]> {

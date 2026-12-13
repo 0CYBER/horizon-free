@@ -231,6 +231,159 @@ fn what_a_listener_moves_waits_for_the_next_telling() {
 }
 
 #[test]
+fn live_section_host_returns_typed_refusals_for_registry_reads() {
+    use crate::mobs::living::section_writes::WriteObserver;
+    use horizon_core::geometry::Vec3;
+    use mod_api::{
+        BiomeKey, BiomeKeyError, BlockEntityTypeKey, BlockKey, DimensionKey, EffectKey,
+        EnchantmentKey, EntityTypeKey, FluidKey, GameEventKey, GameEventKeyError, Identifier,
+        ItemKey, MenuKey, RegistryEntry,
+    };
+
+    #[derive(Clone, Copy)]
+    struct Keys {
+        biome: BiomeKey,
+        game_event: GameEventKey,
+        block: BlockKey,
+        item: ItemKey,
+        effect: EffectKey,
+        fluid: FluidKey,
+        block_entity_type: BlockEntityTypeKey,
+        entity_type: EntityTypeKey,
+        menu: MenuKey,
+        enchantment: EnchantmentKey,
+        dimension: DimensionKey,
+    }
+
+    struct RegistryReadListener {
+        keys: Keys,
+        called: Arc<AtomicBool>,
+    }
+
+    #[mod_api::__subscriptions]
+    impl Hooks for RegistryReadListener {
+        fn entity_entering_section(
+            &self,
+            host: HostSide<'_>,
+            event: &mut EntityEnteringSectionEvent,
+        ) {
+            let HostSide::Server(host) = host else {
+                panic!("live mob writes deliver on the server side");
+            };
+            let item_registry = Identifier::parse("minecraft:item").unwrap();
+            let stone_id = Identifier::parse("minecraft:stone").unwrap();
+            let entry = RegistryEntry::new(item_registry.clone(), stone_id.clone());
+
+            assert_eq!(event.entity.position(host), Some([8.5, 120.0, 8.5]));
+
+            assert_eq!(host.biome_key("minecraft:plains"), None);
+            assert_eq!(host.game_event_key("minecraft:step"), None);
+            assert_eq!(host.block_key("minecraft:stone"), None);
+            assert_eq!(host.item_key(&stone_id), None);
+            assert_eq!(host.effect_key("minecraft:speed"), None);
+            assert_eq!(host.fluid_key("minecraft:water"), None);
+            assert_eq!(
+                host.registry_entry("minecraft:item", "minecraft:stone"),
+                None
+            );
+            assert_eq!(host.registry_entries("minecraft:item"), None);
+            assert_eq!(host.registry_entry_in_tag(&entry, "minecraft:planks"), None);
+            assert_eq!(host.registry_entry_key_slot(&entry), None);
+            assert!(host.block_keys().is_empty());
+            assert!(host.item_keys().is_empty());
+            assert!(host.entity_type_keys().is_empty());
+            assert!(host.menu_keys().is_empty());
+            assert!(host.enchantment_keys().is_empty());
+            assert_eq!(host.registry_protocol_id(&item_registry, &stone_id), None);
+
+            assert_eq!(self.keys.biome.id(host), Err(BiomeKeyError::Unavailable));
+            assert_eq!(
+                self.keys.game_event.id(host),
+                Err(GameEventKeyError::Unavailable)
+            );
+            assert_eq!(self.keys.block.id(host), "");
+            assert_eq!(self.keys.item.id(host), "");
+            assert_eq!(self.keys.effect.id(host), "");
+            assert_eq!(self.keys.effect.category(host), None);
+            assert_eq!(self.keys.fluid.id(host), "");
+            assert_eq!(self.keys.block_entity_type.id(host), "");
+            assert_eq!(self.keys.entity_type.id(host), "");
+            assert_eq!(self.keys.menu.id(host), "");
+            assert_eq!(self.keys.enchantment.id(host), "");
+            assert_eq!(self.keys.dimension.id(host), None);
+
+            self.called.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let menu = mod_api::__private::menu_keys()
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| {
+            mod_api::__private::resolve_menus(["minecraft:generic_9x3"]).unwrap();
+            mod_api::__private::menu_keys()[0]
+        });
+    let enchantment = mod_api::__private::enchantment_keys()
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| {
+            mod_api::__private::resolve_enchantments(["minecraft:sharpness"]).unwrap();
+            mod_api::__private::enchantment_keys()[0]
+        });
+
+    let called = Arc::new(AtomicBool::new(false));
+    let keys_without_game_event = (
+        mod_api::__private::BiomeKeys::new(1, ["minecraft:plains"])
+            .key("minecraft:plains")
+            .unwrap(),
+        mod_api::__private::parts_installation::block_key(0),
+        mod_api::__private::parts_installation::item_key(0),
+        mod_api::__private::parts_installation::effect_key(0),
+        mod_api::__private::parts_installation::fluid_key(0),
+        mod_api::__private::parts_installation::block_entity_type_key(0),
+        mod_api::__private::parts_installation::entity_type_key(0),
+        menu,
+        enchantment,
+        Overworld.key(),
+    );
+
+    let game_event = mod_platform::testing::with_mods(Default::default(), || {
+        mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+        mod_api::__private::resolve_game_events(["minecraft:step"]).unwrap();
+        mod_api::__private::game_event_key("minecraft:step").unwrap()
+    });
+
+    let keys = Keys {
+        biome: keys_without_game_event.0,
+        game_event,
+        block: keys_without_game_event.1,
+        item: keys_without_game_event.2,
+        effect: keys_without_game_event.3,
+        fluid: keys_without_game_event.4,
+        block_entity_type: keys_without_game_event.5,
+        entity_type: keys_without_game_event.6,
+        menu: keys_without_game_event.7,
+        enchantment: keys_without_game_event.8,
+        dimension: keys_without_game_event.9,
+    };
+
+    let mods = vec![mod_api::ModEntry::new(
+        "section-registry-refusals",
+        Box::new(RegistryReadListener {
+            keys,
+            called: called.clone(),
+        }),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        let sections = std::rc::Rc::new(std::cell::RefCell::new(EntitySections::default()));
+        let mut observer = LiveSectionObserver::new(sections, scope(Overworld));
+        observer.position_written(42, Vec3::new(8.5, 100.0, 8.5), Vec3::new(8.5, 120.0, 8.5));
+    });
+    assert!(called.load(Ordering::SeqCst));
+}
+
+#[test]
 #[ignore = "daily"]
 fn no_listener_files_no_entity() {
     with_game(|game| {
