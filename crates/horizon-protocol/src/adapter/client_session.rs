@@ -1050,6 +1050,25 @@ impl ClientSession {
         {
             return Ok(None);
         }
+        // A <=1.20.3 client's container_button_click carries its container and button ids as
+        // signed bytes (the mirror of `translate::v1_20_3::container_button`): widen both.
+        if v.at_most(ServerVersion::V1_20_3)
+            && state == State::Play
+            && pinned == sb::CONTAINER_BUTTON_CLICK
+        {
+            let mut r = Reader::new(&payload);
+            let container = r.i8()?;
+            let button = r.i8()?;
+            if r.remaining() != 0 {
+                return Err(crate::Error::new(
+                    "trailing legacy container_button_click bytes",
+                ));
+            }
+            let mut w = Writer::new();
+            w.varint(i32::from(container));
+            w.varint(i32::from(button));
+            payload = w.data;
+        }
         // 1.20.6 is the oldest release: its use_item is read first, with the client's last rotation.
         if v.at_most(ServerVersion::V1_20_6) {
             let (yaw, pitch) = {
@@ -1759,6 +1778,25 @@ mod tests {
     use super::*;
     use crate::buf::Codec;
 
+    #[test]
+    fn a_1_20_3_container_button_click_ids_widen_to_varints() {
+        use packet_ids::play::serverbound as sb;
+        let s = ClientSession::new(ServerVersion::V1_20_3);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        let old_id = (0..512)
+            .find(|&id| {
+                ServerVersion::V1_20_3.serverbound_id_up(State::Play, id)
+                    == Some(sb::CONTAINER_BUTTON_CLICK)
+            })
+            .unwrap();
+        // Container byte 0xC8 is i8 -56, button 100: as VarInts the first id would
+        // swallow the second byte as a continuation.
+        let (id, body) = s.serverbound(old_id, vec![0xc8, 100]).unwrap().unwrap();
+        assert_eq!(id, sb::CONTAINER_BUTTON_CLICK);
+        let p = play::ContainerButtonClick::read(&mut Reader::new(&body)).unwrap();
+        assert_eq!((p.container, p.button), (-56, 100));
+        assert!(s.serverbound(old_id, vec![1, 2, 3]).is_err());
+    }
     #[test]
     fn an_older_clients_sign_update_reaches_26_3_with_the_side_after_the_lines() {
         let mut w = Writer::new();
