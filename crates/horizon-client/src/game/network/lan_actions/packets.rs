@@ -143,22 +143,30 @@ impl Game<'_> {
         let Some(gi) = host.hub.guests.iter().position(|g| g.conn == conn) else {
             return;
         };
-        // A dead player acts no more, but the death screen still respawns and chats: its
-        // commands run as anyone's (ServerGamePacketListenerImpl.handleChatCommand doesn't
-        // look at the player's health). Resource-pack answers are connection status, not an
-        // action, and ServerCommonPacketListenerImpl.handleResourcePackResponse accepts them
-        // regardless of health.
-        if host.hub.guests[gi].dead
-            && !matches!(
-                packet,
-                S::ClientCommand(_)
-                    | S::ChatCommand(_)
-                    | S::ChatCommandSigned(_)
-                    | S::CustomClickAction(_)
-                    | S::ResourcePack(_)
-            )
-        {
-            return;
+        // ServerPlayer.die sets waitingForRespawn, which stops only the handlers behind
+        // hasClientLoaded (handleMovePlayer, handlePlayerAction, handleUseItemOn,
+        // handleUseItem, handleAttack, handleInteract, handlePlayerCommand,
+        // handleMoveVehicle, handleSpectatorAction): those a dead player sends are
+        // dropped here, as the hub already drops them before they are queued. Every
+        // other handler runs as for a living player: the death screen still respawns
+        // and chats (handleClientCommand, handleChatCommand look at no health),
+        // resource-pack answers are connection status
+        // (ServerCommonPacketListenerImpl.handleResourcePackResponse accepts them
+        // regardless), and handleSignUpdate, handleSetCarriedItem and
+        // handlePlaceRecipe ask nothing of the player's health either.
+        // handleContainerClick alone answers a dead player (isDeadOrDying) by
+        // sending the menu again, with no click.
+        if host.hub.guests[gi].dead {
+            match dead_guest_packet(&packet) {
+                DeadGuestPacket::Run => {}
+                DeadGuestPacket::Drop => return,
+                DeadGuestPacket::ResendMenu => {
+                    if let S::ContainerClick(p) = &packet {
+                        self.dead_guest_menu_resent(conn, gi, p.container);
+                    }
+                    return;
+                }
+            }
         }
         if matches!(
             packet,
@@ -1222,6 +1230,42 @@ impl Game<'_> {
         }
     }
 
+    /// `handleContainerClick` for a dead guest: when the click names the menu
+    /// the guest has open (the inventory, window 0, when none is), that menu
+    /// and the carried stack go to the client again (`sendAllDataToRemote`)
+    /// and no click is made; a click for any other window is ignored, as
+    /// vanilla ignores one whose container id is not the open menu's.
+    pub(super) fn dead_guest_menu_resent(&mut self, conn: u32, gi: usize, container: i32) {
+        let current = {
+            let Some(host) = self.lan.as_ref() else {
+                return;
+            };
+            let guest = &host.hub.guests[gi];
+            let menus = host.menus.get(&conn);
+            let play = host.play.get(&conn);
+            guest
+                .menu
+                .as_ref()
+                .map(|m| m.window)
+                .or_else(|| {
+                    menus
+                        .and_then(|m| m.crafting.table.as_ref())
+                        .map(|t| t.0)
+                })
+                .or_else(|| menus.and_then(|m| m.station.as_ref()).map(|s| s.window))
+                .or_else(|| play.and_then(|p| p.merchant.as_ref()).map(|m| m.window))
+                .or_else(|| play.and_then(|p| p.lectern.as_ref()).map(|l| l.window))
+                .or_else(|| {
+                    play.and_then(|p| p.mount_window.as_ref())
+                        .map(|m| m.window)
+                })
+                .unwrap_or(0)
+        };
+        if container == current {
+            self.resync_quarantine_click(conn, gi, container);
+        }
+    }
+
     /// `ServerLevel.getEntity(id)`'s `Entity.saveWithoutId`: the player or
     /// other entity of the level in place with that network id.
     pub(super) fn level_entity_tag(&mut self, id: i32) -> Option<horizon_core::nbt::Tag> {
@@ -1429,6 +1473,52 @@ fn creative_stack_limit(stack_max: u32) -> u32 {
     stack_max.max(CREATIVE_COUNT_LIMIT)
 }
 
+/// What a dead player's packet gets from `lan_guest_packet`, per handler in
+/// `ServerGamePacketListenerImpl` (26.3): `hasClientLoaded` is false while
+/// `waitingForRespawn`, so the handlers behind it drop the packet; every other
+/// handler runs as for a living player; a container click is answered with
+/// the menu sent again and no click made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeadGuestPacket {
+    /// The packet's handler runs as for a living player.
+    Run,
+    /// The handler is behind `hasClientLoaded`: the packet is dropped.
+    Drop,
+    /// `handleContainerClick`'s dead branch: resend the menu, make no click.
+    ResendMenu,
+}
+
+fn dead_guest_packet(packet: &S) -> DeadGuestPacket {
+    match packet {
+        S::ContainerClick(_) => DeadGuestPacket::ResendMenu,
+        // Behind hasClientLoaded: handleMovePlayer (the hub moves players
+        // itself and never queues these), handlePlayerAction, handleUseItemOn,
+        // handleUseItem, handleAttack, handleInteract, handlePlayerCommand,
+        // handleMoveVehicle and handleSpectatorAction. CustomPayload's passage
+        // channel is answered before this table; Horizon's own channels have
+        // no vanilla handler and keep the old gate.
+        S::MovePlayerPos(_)
+        | S::MovePlayerPosRot(_)
+        | S::MovePlayerRot(_)
+        | S::MovePlayerStatus(_)
+        | S::PlayerInput(_)
+        | S::PlayerAction(_)
+        | S::UseItemOn(_)
+        | S::UseItem(_)
+        | S::Attack(_)
+        | S::Interact(_)
+        | S::PlayerCommand(_)
+        | S::MoveVehicle(_)
+        | S::SpectatorAction(_)
+        | S::CustomPayload(_) => DeadGuestPacket::Drop,
+        _ => DeadGuestPacket::Run,
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/creative_stack_bound_tests.rs"]
 mod creative_stack_bound_tests;
+
+#[cfg(test)]
+#[path = "tests/dead_player_packets_tests.rs"]
+mod dead_player_packets_tests;
