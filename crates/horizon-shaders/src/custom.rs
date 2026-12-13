@@ -103,7 +103,7 @@ const HIDDEN: [&str; 13] = [
 
 /// Names Iris 1.11.7's custom uniforms see (our probe of #8995) that the game doesn't give yet:
 /// such a name alone reads 0, and the expression keeps the rest.
-const NOT_GIVEN_YET: [&str; 2] = ["currentRenderedItemId", "lightningBoltPosition"];
+const NOT_GIVEN_YET: [&str; 1] = ["currentRenderedItemId"];
 
 /// The `int` built-ins of Iris 1.11.7's custom uniforms (an int vector for `eyeBrightness`,
 /// `eyeBrightnessSmooth` and the `...PositionInt`s). Our probe packs of #9126 wrote each name
@@ -390,8 +390,6 @@ impl Custom {
             match builtin(n) {
                 _ if n == "pi" => Ty::Float,
                 _ if self.constants.contains_key(n) || n.starts_with("BIOME_") => Ty::Int,
-                // The game doesn't give `lightningBoltPosition` yet: its size is unknown.
-                None if n == "lightningBoltPosition" => Ty::Any,
                 None | Some(Val { n: 1, .. }) if int => Ty::Int,
                 None | Some(Val { n: 1, .. }) if BOOL_NAMES.contains(&n) => Ty::Bool,
                 None | Some(Val { n: 1, .. }) => Ty::Float,
@@ -830,7 +828,7 @@ fn smooth_arguments(args: &[Expr]) -> Result<(), String> {
 /// - A matrix counts only through a component (`m.0.1`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ty {
-    /// A name whose type we don't know (`lightningBoltPosition`): it fits anything.
+    /// A name whose type we don't know: it fits anything.
     Any,
     Int,
     Float,
@@ -1137,6 +1135,22 @@ mod tests {
         assert_eq!(x, [3.0, 3.5]);
     }
 
+    /// `lightningBoltPosition` is a `vec4` built-in (spec 5.2): a custom uniform reading the
+    /// whole vector or one component keeps its value, instead of reading 0 as an unknown name.
+    #[test]
+    fn lightning_bolt_position_is_a_vec4_built_in_for_custom_uniforms() {
+        let mut c = custom(
+            "uniform.vec4.p = lightningBoltPosition\n\
+             uniform.float.w = lightningBoltPosition.w\n",
+        );
+        let v = c.eval(0.016, &|n| {
+            (n == "lightningBoltPosition").then(|| Val::vector(&[10.0, -2.0, 30.0, 1.0]))
+        });
+        assert!(c.notes.is_empty(), "{:?}", c.notes);
+        assert_eq!(&v[0].v[..4], &[10.0, -2.0, 30.0, 1.0]);
+        assert_eq!(v[1].v[0], 1.0);
+    }
+
     /// Iris 1.11.7, read back with probe packs of our own in three scenes: with the lower bound
     /// above the upper one, `clamp(5.0, 3.0, 1.0)`, `clamp(0.0, 3.0, 1.0)` and
     /// `clamp(2.0, 3.0, 1.0)` read 3, and `clamp(vec2(5.0, 0.5), vec2(3.0, 0.0), vec2(1.0, 1.0))`
@@ -1429,12 +1443,12 @@ mod tests {
              uniform.vec3.w = vec3(skyColor.r, entityColor.a, blockEntityId) * 0.0 + 2.0\n\
              uniform.float.r = currentRenderedItemId * 0.0 + lightningBoltPosition.x + 2.0\n",
         );
-        // The game gives every name here but `notAName`, `currentRenderedItemId` and
-        // `lightningBoltPosition`, as Horizon's frame uniforms do.
+        // The game gives every name here but `notAName` and `currentRenderedItemId`, as
+        // Horizon's frame uniforms do (`lightningBoltPosition` included, a vec4 of zeros here).
         let builtin = |n: &str| match n {
-            "notAName" | "currentRenderedItemId" | "lightningBoltPosition" => None,
+            "notAName" | "currentRenderedItemId" => None,
             "fogColor" | "skyColor" => Some(Val::vector(&[0.5, 0.6, 0.7])),
-            "entityColor" => Some(Val::vector(&[0.0; 4])),
+            "entityColor" | "lightningBoltPosition" => Some(Val::vector(&[0.0; 4])),
             _ => Some(Val::scalar(1.0)),
         };
         let x: Vec<f64> = c.eval(0.016, &builtin).iter().map(|v| v.v[0]).collect();
@@ -1443,11 +1457,11 @@ mod tests {
             x,
             [2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 6.0, 2.0, 0.0, 2.0]
         );
-        assert_eq!(c.notes.len(), 10, "{:?}", c.notes);
+        assert_eq!(c.notes.len(), 9, "{:?}", c.notes);
         // The same on later frames, with no new notes.
         let again: Vec<f64> = c.eval(0.016, &builtin).iter().map(|v| v.v[0]).collect();
         assert_eq!(again, x);
-        assert_eq!(c.notes.len(), 10, "{:?}", c.notes);
+        assert_eq!(c.notes.len(), 9, "{:?}", c.notes);
     }
 
     /// Iris 1.11.7, with our probe packs of #9086 (`final` drew each uniform, a vector's `.y`):

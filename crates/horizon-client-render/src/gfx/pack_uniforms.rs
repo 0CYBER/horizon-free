@@ -96,6 +96,9 @@ pub struct PackInputs {
     /// `bossBattle`: which boss bar shows, 0 none, 1 custom, 2 the Ender Dragon,
     /// 3 the Wither, 4 a raid.
     pub boss_battle: i32,
+    /// `lightningBoltPosition`: the last bolt drawn this frame, camera-relative,
+    /// with `w` 1, or all zero when none was drawn (see [`lightning_bolt_position`]).
+    pub lightning_bolt_position: [f32; 4],
     /// Under `HORIZON_STILL`, the world's ticks: the pack's clock (`frameTimeCounter`,
     /// `frameCounter`) instead of the wall clock and the frames drawn, and smoothed values
     /// (`wetness`, `eyeBrightnessSmooth`, `centerDepthSmooth`) at their targets.
@@ -133,6 +136,17 @@ impl FrameTiming {
 /// 192.33 in the Nether and the End, in every program kind our probe packs read it from.
 pub fn cloud_height(sky: &crate::environment::Sky) -> f32 {
     sky.cloud_height
+}
+
+/// The `lightningBoltPosition` uniform (spec 5.2) for the bolts drawn this frame, in draw
+/// order: the last one's foot relative to the camera, in double precision as the bolt
+/// renderer offsets its instances, with `w` 1; all zero when none was drawn, so a pack tells
+/// a drawn bolt from none by `w` alone.
+pub fn lightning_bolt_position(camera: DVec3, bolts: &[super::lightning::Bolt]) -> [f32; 4] {
+    bolts.last().map_or([0.0; 4], |bolt| {
+        let d = (DVec3::from_array(bolt.at) - camera).as_vec3();
+        [d.x, d.y, d.z, 1.0]
+    })
 }
 
 /// The local player's state behind Iris's status uniforms (`currentPlayerHealth`,
@@ -421,6 +435,7 @@ pub const NAMES: &[&str] = &[
     "isElytraFlying",
     "cloudHeight",
     "bossBattle",
+    "lightningBoltPosition",
 ];
 
 /// What programs that draw the game's geometry (gbuffers, shadow) read as `fogMode`,
@@ -1071,6 +1086,7 @@ impl FrameUniforms {
                 "isElytraFlying" => Value::i(&[inputs.elytra_flying as i32]),
                 "cloudHeight" => Value::f(&[inputs.cloud_height]),
                 "bossBattle" => Value::i(&[inputs.boss_battle]),
+                "lightningBoltPosition" => Value::f(&inputs.lightning_bolt_position),
                 "cloudTime" => Value::f(&[inputs.cloud_time]),
                 "ambientLight" => Value::f(&[inputs.ambient_light]),
                 // Iris 1.11.7 gave both the same value in every scene measured.
@@ -1194,7 +1210,7 @@ fn components(name: &str) -> usize {
         | "skyColor"
         | "endFlashPosition" => 3,
         "eyeBrightness" | "eyeBrightnessSmooth" | "atlasSize" | "screenSize" | "fsrScreenSize" => 2,
-        "entityColor" => 4,
+        "entityColor" | "lightningBoltPosition" => 4,
         // Horizon's own vec4s, a dynamic light and half a boat's water patch box; their counts
         // are ints.
         n if n.starts_with("horizonDynamicLight") && n != "horizonDynamicLightCount" => 4,
@@ -1428,7 +1444,12 @@ mod tests {
 
     #[test]
     fn elytra_and_cloud_height_uniforms_are_written() {
-        assert!(NAMES.ends_with(&["isElytraFlying", "cloudHeight", "bossBattle"]));
+        assert!(NAMES.ends_with(&[
+            "isElytraFlying",
+            "cloudHeight",
+            "bossBattle",
+            "lightningBoltPosition"
+        ]));
         let mut out = vec![0u8; 16];
         Value::i(&[1]).write("bool", &mut out, 0);
         assert_eq!(i32::from_ne_bytes(out[0..4].try_into().unwrap()), 1);
@@ -1980,6 +2001,71 @@ pub(super) mod initial_history_tests {
             Value::F(v) => assert_eq!(v[0], 3.0, "the custom uniform after the frame's"),
             other => panic!("the custom uniform reads {other:?}"),
         }
+    }
+
+    /// `lightningBoltPosition` (spec 5.2): the last bolt drawn, camera-relative in double
+    /// precision with `w` 1, and all zero when none was drawn.
+    #[test]
+    fn lightning_bolt_position_is_the_last_drawn_bolt_relative_to_the_camera() {
+        let camera = DVec3::new(1000.5, 64.5, -2000.25);
+        let bolt = |at: [f64; 3]| super::super::lightning::Bolt { at, seed: 0 };
+        assert_eq!(lightning_bolt_position(camera, &[]), [0.0; 4]);
+        assert_eq!(
+            lightning_bolt_position(camera, &[bolt([1002.5, 66.5, -1994.25])]),
+            [2.0, 2.0, 6.0, 1.0]
+        );
+        // Several drawn: the last drawn wins, as the renderer draws them in order.
+        assert_eq!(
+            lightning_bolt_position(
+                camera,
+                &[
+                    bolt([0.0, 0.0, 0.0]),
+                    bolt([999.5, 63.5, -2001.25]),
+                    bolt([1002.5, 66.5, -1994.25]),
+                ],
+            ),
+            [2.0, 2.0, 6.0, 1.0]
+        );
+    }
+
+    /// `lightningBoltPosition` reaches the pack as the `vec4` the game computed, and a custom
+    /// uniform reading it resolves instead of reading 0 as an unknown name.
+    #[test]
+    fn lightning_bolt_position_is_the_games_vec4_and_resolves_in_custom_uniforms() {
+        let hud = HudBatch::scratch([800, 450]);
+        let f = frame(&hud);
+        let mut u = FrameUniforms::default();
+        let input = PackInputs {
+            lightning_bolt_position: [2.0, -3.0, 6.0, 1.0],
+            ..Default::default()
+        };
+        u.update(&f, &input, [800, 450]);
+        assert_eq!(
+            float(&u, "lightningBoltPosition")[..4],
+            [2.0, -3.0, 6.0, 1.0]
+        );
+        assert!(Value::f(&[2.0, -3.0, 6.0, 1.0]).read_as("lightningBoltPosition", "vec4"));
+        assert!(!Value::f(&[2.0, -3.0, 6.0, 1.0]).read_as("lightningBoltPosition", "vec3"));
+        assert!(!Value::f(&[2.0, -3.0, 6.0, 1.0]).read_as("lightningBoltPosition", "float"));
+        assert_eq!(zero("lightningBoltPosition").map(|v| v.n), Some(4));
+        let properties = horizon_shaders::Properties::parse(
+            "uniform.vec4.p = lightningBoltPosition\nuniform.float.w = lightningBoltPosition.w\n",
+            &horizon_shaders::Macros::standard(),
+        );
+        let mut custom = horizon_shaders::Custom::parse(&properties);
+        u.eval_custom(&mut custom);
+        assert!(custom.notes.is_empty(), "{:?}", custom.notes);
+        match u.values[NAMES.len()] {
+            Value::F(v) => assert_eq!(&v[..4], &[2.0, -3.0, 6.0, 1.0]),
+            other => panic!("the custom vec4 reads {other:?}"),
+        }
+        match u.values[NAMES.len() + 1] {
+            Value::F(v) => assert_eq!(v[0], 1.0, "the custom uniform after the vec4's"),
+            other => panic!("the custom uniform reads {other:?}"),
+        }
+        // No bolt drawn (the default): all zero, `w` included.
+        u.update(&f, &PackInputs::default(), [800, 450]);
+        assert_eq!(float(&u, "lightningBoltPosition")[..4], [0.0; 4]);
     }
 
     #[test]

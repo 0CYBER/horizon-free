@@ -754,6 +754,7 @@ impl Game<'_> {
             .get(&(at.x >> 4, at.z >> 4))
             .map(|c| c.biome(at.x, at.y, at.z));
         let (held_items, held_light) = self.held_for_pack();
+        let bolts = self.bolt_instances(camera);
         let status = self.pack_player_status();
         let (end_flash, end_flash_direction) = self.end_flash_for_pack(partial);
         let info = biome.map(|b| world_biomes!(self).get(b));
@@ -820,6 +821,9 @@ impl Game<'_> {
             },
             mood: self.ambience.moodiness,
             boss_battle: self.boss_overlay.boss_battle(),
+            lightning_bolt_position: horizon_client::gfx::pack_uniforms::lightning_bolt_position(
+                camera, &bolts,
+            ),
             still_ticks: self.clock.still().then(|| self.visual_ticks()),
             frame_timing: None,
         }
