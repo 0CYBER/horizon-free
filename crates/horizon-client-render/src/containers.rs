@@ -182,26 +182,157 @@ pub fn recipe_used_key(id: &str) -> String {
 /// A hopper's slots: the only plain container with five.
 pub const HOPPER_SLOTS: usize = 5;
 
+/// The stock container behaviour a vanilla container template gives a block:
+/// its default title key, the menu type it opens, its item slot count, and
+/// whether it joins double chests (`ChestBlock.combine`) or is a shulker box.
+/// One resolver answers all of these so they cannot drift apart into
+/// separate name-suffix checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StockContainer {
+    pub title_key: Option<&'static str>,
+    pub menu_type: Option<&'static str>,
+    pub slots: Option<usize>,
+    pub chest_pairing: bool,
+    pub shulker_box: bool,
+}
+
+impl StockContainer {
+    const CHEST: Self = Self {
+        title_key: Some("container.chest"),
+        menu_type: Some("minecraft:generic_9x3"),
+        slots: Some(27),
+        chest_pairing: true,
+        shulker_box: false,
+    };
+    const BARREL: Self = Self {
+        menu_type: Some("minecraft:generic_9x3"),
+        slots: Some(27),
+        chest_pairing: false,
+        ..Self::titled("container.barrel")
+    };
+    const ENDER_CHEST: Self = Self {
+        title_key: None,
+        menu_type: None,
+        slots: Some(27),
+        chest_pairing: false,
+        shulker_box: false,
+    };
+    const DISPENSER: Self = Self {
+        menu_type: Some("minecraft:generic_3x3"),
+        slots: Some(9),
+        chest_pairing: false,
+        ..Self::titled("container.dispenser")
+    };
+    const DROPPER: Self = Self {
+        menu_type: Some("minecraft:generic_3x3"),
+        slots: Some(9),
+        chest_pairing: false,
+        ..Self::titled("container.dropper")
+    };
+    const HOPPER: Self = Self {
+        menu_type: Some("minecraft:hopper"),
+        slots: Some(HOPPER_SLOTS),
+        chest_pairing: false,
+        ..Self::titled("container.hopper")
+    };
+    const SHULKER_BOX: Self = Self {
+        title_key: Some("container.shulkerBox"),
+        menu_type: Some("minecraft:shulker_box"),
+        slots: Some(27),
+        chest_pairing: false,
+        shulker_box: true,
+    };
+
+    const fn titled(title: &'static str) -> Self {
+        Self {
+            title_key: Some(title),
+            menu_type: None,
+            slots: None,
+            chest_pairing: false,
+            shulker_box: false,
+        }
+    }
+
+    /// The stock behaviour `block` inherits from its declared vanilla
+    /// `template` (`template: None` when the block is its own template, as a
+    /// vanilla block is). The template must be a `minecraft:` id naming a
+    /// real vanilla container template; anything else — a non-vanilla
+    /// namespace, a non-container template, a malformed id — gets no stock
+    /// behaviour, whatever the block's own name ends with.
+    pub fn for_block(block: &str, template: Option<&str>) -> Option<Self> {
+        let path = template.unwrap_or(block).strip_prefix("minecraft:")?;
+        let unwaxed = path.strip_prefix("waxed_").unwrap_or(path);
+        Some(match path {
+            "chest" | "trapped_chest" => Self::CHEST,
+            "barrel" => Self::BARREL,
+            "ender_chest" => Self::ENDER_CHEST,
+            "dispenser" => Self::DISPENSER,
+            "dropper" => Self::DROPPER,
+            "hopper" => Self::HOPPER,
+            "furnace" => Self::titled("container.furnace"),
+            "smoker" => Self::titled("container.smoker"),
+            "blast_furnace" => Self::titled("container.blast_furnace"),
+            "brewing_stand" => Self::titled("container.brewing"),
+            "crafter" => Self::titled("container.crafter"),
+            // The exact vanilla copper chest family (four weathering states,
+            // waxed or not), not anything ending in `copper_chest`.
+            _ if matches!(
+                unwaxed,
+                "copper_chest"
+                    | "exposed_copper_chest"
+                    | "weathered_copper_chest"
+                    | "oxidized_copper_chest"
+            ) =>
+            {
+                Self::CHEST
+            }
+            _ if Self::is_shulker_path(path) => Self::SHULKER_BOX,
+            _ => return None,
+        })
+    }
+
+    /// A vanilla shulker box path: the plain box, or one of the sixteen
+    /// dyed colours — not anything ending in `shulker_box`.
+    fn is_shulker_path(path: &str) -> bool {
+        path == "shulker_box"
+            || matches!(
+                path.strip_suffix("_shulker_box"),
+                Some(
+                    "white"
+                        | "orange"
+                        | "magenta"
+                        | "light_blue"
+                        | "yellow"
+                        | "lime"
+                        | "pink"
+                        | "gray"
+                        | "light_gray"
+                        | "cyan"
+                        | "purple"
+                        | "blue"
+                        | "brown"
+                        | "green"
+                        | "red"
+                        | "black"
+                )
+            )
+    }
+}
+
+/// The stock container behaviour of `block`: the answers of its declared
+/// vanilla template (see [`crate::block_entity_types::factory_block`]), or of
+/// the block itself when it is a vanilla block. A block in another namespace
+/// with no registered container template gets none, on its name alone.
+pub fn stock_container(block: &str) -> Option<StockContainer> {
+    StockContainer::for_block(block, Some(crate::block_entity_types::factory_block(block)))
+}
+
 /// `getDefaultName` of the `BaseContainerBlockEntity` that `block` holds: the
 /// translation key of its menu's title when it has no custom name. Copper
 /// chests hold a `ChestBlockEntity`, shulker boxes of every colour a
 /// `ShulkerBoxBlockEntity`.
 pub fn default_name_key(block: &str) -> Option<&'static str> {
-    Some(match block {
-        "minecraft:chest" | "minecraft:trapped_chest" => "container.chest",
-        n if n.ends_with("copper_chest") => "container.chest",
-        "minecraft:barrel" => "container.barrel",
-        n if n.ends_with("shulker_box") => "container.shulkerBox",
-        "minecraft:dispenser" => "container.dispenser",
-        "minecraft:dropper" => "container.dropper",
-        "minecraft:hopper" => "container.hopper",
-        "minecraft:furnace" => "container.furnace",
-        "minecraft:smoker" => "container.smoker",
-        "minecraft:blast_furnace" => "container.blast_furnace",
-        "minecraft:brewing_stand" => "container.brewing",
-        "minecraft:crafter" => "container.crafter",
-        _ => return None,
-    })
+    stock_container(block).and_then(|container| container.title_key)
 }
 
 /// `BaseContainerBlockEntity.getDisplayName` (`getName`), the title of the
@@ -358,17 +489,28 @@ impl SkullSkin {
 /// `*_skull` and `*_head` but the piston's head.
 /// The item slots of the container `name`'s block carries, if any.
 fn container_size(name: &str) -> Option<usize> {
-    match name {
-        "minecraft:chest"
-        | "minecraft:trapped_chest"
-        | "minecraft:barrel"
-        | "minecraft:ender_chest" => Some(27),
-        n if n.ends_with("copper_chest") => Some(27),
-        "minecraft:hopper" => Some(HOPPER_SLOTS),
-        "minecraft:dispenser" | "minecraft:dropper" => Some(9),
-        n if n.ends_with("shulker_box") => Some(27),
-        _ => None,
-    }
+    stock_container(name).and_then(|container| container.slots)
+}
+/// A vanilla shelf block: `minecraft:<wood>_shelf` for each wood type, not
+/// anything ending in `_shelf`.
+fn is_vanilla_shelf(name: &str) -> bool {
+    matches!(
+        name.strip_prefix("minecraft:"),
+        Some(
+            "oak_shelf"
+                | "spruce_shelf"
+                | "birch_shelf"
+                | "jungle_shelf"
+                | "acacia_shelf"
+                | "cherry_shelf"
+                | "dark_oak_shelf"
+                | "pale_oak_shelf"
+                | "mangrove_shelf"
+                | "bamboo_shelf"
+                | "crimson_shelf"
+                | "warped_shelf"
+        )
+    )
 }
 fn is_skull(name: &str) -> bool {
     name.ends_with("_skull") || (name.ends_with("_head") && name != "minecraft:piston_head")
@@ -395,7 +537,7 @@ impl StockItemContainer {
             "minecraft:brewing_stand" => Self::Brewing,
             "minecraft:jukebox" => Self::Jukebox,
             "minecraft:chiseled_bookshelf" => Self::Bookshelf,
-            n if n == "minecraft:shelf" || n.ends_with("_shelf") => Self::Shelf,
+            n if is_vanilla_shelf(n) => Self::Shelf,
             _ => Self::Chest(container_size(name)?),
         })
     }
@@ -695,7 +837,7 @@ impl BlockEntity {
             Self::Skull(_) => is_skull(name),
             Self::Banner(_) => name.ends_with("_banner"),
             Self::CopperGolemStatue(_) => name.ends_with("copper_golem_statue"),
-            Self::Shelf(_) => name == "minecraft:shelf" || name.ends_with("_shelf"),
+            Self::Shelf(_) => is_vanilla_shelf(name),
             Self::Mod(m) => crate::block_entity_types::type_for(name) == Some(m.id()),
             Self::Beehive(_) => matches!(name, "minecraft:beehive" | "minecraft:bee_nest"),
             Self::Campfire(_) => {
@@ -890,7 +1032,13 @@ pub use crate::providers::Providers;
 /// or not (`CopperChestBlock` extends `ChestBlock`). Ender chests are
 /// `EnderChestBlock`s and always single.
 pub fn is_chest_block(name: &str) -> bool {
-    matches!(name, "minecraft:chest" | "minecraft:trapped_chest") || name.ends_with("copper_chest")
+    stock_container(name).is_some_and(|container| container.chest_pairing)
+}
+
+/// A `ShulkerBoxBlock`: shulker boxes of every colour, or a block templated
+/// on one.
+pub fn is_shulker_block(name: &str) -> bool {
+    stock_container(name).is_some_and(|container| container.shulker_box)
 }
 
 /// A chest block's name with its `type` and `facing` properties.
@@ -960,16 +1108,7 @@ pub fn create_experience(
 /// `ShulkerBoxSlot`s refuse shulker boxes), `DispenserMenu` for dispensers
 /// and droppers, `HopperMenu` for hoppers. None for other blocks.
 pub fn block_menu_type(block: &str) -> Option<&'static str> {
-    Some(match block {
-        "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" => {
-            "minecraft:generic_9x3"
-        }
-        n if n.ends_with("copper_chest") => "minecraft:generic_9x3",
-        n if n.ends_with("shulker_box") => "minecraft:shulker_box",
-        "minecraft:dispenser" | "minecraft:dropper" => "minecraft:generic_3x3",
-        "minecraft:hopper" => "minecraft:hopper",
-        _ => return None,
-    })
+    stock_container(block).and_then(|container| container.menu_type)
 }
 
 #[cfg(test)]
@@ -1019,6 +1158,95 @@ mod tests {
             assert!(
                 BlockEntity::for_factory(block).is_none_or(|entity| entity.slots().is_empty()),
                 "{block}"
+            );
+        }
+    }
+
+    /// A mod block templated on a vanilla chest or shulker box inherits the
+    /// stock title, menu, slot count, chest pairing and shulker handling of
+    /// its template, through the one resolver.
+    #[test]
+    fn a_templated_mod_block_inherits_its_vanilla_container_template() {
+        let chest = StockContainer::for_block("mymod:crate", Some("minecraft:chest")).unwrap();
+        assert_eq!(chest.title_key, Some("container.chest"));
+        assert_eq!(chest.menu_type, Some("minecraft:generic_9x3"));
+        assert_eq!(chest.slots, Some(27));
+        assert!(chest.chest_pairing);
+        assert!(!chest.shulker_box);
+
+        let copper =
+            StockContainer::for_block("mymod:bin", Some("minecraft:waxed_oxidized_copper_chest"))
+                .unwrap();
+        assert_eq!(copper.title_key, Some("container.chest"));
+        assert_eq!(copper.menu_type, Some("minecraft:generic_9x3"));
+        assert_eq!(copper.slots, Some(27));
+        assert!(copper.chest_pairing);
+
+        let shulker =
+            StockContainer::for_block("mymod:box", Some("minecraft:red_shulker_box")).unwrap();
+        assert_eq!(shulker.title_key, Some("container.shulkerBox"));
+        assert_eq!(shulker.menu_type, Some("minecraft:shulker_box"));
+        assert_eq!(shulker.slots, Some(27));
+        assert!(!shulker.chest_pairing);
+        assert!(shulker.shulker_box);
+    }
+
+    /// A mod block whose id merely ends like a vanilla container's, with no
+    /// (valid) template, gets no stock container behaviour at all.
+    #[test]
+    fn a_mod_block_ending_like_a_vanilla_container_gets_no_stock_behaviour() {
+        for block in [
+            "mymod:copper_chest",
+            "mymod:oxidized_copper_chest",
+            "mymod:shulker_box",
+            "mymod:red_shulker_box",
+        ] {
+            assert_eq!(StockContainer::for_block(block, None), None, "{block}");
+            assert!(!is_chest_block(block), "{block}");
+            assert!(!is_shulker_block(block), "{block}");
+            assert_eq!(default_name_key(block), None, "{block}");
+            assert_eq!(block_menu_type(block), None, "{block}");
+            assert_eq!(container_size(block), None, "{block}");
+            assert!(StockItemContainer::for_factory(block).is_none(), "{block}");
+        }
+        // The vanilla blocks themselves keep theirs.
+        assert!(is_chest_block("minecraft:oxidized_copper_chest"));
+        assert_eq!(
+            default_name_key("minecraft:oxidized_copper_chest"),
+            Some("container.chest")
+        );
+        assert_eq!(
+            block_menu_type("minecraft:red_shulker_box"),
+            Some("minecraft:shulker_box")
+        );
+        assert!(is_shulker_block("minecraft:red_shulker_box"));
+        assert_eq!(container_size("minecraft:red_shulker_box"), Some(27));
+        // A fake vanilla shelf is not a shelf factory either.
+        assert!(StockItemContainer::for_factory("minecraft:fake_shelf").is_none());
+        assert!(StockItemContainer::for_factory("mymod:oak_shelf").is_none());
+    }
+
+    /// A template that is not a vanilla container template — another
+    /// namespace, a non-container vanilla block, or a malformed id — is
+    /// rejected, so it confers no stock behaviour.
+    #[test]
+    fn a_non_vanilla_or_non_container_template_is_rejected() {
+        for template in [
+            "mymod:chest",
+            "other:shulker_box",
+            "minecraft:stone",
+            "minecraft:copper_chest_block",
+            "minecraft:foo:shulker_box",
+            "minecraft:fake_copper_chest",
+            "minecraft:fake_shulker_box",
+            "minecraft:notacolor_shulker_box",
+            "chest",
+            "",
+        ] {
+            assert_eq!(
+                StockContainer::for_block("mymod:crate", Some(template)),
+                None,
+                "{template}"
             );
         }
     }

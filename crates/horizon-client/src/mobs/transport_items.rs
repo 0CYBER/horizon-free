@@ -108,7 +108,7 @@ pub fn chest_hinge_sound(block: &str, open: bool) -> &'static str {
     }
 }
 fn is_chest_block(name: &str) -> bool {
-    matches!(name, "minecraft:chest" | "minecraft:trapped_chest") || name.ends_with("copper_chest")
+    crate::containers::is_chest_block(name)
 }
 /// `CopperGolemAi.TRANSPORT_ITEM_SOURCE_BLOCK` / `_DESTINATION_BLOCK`.
 fn wanted(w: &MobWorld, m: &Mob, name: &str) -> bool {

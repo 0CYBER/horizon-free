@@ -1212,7 +1212,17 @@ fn register_block_entity_types(
         }
     }
     for block in mods.iter().flat_map(|m| &m.content.blocks) {
-        if let Some(kind) = horizon_client::lan::chunks::block_entity_type(&block.template) {
+        // A copper chest template has no `block_entity_type` arm of its own
+        // (its entity is the chest kind), so fall back to the stock item
+        // container type: without a registered template the stock container
+        // resolver cannot see what this block was templated on.
+        if let Some(kind) = horizon_client::lan::chunks::block_entity_type(&block.template)
+            .or_else(|| {
+                horizon_client::containers::BlockEntity::builtin_item_container_type(
+                    &block.template,
+                )
+            })
+        {
             types.template(block.id.clone(), block.template.clone(), kind.to_owned());
             // A template whose vanilla block holds items holds them here too, so a
             // content mod's chest opens as a chest.

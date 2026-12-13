@@ -960,7 +960,10 @@ impl Game<'_> {
                 };
                 !blocked(key) && self.chest_other_half(key).is_none_or(|o| !blocked(o))
             }
-            _ => name.ends_with("shulker_box"),
+            // A templated barrel, hopper, furnace and kin: stock container
+            // behaviour from its declared vanilla template.
+            _ if horizon_client::containers::default_name_key(id).is_some() => true,
+            _ => horizon_client::containers::is_shulker_block(id),
         }
     }
     /// `Attributes.ATTACK_SPEED` with the main-hand item's modifier and the
