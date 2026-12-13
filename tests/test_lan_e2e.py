@@ -25,7 +25,7 @@ def _load_lan_e2e():
 
 
 class _FakeGame:
-    def __init__(self, name, joined_at, joined_dimension="minecraft:overworld"):
+    def __init__(self, name, joined_at, joined_dimension="minecraft:overworld", timeline=None):
         self.name = name
         self.joined_at = joined_at
         self.joined_dimension = joined_dimension
@@ -37,6 +37,7 @@ class _FakeGame:
         self.failed_cls = RuntimeError
         self.commands = []
         self.raw_calls = []
+        self.timeline = timeline
 
     def raw(self, *args):
         self.raw_calls.append(args)
@@ -64,6 +65,8 @@ class _FakeGame:
         if action == "command":
             cmd = kwargs["command"]
             self.commands.append(cmd)
+            if self.timeline is not None:
+                self.timeline.append((self.name, cmd))
             if cmd.startswith("execute in ") and " run tp @s " in cmd:
                 parts = cmd.split()
                 self.dimension = parts[2]
@@ -138,6 +141,23 @@ class LanE2eRunChecksTests(unittest.TestCase):
         )
         self.assertIn("execute in minecraft:overworld run tp @s 10.5 64.0 -4.5", host.commands)
         self.assertEqual(guest.raw_calls.count(("respawn",)), 3)
+
+    def test_restores_overworld_landing_arena_before_teleporting_players(self):
+        lan_e2e = _load_lan_e2e()
+        timeline = []
+        host = _FakeGame("host", (-2.5, 72.0, -4.25), "minecraft:overworld", timeline=timeline)
+        guest = _FakeGame("guest", (0.5, 72.0, -4.25), "minecraft:overworld", timeline=timeline)
+        host.dimension = "minecraft:the_nether"
+
+        with mock.patch.object(lan_e2e, "back_to_game"):
+            lan_e2e.reset_for_case(host, guest, "chest")
+
+        floor_cmd = ("host", "execute in minecraft:overworld run fill -11 71 -13 5 71 3 minecraft:stone")
+        air_cmd = ("host", "execute in minecraft:overworld run fill -11 72 -13 5 78 3 minecraft:air")
+        self.assertEqual(timeline[:2], [floor_cmd, air_cmd])
+        tp_indices = [i for i, (_who, cmd) in enumerate(timeline) if "tp @s " in cmd]
+        self.assertTrue(tp_indices)
+        self.assertGreater(min(tp_indices), 1)
 
 
 if __name__ == "__main__":

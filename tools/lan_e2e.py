@@ -7471,10 +7471,23 @@ def check_raid_captain_fields(host, guest, out):
             game('command', command='gamemode survival')
 
 
+def restore_arena(host):
+    """Rebuild the 17x17 Overworld landing arena around the host's join spot."""
+    hx, hy, hz = (math.floor(v) for v in host.joined_at)
+    dim = getattr(host, 'joined_dimension', None) or 'minecraft:overworld'
+    host('command', command=(
+        f'execute in {dim} run fill {hx - 8} {hy - 1} {hz - 8} {hx + 8} {hy - 1} {hz + 8} minecraft:stone'
+    ))
+    host('command', command=(
+        f'execute in {dim} run fill {hx - 8} {hy} {hz - 8} {hx + 8} {hy + 6} {hz + 8} minecraft:air'
+    ))
+
+
 def reset_for_case(host, guest, name):
     """Restore both players to a clean, live state at their join spots facing each other."""
     # Cases assert their own deaths, menus and held actions before returning.
-    # Do not let those states, dimension changes or position drift turn later independent cases into false failures.
+    # Do not let those states, dimension changes, leftover blocks or position drift turn later cases into false failures.
+    states = {}
     for game in (host, guest):
         game.raw('release')
         back_to_game(game)
@@ -7485,6 +7498,10 @@ def reset_for_case(host, guest, name):
             state = game.until(lambda: game('state'),
                                lambda s: s.get('screen') == 'playing' and s['player']['health'] > 0,
                                ticks=40)
+        states[game] = state
+    restore_arena(host)
+    for game in (host, guest):
+        state = states[game]
         x, y, z = game.joined_at
         dim = getattr(game, 'joined_dimension', None) or 'minecraft:overworld'
         if state.get('dimension') and state.get('dimension') != dim:
