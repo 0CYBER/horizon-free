@@ -4892,6 +4892,17 @@ impl Game<'_> {
             // ServerLevel.tick: losing an entity-ticking ticket must not
             // advance projectile flags or motion while its chunk unloads.
             let at = projectiles[i].position;
+            // `AbstractHurtingProjectile.tick`'s discard, applied here
+            // because a projectile outside the ticking area never reaches
+            // its tick: on the server a hurting projectile in a chunk that
+            // is gone is discarded, not frozen until the chunk returns.
+            if self.remote.is_none()
+                && projectiles[i].is_hurting()
+                && !self.world.loaded(at.x.floor() as i32, at.z.floor() as i32)
+            {
+                keep_flags[i] = false;
+                continue;
+            }
             if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
                 projectiles.update(i, |p| p.previous = at);
                 continue;
@@ -11342,6 +11353,9 @@ mod rabbit_colour_tests;
 
 #[cfg(test)]
 mod chorus_projectile_drop_tests;
+
+#[cfg(test)]
+mod hurting_projectile_discard_tests;
 
 #[cfg(test)]
 mod shulker_bullet_impact_tests;

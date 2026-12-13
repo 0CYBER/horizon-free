@@ -503,6 +503,11 @@ pub trait ProjectileWorld {
     fn stuck_speed(&self, _p: [i32; 3]) -> Option<Vec3> {
         None
     }
+    /// `Level.hasChunkAt` at a block position: the hurting-projectile
+    /// discard's chunk condition (`AbstractHurtingProjectile.tick`).
+    fn has_chunk_at(&self, _p: [i32; 3]) -> bool {
+        true
+    }
 }
 /// `CollisionGetter.clipIncludingBorder` over a block clip's result: a ray
 /// from inside the world border whose hit (or end, on a miss) lies outside it
@@ -1893,7 +1898,7 @@ impl Projectile {
             self.first_tick_bubble_column(w);
         }
         let from = self.position;
-        let mut result = self.tick_inner(w, impact);
+        let mut result = self.tick_inner(w, impact, client_side);
         if self.applies_block_effects() {
             self.bubble_columns_along(w, from);
         }
@@ -1988,7 +1993,22 @@ impl Projectile {
     fn target_allowed(&self, who: Who) -> bool {
         self.can_hit_entity(who, |_, _| true)
     }
-    fn tick_inner(&mut self, w: &impl ProjectileWorld, impact: bool) -> (bool, Hit) {
+    fn tick_inner(
+        &mut self,
+        w: &impl ProjectileWorld,
+        impact: bool,
+        client_side: bool,
+    ) -> (bool, Hit) {
+        // `AbstractHurtingProjectile.tick`: on the server a hurting
+        // projectile in a chunk that is gone is discarded. (Its owner
+        // clause never fires: `getOwner()` reads a removed owner as no
+        // owner, so the chunk check alone decides, as in vanilla.)
+        if self.is_hurting() && !client_side {
+            let at = horizon_core::position::BlockPos::containing(self.position);
+            if !w.has_chunk_at([at.x, at.y, at.z]) {
+                return (false, Hit::None);
+            }
+        }
         // `Entity.setOldPosAndRot` (the previous position and rotation the
         // renderer interpolates from), kept across the `impact` flag's arrival
         // from #6279.
@@ -2162,11 +2182,8 @@ impl Projectile {
         self.touching_water = w.in_water(self.bounds());
         self.velocity = w.pushed_by_currents(self.bounds(), self.velocity);
         // No kind counts its age: a projectile that meets nothing lives as long
-        // as its chunk does. `Entity.onBelowWorld` is the only removal here.
-        // Vanilla's `AbstractHurtingProjectile.tick` also discards when the
-        // owner is removed or the chunk is unloaded; `ProjectileWorld` offers no
-        // owner-alive or chunk-loaded answer to build that branch from, so the
-        // divergence is intended until #21117 carries it.
+        // as its chunk does. `Entity.onBelowWorld` is the only removal here
+        // (the hurting-projectile chunk discard ran at this tick's head).
         let alive = self.position.y >= w.below_world_y();
         (alive, Hit::None)
     }
@@ -2288,6 +2305,43 @@ mod tests {
         fn targets(&self) -> &[(Who, Aabb)] {
             &self.0
         }
+    }
+    /// A world whose chunk is gone: the server discard reads it.
+    struct Chunkless;
+    impl ProjectileWorld for Chunkless {
+        fn clip(&self, _: Vec3, _: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])> {
+            None
+        }
+        fn in_water(&self, _: Aabb) -> bool {
+            false
+        }
+        fn targets(&self) -> &[(Who, Aabb)] {
+            &[]
+        }
+        fn has_chunk_at(&self, _: [i32; 3]) -> bool {
+            false
+        }
+    }
+    /// #21117: `AbstractHurtingProjectile.tick` discards a hurting
+    /// projectile on the server when its chunk is gone; a client's copy
+    /// and a non-hurting projectile tick on.
+    #[test]
+    fn a_hurting_projectile_in_a_gone_chunk_is_discarded_on_the_server_only() {
+        let at = Vec3::new(0.5, 64.0, 0.5);
+        let mut server = Projectile::new(ProjectileKind::SmallFireball, at, None);
+        assert!(!server.tick(&Chunkless).0);
+        let mut client = Projectile::new(ProjectileKind::SmallFireball, at, None);
+        assert!(client.tick_remote(&Chunkless).0);
+        let mut arrow = Projectile::new(
+            ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: None,
+            },
+            at,
+            None,
+        );
+        assert!(arrow.tick(&Chunkless).0);
     }
     /// Water filled with one kind of bubble column, as in a stasis chamber.
     struct Column {

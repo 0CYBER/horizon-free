@@ -72,6 +72,10 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
     fn targets(&self) -> &[(Who, Aabb)] {
         self.targets
     }
+    fn has_chunk_at(&self, p: [i32; 3]) -> bool {
+        self.w.world.loaded(p[0], p[2])
+    }
+
     /// `BaseFireBlock.entityInside` for a thrown projectile: fire and soul
     /// fire set it alight for 160 ticks.
     fn ignites(&self, p: [i32; 3]) -> bool {

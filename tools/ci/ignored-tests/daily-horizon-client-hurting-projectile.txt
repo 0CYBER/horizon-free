@@ -1,0 +1,2 @@
+# Hurting-projectile discard (#21117): a server fireball in a gone chunk is discarded, not frozen.
+horizon-client game::creatures::hurting_projectile_discard_tests::a_fireball_in_a_gone_chunk_is_discarded_not_frozen lib daily resources
