@@ -7,8 +7,48 @@ use crate::gamepad::{Button, GlyphOf, GlyphStyle, MenuJob, PadSettings};
 use crate::hud::{HudAtlas, HudBatch, rgba};
 use crate::pad_cursor;
 
+/// Prepare fixed-size copies of static controller images for GUI scale 1.
+/// Names are tracked explicitly so a pack's own `@1x` sprite is never consumed.
+pub(crate) fn scale_one_images(
+    images: &[(String, u32, u32, Vec<u8>)],
+    animated: &[String],
+) -> (
+    Vec<(String, u32, u32, Vec<u8>)>,
+    std::collections::HashMap<String, String>,
+) {
+    let mut copies = Vec::new();
+    let mut names = std::collections::HashMap::new();
+    for (name, w, h, data) in images {
+        if !name.starts_with("horizon:gui/controller/")
+            || animated.contains(name)
+            || name == pad_cursor::SPRITE
+            || *w == 0
+            || *h <= DRAWN_HEIGHT as u32
+            || data.len() != (*w as usize) * (*h as usize) * 4
+        {
+            continue;
+        }
+        let tall = DRAWN_HEIGHT as u32;
+        let wide =
+            ((u64::from(*w) * u64::from(tall) + u64::from(*h) / 2) / u64::from(*h)).max(1) as u32;
+        let mut copy_name = format!("{name}@1x");
+        while images.iter().any(|image| image.0 == copy_name) || names.contains_key(&copy_name) {
+            copy_name.push_str("@1x");
+        }
+        copies.push((
+            copy_name.clone(),
+            wide,
+            tall,
+            crate::hud::resample_rgba(data, *w, *h, wide, tall),
+        ));
+        names.insert(copy_name, name.clone());
+    }
+    (copies, names)
+}
+
 /// The art's height as drawn, in GUI pixels. Its texture is twice that, so it maps pixel for pixel
-/// at GUI scale 2 and to whole pixels at 4.
+/// at GUI scale 2 and to whole pixels at 4; at scale 1 the atlas packs a copy already filtered to
+/// the size it shows there (`HudAtlas::at_scale_one`), which [`draw_tinted`] prefers.
 const DRAWN_HEIGHT: f32 = 16.0;
 /// The clear edge the art has all round.
 const MARGIN: f32 = 2.0;
@@ -379,15 +419,23 @@ pub fn draw_tinted(
 ) {
     let [left, top, wide, tall] = rect;
     if let Some(name) = art(atlas, glyph) {
-        batch.sprite_scaled(
-            atlas,
-            name,
-            left - MARGIN,
-            top - MARGIN,
-            wide + 2.0 * MARGIN,
-            tall + 2.0 * MARGIN,
-            tint,
-        );
+        let (x, y) = (left - MARGIN, top - MARGIN);
+        let (w, h) = (wide + 2.0 * MARGIN, tall + 2.0 * MARGIN);
+        // The art's texture is twice the size it shows: sampling it nearest is exact at GUI
+        // scale 2, but halved at 1 it drops the thin strokes of a pack's art, so the copy
+        // the atlas filtered to this size draws the glyph where there is one.
+        let small = atlas.sprites.get(name).copied().and_then(|full| {
+            let (_, texels) = full.texels((atlas.width, atlas.height));
+            if h * batch.scale <= DRAWN_HEIGHT && h * batch.scale < texels as f32 {
+                atlas.at_scale_one.get(name).copied()
+            } else {
+                None
+            }
+        });
+        match small {
+            Some(small) => batch.rect_uv(x, y, w, h, small, tint),
+            None => batch.sprite_scaled(atlas, name, x, y, w, h, tint),
+        }
     } else {
         draw_key_label(batch, atlas, &glyph.text(), rect, glyph.color(), tint);
     }
@@ -461,6 +509,29 @@ fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn filtered_art_skips_animation_and_never_uses_an_existing_name() {
+        let image = |name: &str| (name.to_owned(), 32, 32, vec![255; 32 * 32 * 4]);
+        let name = "horizon:gui/controller/example";
+        let animated = "horizon:gui/controller/animated";
+        let existing = format!("{name}@1x");
+        let cursor = crate::pad_cursor::SPRITE;
+        let images = vec![
+            image(name),
+            image(&existing),
+            image(animated),
+            image(cursor),
+        ];
+        let (_, names) = super::scale_one_images(&images, &[animated.to_owned()]);
+        assert!(!names.contains_key(&existing));
+        assert!(
+            names
+                .iter()
+                .any(|(copy, base)| copy != &existing && base == name)
+        );
+        assert!(!names.values().any(|base| base == animated));
+        assert!(!names.values().any(|base| base == cursor));
+    }
     use super::*;
 
     fn atlas() -> HudAtlas {
@@ -677,6 +748,74 @@ mod tests {
             20.0,
         );
         assert_eq!(quads(&batch), vec![[7.0, 16.0, 31.0, 32.0]]);
+    }
+
+    /// The art's texture is twice the size it shows: at GUI scale 2 that is texel for texel,
+    /// and at scale 1 the atlas's filtered copy keeps the pack art's thin strokes.
+    #[test]
+    fn the_glyph_drawn_below_its_texture_size_uses_the_filtered_copy() {
+        use crate::hud::{GuiScale, Rect};
+
+        let mut atlas = atlas();
+        let name = sprite(Button::South, GlyphStyle::Xbox).unwrap();
+        let full = atlas.sprites[name];
+        let small = Rect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 0.25,
+            v1: 0.25,
+            w: 16,
+            h: 16,
+        };
+        atlas.at_scale_one.insert(name.to_owned(), small);
+        let mut one = HudBatch::new(
+            [320, 240],
+            GuiScale {
+                requested: 1,
+                unicode: false,
+            },
+        );
+        assert_eq!(one.scale, 1.0);
+        draw(
+            &mut one,
+            &atlas,
+            g(Button::South, GlyphStyle::Xbox),
+            10.0,
+            20.0,
+        );
+        assert_eq!(one.vertices[0].uv, [small.u0, small.v0]);
+        assert_eq!(one.vertices[2].uv, [small.u1, small.v1]);
+        // At scale 2 the quad shows all 32 texels: the art itself, unfiltered.
+        let mut two = HudBatch::scratch([640, 480]);
+        assert_eq!(two.scale, 2.0);
+        draw(
+            &mut two,
+            &atlas,
+            g(Button::South, GlyphStyle::Xbox),
+            10.0,
+            20.0,
+        );
+        assert_eq!(two.vertices[0].uv, [full.u0, full.v0]);
+        assert_eq!(two.vertices[2].uv, [full.u1, full.v1]);
+        // A 64-texel resource-pack replacement must not enlarge the 16-texel copy at scale 2.
+        let large = Rect {
+            u0: 0.5,
+            v0: 0.5,
+            u1: 0.5 + 64.0 / atlas.width as f32,
+            v1: 0.5 + 64.0 / atlas.height as f32,
+            w: 64,
+            h: 64,
+        };
+        atlas.sprites.insert(name.to_owned(), large);
+        let mut two_large = HudBatch::scratch([640, 480]);
+        draw(
+            &mut two_large,
+            &atlas,
+            g(Button::South, GlyphStyle::Xbox),
+            10.0,
+            20.0,
+        );
+        assert_eq!(two_large.vertices[0].uv, [large.u0, large.v0]);
     }
 
     #[test]
