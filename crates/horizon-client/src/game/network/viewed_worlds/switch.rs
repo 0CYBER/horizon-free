@@ -34,6 +34,9 @@ impl Game<'_> {
     /// Respawn drops every viewed world (the server opens again what it still views) and enters
     /// the level with its loading screen.
     pub(in crate::game) fn enter_respawn_level(&mut self, p: &play::Respawn, reason: Reason) {
+        // ClientPacketListener.handleRespawn: `if (oldPlayer.hasContainerOpen())
+        // oldPlayer.closeContainer()` before building the replacement player.
+        self.remote_close_open_container();
         let Some(travel) = self.take_travel(p) else {
             if let Some(r) = self.remote.as_mut() {
                 r.viewed.clear();

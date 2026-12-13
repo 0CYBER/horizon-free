@@ -134,7 +134,10 @@ impl Game<'_> {
                 }
             }
         }
-        let state = self.remote.as_ref().map_or(0, |r| r.state_id_for(container));
+        let state = self
+            .remote
+            .as_ref()
+            .map_or(0, |r| r.state_id_for(container));
         let hashed = |g: &Self, s: &Option<ItemStack>| g.hashed_stack(s);
         for (slot, button, input, changed, carried) in clicks {
             let changed = changed.iter().map(|(i, s)| (*i, hashed(self, s))).collect();
@@ -183,7 +186,10 @@ impl Game<'_> {
             self.swing_arm();
         }
         let carried = self.hashed_stack(&self.carried);
-        let state = self.remote.as_ref().map_or(0, |r| r.state_id_for(container));
+        let state = self
+            .remote
+            .as_ref()
+            .map_or(0, |r| r.state_id_for(container));
         self.send(S::ContainerClick(play::ContainerClick {
             container,
             state,
@@ -236,6 +242,18 @@ impl Game<'_> {
             .unwrap_or(0);
         self.send(S::ContainerClose(play::ContainerClose { container: id }));
         self.remote_close_local();
+    }
+    /// `ClientPacketListener.handleRespawn`: `if (oldPlayer.hasContainerOpen())
+    /// oldPlayer.closeContainer()` — sends `ServerboundContainerClose` once for
+    /// an open server container (window != 0) and clears the client menu state.
+    pub(in crate::game) fn remote_close_open_container(&mut self) {
+        if self
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.menu.as_ref().is_some_and(|(id, _)| *id != 0))
+        {
+            self.remote_close_container();
+        }
     }
     /// `MultiPlayerGameMode.handleInventoryButtonClick`: button `button` of
     /// the menu the server opened goes to it (`ContainerButtonClick`), whose
@@ -750,5 +768,106 @@ impl Game<'_> {
             r.craft_result = None;
             r.set_menu_title(None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `ClientPacketListener.handlePlayerCombatKill` opens the death screen without
+    /// closing an open container menu, and `handleRespawn` closes it once for its
+    /// window id before building the replacement player.
+    #[test]
+    #[ignore = "daily"]
+    fn death_leaves_open_container_and_respawn_closes_it_once() {
+        use super::super::tests::{connect_menu_test, spawn_menu_test};
+        use crate::game::{Screen, native_entity_refs::tests::with_game};
+        use horizon_core::nbt::Tag;
+        use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
+
+        with_game(|game| {
+            let (mut reader, _writer) = connect_menu_test(game);
+            let spawn = spawn_menu_test(game);
+            game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+                teleport: 1,
+                position: [0.5, 65.0, 0.5],
+                delta: [0.0; 3],
+                yaw: 0.0,
+                pitch: 0.0,
+                relatives: 0,
+            }))
+            .unwrap();
+            assert!(game.player.is_some());
+            reader
+                .set_read_timeout(Some(std::time::Duration::from_millis(50)))
+                .unwrap();
+            let closed_windows = |reader: &mut horizon_protocol::connection::ConnReader| {
+                let mut windows = Vec::new();
+                while let Ok((id, body)) = reader.recv() {
+                    if let Ok(S::ContainerClose(close)) = S::decode(id, &body) {
+                        windows.push(close.container);
+                    }
+                }
+                windows
+            };
+            let chest = game
+                .remote
+                .as_ref()
+                .unwrap()
+                .builtin
+                .get("minecraft:menu")
+                .unwrap()
+                .id("minecraft:generic_9x3")
+                .unwrap();
+            closed_windows(&mut reader);
+
+            for with_chat in [false, true] {
+                game.handle_packet(C::OpenScreen(play::OpenScreen {
+                    container: 12,
+                    menu: chest,
+                    title: Tag::String("Chest".into()),
+                }))
+                .unwrap();
+                assert_eq!(game.screen, Screen::Inventory);
+                assert_eq!(
+                    game.remote
+                        .as_ref()
+                        .and_then(|r| r.menu.as_ref().map(|(id, _)| *id)),
+                    Some(12)
+                );
+                if with_chat {
+                    game.begin_chat_screen("draft", false);
+                    assert_eq!(game.screen, Screen::Chat);
+                }
+                // Death opens the death screen without closing the open chest.
+                game.handle_packet(C::PlayerCombatKill(play::PlayerCombatKill {
+                    id: 7,
+                    message: Tag::String("died".into()),
+                }))
+                .unwrap();
+                assert_eq!(game.screen, Screen::Dead);
+                assert!(
+                    closed_windows(&mut reader).is_empty(),
+                    "death sends no ContainerClose (with_chat={with_chat})"
+                );
+                // Respawn closes the open chest once for its window id.
+                game.handle_packet(C::Respawn(play::Respawn {
+                    spawn: spawn.clone(),
+                    keep: 0,
+                }))
+                .unwrap();
+                assert_eq!(
+                    closed_windows(&mut reader),
+                    vec![12],
+                    "respawn closes the chest once (with_chat={with_chat})"
+                );
+                assert!(game.remote.as_ref().unwrap().menu.as_ref().is_none());
+                assert_eq!(game.screen, Screen::Playing);
+            }
+
+            // Respawning with no container open sends no ContainerClose.
+            game.handle_packet(C::Respawn(play::Respawn { spawn, keep: 0 }))
+                .unwrap();
+            assert!(closed_windows(&mut reader).is_empty());
+        });
     }
 }

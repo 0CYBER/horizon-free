@@ -1,0 +1,1 @@
+horizon-client game::remote::menus::tests::death_leaves_open_container_and_respawn_closes_it_once lib daily resources
