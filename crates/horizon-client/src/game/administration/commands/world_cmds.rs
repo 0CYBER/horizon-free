@@ -5,7 +5,7 @@ use crate::game::living_attributes::AttributeWrite;
 use crate::game::minecarts::CartHit;
 use crate::game::vehicle_teleport::TeleportMotion;
 use horizon_client::{
-    mobs::{Damage, DamageKind, MobEvent, NamedDamage, Who, finalize},
+    mobs::{Damage, DamageKind, MobEvent, NamedDamage, Who, finalize, spawn_rules},
     text::{self, Text},
 };
 use horizon_core::nbt::Tag;
@@ -2229,7 +2229,6 @@ impl Game<'_> {
         let y = spawn_y - 1;
         let (x, z) = (p[0].floor() as i32, p[1].floor() as i32);
         let name = self.res.facts().get(self.world.block(x, y, z)).name.clone();
-        let liquid = matches!(&*name, "minecraft:water" | "minecraft:lava");
         let teleportable = self
             .res
             .items()
@@ -2244,8 +2243,16 @@ impl Game<'_> {
             .is_some_and(|set| {
                 set.contains(&*name) || set.contains(name.trim_start_matches("minecraft:"))
             });
-        y < max_y && !liquid && teleportable
+        spread_position_safe(&name, y, max_y, teleportable)
     }
+}
+
+/// `SpreadPlayersCommand.Position.isSafe`'s ground test: the spawn is below
+/// `max_y`, the ground is not `liquid()` (water, lava and the bubble column,
+/// `spawn_rules::liquid_block`), and it is in `entities_can_teleport_to`.
+/// A data pack may add a liquid to that tag; vanilla still rejects it.
+fn spread_position_safe(ground: &str, y: i32, max_y: i32, teleportable: bool) -> bool {
+    y < max_y && !spawn_rules::liquid_block(ground) && teleportable
 }
 
 /// A `CommandError` whose message is a translation with component arguments.
@@ -2365,7 +2372,7 @@ mod allay_owner_damage_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{look_at, take_new_reinforcements};
+    use super::{look_at, spread_position_safe, take_new_reinforcements};
     use horizon_client::mobs::{MobEvent, Who};
     use horizon_gameplay::commands::sound::playsound_placement;
 
@@ -2407,6 +2414,20 @@ mod tests {
 
     fn assert_angle(got: f32, want: f32) {
         assert!((got - want).abs() < 1.0e-4, "{got} is not {want}");
+    }
+
+    /// `SpreadPlayersCommand.Position.isSafe` is `y < maxHeight && !liquid() &&
+    /// in entities_can_teleport_to`: even with a liquid in that tag (a data pack
+    /// can put one there; the shipped tag holds none of the three), water, lava
+    /// and a bubble column are unsafe ground, and a solid in the tag is safe.
+    #[test]
+    fn a_liquid_ground_is_unsafe_for_spreadplayers_even_in_the_teleport_tag() {
+        assert!(!spread_position_safe("minecraft:water", 63, 64, true));
+        assert!(!spread_position_safe("minecraft:lava", 63, 64, true));
+        assert!(!spread_position_safe("minecraft:bubble_column", 63, 64, true));
+        assert!(spread_position_safe("minecraft:stone", 63, 64, true));
+        assert!(!spread_position_safe("minecraft:stone", 63, 64, false));
+        assert!(!spread_position_safe("minecraft:stone", 64, 64, true));
     }
 
     /// `Entity.lookAt` wraps the yaw with `Mth.wrapDegrees`, so a target to
