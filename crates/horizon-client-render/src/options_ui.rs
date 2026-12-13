@@ -370,6 +370,7 @@ impl Opt {
                 "options.modelPart.hat",
             ][i],
             Opt::SkinLayers3d => "horizon.options.three_d_skin_layers",
+            Opt::MacosShiftHotbarScrollFix => "horizon.options.macos_shift_hotbar_scroll_fix",
             Opt::MainHand => "options.mainHand",
             Opt::AllowServerListing => "options.allowServerListing",
             Opt::RealmsNotifications => "options.realmsNotifications.button",
@@ -904,6 +905,7 @@ impl Opt {
             } else {
                 "options.off"
             }),
+            Opt::MacosShiftHotbarScrollFix => on_off(s.extras.macos_shift_hotbar_scroll_fix),
             Opt::ToggleAttack => tr(if s.toggle_attack {
                 "options.key.toggle"
             } else {
@@ -1235,6 +1237,9 @@ impl Opt {
             Opt::ToggleCrouch => s.toggle_crouch = !s.toggle_crouch,
             Opt::ToggleSprint => s.toggle_sprint = !s.toggle_sprint,
             Opt::SkinLayers3d => s.extras.three_d_skin_layers = !s.extras.three_d_skin_layers,
+            Opt::MacosShiftHotbarScrollFix => {
+                s.extras.macos_shift_hotbar_scroll_fix = !s.extras.macos_shift_hotbar_scroll_fix
+            }
             Opt::ToggleAttack => s.toggle_attack = !s.toggle_attack,
             Opt::ToggleUse => s.toggle_use = !s.toggle_use,
             Opt::AutoJump => s.auto_jump = !s.auto_jump,
@@ -3091,6 +3096,12 @@ impl OptionsUi {
                 )];
                 let controls = vanilla_control_options();
                 rows.extend(pairs(&controls));
+                // Horizon's macOS-only Shift-scroll fix (MC-266429), after
+                // vanilla's rows and off by default. A whole row: the caption
+                // is long in every language.
+                if cfg!(target_os = "macos") {
+                    rows.push(Row::Big(Opt::MacosShiftHotbarScrollFix));
+                }
                 // Horizon's controller page, after vanilla's rows.
                 rows.push(Row::Buttons(
                     button(
@@ -5218,7 +5229,13 @@ mod tests {
                     }
                     options
                 });
-        assert_eq!(options, vanilla_control_options());
+        let mut expected = vanilla_control_options();
+        // Horizon's macOS-only Shift-scroll fix (MC-266429) follows vanilla's
+        // rows on macOS, off by default.
+        if cfg!(target_os = "macos") {
+            expected.push(Opt::MacosShiftHotbarScrollFix);
+        }
+        assert_eq!(options, expected);
     }
 
     #[test]
@@ -5274,6 +5291,21 @@ mod tests {
         ] {
             assert!(!opt.available(), "{opt:?} still has no reader");
         }
+    }
+
+    #[test]
+    fn macos_shift_hotbar_scroll_fix_option_can_be_switched() {
+        // MC-266429: the hotbar wheel in play reads it, so it stays clickable.
+        assert!(Opt::MacosShiftHotbarScrollFix.available());
+        assert_eq!(
+            Opt::MacosShiftHotbarScrollFix.caption(),
+            "horizon.options.macos_shift_hotbar_scroll_fix"
+        );
+        let mut s = Settings::default();
+        assert!(!s.extras.macos_shift_hotbar_scroll_fix);
+        Opt::MacosShiftHotbarScrollFix.cycle(&mut s, false, [854, 480]);
+        assert!(s.extras.macos_shift_hotbar_scroll_fix);
+        assert!(crate::extras::Extras::parse(&s.extras.serialize()).macos_shift_hotbar_scroll_fix);
     }
 
     #[test]

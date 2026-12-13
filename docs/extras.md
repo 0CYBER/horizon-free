@@ -167,6 +167,17 @@ The game still draws the minimap, for the native mod (`native_minimap` in `nativ
   changes either way. Streaming sounds (music, records) are untouched
   (`sound_engine.rs`, `listener_reserve`). Client-only.
 
+### macOS Shift hotbar scroll fix (`macosShiftHotbarScrollFix`, default off, macOS only)
+- On macOS, holding Shift turns a vertical wheel scroll into a horizontal one
+  with the same sign, and vanilla negates a horizontal-only scroll for the
+  hotbar, so Shift plus the wheel runs backwards (MC-266429).
+- On, while Shift is held on macOS, a horizontal-only wheel scroll keeps its
+  sign for the hotbar and for the spectator menu, which reads the same wheel
+  value in vanilla, so the slot changes in the direction scrolled.
+- Off, the default, the wheel is vanilla's in every case. The switch is on
+  Options, Controls, below vanilla's rows, and the choice is saved in
+  `horizon-extras.txt`.
+
 ### Mouse Tweaks controls (`mouseTweaks`, default off; `mouseTweaksWheel`, default on)
 In the player inventory, chest-like containers (chests, barrels, ender chests,
 shulker boxes, hoppers, dispensers and droppers), furnaces (also blast furnaces

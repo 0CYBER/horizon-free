@@ -1012,6 +1012,9 @@ pub enum Opt {
     Page(usize, usize),
     /// 3D skin layers: the player's outer layer as extruded slabs.
     SkinLayers3d,
+    /// Fix reversed hotbar scrolling with Shift held on macOS (MC-266429):
+    /// the value lives in `extras`, shown on Controls on macOS only.
+    MacosShiftHotbarScrollFix,
     MainHand,
     AllowServerListing,
     RealmsNotifications,

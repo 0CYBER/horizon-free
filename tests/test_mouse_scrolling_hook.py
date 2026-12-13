@@ -30,7 +30,8 @@ mod horizon_client { pub mod mouse { pub use crate::mouse::*; } }
 #[derive(Clone, Copy, PartialEq)] enum Screen { Playing, Other }
 struct Point { x: f64, y: f64 }
 enum MouseScrollDelta { LineDelta(f32, f32), PixelDelta(Point) }
-struct Settings { discrete_scroll: bool, mouse_wheel_sensitivity: f32 }
+struct Extras { macos_shift_hotbar_scroll_fix: bool }
+struct Settings { discrete_scroll: bool, mouse_wheel_sensitivity: f32, extras: Extras }
 struct Player { flying_speed: f32 }
 struct SpectatorGui { active: bool }
 struct Replay { playing: bool }
@@ -43,10 +44,11 @@ struct Game { screen: Screen, overlay: bool, sleeping: Option<()>, player: Optio
     spectator: bool, spectator_gui: SpectatorGui, menu_scrolls: Vec<i32>, replay: Replay,
     calls: Vec<([f64; 2], [i32; 2], [bool; 3], [f32; 2], u32)> }
 impl Game {
+    fn has_shift_down(&self) -> bool { (self.modifiers & 1) != 0 }
     fn new() -> Self { Self { screen: Screen::Playing, overlay: false, sleeping: None,
         player: Some(Player { flying_speed: 0.1 }),
         cancel: false, mouse: mouse::MouseLook::default(), selected: 4,
-        settings: Settings { discrete_scroll: false, mouse_wheel_sensitivity: 1.0 },
+        settings: Settings { discrete_scroll: false, mouse_wheel_sensitivity: 1.0, extras: Extras { macos_shift_hotbar_scroll_fix: false } },
         physical_buttons: HashSet::from([MouseButton::Left, MouseButton::Right]),
         cursor: (10.0, 20.0), modifiers: 5, spectator: false, spectator_gui: SpectatorGui { active: false },
         menu_scrolls: vec![], replay: Replay { playing: false }, calls: vec![] } }
