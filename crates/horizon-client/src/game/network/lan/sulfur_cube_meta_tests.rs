@@ -59,6 +59,15 @@ fn a_sulfur_cube_sends_its_fuse_at_19_and_from_bucket_at_20() {
         meta.contains(&(20, serializer::BOOLEAN, Value::Bool(true))),
         "{meta:?}"
     );
+
+    // A fuse loaded below the -1 default is not the default: it syncs too.
+    let saved = Tag::compound([("fuse", Tag::Int(-50))]);
+    horizon_client::mobs::sulfur_cube::from_nbt(&mut cube, &saved);
+    let (meta, _) = meta_of(&cube);
+    assert!(
+        meta.contains(&(19, serializer::INT, Value::Int(-50))),
+        "{meta:?}"
+    );
 }
 
 /// `TamableAnimal.DATA_FLAGS_ID` (18): clearing the tame flag must send the

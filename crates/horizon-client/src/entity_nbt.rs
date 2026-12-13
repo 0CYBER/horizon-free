@@ -4832,6 +4832,9 @@ mod carrier_inventory_tests;
 mod sulfur_attribute_save_tests;
 
 #[cfg(test)]
+mod sulfur_cube_fuse_save_tests;
+
+#[cfg(test)]
 mod mob_hidden_speed_tests {
     use super::*;
     use crate::mobs::{Species, sensor_scan_tests::kind};

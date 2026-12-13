@@ -199,9 +199,10 @@ pub(super) fn apply(
                 m.extra.size = (*size).clamp(1, 127);
             }
             // SulfurCube.MAX_FUSE: onSyncedDataUpdated copies it into the fuse
-            // the client ticks for swell / white flash (#4548); -1 is not primed.
+            // the client ticks for swell / white flash (#4548), verbatim:
+            // -1 is not primed, and a loaded fuse below -1 stays as saved.
             (Species::SulfurCube, 19, Value::Int(fuse)) => {
-                m.extra.counter2 = (*fuse).max(-1) + 1;
+                m.extra.counter2 = *fuse + 1;
             }
             (Species::SulfurCube, 20, Value::Bool(from_bucket)) => {
                 m.extra.scratch[3] = i32::from(*from_bucket);
@@ -1591,6 +1592,10 @@ mod tests {
         // Last fuse tick: still primed at 0 until the server removes it.
         assert_eq!(fuse(&m), 0);
         apply(&mut m, &[(19, s::INT, Value::Int(-1))]);
+        assert!(!primed(&m));
+        // `onSyncedDataUpdated` copies MAX_FUSE verbatim, below -1 included.
+        apply(&mut m, &[(19, s::INT, Value::Int(-50))]);
+        assert_eq!(fuse(&m), -50);
         assert!(!primed(&m));
         apply(&mut m, &[(20, s::BOOLEAN, Value::Bool(true))]);
         assert!(!primed(&m));
