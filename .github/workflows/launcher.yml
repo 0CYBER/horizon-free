@@ -282,6 +282,7 @@ jobs:
             echo "Changes:"
             echo "- Rebased on the latest upstream, the Horizon launcher $UPSTREAM."
             echo "- Offline play enabled by default, in the window and the CLI: no Microsoft account that owns the game is required to launch."
+            echo "- Minecraft: Java Edition instances (vanilla and Fabric/Quilt/Forge) start without a Microsoft account too: the launcher's offline name plays them with Minecraft's offline UUID, and Mojang's files and the loader download without the owner gate."
             echo "- No Microsoft sign-in plates in the interface."
             echo "- Horizon-Free button in the sidebar, above the Discord button."
             echo "- Launcher self-updates from 0CYBER/horizon-free (tags launcher@X.Y.Z)."
