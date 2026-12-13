@@ -1,0 +1,759 @@
+{
+  "crates": {
+    "cargo-horizon-mod": {
+      "allows": {
+        "clippy::permissions_set_readonly_false": 2
+      },
+      "ignored_tests": 29
+    },
+    "horizon-antidupe": {
+      "ignored_tests": 1,
+      "oversized_files": {
+        "crates/horizon-antidupe/src/fuzz.rs": 2983,
+        "crates/horizon-antidupe/src/ledger.rs": 2430,
+        "crates/horizon-antidupe/src/tests.rs": 4021,
+        "crates/horizon-antidupe/src/wal.rs": 1900
+      }
+    },
+    "horizon-assets": {
+      "allows": {
+        "dead_code": 1
+      },
+      "oversized_files": {
+        "crates/horizon-assets/src/item_model.rs": 2310
+      }
+    },
+    "horizon-bench": {
+      "ignored_tests": 5
+    },
+    "horizon-bots": {
+      "oversized_files": {
+        "crates/horizon-bots/src/main.rs": 2366
+      }
+    },
+    "horizon-chunk-store": {
+      "allows": {
+        "unreachable_patterns": 1
+      },
+      "ignored_tests": 1,
+      "oversized_files": {
+        "crates/horizon-chunk-store/src/tests/sim.rs": 1683
+      }
+    },
+    "horizon-client": {
+      "allows": {
+        "clippy::all": 1,
+        "clippy::approx_constant": 1,
+        "clippy::disallowed_methods": 2,
+        "clippy::enum_variant_names": 1,
+        "clippy::err_expect": 1,
+        "clippy::manual_try_fold": 1,
+        "clippy::needless_borrows_for_generic_args": 4,
+        "clippy::needless_question_mark": 1,
+        "clippy::neg_cmp_op_on_partial_ord": 2,
+        "clippy::option_option": 4,
+        "clippy::result_large_err": 1,
+        "clippy::single_match": 2,
+        "clippy::too_many_arguments": 103,
+        "clippy::too_many_lines": 1,
+        "clippy::type_complexity": 3,
+        "clippy::unit_arg": 1,
+        "clippy::useless_conversion": 1,
+        "dead_code": 96,
+        "deprecated": 10,
+        "unused_mut": 2
+      },
+      "ignored_tests": 5139,
+      "oversized_files": {
+        "crates/horizon-client/examples/probe/mob_ai_probe.rs": 1898,
+        "crates/horizon-client/src/advancements.rs": 2172,
+        "crates/horizon-client/src/advancements/tests.rs": 2071,
+        "crates/horizon-client/src/animate_tick.rs": 2505,
+        "crates/horizon-client/src/api_text.rs": 2012,
+        "crates/horizon-client/src/arrows.rs": 1817,
+        "crates/horizon-client/src/carrier_store.rs": 2075,
+        "crates/horizon-client/src/control.rs": 1643,
+        "crates/horizon-client/src/crafting.rs": 3723,
+        "crates/horizon-client/src/crafting/ingredient/builtin_kinds_tests/families/colour.rs": 1851,
+        "crates/horizon-client/src/crafting/ingredient/builtin_kinds_tests/families/rest.rs": 2150,
+        "crates/horizon-client/src/creative.rs": 2306,
+        "crates/horizon-client/src/entities.rs": 6522,
+        "crates/horizon-client/src/entity_nbt.rs": 4998,
+        "crates/horizon-client/src/entity_nbt/tests.rs": 2278,
+        "crates/horizon-client/src/first_person.rs": 1825,
+        "crates/horizon-client/src/game.rs": 12999,
+        "crates/horizon-client/src/game/administration/command_blocks.rs": 1621,
+        "crates/horizon-client/src/game/administration/commands/data.rs": 3070,
+        "crates/horizon-client/src/game/administration/commands/execute.rs": 1950,
+        "crates/horizon-client/src/game/administration/commands/item_predicate.rs": 3459,
+        "crates/horizon-client/src/game/administration/commands/items.rs": 3363,
+        "crates/horizon-client/src/game/administration/commands/mod.rs": 6036,
+        "crates/horizon-client/src/game/administration/commands/terrain_cmds.rs": 1583,
+        "crates/horizon-client/src/game/administration/commands/world_cmds.rs": 3023,
+        "crates/horizon-client/src/game/administration/functions.rs": 4271,
+        "crates/horizon-client/src/game/administration/game_tests.rs": 2294,
+        "crates/horizon-client/src/game/blocks/block_entity_ticks.rs": 2049,
+        "crates/horizon-client/src/game/blocks/dispenser.rs": 3803,
+        "crates/horizon-client/src/game/blocks/machines/mod.rs": 4846,
+        "crates/horizon-client/src/game/blocks/maps/mod.rs": 2240,
+        "crates/horizon-client/src/game/blocks/nether_portal.rs": 3086,
+        "crates/horizon-client/src/game/blocks/piston_push.rs": 2561,
+        "crates/horizon-client/src/game/blocks/sculk.rs": 4024,
+        "crates/horizon-client/src/game/blocks/spill.rs": 2291,
+        "crates/horizon-client/src/game/blocks/stations.rs": 3522,
+        "crates/horizon-client/src/game/creatures/mob_islands.rs": 2502,
+        "crates/horizon-client/src/game/entities/armor_stands.rs": 4332,
+        "crates/horizon-client/src/game/entities/boats/mod.rs": 2325,
+        "crates/horizon-client/src/game/entities/entity.rs": 3261,
+        "crates/horizon-client/src/game/entities/explosion.rs": 3447,
+        "crates/horizon-client/src/game/entities/frames.rs": 1642,
+        "crates/horizon-client/src/game/entities/general.rs": 1722,
+        "crates/horizon-client/src/game/entities/leads.rs": 1702,
+        "crates/horizon-client/src/game/entities/lightning.rs": 1522,
+        "crates/horizon-client/src/game/entities/minecarts.rs": 3755,
+        "crates/horizon-client/src/game/entities/passengers.rs": 2717,
+        "crates/horizon-client/src/game/entities/tnt.rs": 2411,
+        "crates/horizon-client/src/game/interface/advancements/mod.rs": 4214,
+        "crates/horizon-client/src/game/interface/books.rs": 2661,
+        "crates/horizon-client/src/game/interface/chat.rs": 3430,
+        "crates/horizon-client/src/game/interface/debug_keys.rs": 1530,
+        "crates/horizon-client/src/game/interface/dedicated/mod.rs": 4816,
+        "crates/horizon-client/src/game/interface/dialogs.rs": 1538,
+        "crates/horizon-client/src/game/interface/dispense_fixture.rs": 1690,
+        "crates/horizon-client/src/game/interface/item_draw.rs": 1705,
+        "crates/horizon-client/src/game/interface/pad_menu.rs": 2617,
+        "crates/horizon-client/src/game/interface/perspective.rs": 2426,
+        "crates/horizon-client/src/game/interface/scoreboard/mod.rs": 1503,
+        "crates/horizon-client/src/game/interface/shader_packs.rs": 1720,
+        "crates/horizon-client/src/game/interface/startup_menu.rs": 2127,
+        "crates/horizon-client/src/game/items/enchant_effects.rs": 2222,
+        "crates/horizon-client/src/game/items/fishing.rs": 2852,
+        "crates/horizon-client/src/game/items/item_entities.rs": 1561,
+        "crates/horizon-client/src/game/items/item_use.rs": 1764,
+        "crates/horizon-client/src/game/items/potions.rs": 4991,
+        "crates/horizon-client/src/game/items/recipe_book.rs": 2527,
+        "crates/horizon-client/src/game/items/trident.rs": 1586,
+        "crates/horizon-client/src/game/mobs/creatures/mod.rs": 11559,
+        "crates/horizon-client/src/game/mobs/dragon.rs": 5458,
+        "crates/horizon-client/src/game/mobs/dragon/tests.rs": 1746,
+        "crates/horizon-client/src/game/mobs/mounts.rs": 2620,
+        "crates/horizon-client/src/game/mobs/natural_spawning.rs": 3677,
+        "crates/horizon-client/src/game/mobs/raids/mod.rs": 1683,
+        "crates/horizon-client/src/game/modding/api_values.rs": 2118,
+        "crates/horizon-client/src/game/modding/mods/mod.rs": 3459,
+        "crates/horizon-client/src/game/modding/native_block_entity_draw.rs": 3182,
+        "crates/horizon-client/src/game/modding/native_block_entity_refs.rs": 1826,
+        "crates/horizon-client/src/game/modding/native_config_files.rs": 1596,
+        "crates/horizon-client/src/game/modding/native_entity_refs.rs": 5171,
+        "crates/horizon-client/src/game/modding/native_entity_riding.rs": 1873,
+        "crates/horizon-client/src/game/modding/native_entity_state.rs": 1637,
+        "crates/horizon-client/src/game/modding/native_guest_turn_tests.rs": 2045,
+        "crates/horizon-client/src/game/modding/native_item_places.rs": 2802,
+        "crates/horizon-client/src/game/modding/native_level_refs.rs": 4090,
+        "crates/horizon-client/src/game/modding/native_living_flags.rs": 1516,
+        "crates/horizon-client/src/game/modding/native_living_refs.rs": 3149,
+        "crates/horizon-client/src/game/modding/native_mob_refs.rs": 1969,
+        "crates/horizon-client/src/game/modding/native_replay_tests.rs": 2218,
+        "crates/horizon-client/src/game/modding/native_server.rs": 6998,
+        "crates/horizon-client/src/game/native_hooks/base.rs": 5215,
+        "crates/horizon-client/src/game/native_hooks/shared.rs": 6207,
+        "crates/horizon-client/src/game/network/lan/mod.rs": 7216,
+        "crates/horizon-client/src/game/network/lan_actions/hub_click.rs": 2196,
+        "crates/horizon-client/src/game/network/lan_actions/interaction.rs": 2773,
+        "crates/horizon-client/src/game/network/lan_actions/provenance_fuzz.rs": 2823,
+        "crates/horizon-client/src/game/network/lan_actions/shared.rs": 3503,
+        "crates/horizon-client/src/game/network/lan_crafting.rs": 3068,
+        "crates/horizon-client/src/game/network/lan_entities.rs": 1835,
+        "crates/horizon-client/src/game/network/lan_screen.rs": 2392,
+        "crates/horizon-client/src/game/network/lan_stations.rs": 1598,
+        "crates/horizon-client/src/game/network/lan_vehicles.rs": 2357,
+        "crates/horizon-client/src/game/network/prediction_packets_tests.rs": 1569,
+        "crates/horizon-client/src/game/network/remote/apply_packet.rs": 2197,
+        "crates/horizon-client/src/game/network/remote/interaction_event_tests.rs": 1897,
+        "crates/horizon-client/src/game/network/remote/mod.rs": 2708,
+        "crates/horizon-client/src/game/network/remote/tests.rs": 6369,
+        "crates/horizon-client/src/game/network/remote_mob_data.rs": 1691,
+        "crates/horizon-client/src/game/network/remote_projectiles.rs": 1575,
+        "crates/horizon-client/src/game/network/remote_vehicles.rs": 1565,
+        "crates/horizon-client/src/game/runtime/agent/mod.rs": 2538,
+        "crates/horizon-client/src/game/runtime/control.rs": 2415,
+        "crates/horizon-client/src/game/runtime/export.rs": 2824,
+        "crates/horizon-client/src/game/runtime/repro.rs": 1991,
+        "crates/horizon-client/src/game/runtime/transactions.rs": 2834,
+        "crates/horizon-client/src/game/world/carrier_transfers.rs": 2530,
+        "crates/horizon-client/src/game/world/end.rs": 2266,
+        "crates/horizon-client/src/game/world/integrated.rs": 2315,
+        "crates/horizon-client/src/game/world/levels.rs": 3554,
+        "crates/horizon-client/src/game/world/persist.rs": 5607,
+        "crates/horizon-client/src/game/world/server_travel.rs": 2941,
+        "crates/horizon-client/src/game/world/world_loading.rs": 2451,
+        "crates/horizon-client/src/health.rs": 2879,
+        "crates/horizon-client/src/item_render.rs": 3701,
+        "crates/horizon-client/src/item_sync.rs": 3851,
+        "crates/horizon-client/src/item_tooltip.rs": 3405,
+        "crates/horizon-client/src/join_seq.rs": 2515,
+        "crates/horizon-client/src/lan/advancements.rs": 2104,
+        "crates/horizon-client/src/lan/arrivals.rs": 3710,
+        "crates/horizon-client/src/lan/chunks.rs": 3881,
+        "crates/horizon-client/src/lan/conn.rs": 6628,
+        "crates/horizon-client/src/lan/data.rs": 1891,
+        "crates/horizon-client/src/lan/entity.rs": 3600,
+        "crates/horizon-client/src/lan/guest.rs": 3952,
+        "crates/horizon-client/src/lan/guest_list.rs": 1826,
+        "crates/horizon-client/src/lan/hub.rs": 7159,
+        "crates/horizon-client/src/lan/hub/tests.rs": 4468,
+        "crates/horizon-client/src/lan/hub/tests/anticheat_stream_tests/recorder_fidelity.rs": 1561,
+        "crates/horizon-client/src/lan/menu.rs": 3402,
+        "crates/horizon-client/src/lan/mod.rs": 3435,
+        "crates/horizon-client/src/lan/playerdata/tests.rs": 1679,
+        "crates/horizon-client/src/lan/prediction.rs": 3592,
+        "crates/horizon-client/src/lan/prediction/tests/fuzz.rs": 1694,
+        "crates/horizon-client/src/lan/recorder.rs": 1717,
+        "crates/horizon-client/src/lan/waypoints.rs": 1968,
+        "crates/horizon-client/src/lod_net/server.rs": 1980,
+        "crates/horizon-client/src/menu.rs": 5785,
+        "crates/horizon-client/src/mobs.rs": 7770,
+        "crates/horizon-client/src/mobs/ai.rs": 9008,
+        "crates/horizon-client/src/mobs/anim.rs": 2049,
+        "crates/horizon-client/src/mobs/animal_brain.rs": 3263,
+        "crates/horizon-client/src/mobs/aquatic.rs": 1888,
+        "crates/horizon-client/src/mobs/bee.rs": 1591,
+        "crates/horizon-client/src/mobs/cem.rs": 1968,
+        "crates/horizon-client/src/mobs/equine.rs": 2194,
+        "crates/horizon-client/src/mobs/finalize.rs": 3112,
+        "crates/horizon-client/src/mobs/fox.rs": 2632,
+        "crates/horizon-client/src/mobs/frog.rs": 1517,
+        "crates/horizon-client/src/mobs/goals.rs": 4506,
+        "crates/horizon-client/src/mobs/living.rs": 4232,
+        "crates/horizon-client/src/mobs/monster_brain.rs": 1677,
+        "crates/horizon-client/src/mobs/path.rs": 2768,
+        "crates/horizon-client/src/mobs/piglin.rs": 4633,
+        "crates/horizon-client/src/mobs/render.rs": 5836,
+        "crates/horizon-client/src/mobs/riders.rs": 1704,
+        "crates/horizon-client/src/mobs/shulker.rs": 1632,
+        "crates/horizon-client/src/mobs/spawn_selection.rs": 2129,
+        "crates/horizon-client/src/mobs/species.rs": 1797,
+        "crates/horizon-client/src/mobs/sulfur_cube.rs": 2235,
+        "crates/horizon-client/src/mobs/tame.rs": 3591,
+        "crates/horizon-client/src/mobs/undead.rs": 2093,
+        "crates/horizon-client/src/mobs/villager.rs": 1978,
+        "crates/horizon-client/src/mobs/villager_brain.rs": 4727,
+        "crates/horizon-client/src/mobs/warden_brain.rs": 1777,
+        "crates/horizon-client/src/mod_content.rs": 3844,
+        "crates/horizon-client/src/mod_content_tests.rs": 4674,
+        "crates/horizon-client/src/motion.rs": 3822,
+        "crates/horizon-client/src/motion/tests.rs": 3994,
+        "crates/horizon-client/src/multiplayer.rs": 3596,
+        "crates/horizon-client/src/net.rs": 5591,
+        "crates/horizon-client/src/projectiles.rs": 3869,
+        "crates/horizon-client/src/raid.rs": 1865,
+        "crates/horizon-client/src/realms.rs": 11712,
+        "crates/horizon-client/src/realms/client.rs": 2780,
+        "crates/horizon-client/src/save.rs": 6686,
+        "crates/horizon-client/src/save/tests.rs": 5509,
+        "crates/horizon-client/src/screen_narrator.rs": 1535,
+        "crates/horizon-client/src/stations.rs": 2558,
+        "crates/horizon-client/src/studio/mcpr.rs": 2181,
+        "crates/horizon-client/src/ticket_levels.rs": 2086,
+        "crates/horizon-client/src/title.rs": 4558,
+        "crates/horizon-client/src/title/tests.rs": 3272,
+        "crates/horizon-client/src/vanillagen.rs": 1574,
+        "crates/horizon-client/tests/lan_bot.rs": 2402
+      },
+      "paint_only_buttons": 1
+    },
+    "horizon-client-core": {
+      "ignored_tests": 3,
+      "oversized_files": {
+        "crates/horizon-client-core/src/lang.rs": 1819,
+        "crates/horizon-client-core/src/scoreboard.rs": 1795,
+        "crates/horizon-client-core/src/text.rs": 2175
+      }
+    },
+    "horizon-client-gameplay": {
+      "oversized_files": {
+        "crates/horizon-client-gameplay/src/occlusion_culling.rs": 2199
+      }
+    },
+    "horizon-client-input": {
+      "oversized_files": {
+        "crates/horizon-client-input/src/gamepad.rs": 3193
+      }
+    },
+    "horizon-client-render": {
+      "allows": {
+        "clippy::disallowed_methods": 2,
+        "clippy::large_enum_variant": 1,
+        "clippy::new_without_default": 1,
+        "clippy::only_used_in_recursion": 1,
+        "clippy::too_many_arguments": 90,
+        "clippy::too_many_lines": 3,
+        "clippy::type_complexity": 5,
+        "dead_code": 25,
+        "unused_imports": 1
+      },
+      "ignored_tests": 147,
+      "oversized_files": {
+        "crates/horizon-client-render/src/audio.rs": 3113,
+        "crates/horizon-client-render/src/audio/tests.rs": 1720,
+        "crates/horizon-client-render/src/block_entities.rs": 2436,
+        "crates/horizon-client-render/src/block_entity_render.rs": 5559,
+        "crates/horizon-client-render/src/block_entity_render_tests.rs": 2584,
+        "crates/horizon-client-render/src/chat.rs": 2407,
+        "crates/horizon-client-render/src/chat_tests.rs": 1618,
+        "crates/horizon-client-render/src/chunk.rs": 1880,
+        "crates/horizon-client-render/src/chunk_map.rs": 1501,
+        "crates/horizon-client-render/src/containers.rs": 1509,
+        "crates/horizon-client-render/src/crash.rs": 1804,
+        "crates/horizon-client-render/src/datapack.rs": 3091,
+        "crates/horizon-client-render/src/environment.rs": 1972,
+        "crates/horizon-client-render/src/font.rs": 2363,
+        "crates/horizon-client-render/src/font/tests.rs": 2248,
+        "crates/horizon-client-render/src/gfx.rs": 18730,
+        "crates/horizon-client-render/src/gfx/arena.rs": 2419,
+        "crates/horizon-client-render/src/gfx/cull.rs": 2549,
+        "crates/horizon-client-render/src/gfx/flat.rs": 2213,
+        "crates/horizon-client-render/src/gfx/gpu_culling.rs": 4055,
+        "crates/horizon-client-render/src/gfx/hdr.rs": 2479,
+        "crates/horizon-client-render/src/gfx/hdr_written_tests.rs": 1730,
+        "crates/horizon-client-render/src/gfx/mesh_autotune.rs": 1536,
+        "crates/horizon-client-render/src/gfx/mesh_shader.rs": 4027,
+        "crates/horizon-client-render/src/gfx/native_kept_tests.rs": 1712,
+        "crates/horizon-client-render/src/gfx/native_material.rs": 2728,
+        "crates/horizon-client-render/src/gfx/native_pack.rs": 2084,
+        "crates/horizon-client-render/src/gfx/native_post.rs": 4160,
+        "crates/horizon-client-render/src/gfx/occlusion/tests.rs": 1839,
+        "crates/horizon-client-render/src/gfx/oit.rs": 1625,
+        "crates/horizon-client-render/src/gfx/pack_entities.rs": 2031,
+        "crates/horizon-client-render/src/gfx/pack_post.rs": 6962,
+        "crates/horizon-client-render/src/gfx/pack_timing.rs": 1962,
+        "crates/horizon-client-render/src/gfx/pack_uniforms.rs": 3070,
+        "crates/horizon-client-render/src/gfx/rt/scene.rs": 2098,
+        "crates/horizon-client-render/src/graphics.rs": 2092,
+        "crates/horizon-client-render/src/graphics_ui.rs": 3430,
+        "crates/horizon-client-render/src/hud.rs": 7935,
+        "crates/horizon-client-render/src/hud_layout.rs": 1837,
+        "crates/horizon-client-render/src/hud_overlays.rs": 1728,
+        "crates/horizon-client-render/src/light.rs": 4259,
+        "crates/horizon-client-render/src/lod.rs": 9583,
+        "crates/horizon-client-render/src/lod/mesh.rs": 2283,
+        "crates/horizon-client-render/src/mesher.rs": 3712,
+        "crates/horizon-client-render/src/mesher/meshlet.rs": 1551,
+        "crates/horizon-client-render/src/mesher/sides.rs": 2530,
+        "crates/horizon-client-render/src/mesher/source_tests.rs": 1509,
+        "crates/horizon-client-render/src/models/catalog.rs": 1545,
+        "crates/horizon-client-render/src/mods_screen.rs": 1777,
+        "crates/horizon-client-render/src/options_ui.rs": 9217,
+        "crates/horizon-client-render/src/pack_screen.rs": 2604,
+        "crates/horizon-client-render/src/packs.rs": 3187,
+        "crates/horizon-client-render/src/particles.rs": 5340,
+        "crates/horizon-client-render/src/particles/polytone.rs": 1614,
+        "crates/horizon-client-render/src/particles/tests.rs": 1724,
+        "crates/horizon-client-render/src/post_chain.rs": 2678,
+        "crates/horizon-client-render/src/pvp.rs": 1835,
+        "crates/horizon-client-render/src/radial_overlay.rs": 1772,
+        "crates/horizon-client-render/src/screen_draw.rs": 1577,
+        "crates/horizon-client-render/src/settings.rs": 1537,
+        "crates/horizon-client-render/src/settings_shell.rs": 2941,
+        "crates/horizon-client-render/src/skins.rs": 3450,
+        "crates/horizon-client-render/src/sound_engine.rs": 2508,
+        "crates/horizon-client-render/src/split_ui.rs": 1670,
+        "crates/horizon-client-render/src/sprites.rs": 2943,
+        "crates/horizon-client-render/src/streaming.rs": 7128,
+        "crates/horizon-client-render/src/tfr/passes.rs": 1601,
+        "crates/horizon-client-render/src/ui.rs": 3163,
+        "crates/horizon-client-render/src/widgets.rs": 1581
+      }
+    },
+    "horizon-command": {
+      "ignored_tests": 1,
+      "oversized_files": {
+        "crates/horizon-command/src/args.rs": 2215,
+        "crates/horizon-command/src/item.rs": 2521,
+        "crates/horizon-command/src/lib.rs": 1537,
+        "crates/horizon-command/src/tests.rs": 2043
+      }
+    },
+    "horizon-core": {
+      "allows": {
+        "clippy::approx_constant": 3,
+        "clippy::chunks_exact_to_as_chunks": 1,
+        "clippy::eq_op": 5,
+        "clippy::excessive_precision": 3,
+        "clippy::manual_is_multiple_of": 1,
+        "clippy::too_many_arguments": 6,
+        "clippy::wrong_self_convention": 1
+      },
+      "ignored_tests": 10,
+      "oversized_files": {
+        "crates/horizon-core/src/density/spline.rs": 1754,
+        "crates/horizon-core/src/geometry/shape.rs": 1780,
+        "crates/horizon-core/src/nbt.rs": 2160,
+        "crates/horizon-core/src/noise/perlin.rs": 2625
+      }
+    },
+    "horizon-friends": {
+      "allows": {
+        "clippy::too_many_arguments": 1
+      },
+      "ignored_tests": 16
+    },
+    "horizon-game": {
+      "ignored_tests": 8
+    },
+    "horizon-gameplay": {
+      "allows": {
+        "clippy::too_many_arguments": 1,
+        "dead_code": 1
+      }
+    },
+    "horizon-items": {
+      "allows": {
+        "clippy::too_many_arguments": 2,
+        "non_camel_case_types": 1
+      },
+      "ignored_tests": 3,
+      "oversized_files": {
+        "crates/horizon-items/src/enchant.rs": 3011,
+        "crates/horizon-items/src/item_data.rs": 5154,
+        "crates/horizon-items/src/items.rs": 6325
+      }
+    },
+    "horizon-mod-api": {
+      "allows": {
+        "clippy::all": 1,
+        "dead_code": 2,
+        "non_snake_case": 1,
+        "unsafe_code": 9,
+        "unused": 1,
+        "unused_imports": 1
+      },
+      "ignored_tests": 9,
+      "oversized_files": {
+        "crates/horizon-mod-api/src/parts/items.rs": 2055
+      }
+    },
+    "horizon-mod-api-gen": {
+      "allows": {
+        "clippy::all": 3,
+        "dead_code": 6,
+        "non_camel_case_types": 5,
+        "non_snake_case": 3,
+        "unsafe_code": 1,
+        "unused_braces": 1,
+        "unused_imports": 3,
+        "unused_macros": 1,
+        "unused_mut": 2,
+        "unused_parens": 1,
+        "unused_variables": 1
+      },
+      "ignored_tests": 62,
+      "oversized_files": {
+        "crates/horizon-mod-api-gen/src/dispatch.rs": 2550,
+        "crates/horizon-mod-api-gen/src/host.rs": 1646,
+        "crates/horizon-mod-api-gen/src/internals.rs": 2824,
+        "crates/horizon-mod-api-gen/src/patch.rs": 3005,
+        "crates/horizon-mod-api-gen/src/replace.rs": 1994,
+        "crates/horizon-mod-api-gen/src/surface/mod.rs": 1568,
+        "crates/horizon-mod-api-gen/src/wire/mod.rs": 1584
+      }
+    },
+    "horizon-mod-api-macros": {
+      "allows": {
+        "unreachable_patterns": 1,
+        "unused_variables": 2
+      }
+    },
+    "horizon-mod-dimension-game": {
+      "ignored_tests": 4
+    },
+    "horizon-mod-host": {
+      "allows": {
+        "dead_code": 1,
+        "unsafe_code": 1
+      }
+    },
+    "horizon-mod-package": {
+      "ignored_tests": 48,
+      "oversized_files": {
+        "crates/horizon-mod-package/src/content.rs": 4412,
+        "crates/horizon-mod-package/src/manifest.rs": 2431
+      }
+    },
+    "horizon-mod-registry": {
+      "oversized_files": {
+        "crates/horizon-mod-registry/src/lib.rs": 1831,
+        "crates/horizon-mod-registry/tests/submit.rs": 1613
+      }
+    },
+    "horizon-mod-runtime": {
+      "oversized_files": {
+        "crates/horizon-mod-runtime/src/attachments.rs": 1927
+      }
+    },
+    "horizon-mod-surface": {
+      "allows": {
+        "clippy::type_complexity": 3
+      },
+      "oversized_files": {
+        "crates/horizon-mod-surface/src/uses.rs": 2828,
+        "crates/horizon-mod-surface/src/uses_tests.rs": 2462
+      }
+    },
+    "horizon-mod-vocab": {
+      "allows": {
+        "clippy::enum_variant_names": 1,
+        "clippy::new_ret_no_self": 1,
+        "clippy::option_option": 1,
+        "clippy::type_complexity": 1,
+        "dead_code": 27,
+        "missing_docs": 3,
+        "non_camel_case_types": 1,
+        "non_snake_case": 1,
+        "unreachable_patterns": 7,
+        "unsafe_code": 1,
+        "unused_imports": 38,
+        "unused_macros": 1,
+        "unused_variables": 65
+      },
+      "ignored_tests": 3,
+      "oversized_files": {
+        "crates/horizon-mod-vocab/src/client/types.rs": 1507,
+        "crates/horizon-mod-vocab/src/entity/types.rs": 1871,
+        "crates/horizon-mod-vocab/src/hooks/notes.rs": 3147,
+        "crates/horizon-mod-vocab/src/host/levels.rs": 2036,
+        "crates/horizon-mod-vocab/src/host/players.rs": 1944,
+        "crates/horizon-mod-vocab/src/text/mod.rs": 1586,
+        "crates/horizon-mod-vocab/src/wire/mod.rs": 1693,
+        "crates/horizon-mod-vocab/src/wire/wire_types.rs": 1823,
+        "crates/horizon-mod-vocab/src/world/types.rs": 1952
+      }
+    },
+    "horizon-mod-wasm": {
+      "allows": {
+        "clippy::all": 9,
+        "dead_code": 14,
+        "unreachable_code": 1,
+        "unreachable_patterns": 8,
+        "unsafe_op_in_unsafe_fn": 2,
+        "unused": 1,
+        "unused_comparisons": 8,
+        "unused_mut": 2,
+        "unused_variables": 2
+      },
+      "ignored_tests": 27,
+      "oversized_files": {
+        "crates/horizon-mod-wasm/src/runtime.rs": 1524,
+        "crates/horizon-mod-wasm/src/runtime_tests.rs": 2410,
+        "crates/horizon-mod-wasm/tests/fixture/src/strict_math_vectors.rs": 2227,
+        "crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback.rs": 2389
+      }
+    },
+    "horizon-narrator": {
+      "allows": {
+        "deprecated": 1,
+        "unreachable_code": 1
+      }
+    },
+    "horizon-optifine": {
+      "ignored_tests": 1
+    },
+    "horizon-perf": {
+      "allows": {
+        "dead_code": 3
+      },
+      "ignored_tests": 9
+    },
+    "horizon-perf-format": {
+      "allows": {
+        "clippy::all": 1,
+        "dead_code": 1
+      },
+      "ignored_tests": 1
+    },
+    "horizon-perf-share": {
+      "ignored_tests": 8
+    },
+    "horizon-port-pack": {
+      "ignored_tests": 3,
+      "oversized_files": {
+        "crates/horizon-port-pack/src/carry.rs": 4269,
+        "crates/horizon-port-pack/src/worldgen.rs": 1715
+      }
+    },
+    "horizon-prepare": {
+      "allows": {
+        "clippy::too_many_arguments": 4
+      },
+      "ignored_tests": 16,
+      "oversized_files": {
+        "crates/horizon-prepare/src/artifacts.rs": 2666,
+        "crates/horizon-prepare/src/lib.rs": 2009
+      }
+    },
+    "horizon-protocol": {
+      "allows": {
+        "dead_code": 1,
+        "deprecated": 1,
+        "missing_docs": 1,
+        "unsafe_code": 1,
+        "unused_variables": 3
+      },
+      "ignored_tests": 19,
+      "oversized_files": {
+        "crates/horizon-protocol/src/adapter/client_session.rs": 4336,
+        "crates/horizon-protocol/src/adapter/translate.rs": 3229,
+        "crates/horizon-protocol/src/connection.rs": 1804,
+        "crates/horizon-protocol/src/item.rs": 2425,
+        "crates/horizon-protocol/src/packets/play.rs": 1969,
+        "crates/horizon-protocol/src/packets/play/tests.rs": 1692
+      }
+    },
+    "horizon-relay": {
+      "ignored_tests": 24
+    },
+    "horizon-release-sign": {
+      "allows": {
+        "clippy::permissions_set_readonly_false": 1
+      },
+      "ignored_tests": 9
+    },
+    "horizon-server": {
+      "allows": {
+        "deprecated": 1
+      },
+      "ignored_tests": 57,
+      "oversized_files": {
+        "crates/horizon-server/src/api.rs": 2157,
+        "crates/horizon-server/src/management_methods.rs": 1558,
+        "crates/horizon-server/src/supervisor.rs": 1722,
+        "crates/horizon-server/src/update.rs": 1737
+      }
+    },
+    "horizon-server-files": {
+      "allows": {
+        "clippy::too_many_arguments": 1
+      }
+    },
+    "horizon-server-launch": {
+      "oversized_files": {
+        "crates/horizon-server-launch/src/config.rs": 2344
+      }
+    },
+    "horizon-shader-api": {
+      "allows": {
+        "clippy::too_many_arguments": 1
+      },
+      "ignored_tests": 5,
+      "oversized_files": {
+        "crates/horizon-shader-api/src/check.rs": 1829,
+        "crates/horizon-shader-api/src/manifest.rs": 2012,
+        "crates/horizon-shader-api/src/stages.rs": 2624,
+        "crates/horizon-shader-api/tests/it/check.rs": 2197
+      }
+    },
+    "horizon-shaders": {
+      "allows": {
+        "clippy::type_complexity": 1
+      },
+      "ignored_tests": 7,
+      "oversized_files": {
+        "crates/horizon-shaders/src/custom.rs": 1747,
+        "crates/horizon-shaders/src/post.rs": 3831,
+        "crates/horizon-shaders/src/translate/mod.rs": 4246
+      }
+    },
+    "horizon-simd": {
+      "allows": {
+        "clippy::match_single_binding": 1,
+        "non_camel_case_types": 1,
+        "unsafe_code": 3
+      }
+    },
+    "horizon-system": {
+      "ignored_tests": 3
+    },
+    "horizon-telemetry": {
+      "ignored_tests": 11
+    },
+    "horizon-theme": {
+      "allows": {
+        "clippy::excessive_precision": 2
+      }
+    },
+    "horizon-threads": {
+      "allows": {
+        "clippy::missing_safety_doc": 1,
+        "deprecated": 1
+      },
+      "ignored_tests": 6,
+      "oversized_files": {
+        "crates/horizon-threads/src/jobs.rs": 1557,
+        "crates/horizon-threads/src/lib.rs": 1729
+      }
+    },
+    "horizon-world": {
+      "allows": {
+        "clippy::if_same_then_else": 1,
+        "clippy::neg_cmp_op_on_partial_ord": 1,
+        "clippy::option_option": 4,
+        "clippy::too_many_arguments": 52,
+        "dead_code": 3
+      },
+      "ignored_tests": 262,
+      "oversized_files": {
+        "crates/horizon-world/src/block_survival.rs": 2546,
+        "crates/horizon-world/src/datafix/files.rs": 2654,
+        "crates/horizon-world/src/datafix/fixes_cliffs.rs": 1623,
+        "crates/horizon-world/src/datafix/fixes_mid.rs": 1815,
+        "crates/horizon-world/src/level/data/cache.rs": 1554,
+        "crates/horizon-world/src/level/mod.rs": 2207,
+        "crates/horizon-world/src/level/place.rs": 1927,
+        "crates/horizon-world/src/level/redstone.rs": 1667,
+        "crates/horizon-world/src/level/tests.rs": 5672,
+        "crates/horizon-world/src/level/tests/redstone.rs": 1699,
+        "crates/horizon-world/src/level/tick.rs": 2264,
+        "crates/horizon-world/src/loot.rs": 5344,
+        "crates/horizon-world/src/region.rs": 2593,
+        "crates/horizon-world/src/worldgen/generator.rs": 8326,
+        "crates/horizon-world/src/worldgen/generator_decoration.rs": 2066,
+        "crates/horizon-world/src/worldgen/generator_structures.rs": 2662,
+        "crates/horizon-world/src/worldgen/material_condition/rule.rs": 1550,
+        "crates/horizon-world/src/worldgen/structure/jigsaw.rs": 1719,
+        "crates/horizon-world/src/worldgen/structure/monument.rs": 1859,
+        "crates/horizon-world/src/worldgen/structure/processor.rs": 2358,
+        "crates/horizon-world/src/worldgen/structure/start.rs": 2683
+      }
+    },
+    "launcher": {
+      "allows": {
+        "clippy::too_many_arguments": 11,
+        "dead_code": 3,
+        "unused_mut": 1
+      },
+      "ignored_tests": 33,
+      "oversized_files": {
+        "launcher/scenery/src/scene.rs": 1696,
+        "launcher/src/account.rs": 2957,
+        "launcher/src/account/tests.rs": 3143,
+        "launcher/src/backend.rs": 9342,
+        "launcher/src/browser/horizon/tests.rs": 2243,
+        "launcher/src/cli.rs": 4346,
+        "launcher/src/glass_home.rs": 1529,
+        "launcher/src/glass_ui.rs": 1835,
+        "launcher/src/mods_page.rs": 2989,
+        "launcher/src/native_mods.rs": 6520,
+        "launcher/src/native_mods/prebuilt.rs": 1690,
+        "launcher/src/rust_toolchain.rs": 1964,
+        "launcher/src/servers_page.rs": 3561,
+        "launcher/src/storage/inventory.rs": 1563,
+        "launcher/src/update_handoff.rs": 1598,
+        "launcher/src/wardrobe_page.rs": 1615
+      }
+    },
+    "xtask": {
+      "ignored_tests": 4
+    }
+  },
+  "max_file_lines": 1500
+}
