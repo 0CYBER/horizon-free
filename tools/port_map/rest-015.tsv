@@ -146,10 +146,10 @@ SetPlayerIdleTimeoutCommand.register	port	crates/horizon-client/src/game/adminis
 SetPlayerIdleTimeoutCommand.setIdleTimeout	port	crates/horizon-gameplay/src/commands/profiles.rs::setidle_timeout	the minutes go to the live sweep and to server.properties; the reply names them, or says the timeout is off, and the result is the minute count
 SetSpawnCommand.setSpawn	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_spawnpoint	forced spawn per target, overworld spawn or respawn anchor by dimension
 SetWorldSpawnCommand.setSpawn	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_setworldspawn	world spawn with angle and the fallback respawn update
-SpawnArmorTrimsCommand.register	missing		minor: no /spawn_armor_trims literal (test command for trim patterns)
-SpawnArmorTrimsCommand.spawnArmorTrim	missing		minor: no armor stands are spawned for trim patterns
-SpawnArmorTrimsCommand.spawnArmorTrims	missing		minor: no armor stands are spawned for trim patterns
-SpawnArmorTrimsCommand.findEquippableItemsWithAssets	missing		minor: no scan of equippable armor items for trims
+SpawnArmorTrimsCommand.register	port	crates/horizon-command/src/vanilla.rs::registered_with_features	spawn_armor_trims literal (dev builds, LEVEL_GAMEMASTERS) with *_lag_my_game and a trim_pattern <pattern>
+SpawnArmorTrimsCommand.spawnArmorTrim	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spawn_armor_trims	one pattern: its material plane of stands around the executing player; an unregistered pattern fails with Invalid pattern before anything spawns
+SpawnArmorTrimsCommand.spawnArmorTrims	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spawn_armor_trims	grid sorted by vanilla's pattern/material orders (unknown entries first), first item's stands named in the material's colour; gap: pattern/material lists and descriptions are read from the resources' data folders, not the server registries, so a world datapack's own trim entries are not spawned
+SpawnArmorTrimsCommand.findEquippableItemsWithAssets	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spawn_armor_trims	items with a humanoid-armor equippable slot and an equipment asset, in item registry order
 SpreadPlayersCommand.spreadPlayers	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	spreads targets around the centre with spread distance, max range and max height
 SpreadPlayersCommand.getNumberOfTeams	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	team count via team_of in respectTeams mode
 SpreadPlayersCommand.spreadPositions	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	collision loop with the 10000-iteration cap, clamp and safe-spot check

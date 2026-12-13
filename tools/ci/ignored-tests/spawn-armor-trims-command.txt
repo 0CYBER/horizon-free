@@ -1,0 +1,5 @@
+horizon-client game::commands::world_cmds::spawn_armor_trims_command_tests::one_pattern_spawns_the_material_grid lib daily resources
+horizon-client game::commands::world_cmds::spawn_armor_trims_command_tests::lag_my_game_spawns_every_pattern_and_material lib daily resources
+horizon-client game::commands::world_cmds::spawn_armor_trims_command_tests::an_unknown_pattern_spawns_nothing lib daily resources
+horizon-client game::commands::world_cmds::spawn_armor_trims_command_tests::a_release_tree_has_no_spawn_armor_trims lib daily resources
+horizon-client game::commands::world_cmds::spawn_armor_trims_command_tests::a_nested_pattern_id_spawns lib daily resources

@@ -50,6 +50,63 @@ fn name_uuid_from_bytes(bytes: &[u8]) -> u128 {
 fn java_double_text(v: f64) -> Text {
     Text::literal(horizon_core::java_number::double_to_string(v))
 }
+/// `SpawnArmorTrimsCommand.VANILLA_TRIM_PATTERNS`.
+const VANILLA_TRIM_PATTERNS: [&str; 18] = [
+    "minecraft:sentry",
+    "minecraft:dune",
+    "minecraft:coast",
+    "minecraft:wild",
+    "minecraft:ward",
+    "minecraft:eye",
+    "minecraft:vex",
+    "minecraft:tide",
+    "minecraft:snout",
+    "minecraft:rib",
+    "minecraft:spire",
+    "minecraft:wayfinder",
+    "minecraft:shaper",
+    "minecraft:silence",
+    "minecraft:raiser",
+    "minecraft:host",
+    "minecraft:flow",
+    "minecraft:bolt",
+];
+/// `SpawnArmorTrimsCommand.VANILLA_TRIM_MATERIALS`.
+const VANILLA_TRIM_MATERIALS: [&str; 11] = [
+    "minecraft:quartz",
+    "minecraft:iron",
+    "minecraft:netherite",
+    "minecraft:redstone",
+    "minecraft:copper",
+    "minecraft:gold",
+    "minecraft:emerald",
+    "minecraft:diamond",
+    "minecraft:lapis",
+    "minecraft:amethyst",
+    "minecraft:resin",
+];
+/// `Util.createIndexLookup(order)`: a name's place in `order`, -1 outside it.
+fn trim_order(order: &[&str], name: &str) -> i32 {
+    order
+        .iter()
+        .position(|&n| n == name)
+        .map_or(-1, |at| at as i32)
+}
+/// Every `.json` under `dir`, recursively: a trim id may be nested, as in
+/// `example:armor/coast` under `trim_pattern/armor/`.
+fn trim_json_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            trim_json_files(&path, out);
+        } else if path.extension().is_some_and(|x| x == "json") {
+            out.push(path);
+        }
+    }
+}
 
 impl Game<'_> {
     // ---- /recipe -----------------------------------------------------------
@@ -647,6 +704,169 @@ impl Game<'_> {
             }
         }
         Ok(0)
+    }
+
+    // ---- /spawn_armor_trims (development builds) ------------------------------------
+
+    /// The `trim_pattern` or `trim_material` entries under the resources
+    /// root, in namespace and file order: each id with its description.
+    fn trim_registry_entries(&self, dir: &str) -> Vec<(String, Text)> {
+        let mut out = Vec::new();
+        let data = self.options.resources.join("data");
+        let Ok(namespaces) = std::fs::read_dir(&data) else {
+            return out;
+        };
+        let mut namespaces: Vec<_> = namespaces
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .collect();
+        namespaces.sort_by_key(|e| e.file_name());
+        for ns in namespaces {
+            let ns = ns.file_name().to_string_lossy().into_owned();
+            let dir_path = data.join(&ns).join(dir);
+            let mut files = Vec::new();
+            trim_json_files(&dir_path, &mut files);
+            files.sort();
+            for path in files {
+                let Ok(rel) = path.strip_prefix(&dir_path) else {
+                    continue;
+                };
+                let rel_lossy = rel.to_string_lossy();
+                let Some(rel) = rel_lossy.strip_suffix(".json") else {
+                    continue;
+                };
+                let id = format!("{ns}:{}", rel.replace('\\', "/"));
+                let description = std::fs::read(&path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                    .and_then(|v| v.get("description").cloned())
+                    .map(|v| horizon_client::scoreboard::comp_text(&v))
+                    .unwrap_or_else(|| Text::literal(id.clone()));
+                out.push((id, description));
+            }
+        }
+        out
+    }
+
+    /// `SpawnArmorTrimsCommand.spawnArmorTrims`: a grid of armor stands
+    /// around the executing player, each wearing one equippable item with
+    /// one trim material and pattern. The stands wearing the first
+    /// equippable item are named for their trim and stay visible; the rest
+    /// are invisible.
+    pub(super) fn cmd_spawn_armor_trims(&mut self, id: &str, ctx: &Context) -> R<i32> {
+        use horizon_items::equipment::{CHEST, FEET, HEAD, LEGS};
+        use horizon_items::item_data::trim::Holder;
+
+        // `getPlayerOrException`, evaluated before the pattern lookup.
+        self.implied(true)?;
+        let mut materials = self.trim_registry_entries("trim_material");
+        materials.sort_by_key(|(name, _)| trim_order(&VANILLA_TRIM_MATERIALS, name));
+        let mut patterns = self.trim_registry_entries("trim_pattern");
+        patterns.sort_by_key(|(name, _)| trim_order(&VANILLA_TRIM_PATTERNS, name));
+        if id == "spawn_armor_trims.pattern" {
+            let wanted = match ctx.get("pattern") {
+                Some(Arg::Resource(name)) => name.clone(),
+                _ => String::new(),
+            };
+            // `ResourceKeyArgument.getRegistryKey`: an unregistered pattern fails.
+            let Some(at) = patterns.iter().position(|(name, _)| name == &wanted) else {
+                return Err(horizon_client::command::CommandError::new(Text::literal(
+                    format!("Invalid pattern {wanted}"),
+                )));
+            };
+            let only = patterns.remove(at);
+            patterns = vec![only];
+        }
+        // `findEquippableItemsWithAssets`: a humanoid-armor slot and an
+        // equipment asset, in the item registry's order.
+        let equippable: Vec<(String, usize)> = {
+            let items = self.items();
+            let mut out = Vec::new();
+            for item in &items.registry_order {
+                let Some(info) = items.get(item) else {
+                    continue;
+                };
+                let Some(slot) = info.equip_slot.as_deref() else {
+                    continue;
+                };
+                if !info
+                    .equip_asset
+                    .as_deref()
+                    .is_some_and(|asset| !asset.is_empty())
+                {
+                    continue;
+                }
+                let slot = match slot {
+                    "head" => HEAD,
+                    "chest" => CHEST,
+                    "legs" => LEGS,
+                    "feet" => FEET,
+                    _ => continue,
+                };
+                out.push((item.to_string(), slot));
+            }
+            out
+        };
+        let pos = self.source_position();
+        let yaw = self.source_rotation()[0];
+        // `Direction.getNearest(yRot)`: BY_2D south, west, north, east.
+        let (dx, dz) = match ((yaw / 90.0 + 0.5).floor() as i32).rem_euclid(4) {
+            0 => (0, 1),
+            1 => (-1, 0),
+            2 => (0, -1),
+            _ => (1, 0),
+        };
+        let origin = [
+            pos[0].floor() as i32 + dx * 5,
+            pos[1].floor() as i32,
+            pos[2].floor() as i32 + dz * 5,
+        ];
+        for (material_index, (material, material_desc)) in materials.iter().enumerate() {
+            let material_style = material_desc
+                .spans
+                .first()
+                .map(|s| s.style.clone())
+                .unwrap_or_default();
+            for (pattern_index, (pattern, pattern_desc)) in patterns.iter().enumerate() {
+                let trim = (
+                    Holder::Named(material.as_str().into()),
+                    Holder::Named(pattern.as_str().into()),
+                );
+                for (item_index, (item, slot)) in equippable.iter().enumerate() {
+                    let at = horizon_core::geometry::Vec3::new(
+                        f64::from(origin[0]) + 0.5 - item_index as f64 * 3.0,
+                        f64::from(origin[1]) + 0.5 + material_index as f64 * 3.0,
+                        f64::from(origin[2]) + 0.5 + pattern_index as f64 * 10.0,
+                    );
+                    self.next_entity += 1;
+                    let (_, uuid) = horizon_client::mobs::living_random();
+                    self.persist.uuids.insert(self.next_entity, uuid);
+                    let mut stand =
+                        horizon_client::entities::ArmorStand::new(self.next_entity, at, 180.0);
+                    stand.no_gravity = true;
+                    let mut stack = horizon_client::items::ItemStack::new(item, 1);
+                    stack.data_mut().trim = Some(trim.clone());
+                    stand.equipment.set(*slot, Some(stack));
+                    if item_index == 0 {
+                        stand.custom_name = Some(
+                            pattern_desc
+                                .clone()
+                                .with_style(&material_style)
+                                .append(Text::literal(" & "))
+                                .append(material_desc.clone()),
+                        );
+                        stand.name_visible = true;
+                    } else {
+                        stand.invisible = true;
+                    }
+                    self.armor_stands.push(stand);
+                }
+            }
+        }
+        self.feedback(Text::literal(
+            "Armorstands with trimmed armor spawned around you",
+        ));
+        Ok(1)
     }
 
     // ---- sounds -----------------------------------------------------------------------
@@ -2310,6 +2530,10 @@ mod swing_command_tests;
 #[cfg(test)]
 #[path = "serverpack_command_tests.rs"]
 mod serverpack_command_tests;
+
+#[cfg(test)]
+#[path = "spawn_armor_trims_command_tests.rs"]
+mod spawn_armor_trims_command_tests;
 
 #[cfg(test)]
 mod allay_owner_damage_tests {

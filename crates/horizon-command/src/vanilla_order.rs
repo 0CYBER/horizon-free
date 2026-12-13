@@ -84,6 +84,7 @@ pub const ORDER: &[(&str, &[&str])] = &[
             "weather",
             "worldborder",
             "jfr",
+            "spawn_armor_trims",
             "serverpack",
             "ban-ip",
             "banlist",
