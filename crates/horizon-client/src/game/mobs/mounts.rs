@@ -569,7 +569,9 @@ impl Game<'_> {
             m.heal(&self.loop_context, heal);
             used = true;
         }
-        if m.is_baby() && age_up > 0 && !m.extra.age_locked {
+        if age_up > 0 && horizon_client::mobs::ai::can_age_up(m) {
+            // `canAgeUp` (false for skeleton and zombie horses) gates the
+            // age write, as Camel.handleEating's own check does.
             // AbstractHorse.handleEating (Camel's too): the HAPPY_VILLAGER's
             // `getRandomX(1.0)`, `getRandomY() + 0.5` and `getRandomZ(1.0)`
             // each draw a double from the mount's own random before it ages
@@ -2191,6 +2193,38 @@ mod tests {
         );
         assert_eq!(shown.events, vec![("minecraft:eat", at, Some(Who::Mob(4)))]);
         assert_eq!(game.mobs[0].extra.age, -23800, "camel cactus ages 10 s");
+    }
+
+    /// `SkeletonHorse.canAgeUp` and `ZombieHorse.canAgeUp` are `false`, so
+    /// `handleEating`'s age write never ages a baby undead horse: a hurt
+    /// baby skeleton horse fed wheat and a hurt baby zombie horse fed a red
+    /// mushroom still heal, but stay babies at their starting age. A baby
+    /// horse fed the same way grows.
+    #[test]
+    #[ignore = "daily"]
+    fn feeding_a_baby_undead_horse_never_ages_it_up() {
+        let mut resources = None;
+        let Some(mut game) = server_game(&mut resources) else {
+            return;
+        };
+        for (kind, item, heal) in [
+            ("minecraft:skeleton_horse", "minecraft:wheat", 2.0),
+            ("minecraft:zombie_horse", "minecraft:red_mushroom", 3.0),
+        ] {
+            mount(&mut game, kind, 1, [1.5, 64.0, -2.5], 7);
+            game.mobs[0].extra.age = -24000;
+            game.mobs[0].health = game.mobs[0].attrs.max_health - 5.0;
+            let hurt = game.mobs[0].health;
+            assert!(game.feed_mount(0, item), "{kind} eats {item}");
+            assert_eq!(game.mobs[0].health, hurt + heal, "{kind} still heals");
+            assert_eq!(game.mobs[0].extra.age, -24000, "{kind} does not age");
+            assert!(game.mobs[0].is_baby(), "{kind} stays a baby");
+        }
+
+        mount(&mut game, "minecraft:horse", 2, [0.5, 64.0, 0.5], 11);
+        game.mobs[0].extra.age = -24000;
+        assert!(game.feed_mount(0, "minecraft:wheat"), "wheat is horse food");
+        assert_eq!(game.mobs[0].extra.age, -23600, "a baby horse ages by 20 s");
     }
 
     /// Clicks `item` on mob 0 and collects its sounds and game events.

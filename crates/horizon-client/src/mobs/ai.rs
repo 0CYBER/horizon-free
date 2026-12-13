@@ -3750,8 +3750,13 @@ pub fn feed_animal_with_love_decision(
     Some(sound)
 }
 /// `AgeableMob.canAgeUp`: a baby that no age lock holds back.
+/// `SkeletonHorse.canAgeUp` and `ZombieHorse.canAgeUp` are `false` outright,
+/// so a baby undead horse never ticks or feeds its way to adulthood (it can
+/// still be a baby: neither overrides `canBeABaby`).
 pub fn can_age_up(m: &Mob) -> bool {
-    m.is_baby() && !m.extra.age_locked
+    m.is_baby()
+        && !m.extra.age_locked
+        && !matches!(m.species(), Species::SkeletonHorse | Species::ZombieHorse)
 }
 /// `AgeableMob.canUseGoldenDandelion`: a golden dandelion in hand, a baby
 /// whose particle timer has run out, and a type outside
@@ -6189,6 +6194,49 @@ mod feed_tests {
         assert_eq!(cow.extra.age, -24_000 + 120 * 20, "it grows a tenth");
     }
 
+    /// `SkeletonHorse.canAgeUp` and `ZombieHorse.canAgeUp` are `false`:
+    /// `Animal.mobInteract`'s growing branch never takes a baby undead
+    /// horse's food, however negative its `Age` (it is still a baby, so the
+    /// age saves). A baby horse at the same age takes the food and grows a
+    /// tenth.
+    #[test]
+    fn feeding_a_baby_undead_horse_never_ages_it_up() {
+        let mob = |id: &str, species: Species, age: i32| {
+            let mut kind = crate::mobs::sensor_scan_tests::kind();
+            let k = Arc::make_mut(&mut kind);
+            k.id = id.into();
+            k.species = species;
+            let mut m = Mob::new(1, kind, Vec3::ZERO, 0.0);
+            m.extra.age = age;
+            m
+        };
+        let mut level = crate::health::TestLevel::new(0);
+        for (id, species) in [
+            ("minecraft:skeleton_horse", Species::SkeletonHorse),
+            ("minecraft:zombie_horse", Species::ZombieHorse),
+        ] {
+            let mut m = mob(id, species, -24_000);
+            assert!(m.is_baby(), "{id}: a baby undead horse is a baby");
+            assert!(!can_age_up(&m), "{id}: canAgeUp is false");
+            assert!(!takes_food(&m), "{id}: the growing branch refuses its food");
+            assert!(feed_animal(&mut m, level.random(), None).is_none(), "{id}");
+            assert_eq!(m.extra.age, -24_000, "{id}: feeding does not age it");
+            assert_eq!(m.extra.forced_age, 0, "{id}: no forced age accrues");
+        }
+
+        let mut horse = mob("minecraft:horse", Species::Horse, -24_000);
+        assert!(horse.is_baby());
+        assert!(can_age_up(&horse), "a baby horse can age up");
+        assert!(takes_food(&horse));
+        assert!(feed_animal(&mut horse, level.random(), None).is_some());
+        // getSpeedUpSecondsWhenFeeding(24000): a tenth of 1200 seconds.
+        assert_eq!(
+            horse.extra.age,
+            -24_000 + 120 * 20,
+            "a baby horse grows a tenth"
+        );
+    }
+
     /// `Turtle.canFallInLove` (#8612): a turtle that already carries an egg
     /// cannot fall in love, so `Animal.mobInteract` refuses its food — it is
     /// neither eaten nor turned into love mode.
@@ -6660,6 +6708,38 @@ mod age_up_tests {
         });
         if !ran {
             eprintln!("age clock regression needs prepared vanilla resources");
+        }
+    }
+
+    /// `SkeletonHorse.canAgeUp` and `ZombieHorse.canAgeUp` are `false`, so
+    /// `AgeableMob.aiStep` never ticks a baby undead horse older: it stays a
+    /// baby however long it ticks. A baby horse on its last ticks grows up.
+    #[test]
+    #[ignore = "daily"]
+    fn baby_undead_horses_never_grow_up_on_their_ticks() {
+        let ran = crate::mobs::world::with_test_world(&[], |w, types| {
+            for (species, expected) in [
+                ("skeleton_horse", [-2, -2, -2, -2]),
+                ("zombie_horse", [-2, -2, -2, -2]),
+                ("horse", [-1, 0, 0, 0]),
+            ] {
+                let kind = Arc::new(types.types[&format!("minecraft:{species}")].clone());
+                let mut m = Mob::new(1, kind, Vec3::new(4.0, 220.0, 4.0), 0.0);
+                m.no_gravity = true;
+                m.persistent = true;
+                super::super::finalize::set_age(&mut m, -2, None);
+                assert!(m.is_baby(), "{species}: starts a baby");
+                let (mut test_level, mut events) = (crate::health::TestLevel::new(0), Vec::new());
+                let level = &mut test_level.level();
+                for expected_age in expected {
+                    tick(&mut m, w, level, &mut events);
+                    assert_eq!(m.extra.age, expected_age, "{species}");
+                }
+                assert_eq!(m.is_baby(), expected[3] < 0, "{species}");
+            }
+        });
+        if !ran {
+            eprintln!("undead horse aging regression needs prepared vanilla resources");
         }
     }
 
