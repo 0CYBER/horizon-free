@@ -6090,6 +6090,9 @@ impl Game<'_> {
         let atp = [at.x, at.y, at.z];
         // Projectile.onHit: the landing is heard.
         self.projectile_landed_event(p.id, p.owner, atp);
+        // Both fireballs keep the `fireball` damage kind (a small one is
+        // refused by a ghast's fire immunity, a large one's direct hit from
+        // a player reflects: the arms below mark it via `damage_projectile`).
         let source_kind = self.projectile_damage_kind(p);
         let attacker_species = match p.owner {
             Some(Who::Mob(id)) => self.mobs.iter().find(|m| m.id == id).map(|m| m.species()),
@@ -6406,6 +6409,7 @@ impl Game<'_> {
                         source,
                         aim,
                         [p.velocity.x, p.velocity.z],
+                        false,
                     ) {
                         self.thrown_hurt_mob(p, id, "minecraft:snowball", amount);
                     }
@@ -6434,6 +6438,7 @@ impl Game<'_> {
                                 source,
                                 aim,
                                 push,
+                                false,
                             )
                         });
                         if hurt {
@@ -6486,6 +6491,7 @@ impl Game<'_> {
                         source,
                         aim,
                         [p.velocity.x, p.velocity.z],
+                        false,
                     ) {
                         self.thrown_hurt_mob(p, id, "minecraft:egg", 0.0);
                     }
@@ -6564,6 +6570,7 @@ impl Game<'_> {
                         source,
                         aim,
                         [p.velocity.x, p.velocity.z],
+                        false,
                     ) {
                         self.thrown_hurt_mob(p, id, "minecraft:ender_pearl", 0.0);
                     }
@@ -6673,6 +6680,7 @@ impl Game<'_> {
                                 source,
                                 aim,
                                 [p.velocity.x, p.velocity.z],
+                                matches!(p.kind, ProjectileKind::LargeFireball { .. }),
                             );
                             if !hurt {
                                 m.fire_ticks = remaining;
@@ -6743,6 +6751,7 @@ impl Game<'_> {
                                     source,
                                     aim,
                                     [p.velocity.x, p.velocity.z],
+                                    matches!(p.kind, ProjectileKind::LargeFireball { .. }),
                                 )
                             }) {
                                 self.player_hurt_mob(p, id);
@@ -6853,6 +6862,7 @@ impl Game<'_> {
                             source,
                             aim,
                             [p.velocity.x, p.velocity.z],
+                            false,
                         )
                     {
                         self.shot_post_attack(p, who, "minecraft:llama_spit", "minecraft:spit");
@@ -6879,6 +6889,7 @@ impl Game<'_> {
                             source,
                             aim,
                             [p.velocity.x, p.velocity.z],
+                            false,
                         );
                         if hurt {
                             // Shulker.hurtServer: a shulker hit by a bullet.
@@ -11348,6 +11359,44 @@ mod pickable_projectile_tests {
         ));
         let packed = members(&["minecraft:arrow", "minecraft:fireball"]);
         assert_eq!(struck(&list, &packed), vec![1, 6]);
+    }
+
+    /// `Ghast.hurtServer`: only a direct `LargeFireball` hit from a player
+    /// reflects (1000 damage); a player's small fireball deals ordinary
+    /// fire damage, which the ghast's fire immunity refuses.
+    #[test]
+    #[ignore = "daily"]
+    fn a_player_small_fireball_does_not_insta_kill_a_ghast() {
+        use horizon_client::mobs::Mob;
+
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:ghast")
+                .unwrap()
+                .clone();
+            let at = Vec3::new(0.5, 64.0, 0.5);
+            game.mobs.push(Mob::new(9001, kind, at, 0.0));
+            let health = game.mobs[0].health;
+            let ball = Projectile::fireball(
+                ProjectileKind::SmallFireball,
+                Vec3::new(0.5, 64.0, 3.5),
+                Some(Who::Player),
+                [0.0, 0.0, -1.0],
+            );
+            game.projectile_hit(
+                &ball,
+                Hit::Entity {
+                    who: Who::Mob(9001),
+                    at,
+                },
+            )
+            .unwrap();
+            let ghast = &game.mobs[0];
+            assert!(ghast.alive(), "the ghast still lives");
+            assert_eq!(ghast.health, health, "the small fireball was refused");
+        });
     }
 
     /// A pearl thrown through a ghast's fireball strikes it (`Projectile.onHit`

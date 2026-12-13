@@ -75,6 +75,7 @@ impl Game<'_> {
                     source,
                     aim,
                     [projectile.velocity.x, projectile.velocity.z],
+                    matches!(projectile.kind, ProjectileKind::LargeFireball { .. }),
                 )
             });
         // The hurt's own sounds and events (a primed sulfur cube's

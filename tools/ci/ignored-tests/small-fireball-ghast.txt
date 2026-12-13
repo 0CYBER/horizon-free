@@ -1,0 +1,2 @@
+# A player's small fireball does not insta-kill a ghast, using prepared vanilla resources.
+horizon-client game::creatures::pickable_projectile_tests::a_player_small_fireball_does_not_insta_kill_a_ghast lib daily resources

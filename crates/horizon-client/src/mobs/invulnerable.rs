@@ -5,10 +5,13 @@ use horizon_core::equipment_slot::EquipmentSlot;
 use horizon_items::equipment::SLOT_NAMES;
 
 impl Mob {
-    /// A player returning a ghast's fireball gets past its fire immunity.
+    /// A player returning a ghast's fireball gets past its fire immunity:
+    /// `Ghast.hurtServer` reflects only a direct `LargeFireball` hit from a
+    /// player, its small sibling keeping the same `fireball` damage kind.
     pub(super) fn reflected_fireball(&self, source: &Damage) -> bool {
         &*self.kind.id == "minecraft:ghast"
             && source.kind == DamageKind::Fireball
+            && self.direct_large_fireball
             && source.attacker == Some(Who::Player)
     }
 

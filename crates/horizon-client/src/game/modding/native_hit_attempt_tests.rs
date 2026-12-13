@@ -341,6 +341,7 @@ fn hit_attempts_reach_the_listener_once_including_refusals() {
             ghast.invulnerable_flag = false;
             let mut fireball = Damage::of(DamageKind::Fireball);
             fireball.attacker = Some(Who::Player);
+            ghast.direct_large_fireball = true;
             assert!(ghast.damage(damage_level_of!(game), 2.0, fireball));
             check(&[false], "reflected ghast fireball");
 
