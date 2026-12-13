@@ -1,0 +1,2 @@
+# Wither head positions scale with getScale(), using prepared vanilla resources.
+horizon-client-lib mobs::wither::tests::head_positions_scale_with_the_wither lib daily resources

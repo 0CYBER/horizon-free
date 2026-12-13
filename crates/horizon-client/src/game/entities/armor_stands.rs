@@ -1987,6 +1987,10 @@ impl Game<'_> {
         };
         let a = self.armor_stands.remove(i);
         let at = [a.position.x, a.position.y, a.position.z];
+        // `brokenByAnything` plays the break sound before its drops, as the
+        // player-break path above does.
+        self.audio
+            .play("minecraft:entity.armor_stand.break", Some(at), 1.0, 1.0);
         self.armor_stand_death_drops(&a, damage_type, causing);
         let source = self
             .level_entity(causing as i32)
@@ -1995,8 +1999,6 @@ impl Game<'_> {
         for stack in drops {
             self.pop_resource(pos, stack);
         }
-        self.audio
-            .play("minecraft:entity.armor_stand.break", Some(at), 1.0, 1.0);
         self.entity_killed_event_by(at, source);
         self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
     }
