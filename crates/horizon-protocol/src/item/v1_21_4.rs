@@ -289,6 +289,10 @@ pub(super) fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Vec<u8>> {
                 w.varint(0);
                 w.varint(0);
             } else {
+                // The bytes are pinned ones being rewritten down: their matcher
+                // kinds are pinned ids, spent here (the matchers are dropped), so
+                // they are read as pinned, not down-mapped first.
+                let _pinned = ids::unrenumbered();
                 skip::component_matchers(r)?;
             }
         }
@@ -435,6 +439,39 @@ mod tests {
             expected_old.bytes(&[3, 17]);
             assert_eq!(down.data, expected_old.data, "{version:?}");
         }
+    }
+
+    /// A pinned can-break whose exact matcher names a component the down
+    /// mapping would renumber to a different pinned kind (dyed_color 47 ->
+    /// 1.21.4's 34, pinned glider): the matcher is spent with the pinned
+    /// codec and dropped, and the block set is renumbered — not the pinned
+    /// bytes verbatim.
+    #[test]
+    fn a_pinned_can_break_matcher_is_spent_as_pinned_when_written_down() {
+        let mut raw = Writer::new();
+        raw.varint(1); // one predicate
+        raw.bool(true); // a block set follows
+        raw.varint(2); // one block, pinned id 24
+        raw.varint(24);
+        raw.bool(false); // no block-state properties
+        raw.bool(false); // no NBT predicate
+        raw.varint(1); // one exact matcher
+        raw.varint(component::DYED_COLOR);
+        raw.i32(0x0102_0304);
+        raw.varint(0); // no component predicates
+        let mut expected = Writer::new();
+        expected.varint(1);
+        expected.bool(true);
+        expected.varint(2);
+        expected.varint(23); // block 24 in 1.21.4's numbering
+        expected.bool(false);
+        expected.bool(false);
+        let mut w = Writer::new();
+        {
+            let _down = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Down);
+            write_component(component::CAN_BREAK, &Component::Raw(raw.data), &mut w);
+        }
+        assert_eq!(w.data, expected.data);
     }
 
     #[test]
