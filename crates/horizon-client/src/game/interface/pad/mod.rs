@@ -11,9 +11,7 @@ use horizon_client::{
     Result,
     controller_notice::{Notice, NoticeId, Priority},
     controller_ui::Device,
-    gamepad::{
-        self, Button, Edges, GlyphOf, GlyphStyle, HealthWatch, MenuJob, PadState, Route, Rumble,
-    },
+    gamepad::{self, Button, Edges, GlyphOf, GlyphStyle, MenuJob, PadState, Route, Rumble},
     keymapping::SNEAK,
     pad_glyph::{Glyph, Glyphs},
 };
@@ -137,8 +135,6 @@ pub(super) struct Pads {
     /// The drop about to happen is the pad's stack form: it has no Control for `drop_whole_stack`.
     /// On a server the drop waits for the tick.
     pub(super) drop_stack: bool,
-    /// The player's health between polls (a drop is damage taken).
-    health: HealthWatch,
     /// The gameplay guide's facts and the tick they were read in.
     guide_facts: Option<(u64, horizon_client::gameplay_guide::Facts)>,
     /// The guide's rows as last drawn.
@@ -366,14 +362,6 @@ impl Pads {
         })
     }
 
-    /// A new player entity took over (spawn, respawn, a server joined, a
-    /// dimension change): its health is not compared with the old one's.
-    /// The radial menu closes with it, in `Game::pad_player_replaced`.
-    pub(super) fn player_replaced(&mut self) {
-        self.health.forget();
-        self.stick_sample.set(None);
-    }
-
     /// The active pad is a Nintendo one going by its letters.
     fn by_letter(&self, settings: &gamepad::PadSettings) -> bool {
         settings.by_letter(self.style)
@@ -516,16 +504,6 @@ impl Game<'_> {
         self.pad_radial_frame();
         self.pad_drop_frame();
         self.pad_output_frame();
-        // Damage from any source, here or on a server; nothing counts on
-        // the title screen.
-        let health = self
-            .player
-            .as_ref()
-            .filter(|_| self.title.is_none())
-            .map(|p| p.health.health());
-        if let Some(damage) = self.pad.health.observe(health) {
-            self.pad_rumble(Rumble::Hurt(damage));
-        }
         let ticking = self.title.is_none() && self.screen == Screen::Playing && !self.pause;
         let mut due = Vec::new();
         for button in std::mem::take(&mut self.pad.late_releases) {

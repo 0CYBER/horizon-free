@@ -6,6 +6,8 @@
 /// vibration). The device decides how, or whether.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Feedback {
+    /// The player lost this much health.
+    Hurt(f32),
     /// The player broke a block.
     BlockBroken,
     /// An explosion this far away (blocks) with this power.
