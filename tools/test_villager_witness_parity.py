@@ -59,7 +59,7 @@ def main(argv=None):
     artifacts = {}
     executed = {}
     for package, group, count in [
-        ('horizon-client-lib', 'mobs::villager_brain::reputation_witness_tests', 1),
+        ('horizon-client-lib', 'mobs::villager_brain::reputation_witness_tests', 2),
         ('horizon-client', 'game::villagers::witness_tests', 1),
     ]:
         if package not in artifacts:
