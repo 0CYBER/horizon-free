@@ -53,14 +53,19 @@ pub struct Offers;
 impl Codec<Vec<NetOffer>> for Offers {
     fn read(r: &mut Reader) -> Result<Vec<NetOffer>> {
         fn cost(r: &mut Reader) -> Result<NetCost> {
-            let item = r.varint()?;
+            // As every stack read maps its item (see `read_stack`), a cost's item is renumbered for
+            // the pinned version while an older server's packet is read, and its components are read
+            // as a stack's added components are.
+            let item = ids::item(r.varint()?);
             let count = r.varint()?;
             let n = r.count_of::<(i32, Component)>(r.remaining())?;
             let mut components = Vec::with_capacity(r.initial_capacity(n));
             for _ in 0..n {
-                let kind = r.varint()?;
-                Reader::grow_charged(&mut components, n);
-                components.push((kind, Component::read(kind, r)?));
+                let raw = r.varint()?;
+                if let Some((kind, value, _)) = crate::item::read_added(raw, r)? {
+                    Reader::grow_charged(&mut components, n);
+                    components.push((kind, value));
+                }
             }
             Ok(NetCost {
                 item,
@@ -209,3 +214,42 @@ impl crate::retained::OwnedHeap for Offers {
     }
 }
 // End generated retained traversals.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter::{ServerVersion, ids::Way};
+
+    /// A 1.21.11 server's emerald is item 899 there and 1013 in the pinned version (whose 899 is the
+    /// bamboo door): a trade's costs are renumbered on read, as stack items are.
+    #[test]
+    fn an_older_servers_trade_costs_are_renumbered() {
+        let offers = vec![NetOffer {
+            cost_a: NetCost {
+                item: 899,
+                count: 1,
+                components: Vec::new(),
+            },
+            result: Stack::new(899, 1),
+            cost_b: Some(NetCost {
+                item: 899,
+                count: 2,
+                components: Vec::new(),
+            }),
+            out_of_stock: false,
+            uses: 0,
+            max_uses: 12,
+            xp: 1,
+            special_price: 0,
+            price_multiplier: 0.05,
+            demand: 0,
+        }];
+        let mut w = Writer::new();
+        Offers::write(&offers, &mut w);
+        let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Up);
+        let read = Offers::read(&mut Reader::new(&w.data)).unwrap();
+        assert_eq!(read[0].cost_a.item, 1013);
+        assert_eq!(read[0].cost_b.as_ref().unwrap().item, 1013);
+        assert_eq!(read[0].result.item, 1013);
+    }
+}
