@@ -21,7 +21,8 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = {
     "horizon_world", "horizon_client", "horizon_client_lib",
-    "horizon_client_core", "horizon_client_render", "horizon_items",
+    "horizon_client_core", "horizon_client_render", "horizon_client_gameplay",
+    "horizon_gameplay", "horizon_items",
     "horizon_assets", "horizon_mod_package", "horizon_mods", "horizon_core",
 }
 # Shared Minecraft vocabulary: plain, engine-independent values, parity RNG,
@@ -310,6 +311,8 @@ NEGATIVE = '''
 use horizon_items::items::ItemStack as Borrowed;
 pub use horizon_world::fluid::FluidState as Innocent;
 pub use horizon_client_core::text::*;
+pub use horizon_gameplay::combat::Damage;
+pub fn client_hook() -> horizon_client_gameplay::hud::State { todo!() }
 pub fn stack() -> Borrowed { todo!() }
 pub fn json() -> serde_json::Value { todo!() }
 pub mod __private { pub use horizon_world::fluid::FluidState; }
@@ -322,11 +325,22 @@ def negative_control():
     with tempfile.TemporaryDirectory() as directory:
         crate = Path(directory)
         (crate / "src/exports").mkdir(parents=True)
-        (crate / "Cargo.toml").write_text('[dependencies]\nrenamed = { package = "horizon-world", version = "1" }\n')
+        (crate / "Cargo.toml").write_text(
+            '[dependencies]\n'
+            'renamed = { package = "horizon-world", version = "1" }\n'
+            '[dev-dependencies]\n'
+            'horizon-gameplay = "1"\n'
+            '[build-dependencies]\n'
+            'client_gameplay = { package = "horizon-client-gameplay", version = "1" }\n'
+        )
         (crate / "src/exports/probe.rs").write_text(NEGATIVE)
         found = check(crate)
         required = {"engine-dependency", "engine-type", "json-signature", "private-export"}
-        return required <= {f.rule for f in found} and sum(f.rule == "engine-type" for f in found) == 3
+        return (
+            required <= {f.rule for f in found}
+            and sum(f.rule == "engine-dependency" for f in found) == 3
+            and sum(f.rule == "engine-type" for f in found) == 5
+        )
 
 
 def main():

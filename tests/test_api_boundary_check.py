@@ -27,6 +27,12 @@ class ApiBoundaryCheckTests(unittest.TestCase):
                 with patch.object(boundary, "check", mutant):
                     self.assertFalse(boundary.negative_control())
 
+    def test_negative_control_needs_each_gameplay_split_package(self):
+        for crate in ("horizon_gameplay", "horizon_client_gameplay"):
+            with self.subTest(crate=crate):
+                with patch.object(boundary, "ENGINE", boundary.ENGINE - {crate}):
+                    self.assertFalse(boundary.negative_control())
+
     def test_private_type_alias_is_not_a_loophole(self):
         self.assert_rule("type X = horizon_world::fluid::FluidState; pub fn f() -> X {}")
 
