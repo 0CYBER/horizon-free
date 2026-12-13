@@ -556,9 +556,13 @@ impl syn::visit_mut::VisitMut for ElideTo {
             *lifetime = self.0.clone();
         }
     }
-    // A function pointer or trait object in the return elides on its own.
+    // Function pointers and `Fn(...)` trait-bound signatures elide their own higher-ranked lifetimes.
     fn visit_type_bare_fn_mut(&mut self, _: &mut syn::TypeBareFn) {}
-    fn visit_type_trait_object_mut(&mut self, _: &mut syn::TypeTraitObject) {}
+    fn visit_parenthesized_generic_arguments_mut(
+        &mut self,
+        _: &mut syn::ParenthesizedGenericArguments,
+    ) {
+    }
 }
 
 /// The function-pointer type of `sig`, as written inside its `impl`: the receiver as the first
@@ -1458,6 +1462,29 @@ mod tests {
         assert_eq!(
             pointer_type(&free.sig).to_string(),
             quote!(fn(f32) -> i64).to_string()
+        );
+    }
+
+    #[test]
+    fn the_pointer_type_rewrites_elided_lifetimes_in_trait_object_bounds() {
+        let assert_pointer = |method: &str, expected: &str| {
+            let parsed: syn::ImplItemFn = syn::parse_str(method).unwrap();
+            let actual: Type = syn::parse2(pointer_type(&parsed.sig)).unwrap();
+            let expected: Type = syn::parse_str(expected).unwrap();
+            assert_eq!(quote!(#actual).to_string(), quote!(#expected).to_string());
+        };
+
+        assert_pointer(
+            "fn items(&self) -> Box<dyn Iterator<Item = &str> + '_> { todo!() }",
+            "for<'__fnr_s> fn(&'__fnr_s Self,) -> Box<dyn Iterator<Item = &'__fnr_s str> + '__fnr_s>",
+        );
+        assert_pointer(
+            "fn nested(&self) -> Box<dyn Iterator<Item = Box<dyn Display + '_>> + '_> { todo!() }",
+            "for<'__fnr_s> fn(&'__fnr_s Self,) -> Box<dyn Iterator<Item = Box<dyn Display + '__fnr_s>> + '__fnr_s>",
+        );
+        assert_pointer(
+            "fn keep<'a>(&self, x: &'a str) -> (Box<dyn Display + 'a>, Box<dyn Display + 'static>, Box<dyn for<'b> Trait<&'b str> + '_>, Box<dyn Fn(&str) -> &str + '_>) { todo!() }",
+            "for<'__fnr_l0, '__fnr_s> fn(&'__fnr_s Self, &'__fnr_l0 str) -> (Box<dyn Display + '__fnr_l0>, Box<dyn Display + 'static>, Box<dyn for<'b> Trait<&'b str> + '__fnr_s>, Box<dyn Fn(&str) -> &str + '__fnr_s>)",
         );
     }
 
