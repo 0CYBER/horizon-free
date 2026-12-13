@@ -440,6 +440,11 @@ impl Frontend {
                 let input = storage == StorageQualifier::Input;
                 // TODO: glslang seems to use a counter for variables without
                 // explicit location (even if that causes collisions)
+                let location_meta = qualifiers
+                    .layout_qualifiers
+                    .get(&QualifierKey::String("location".into()))
+                    .map(|&(_, span)| span)
+                    .unwrap_or(meta);
                 let location = qualifiers
                     .uint_layout_qualifier("location", &mut self.errors)
                     .unwrap_or(0);
@@ -466,6 +471,32 @@ impl Frontend {
                         QualifierValue::Uint(index) => Some(index),
                         _ => None,
                     });
+
+                // Reject at the declaration when the flattened slots (array
+                // lengths multiply, struct members add, matrix columns count)
+                // would run past the last `u32` location, instead of letting
+                // the entry-point walker wrap or collide downstream. A
+                // single slot ending exactly at `u32::MAX` fits.
+                if !ctx.interface_location_fits(location, ty) {
+                    self.errors.push(Error {
+                        kind: ErrorKind::SemanticError(
+                            "Interface location exceeds the maximum location".into(),
+                        ),
+                        meta: location_meta,
+                    });
+                }
+                // The dual-source blending `index` only has values 0 and 1.
+                if let Some(index) = blend_src {
+                    if index > 1 {
+                        self.errors.push(Error {
+                            kind: ErrorKind::SemanticError(
+                                format!("layout index {index} is out of range (maximum is 1)")
+                                    .into(),
+                            ),
+                            meta,
+                        });
+                    }
+                }
 
                 let mut binding = Binding::Location {
                     location,

@@ -1,4 +1,4 @@
-use alloc::{borrow::ToOwned, format, vec};
+use alloc::{borrow::ToOwned, format, vec, vec::Vec};
 
 use pp_rs::token::PreprocessorError;
 
@@ -215,6 +215,120 @@ fn oversized_array_declaration_is_an_error_not_a_panic() {
         )),
         "{errors:?}"
     );
+}
+
+#[test]
+fn out_of_range_interface_locations_are_errors() {
+    let vertex = Options::from(ShaderStage::Vertex);
+    // Each of these needs slots past `u32::MAX`: the slot count is the whole
+    // flattened size (array lengths multiply, struct members add), not one
+    // step per nesting level.
+    let oversized = [
+        "#version 450\nlayout(location = 4294967295u) out float values[2];\nvoid main() {}",
+        // Multi-dimensional array: 4 slots starting at `u32::MAX - 1`.
+        "#version 450\nlayout(location = 4294967294u) out float values[2][2];\nvoid main() {}",
+        // Array of structs: 2 structs of 2 members from `u32::MAX - 1`.
+        "#version 450\nstruct Pair { float a; float b; };\nlayout(location = 4294967294u) out Pair values[2];\nvoid main() {}",
+        // Struct varying: 2 members at `u32::MAX`.
+        "#version 450\nstruct Pair { float a; float b; };\nlayout(location = 4294967295u) out Pair value;\nvoid main() {}",
+        // Struct member that is a multi-dimensional array at `u32::MAX - 1`.
+        "#version 450\nstruct Block { float values[2][2]; };\nlayout(location = 4294967294u) out Block value;\nvoid main() {}",
+        // Array member plus a trailing member: `a` takes the last two
+        // locations from `u32::MAX - 1`, leaving none for `b`.
+        "#version 450\nstruct Block { float a[2]; float b; };\nlayout(location = 4294967294u) out Block value;\nvoid main() {}",
+        // A matrix occupies one location per column.
+        "#version 450\nlayout(location = 4294967294u) out mat4 value;\nvoid main() {}",
+        "#version 450\nlayout(location = 4294967294u) out mat4 values[2];\nvoid main() {}",
+        // Matrix columns end at `u32::MAX`, leaving none for the next member.
+        "#version 450\nstruct Block { mat4 m; float f; };\nlayout(location = 4294967292u) out Block value;\nvoid main() {}",
+    ];
+    for source in oversized {
+        let errors = Frontend::default().parse(&vertex, source).unwrap_err();
+        assert!(
+            errors.errors.iter().any(|e| matches!(
+                &e.kind,
+                ErrorKind::SemanticError(m) if m.contains("Interface location")
+            )),
+            "{source}: {errors:?}"
+        );
+    }
+
+    // Fragment inputs take the same entry-point walk.
+    let fragment = Options::from(ShaderStage::Fragment);
+    let source =
+        "#version 450\nlayout(location = 4294967294u) in float values[2][2];\nvoid main() {}";
+    let errors = Frontend::default().parse(&fragment, source).unwrap_err();
+    assert!(
+        errors.errors.iter().any(|e| matches!(
+            &e.kind,
+            ErrorKind::SemanticError(m) if m.contains("Interface location")
+        )),
+        "{source}: {errors:?}"
+    );
+
+    // Locations whose flattened slots end exactly at `u32::MAX` fit, as do
+    // ordinary locations.
+    let valid = [
+        "#version 450\nlayout(location = 4294967295u) out float value;\nvoid main() {}",
+        "#version 450\nlayout(location = 4294967295u) out float values[1];\nvoid main() {}",
+        "#version 450\nlayout(location = 4294967294u) out float values[2];\nvoid main() {}",
+        "#version 450\nstruct Pair { float a; float b; };\nlayout(location = 4294967294u) out Pair value;\nvoid main() {}",
+        // Matrix columns ending exactly at `u32::MAX`.
+        "#version 450\nlayout(location = 4294967292u) out mat4 value;\nvoid main() {}",
+        "#version 450\nlayout(location = 3) out float values[2][2];\nvoid main() {}",
+        "#version 450\nlayout(location = 0) out vec4 color;\nvoid main() {}",
+    ];
+    for source in valid {
+        Frontend::default().parse(&vertex, source).unwrap();
+    }
+
+    // Flattened slots are assigned sequentially by slot count, not by one
+    // step per nesting level: the member after an array or a matrix starts
+    // after every slot the composite occupies.
+    let locations = |source: &str| {
+        let module = Frontend::default().parse(&vertex, source).unwrap();
+        let result = module.entry_points[0].function.result.as_ref().unwrap();
+        let crate::TypeInner::Struct { ref members, .. } = module.types[result.ty].inner else {
+            panic!("{source}");
+        };
+        members
+            .iter()
+            .map(|member| match member.binding {
+                Some(crate::Binding::Location { location, .. }) => location,
+                _ => panic!("{source}: {member:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        locations(
+            "#version 450\nstruct Block { float a[2]; float b; };\nlayout(location = 3) out Block value;\nvoid main() {}"
+        ),
+        [3, 4, 5]
+    );
+    assert_eq!(
+        locations(
+            "#version 450\nstruct Block { mat4 m; float f; };\nlayout(location = 0) out Block value;\nvoid main() {}"
+        ),
+        [0, 4]
+    );
+    assert_eq!(
+        locations("#version 450\nlayout(location = 3) out float values[2][2];\nvoid main() {}"),
+        [3, 4, 5, 6]
+    );
+
+    // The blend-source `index` qualifier only has values 0 and 1.
+    let source =
+        "#version 450\nlayout(location = 0, index = 4294967295u) out vec4 color;\nvoid main() {}";
+    let errors = Frontend::default().parse(&fragment, source).unwrap_err();
+    assert!(
+        errors.errors.iter().any(|e| matches!(
+            &e.kind,
+            ErrorKind::SemanticError(m) if m.contains("index")
+        )),
+        "{source}: {errors:?}"
+    );
+    let source = "#version 450\nlayout(location = 0, index = 1) out vec4 color;\nvoid main() {}";
+    Frontend::default().parse(&fragment, source).unwrap();
 }
 
 #[test]
