@@ -1,7 +1,8 @@
 name: stale pull requests
-# A pull request that conflicts with main for 4 idle days, or keeps the head a review asked changes of for 7 days,
-# gets the `stale` label and one notice; unchanged 3 days later it is closed (tools/ci/stale_prs.py,
-# docs/release-flow.md "Stale pull requests"). A run started by hand is a dry run unless its box is unticked.
+# A pull request that conflicts with main for 4 idle days, keeps the head a review asked changes of for 7 days, or
+# sits idle as a draft for 7 days, gets the `stale` label and one notice; unchanged 3 days later it is closed
+# (tools/ci/stale_prs.py, docs/release-flow.md "Stale pull requests"). A run started by hand is a dry run unless
+# its box is unticked.
 #
 # On Blacksmith's runners: the token writes pull requests and holds no secret (docs/ci-runners.md). It checks out
 # main's script only and reads the API; no pull request's code runs.

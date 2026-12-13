@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Pull requests left waiting on their author get one notice, then close (docs/release-flow.md "Stale pull requests").
 
-    stale_prs.py [--dry-run | --apply] [--conflict-days 4] [--changes-days 7] [--grace-days 3] [--max-actions 30]
+    stale_prs.py [--dry-run | --apply] [--conflict-days 4] [--changes-days 7] [--draft-days 7]
+                 [--grace-days 3] [--max-actions 30]
     stale_prs.py create [--apply]      creates the labels the repository lacks
 
-Prints what it would do; only --apply writes (stale-prs.yml, daily). An open, non-draft pull request to main is
+Prints what it would do; only --apply writes (stale-prs.yml, daily). An open pull request to main is
 waiting on its author when
 - it conflicts with main and nothing happened on it for 4 days (no commit, push, reopen, ready-for-review or
   person's comment), or
-- changes were requested and its head is still the commit that review looked at, 7 days after the review.
-It gets the `stale` label and one comment naming the reason, with the head it saw in a hidden marker. Any push, a
-person's comment, a reopen or the reason going away takes the label off. Still unchanged 3 days after the notice, it
-is closed with a comment; reopening it starts again.
+- changes were requested and its head is still the commit that review looked at, 7 days after the review, or
+- it is a draft and its author has done nothing on it for 7 days.
+A draft is only ever swept for that last reason, however long it has also conflicted or waited on a review: the
+longer window replaces the other two for drafts. It gets the `stale` label and one comment naming the reason, with
+the head it saw in a hidden marker. Any push, a person's comment, a reopen, marking a draft ready for review or the
+reason going away takes the label off. Still unchanged 3 days after the notice, it is closed with a comment;
+reopening it starts again.
 
-Never touched: drafts, pull requests in the merge queue or to another base, and the labels in PROTECTED. A
-pull request whose mergeable state GitHub hasn't worked out (UNKNOWN) waits for the next run. A label without the
+Never touched: pull requests in the merge queue or to another base, and the labels in PROTECTED. A pull request
+whose mergeable state GitHub hasn't worked out (UNKNOWN) waits for the next run, drafts included. A label without the
 bot's marker (a person added it) is left alone. Each pull request is read again by itself right before it closes.
 
 It reads the API only: no pull request's code is checked out or run.
@@ -36,7 +40,7 @@ PROTECTED = {"keep-open", "pinned", "proposal", "tracker", "release-now"}
 BASE = "main"
 BOT = "github-actions"  # the workflow token's comments; only they carry a trusted marker
 MARKER = re.compile(r"<!-- stale-prs: reasons=([a-z,]+) head=([0-9a-f]{40}) -->")
-CONFLICT, CHANGES = "conflict", "changes"
+CONFLICT, CHANGES, DRAFT = "conflict", "changes", "draft"
 PAGE = 50
 WRITE_PAUSE_S = 1
 # GitHub works out `mergeable` only when asked, and forgets it whenever main moves.
@@ -47,13 +51,14 @@ GUIDE = "https://github.com/{repo}/blob/main/docs/release-flow.md#stale-pull-req
 
 # A review counts as a comment: a reply in a review thread is a review of its own.
 ACTIVITY = """timelineItems(itemTypes: [PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT, REOPENED_EVENT,
-    READY_FOR_REVIEW_EVENT, PULL_REQUEST_REVIEW], last: 30) {
+    READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, PULL_REQUEST_REVIEW], last: 30) {
     nodes {
       __typename
       ... on PullRequestCommit { commit { committedDate } }
       ... on HeadRefForcePushedEvent { createdAt actor { login } }
       ... on ReopenedEvent { createdAt actor { login } }
       ... on ReadyForReviewEvent { createdAt actor { login } }
+      ... on ConvertToDraftEvent { createdAt actor { login } }
       ... on PullRequestReview { submittedAt author { login __typename } }
     }
   }"""
@@ -116,8 +121,9 @@ def login_of(node: dict) -> str:
 
 def author_activity(pr: dict) -> datetime:
     """The newest thing the pull request's author did: opened it, pushed a commit, reopened it, marked it ready for
-    review, commented, reviewed, or replied in a review thread. A maintainer's comment or a CI rerun does not reset
-    this clock: otherwise a PR that conflicts after the author has gone quiet is never swept (#19327)."""
+    review, converted it to a draft, commented, reviewed, or replied in a review thread. A maintainer's comment or
+    a CI rerun does not reset this clock: otherwise a PR that conflicts after the author has gone quiet is never
+    swept (#19327)."""
     author = login_of(pr)
     times = [pr["createdAt"], *pushed_at(pr, reruns=False)]
     for thread in pr["reviewThreads"]["nodes"]:
@@ -131,7 +137,8 @@ def author_activity(pr: dict) -> datetime:
         elif kind == "PullRequestCommit":
             times.append((item.get("commit") or {}).get("committedDate"))
         elif (((item.get("actor") or {}).get("login")) or "").lower() == author:
-            # Reopened, ready for review, force-pushed: a maintainer doing it does not reset the author's clock.
+            # Reopened, ready for review, converted to a draft, force-pushed: a maintainer doing it does not
+            # reset the author's clock.
             times.append(item.get("createdAt"))
     times += [c["createdAt"] for c in pr["comments"]["nodes"]
               if not is_bot(c) and login_of(c) == author]
@@ -191,8 +198,13 @@ def reasons(pr: dict, now: datetime, days: dict) -> set[str] | None:
     # The conflict clock is the author's: a maintainer's comment does not reset it. A pull request the author acted
     # on last is waiting on the team, not stale, so it is not swept either (#19327).
     authored = author_activity(pr)
-    other = other_activity(pr)
     idle = now - authored
+    if pr["isDraft"]:
+        # Drafts get the longer window alone: a conflict (4 days) or a requested change must not sweep one
+        # earlier, and a clean, mergeable draft still counts. The clock is the author's, as for conflicts: a
+        # maintainer's comment does not reset it; there is no reviewer waiting on a draft to protect.
+        return {DRAFT} if idle >= timedelta(days=days[DRAFT]) else set()
+    other = other_activity(pr)
     if (pr["mergeable"] == "CONFLICTING" and idle >= timedelta(days=days[CONFLICT])
             and (other is None or authored <= other)):
         out.add(CONFLICT)
@@ -204,8 +216,6 @@ def reasons(pr: dict, now: datetime, days: dict) -> set[str] | None:
 
 def excluded(pr: dict) -> str | None:
     labels = {l["name"].lower() for l in pr["labels"]["nodes"]}
-    if pr["isDraft"]:
-        return "draft"
     if pr["baseRefName"] != BASE:
         return "base"
     if pr.get("mergeQueueEntry"):
@@ -289,16 +299,21 @@ def notice_text(repo: str, why: set[str], head: str, days: dict) -> str:
     if CHANGES in why:
         lines.append(f"- Changes were requested {days[CHANGES]} or more days ago and no commit followed. "
                      "Push the changes, or answer the review.")
+    if DRAFT in why:
+        lines.append(f"- It has been a draft with no activity from its author for {days[DRAFT]} days. "
+                     "Push, comment, or mark it ready for review.")
     return ("This pull request is waiting on its author:\n" + "\n".join(lines) + "\n\n"
-            f"It will be closed in {days['grace']} days unless something happens: any push or comment here takes "
-            f"the `{LABEL}` label off. Away for a while? Ask a maintainer for `keep-open`. "
+            f"It will be closed in {days['grace']} days unless something happens: any push or comment here "
+            f"(or marking a draft ready for review) takes the `{LABEL}` label off. Away for a while? "
+            f"Ask a maintainer for `keep-open`. "
             f"[Why]({GUIDE.format(repo=repo)})\n\n"
             f"<!-- stale-prs: reasons={','.join(sorted(why))} head={head} -->")
 
 
 def closing_text(repo: str, days: dict) -> str:
     return (f"Closing: nothing changed in the {days['grace']} days after the notice above. Thank you for the work! "
-            "Once it's updated (merged with main, or the review answered), reopen it, or ask here and we will. "
+            "Once it's updated (merged with main, the review answered, or marked ready for review), reopen it, "
+            "or ask here and we will. "
             "Merge `main` rather than force-pushing: GitHub cannot reopen a pull request whose branch was "
             f"force-pushed after it closed. [Why]({GUIDE.format(repo=repo)})")
 
@@ -411,7 +426,8 @@ def sweep(api, days: dict, max_actions: int, now: datetime | None = None, wait=t
             done.setdefault(f"{action} next run", []).append(n)
             continue
         if action != "clear":
-            # The list is minutes old: a push, a comment, a draft, a label or a merge to main may have changed it.
+            # The list is minutes old: a push, a comment, becoming ready, a label or a merge to main may
+            # have changed it.
             planned, pr = action, api.pull(n)
             if pr["state"] != "OPEN" or (action := decide(pr, now, days)) != planned:
                 done.setdefault("recheck", []).append(n)
@@ -488,10 +504,11 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--dry-run", action="store_true")
     p.add_argument("--conflict-days", type=int, default=4)
     p.add_argument("--changes-days", type=int, default=7)
+    p.add_argument("--draft-days", type=int, default=7)
     p.add_argument("--grace-days", type=int, default=3)
     p.add_argument("--max-actions", type=int, default=30)
     a = p.parse_args(argv)
-    days = {CONFLICT: a.conflict_days, CHANGES: a.changes_days, "grace": a.grace_days}
+    days = {CONFLICT: a.conflict_days, CHANGES: a.changes_days, DRAFT: a.draft_days, "grace": a.grace_days}
     closed: list = []
     try:
         sweep(Api(os.environ.get("REPO", "horizon-rust/horizon"), a.apply), days, a.max_actions, closed=closed)
