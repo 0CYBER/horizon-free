@@ -273,6 +273,44 @@ fn legacy_spell_providers_use_velocity_rgb_and_their_original_alpha_rules() {
 }
 
 #[test]
+fn item_crumbs_multiply_by_a_supplied_rgb_tint_only_when_it_is_in_range() {
+    let mut engine = ParticleEngine::new(
+        &ResourceSource::indexed(Default::default()),
+        &HashMap::new(),
+        &HashSet::new(),
+    );
+    let layers = || vec!["item/diamond".to_owned()];
+    // No colour supplied: the default white option colour leaves the crumb
+    // exactly as an ordinary vanilla item-break crumb is drawn.
+    let plain = engine
+        .make(&ParticleOptions::item(layers()), [0.0; 3], [0.0; 3], 7)
+        .unwrap();
+    assert_eq!(plain.rgba, [1.0, 1.0, 1.0, 1.0]);
+    // A supplied RGB tint multiplies the crumb's sprite colour (alpha stays).
+    let tinted_options = ParticleOptions {
+        color: [0.5, 0.25, 0.0, 0.8],
+        ..ParticleOptions::item(layers())
+    };
+    let tinted = engine.make(&tinted_options, [0.0; 3], [0.0; 3], 7).unwrap();
+    assert_eq!(tinted.rgba, [0.5, 0.25, 0.0, 1.0]);
+    // Out-of-range or non-finite channels are not applied: the crumb keeps
+    // its default white instead of taking a poisoned vertex colour.
+    for color in [
+        [2.0, 0.0, 0.0, 1.0],
+        [-0.5, 0.0, 0.0, 1.0],
+        [0.5, f32::NAN, 0.0, 1.0],
+        [0.5, 0.25, f32::INFINITY, 1.0],
+    ] {
+        let options = ParticleOptions {
+            color,
+            ..ParticleOptions::item(layers())
+        };
+        let particle = engine.make(&options, [0.0; 3], [0.0; 3], 7).unwrap();
+        assert_eq!(particle.rgba, [1.0, 1.0, 1.0, 1.0], "colour {color:?}");
+    }
+}
+
+#[test]
 fn particle_light_cache_reuses_exact_blocks_and_fails_open_on_collisions() {
     let reads = std::cell::Cell::new(0);
     let light_at = |block: [i32; 3]| {
