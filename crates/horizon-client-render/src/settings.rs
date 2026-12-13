@@ -259,6 +259,9 @@ pub struct Settings {
     /// The name of the Horizon shader pack the renderer has loaded, from its manifest (set by
     /// the game, not saved): `shader_packs` holds no titles until its page was opened.
     pub running_pack: Option<String>,
+    /// Whether the currently loaded resource packs override or filter leaf assets (set by the
+    /// game on pack load/reload, not saved). `None` falls back to `!horizon.vanilla_models(...)`.
+    pub packs_override_leaves: Option<bool>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -346,6 +349,7 @@ impl Default for Settings {
             shader_packs: Vec::new(),
             shader_options: None,
             running_pack: None,
+            packs_override_leaves: None,
         }
     }
 }
@@ -599,6 +603,7 @@ impl Settings {
             shader_packs: Vec::new(),
             shader_options: None,
             running_pack: None,
+            packs_override_leaves: None,
             auto_jump: f.bool("autoJump"),
             language: f.string("lang"),
             force_unicode: f.bool("forceUnicodeFont"),

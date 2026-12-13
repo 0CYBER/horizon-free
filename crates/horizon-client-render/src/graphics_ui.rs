@@ -1448,7 +1448,10 @@ impl Item {
             Item::Vanilla(Opt::MaxAnisotropy) if s.file.int("textureFiltering") != 2 => {
                 Some("Only with Anisotropic texture filtering.")
             }
-            Item::Horizon(H::LeafCulling) if !s.horizon.vanilla_models(&s.resource_packs) => {
+            Item::Horizon(H::LeafCulling)
+                if s.packs_override_leaves
+                    .unwrap_or_else(|| !s.horizon.vanilla_models(&s.resource_packs)) =>
+            {
                 Some("Only with the default resource pack.")
             }
             _ => None,
@@ -1742,6 +1745,7 @@ impl Screen for GraphicsScreen {
             read(s),
             s.fullbright_held,
             &s.running_pack,
+            s.packs_override_leaves,
             offers,
             self.benchmark.as_ref().map(std::sync::Arc::as_ptr),
         ))
@@ -3048,7 +3052,19 @@ mod tests {
             Some("Only with the default resource pack.")
         );
 
+        // A non-leaf custom pack unblocks leaf culling once inspected.
+        s.packs_override_leaves = Some(false);
+        assert_eq!(item.blocked(&s, &NONE), None);
+
+        // A leaf-overriding pack blocks leaf culling even if local ids look vanilla.
         s.resource_packs = vec!["vanilla".into()];
+        s.packs_override_leaves = Some(true);
+        assert_eq!(
+            item.blocked(&s, &NONE),
+            Some("Only with the default resource pack.")
+        );
+
+        s.packs_override_leaves = None;
         assert_eq!(item.blocked(&s, &NONE), None);
     }
 

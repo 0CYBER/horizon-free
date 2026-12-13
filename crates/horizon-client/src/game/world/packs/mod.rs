@@ -64,13 +64,22 @@ pub fn startup_root(
     let mut enabled = packs::enabled(&all, selected);
     enabled.extend_from_slice(server);
     let base = super::mods::content_root(vanilla, mod_sources)?;
-    let source = packs::resources(base.source().clone(), &enabled)?;
+    compose_root(base, &enabled)
+}
+
+fn compose_root(
+    base: horizon_assets::resource_source::ResourceRoot,
+    enabled: &[Pack],
+) -> horizon_client::Result<horizon_assets::resource_source::ResourceRoot> {
+    let overrides_leaves = packs::packs_override_leaves(enabled);
+    let source = packs::resources(base.source().clone(), enabled)?;
     Ok(horizon_assets::resource_source::ResourceRoot::new(
         base.prepared().to_path_buf(),
         cache_dir(),
         source,
     )
-    .with_data(base.data().clone(), base.data_changes().clone()))
+    .with_data(base.data().clone(), base.data_changes().clone())
+    .with_packs_override_leaves(overrides_leaves))
 }
 fn info(p: &Pack) -> PackInfo {
     if let Some(info) = &p.selection {
@@ -225,10 +234,7 @@ impl Game<'_> {
     pub(super) fn effective_leaf_culling(&self) -> horizon_client::graphics::LeafCullingMode {
         self.settings
             .horizon
-            .leaf_culling_effective_with_server_packs(
-                self.settings.resource_packs.iter().map(String::as_str),
-                self.server_packs.active.iter().map(|pack| pack.id.as_str()),
-            )
+            .leaf_culling_effective(self.pack.packs_override_leaves)
     }
     /// The packs the pack screen offers and the current selection
     /// (`PackSelectionScreen` makes its `PackSelectionModel` from them).
@@ -532,6 +538,7 @@ impl Game<'_> {
         self.mods.root_feature_flags = root_feature_flags;
         self.falling_vertices.get_mut().clear();
         self.pack = pack;
+        self.settings.packs_override_leaves = Some(self.pack.packs_override_leaves);
         let skip = self
             .settings
             .extras
@@ -1097,6 +1104,69 @@ mod tests {
             Some(b"pack".as_slice())
         );
         assert!(!pack_dir.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compose_root_tracks_leaf_overrides_for_server_packs() {
+        use std::{fs, io::Write};
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-compose-root-leaves-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let vanilla = dir.join("vanilla");
+        fs::create_dir_all(&vanilla).unwrap();
+        let mcmeta = br#"{"pack":{"description":"test","pack_format":97}}"#;
+        let make_zip = |name: &str, asset: &str, data: &[u8]| -> Pack {
+            let path = dir.join(name);
+            let file = fs::File::create(&path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("pack.mcmeta", opts).unwrap();
+            zip.write_all(mcmeta).unwrap();
+            zip.start_file(asset, opts).unwrap();
+            zip.write_all(data).unwrap();
+            zip.finish().unwrap();
+            packs::server_pack(1, &path).unwrap()
+        };
+        let grass = make_zip(
+            "grass.zip",
+            "assets/minecraft/textures/block/grass_block_top.png",
+            b"g",
+        );
+        let leaves = make_zip(
+            "leaves.zip",
+            "assets/minecraft/blockstates/oak_leaves.json",
+            b"{}",
+        );
+        let base = horizon_assets::resource_source::ResourceRoot::directory(vanilla);
+        let g = horizon_client::graphics::Graphics {
+            leaf_culling: horizon_client::graphics::LeafCullingMode::Hollow,
+            ..Default::default()
+        };
+
+        let with_grass = compose_root(base.clone(), std::slice::from_ref(&grass)).unwrap();
+        assert!(!with_grass.packs_override_leaves());
+        assert_eq!(
+            g.leaf_culling_effective(with_grass.packs_override_leaves()),
+            horizon_client::graphics::LeafCullingMode::Hollow
+        );
+
+        let with_leaves = compose_root(base.clone(), &[grass.clone(), leaves]).unwrap();
+        assert!(with_leaves.packs_override_leaves());
+        assert_eq!(
+            g.leaf_culling_effective(with_leaves.packs_override_leaves()),
+            horizon_client::graphics::LeafCullingMode::Off
+        );
+
+        let removed = compose_root(base, &[grass]).unwrap();
+        assert!(!removed.packs_override_leaves());
+        assert_eq!(
+            g.leaf_culling_effective(removed.packs_override_leaves()),
+            horizon_client::graphics::LeafCullingMode::Hollow
+        );
+
         fs::remove_dir_all(dir).unwrap();
     }
 

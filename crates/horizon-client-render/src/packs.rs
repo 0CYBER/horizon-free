@@ -5,11 +5,13 @@
 //! vanilla resources (later packs win), so every loader sees one tree.
 mod cache;
 mod import;
+mod leaf_overrides;
 use crate::resource_source::stays_inside;
 use crate::text::Style;
 use crate::text::Text;
 pub use horizon_client_core::pattern;
 pub use import::{DropOutcome, import_dropped};
+pub use leaf_overrides::packs_override_leaves;
 use pattern::Pattern;
 use std::{
     collections::{BTreeMap, BTreeSet},
