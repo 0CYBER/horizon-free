@@ -462,6 +462,15 @@ pub trait LevelsBackend {
     /// (`ClientLevel.hasChunkAt`). API 381.
     #[access(WorldOnly)]
     fn level_is_loaded(&self, level: LevelRef, pos: [i32; 3]) -> bool;
+    /// Side: server.
+    /// Whether `pos` is inside a village (`ServerLevel.isVillage`: within one section of an
+    /// occupied village POI section, using the same occupied POI sections as raid logic).
+    /// Reads already-loaded chunks only, without loading chunks or adding tickets.
+    /// Returns [`LevelReadError::Stale`] for a stale or unopened level handle, and
+    /// [`LevelReadError::Unavailable`] on a client, without a backend, or when `pos` is
+    /// outside build height or in an unloaded chunk.
+    #[access(WorldOnly)]
+    fn level_is_village(&self, level: LevelRef, pos: [i32; 3]) -> Result<bool, LevelReadError>;
     /// Side: both.
     /// The stored light of one layer at `pos` (`BlockAndLightGetter.getBrightness`), 0 to 15.
     /// None as for `block_state`: a position that isn't loaded has no light to read. On a client,

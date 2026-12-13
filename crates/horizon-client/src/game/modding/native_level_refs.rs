@@ -920,6 +920,28 @@ impl Game<'_> {
         self.native_level_read_world(level)
             .is_some_and(|w| w.is_loaded_at(pos[0], pos[1], pos[2]))
     }
+    /// Whether `pos` is inside a village (`ServerLevel.isVillage`: within one section of an
+    /// occupied village POI section, using the same occupied POI sections as raid logic).
+    /// Reads already-loaded chunks only, without loading chunks or adding tickets.
+    pub(super) fn level_is_village(
+        &self,
+        level: LevelRef,
+        pos: [i32; 3],
+    ) -> Result<bool, mod_api::LevelReadError> {
+        let world = self.native_level_world_result(level)?;
+        if !world.is_loaded_at(pos[0], pos[1], pos[2]) {
+            return Err(mod_api::LevelReadError::Unavailable);
+        }
+        let mobs: &[horizon_client::mobs::Mob] = if level.dimension() == self.dim.key() {
+            &self.mobs
+        } else {
+            self.levels
+                .parked_mobs_of(level.dimension_id())
+                .ok_or(mod_api::LevelReadError::Stale)?
+        };
+        let centers = self.village_centers_for(world, mobs);
+        Ok(horizon_gameplay::village_siege::is_village(&centers, pos))
+    }
     /// The stored light of one layer at `pos` (`BlockAndLightGetter.getBrightness`), 0 to 15.
     /// None as for `block_state`: a position that isn't loaded has no light to read.
     pub(super) fn level_brightness(
@@ -4090,5 +4112,97 @@ mod environment_read_tests {
             Some(Vec::new())
         );
         assert_eq!(unloaded.sections_with_block(&game, ore_key), None);
+    }
+
+    #[test]
+    fn level_is_village_reads_occupied_poi_sections_without_loading_chunks() {
+        if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+            return;
+        }
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+        for x in 0..=2 {
+            for z in 0..=2 {
+                game.world
+                    .chunks
+                    .insert((x, z), Arc::new(Chunk::empty(x, z)));
+            }
+        }
+        let registry = game.pack.assets.registry;
+        let air = registry.default_state("minecraft:air").unwrap();
+        let foot = registry.default_state("minecraft:white_bed").unwrap();
+        let mut head_state = registry.state(foot).unwrap().clone();
+        head_state.properties.insert("part".into(), "head".into());
+        let head = registry.id(&head_state).unwrap();
+        game.world.set(2, 64, 2, foot).unwrap();
+        game.world.set(2, 64, 1, head).unwrap();
+
+        let level = <dyn mod_api::Host>::level(&game, "minecraft:overworld").unwrap();
+        let chunks_before = (game.world.chunks.len(), game.streaming.pending());
+
+        // An unclaimed bed is not an occupied village POI.
+        assert_eq!(level.is_village(&game, [2, 64, 1]), Ok(false));
+
+        // Claim the bed with a living villager.
+        let kind = game
+            .res
+            .mob_types()
+            .get("minecraft:villager")
+            .unwrap()
+            .clone();
+        let mut villager = horizon_client::mobs::Mob::new(
+            1,
+            kind,
+            horizon_core::geometry::Vec3::new(3.5, 64.0, 2.5),
+            0.0,
+        );
+        villager.extra.bed = Some([2, 64, 1]);
+        game.mobs.push(villager);
+
+        // Same section and neighboring sections (Chebyshev distance <= 1) answer true.
+        assert_eq!(level.is_village(&game, [2, 64, 1]), Ok(true));
+        assert_eq!(level.is_village(&game, [16, 64, 1]), Ok(true));
+        assert_eq!(level.is_village(&game, [16, 80, 16]), Ok(true));
+        // Two sections away answers false.
+        assert_eq!(level.is_village(&game, [32, 64, 1]), Ok(false));
+
+        // Querying an unloaded chunk or out-of-bounds y returns Unavailable without loading chunks.
+        assert_eq!(
+            level.is_village(&game, [80, 64, 80]),
+            Err(mod_api::LevelReadError::Unavailable)
+        );
+        assert_eq!(
+            level.is_village(&game, [2, 400, 1]),
+            Err(mod_api::LevelReadError::Unavailable)
+        );
+        assert_eq!(
+            (game.world.chunks.len(), game.streaming.pending()),
+            chunks_before,
+            "is_village must not load or queue chunks"
+        );
+
+        // Removing the claimed bed head ends the village claim immediately.
+        game.world.set(2, 64, 1, air).unwrap();
+        assert_eq!(level.is_village(&game, [2, 64, 1]), Ok(false));
+
+        // Stale epoch, unopened dimension, and client execution role return typed errors.
+        let stale = LevelRef::new(
+            mod_api::WorldEpoch::new(level.epoch().get() + 1),
+            mod_api::DimensionKey::OVERWORLD,
+        );
+        assert_eq!(
+            stale.is_village(&game, [2, 64, 1]),
+            Err(mod_api::LevelReadError::Stale)
+        );
+        let unopened = LevelRef::new(level.epoch(), mod_api::DimensionKey::NETHER);
+        assert_eq!(
+            unopened.is_village(&game, [2, 64, 1]),
+            Err(mod_api::LevelReadError::Stale)
+        );
+        game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
+        assert_eq!(
+            level.is_village(&game, [2, 64, 1]),
+            Err(mod_api::LevelReadError::Unavailable)
+        );
     }
 }
