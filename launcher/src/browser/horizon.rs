@@ -75,15 +75,25 @@ static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
 
 /// The index read last in this run, without asking the network: for what must not wait.
 pub fn known_index() -> Option<Arc<Index>> {
-    LOADED.lock().unwrap().as_ref().map(|l| l.index.clone())
+    known_index_in(&LOADED)
+}
+
+fn known_index_in(slot: &Mutex<Option<Loaded>>) -> Option<Arc<Index>> {
+    slot.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|l| l.index.clone())
 }
 
 /// Whether `url` is an icon or screenshot the index read last names under a base of the registry list it was
 /// verified by: such an image may come from that base.
 pub fn listed_image(url: &str) -> bool {
-    LOADED
-        .lock()
-        .unwrap()
+    listed_image_in(&LOADED, url)
+}
+
+fn listed_image_in(slot: &Mutex<Option<Loaded>>, url: &str) -> bool {
+    slot.lock()
+        .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(|l| names_image(l, url))
 }
@@ -154,7 +164,7 @@ pub(super) fn loaded() -> Result<Loaded, String> {
             list::text(&home, list, &list::get, &list::now)
         });
     };
-    if let Some(l) = LOADED.lock().unwrap().as_ref() {
+    if let Some(l) = LOADED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if l.files.list.is_none() && l.at.elapsed() < FRESH {
             return Ok(l.clone());
         }
@@ -168,7 +178,7 @@ pub(super) fn loaded() -> Result<Loaded, String> {
         files,
         at: Instant::now(),
     };
-    *LOADED.lock().unwrap() = Some(loaded.clone());
+    *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some(loaded.clone());
     Ok(loaded)
 }
 
@@ -180,7 +190,7 @@ pub(super) fn from_list(
     text: impl FnOnce(&list::Verified) -> Result<String, String>,
 ) -> Result<Loaded, String> {
     if let Ok(list) = &list {
-        if let Some(l) = slot.lock().unwrap().as_ref() {
+        if let Some(l) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             if l.files.list.as_ref() == Some(list) {
                 return Ok(l.clone());
             }
@@ -196,7 +206,7 @@ pub(super) fn from_list(
             at: Instant::now(),
         })
     });
-    *slot.lock().unwrap() = loaded.as_ref().ok().cloned();
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = loaded.as_ref().ok().cloned();
     loaded
 }
 
@@ -238,7 +248,7 @@ static RATINGS: Mutex<Option<(Instant, Ratings)>> = Mutex::new(None);
 /// A project's rating as fetched last, without asking the network: None when the ratings
 /// aren't known (not fetched, or the service didn't answer), `Some(None)` when it has none.
 pub fn rating(id: &str) -> Option<Option<Rating>> {
-    let ratings = RATINGS.lock().unwrap();
+    let ratings = RATINGS.lock().unwrap_or_else(|e| e.into_inner());
     let known = ratings.as_ref()?.1.as_ref()?;
     Some(known.get(id).copied())
 }
@@ -254,7 +264,7 @@ pub fn rate_url(id: &str) -> String {
 fn refresh_ratings() {
     if RATINGS
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(|(at, _)| at.elapsed() < FRESH)
     {
@@ -281,7 +291,7 @@ fn refresh_ratings() {
         fs::read_to_string(&at).ok()
     };
     let fetched = text.map(|t| Arc::new(parse_ratings(&t)));
-    *RATINGS.lock().unwrap() = Some((Instant::now(), fetched));
+    *RATINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fetched));
 }
 
 /// `{"projects": {"<id>": {"average", "count"}}}`, keeping only well-formed entries.

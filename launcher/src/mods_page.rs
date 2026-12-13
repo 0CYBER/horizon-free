@@ -1041,7 +1041,7 @@ impl Launcher {
             std::thread::scope(|s| {
                 for _ in 0..CHECKING {
                     s.spawn(|| {
-                        while let Some(p) = queue.lock().ok().and_then(|mut q| q.next()) {
+                        while let Some(p) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() {
                             let result = browser::source(p.source)
                                 .ok_or_else(|| {
                                     trf("{source} isn't set up.", &[("source", p.source.label())])

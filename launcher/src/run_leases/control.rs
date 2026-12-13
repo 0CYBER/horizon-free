@@ -10,7 +10,7 @@ impl Running {
         }
     }
     pub fn kill(&self) {
-        let mut child = self.child.lock().unwrap();
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(unix)]
         {
             // GUI children own their group. Never signal a cached, already-reaped PID.

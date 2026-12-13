@@ -140,9 +140,9 @@ pub fn render(t: &Theme) -> gpui::Div {
     crate::glass::set_light(false);
     ui::set_look(Glass::default_look());
     crate::glass::set_look(Glass::default_look());
-    let seg = *SEG.lock().unwrap();
+    let seg = *SEG.lock().unwrap_or_else(|e| e.into_inner());
     let pick = |v: Seg, window: &mut gpui::Window, _: &mut gpui::App| {
-        *SEG.lock().unwrap() = v;
+        *SEG.lock().unwrap_or_else(|e| e.into_inner()) = v;
         window.refresh();
     };
     let cards = div()

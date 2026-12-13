@@ -2012,6 +2012,50 @@ fn a_warm_index_follows_the_store_at_the_next_operation() {
     assert!(index::record::read(home, None).is_err());
 }
 
+/// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
+fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::thread::scope(|scope| {
+            let thread = scope.spawn(|| {
+                let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                panic!("deliberately poisoned lock");
+            });
+            let _ = thread.join();
+        });
+    }));
+    assert!(lock.lock().is_err(), "the lock is poisoned");
+}
+
+#[test]
+fn a_poisoned_index_slot_recovers_for_the_next_operation() {
+    let slot = Mutex::new(None);
+    let text = String::from("{\"schema\": 1, \"projects\": []}");
+    let first = from_list(&slot, Ok(verified_list(1, &text)), |_| Ok(text.clone())).unwrap();
+    assert!(Arc::ptr_eq(
+        &first.index,
+        &known_index_in(&slot).expect("the index just loaded")
+    ));
+    assert!(!listed_image_in(&slot, "https://example.invalid/icon.png"));
+    poison_lock(&slot);
+    // Still pinned by the same list: the kept index is read back through the recovered lock,
+    // by the readers that never ask the network as well as by the next operation.
+    assert!(Arc::ptr_eq(
+        &first.index,
+        &known_index_in(&slot).expect("the kept index survives the poison")
+    ));
+    let again = from_list(&slot, Ok(verified_list(1, &text)), |_| {
+        panic!("must not refetch")
+    })
+    .unwrap();
+    assert!(Arc::ptr_eq(&first.index, &again.index));
+    // A new list refetches and replaces the slot through the recovered lock too.
+    let next = from_list(&slot, Ok(verified_list(2, &text)), |_| Ok(text.clone())).unwrap();
+    assert!(!Arc::ptr_eq(&first.index, &next.index));
+    // And a failed operation empties it instead of crashing.
+    assert!(from_list(&slot, Err("no list".into()), |_| unreachable!()).is_err());
+    assert!(slot.lock().unwrap_or_else(|e| e.into_inner()).is_none());
+}
+
 /// `before_play`'s copy: every game folder the launcher starts gets the verified pin and index, from the launcher's
 /// own game folder when it has none, replacing an older copy.
 #[test]

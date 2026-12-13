@@ -248,7 +248,7 @@ impl Downloader {
             counters: Counters::default(),
             started: Instant::now(),
         });
-        *VISIBLE.lock().unwrap() = Some(Arc::downgrade(&metrics));
+        *VISIBLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&metrics));
         self.with_metrics(metrics)
     }
     fn with_metrics(&self, metrics: Arc<Metrics>) -> Self {
@@ -266,7 +266,7 @@ impl Downloader {
     /// A pool is tied to its route. Changing Settings must never reuse an old proxy tunnel.
     fn client_for_proxy(&self, proxy: Option<String>) -> Result<Client, Failure> {
         {
-            let clients = self.clients.lock().unwrap();
+            let clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
             match &proxy {
                 None => return Ok(clients.direct.clone()),
                 Some(spec) => {
@@ -279,7 +279,7 @@ impl Downloader {
             }
         }
         let client = build_client(&self.config, proxy.as_deref())?;
-        let mut clients = self.clients.lock().unwrap();
+        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((spec, kept)) = &clients.proxy {
             if Some(spec) == proxy.as_ref() {
                 return Ok(kept.clone());
@@ -304,7 +304,7 @@ impl Downloader {
                 .ok_or_else(|| Failure::permanent("URL has no host"))?
                 .to_owned();
             let budget = {
-                let mut hosts = self.hosts.lock().unwrap();
+                let mut hosts = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
                 hosts
                     .entry(host)
                     .or_insert_with(|| Arc::new(Semaphore::new(self.config.per_host)))
@@ -590,7 +590,7 @@ impl Downloader {
                 return Err(Failure::permanent("Artifact requires a 40-character SHA-1"));
             }
             let lock = {
-                let mut paths = self.paths.lock().unwrap();
+                let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
                 match paths.get(&artifact.path).and_then(Weak::upgrade) {
                     Some(lock) => lock,
                     None => {
@@ -649,7 +649,7 @@ impl Downloader {
             Relaxed,
         );
         {
-            let mut paths = self.paths.lock().unwrap();
+            let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
             if paths
                 .get(&artifact.path)
                 .is_some_and(|p| p.strong_count() == 0)
@@ -747,7 +747,7 @@ impl Downloader {
         let once = self
             .sweeps
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(parent.to_owned())
             .or_default()
             .clone();
@@ -916,7 +916,11 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
 }
 pub fn install_metadata(url: &str) -> Result<Vec<u8>, String> {
     let engine = shared()?;
-    let metrics = VISIBLE.lock().unwrap().as_ref().and_then(Weak::upgrade);
+    let metrics = VISIBLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(Weak::upgrade);
     match metrics {
         Some(metrics) => run(engine
             .with_metrics(metrics)
@@ -960,7 +964,15 @@ fn build_client(config: &Config, proxy: Option<&str>) -> Result<Client, Failure>
 }
 
 pub fn current_progress() -> Option<Progress> {
-    let metrics = VISIBLE.lock().unwrap().as_ref()?.upgrade()?;
+    current_progress_in(&VISIBLE)
+}
+
+fn current_progress_in(visible: &Mutex<Option<Weak<Metrics>>>) -> Option<Progress> {
+    let metrics = visible
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()?
+        .upgrade()?;
     let p = progress_of(&metrics);
     (p.active + p.pending > 0).then_some(p)
 }

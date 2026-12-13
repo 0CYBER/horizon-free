@@ -79,7 +79,13 @@ pub fn plays(instance: &Instance) -> Option<Plays> {
     // Read the build record before consulting the cache so a rebuild's answer follows it.
     let native_revision = native_mods::about(&version).map(|about| about.horizon);
     let key = (version.clone(), native_revision.clone());
-    let known = cached(PLAYS.lock().unwrap().get_or_insert_default(), &key);
+    let known = cached(
+        PLAYS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_default(),
+        &key,
+    );
     if let Some(plays) = known {
         return plays;
     }
@@ -92,7 +98,7 @@ pub fn plays(instance: &Instance) -> Option<Plays> {
     let plays = revision.map(|revision| Plays { revision });
     PLAYS
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_default()
         .insert(key, (Instant::now(), plays.clone()));
     plays

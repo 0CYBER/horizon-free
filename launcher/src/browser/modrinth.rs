@@ -355,7 +355,7 @@ impl Source for Modrinth {
 
     fn tags(&self, kind: Kind) -> Result<details::Tags, String> {
         static TAGS: std::sync::Mutex<Option<(Value, Value, Value)>> = std::sync::Mutex::new(None);
-        let mut cached = TAGS.lock().map_err(|_| "tags".to_string())?;
+        let mut cached = TAGS.lock().unwrap_or_else(|e| e.into_inner());
         if cached.is_none() {
             *cached = Some((
                 get(&format!("{API}/tag/category"))?,

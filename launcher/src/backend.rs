@@ -3761,13 +3761,15 @@ impl Logged {
             for msg in rx {
                 match msg {
                     Msg::Line(_, line) => {
-                        let mut log = l.lock().unwrap();
+                        let mut log = l.lock().unwrap_or_else(|e| e.into_inner());
                         log.push_back(line);
                         if log.len() > LOG_KEEP {
                             log.pop_front();
                         }
                     }
-                    Msg::Exit(_, result) => *e.lock().unwrap() = Some(result),
+                    Msg::Exit(_, result) => {
+                        *e.lock().unwrap_or_else(|e| e.into_inner()) = Some(result)
+                    }
                     _ => {}
                 }
             }
@@ -3776,11 +3778,11 @@ impl Logged {
     }
 
     pub fn finished(&self) -> Option<Result<(), String>> {
-        self.exit.lock().unwrap().clone()
+        self.exit.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn tail(&self, lines: usize) -> Vec<String> {
-        let log = self.log.lock().unwrap();
+        let log = self.log.lock().unwrap_or_else(|e| e.into_inner());
         log.iter()
             .skip(log.len().saturating_sub(lines))
             .cloned()
@@ -5048,7 +5050,12 @@ pub fn spawn(job: Job, cmd: Command, tx: Sender<Msg>) -> Result<Running, String>
             let _ = r.join();
         }
         let status = loop {
-            if let Some(s) = waited.lock().unwrap().try_wait().transpose() {
+            if let Some(s) = waited
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .try_wait()
+                .transpose()
+            {
                 break s;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -9279,6 +9286,55 @@ pub fn {f}("
             "{error}"
         );
         assert!(error.ends_with(download), "{error}");
+    }
+
+    /// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
+    fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let thread = scope.spawn(|| {
+                    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    panic!("deliberately poisoned lock");
+                });
+                let _ = thread.join();
+            });
+        }));
+        assert!(lock.lock().is_err(), "the lock is poisoned");
+    }
+
+    #[test]
+    fn a_poisoned_log_and_exit_slots_recover() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let logged = Logged {
+            running: Running {
+                child: Arc::new(Mutex::new(child)),
+                stdin: None,
+                leases_refused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            },
+            log: Arc::new(Mutex::new(std::collections::VecDeque::from([
+                "one".to_owned()
+            ]))),
+            exit: Arc::new(Mutex::new(Some(Ok(())))),
+        };
+        poison_lock(&logged.log);
+        assert_eq!(logged.tail(10), ["one".to_owned()]);
+        poison_lock(&logged.exit);
+        assert_eq!(logged.finished(), Some(Ok(())));
+        poison_lock(&logged.running.child);
+        assert!(logged
+            .running
+            .child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .try_wait()
+            .is_ok());
+        // Reaped above, so killing it signals nothing.
+        logged.running.kill();
     }
 }
 

@@ -136,7 +136,7 @@ pub(super) fn current_in(
     fresh: Duration,
 ) -> Result<Verified, String> {
     let due = {
-        let mut at = REFRESHED.lock().unwrap();
+        let mut at = REFRESHED.lock().unwrap_or_else(|e| e.into_inner());
         let due = at.is_none_or(|at| at.elapsed() >= fresh);
         if due {
             *at = Some(Instant::now());
@@ -147,7 +147,7 @@ pub(super) fn current_in(
     let list = verified(home, now);
     // Offline with nothing verified yet: the next operation tries the network again.
     if !refreshed && list.is_err() {
-        *REFRESHED.lock().unwrap() = None;
+        *REFRESHED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     list
 }

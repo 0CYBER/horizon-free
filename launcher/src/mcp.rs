@@ -218,10 +218,10 @@ impl Session {
                 server_command_needs_confirm(args)?;
                 let command = server_command_line(args)?;
                 let server = self.running_server()?;
-                let before = server.log.lock().unwrap().len();
+                let before = server.log.lock().unwrap_or_else(|e| e.into_inner()).len();
                 server.running.send(&command);
                 std::thread::sleep(Duration::from_millis(700));
-                let log = server.log.lock().unwrap();
+                let log = server.log.lock().unwrap_or_else(|e| e.into_inner());
                 let reply: Vec<_> = log.iter().skip(before.min(log.len())).cloned().collect();
                 Ok(if reply.is_empty() {
                     "(no output yet)".into()

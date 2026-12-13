@@ -556,7 +556,14 @@ impl Launcher {
                                 .as_ref()
                                 .is_some_and(|client| client.leases_refused.load(Ordering::SeqCst));
                             let native_crash = client
-                                .and_then(|client| client.child.lock().ok()?.try_wait().ok()?)
+                                .and_then(|client| {
+                                    client
+                                        .child
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .try_wait()
+                                        .ok()?
+                                })
                                 .is_some_and(backend::native_crash_exit);
                             // Any session file the game didn't read (it crashed first).
                             account::discard_unread_sessions();

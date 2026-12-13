@@ -26,9 +26,13 @@ pub(crate) fn track_hover(el: Stateful<Div>, id: SharedString) -> Stateful<Div> 
 
 /// Whether `id` is the element [`hover_fade`] shows hovered now.
 pub(crate) fn hover_is(id: &SharedString) -> bool {
-    HOVER
+    hover_is_in(&HOVER, id)
+}
+
+fn hover_is_in(hover: &Mutex<HoverState>, id: &SharedString) -> bool {
+    hover
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .on
         .as_ref()
         .is_some_and(|(h, _)| h == id)
@@ -37,7 +41,7 @@ pub(crate) fn hover_is(id: &SharedString) -> bool {
 /// Records that `id` is now hovered or not, for [`hover_fade`]: an element whose own hover
 /// listener does more calls it.
 pub(crate) fn note_hover(id: &SharedString, hovered: bool, window: &mut Window) {
-    let mut state = HOVER.lock().unwrap();
+    let mut state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
     let is_on = state.on.as_ref().is_some_and(|(h, _)| h == id);
     if hovered && !is_on {
         state.off = state.on.take();
@@ -84,7 +88,7 @@ pub(crate) fn hover_ease(
     paint: impl Fn(Div, f32) -> Div + 'static,
     on: horizon_theme::Motion,
 ) -> AnyElement {
-    let state = HOVER.lock().unwrap();
+    let state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
     // Each transition gets its own animation id, from when it started, so it plays once.
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let start = *START.get_or_init(Instant::now);
@@ -119,7 +123,7 @@ pub(crate) fn hover_move(
     el: Stateful<Div>,
     paint: impl Fn(Stateful<Div>, f32) -> Stateful<Div> + 'static,
 ) -> AnyElement {
-    let state = HOVER.lock().unwrap();
+    let state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let start = *START.get_or_init(Instant::now);
     let key = |dir: &str, at: Instant| {
@@ -1045,6 +1049,34 @@ mod tests {
             copied_message(&emoji),
             format!("Copied {}…", "a".repeat(78))
         );
+    }
+
+    /// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
+    fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let thread = scope.spawn(|| {
+                    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    panic!("deliberately poisoned lock");
+                });
+                let _ = thread.join();
+            });
+        }));
+        assert!(lock.lock().is_err(), "the lock is poisoned");
+    }
+
+    #[test]
+    fn a_poisoned_hover_state_recovers() {
+        let id: SharedString = "poisoned-hover-probe".into();
+        let other: SharedString = "not-hovered".into();
+        let hover = std::sync::Mutex::new(HoverState {
+            on: Some((id.clone(), Instant::now())),
+            off: None,
+        });
+        assert!(hover_is_in(&hover, &id));
+        poison_lock(&hover);
+        assert!(hover_is_in(&hover, &id));
+        assert!(!hover_is_in(&hover, &other));
     }
 
     #[test]

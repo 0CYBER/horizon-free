@@ -379,7 +379,11 @@ impl Servers {
 
 /// Stops the servers this launcher started, unless they run in the background as a service.
 pub(super) fn stop_on_quit() {
-    for dir in STARTED_HERE.lock().unwrap().drain(..) {
+    for dir in STARTED_HERE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain(..)
+    {
         if servers::service_installed(&dir) {
             continue;
         }
@@ -393,7 +397,10 @@ pub(super) fn stop_on_quit() {
 /// new window finds it running, so an update doesn't end anyone's game. It stays up when that new
 /// window closes too, until it is stopped on the Servers page.
 pub(super) fn keep_running_through_update() {
-    STARTED_HERE.lock().unwrap().clear();
+    STARTED_HERE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 /// The player's own name, to let them in on a friends-only server: the Microsoft account that plays.
@@ -676,7 +683,7 @@ impl Launcher {
                 s.statuses.remove(&dir);
                 STARTED_HERE
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .retain(|started| started != &dir);
                 if !s.list.iter().any(|entry| entry.dir == dir) {
                     s.open = None;
@@ -807,7 +814,10 @@ impl Launcher {
         let Some(dir) = self.servers.open.clone() else {
             return;
         };
-        STARTED_HERE.lock().unwrap().push(dir.clone());
+        STARTED_HERE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(dir.clone());
         self.servers.restart_needed.clear();
         let tx = self.tx.clone();
         self.server_job("Starting", move |log| {
