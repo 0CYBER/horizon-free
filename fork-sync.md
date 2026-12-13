@@ -45,6 +45,10 @@ again.
    gh run cancel <run-id> -R 0CYBER/horizon-free
    gh run rerun <run-id> -R 0CYBER/horizon-free
    ```
+10. Once the release is published, delete the sync worktree and its build output: the commit is
+    on `main`, so nothing is lost. On Windows delete `launcher/target` first (about 11 GB), then
+    `git worktree remove --force <dir>` and `git branch -D <sync branch>`. A worktree left
+    behind keeps that space and the next sync adds a second one.
 
 ## Launcher patches the fork keeps
 
