@@ -705,6 +705,11 @@ impl Light {
         }
     }
 }
+/// Most writes a packet map keeps unread before giving up its packet heights:
+/// an unread column at a farm or clock surface would otherwise log without
+/// bound, and every snapshot clone would copy the whole log.
+const MAX_PENDING_WRITES: usize = 4096;
+
 /// One of a chunk's heightmaps (`Chunk::surface`): the heights, built whole on the first read,
 /// and the columns a write may have moved since, each found again on its next read. Reads share
 /// the chunk (helper threads read the world): a stale column is found the same by any of them.
@@ -718,6 +723,10 @@ struct Heights {
     stale: [AtomicU64; 4],
     /// The heights came from a chunk packet rather than the sections.
     packet: bool,
+    /// The packet log overflowed and was dropped (`write`): stale columns derive
+    /// from the sections above `dimension_min_y` instead of replaying the packet
+    /// heights, so memory and cloning stay bounded however long a column is unread.
+    packet_dropped: bool,
     /// The dimension minimum Y a packet map's heights are offset from: its clearing-write
     /// rescan stops there and falls back to it, even where this column's storage pads
     /// below the dimension (a Nether/End packet map at 0 in a `-64` column), matching
@@ -726,7 +735,8 @@ struct Heights {
     /// Writes to a packet map since its last read, in order (column, y, new state). Only a
     /// write at or above its column's height minus one can move the height, so deeper writes
     /// are not kept; a write clearing the top rescans below itself in the sections then
-    /// current, as `Heightmap.update` does.
+    /// current, as `Heightmap.update` does. Capped at [`MAX_PENDING_WRITES`]: past it the
+    /// log is dropped and the map derives from the sections (`packet_dropped`).
     pending: Mutex<Vec<(u16, i32, u32)>>,
 }
 impl Heights {
@@ -741,7 +751,24 @@ impl Heights {
         }
         *self.stale[i >> 6].get_mut() |= 1 << (i & 63);
         if self.packet {
-            self.pending_mut().push((i as u16, y, state));
+            let overflow = {
+                let pending = self.pending_mut();
+                if pending.len() >= MAX_PENDING_WRITES {
+                    true
+                } else {
+                    pending.push((i as u16, y, state));
+                    false
+                }
+            };
+            if overflow {
+                // An unread column (a clock or farm at a chunk's surface) must not
+                // log without bound, nor clone that whole log into every snapshot:
+                // drop the packet heights. Every logged column is already stale, so
+                // its next read re-derives it from the sections. Releases the log.
+                *self.pending_mut() = Vec::new();
+                self.packet = false;
+                self.packet_dropped = true;
+            }
         }
     }
     /// `ChunkAccess.setHeightmap` with the packet's heights: they stand until a write moves
@@ -753,6 +780,7 @@ impl Heights {
             *stale.get_mut() = 0;
         }
         self.packet = true;
+        self.packet_dropped = false;
         self.dimension_min_y = dimension_min_y;
         self.pending_mut().clear();
     }
@@ -767,6 +795,7 @@ impl Clone for Heights {
     fn clone(&self) -> Self {
         let mut copy = Self {
             packet: self.packet,
+            packet_dropped: self.packet_dropped,
             dimension_min_y: self.dimension_min_y,
             ..Self::default()
         };
@@ -1263,7 +1292,14 @@ impl Chunk {
             if map.packet {
                 return self.packet_height(map, heights, i, word, bit, &counts);
             }
-            let height = self.column_height(i, &counts);
+            // A dropped packet map re-derives above its dimension's minimum Y,
+            // not this column's: a padded Nether/End column still stops at 0.
+            let floor = if map.packet_dropped {
+                map.dimension_min_y
+            } else {
+                self.min_y
+            };
+            let height = self.column_height(i, &counts, floor);
             heights[i].store(height, Ordering::Relaxed);
             map.stale[word].fetch_and(!bit, Ordering::Release);
             return i32::from(height);
@@ -1330,9 +1366,9 @@ impl Chunk {
         }
         height
     }
-    /// [`Self::prime`] for column `i` alone.
-    fn column_height(&self, i: usize, counts: impl Fn(u32) -> bool) -> i16 {
-        self.column_height_below(i, self.max_y(), &counts, self.min_y) as i16
+    /// [`Self::prime`] for column `i` alone, above `floor`.
+    fn column_height(&self, i: usize, counts: impl Fn(u32) -> bool, floor: i32) -> i16 {
+        self.column_height_below(i, self.max_y(), &counts, floor) as i16
     }
     /// One above the highest counting block in column `i` at or above `floor` and below
     /// `below`, or `floor` itself: a derived map's floor is this column's minimum Y, a
@@ -1852,6 +1888,65 @@ mod tests {
         chunk.set(3, 0, 3, 0);
         assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 0);
         assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 0);
+    }
+    /// Thousands of unread surface edits on a packet-backed chunk (a clock at the
+    /// surface of a chunk nobody reads) must not grow an unbounded log: past the
+    /// cap the map drops its packet heights, the log is released, and the next
+    /// read derives the exact height from the sections, still stopping at the
+    /// dimension minimum on a padded column.
+    #[test]
+    fn packet_heightmaps_drop_their_log_past_the_cap() {
+        let mut chunk = Chunk::empty(0, 0);
+        chunk.set(3, 10, 3, 1);
+        chunk.install_packet_heightmaps(Some([11; 256]), Some([11; 256]), MIN_Y);
+        // Below the cap the packets still replay exactly: placed on top and
+        // cleared again unread, the pair lands back on the block at 10.
+        chunk.set(3, 11, 3, 1);
+        chunk.set(3, 11, 3, 0);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 11);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 11);
+        // Unread toggling of the surface block: the log stays capped, and past
+        // it the map drops out of packet mode with the log released.
+        for _ in 0..1000 {
+            chunk.set(3, 11, 3, 1);
+            chunk.set(3, 11, 3, 0);
+        }
+        assert!(
+            chunk.surface.pending_lock().len() <= MAX_PENDING_WRITES,
+            "unread surface writes grew the pending log past its cap"
+        );
+        for _ in 1000..3000 {
+            chunk.set(3, 11, 3, 1);
+            chunk.set(3, 11, 3, 0);
+        }
+        assert!(chunk.surface.packet_dropped && !chunk.surface.packet);
+        assert!(chunk.surface.pending_lock().is_empty());
+        // The exact height survives the drop: one above the block at 10, as an
+        // independent scan of the sections finds, in a snapshot clone too.
+        let scan = (MIN_Y..MIN_Y + HEIGHT)
+            .rev()
+            .find(|&y| chunk.get(3, y, 3) != 0)
+            .map_or(MIN_Y, |y| y + 1);
+        assert_eq!(scan, 11);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), scan);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), scan);
+        let snapshot = chunk.clone();
+        assert_eq!(snapshot.world_surface(3, 3, |v| v == 0), scan);
+
+        // The dimension floor survives the drop too: a padded Nether-style map
+        // (dimension minimum 0 in a `-64` column) flooded at Y 0 reads back 0,
+        // never the padded block below it or the storage minimum.
+        let mut padded = Chunk::empty(0, 0);
+        padded.set(3, -10, 3, 1);
+        padded.install_packet_heightmaps(Some([0; 256]), Some([0; 256]), 0);
+        assert_eq!(padded.world_surface(3, 3, |v| v == 0), 0);
+        for _ in 0..3000 {
+            padded.set(3, 0, 3, 1);
+            padded.set(3, 0, 3, 0);
+        }
+        assert!(padded.surface.packet_dropped && !padded.surface.packet);
+        assert_eq!(padded.world_surface(3, 3, |v| v == 0), 0);
+        assert_eq!(padded.motion_blocking(3, 3, |v| v != 0), 0);
     }
     /// Chunk snapshots can be cloned while helper threads refresh a stale height. No snapshot
     /// may retain the old height with its stale bit cleared, for either map.
