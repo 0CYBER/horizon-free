@@ -552,9 +552,6 @@ impl<R: RandomSource> Compiled<R> {
                 );
             }
             MaterialCondition::Biome(names) => {
-                if names.len() > 8192 {
-                    return Err(DecodeError::Field("biome condition size"));
-                }
                 let names = names
                     .iter()
                     .map(|name| codec::identifier(name))

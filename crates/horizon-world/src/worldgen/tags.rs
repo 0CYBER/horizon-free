@@ -116,14 +116,12 @@ pub struct BuiltTags<T> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TagBuildError {
-    TooManyTags,
     DependencyDepth,
     HashTreeBucket,
 }
 impl std::fmt::Display for TagBuildError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::TooManyTags => "tag definitions exceed 8192 entries",
             Self::DependencyDepth => "tag dependency depth exceeds 256",
             Self::HashTreeBucket => "tag identifiers require an unsupported Java hash tree bucket",
         })
@@ -185,9 +183,6 @@ impl TagDefinitions {
         &self,
         mut lookup: impl FnMut(&str, bool) -> Option<T>,
     ) -> Result<BuiltTags<T>, TagBuildError> {
-        if self.entries.len() > 8192 {
-            return Err(TagBuildError::TooManyTags);
-        }
         // DependencySorter owns a fresh default-sized HashMap. Required edges
         // are inserted for every tag before any optional edge is considered.
         // The resource loader creates keys with HashMap.computeIfAbsent,
@@ -314,32 +309,45 @@ fn hash(name: &str) -> u32 {
         .wrapping_add(java_string_hash(path.encode_utf16())) as u32;
     raw ^ (raw >> 16)
 }
+fn bucket_counts(hashes: &[u32], capacity: usize) -> Vec<u32> {
+    let mut counts = vec![0; capacity];
+    for &hash in hashes {
+        counts[hash as usize & (capacity - 1)] += 1;
+    }
+    counts
+}
 fn java_bucket_order<'a>(
     names: impl IntoIterator<Item = &'a str>,
     initial: usize,
 ) -> Result<Vec<&'a str>, TagBuildError> {
     let names: Vec<_> = names.into_iter().collect();
+    let hashes: Vec<u32> = names.iter().map(|name| hash(name)).collect();
     let mut capacity = initial;
-    for count in 1..=names.len() {
-        let bucket = hash(names[count - 1]) as usize & (capacity - 1);
-        let collisions = names[..count]
-            .iter()
-            .filter(|name| hash(name) as usize & (capacity - 1) == bucket)
-            .count();
-        if collisions >= 9 {
+    // Bucket occupancy of the prefix processed so far at the current
+    // capacity, rebuilt only when a doubling changes the capacity. This
+    // keeps the simulation of HashMap's resizing and treeify threshold
+    // linear instead of rescanning the prefix for every entry.
+    let mut counts = vec![0; capacity];
+    for (index, &entry_hash) in hashes.iter().enumerate() {
+        let count = index + 1;
+        let bucket = entry_hash as usize & (capacity - 1);
+        counts[bucket] += 1;
+        if counts[bucket] >= 9 {
             if capacity < 64 {
                 capacity *= 2;
+                counts = bucket_counts(&hashes[..count], capacity);
             } else {
                 return Err(TagBuildError::HashTreeBucket);
             }
         }
         if count > capacity * 3 / 4 {
             capacity *= 2;
+            counts = bucket_counts(&hashes[..count], capacity);
         }
     }
-    let mut ordered = names;
-    ordered.sort_by_key(|name| hash(name) as usize & (capacity - 1));
-    Ok(ordered)
+    let mut ordered: Vec<_> = names.into_iter().zip(hashes).collect();
+    ordered.sort_by_key(|&(_, entry_hash)| entry_hash as usize & (capacity - 1));
+    Ok(ordered.into_iter().map(|(name, _)| name).collect())
 }
 
 #[cfg(test)]
@@ -472,5 +480,49 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["minecraft:absent", "minecraft:also_absent"]
         );
+    }
+
+    #[test]
+    fn builds_more_than_8192_block_tag_definitions_in_full() {
+        let mut definitions = TagDefinitions::default();
+        for index in 0..8193 {
+            definitions
+                .apply_json(
+                    &format!("test:block_tag/{index}"),
+                    "fixture",
+                    &format!(r##"{{"values":["test:block/{index}"]}}"##),
+                )
+                .unwrap();
+        }
+        let built = definitions.build(|id, _| Some(id.to_owned())).unwrap();
+        assert_eq!(built.tags.len(), 8193);
+        assert!(built.missing.is_empty());
+        assert_eq!(built.tags["test:block_tag/0"], ["test:block/0"]);
+        assert_eq!(built.tags["test:block_tag/8192"], ["test:block/8192"]);
+    }
+
+    #[test]
+    fn builds_more_than_8192_fluid_tag_definitions_in_full() {
+        let mut definitions = TagDefinitions::default();
+        for index in 0..8193 {
+            definitions
+                .apply_json(
+                    &format!("test:fluid_tag/{index}"),
+                    "fixture",
+                    &format!(r##"{{"values":["test:fluid/{index}"]}}"##),
+                )
+                .unwrap();
+        }
+        let built = definitions
+            .build(|id, _| {
+                id.rsplit('/')
+                    .next()
+                    .and_then(|suffix| suffix.parse::<u32>().ok())
+            })
+            .unwrap();
+        assert_eq!(built.tags.len(), 8193);
+        assert!(built.missing.is_empty());
+        assert_eq!(built.tags["test:fluid_tag/0"], [0]);
+        assert_eq!(built.tags["test:fluid_tag/8192"], [8192]);
     }
 }

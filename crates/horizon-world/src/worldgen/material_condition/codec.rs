@@ -72,20 +72,12 @@ impl MaterialConditionRegistry {
         biomes: &BTreeSet<String>,
         tags: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, DecodeError> {
-        if biomes.len() > 8192 || tags.len() > 8192 {
-            return Err(DecodeError::Field("material biome catalog size"));
-        }
         let names: BTreeSet<_> = biomes
             .iter()
             .map(|name| identifier(name))
             .collect::<Result<_, _>>()?;
         let mut values = BTreeMap::new();
-        let mut count = 0usize;
         for (name, members) in tags {
-            count = count.saturating_add(members.len());
-            if count > 65536 {
-                return Err(DecodeError::Field("material biome tag size"));
-            }
             let mut bound = Vec::with_capacity(members.len());
             for member in members {
                 let member = identifier(member)?;
@@ -263,9 +255,6 @@ impl Loader {
                 } else {
                     serde_json::from_str(raw.get())?
                 };
-                if names.len() > 8192 {
-                    return Err(DecodeError::Field("biome condition size"));
-                }
                 let mut resolved = Vec::with_capacity(names.len());
                 for name in names {
                     let name = identifier(&name)?;
@@ -468,5 +457,57 @@ mod tests {
         duplicate.insert("minecraft:z".to_owned(), r#"{"type":"steep"}"#.to_owned());
         assert!(MaterialConditionRegistry::from_json(&duplicate).is_err());
         assert_eq!(reference.to_json().unwrap(), r#""minecraft:a""#);
+    }
+
+    #[test]
+    fn large_biome_catalogs_and_conditions_bind_in_full() {
+        let biome_names: Vec<String> = (0..70_000)
+            .map(|index| format!("test:biome/{index}"))
+            .collect();
+        let biomes: BTreeSet<String> = biome_names.iter().cloned().collect();
+        let tags = BTreeMap::from([
+            ("test:big".to_owned(), biome_names[..40_000].to_vec()),
+            ("test:other".to_owned(), biome_names[40_000..].to_vec()),
+        ]);
+        let registry =
+            MaterialConditionRegistry::from_json_with_biome_tags(&BTreeMap::new(), &biomes, &tags)
+                .unwrap();
+
+        let MaterialCondition::BiomeTag(tag) = registry
+            .decode(r##"{"type":"minecraft:biome","biome_is":"#test:big"}"##)
+            .unwrap()
+        else {
+            panic!("expected a biome tag condition");
+        };
+        assert_eq!(tag.name(), "test:big");
+        assert_eq!(tag.members(), &biome_names[..40_000]);
+
+        let condition_names: Vec<String> = biome_names[..9_000].to_vec();
+        let list = serde_json::to_string(&condition_names).unwrap();
+        let MaterialCondition::Biome(names) = registry
+            .decode(&format!(
+                r#"{{"type":"minecraft:biome","biome_is":{list}}}"#
+            ))
+            .unwrap()
+        else {
+            panic!("expected a biome condition");
+        };
+        assert_eq!(names, condition_names);
+
+        assert!(
+            registry
+                .decode(r#"{"type":"minecraft:biome","biome_is":"test:unknown"}"#)
+                .is_err()
+        );
+        let unknown_tag =
+            BTreeMap::from([("test:bad".to_owned(), vec!["test:unknown".to_owned()])]);
+        assert!(
+            MaterialConditionRegistry::from_json_with_biome_tags(
+                &BTreeMap::new(),
+                &biomes,
+                &unknown_tag,
+            )
+            .is_err()
+        );
     }
 }

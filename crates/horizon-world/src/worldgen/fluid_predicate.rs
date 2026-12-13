@@ -23,14 +23,8 @@ impl FluidPredicateBindings {
         mut self,
         tags: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, DecodeError> {
-        if tags.len() > 8192 {
-            return Err(DecodeError::Field("fluid tag count"));
-        }
         let mut resolved = BTreeMap::new();
         for (tag, names) in tags {
-            if names.len() > 8192 {
-                return Err(DecodeError::Field("fluid tag size"));
-            }
             let mut mask = 0;
             for name in names {
                 mask |= fluid(name)?.mask();
