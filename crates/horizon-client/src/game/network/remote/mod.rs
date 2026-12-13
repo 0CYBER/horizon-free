@@ -265,16 +265,56 @@ pub(super) struct Tracked {
 /// server's item display or marker on a player hides that player's name tag
 /// as vanilla's `isVehicle` does (#5666).
 ///
-/// The list is the server's and may be long: it is looked up as a set built
-/// once, not scanned once per entity.
-fn seat_passengers(entities: &mut HashMap<i32, Tracked>, vehicle: u32, passengers: &[i32]) {
-    let passengers = passenger_set(passengers);
-    for (id, t) in entities.iter_mut() {
-        if passengers.contains(id) {
+/// Only the listed passengers and the ones `previous` (the vehicle's last
+/// list, from `passenger_vehicles`) are looked up: with thousands of tracked
+/// falling blocks a `SetPassengers` packet must not scan every tracked
+/// entity. An entity that rode `vehicle` without being in `previous` keeps
+/// its seat until a later list names it or a snapshot catches it.
+fn seat_passengers(
+    entities: &mut HashMap<i32, Tracked>,
+    vehicle: u32,
+    passengers: &[i32],
+    previous: &[i32],
+) {
+    for &id in passengers {
+        if let Some(t) = entities.get_mut(&id) {
             t.vehicle = Some(vehicle);
-        } else if t.vehicle == Some(vehicle) {
+        }
+    }
+    if previous.is_empty() {
+        return;
+    }
+    let listed = passenger_set(passengers);
+    for &id in previous {
+        if !listed.contains(&id)
+            && let Some(t) = entities.get_mut(&id)
+            && t.vehicle == Some(vehicle)
+        {
             t.vehicle = None;
         }
+    }
+}
+
+/// Which list a tracked entity lives in, for the move and motion packets
+/// that name it: with its own list known, those packets search only that
+/// list instead of walking every other kind's list first (#13007).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum TrackedKind {
+    Item,
+    FallingBlock,
+    Tnt,
+    ExperienceOrb,
+    Other,
+}
+
+/// `TrackedKind` for a tracked entity's type id.
+pub(super) fn tracked_kind(kind: &str) -> TrackedKind {
+    match kind {
+        "minecraft:item" => TrackedKind::Item,
+        "minecraft:falling_block" => TrackedKind::FallingBlock,
+        "minecraft:tnt" => TrackedKind::Tnt,
+        "minecraft:experience_orb" => TrackedKind::ExperienceOrb,
+        _ => TrackedKind::Other,
     }
 }
 /// The entity ids of a `SetPassengers` list, to look each entity up once
@@ -1208,8 +1248,21 @@ impl Game<'_> {
     pub(super) fn remote_vehicle_ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.remote_vehicle_ids_body()
     }
-    pub(super) fn remote_seat_passengers(&mut self, vehicle: u32, passengers: &[i32]) {
-        self.remote_seat_passengers_body(vehicle, passengers)
+    pub(super) fn remote_seat_passengers(
+        &mut self,
+        vehicle: u32,
+        passengers: &[i32],
+        previous: &[i32],
+    ) {
+        self.remote_seat_passengers_body(vehicle, passengers, previous)
+    }
+    /// Which list this tracked entity lives in, for its move and motion
+    /// packets; `Other` when the client does not track it.
+    pub(super) fn tracked_entity_kind(&self, id: i32) -> TrackedKind {
+        self.remote
+            .as_ref()
+            .and_then(|r| r.entities.get(&id))
+            .map_or(TrackedKind::Other, |t| tracked_kind(&t.kind))
     }
     pub(super) fn client_attachment_entity_exists(&self, holder: Holder) -> bool {
         self.client_attachment_entity_exists_body(holder)

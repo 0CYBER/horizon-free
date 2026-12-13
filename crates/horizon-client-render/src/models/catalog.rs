@@ -761,6 +761,24 @@ impl StateModels {
         }
         self.each_seeded(state, position_seed(position), |(_, model)| out.push(model))
     }
+    /// The baked-model slots a block draws at `position`, written into a
+    /// caller-owned list reused across calls, so a per-frame caller (falling
+    /// blocks) caches by slot list instead of allocating a model list per
+    /// block. The slots are [`Self::collect_seeded`]'s models in the same
+    /// order, duplicates included.
+    pub fn model_slots_at(
+        &self,
+        state: BlockStateId,
+        position: BlockPos,
+        out: &mut Vec<u32>,
+    ) -> Result<()> {
+        out.clear();
+        if let Some(Some(model)) = self.single_models.get(state.0 as usize) {
+            out.push(*model);
+            return Ok(());
+        }
+        self.each_slot_seeded(state, position_seed(position), |model| out.push(model))
+    }
     /// Like [`Self::models_at`], writing baked-model slot indices into a stack-backed
     /// `SmallVec` so single-variant and small multipart blocks avoid heap allocation
     /// and can inspect [`Self::cull_flags`] before reading [`BakedModel`] geometry.
@@ -1424,6 +1442,7 @@ mod tests {
         assert!(first_flags[2].has_uncullable());
 
         let mut vec_buf = Vec::new();
+        let mut slots_buf = Vec::new();
         let mut inline_buf: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
         let mut spill_buf: smallvec::SmallVec<[u32; 2]> = smallvec::SmallVec::new();
 
@@ -1461,6 +1480,10 @@ mod tests {
                     .collect();
                 assert_eq!(got_inline, expected);
                 assert_eq!(got_spill, expected);
+                // The caller-owned slot list the falling-block cache keys by
+                // agrees with both, single-model and multipart alike.
+                catalog.model_slots_at(id, pos, &mut slots_buf).unwrap();
+                assert_eq!(slots_buf.as_slice(), &inline_buf[..]);
             }
         }
     }

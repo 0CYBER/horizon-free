@@ -75,6 +75,68 @@ impl MobIndex {
     }
 }
 
+/// A self-validating id → position cache for one entity list whose ids are
+/// unique (falling blocks, primed TNT, dropped items, experience orbs), as
+/// [`MobIndex`] is for mobs. A hit is checked against the list, so a stale
+/// slot left by a removal, a swap, a dimension change or a reused id can
+/// never answer wrongly: it misses, adds just the tail slot when the entry
+/// was appended last, and otherwise falls back to the linear search and
+/// rebuilds. The map stays bounded at `2 * items.len() + 32` slots (pruned by
+/// a rebuild if churn leaves stale entries behind), and [`Self::clear`]
+/// empties it when the list itself is cleared. A server burst (thousands of
+/// falling blocks landing in one tick) stays O(1) per lookup instead of
+/// rescanning the list for every motion and move packet.
+#[derive(Default)]
+pub struct IdIndex {
+    slots: FxHashMap<u32, u32>,
+}
+
+impl IdIndex {
+    /// The position of the entry with this id, as
+    /// `items.iter().position(|item| id_of(item) == id)`: the cache when its
+    /// slot still holds the id, otherwise the tail (a fresh spawn is appended
+    /// last, so its slot is added without a rebuild), otherwise the linear
+    /// search (which rebuilds the cache when it finds the entry).
+    pub fn find<T>(&mut self, items: &[T], id_of: impl Fn(&T) -> u32, id: u32) -> Option<usize> {
+        if let Some(&i) = self.slots.get(&id)
+            && items.get(i as usize).is_some_and(|item| id_of(item) == id)
+        {
+            return Some(i as usize);
+        }
+        if let Some(last) = items.last()
+            && id_of(last) == id
+        {
+            let i = items.len() - 1;
+            if self.slots.len() >= items.len().saturating_mul(2).saturating_add(32) {
+                self.rebuild(items, id_of);
+            } else {
+                self.slots.insert(id, i as u32);
+            }
+            return Some(i);
+        }
+        let i = items.iter().position(|item| id_of(item) == id)?;
+        self.rebuild(items, id_of);
+        Some(i)
+    }
+
+    /// Fills the cache from `items`, replacing the old slots.
+    fn rebuild<T>(&mut self, items: &[T], id_of: impl Fn(&T) -> u32) {
+        self.slots.clear();
+        self.slots.reserve(items.len());
+        for (i, item) in items.iter().enumerate() {
+            self.slots.entry(id_of(item)).or_insert(i as u32);
+        }
+    }
+
+    /// Drops every slot, for when the list itself is cleared.
+    pub fn clear(&mut self) {
+        self.slots.clear();
+        if self.slots.capacity() > 1024 {
+            self.slots.shrink_to(1024);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +170,91 @@ mod tests {
         check(&mut index, &[12, 15, 1]);
         ids.clear();
         check(&mut index, &ids);
+    }
+
+    /// Whatever the list went through since the last lookup, the index
+    /// answers as the linear search does, including an id reused at a new
+    /// position after its old entry was removed.
+    #[test]
+    fn an_id_index_finds_what_a_linear_search_finds() {
+        let mut index = IdIndex::default();
+        let check = |index: &mut IdIndex, ids: &[u32]| {
+            for id in 0..20 {
+                let found = index.find(ids, |&m| m, id);
+                assert_eq!(
+                    found,
+                    ids.iter().position(|&m| m == id),
+                    "id {id} in {ids:?}"
+                );
+            }
+        };
+        let mut ids = vec![7, 3, 9, 12];
+        check(&mut index, &ids);
+        // Removing the head shifts every later slot: the cached positions are
+        // stale and must miss, then rebuild, not answer the old indices.
+        ids.remove(0);
+        check(&mut index, &ids);
+        // The removed id comes back at the back, as a respawned entity does.
+        ids.push(7);
+        check(&mut index, &ids);
+        ids.swap(0, 2);
+        check(&mut index, &ids);
+        ids.retain(|&m| m != 9);
+        check(&mut index, &ids);
+        ids.insert(0, 15);
+        check(&mut index, &ids);
+        // Another list altogether: a dimension swapped in, then cleared.
+        check(&mut index, &[12, 15, 1]);
+        ids.clear();
+        check(&mut index, &ids);
+        index.clear();
+        check(&mut index, &[5]);
+    }
+
+    /// A spawn appended to the tail is found by adding only its slot: the
+    /// entries already cached keep their slots (a rebuild would clear them,
+    /// sentinel included), so a burst of spawns stays O(1) per lookup
+    /// instead of rescanning and rebuilding for every fresh entity.
+    #[test]
+    fn a_tail_push_is_found_without_a_rebuild() {
+        let mut index = IdIndex::default();
+        let mut ids = vec![7, 3, 9, 12];
+        // Seed the cache (a miss on 7 rebuilds from the whole list).
+        assert_eq!(index.find(&ids, |&m| m, 7), Some(0));
+        assert_eq!(index.slots.len(), ids.len());
+        // A slot no list entry owns: it survives only if no rebuild (which
+        // clears every slot) runs for the tail lookup below.
+        index.slots.insert(999, 0);
+        ids.push(42);
+        assert_eq!(index.find(&ids, |&m| m, 42), Some(4));
+        // Only the new slot was added; the seeded entries are untouched.
+        assert_eq!(index.slots.get(&999), Some(&0));
+        assert_eq!(index.slots.get(&7), Some(&0));
+        assert_eq!(index.slots.get(&3), Some(&1));
+        assert_eq!(index.slots.get(&9), Some(&2));
+        assert_eq!(index.slots.get(&12), Some(&3));
+        assert_eq!(index.slots.get(&42), Some(&4));
+        // And they still answer correctly, as does a second tail push.
+        for (id, at) in [(7, 0), (3, 1), (9, 2), (12, 3), (42, 4)] {
+            assert_eq!(index.find(&ids, |&m| m, id), Some(at), "id {id}");
+        }
+        ids.push(43);
+        assert_eq!(index.find(&ids, |&m| m, 43), Some(5));
+        assert_eq!(index.slots.get(&999), Some(&0));
+        assert_eq!(index.slots.get(&43), Some(&5));
+    }
+
+    /// Repeatedly spawning and removing entries in a small list must not grow
+    /// the slot map without bound even when every lookup hits the tail path.
+    #[test]
+    fn a_churning_single_entry_list_keeps_the_map_bounded() {
+        let mut index = IdIndex::default();
+        let mut ids = Vec::new();
+        for id in 0..10_000_u32 {
+            ids.clear();
+            ids.push(id);
+            assert_eq!(index.find(&ids, |&m| m, id), Some(0));
+            assert!(index.slots.len() <= 2 * ids.len() + 32);
+        }
     }
 }

@@ -10,9 +10,14 @@ impl Game<'_> {
             .flat_map(|r| r.entities.values().filter_map(|t| t.vehicle))
     }
     /// The `SetPassengers` bookkeeping of the tracked entities.
-    pub(super) fn remote_seat_passengers_body(&mut self, vehicle: u32, passengers: &[i32]) {
+    pub(super) fn remote_seat_passengers_body(
+        &mut self,
+        vehicle: u32,
+        passengers: &[i32],
+        previous: &[i32],
+    ) {
         if let Some(r) = self.remote.as_mut() {
-            seat_passengers(&mut r.entities, vehicle, passengers);
+            seat_passengers(&mut r.entities, vehicle, passengers, previous);
         }
     }
     /// `recreateFromPacket`: yRot and xRot from the packet, the body and head
@@ -109,6 +114,12 @@ impl Game<'_> {
         // copy in the mob list draws nothing: given the move, it kept the
         // dragon where it spawned (arismoko/horizon#2083).
         let dragon = self.dragon.as_ref().is_some_and(|d| d.id as i32 == id);
+        // Its own list, when the tracked kind names one of the four below:
+        // their moves then skip every other kind's list (and their own scan
+        // is indexed), instead of walking projectiles, tridents and rockets
+        // of thousands of falling blocks first (#13007). A miss still falls
+        // through to the searches below, as before.
+        let own_kind = self.tracked_entity_kind(id);
         let driven = self.driven_mount().is_some_and(|m| m.id as i32 == id);
         let mob = self
             .mob_index
@@ -210,6 +221,57 @@ impl Game<'_> {
                     i.position = Vec3::new(position[0], position[1], position[2]);
                 }
                 return;
+            }
+            // An item, falling block, primed TNT or experience orb goes
+            // straight to its own indexed list (the tail below, reached
+            // without the scans in between); a miss falls through to them.
+            {
+                let at = Vec3::new(position[0], position[1], position[2]);
+                match own_kind {
+                    TrackedKind::Item => {
+                        if let Some(i) =
+                            self.dropped_index.find(&self.dropped, |d| d.id, id as u32)
+                        {
+                            self.dropped.update(i, |d| {
+                                d.set_position(at);
+                                d.on_ground = on_ground;
+                            });
+                            return;
+                        }
+                    }
+                    TrackedKind::FallingBlock => {
+                        if let Some(i) =
+                            self.falling_index.find(&self.falling, |f| f.id, id as u32)
+                        {
+                            self.falling.update(i, |f| f.position = at);
+                            return;
+                        }
+                    }
+                    TrackedKind::Tnt => {
+                        if let Some(i) = self.tnt_index.find(&self.tnts, |t| t.id, id as u32) {
+                            self.tnts.update(i, |t| {
+                                t.position = at;
+                                t.on_ground = on_ground;
+                            });
+                            return;
+                        }
+                    }
+                    TrackedKind::ExperienceOrb => {
+                        if let Some(i) = self.orb_index.find(&self.orbs, |o| o.id, id as u32) {
+                            self.orbs.update(i, |o| o.on_ground = on_ground);
+                            r.lerps.insert(
+                                id,
+                                Lerp {
+                                    target: position,
+                                    rotation: None,
+                                    steps: 3,
+                                },
+                            );
+                            return;
+                        }
+                    }
+                    TrackedKind::Other => {}
+                }
             }
             // Projectiles keep Entity's NO_OP InterpolationHandler too: the
             // server's position replaces theirs at once and their own tick

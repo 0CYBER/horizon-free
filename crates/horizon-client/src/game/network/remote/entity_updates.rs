@@ -34,6 +34,36 @@ impl Game<'_> {
     pub(super) fn remote_motion_body(&mut self, id: i32, velocity: [f64; 3]) {
         self.remote_dragon_motion(id, velocity);
         let v = Vec3::new(velocity[0], velocity[1], velocity[2]);
+        // An item, falling block, primed TNT or experience orb goes straight
+        // to its own indexed list (#13007); a miss falls through to the
+        // searches below, as before.
+        match self.tracked_entity_kind(id) {
+            TrackedKind::Item => {
+                if let Some(i) = self.dropped_index.find(&self.dropped, |d| d.id, id as u32) {
+                    self.dropped.update(i, |d| d.velocity = v);
+                    return;
+                }
+            }
+            TrackedKind::FallingBlock => {
+                if let Some(i) = self.falling_index.find(&self.falling, |f| f.id, id as u32) {
+                    self.falling.update(i, |f| f.velocity = v);
+                    return;
+                }
+            }
+            TrackedKind::Tnt => {
+                if let Some(i) = self.tnt_index.find(&self.tnts, |t| t.id, id as u32) {
+                    self.tnts.update(i, |t| t.velocity = v);
+                    return;
+                }
+            }
+            TrackedKind::ExperienceOrb => {
+                if let Some(i) = self.orb_index.find(&self.orbs, |o| o.id, id as u32) {
+                    self.orbs.update(i, |o| o.velocity = v);
+                    return;
+                }
+            }
+            TrackedKind::Other => {}
+        }
         // `falling` and `tnts` are searched from the back: AddEntity calls this right after
         // appending the block or TNT, so a spawn doesn't walk the whole list.
         if let Some(m) = self.mob_index.get_mut(&mut self.mobs, id as u32) {

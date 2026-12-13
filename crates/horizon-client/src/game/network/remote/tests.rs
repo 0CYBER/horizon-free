@@ -5334,17 +5334,17 @@ fn any_tracked_passenger_makes_its_vehicle_a_vehicle() {
     let vehicles = |e: &HashMap<i32, super::Tracked>| -> HashSet<u32> {
         e.values().filter_map(|t| t.vehicle).collect()
     };
-    super::seat_passengers(&mut entities, 42, &[9, 10]);
+    super::seat_passengers(&mut entities, 42, &[9, 10], &[]);
     assert_eq!(vehicles(&entities), HashSet::from([42]));
     // The list replaces the old one: 10 got off, 9 still rides.
-    super::seat_passengers(&mut entities, 42, &[9]);
+    super::seat_passengers(&mut entities, 42, &[9], &[9, 10]);
     assert_eq!(entities[&10].vehicle, None);
     assert_eq!(entities[&9].vehicle, Some(42));
     // startRiding leaves the old vehicle first.
-    super::seat_passengers(&mut entities, 43, &[9]);
+    super::seat_passengers(&mut entities, 43, &[9], &[]);
     assert_eq!(vehicles(&entities), HashSet::from([43]));
     // An empty list: nobody rides 43 any more.
-    super::seat_passengers(&mut entities, 43, &[]);
+    super::seat_passengers(&mut entities, 43, &[], &[9]);
     assert!(vehicles(&entities).is_empty());
 }
 /// A `SetPassengers` list is looked up as a set: the seats come out as the
@@ -5390,7 +5390,8 @@ fn a_passenger_set_seats_as_the_list_scan_did() {
     ] {
         let mut by_set = start();
         let mut by_scan = start();
-        super::seat_passengers(&mut by_set, 40, list);
+        // 1 and 2 rode 40 before the list (see `start`).
+        super::seat_passengers(&mut by_set, 40, list, &[1, 2]);
         scan(&mut by_scan, 40, list);
         let seats = |e: &HashMap<i32, super::Tracked>| {
             let mut seats: Vec<_> = e.iter().map(|(id, t)| (*id, t.vehicle)).collect();
@@ -5401,13 +5402,45 @@ fn a_passenger_set_seats_as_the_list_scan_did() {
     }
     // The first list, by hand: 3 left 41 for 40, 2 got off.
     let mut seated = start();
-    super::seat_passengers(&mut seated, 40, &[1, 4, 4, 99, -5, 3]);
+    super::seat_passengers(&mut seated, 40, &[1, 4, 4, 99, -5, 3], &[1, 2]);
     assert_eq!(seated[&2].vehicle, None);
     assert!(
         [1, 3, 4, -5]
             .iter()
             .all(|id| seated[id].vehicle == Some(40))
     );
+}
+/// Seating touches only the listed passengers and the previous list: an
+/// entity riding the vehicle that neither list names keeps its seat (the
+/// production caller snapshots the previous list from `passenger_vehicles`,
+/// so that case does not arise there), and untracked ids in either list are
+/// ignored. With both lists empty nothing is looked up or changed.
+#[test]
+fn seat_passengers_only_touches_listed_and_previous() {
+    use std::collections::HashMap;
+    let tracked = |vehicle: Option<u32>| super::Tracked {
+        kind: "minecraft:item_display".to_owned(),
+        uuid: 0,
+        position: [0.0, 64.0, 0.0],
+        codec_base: [0.0, 64.0, 0.0],
+        silent: false,
+        vehicle,
+    };
+    let mut entities = HashMap::from([
+        (1, tracked(Some(40))),
+        (2, tracked(Some(40))),
+        (3, tracked(None)),
+    ]);
+    super::seat_passengers(&mut entities, 40, &[3, 99], &[2, 99]);
+    assert_eq!(entities[&3].vehicle, Some(40));
+    assert_eq!(entities[&2].vehicle, None);
+    // Not listed and not previous: untouched, by the snapshot contract.
+    assert_eq!(entities[&1].vehicle, Some(40));
+    super::seat_passengers(&mut entities, 40, &[], &[]);
+    assert_eq!(entities[&3].vehicle, Some(40));
+    // A previous passenger on another vehicle is not this vehicle's to clear.
+    super::seat_passengers(&mut entities, 41, &[], &[1]);
+    assert_eq!(entities[&1].vehicle, Some(40));
 }
 /// `ClientboundSoundEntityPacket`: the sound is heard where the entity it
 /// names is — the local player included, which is no tracked entity — and

@@ -313,6 +313,20 @@ impl Game<'_> {
             return;
         };
         let vehicle_id = vehicle as u32;
+        // Who rode it before, from the riders-only map, so seating the new
+        // list looks up just them and the listed ids instead of scanning
+        // every tracked entity (thousands of falling blocks included).
+        let previous: Vec<i32> = self
+            .remote
+            .as_ref()
+            .map(|r| {
+                r.passenger_vehicles
+                    .iter()
+                    .filter(|(_, parent)| **parent == vehicle_id)
+                    .map(|(passenger, _)| *passenger as i32)
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(r) = self.remote.as_mut() {
             r.passenger_vehicles
                 .retain(|_, parent| *parent != vehicle_id);
@@ -320,7 +334,7 @@ impl Game<'_> {
                 r.passenger_vehicles.insert(passenger as u32, vehicle_id);
             }
         }
-        self.remote_seat_passengers(vehicle_id, passengers);
+        self.remote_seat_passengers(vehicle_id, passengers, &previous);
         // One set for the loops over every mob, display, armor stand and
         // interaction below: the server's list can hold many ids.
         let riders = super::remote::passenger_set(passengers);

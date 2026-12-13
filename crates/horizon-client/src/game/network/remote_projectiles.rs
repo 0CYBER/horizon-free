@@ -970,8 +970,16 @@ impl Game<'_> {
     }
 
     pub(super) fn remove_remote_projectile(&mut self, id: u32) {
-        self.tnts.retain(|t| t.id != id);
-        self.falling.retain(|f| f.id != id);
+        // One id, reached through the index instead of a full-list retain
+        // (the batched `RemoveEntities` path in `remove_entities` still
+        // filters both lists once per packet). The removal shifts the tail
+        // of its list; the index's next lookup validates and rebuilds.
+        if let Some(i) = self.tnt_index.find(&self.tnts, |t| t.id, id) {
+            self.tnts.remove(i);
+        }
+        if let Some(i) = self.falling_index.find(&self.falling, |f| f.id, id) {
+            self.falling.remove(i);
+        }
         self.crystals.retain(|c| c.id != id);
         self.remove_remote_small_projectiles(id);
     }
@@ -991,7 +999,14 @@ impl Game<'_> {
     pub(super) fn clear_remote_projectiles(&mut self) {
         self.fangs.list.clear();
         self.tnts.clear();
+        self.tnt_index.clear();
         self.falling.clear();
+        self.falling_index.clear();
+        self.dropped_index.clear();
+        self.orb_index.clear();
+        // The cached falling models name this world's pack and atlas; the
+        // pack swap clears them too, and a fresh world starts them empty.
+        self.falling_vertices.get_mut().clear();
         self.creatures.projectiles.clear();
         self.tridents.clear();
         self.rockets.clear();
