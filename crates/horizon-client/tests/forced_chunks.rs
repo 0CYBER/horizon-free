@@ -188,15 +188,17 @@ fn forced_chunks_reach_vanillas_rings() {
         let (x, z) = (40 + dx, -40 + dz);
         let ring = dx.abs().max(dz.abs());
         let status = streaming.latest_status(&world, x, z);
-        // A level chunk's light layers count a neighbour at FEATURES as
-        // vanilla's do one at INITIALIZE_LIGHT (#4294); not one at TERRAIN.
+        // Light support is published for every held proto, decorated or
+        // not (#4294): ring 4 is still at TERRAIN — its status and features
+        // still wait for decoration — but its sections already count for
+        // a neighbour's light layers, as a saved neighbour's do.
         let proto = streaming.proto_sections(x, z);
         if ring == 3 {
             assert_eq!(status, Some(Status::Features), "({x}, {z})");
             assert_eq!(proto, Some(SectionMask::single(4)), "({x}, {z})");
         } else if ring == 4 {
             assert_eq!(status, Some(Status::Terrain), "({x}, {z})");
-            assert_eq!(proto, None, "({x}, {z})");
+            assert_eq!(proto, Some(SectionMask::single(4)), "({x}, {z})");
         } else {
             assert_eq!(proto, None, "({x}, {z})");
         }
