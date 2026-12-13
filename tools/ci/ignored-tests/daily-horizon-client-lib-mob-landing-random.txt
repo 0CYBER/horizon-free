@@ -1,0 +1,2 @@
+horizon-client-lib mobs::living::farmland_event_tests::a_mob_landing_on_farmland_rolls_the_level_random lib daily resources
+horizon-client-lib mobs::living::farmland_event_tests::a_mob_landing_on_turtle_eggs_rolls_the_level_random lib daily resources
