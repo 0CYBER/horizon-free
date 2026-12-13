@@ -44,6 +44,10 @@ impl Game<'_> {
         // chosen since the last tick (the wheel, the last tick's number keys, the
         // server's SetHeldSlot) goes out before anything else of this tick.
         self.remote_send_carried();
+        // ClientPacketListener.tick runs right after ensureHasSentCarriedItem
+        // inside MultiPlayerGameMode.tick, so a newly ready profile key pair
+        // sends ChatSessionUpdate before handleKeybinds and player movement.
+        self.tick_chat_session();
         if stop || !ready {
             self.stop_remote_mining();
         }

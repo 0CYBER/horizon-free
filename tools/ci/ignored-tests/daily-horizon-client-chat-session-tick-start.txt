@@ -1,0 +1,2 @@
+# ChatSessionUpdate sent at tick start right after SetCarriedItem and before player movement.
+horizon-client game::remote::tick::tests::chat_session_update_sends_after_held_slot_and_before_player_move lib daily resources

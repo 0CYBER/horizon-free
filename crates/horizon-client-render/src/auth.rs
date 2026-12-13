@@ -534,6 +534,19 @@ pub fn chat_keys_for(uuid: u128) -> Option<Arc<ChatKeyPair>> {
         .filter(|k| !k.public.has_expired(now_millis()))
 }
 
+/// Replace or clear the cached chat key pair for `uuid` (used by tests).
+pub fn set_chat_keys_for(uuid: u128, pair: Option<Arc<ChatKeyPair>>) {
+    let mut accounts = CHAT_KEYS.lock().unwrap();
+    match pair {
+        Some(pair) => {
+            accounts.entry(uuid).or_default().current = Some(pair);
+        }
+        None => {
+            accounts.remove(&uuid);
+        }
+    }
+}
+
 const MINECRAFT_PROFILE: &str = "https://api.minecraftservices.com/minecraft/profile";
 
 /// The signed-in account's active skin and cape from `GET /minecraft/profile`.

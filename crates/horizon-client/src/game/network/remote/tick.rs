@@ -65,7 +65,6 @@ impl Game<'_> {
         if let Some(r) = &self.remote {
             r.session.send_far_terrain();
         }
-        self.tick_chat_session();
         // Minecraft.tick sends this even when the player cannot tick yet,
         // including while waiting for chunks. Keep it outside early returns.
         if self.remote.as_ref().is_some_and(Remote::has_level) {
@@ -511,5 +510,128 @@ impl Game<'_> {
         let auto_jumped = self.player.as_ref().is_some_and(|p| p.was_auto_jump);
         self.remote_send_state(input | u8::from(auto_jumped) << 4);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::native_client_session::tests::logged_client;
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use horizon_client::auth::{AuthSession, ChatKeyPair, now_millis, set_chat_keys_for};
+    use horizon_client::chunk::Chunk;
+    use horizon_client::motion::PlayerMotion;
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::rsa::RsaPrivateKey;
+    use horizon_protocol::secure_chat::ProfileKey;
+    use mod_api::{ClientHost, ClientPacketSendEvent, Flow, Hooks, ModEntry};
+    use std::sync::{Arc, Mutex};
+
+    struct PacketLog(Arc<Mutex<Vec<String>>>);
+
+    #[mod_api::__subscriptions]
+    impl Hooks for PacketLog {
+        fn client_packet_send(
+            &self,
+            _: &dyn ClientHost,
+            e: &mut ClientPacketSendEvent<'_>,
+        ) -> Flow {
+            self.0.lock().unwrap().push(e.packet.id.to_string());
+            Flow::Continue
+        }
+    }
+
+    struct ClearKeysOnDrop(u128);
+    impl Drop for ClearKeysOnDrop {
+        fn drop(&mut self) {
+            set_chat_keys_for(self.0, None);
+        }
+    }
+
+    /// Vanilla `MultiPlayerGameMode.tick` runs `ensureHasSentCarriedItem` and
+    /// then `connection.tick` (`ClientPacketListener.tick`), so a newly ready
+    /// profile key pair sends `ChatSessionUpdate` at the start of the tick
+    /// right after `SetCarriedItem` and before the player's movement packet.
+    #[test]
+    #[ignore = "daily"]
+    fn chat_session_update_sends_after_held_slot_and_before_player_move() {
+        let uuid: u128 = 0x1030_0000_0000_4000_8000_0000_0000_0103;
+        let _clear = ClearKeysOnDrop(uuid);
+        let private = RsaPrivateKey::generate(128).unwrap();
+        let now = now_millis();
+        set_chat_keys_for(
+            uuid,
+            Some(Arc::new(ChatKeyPair {
+                private,
+                public: ProfileKey {
+                    expires_at: now + 3_600_000,
+                    key: vec![1, 2, 3, 4],
+                    signature: vec![5, 6, 7, 8],
+                },
+                refreshed_after: now + 1_800_000,
+            })),
+        );
+
+        let packets = Arc::new(Mutex::new(Vec::new()));
+        let mods = vec![ModEntry::new(
+            "packet_log",
+            Box::new(PacketLog(packets.clone())),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            with_client_game(|game| {
+                let server = logged_client(game);
+                game.options.split_guest = true;
+                game.split_auth = Some(Arc::new(AuthSession::new("Tester", uuid, "tok")));
+                {
+                    let remote = game.remote.as_mut().unwrap();
+                    remote.logged_in = true;
+                    remote.online_mode = true;
+                    remote.profile = uuid;
+                    remote.loaded_sent = true;
+                    remote.carried.set(Some(0));
+                }
+                game.selected = 2;
+                game.streaming
+                    .insert_remote(&mut game.world, Chunk::empty(0, 0));
+                game.player =
+                    Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+                packets.lock().unwrap().clear();
+
+                game.tick_remote().unwrap();
+
+                let sent = packets.lock().unwrap().clone();
+                let carried = sent
+                    .iter()
+                    .position(|id| id == "minecraft:set_carried_item")
+                    .expect("expected SetCarriedItem");
+                let chat_session = sent
+                    .iter()
+                    .position(|id| id == "minecraft:chat_session_update")
+                    .expect("expected ChatSessionUpdate");
+                let player_move = sent
+                    .iter()
+                    .position(|id| id.starts_with("minecraft:move_player_"))
+                    .expect("expected player movement packet");
+                let tick_end = sent
+                    .iter()
+                    .position(|id| id == "minecraft:client_tick_end")
+                    .expect("expected ClientTickEnd");
+
+                assert_eq!(
+                    chat_session,
+                    carried + 1,
+                    "ChatSessionUpdate must immediately follow SetCarriedItem: {sent:?}"
+                );
+                assert!(
+                    chat_session < player_move,
+                    "ChatSessionUpdate must precede player movement: {sent:?}"
+                );
+                assert!(
+                    player_move < tick_end,
+                    "player movement must precede ClientTickEnd: {sent:?}"
+                );
+                server.shutdown();
+            });
+        });
     }
 }
