@@ -120,15 +120,28 @@ def workspace_targets():
 
 
 def workspace_dependencies():
-    """Each workspace member's dependency names: dependencies, build-dependencies and dev-dependencies.
+    """Each workspace member's dependency names: dependencies, build-dependencies and dev-dependencies,
+    at the top level and under `[target.'cfg(...)']` tables.
 
-    A build-dependency changes what a shard's build script compiles, so its source selects that shard too."""
+    A build-dependency changes what a shard's build script compiles, so its source selects that shard too.
+    A renamed dependency (`alias = { package = "real" }`) records the crate it actually builds, not the
+    alias it is imported under, whether written directly or inherited from `[workspace.dependencies]`."""
+    root_manifest = ROOT / "Cargo.toml"
+    inherited = (
+        tomllib.loads(root_manifest.read_text()).get("workspace", {}).get("dependencies", {})
+        if root_manifest.is_file() else {}
+    )
     dependencies = {}
     for manifest in sorted((ROOT / "crates").glob("*/Cargo.toml")):
         table = tomllib.loads(manifest.read_text())
         names = set()
-        for section in ("dependencies", "build-dependencies", "dev-dependencies"):
-            names.update(table.get(section, {}))
+        for section_table in (table, *table.get("target", {}).values()):
+            for section in ("dependencies", "build-dependencies", "dev-dependencies"):
+                for alias, spec in section_table.get(section, {}).items():
+                    spec = spec if isinstance(spec, dict) else {}
+                    if spec.get("workspace"):
+                        spec = inherited.get(alias) if isinstance(inherited.get(alias), dict) else {}
+                    names.add(spec.get("package", alias))
         dependencies[table["package"]["name"]] = names
     return dependencies
 
