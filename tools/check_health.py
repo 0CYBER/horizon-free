@@ -13,9 +13,12 @@ comments or strings do not count. The baseline is tools/health_baseline.json.
     python3 tools/check_health.py            # fail if any count grew past the baseline
     python3 tools/check_health.py --update   # lower the baseline where counts dropped
     python3 tools/check_health.py --init     # write a fresh baseline from this tree
+    python3 tools/check_health.py --base origin/main  # and no baseline count grew since the base
 
 --update never raises a baseline count: if any count is above the baseline it
-fails without writing.
+fails without writing. With --base, the baseline file itself is also checked
+against the baseline at the merge base with the given ref: it may only shrink
+(max_file_lines may not rise and no count may grow or appear).
 """
 
 import argparse
@@ -24,9 +27,11 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+BASELINE_PATH = "tools/health_baseline.json"
 MAX_FILE_LINES = 1500
 SCAN_ROOTS = ("crates", "launcher", "xtask")
 EXCLUDED_DIRS = {".git", ".hg", ".local", ".svn", "__pycache__", "node_modules", "target"}
@@ -36,7 +41,7 @@ _TOKEN_RE = re.compile(
     r"|(?P<block>/\*)"
     r"|(?P<raw>(?<![A-Za-z0-9_])(?:b|c)?r#*\")"
     r"|(?P<string>(?<![A-Za-z0-9_])(?:b|c)?\")"
-    r"|(?P<char>(?<![A-Za-z0-9_])(?:b)?'(?:\\(?:u\{[^}]*\}|.)|[^'\\\n])')"
+    r"|(?P<char>(?<![A-Za-z0-9_])(?:b)?'(?:\\(?:u\{[^}]*\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])')"
 )
 _BLOCK_TOKEN_RE = re.compile(r"/\*|\*/")
 _STRING_TOKEN_RE = re.compile(r"\\|\"")
@@ -46,6 +51,18 @@ _IGNORE_RE = re.compile(r"#\s*\[\s*ignore(?=[\s\]=])")
 _PAINT_RE = re.compile(r"\b(?:screen_draw|graphics_style)\s*::\s*button\s*\(")
 _FN_BEFORE_RE = re.compile(r"\bfn\s*$")
 _LINT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def line_count(text):
+    """Physical lines in `text`, counting only LF (CRLF counts via its LF).
+
+    0 for empty text, otherwise one per newline plus a trailing partial line.
+    Unlike str.splitlines(), Unicode separators such as U+2028/U+2029 inside a
+    Rust string literal do not inflate the count.
+    """
+    if not text:
+        return 0
+    return text.count("\n") + (0 if text.endswith("\n") else 1)
 
 
 def _blank(text):
@@ -208,12 +225,16 @@ def _crate_name(parts):
     return None
 
 
+def _reraise(error):
+    raise error
+
+
 def _iter_rust_files(root):
     for scan_root in SCAN_ROOTS:
         base = root / scan_root
         if not base.is_dir():
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
+        for dirpath, dirnames, filenames in os.walk(base, onerror=_reraise):
             dirnames[:] = sorted(name for name in dirnames if name not in EXCLUDED_DIRS)
             for filename in sorted(filenames):
                 if filename.endswith(".rs"):
@@ -232,7 +253,7 @@ def scan(root, max_file_lines=MAX_FILE_LINES):
         acc = per_crate.setdefault(crate, {"allows": collections.Counter(), "oversized_files": {},
                                            "paint_only_buttons": 0, "ignored_tests": 0})
         text = path.read_text(encoding="utf-8", errors="replace")
-        lines = len(text.splitlines())
+        lines = line_count(text)
         if lines > max_file_lines:
             acc["oversized_files"][relative] = lines
         masked = mask_rust(text)
@@ -311,6 +332,40 @@ def tightened_baseline(current, baseline):
     return {"crates": crates, "max_file_lines": _baseline_limit(baseline)}
 
 
+def compare_baselines(current, base):
+    """Problems if baseline `current` is worse than `base`: `max_file_lines` raised, or any count
+    (allows, oversized_files, paint_only_buttons, ignored_tests) higher than in `base` or newly added."""
+    try:
+        current_limit = _baseline_limit(current)
+        base_limit = _baseline_limit(base)
+    except ValueError as error:
+        return [str(error)]
+    problems = []
+    if current_limit > base_limit:
+        problems.append(f"max_file_lines increased {base_limit} -> {current_limit} in {BASELINE_PATH}. "
+                        f"The baseline only ever shrinks")
+    raised, _ = compare(current, base, max_file_lines=base_limit)
+    problems.extend(raised)
+    return problems
+
+
+def base_baseline(base, root=ROOT):
+    """tools/health_baseline.json where the branch left `base` (their merge base), or None when there is none
+    (unknown ref, or no baseline file at the merge base, e.g. its initial introduction)."""
+    merge_base = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True, cwd=root)
+    if merge_base.returncode != 0:
+        return None
+    shown = subprocess.run(["git", "show", f"{merge_base.stdout.strip()}:{BASELINE_PATH}"], capture_output=True,
+                           text=True, cwd=root)
+    if shown.returncode != 0:
+        return None
+    try:
+        data = json.loads(shown.stdout)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def load_baseline(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
@@ -346,15 +401,30 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", default=ROOT, type=Path, help="repository root to scan")
     parser.add_argument("--baseline", type=Path, help="baseline JSON (default: <root>/tools/health_baseline.json)")
+    parser.add_argument("--base", help="refuse a baseline above the one at this git ref's merge base")
+    if __package__:
+        from . import merge_base
+    else:
+        import merge_base
+    parser.add_argument("--pull-request-merge", action="store_true", help=merge_base.PULL_REQUEST_MERGE_HELP)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--update", action="store_true", help="lower baseline entries where counts dropped")
     mode.add_argument("--init", action="store_true", help="write a fresh baseline from the current tree")
     args = parser.parse_args(argv)
+    if args.base and args.pull_request_merge:
+        args.base, error = merge_base.pull_request_base(args.base, args.pull_request_merge)
+        if error:
+            print(f"Code-health ratchet failed: {error}")
+            return 1
     root = Path(args.root)
-    baseline_path = args.baseline if args.baseline is not None else root / "tools" / "health_baseline.json"
+    baseline_path = args.baseline if args.baseline is not None else root / BASELINE_PATH
 
     if args.init:
-        current = scan(root)
+        try:
+            current = scan(root)
+        except OSError as error:
+            print(f"Code-health ratchet failed: cannot scan {root}: {error}")
+            return 1
         write_baseline(baseline_path, current)
         print(f"Health baseline written to {baseline_path}: {_summary(current['crates'])}.")
         return 0
@@ -370,8 +440,13 @@ def main(argv=None):
         return 1
 
     limit = _baseline_limit(baseline)
-    current = scan(root, max_file_lines=limit)
+    try:
+        current = scan(root, max_file_lines=limit)
+    except OSError as error:
+        print(f"Code-health ratchet failed: cannot scan {root}: {error}")
+        return 1
     problems, lowered = compare(current, baseline, max_file_lines=limit)
+    base = base_baseline(args.base, root=root) if args.base else None
 
     if args.update:
         if problems:
@@ -380,14 +455,26 @@ def main(argv=None):
                 print(f"  {problem}")
             print(f"  {baseline_path} was not changed and no count was raised.")
             return 1
-        write_baseline(baseline_path, tightened_baseline(current, baseline))
+        tightened = tightened_baseline(current, baseline) if lowered else baseline
+        if base is not None:
+            base_problems = compare_baselines(tightened, base)
+            if base_problems:
+                print("Code-health baseline update refused: the baseline may only shrink from the --base "
+                      "baseline:")
+                for problem in base_problems:
+                    print(f"  {problem}")
+                print(f"  {baseline_path} was not changed and no count was raised.")
+                return 1
         if lowered:
+            write_baseline(baseline_path, tightened)
             print(f"Health baseline updated in {baseline_path}: tightened {len(lowered)} "
                   f"entr{'y' if len(lowered) == 1 else 'ies'} ({_summary(current['crates'])}).")
         else:
             print(f"Health baseline unchanged: {baseline_path} already matches ({_summary(current['crates'])}).")
         return 0
 
+    if base is not None:
+        problems = list(dict.fromkeys(compare_baselines(baseline, base) + problems))
     if problems:
         print("Code-health ratchet failed: counts may only shrink from the baseline:")
         for problem in problems:

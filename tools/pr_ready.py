@@ -612,7 +612,7 @@ def plan(args, base, changed, crates_of, libraries, dependencies):
         Step("Repository hygiene", "python3 tools/ci/check_repository_hygiene.py", where="here"),
         # docs/layers.md: a crate depends only on its own layer or a lower one, and the exceptions only shrink.
         Step("Layers", f"python3 tools/check_layers.py --base {shlex.quote(base)}", where="here"),
-        Step("Health", "python3 tools/check_health.py", where="here"),
+        Step("Health", f"python3 tools/check_health.py --base {shlex.quote(base)}", where="here"),
         Step("Addresses", f"python3 tools/check_addresses.py --base {shlex.quote(base)}", where="here"),
         # tools/hotspots/README.md: export brace lists stay at 12 names or under; longer ones only shrink.
         Step("Export lists", "python3 tools/hotspots/check_lists.py", where="here"),
@@ -793,7 +793,7 @@ def run_windows(steps, verbose, environment=None):
         elif step.name == "Layers":
             command = [sys.executable, "tools/check_layers.py", *command[2:]]
         elif step.name == "Health":
-            command = [sys.executable, "tools/check_health.py"]
+            command = [sys.executable, "tools/check_health.py", *command[2:]]
         elif step.name == "Addresses":
             command = [sys.executable, "tools/check_addresses.py", *command[2:]]
         elif step.name == "Export lists":
