@@ -75,6 +75,7 @@ impl PartRegistrar {
             chunk_generators,
             level_generators,
             biome_sources,
+            biome_mapper_types,
             density_function_types,
             feature_types,
             refused
@@ -116,6 +117,11 @@ mod tests {
     }
 
     struct Refuses;
+    impl crate::BiomeMapperType for Refuses {
+        fn decode(&self, _: &str) -> Result<std::sync::Arc<dyn crate::BiomeMapper>, String> {
+            unreachable!("a refused mapper must never be installed")
+        }
+    }
     impl Hooks for Refuses {
         fn subscribed(&self) -> &'static [Option<crate::HookId>] {
             &[]
@@ -123,6 +129,8 @@ mod tests {
         fn register(&self, r: &mut dyn Registrar, cx: &RegistrationContext) {
             r.declare_fluid("before");
             r.declare_biome_region("rejected", region()).unwrap();
+            #[cfg(not(target_arch = "wasm32"))]
+            r.register_biome_mapper_type("rejected", Refuses);
             let kind = r
                 .block_entity_type("callback")
                 .blocks(&[])
@@ -276,6 +284,7 @@ mod tests {
             ["healthy:islands", "later:islands"]
         );
         assert!(registrar.block_entity_types.is_empty());
+        assert!(registrar.biome_mapper_types.is_empty());
         assert!(registrar.block_entity_transforms.is_empty());
         assert!(registrar.parts.block_entity_kinds.is_empty());
         let keys = registrar.registry_keys.borrow();

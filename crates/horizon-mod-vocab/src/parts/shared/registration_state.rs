@@ -48,6 +48,7 @@ pub(crate) struct Installed {
     /// `(level, generator)` of each `replace_level_generator`, the generator's full id.
     pub(crate) level_generators: Vec<(Box<str>, Box<str>)>,
     pub(crate) biome_sources: Vec<crate::world::biome_source::BiomeSourceInfo>,
+    pub(crate) biome_mapper_types: Vec<crate::world::biome_source::BiomeMapperTypeInfo>,
     pub(crate) density_function_types: Vec<crate::world::density_function::DensityFunctionTypeInfo>,
     pub(crate) feature_types: Vec<crate::world::feature_type::FeatureTypeInfo>,
     /// Loading warnings, by owning mod id, in registration order.
