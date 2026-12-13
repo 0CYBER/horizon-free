@@ -57,11 +57,11 @@ impl CloudSettings {
 #[derive(Clone, Debug)]
 pub(super) struct ThrownPotion {
     /// Its entity id once a server's clients track it (0 until then).
-    id: u32,
+    pub(super) id: u32,
     stack: ItemStack,
     /// The position before the last tick, for drawing between ticks.
-    previous: Vec3,
-    position: Vec3,
+    pub(super) previous: Vec3,
+    pub(super) position: Vec3,
     velocity: Vec3,
     age: u32,
     /// `Projectile.getOwner`'s display name: the player who threw it (none

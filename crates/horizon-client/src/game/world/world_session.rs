@@ -292,6 +292,7 @@ impl Game<'_> {
         self.post_effects.clear();
         self.spectated_post_effect = None;
         self.spectated_effect_active = false;
+        self.spectated_camera_last.set(None);
         // Mod screens' living scenes go with the world their entities were copied from.
         self.live_scenes.get_mut().clear();
         if self.external_server() {

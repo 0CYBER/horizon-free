@@ -71,7 +71,7 @@ pub(super) struct Hook {
     pub(super) caster: Option<u32>,
     pub(super) caster_generation: horizon_client::join_seq::JoinSeq,
     /// Its entity id, which a server's players track it under.
-    id: u32,
+    pub(super) id: u32,
     pub(super) position: Vec3,
     pub(super) previous: Vec3,
     velocity: Vec3,
@@ -1812,7 +1812,7 @@ impl Game<'_> {
 /// that another player cast: drawn where the server puts it, its line
 /// running to that player's hand.
 pub(super) struct RemoteHook {
-    id: u32,
+    pub(super) id: u32,
     uuid: [i32; 4],
     pub(super) owner: u32,
     pub(super) owner_fishing: bool,
