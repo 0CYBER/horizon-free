@@ -1,0 +1,4 @@
+# Remote mount screen packets: supplied chest columns past five, zero or absurd counts, and a rejected mount leaving the open menu.
+horizon-client game::remote::tests::a_rejected_open_screen_retires_the_previous_menu_but_a_rejected_mount_does_not lib daily resources
+horizon-client game::remote::tests::a_remote_mount_screen_with_nine_columns_keeps_every_chest_slot lib daily resources
+horizon-client game::remote::tests::a_remote_mount_screen_with_zero_negative_or_absurd_columns_opens_safely lib daily resources

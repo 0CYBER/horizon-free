@@ -705,15 +705,21 @@ impl Game<'_> {
         self.capture(false);
     }
     /// `ClientPacketListener.handleMountScreenOpen`: a horse's or llama's
-    /// inventory; for another entity the window is closed again.
+    /// inventory, with every chest column the packet supplied. For another
+    /// entity (or none) vanilla sets no screen and no menu, leaving the
+    /// player's open screen as it was; Horizon answers with a close for
+    /// this packet's container only, so the server does not keep a window
+    /// the client never showed, and the local menu is not closed.
     pub(super) fn remote_open_mount_body(&mut self, p: play::MountScreenOpen) {
-        let columns = usize::try_from(p.columns).unwrap_or(0).min(5);
+        let columns = super::super::mount_menu::remote_mount_columns(p.columns);
         // Captured before `open_remote_mount_menu`: showing the mount menu
         // already drops `self.container`, but the prior container's copied
         // block-entity slots still need clearing (as `remote_close_local_body` does).
         let prior_container = self.container;
         if !self.open_remote_mount_menu(p.entity as u32, columns) {
-            self.remote_reject_container(p.container);
+            self.send(S::ContainerClose(play::ContainerClose {
+                container: p.container,
+            }));
             return;
         }
         // Clear any prior screen/container/station state without resetting the new mount menu.

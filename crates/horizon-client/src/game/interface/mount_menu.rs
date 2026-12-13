@@ -21,6 +21,23 @@ pub(super) const CHEST: usize = 710;
 /// `AbstractChestedHorse.INV_CHEST_COUNT` and `getInventoryColumns`.
 const CHEST_SIZE: usize = 15;
 const COLUMNS: usize = 5;
+/// The most chest columns a remote mount packet may open (`columns * 3`
+/// chest slots): 85 columns are 255 slots, past every vanilla count (0, or a
+/// llama's strength, or 5 for a chested donkey or mule) and any modded count
+/// in practice, and the bound keeps a hostile packet from allocating an
+/// unbounded menu. Vanilla itself bounds the count only by the packet's
+/// varint (`AbstractMountInventoryMenu.getInventorySize` is `columns * 3`).
+pub(super) const MAX_MOUNT_COLUMNS: usize = 85;
+
+/// The chest column count a remote mount packet opens with: every supplied
+/// count, with a non-positive count read as none (vanilla's menu adds chest
+/// slots only `if (inventoryColumns > 0)`) and an absurd count held to
+/// [`MAX_MOUNT_COLUMNS`].
+pub(super) fn remote_mount_columns(columns: i32) -> usize {
+    usize::try_from(columns)
+        .unwrap_or(0)
+        .min(MAX_MOUNT_COLUMNS)
+}
 
 /// `AbstractHorse.getInventoryColumns`: five for a donkey's or mule's chest,
 /// a llama's strength for its chest, else none.
@@ -136,13 +153,17 @@ impl Game<'_> {
         else {
             return false;
         };
+        // `handleMountScreenOpen` sizes the mount container from the
+        // packet's columns (`getInventorySize(columns) == columns * 3`); the
+        // caller has already held a non-positive or absurd count in bounds.
+        let columns = columns.min(MAX_MOUNT_COLUMNS);
         self.mount_menu.open = Some(Open {
             mob: entity,
             species,
-            columns: columns.min(COLUMNS),
+            columns,
             saddle: None,
             armor: None,
-            items: vec![None; CHEST_SIZE],
+            items: vec![None; columns * 3],
             show_saddle: shows_saddle(species),
             show_armor: shows_body(species),
         });
@@ -377,7 +398,7 @@ impl Game<'_> {
             ARMOR => Some((8.0, 36.0)),
             _ if i >= CHEST => {
                 let n = i - CHEST;
-                (n < open.columns * 3).then(|| {
+                (open.columns > 0 && n < open.columns * 3).then(|| {
                     (
                         80.0 + (n % open.columns) as f32 * 18.0,
                         18.0 + (n / open.columns) as f32 * 18.0,
@@ -391,7 +412,9 @@ impl Game<'_> {
         match self.mount_menu.open.as_ref() {
             Some(open) if i == SADDLE => &open.saddle,
             Some(open) if i == ARMOR => &open.armor,
-            Some(open) if i >= CHEST && i - CHEST < CHEST_SIZE => &open.items[i - CHEST],
+            // The chest storage is sized to the open menu (a remote menu's
+            // supplied columns times three, a local one's `CHEST_SIZE`).
+            Some(open) if i >= CHEST && i - CHEST < open.items.len() => &open.items[i - CHEST],
             _ => &self.scratch_slot,
         }
     }
@@ -399,7 +422,7 @@ impl Game<'_> {
         match self.mount_menu.open.as_mut() {
             Some(open) if i == SADDLE => &mut open.saddle,
             Some(open) if i == ARMOR => &mut open.armor,
-            Some(open) if i >= CHEST && i - CHEST < CHEST_SIZE => &mut open.items[i - CHEST],
+            Some(open) if i >= CHEST && i - CHEST < open.items.len() => &mut open.items[i - CHEST],
             _ => &mut self.scratch_slot,
         }
     }
@@ -654,6 +677,22 @@ mod reach_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remote_mount_packet_keeps_its_supplied_columns() {
+        // Vanilla opens the chest the packet named, past the five a vanilla
+        // donkey, mule or llama carries; none and negative counts open none.
+        assert_eq!(remote_mount_columns(0), 0);
+        assert_eq!(remote_mount_columns(-3), 0);
+        assert_eq!(remote_mount_columns(i32::MIN), 0);
+        assert_eq!(remote_mount_columns(5), 5);
+        assert_eq!(remote_mount_columns(6), 6);
+        assert_eq!(remote_mount_columns(9), 9);
+        assert_eq!(remote_mount_columns(15), 15);
+        // An absurd count is held in bounds instead of allocating a menu
+        // of billions of slots.
+        assert_eq!(remote_mount_columns(i32::MAX), MAX_MOUNT_COLUMNS);
+    }
 
     #[test]
     fn only_horses_wear_horse_armour() {

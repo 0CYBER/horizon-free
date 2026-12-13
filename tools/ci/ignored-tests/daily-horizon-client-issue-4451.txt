@@ -2391,7 +2391,6 @@ horizon-client game::remote::tests::mod_chat_needs_a_joined_player_and_what_the_
 horizon-client game::remote::tests::mod_open_chat_fills_the_box_only_over_the_world lib daily resources
 horizon-client game::remote::tests::mods_replace_and_cancel_received_chat lib daily resources
 horizon-client game::remote::tests::plugin_player_stack_follows_network_moves_and_local_carriers lib daily resources
-horizon-client game::remote::tests::rejected_menu_packets_retire_the_previous_client_menu lib daily resources
 horizon-client game::remote::tests::remote_player_use_animation_dispatches_once lib daily resources
 horizon-client game::remote::tests::stopping_a_retained_client_dig_aborts_only_once lib daily resources
 horizon-client game::remote::tests::streaming_adoption_and_resend_stay_resident_until_the_forget lib daily resources

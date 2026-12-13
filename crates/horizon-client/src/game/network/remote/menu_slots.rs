@@ -63,7 +63,7 @@ impl Game<'_> {
             // HorseInventoryMenu: the saddle, the body armour, the chest,
             // then the inventory.
             m if m.starts_with(MOUNT_MENU) => {
-                let n = m[MOUNT_MENU.len()..].parse::<usize>().ok()? * 3;
+                let n = m[MOUNT_MENU.len()..].parse::<usize>().ok()?.checked_mul(3)?;
                 match s {
                     0 => Some(super::super::mount_menu::SADDLE),
                     1 => Some(super::super::mount_menu::ARMOR),
