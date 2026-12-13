@@ -40,7 +40,7 @@ impl Game<'_> {
             || self.passenger_present(id)
     }
 
-    pub(super) fn passenger_object_vehicle(&self, id: u32) -> Option<u32> {
+    pub(in crate::game) fn passenger_object_vehicle(&self, id: u32) -> Option<u32> {
         if let Some(mob) = self.mob_object(id) {
             return (!mob.removed)
                 .then_some(mob.extra.mount)
@@ -253,8 +253,15 @@ impl Game<'_> {
             .collect();
         riders.sort_unstable();
         riders.dedup();
+        // The same freeze as `position_riders`, for the saved tree: a mob
+        // passenger of a lazy vehicle (or below one) keeps its place until
+        // the vehicle ticks again.
+        let lazy = self.lazy_vehicle_passengers(&self.creatures.ticked);
         let mut depths = std::collections::HashMap::new();
         riders.retain(|id| {
+            if lazy.contains(id) {
+                return false;
+            }
             let mut path = vec![*id];
             let mut next = self.passenger_vehicle(*id);
             while let Some(parent) = next {
@@ -264,7 +271,7 @@ impl Game<'_> {
                 // ServerLevel.tickPassenger: only a ticked vehicle's riders
                 // ride-tick, and a retained off-level root never ticks, so
                 // nothing below it is seated again.
-                if self.persist.off_level.contains_key(&parent) {
+                if self.persist.off_level.contains_key(&parent) || lazy.contains(&parent) {
                     return false;
                 }
                 path.push(parent);

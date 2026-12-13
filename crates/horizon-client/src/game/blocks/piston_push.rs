@@ -1911,6 +1911,108 @@ mod h255_mob_piston_ground_tests {
             .unwrap();
         game.mobs.iter().position(|m| m.id == id).unwrap()
     }
+    /// `ServerLevel.tickPassenger`: the pig was pushed west out of its lazy
+    /// cart's chunk into a ticking one (#18069). Vanilla neither reseats it
+    /// (`positionRider` runs in the cart's tick, which does not run) nor
+    /// ticks it on its own, and the riding link survives until the cart's
+    /// chunk ticks again.
+    #[test]
+    #[ignore = "daily"]
+    fn displaced_pig_stays_linked_to_a_lazy_minecart() {
+        with_game(|game| {
+            game.player = None;
+            game.load_ticking_neighbourhood(1, 0);
+            game.update_chunk_tickets();
+            assert!(game.entity_ticking_area()(15, 4));
+            assert!(!game.entity_ticking_area()(16, 4));
+            assert!(game.tickets.levels().block_ticking(1, 0));
+
+            assert!(game.run_command(
+                r#"summon minecart 16.5 200 4.5 {Passengers:[{id:"minecraft:pig",UUID:[I;255,1,0,3],NoAI:1b}]}"#
+            ));
+            let pig = mob_index(game, 3);
+            let cart = game.carts[0].id;
+            assert_eq!(game.mobs[pig].extra.mount, Some(cart));
+
+            // The pig has just been pushed across the boundary by a piston.
+            let displaced = Vec3::new(15.5, 200.1875, 4.5);
+            let velocity = Vec3::new(-1.0, 0.0, 0.0);
+            game.mobs[pig].position = displaced;
+            game.mobs[pig].velocity = velocity;
+            let age = game.mobs[pig].age;
+            game.tick_creature_entities().unwrap();
+            let pig = mob_index(game, 3);
+            assert_eq!(game.mobs[pig].age, age, "the lazy cart's passenger does not tick");
+            assert_eq!(game.mobs[pig].position, displaced);
+            assert_eq!(game.mobs[pig].velocity, velocity);
+            assert_eq!(game.mobs[pig].extra.mount, Some(cart));
+
+            // Once the cart's chunk entity-ticks again, it seats the pig.
+            assert!(game.run_command("forceload add 16 0"));
+            game.update_chunk_tickets();
+            assert!(game.entity_ticking_area()(16, 4));
+            game.sync_riders();
+            let pig = mob_index(game, 3);
+            assert_eq!(game.mobs[pig].position.x, 16.5);
+            assert_eq!(game.mobs[pig].velocity, Vec3::ZERO);
+            assert_eq!(game.mobs[pig].extra.mount, Some(cart));
+
+            // A cart moving under its own tick can seat its rider on the
+            // lazy side on the way out, before both stop ticking.
+            assert!(game.run_command("forceload remove 16 0"));
+            game.update_chunk_tickets();
+            game.carts.update(0, |cart| {
+                cart.position = Vec3::new(15.9, 200.0, 4.5);
+                cart.velocity = Vec3::new(0.4, 0.0, 0.0);
+            });
+            let pig = mob_index(game, 3);
+            game.mobs[pig].position = displaced;
+            game.tick_carts();
+            let crossed = game.carts[0].position;
+            assert!(crossed.x >= 16.0, "{crossed:?}");
+            game.sync_riders();
+            let pig = mob_index(game, 3);
+            assert_eq!(game.mobs[pig].position.x, crossed.x);
+            assert_eq!(game.mobs[pig].extra.mount, Some(cart));
+        });
+    }
+    #[test]
+    #[ignore = "daily"]
+    fn displaced_rider_stays_linked_to_a_lazy_mob_vehicle() {
+        with_game(|game| {
+            game.player = None;
+            game.load_ticking_neighbourhood(1, 0);
+            game.update_chunk_tickets();
+            assert!(game.entity_ticking_area()(15, 4));
+            assert!(!game.entity_ticking_area()(16, 4));
+
+            assert!(game.run_command(
+                r#"summon horse 16.5 200 4.5 {UUID:[I;255,1,0,4],NoAI:1b,Tame:1b,Passengers:[{id:"minecraft:zombie",UUID:[I;255,1,0,5],NoAI:1b}]}"#
+            ));
+            let rider = mob_index(game, 5);
+            let horse = game.mobs[mob_index(game, 4)].id;
+            assert_eq!(game.mobs[rider].extra.mount, Some(horse));
+
+            let displaced = Vec3::new(15.5, 201.0, 4.5);
+            let velocity = Vec3::new(-1.0, 0.0, 0.0);
+            game.mobs[rider].position = displaced;
+            game.mobs[rider].velocity = velocity;
+            let age = game.mobs[rider].age;
+            game.tick_creature_entities().unwrap();
+            let rider = mob_index(game, 5);
+            assert_eq!(game.mobs[rider].age, age, "a lazy mount's rider does not tick");
+            assert_eq!(game.mobs[rider].position, displaced);
+            assert_eq!(game.mobs[rider].extra.mount, Some(horse));
+
+            assert!(game.run_command("forceload add 16 0"));
+            game.update_chunk_tickets();
+            assert!(game.entity_ticking_area()(16, 4));
+            game.sync_riders();
+            let rider = mob_index(game, 5);
+            assert_eq!(game.mobs[rider].position.x, 16.5);
+            assert_eq!(game.mobs[rider].extra.mount, Some(horse));
+        });
+    }
     #[test]
     #[ignore = "daily"]
     fn h255_real_honey_piston_lifecycle_clears_mob_ground_before_second_drag() {

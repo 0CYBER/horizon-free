@@ -66,6 +66,7 @@ pub(super) struct BorrowedMobTick<'a> {
     pub(super) snapshot: &'a mut Vec<Seen>,
     pub(super) passenger_objects: &'a [Seen],
     pub(super) blocked: &'a std::collections::HashSet<u32>,
+    pub(super) lazy_passengers: &'a std::collections::HashSet<u32>,
     pub(super) events: &'a mut Vec<MobEvent>,
     pub(super) pushes: &'a mut horizon_client::mobs::PendingPushes,
     pub(super) dead: &'a mut Vec<Mob>,
@@ -97,6 +98,7 @@ impl Game<'_> {
     ) {
         let passenger_objects = state.passenger_objects;
         let mut blocked = std::borrow::Cow::Borrowed(state.blocked);
+        let lazy_passengers = state.lazy_passengers;
         let mut mobs = state.mobs.take_owned_pass();
         let mut snapshot = std::mem::take(state.snapshot);
         let mut events = std::mem::take(state.events);
@@ -265,6 +267,7 @@ impl Game<'_> {
                         && !retried
                         && pre_done_for != Some(m.id)
                         && !round.canceled(m.id)
+                        && !lazy_passengers.contains(&m.id)
                         && base.world.loaded(bx, bz)
                         && ticking(bx, bz)
                     {
@@ -274,6 +277,7 @@ impl Game<'_> {
                     let post_each = each_mob.then(|| (m.id, m.kind.clone()));
                     if !resuming
                         && !retried
+                        && !lazy_passengers.contains(&m.id)
                         && m.species() == horizon_client::mobs::Species::Mannequin
                         && m.extra.static_env_stamp
                             == Some((
@@ -376,6 +380,14 @@ impl Game<'_> {
                     // (PersistentEntitySectionManager.startTicking/stopTicking).
                     // Keep this guard before both checkDespawn and its native event (#16749).
                     if !resuming && !ticking(bx, bz) {
+                        keep[slot] = true;
+                        cursor += 1;
+                        continue;
+                    }
+                    // `ServerLevel.tickPassenger`: a mounted mob whose vehicle
+                    // chain does not tick this tick is not ticked on its own,
+                    // even in a ticking chunk of its own.
+                    if !resuming && lazy_passengers.contains(&m.id) {
                         keep[slot] = true;
                         cursor += 1;
                         continue;

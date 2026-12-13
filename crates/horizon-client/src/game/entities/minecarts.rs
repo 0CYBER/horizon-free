@@ -910,6 +910,7 @@ impl Game<'_> {
         }
 
         c.tick_count += 1;
+        c.last_tick = Some(self.ticks);
         c.previous = c.position;
         c.previous_yaw = c.yaw;
         c.previous_pitch = c.pitch;

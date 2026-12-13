@@ -294,17 +294,154 @@ impl Game<'_> {
         }
     }
 
+    /// `ServerLevel.tickPassenger` eligibility for resident mob passengers:
+    /// a passenger's `rideTick` runs only inside its root vehicle's tick, and
+    /// only while every link of the chain is in an entity-ticking chunk (the
+    /// passenger itself included). A piston can push a passenger out of a
+    /// lazy vehicle's chunk without dismounting it: the passenger then keeps
+    /// its displaced place and does not tick until the vehicle ticks again.
+    /// A vehicle that ticked this tick (a cart or boat that crossed out of
+    /// range on its own tick, or a mob in `just_ticked`) still seats its
+    /// riders on the far side, as vanilla's `tickNonPassenger` finishes the
+    /// tick it started. Vehicles with no resident object (players, who
+    /// always tick, removed vehicles, retained off-level objects) never
+    /// freeze a rider here: their own paths own them. A remote client seats
+    /// the riders of the vehicles it tracks itself, so it never freezes.
+    pub(super) fn lazy_vehicle_passengers(
+        &self,
+        just_ticked: &horizon_client::fast_hash::FxHashSet<u32>,
+    ) -> std::collections::HashSet<u32> {
+        if self.remote.is_some() {
+            return Default::default();
+        }
+        let ticking = self.entity_ticking_area();
+        // Resident mob vehicles by id: (position, mount, removed).
+        let mobs: HashMap<u32, (Vec3, Option<u32>, bool)> = self
+            .mobs
+            .iter()
+            .map(|m| (m.id, (m.position, m.extra.mount, m.removed)))
+            .collect();
+        // Resident non-mob vehicles by id: (position, ticked this tick).
+        let mut vehicles: HashMap<u32, (Vec3, bool)> = HashMap::new();
+        for c in &self.carts {
+            vehicles.insert(c.id, (c.position, c.last_tick == Some(self.ticks)));
+        }
+        for b in &self.boats {
+            vehicles.insert(b.id, (b.position, b.last_tick == Some(self.ticks)));
+        }
+        for t in &self.tnts {
+            vehicles.entry(t.id).or_insert((t.position, false));
+        }
+        for c in &self.cushions {
+            vehicles.entry(c.id).or_insert((c.position, false));
+        }
+        for a in &self.armor_stands {
+            vehicles.entry(a.id).or_insert((a.position, false));
+        }
+        for o in &self.others {
+            vehicles.entry(o.id).or_insert((o.position, false));
+        }
+        for (&id, d) in &self.text_displays {
+            let p = d.position();
+            vehicles
+                .entry(id as u32)
+                .or_insert((Vec3::new(p.x, p.y, p.z), false));
+        }
+        for (&id, i) in &self.interactions {
+            vehicles.entry(id as u32).or_insert((i.position, false));
+        }
+        let mut lazy = std::collections::HashSet::new();
+        for m in &self.mobs {
+            if m.extra.mount.is_some()
+                && !self.passenger_chain_ticks(m.id, &mobs, &vehicles, &ticking, just_ticked)
+            {
+                lazy.insert(m.id);
+            }
+        }
+        lazy
+    }
+
+    /// Whether the whole vehicle chain above mob `start` ticks this tick
+    /// (see `lazy_vehicle_passengers`): the start mob and every mob vehicle
+    /// in an entity-ticking chunk, up to a root vehicle that ticks (or that
+    /// ticked this tick, or that no resident object answers for).
+    fn passenger_chain_ticks(
+        &self,
+        start: u32,
+        mobs: &HashMap<u32, (Vec3, Option<u32>, bool)>,
+        vehicles: &HashMap<u32, (Vec3, bool)>,
+        ticking: &impl Fn(i32, i32) -> bool,
+        just_ticked: &horizon_client::fast_hash::FxHashSet<u32>,
+    ) -> bool {
+        let ticking_at = |p: Vec3| ticking(p.x.floor() as i32, p.z.floor() as i32);
+        let Some(&(start_at, _, _)) = mobs.get(&start) else {
+            return true;
+        };
+        if !ticking_at(start_at) {
+            return false;
+        }
+        // The passenger node whose vehicle is next on the way to the root:
+        // a mob, or a non-mob vehicle of a saved passenger tree.
+        enum Node {
+            Mob(u32),
+            Vehicle(u32),
+        }
+        let mut node = Node::Mob(start);
+        let mut seen = std::collections::HashSet::from([start]);
+        loop {
+            let vehicle = match &node {
+                Node::Mob(id) => mobs.get(id).and_then(|m| m.1),
+                Node::Vehicle(id) => self.passenger_object_vehicle(*id),
+            };
+            let Some(vehicle) = vehicle else {
+                return true;
+            };
+            if let Some(&(pos, _, removed)) = mobs.get(&vehicle) {
+                if removed || just_ticked.contains(&vehicle) {
+                    return true;
+                }
+                if !ticking_at(pos) {
+                    return false;
+                }
+                if !seen.insert(vehicle) {
+                    return true;
+                }
+                node = Node::Mob(vehicle);
+                continue;
+            }
+            let Some(&(pos, ticked)) = vehicles.get(&vehicle) else {
+                // A player (always ticking), a removed or retained vehicle:
+                // their own paths decide, never this freeze.
+                return true;
+            };
+            if ticked {
+                return true;
+            }
+            if !ticking_at(pos) {
+                return false;
+            }
+            if !seen.insert(vehicle) {
+                return true;
+            }
+            node = Node::Vehicle(vehicle);
+        }
+    }
+
     /// `Entity.positionRider` for every mob passenger: in its boat, then on
     /// its mob. A server's client places them itself too, as the server sends
     /// no passenger's position.
     pub(super) fn position_riders(&mut self) {
         let blocked = self.mobs_below_off_level();
+        // Passengers of a lazy vehicle are not seated until it ticks again
+        // (`ServerLevel.tickPassenger`): a piston-displaced rider keeps its
+        // displaced place instead of snapping back to its vehicle.
+        let lazy = self.lazy_vehicle_passengers(&self.creatures.ticked);
         // Every vehicle's riders in one pass over the mobs, not one pass per
         // boat, minecart and primed TNT. Seating moves the riders but changes
         // no one's vehicle, so it holds for all three.
         let mut riders = Riders::default();
         for (j, m) in self.mobs.iter().enumerate() {
-            if blocked.contains(&m.id) {
+            if blocked.contains(&m.id) || lazy.contains(&m.id) {
                 continue;
             }
             if let Some(v) = m.extra.mount {
@@ -325,7 +462,7 @@ impl Game<'_> {
         // Riders of riders settle over a few passes.
         for _ in 0..3 {
             for i in 0..self.mobs.len() {
-                if blocked.contains(&self.mobs[i].id) {
+                if blocked.contains(&self.mobs[i].id) || lazy.contains(&self.mobs[i].id) {
                     continue;
                 }
                 self.position_mob_rider(i, &index);
@@ -420,6 +557,7 @@ impl Game<'_> {
             return;
         }
         let blocked = self.mobs_below_off_level();
+        let lazy = self.lazy_vehicle_passengers(&self.creatures.ticked);
         let index: HashMap<u32, usize> = self
             .mobs
             .iter()
@@ -444,6 +582,7 @@ impl Game<'_> {
                 if let Some(v) = m.extra.mount
                     && rooted.contains(&v)
                     && !blocked.contains(&m.id)
+                    && !lazy.contains(&m.id)
                     && seated.insert(m.id)
                 {
                     riding.entry(v).or_default().push(j);

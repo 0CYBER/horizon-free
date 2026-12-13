@@ -1322,6 +1322,14 @@ impl Game<'_> {
         // Its steps as spans for `horizon-report` (nothing is read while spans are off).
         let mut laps = horizon_client::spans::laps();
         let blocked = self.mobs_below_off_level();
+        // `ServerLevel.tickPassenger`: a mounted mob ticks only inside its
+        // vehicle's tick. A passenger a piston pushed into a ticking chunk
+        // while its vehicle stayed lazy does not tick on its own (it would
+        // fall under gravity away from the vehicle it still rides).
+        let lazy_passengers = {
+            let none_ticked: horizon_client::fast_hash::FxHashSet<u32> = Default::default();
+            self.lazy_vehicle_passengers(&none_ticked)
+        };
         let level_id = self.dim.id();
         if let Some(pending) = self.creatures.pending.get_mut(level_id)
             && (pending.refusal_logged || pending.retained_passes >= MAX_PENDING_MOB_PASSES)
@@ -1370,7 +1378,11 @@ impl Game<'_> {
             let mut i = 0;
             while let Some(m) = self.mobs.get(i) {
                 let (x, z) = (m.position.x.floor() as i32, m.position.z.floor() as i32);
-                if !blocked.contains(&m.id) && self.world.loaded(x, z) && ticking(x, z) {
+                if !blocked.contains(&m.id)
+                    && !lazy_passengers.contains(&m.id)
+                    && self.world.loaded(x, z)
+                    && ticking(x, z)
+                {
                     if round.each(&m.kind.id) {
                         i += 1;
                         continue;
@@ -1386,7 +1398,7 @@ impl Game<'_> {
         // LivingEntity.baseTick's enchantment effects (Frost Walker, Soul Speed) of
         // what the mobs wear, from where their last move left them: not for a mob whose
         // tick a mod canceled.
-        self.mob_location_effects(&round);
+        self.mob_location_effects(&round, &lazy_passengers);
         self.init_sulfur_attribute_maps();
         let uuid = self.level.player_uuid;
         // LivingEntity.isPushable reads onClimbable live; a mob's cached one
@@ -1453,6 +1465,7 @@ impl Game<'_> {
             snapshot: &mut snapshot,
             passenger_objects: &passenger_objects,
             blocked: &blocked,
+            lazy_passengers: &lazy_passengers,
             events: &mut events,
             pushes: &mut pending.pushes,
             dead: &mut dead,

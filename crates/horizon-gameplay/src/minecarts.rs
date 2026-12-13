@@ -204,6 +204,8 @@ pub struct Minecart {
     /// `Entity.tickCount`, which `MinecartCommandBlock.activateMinecart`
     /// measures its `ACTIVATION_DELAY` against.
     pub tick_count: i32,
+    /// Server tick in which the cart last moved under its own tick.
+    pub last_tick: Option<u64>,
     /// `MinecartCommandBlock.lastActivated`.
     pub last_activated: i32,
     /// An activator rail asked for the command during this tick; it runs once
@@ -608,6 +610,7 @@ impl Minecart {
             in_water: false,
             command: horizon_client::command_block::CommandBlock::default(),
             tick_count: 0,
+            last_tick: None,
             last_activated: 0,
             command_due: false,
             // A fresh `BaseSpawner`, as `MinecartSpawner`'s constructor makes.
