@@ -368,7 +368,10 @@ impl Game<'_> {
             // ...and the attacker stops sprinting.
             self.stop_sprint_after_extra_knockback();
         }
-        let dismounted = dismounts && self.mobs[index].extra.mount.is_some();
+        // `Player.stabAttack`: `!target.is(CANNOT_BE_DISMOUNTED_BY_ITEM_USAGE)`.
+        let dismounted = dismounts
+            && !self.mobs[index].kind.flags.cannot_be_dismounted_by_item_usage
+            && self.mobs[index].extra.mount.is_some();
         if dismounted {
             self.dismount_mob(id);
         }
@@ -549,6 +552,53 @@ impl Game<'_> {
         };
         if let (Some(kinetic), Some(at)) = (item.as_deref().and_then(Kinetic::of), at) {
             self.kinetic_hit_feedback(if own { OWN } else { id }, &kinetic, [at.x, at.y, at.z]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_client::motion::PlayerMotion;
+
+    /// `Player.stabAttack` on a riding mob: a type in
+    /// `#cannot_be_dismounted_by_item_usage` keeps its vehicle while the
+    /// damage and the knockback still land; a type outside it is dismounted.
+    #[test]
+    #[ignore = "daily"]
+    fn a_players_spear_stab_keeps_an_immune_rider_mounted() {
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+        game.yaw = 0.0;
+        for immune in [true, false] {
+            let base = game.res.mob_types().get("minecraft:cow").unwrap();
+            let mut kind = (**base).clone();
+            kind.flags.cannot_be_dismounted_by_item_usage = immune;
+            let kind = std::sync::Arc::new(kind);
+            let at = Vec3::new(0.5, 64.0, 0.5);
+            let vehicle = Mob::new(2, kind.clone(), at, 0.0);
+            let mut rider = Mob::new(3, kind, at, 0.0);
+            rider.extra.mount = Some(2);
+            game.mobs = [vehicle, rider].into_iter().collect();
+            let health = game.mobs[1].health;
+            let affected = game.stab_mob(1, 2.0, true, true, true);
+            assert!(affected, "immune={immune}");
+            assert!(
+                game.mobs[1].health < health,
+                "the damage lands, immune={immune}"
+            );
+            let v = game.mobs[1].velocity;
+            assert_ne!(
+                (v.x, v.y, v.z),
+                (0.0, 0.0, 0.0),
+                "the knockback lands, immune={immune}"
+            );
+            assert_eq!(
+                game.mobs[1].extra.mount,
+                immune.then_some(2),
+                "immune={immune}"
+            );
         }
     }
 }

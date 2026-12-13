@@ -15,6 +15,10 @@ pub struct Flags {
     /// EntityTypeTags.NO_ANGER_FROM_WIND_CHARGE, resolved at load: a wind
     /// charge's hit does not name its shooter as the mob's attacker.
     pub no_anger_from_wind_charge: bool,
+    /// EntityTypeTags.CANNOT_BE_DISMOUNTED_BY_ITEM_USAGE, resolved at load:
+    /// a kinetic spear's stab does not dismount this type (the struck
+    /// passenger stays on its vehicle; damage and knockback still apply).
+    pub cannot_be_dismounted_by_item_usage: bool,
     /// LivingEntity.omnidirectionalAirMover (bees and parrots).
     pub omnidirectional: bool,
     pub fire_immune: bool,

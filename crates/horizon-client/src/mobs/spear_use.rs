@@ -363,7 +363,17 @@ fn stab_attack(
         let power = gear::knockback(m) as f32 / 2.0;
         cause_extra_knockback(m, target, power, source, w, events);
     }
-    if dismounts && w.target_info(target).is_some_and(|t| t.passenger) {
+    // `LivingEntity.stabAttack`: `!target.is(CANNOT_BE_DISMOUNTED_BY_ITEM_USAGE)`.
+    let immune = match target {
+        Who::Mob(id) => w
+            .seen(id)
+            .is_some_and(|s| s.kind.flags.cannot_be_dismounted_by_item_usage),
+        Who::Player => w.entity_type_is(
+            "minecraft:cannot_be_dismounted_by_item_usage",
+            "minecraft:player",
+        ),
+    };
+    if dismounts && !immune && w.target_info(target).is_some_and(|t| t.passenger) {
         affected = true;
         events.push(w.route_player_event(MobEvent::StabDismount { target }));
     }
@@ -998,8 +1008,9 @@ impl<G: Goal + Clone + 'static> Goal for NoMeleeWithSpear<G> {
 mod tests {
     use super::{
         Mob, Who, candidates, charge_speed_modifier, count_use_tick, is_using_item, motion,
-        seconds_to_disable_blocking, start_using_item,
+        seconds_to_disable_blocking, stab_attack, start_using_item,
     };
+    use crate::mobs::MobEvent;
     use crate::mobs::Species;
     use horizon_core::geometry::Vec3;
 
@@ -1142,6 +1153,65 @@ mod tests {
         assert!(crate::mobs::world::with_test_world(&others, |w, _types| {
             assert_eq!(charge_speed_modifier(&unmounted, w), 1.0);
         }));
+    }
+
+    /// `LivingEntity.stabAttack` on a passenger target: a type in
+    /// `#cannot_be_dismounted_by_item_usage` keeps its vehicle while the
+    /// damage and the pushes still land; a type outside it is dismounted.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mobs_spear_stab_keeps_an_immune_passenger_mounted() {
+        let items = crate::items::Items::empty();
+        let target = |immune: bool| {
+            let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+            kind.flags.cannot_be_dismounted_by_item_usage = immune;
+            let mut m = Mob::new(2, std::sync::Arc::new(kind), Vec3::ZERO, 0.0);
+            m.extra.mount = Some(99);
+            m.seen(None, &items)
+        };
+        for immune in [true, false] {
+            let others = [target(immune)];
+            assert!(crate::mobs::world::with_test_world(&others, |w, _types| {
+                let mut attacker =
+                    Mob::new(1, crate::mobs::sensor_scan_tests::kind(), Vec3::ZERO, 0.0);
+                let mut events = Vec::new();
+                let affected = stab_attack(
+                    &mut attacker,
+                    Who::Mob(2),
+                    3.0,
+                    (true, true, true),
+                    w,
+                    &mut events,
+                );
+                assert!(affected, "immune={immune}");
+                assert!(
+                    events.iter().any(|e| matches!(
+                        e,
+                        MobEvent::AttackMob { target: 2, amount, .. } if *amount == 3.0
+                    )),
+                    "the damage lands, immune={immune}: {events:?}"
+                );
+                assert!(
+                    events.iter().any(|e| matches!(
+                        e,
+                        MobEvent::Knockback {
+                            target: Who::Mob(2),
+                            ..
+                        }
+                    )),
+                    "the knockback lands, immune={immune}: {events:?}"
+                );
+                let dismounted = events.iter().any(|e| {
+                    matches!(
+                        e,
+                        MobEvent::StabDismount {
+                            target: Who::Mob(2)
+                        }
+                    )
+                });
+                assert_eq!(dismounted, !immune, "immune={immune}: {events:?}");
+            }));
+        }
     }
 
     /// The counters a mod's `living_set_item_use_remaining` leaves a 72000

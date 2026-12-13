@@ -201,6 +201,9 @@ impl Game<'_> {
             self.held()
                 .map_or(0.0, |stack| self.items().weapon_disable_blocking(stack))
         };
+        // `Player.stabAttack`: `!target.is(CANNOT_BE_DISMOUNTED_BY_ITEM_USAGE)`; the
+        // cleared outcome is what lands (`land_player_stab` reads `dismounts`).
+        let dismounts = dismounts && !self.player_cannot_be_dismounted_by_item_usage();
         Some(PlayerStab {
             victim,
             amount,

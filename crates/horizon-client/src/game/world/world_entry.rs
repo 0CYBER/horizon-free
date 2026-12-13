@@ -366,6 +366,14 @@ impl Game<'_> {
             .get(horizon_client::mobs::ai::CAN_BREATHE_UNDER_WATER)
             .is_some_and(|members| members.contains("minecraft:player"))
     }
+    /// `EntityType.is(CANNOT_BE_DISMOUNTED_BY_ITEM_USAGE)` for a player: a
+    /// kinetic spear's stab does not dismount it. Vanilla's tag doesn't list
+    /// `minecraft:player`; a data pack can add it.
+    pub(in crate::game) fn player_cannot_be_dismounted_by_item_usage(&self) -> bool {
+        self.entity_type_tags()
+            .get("minecraft:cannot_be_dismounted_by_item_usage")
+            .is_some_and(|members| members.contains("minecraft:player"))
+    }
     pub(super) fn recipes(&self) -> &Recipes {
         match &self.world_tables {
             Some(t) => &t.recipes,

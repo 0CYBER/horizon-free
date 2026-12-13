@@ -513,6 +513,9 @@ impl MobTypes {
             flags.no_anger_from_wind_charge = entity_type_tags
                 .get("minecraft:no_anger_from_wind_charge")
                 .is_some_and(|members| members.contains(&id));
+            flags.cannot_be_dismounted_by_item_usage = entity_type_tags
+                .get("minecraft:cannot_be_dismounted_by_item_usage")
+                .is_some_and(|members| members.contains(&id));
             let passenger_attachments =
                 riders::parse_passenger_attachments(&t["passenger_attachments"]);
             out.insert(

@@ -1,0 +1,4 @@
+# Spear stabs and #cannot_be_dismounted_by_item_usage: prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::spear::tests::a_players_spear_stab_keeps_an_immune_rider_mounted lib daily resources
+horizon-client-lib mobs::spear_use::tests::a_mobs_spear_stab_keeps_an_immune_passenger_mounted lib daily resources
