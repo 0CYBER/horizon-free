@@ -952,7 +952,13 @@ impl Game<'_> {
         self.lod_first_load = false;
         self.pending_uploads.clear();
         if let Some(r) = self.renderer.as_mut() {
-            r.clear_sections(self.world.layout());
+            // Another server draws with this renderer in a moment: its sections go, the
+            // room a world grew stays. Back at the menu the world's memory goes too.
+            if transferring {
+                r.clear_sections(self.world.layout());
+            } else {
+                r.release_world_memory(self.world.layout());
+            }
         }
         // DisconnectionDetails: what an exception left goes to this screen, or with the world.
         let details = self.disconnect_details.take().unwrap_or_default();

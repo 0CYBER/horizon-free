@@ -286,6 +286,12 @@ impl EntitySkin {
         })
     }
 
+    /// Drops the bind group and the buffers it holds, such as an entity buffer a world
+    /// left behind (#19332); the next dispatch binds the current ones.
+    pub(super) fn forget_group(&mut self) {
+        self.group = None;
+    }
+
     /// The model vertices stored (`SkinFrame::base` of the next frame).
     pub(super) fn stored(&self) -> u32 {
         self.model.len() as u32

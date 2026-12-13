@@ -7078,6 +7078,153 @@ impl Renderer {
             self.sections.set_min_y(layout.min_y());
         }
     }
+    /// A world was closed and the title draws next with this same renderer: what only
+    /// its world held is given back (#19332). A dimension change runs `clear_sections`
+    /// alone: the world stays, and every buffer it fills again keeps its room.
+    pub fn release_world_memory(&mut self, layout: crate::chunk::ColumnLayout) {
+        self.clear_sections(layout);
+        // `Occlusion::clear` parks the graph it dropped in `spare`, and `shrink_to_fit`
+        // leaves that and the queue at the peak view's size: a world that left has
+        // neither. `clear_sections` replaces it this way only on a layout change.
+        self.occlusion = occlusion::Occlusion::new(layout.min_y(), layout.sections() as i32);
+        // The clouds grew to the tallest layer drawn; a new renderer makes four vertices
+        // and a fresh mesh, whose vertex, cell and mask room starts empty.
+        self.cloud_mesh = Default::default();
+        let cloud_usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+        let cloud_size = 4 * std::mem::size_of::<Vertex>() as u64;
+        if let Some(buffer) =
+            frame_targets::buffer(&self.device, "Cloud vertices", cloud_size, cloud_usage)
+        {
+            self.cloud_buffer = buffer;
+            self.cloud_capacity = 4;
+        }
+        // The Hi-Z pyramid and the depth it bound are the window's: the next world's
+        // first `bind_depth` makes them again.
+        if let Some(cull) = &mut self.cull {
+            cull.forget_depth();
+        }
+        // The visibility buffer's IDs and block tables were sized by a world's pages.
+        if let Some(vis) = &mut self.visbuf {
+            vis.release();
+        }
+        if let Some(gpu) = &mut self.gpu_culling {
+            gpu.release(&self.device);
+        }
+        // The staging buffers the world's load and meshing filled go now: `trim_idle` waits
+        // out a burst chunk `IDLE_OVERSIZED_FINISHES`, and the title writes little.
+        self.uploads.release_world();
+        self.section_uploads.release_world();
+        // Far tiles' maps and sets kept the peak's room.
+        self.lods.shrink_to_fit();
+        self.lod_cutout.shrink_to_fit();
+        self.lod_retiring.shrink_to_fit();
+        self.lod_leaving.shrink_to_fit();
+        self.lod_cull_free.shrink_to_fit();
+        self.static_entity_sections.clear();
+        self.static_entity_sections.shrink_to_fit();
+        self.reset_world_buffers();
+        // The skin's bind group still holds the entity buffer `reset_world_buffers` replaced.
+        if let Some(skin) = &mut self.entity_skin {
+            skin.forget_group();
+        }
+    }
+    /// The buffers a world grew back to the sizes `Renderer::new` makes; a world that
+    /// left fills them again at its own (#19332). One the device has no room for keeps
+    /// the buffer it had: the next frame grows it as before.
+    fn reset_world_buffers(&mut self) {
+        let instance_capacity = 4096;
+        let vertex_usage =
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE;
+        if self.instance_capacity > instance_capacity
+            && let Some(buffer) = frame_targets::buffer(
+                &self.device,
+                "Section origins",
+                instance_capacity * 16,
+                vertex_usage,
+            )
+        {
+            self.instances = buffer;
+            self.instance_capacity = instance_capacity;
+        }
+        let prepared_capacity = 64;
+        let prepared_usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+        if self.prepared_instance_capacity > prepared_capacity
+            && let Some(buffer) = frame_targets::buffer(
+                &self.device,
+                "Prepared model instances",
+                prepared_capacity * std::mem::size_of::<PreparedModelInstance>() as u64,
+                prepared_usage,
+            )
+        {
+            self.prepared_instance_buffer = buffer;
+            self.prepared_instance_capacity = prepared_capacity;
+        }
+        let entity_capacity = 1 << 14;
+        let entity_usage = self.entity_usage();
+        if self.entity_capacity > entity_capacity
+            && let Some(buffer) = frame_targets::buffer(
+                &self.device,
+                "Entity vertices",
+                entity_capacity * std::mem::size_of::<Vertex>() as u64,
+                entity_usage,
+            )
+        {
+            self.entity_buffer = buffer;
+            self.entity_capacity = entity_capacity;
+        }
+        let debug_line_capacity = 4096;
+        if self.debug_line_capacity > debug_line_capacity
+            && let Some(buffer) = frame_targets::buffer(
+                &self.device,
+                "Debug lines",
+                32 * debug_line_capacity,
+                prepared_usage,
+            )
+        {
+            self.debug_line_buffer = buffer;
+            self.debug_line_capacity = debug_line_capacity;
+        }
+        let screen_capacity = 64;
+        if self.screen_capacity > screen_capacity
+            && let Some(buffer) = frame_targets::buffer(
+                &self.device,
+                "Screen effect vertices",
+                screen_capacity * std::mem::size_of::<crate::screen_effects::ScreenVertex>() as u64,
+                prepared_usage,
+            )
+        {
+            self.screen_buffer = buffer;
+            self.screen_capacity = screen_capacity;
+        }
+        let indirect_capacity = 1024;
+        if self.indirect_capacity > indirect_capacity {
+            let usage = if self.multi_draw {
+                wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST
+            } else {
+                wgpu::BufferUsages::COPY_DST
+            };
+            if let Some(buffer) =
+                frame_targets::buffer(&self.device, "Section draws", indirect_capacity * 20, usage)
+            {
+                self.indirect = buffer;
+                self.indirect_capacity = indirect_capacity;
+            }
+        }
+        let index_quads = 1 << 16;
+        if self.index_quads > index_quads
+            && let Some(buffer) = Self::quad_indices(&self.device, index_quads)
+        {
+            self.indices = buffer;
+            self.index_quads = index_quads;
+        }
+        let static_index_quads = 1 << 14;
+        if self.static_entity_index_quads > static_index_quads
+            && let Some(buffer) = Self::quad_indices(&self.device, static_index_quads)
+        {
+            self.static_entity_indices = buffer;
+            self.static_entity_index_quads = static_index_quads;
+        }
+    }
     /// Lays the sections out as `translucent_split` says for the shader pack that
     /// runs, before a world frame draws them. A change drops every section and far
     /// tile, as a new renderer has none, and changes the sorted indices' arena with

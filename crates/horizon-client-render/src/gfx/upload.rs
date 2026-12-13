@@ -322,6 +322,30 @@ impl Uploads {
         self.receive_chunks();
         self.trim_idle(now);
     }
+
+    /// A world was closed (`Renderer::release_world_memory`): every staging buffer goes,
+    /// as a pool made anew has none and makes one at its next write (#19332). `trim_idle`
+    /// would wait out `IDLE_OVERSIZED_FINISHES` for a burst chunk a world's load made, and
+    /// the title never writes again, so nothing would ever release it. A chunk a
+    /// submission still copies from is freed when that submission finishes.
+    pub fn release_world(&mut self) {
+        self.receive_chunks();
+        // A chunk `finish` has not closed yet is still mapped: it is undone first, as it
+        // would be there.
+        let mut freed = Vec::with_capacity(self.active_chunks.len() + self.free_chunks.len());
+        for chunk in self.active_chunks.drain(..) {
+            chunk.buffer.unmap();
+            freed.push(chunk.buffer);
+        }
+        freed.extend(self.free_chunks.drain(..).map(|chunk| chunk.buffer));
+        if !freed.is_empty() {
+            super::arena::free_later(freed);
+        }
+        // A made-anew pool's counters, so chunks still on their way back are not taken
+        // for long-idle ones; `chunk` stays what this pool was made with.
+        self.epoch = 0;
+        self.last_finish_at = Instant::now();
+    }
 }
 
 /// About how much one band stages; a large upload holds at most about two.

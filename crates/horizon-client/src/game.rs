@@ -7235,7 +7235,7 @@ impl Game<'_> {
         self.lod_first_load = false;
         self.pending_uploads.clear();
         if let Some(r) = self.renderer.as_mut() {
-            r.clear_sections(self.world.layout());
+            r.release_world_memory(self.world.layout());
         }
         horizon_client::lan::conn::forget_shared_frames();
         horizon_client::structure_blocks::forget_loot_data();
