@@ -138,6 +138,17 @@ fn studio_freecam_movement_key(key: KeyCode) -> bool {
 /// stock stick holds (`Keys::stick`).
 pub(super) type TickMove = (Option<[f32; 2]>, bool, Option<[bool; 4]>);
 
+fn toggle_held_by_other_source(slot: usize, input_holds: bool, keys: &HeldKeys) -> bool {
+    let key = [KeyCode::ShiftLeft, KeyCode::ControlLeft][slot];
+    input_holds || keys.held_by(&key, Source::Mod) || keys.held_by(&key, Source::Agent)
+}
+
+fn should_sync_toggle(slot: usize, toggles: &ToggleKeys, keys: &HeldKeys) -> bool {
+    let key = [KeyCode::ShiftLeft, KeyCode::ControlLeft][slot];
+    toggles.is_down(slot)
+        || (!keys.held_by(&key, Source::Mod) && !keys.held_by(&key, Source::Agent))
+}
+
 impl Game<'_> {
     /// Keep the held-key state of toggled sneak and sprint in step with their mapping.
     /// `KeyMapping.resetToggleKeys`: every toggle mapping up, and the latched sneak and sprint
@@ -171,10 +182,11 @@ impl Game<'_> {
         if let Some(title) = &mut self.title {
             title.set_alt_down(state.alt_key());
         }
-        // Whether another device (the pad, or a registered source) still holds sneak or sprint.
+        // Whether another device (the pad, a registered source, a mod, or the agent) still holds
+        // sneak or sprint.
         let elsewhere = [
-            self.input_holds("key.sneak"),
-            self.input_holds("key.sprint"),
+            toggle_held_by_other_source(SNEAK, self.input_holds("key.sneak"), &self.keys),
+            toggle_held_by_other_source(SPRINT, self.input_holds("key.sprint"), &self.keys),
         ];
         horizon_client_input::modifiers::reconcile(
             self.modifiers,
@@ -184,8 +196,11 @@ impl Game<'_> {
             [self.settings.toggle_crouch, self.settings.toggle_sprint],
             elsewhere,
         );
-        self.sync_toggle(SNEAK);
-        self.sync_toggle(SPRINT);
+        for slot in [SNEAK, SPRINT] {
+            if should_sync_toggle(slot, &self.toggles, &self.keys) {
+                self.sync_toggle(slot);
+            }
+        }
     }
     /// Let a held sneak, sprint or modifier key go when the keyboard reports
     /// its modifier up. A release does not always reach the mapping: a screen
@@ -240,13 +255,9 @@ impl Game<'_> {
             };
             // A controller's stick click acts as the key without setting the modifier: it is held
             // while the pad holds it (or its release waits for a tick), not when the keyboard says.
-            // Nor does the modifier say anything of a mod's hold (`set_mapping_down`).
-            let pad = self.input_holds(mapping)
-                || self.keys.held_by(
-                    &[KeyCode::ShiftLeft, KeyCode::ControlLeft][slot],
-                    Source::Mod,
-                );
-            if !held && !pad {
+            // Nor does the modifier say anything of a mod's (`set_mapping_down`) or agent's
+            // (`--sneak`, `--sprint`) hold.
+            if !held && !toggle_held_by_other_source(slot, self.input_holds(mapping), &self.keys) {
                 self.toggles.0[slot].set_down(false, needs_toggle);
                 self.sync_toggle(slot);
             }
@@ -1030,5 +1041,17 @@ mod tests {
             ));
             assert!(!keys.raw(&expected_key));
         }
+    }
+
+    #[test]
+    fn agent_sneak_is_preserved_across_latch_healing_and_modifier_sync() {
+        let mut keys = HeldKeys::default();
+        let toggles = ToggleKeys::default();
+        keys.press(KeyCode::ShiftLeft, Source::Agent);
+        assert!(super::toggle_held_by_other_source(0, false, &keys));
+        assert!(!super::should_sync_toggle(0, &toggles, &keys));
+        keys.release(&KeyCode::ShiftLeft, Source::Agent);
+        assert!(!super::toggle_held_by_other_source(0, false, &keys));
+        assert!(super::should_sync_toggle(0, &toggles, &keys));
     }
 }
