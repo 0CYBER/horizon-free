@@ -2168,7 +2168,11 @@ fn keeps_its_air(m: &Mob) -> bool {
 /// `LivingEntity.decreaseAirSupply`: the air one tick of drowning costs. With
 /// an `oxygen_bonus` (a Respiration helmet's), a draw of the mob's random keeps
 /// the air when it is at least `1 / (bonus + 1)`; with none, nothing is drawn.
+/// Reading the bonus goes through `getAttribute` (`AttributeMap.getInstance`),
+/// so the first drowning tick creates the instance at its base value and the
+/// save keeps that entry from then on, enchanted or not.
 fn decrease_air_supply(m: &mut Mob, w: &MobWorld) -> i32 {
+    m.ensure_attribute_instance(w.attributes, "minecraft:oxygen_bonus");
     let default = m
         .kind
         .attributes

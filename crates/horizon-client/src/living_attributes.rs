@@ -440,6 +440,77 @@ impl LivingAttributes {
         Some(out)
     }
 
+    /// `AttributeMap.getInstance(name)` with no edit: builds the map first if
+    /// needed and creates the instance at the type's base value when none
+    /// exists, so it is what `pack` saves from then on. When newly created,
+    /// its packed entry also replaces its saved entry, so a rebuilt map keeps
+    /// it after the map is dropped. An existing instance is left untouched:
+    /// its base and modifiers stay as they are. False for an attribute the
+    /// entity type does not have in its supplier (`createInstance` returning
+    /// null): nothing is created and no map is built for it.
+    pub fn ensure_instance(
+        &mut self,
+        catalog: &Arc<Catalog>,
+        entity: &str,
+        name: &str,
+        seed: impl FnOnce() -> Vec<Tag>,
+    ) -> bool {
+        // An instance already there is the common case on a repeated call:
+        // `getInstance` returns it without touching anything.
+        if self.built().is_some_and(|map| {
+            map.key(name)
+                .is_some_and(|key| map.lookup(Some(&key)).is_some())
+        }) {
+            return true;
+        }
+        // The supplier decides whether an instance can exist at all, and
+        // checking it first keeps a type without `name` from building a map.
+        let Some(id) = catalog.id(name) else {
+            return false;
+        };
+        if catalog.default_base(entity, id).is_none() {
+            return false;
+        }
+        if self.map.get().is_none() {
+            let built = match self.build(catalog, entity, seed()) {
+                Ok(built) => built,
+                Err(_) => return false,
+            };
+            self.map.get_or_init(|| Box::new(built));
+        }
+        let Some(map) = self.map.get_mut() else {
+            return false;
+        };
+        let Some(key) = map.key(name) else {
+            return false;
+        };
+        if map.lookup(Some(&key)).is_some() {
+            // The build just made it, from the saved entries or a transient
+            // modifier: it already has its saved entry or never gets one.
+            return true;
+        }
+        let Some(handle) = map.get_instance(Some(key)).ok().flatten() else {
+            return false;
+        };
+        let entry = match map.instance(&handle) {
+            Ok(instance) => packed_entry(name, instance, true),
+            Err(_) => return true,
+        };
+        // Persist the new instance's entry now, because `invalidate` may drop
+        // the map before the save and a rebuilt map must still have it.
+        let kept = self.saved.as_deref().is_some_and(|saved| {
+            saved
+                .iter()
+                .any(|t| text(t.get("id")).as_deref() == Some(name))
+        });
+        if !kept {
+            let mut saved = self.saved.take().map(Vec::from).unwrap_or_default();
+            saved.push(entry);
+            self.saved = Some(saved.into_boxed_slice());
+        }
+        true
+    }
+
     /// Keeps a mod's transient modifier on `name` for the next build, or
     /// with `None` forgets the one with id `id`.
     pub fn keep_transient(&mut self, name: &str, id: &str, modifier: Option<Modifier>) {
@@ -720,6 +791,108 @@ mod tests {
             assert_eq!(other, (30.0, true), "load {load}: another attribute warns");
             let kept = loaded_base_in(&log, "minecraft:max_health", health, 500.0);
             assert_eq!(kept, (500.0, false), "load {load}: a base in bounds stays");
+        }
+    }
+
+    /// `AttributeMap.getInstance` (`decreaseAirSupply`'s `oxygen_bonus` read):
+    /// the first call creates the instance at the supplier's base and persists
+    /// its saved entry, later calls leave an edited instance alone, a type
+    /// without the attribute creates nothing and builds no map, and the entry
+    /// survives a save and reload.
+    #[test]
+    fn an_ensured_instance_is_created_once_and_survives_a_reload() {
+        let bits = |v: f64| format!("{:016x}", v.to_bits());
+        let catalog = Arc::new(
+            Catalog::from_json(&serde_json::json!({
+                "data_version": horizon_world::DATA_VERSION,
+                "attributes": [{"id": "minecraft:oxygen_bonus", "default": bits(0.0), "min": bits(0.0), "max": bits(1024.0), "syncable": true}],
+                "entities": {
+                    "minecraft:pillager": {"minecraft:oxygen_bonus": bits(0.0)},
+                    "minecraft:pig": {},
+                },
+            }))
+            .unwrap(),
+        );
+        let saved_oxygen = |live: &LivingAttributes| -> Vec<Tag> {
+            let mut list = Vec::new();
+            live.save_into(&mut list);
+            list.into_iter()
+                .filter(|e| text(e.get("id")).as_deref() == Some("minecraft:oxygen_bonus"))
+                .collect()
+        };
+
+        // A mob that never lost air: no map built, nothing saved.
+        let untouched = LivingAttributes::default();
+        assert!(untouched.built().is_none());
+        assert!(saved_oxygen(&untouched).is_empty());
+
+        // The first drowning tick's read creates the entry at the base value.
+        let mut live = LivingAttributes::default();
+        assert!(live.ensure_instance(
+            &catalog,
+            "minecraft:pillager",
+            "minecraft:oxygen_bonus",
+            Vec::new,
+        ));
+        let created = saved_oxygen(&live);
+        assert_eq!(created.len(), 1, "one saved oxygen_bonus entry");
+        assert_eq!(float(created[0].get("base")), Some(0.0));
+        assert!(created[0].get("modifiers").is_none());
+
+        // A later write's base is not reset by ensuring again.
+        live.edit(
+            &catalog,
+            "minecraft:pillager",
+            "minecraft:oxygen_bonus",
+            false,
+            Vec::new,
+            |value, observer| value.set_base_value(2.5, observer),
+        )
+        .unwrap();
+        assert!(live.ensure_instance(
+            &catalog,
+            "minecraft:pillager",
+            "minecraft:oxygen_bonus",
+            Vec::new,
+        ));
+        assert_eq!(
+            live.read(
+                &catalog,
+                "minecraft:pillager",
+                "minecraft:oxygen_bonus",
+                ValueKind::Computed,
+                Vec::new,
+            ),
+            Some(2.5),
+        );
+
+        // The saved entry reloads: a fresh map takes it and saves it back.
+        let mut reloaded = LivingAttributes::default();
+        reloaded.load(Some(&Tag::List(saved_oxygen(&live))), |_| true);
+        let again = saved_oxygen(&reloaded);
+        assert_eq!(again.len(), 1, "the entry survives the reload");
+        assert_eq!(float(again[0].get("base")), Some(2.5));
+        assert_eq!(
+            reloaded.read(
+                &catalog,
+                "minecraft:pillager",
+                "minecraft:oxygen_bonus",
+                ValueKind::Computed,
+                Vec::new,
+            ),
+            Some(2.5),
+        );
+
+        // A type whose supplier lacks the attribute gets no instance, no map
+        // and no entry, and neither does an unknown attribute name.
+        for (entity, name) in [
+            ("minecraft:pig", "minecraft:oxygen_bonus"),
+            ("minecraft:pillager", "minecraft:not_an_attribute"),
+        ] {
+            let mut live = LivingAttributes::default();
+            assert!(!live.ensure_instance(&catalog, entity, name, Vec::new));
+            assert!(live.built().is_none(), "{entity}/{name}: no map built");
+            assert!(saved_oxygen(&live).is_empty());
         }
     }
 

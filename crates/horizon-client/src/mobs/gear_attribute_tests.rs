@@ -109,6 +109,65 @@ fn a_respiration_helmet_spares_a_drowning_mobs_air() {
     assert!(ran, "the vanilla test resources must be available");
 }
 
+/// `decreaseAirSupply` reads `oxygen_bonus` through `getAttribute`
+/// (`AttributeMap.getInstance`): the first tick an unenchanted pillager loses
+/// air under water creates the instance at its base value, so the save gains a
+/// `minecraft:oxygen_bonus` entry of 0.0 that a reload keeps, while a pillager
+/// that has not lost air has no such entry.
+#[test]
+#[ignore = "daily"]
+fn a_drowning_mob_gains_a_saved_oxygen_bonus_entry() {
+    use horizon_client_core::nbt_value::{float, text};
+    use horizon_core::nbt::Tag;
+    let mut test_level = crate::health::TestLevel::new(0);
+    let level = &mut test_level.level();
+    let ran = crate::mobs::world::with_built_test_world(&[], pool, |w, types| {
+        let saved_oxygen = |m: &Mob| {
+            let mut list = Vec::new();
+            m.extra.live.save_into(&mut list);
+            list.into_iter()
+                .find(|e| text(e.get("id")).as_deref() == Some("minecraft:oxygen_bonus"))
+        };
+        let dry = pillager(w, types, None);
+        assert!(
+            saved_oxygen(&dry).is_none(),
+            "no air lost, no oxygen_bonus entry"
+        );
+
+        let mut mob = pillager(w, types, None);
+        let mut events = Vec::new();
+        for _ in 0..10 {
+            base_tick(&mut mob, w, level, &mut events);
+        }
+        assert!(mob.fluids.eye_in_water, "the pillager is under water");
+        assert!(mob.air < 300, "the pillager lost air: {}", mob.air);
+        let entry = saved_oxygen(&mob).expect("losing air created the saved oxygen_bonus entry");
+        assert_eq!(float(entry.get("base")), Some(0.0));
+
+        // The entry survives a save and reload.
+        let mut reloaded = crate::living_attributes::LivingAttributes::default();
+        reloaded.load(Some(&Tag::List(vec![entry])), |_| true);
+        assert_eq!(
+            reloaded.read(
+                w.attributes,
+                &mob.kind.id,
+                "minecraft:oxygen_bonus",
+                horizon_world::attribute_map::ValueKind::Computed,
+                Vec::new,
+            ),
+            Some(0.0),
+        );
+        let mut list = Vec::new();
+        reloaded.save_into(&mut list);
+        let entry = list
+            .iter()
+            .find(|e| text(e.get("id")).as_deref() == Some("minecraft:oxygen_bonus"))
+            .expect("the reloaded entry is saved again");
+        assert_eq!(float(entry.get("base")), Some(0.0));
+    });
+    assert!(ran, "the vanilla test resources must be available");
+}
+
 /// `travelInWater`: a pillager on the floor of a pool in Depth Strider III
 /// boots (`water_movement_efficiency` 1) swims at its own speed with the
 /// 0.546 slowdown, where an unenchanted one takes the water's 0.02 and its

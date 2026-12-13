@@ -3014,6 +3014,31 @@ impl Mob {
         )
         .unwrap_or(default)
     }
+
+    /// `AttributeMap.getInstance(name)` of the mob's type: creates the
+    /// attribute's instance at its base value once, when the type's supplier
+    /// has it, and persists its saved entry then, so the save keeps it from
+    /// then on. False when the type has no such attribute. Unlike
+    /// [`Mob::live_attribute`], a read, this is creation on purpose: only the
+    /// call sites vanilla makes through `getInstance` use it.
+    pub fn ensure_attribute_instance(
+        &mut self,
+        catalog: &Arc<horizon_world::attributes::entity::Catalog>,
+        name: &str,
+    ) -> bool {
+        // The seed is only read when the map is not built yet.
+        let seed = if self.extra.live.built().is_none() {
+            crate::entity_nbt::attribute_entries(self)
+                .into_iter()
+                .map(|(_, entry)| entry)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.extra
+            .live
+            .ensure_instance(catalog, &self.kind.id, name, || seed)
+    }
     pub fn burning_time(&self) -> f64 {
         let base = finalize::value(self, finalize::Attr::BurningTime);
         let protection: u32 = gear::ARMOR
