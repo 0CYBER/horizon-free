@@ -1517,7 +1517,8 @@ fn down(ids: &'static Ids, state: State, id: i32, payload: &[u8]) -> Result<Sent
         | cb::SET_EQUIPMENT
         | cb::MERCHANT_OFFERS
         | cb::RECIPE_BOOK_ADD
-        | cb::PLACE_GHOST_RECIPE => {}
+        | cb::PLACE_GHOST_RECIPE
+        | cb::OPEN_SCREEN => {}
         _ => return Ok(Sent::AsIs),
     }
     let mut p = play::Clientbound::decode(id, payload)?;
@@ -1604,6 +1605,10 @@ fn renumber(ids: &Ids, p: &mut play::Clientbound) -> Option<()> {
         play::Clientbound::SoundEntity(s) => {
             s.source = sound_source_down(ids, s.source);
             sound(&mut s.sound)
+        }
+        play::Clientbound::OpenScreen(o) => {
+            o.menu = ids.menu.down(o.menu)?;
+            Some(())
         }
         play::Clientbound::StopSound(s) => {
             s.source = s.source.map(|source| sound_source_down(ids, source));
@@ -2506,6 +2511,26 @@ mod tests {
         s.clientbound(&body(3, &[])).unwrap();
         s.serverbound(3, Vec::new()).unwrap();
         assert_eq!((s.reading(), s.writing()), (State::Play, State::Play));
+    }
+
+    #[test]
+    fn a_1_20_2_client_gets_its_own_menu_ids_in_open_screen() {
+        let s = ClientSession::new(ServerVersion::V1_20_2);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        for (pinned, older) in [(11, 10), (5, 5)] {
+            let packet = play::Clientbound::OpenScreen(play::OpenScreen {
+                container: 1,
+                menu: pinned,
+                title: horizon_core::nbt::Tag::String("Brewing Stand".into()),
+            });
+            let sent = s.clientbound(&packet.encode()).unwrap().unwrap();
+            let mut r = Reader::new(&sent);
+            r.varint().unwrap(); // the packet id, in 1.20.2's numbering
+            let open = play::OpenScreen::read(&mut r).unwrap();
+            assert_eq!(open.menu, older, "pinned menu {pinned}");
+            assert_eq!(open.container, 1);
+        }
     }
 
     #[test]
