@@ -458,12 +458,13 @@ impl PageSet {
                         continue;
                     };
                     let width = hex.right.saturating_sub(hex.left) + 1;
-                    let glyph = hex_glyph(&hex, width);
+                    let cols = width.min(32);
+                    let glyph = hex_glyph(&hex, cols);
                     if non_fishy && page_fishy(glyph) {
                         same_selection = false;
                         continue;
                     }
-                    bitmap = Some(([width, 16], hex_pixels(&hex, width)));
+                    bitmap = Some(([cols, 16], hex_pixels(&hex, cols)));
                     glyph
                 }
                 Provider::TrueType(filter, ttf) if filter.passes(font.uniform, font.japanese) => {

@@ -1903,6 +1903,16 @@ fn compact_unihex_table_lookup_overrides_and_memory_savings() {
     assert_eq!((c.left, c.right), (10, 300));
     assert_eq!(table.advance(0x43), Some(146.0));
     assert_eq!(table.advance(0x43), Some(hex_advance(&c)));
+    // Rasterizing it touches only the glyph's real columns, however wide
+    // the override claims it is (#18568): 32 columns of pixels, not 291.
+    assert_eq!(hex_pixels(&c, 291).len(), 32 * 16 * 4);
+    // Bounds saturating at u32::MAX still emit exactly the capped columns.
+    let edge = HexGlyph {
+        rows: [u32::MAX; 16],
+        left: u32::MAX - 1,
+        right: u32::MAX,
+    };
+    assert_eq!(hex_pixels(&edge, 2).len(), 2 * 16 * 4);
 
     // 'D' had a >255 override replaced by a normal override (1, 9), clearing wide_bounds.
     let d = table.get(0x44).unwrap();
@@ -2285,4 +2295,40 @@ fn a_cell_no_region_holds_is_the_missing_glyph() {
     assert_eq!(placed, [(0, 0, 10, 32)]);
     font.begin_frame();
     assert_eq!(font.epoch(), epoch);
+}
+
+/// A unihex override wider than a glyph's real columns (right=40): the
+/// drawn bitmap is capped at 32 columns (its declared page size matching
+/// the capped buffer), while the advance keeps the exact bounds (#18568).
+#[test]
+fn a_wide_unihex_override_draws_capped_columns_but_keeps_its_advance() {
+    use std::fmt::Write as _;
+    let mut hex = String::new();
+    writeln!(hex, "0041:{}", "FF".repeat(16)).unwrap();
+    let archive = zip_with(&[("glyphs.hex", hex.as_bytes())]);
+    let def = br#"{"providers":[{"type":"unihex","hex_file":"pack:font/unihex.zip","size_overrides":[{"from":"A","to":"A","left":0,"right":40}]}]}"#;
+    let root = root(
+        "unihex-wide-override",
+        &[
+            ("assets/minecraft/font/default.json", def),
+            ("assets/pack/font/unihex.zip", &archive),
+        ],
+    );
+    let source = ResourceSource::directory(root.clone());
+    let def_value: serde_json::Value = serde_json::from_slice(def).unwrap();
+    let provider = &def_value["providers"][0];
+    let HexLoad::Complete(table) = load_hex(&source, &UnihexKey::of(provider)) else {
+        panic!("expected complete Unihex table load");
+    };
+    assert_eq!(
+        table.advance(0x41),
+        Some(21.0),
+        "the table keeps the exact advance"
+    );
+    let font = load(&root);
+    let a = font.glyph('A');
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(a.advance, 21.0, "the exact bounds keep their advance");
+    let rect = a.rect.expect("the glyph is in the atlas");
+    assert_eq!(rect.texels((4096, 1024)), (32, 16));
 }
