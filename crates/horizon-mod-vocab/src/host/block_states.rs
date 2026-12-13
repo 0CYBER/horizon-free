@@ -244,4 +244,18 @@ pub trait BlockStatesBackend {
         state: BlockState,
         stack: &ItemStack,
     ) -> Option<bool>;
+    /// Side: both.
+    /// `BlockState.getPistonPushReaction()`: how a piston treats the state, read from the
+    /// already-resolved per-state reaction cache with no chunk load and no provider dispatch.
+    /// None for an unknown state or while a `piston_push_reaction` provider is active.
+    #[access(Metadata)]
+    fn block_state_push_reaction(&self, state: BlockState) -> Option<PushReaction>;
+    /// Side: both.
+    /// `IBlockExtension.getEnchantPowerBonus` for the supplied state alone (at the fixed origin
+    /// position, as the client particle table rebuild does): 1.0 in
+    /// `#minecraft:enchantment_power_provider`, 0.0 otherwise, or the raw answer of any
+    /// `enchant_power_bonus` provider (including non-finite values). None for an unknown state
+    /// or while an `enchant_power_bonus` provider is active.
+    #[access(Metadata)]
+    fn block_state_enchant_power_bonus(&self, state: BlockState) -> Option<f32>;
 }

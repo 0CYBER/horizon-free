@@ -55,6 +55,32 @@ impl Game<'_> {
         let name = &self.res.facts().get(state).name;
         Some(self.items().correct_for_drops(Some(stack), name))
     }
+    /// `BlockState.getPistonPushReaction()`, read from the already-resolved per-state reaction
+    /// cache with no chunk load and no provider dispatch. None for an unknown state or while a
+    /// `piston_push_reaction` provider is active.
+    pub(super) fn block_state_push_reaction(
+        &self,
+        state: BlockStateId,
+    ) -> Option<mod_api::PushReaction> {
+        if Self::piston_push_reaction_active() {
+            return None;
+        }
+        self.pack.assets.registry.state(state)?;
+        Some(match self.res.behaviours().piston_reaction(state) {
+            horizon_world::level::PushReaction::PushPull => mod_api::PushReaction::PushPull,
+            horizon_world::level::PushReaction::Push => mod_api::PushReaction::Push,
+            horizon_world::level::PushReaction::Popped => mod_api::PushReaction::Popped,
+            horizon_world::level::PushReaction::Immoveable => mod_api::PushReaction::Immoveable,
+            horizon_world::level::PushReaction::IgnoreEntity => mod_api::PushReaction::IgnoreEntity,
+        })
+    }
+    /// `IBlockExtension.getEnchantPowerBonus` for the supplied state alone (fixed origin
+    /// position), preserving non-finite provider answers. None for an unknown state or while an
+    /// `enchant_power_bonus` provider is active.
+    pub(super) fn block_state_enchant_power_bonus(&self, state: BlockStateId) -> Option<f32> {
+        self.pack.assets.registry.state(state)?;
+        self.enchant_power_for_state(state)
+    }
     /// `Player.hasCorrectToolForDrops(state)` for the stack in the player's selected slot,
     /// without the mods' harvest hooks. None for an unknown state or an unavailable player.
     pub(super) fn player_has_correct_tool_for_drops(
@@ -135,6 +161,19 @@ mod tests {
                 facts.is_correct_tool_for_drops(obsidian, &wooden),
                 Some(false)
             );
+            assert_eq!(
+                facts.push_reaction(stone),
+                Some(mod_api::PushReaction::PushPull)
+            );
+            assert_eq!(
+                facts.push_reaction(state("minecraft:torch")),
+                Some(mod_api::PushReaction::Popped)
+            );
+            assert_eq!(
+                facts.enchant_power_bonus(state("minecraft:bookshelf")),
+                Some(1.0)
+            );
+            assert_eq!(facts.enchant_power_bonus(stone), Some(0.0));
 
             // Guest 12's hand: empty harvests dirt but not stone; a wooden pickaxe stone too.
             let player = game.player(12).unwrap();
@@ -214,5 +253,167 @@ mod tests {
             // A chunk the level doesn't hold has no block to read.
             assert_eq!(level.is_redstone_conductor(game, [500, 64, 5]), None);
         });
+    }
+
+    /// Host reads for `push_reaction` and `enchant_power_bonus`: stone and a popped block for
+    /// reaction (served from the resolved cache with no chunk load or re-dispatch), bookshelf for
+    /// power, a provider returning infinity passed through raw, and nested same-kind queries
+    /// refused while either provider is active.
+    #[test]
+    #[ignore = "daily"]
+    fn block_state_push_reaction_and_enchant_power_bonus_host_reads() {
+        use super::super::native_entity_refs::tests::{run_fresh_cases, with_game_role};
+        use horizon_core::position::BlockPos;
+        use mod_api::{
+            BlockPart, BlockStateRecord, EnchantPowerBonusEvent, Hooks, Host, ModEntry, Mods,
+            PistonPushReactionEvent, PushReaction, Registrar,
+        };
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        const CHILD: &str = "HORIZON_BLOCK_STATE_PUSH_ENCHANT_CHILD";
+        if run_fresh_cases(
+            "game::native_block_state_reads::tests::block_state_push_reaction_and_enchant_power_bonus_host_reads",
+            CHILD,
+            &["run"],
+        ) {
+            return;
+        }
+
+        static PUSH_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static PUSH_SAW_ACTIVE: AtomicBool = AtomicBool::new(false);
+        static ENCHANT_SAW_ORIGIN: AtomicBool = AtomicBool::new(false);
+        static ENCHANT_NESTED_REFUSED: AtomicBool = AtomicBool::new(false);
+        static ENCHANT_CROSS_KIND_OK: AtomicBool = AtomicBool::new(false);
+
+        struct PushProvider;
+        #[mod_api::horizon_part]
+        impl BlockPart for PushProvider {
+            fn piston_push_reaction(
+                &self,
+                _: &mut PistonPushReactionEvent,
+            ) -> Option<PushReaction> {
+                PUSH_CALLS.fetch_add(1, Ordering::Relaxed);
+                PUSH_SAW_ACTIVE.store(
+                    super::Game::piston_push_reaction_active(),
+                    Ordering::Relaxed,
+                );
+                Some(PushReaction::Immoveable)
+            }
+        }
+
+        struct InfinityPowerProvider;
+        #[mod_api::horizon_part]
+        impl BlockPart for InfinityPowerProvider {
+            fn enchant_power_bonus(&self, host: &dyn Host, event: &mut EnchantPowerBonusEvent) {
+                let origin = mod_api::BlockPos::new(0, 0, 0);
+                ENCHANT_SAW_ORIGIN.store(
+                    event.pos == origin && event.table_pos == origin,
+                    Ordering::Relaxed,
+                );
+                // Nested same-kind query must be refused while this provider is active.
+                ENCHANT_NESTED_REFUSED.store(
+                    host.block_states()
+                        .enchant_power_bonus(event.state)
+                        .is_none(),
+                    Ordering::Relaxed,
+                );
+                // Cross-kind query remains allowed.
+                ENCHANT_CROSS_KIND_OK.store(
+                    host.block_states().push_reaction(event.state) == Some(PushReaction::PushPull),
+                    Ordering::Relaxed,
+                );
+                event.power = f32::INFINITY;
+            }
+        }
+
+        struct StateReadMod;
+        #[mod_api::__subscriptions]
+        impl Hooks for StateReadMod {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                let gold = r.block_key("minecraft:gold_block");
+                r.block_part(gold, PushProvider);
+                let emerald = r.block_key("minecraft:emerald_block");
+                r.block_part(emerald, InfinityPowerProvider);
+            }
+        }
+
+        let mods: Mods = vec![ModEntry::new("state_read_test", Box::new(StateReadMod))].into();
+        mod_platform::__private::install(mods.clone());
+        crate::game::api_values::install_parts(&mods).unwrap();
+        crate::entry::install_client_hooks();
+        let base = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let root = crate::game::mods::content_root(&base, &Default::default())
+            .unwrap()
+            .prepared()
+            .to_path_buf();
+        with_game_role(
+            root,
+            crate::game::execution_role::ExecutionRole::Client,
+            |game| {
+                game.native_lifecycle
+                    .begin_open(mod_api::Authority::RemoteClient);
+                game.resolve_parts().unwrap();
+                assert!(game.world.chunks.is_empty());
+
+                let registry = game.pack.assets.registry;
+                let state = |name: &str| -> BlockState {
+                    registry
+                        .default_state(name)
+                        .unwrap()
+                        .try_into_api()
+                        .unwrap()
+                };
+                let stone = state("minecraft:stone");
+                let torch = state("minecraft:torch");
+                let gold = state("minecraft:gold_block");
+                let bookshelf = state("minecraft:bookshelf");
+                let emerald = state("minecraft:emerald_block");
+                let unknown: BlockState = BlockStateRecord::new(stone.block(), u16::MAX).into();
+
+                let calls_after_resolve = PUSH_CALLS.load(Ordering::Relaxed);
+                assert!(calls_after_resolve >= 1);
+                assert!(PUSH_SAW_ACTIVE.load(Ordering::Relaxed));
+
+                let facts = game.block_states();
+                assert_eq!(facts.push_reaction(stone), Some(PushReaction::PushPull));
+                assert_eq!(facts.push_reaction(torch), Some(PushReaction::Popped));
+                assert_eq!(facts.push_reaction(gold), Some(PushReaction::Immoveable));
+                assert_eq!(facts.push_reaction(unknown), None);
+                // Resolved cache served the read without running the provider again.
+                assert_eq!(PUSH_CALLS.load(Ordering::Relaxed), calls_after_resolve);
+
+                // A nested push_reaction query while a piston_push_reaction provider is active
+                // is refused, and succeeds again once the provider returns.
+                {
+                    let _guard = super::Game::enter_piston_push_reaction_guard()
+                        .expect("outer piston_push_reaction guard should enter");
+                    assert_eq!(facts.push_reaction(stone), None);
+                }
+                assert_eq!(facts.push_reaction(stone), Some(PushReaction::PushPull));
+
+                // Enchanting power: vanilla bookshelf, stone, unknown, and raw infinity provider.
+                assert_eq!(facts.enchant_power_bonus(bookshelf), Some(1.0));
+                assert_eq!(facts.enchant_power_bonus(stone), Some(0.0));
+                assert_eq!(facts.enchant_power_bonus(unknown), None);
+                let raw_emerald = facts
+                    .enchant_power_bonus(emerald)
+                    .expect("emerald_block should return raw provider answer");
+                assert!(
+                    raw_emerald.is_infinite() && raw_emerald.is_sign_positive(),
+                    "expected +inf passed through raw, got {raw_emerald}"
+                );
+                assert!(ENCHANT_SAW_ORIGIN.load(Ordering::Relaxed));
+                assert!(ENCHANT_NESTED_REFUSED.load(Ordering::Relaxed));
+                assert!(ENCHANT_CROSS_KIND_OK.load(Ordering::Relaxed));
+
+                // Table/particle path still sanitizes non-finite provider answers to own default.
+                let emerald_id = registry.default_state("minecraft:emerald_block").unwrap();
+                let origin = BlockPos::new(0, 0, 0);
+                assert_eq!(game.enchant_power(emerald_id, origin, origin), 0.0);
+
+                // Neither read loaded any chunks.
+                assert!(game.world.chunks.is_empty());
+            },
+        );
     }
 }

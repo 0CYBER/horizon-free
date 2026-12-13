@@ -38,6 +38,19 @@ impl Game<'_> {
             .is_some_and(|tag| tag.contains(&*self.res.facts().get(state).name))
     }
 
+    fn enchant_power_raw(&self, state: BlockStateId, pos: BlockPos, table: BlockPos) -> (f32, f32) {
+        let own = self
+            .items()
+            .default_enchant_power(&self.res.facts().get(state).name);
+        if !super::api_values::block_state::block_listens(mod_api::HookId::EnchantPowerBonus, state)
+        {
+            return (own, own);
+        }
+        let mut power = own;
+        self.native_enchant_power_bonus(state, pos, table, &mut power);
+        (own, power)
+    }
+
     /// Shared enchant-power answer: block parts may override the provider-tag default;
     /// both offers and the client particle-table rebuild use this answer.
     pub(in crate::game) fn enchant_power(
@@ -46,16 +59,20 @@ impl Game<'_> {
         pos: BlockPos,
         table: BlockPos,
     ) -> f32 {
-        let own = self
-            .items()
-            .default_enchant_power(&self.res.facts().get(state).name);
-        if !super::api_values::block_state::block_listens(mod_api::HookId::EnchantPowerBonus, state)
-        {
-            return own;
-        }
-        let mut power = own;
-        self.native_enchant_power_bonus(state, pos, table, &mut power);
+        let (own, power) = self.enchant_power_raw(state, pos, table);
         if power.is_finite() { power } else { own }
+    }
+
+    /// Supplied-state enchant-power answer for mods (`BlockStates::enchant_power_bonus`):
+    /// uses the fixed origin dummy position as the particle rebuild does, keeps a provider's
+    /// non-finite answer unchanged, and returns `None` while an `enchant_power_bonus` provider
+    /// is active.
+    pub(in crate::game) fn enchant_power_for_state(&self, state: BlockStateId) -> Option<f32> {
+        if Self::enchant_power_bonus_active() {
+            return None;
+        }
+        let origin = BlockPos::new(0, 0, 0);
+        Some(self.enchant_power_raw(state, origin, origin).1)
     }
 
     /// Snapshot at world entry/parts reload, or after received tags and tag-update listeners
