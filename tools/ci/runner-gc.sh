@@ -15,7 +15,9 @@
 #     stops its harnesses on SIGTERM, and this catches what it can't (SIGKILL, a harness run by hand).
 set -euo pipefail
 root=${RUNNERS:-$HOME/.actions-runners}
-max_kb=$(( ${MAX_TARGET_GB:-12} * 1024 * 1024 ))
+# Default from parity-main's measured prebuild folder: 18.9 GB (debug 11.4, fast 7.5) in runs 49132486978 and
+# 49104579449 (2026-12-13), plus headroom for the other folders summed below and harness-phase growth (#19465).
+max_kb=$(( ${MAX_TARGET_GB:-25} * 1024 * 1024 ))
 keep=${KEEP_PREPARED:-2}
 stale_min=$(( ${STALE_DAYS:-3} * 24 * 60 ))
 busy() { pgrep -f "$1/bin[^/]*/Runner.Worker" > /dev/null; }
