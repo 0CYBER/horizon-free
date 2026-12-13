@@ -71,6 +71,9 @@ pub struct Tree {
     /// The triggers with a criterion that may test an entity's `nbt`
     /// (`index_nbt`).
     nbt_triggers: BTreeSet<String>,
+    /// The triggers with a criterion that may read entity slots
+    /// (`index_slots`).
+    slots_triggers: BTreeSet<String>,
     /// What the criteria of each trigger may ask of the player's level,
     /// statistics, advancements and recipes (`index_player_facts`).
     player_fact_triggers: HashMap<String, FactsAsked>,
@@ -249,6 +252,7 @@ impl Tree {
         tree.index_recipes();
         tree.index_looking_at();
         tree.index_nbt();
+        tree.index_slots();
         tree.index_player_facts();
         tree.index_tick_filters();
         tree
@@ -314,6 +318,28 @@ impl Tree {
     /// Whether a criterion of `trigger` may test an entity's `nbt`.
     pub fn may_test_nbt(&self, trigger: &str) -> bool {
         self.nbt_triggers.contains(trigger)
+    }
+    /// Index the triggers whose criteria name `slots`, or a
+    /// `minecraft:reference` to a predicate file that might: the text is
+    /// searched, nothing is read.
+    pub fn index_slots(&mut self) {
+        let keys = [
+            "\"minecraft:slots\"",
+            "\"slots\"",
+            "\"minecraft:reference\"",
+            "\"reference\"",
+        ];
+        self.slots_triggers = (self.list.iter().flat_map(|a| &a.criteria))
+            .filter(|c| {
+                let json = c.conditions.json();
+                keys.iter().any(|k| json.contains(k))
+            })
+            .map(|c| c.trigger.clone())
+            .collect();
+    }
+    /// Whether a criterion of `trigger` may read an entity's slots.
+    pub fn may_test_slots(&self, trigger: &str) -> bool {
+        self.slots_triggers.contains(trigger)
     }
     /// Whether any criterion may test an entity's `nbt`.
     pub fn tests_nbt(&self) -> bool {
@@ -741,6 +767,12 @@ pub trait World {
     fn predicate(&self, _id: &str) -> Option<&Value> {
         None
     }
+    /// The view of the entity a relation names (`TargetedEntityPredicate`),
+    /// resolved when a predicate asks so a target cycle cannot recurse while
+    /// a view is built. `None` without entities or without that one.
+    fn entity_view(&self, _who: crate::mobs::Who) -> Option<EntityView> {
+        None
+    }
 }
 /// An item stack as predicates see it.
 #[derive(Clone, Debug, Default)]
@@ -766,6 +798,28 @@ pub struct MovementView {
     pub fall_distance: f64,
 }
 
+/// A `MobEffectInstance` as `MobEffectsPredicate.MobEffectInstancePredicate`
+/// compares it: the effect id, its amplifier and remaining duration, and the
+/// two flags a predicate may ask about (`MobEffectInstance.isAmbient` and
+/// `isVisible`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectView {
+    pub id: String,
+    pub amplifier: i32,
+    pub duration: i32,
+    pub ambient: bool,
+    pub visible: bool,
+}
+
+/// What `RaiderPredicate` reads of a `Raider`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RaiderView {
+    /// `Raider.hasRaid`: the current raid, or an active one at its block.
+    pub has_raid: bool,
+    /// `Raider.isCaptain`: the patrol leader's ominous banner.
+    pub is_captain: bool,
+}
+
 /// An entity as predicates see it.
 #[derive(Clone, Debug, Default)]
 pub struct EntityView {
@@ -780,14 +834,34 @@ pub struct EntityView {
     pub flying: bool,
     pub baby: bool,
     pub on_ground: bool,
+    /// `Entity.mainSupportingBlockPos`: the block the entity stood on after
+    /// its last move. `None` is no supporting block, not unprojected data
+    /// (the vanilla fallback uses the entity's position).
+    pub supporting_block: Option<[i32; 3]>,
+    /// `Entity.isInWater` (`wasTouchingWater`).
+    pub in_water: bool,
+    /// `LivingEntity.isFallFlying` (gliding).
+    pub fall_flying: bool,
+    /// `Entity.tickCount`, for `PeriodicEntityTickPredicate`; `None` where the
+    /// view has no count.
+    pub tick_count: Option<i32>,
     /// mainhand, offhand, head, chest, legs, feet, body.
     pub equipment: [Option<ItemView>; 7],
+    /// `Entity.getSlot` for the slots this view can supply, keyed by vanilla
+    /// slot id (`SlotRanges`). An absent id is a slot the view cannot supply,
+    /// and `minecraft:slots` fails on it rather than inventing a stack.
+    pub slots: BTreeMap<i32, ItemView>,
     pub vehicle: Option<Box<EntityView>>,
     /// `Entity.getPassengers`, for `PassengerPredicate`.
     pub passengers: Vec<EntityView>,
+    /// `Mob.getTarget`, for `TargetedEntityPredicate`: the entity this one
+    /// targets, as the world names it. The world resolves it to a view on
+    /// demand, so a target pair that points at each other cannot recurse
+    /// while a snapshot is built. Non-mobs, a player included, have no target.
+    pub targeted_entity: Option<crate::mobs::Who>,
     /// Player: what it looks at within 100 blocks (`PlayerPredicate.lookingAt`).
     pub looking_at: Option<Box<EntityView>>,
-    pub effects: Vec<(String, i32, i32)>,
+    pub effects: Vec<EffectView>,
     /// Player: game mode name.
     pub gamemode: Option<String>,
     /// Player: the sneak input is held (`Input.shift`, what `input.sneak`
@@ -801,9 +875,26 @@ pub struct EntityView {
     /// Lightning: blocks it set on fire (`LightningBolt.blocksSetOnFire`).
     pub blocks_set_on_fire: i32,
     pub fishing_open_water: Option<bool>,
+    /// Sheep: `Sheep.isSheared`; `None` for every other entity, which
+    /// `SheepPredicate` fails.
+    pub sheep_sheared: Option<bool>,
+    /// Slime, magma cube and sulfur cube: `AbstractCubeMob.getSize`; `None`
+    /// for every other entity, which `CubeMobPredicate` fails.
+    pub cube_size: Option<i32>,
+    /// Raider: its raid and captain state; `None` for every other entity.
+    pub raider: Option<RaiderView>,
+    /// `Entity.get(VILLAGER_VARIANT)` for a villager or zombie villager, as
+    /// the registry id a `minecraft:villager/variant` component predicate
+    /// tests; `None` for every other entity, which fails that predicate.
     pub variant: Option<String>,
     /// The data components the entity reports (`Entity.get`): id and value.
     pub components: Vec<(String, String)>,
+    /// `Entity.get(CUSTOM_DATA)` (`Entity.saveWithoutId`'s `data` compound).
+    /// `None` is an unprojected view; an empty compound is real absence.
+    pub custom_data: Option<horizon_core::nbt::Tag>,
+    /// `Entity.getTags`: the entity command tags. `None` is an unprojected
+    /// view; an empty set is a real entity with no tags.
+    pub entity_tags: Option<BTreeSet<String>>,
     /// `Entity.get(CUSTOM_NAME)`: the live Text component, preserving styles
     /// and siblings rather than treating its contents as a registry id.
     pub custom_name: Option<Value>,
@@ -1231,20 +1322,31 @@ pub fn entity(v: &Value, e: &EntityView, w: &dyn World, origin: [f64; 3]) -> boo
         let ok = match &*full(key) {
             "minecraft:entity_type" => id_matches(p, "entity_type", &e.kind, w),
             "minecraft:location" => location(p, e.position, w),
+            // `SteppingOnPredicate.matches`: only while on the ground, at the
+            // centre of `Entity.getOnPos()`.
             "minecraft:stepping_on" => {
-                location(p, [e.position[0], e.position[1] - 0.5, e.position[2]], w)
+                e.on_ground && location(p, block_center(on_pos(e, 1.0e-5, w)), w)
+            }
+            // `MovementAffectedByPredicate.matches`: at the centre of
+            // `Entity.getBlockPosBelowThatAffectsMyMovement()`.
+            "minecraft:movement_affected_by" => {
+                location(p, block_center(on_pos(e, 0.500001, w)), w)
             }
             "minecraft:distance" => distance(p, e.position, origin),
             "minecraft:movement" => e.movement.is_some_and(|m| movement(p, m)),
             "minecraft:flags" => {
+                // `EntityFlagsPredicate.matches`; `is_flying` is a gliding
+                // `LivingEntity` or a player in creative flight.
                 let f = |k: &str, have: bool| p[k].as_bool().is_none_or(|want| want == have);
                 f("is_on_fire", e.on_fire)
                     && f("is_sneaking", e.sneaking)
                     && f("is_sprinting", e.sprinting)
                     && f("is_swimming", e.swimming)
-                    && f("is_flying", e.flying)
+                    && f("is_flying", e.flying || e.fall_flying)
                     && f("is_baby", e.baby)
                     && f("is_on_ground", e.on_ground)
+                    && f("is_in_water", e.in_water)
+                    && f("is_fall_flying", e.fall_flying)
             }
             "minecraft:equipment" => {
                 let slots = [
@@ -1257,6 +1359,7 @@ pub fn entity(v: &Value, e: &EntityView, w: &dyn World, origin: [f64; 3]) -> boo
                             .is_some_and(|it| item(&p[*s], it, w))
                 })
             }
+            "minecraft:slots" => slots(p, e, w),
             "minecraft:vehicle" => e
                 .vehicle
                 .as_ref()
@@ -1266,12 +1369,22 @@ pub fn entity(v: &Value, e: &EntityView, w: &dyn World, origin: [f64; 3]) -> boo
                 .passengers
                 .iter()
                 .any(|passenger| entity(p, passenger, w, origin)),
+            // `TargetedEntityPredicate.matches`: the target of the Mob, when
+            // it has one, matches the nested predicate (a null target fails).
+            "minecraft:targeted_entity" => e
+                .targeted_entity
+                .and_then(|who| w.entity_view(who))
+                .is_some_and(|target| entity(p, &target, w, origin)),
             "minecraft:effects" => p.as_object().is_some_and(|m| {
+                // `MobEffectsPredicate.matches`: every listed effect instance
+                // exists and passes its amplifier, duration and flags.
                 m.iter().all(|(id, want)| {
-                    e.effects.iter().any(|(eid, amp, dur)| {
-                        *eid == full(id)
-                            && range_i(&want["amplifier"], i64::from(*amp))
-                            && range_i(&want["duration"], i64::from(*dur))
+                    e.effects.iter().any(|have| {
+                        have.id == *full(id)
+                            && range_i(&want["amplifier"], i64::from(have.amplifier))
+                            && range_i(&want["duration"], i64::from(have.duration))
+                            && want["ambient"].as_bool().is_none_or(|b| b == have.ambient)
+                            && want["visible"].as_bool().is_none_or(|b| b == have.visible)
                     })
                 })
             }),
@@ -1299,7 +1412,10 @@ pub fn entity(v: &Value, e: &EntityView, w: &dyn World, origin: [f64; 3]) -> boo
                     && player_facts(p, &e.player_facts)
             }
             "minecraft:type_specific/lightning" => {
-                range_i(&p["blocks_set_on_fire"], i64::from(e.blocks_set_on_fire))
+                // `LightningBoltPredicate.matches`: only a bolt, then the
+                // blocks it set on fire and any entity it struck.
+                e.kind == "minecraft:lightning_bolt"
+                    && range_i(&p["blocks_set_on_fire"], i64::from(e.blocks_set_on_fire))
                     && (p["entity_struck"].is_null()
                         || e.struck
                             .iter()
@@ -1308,13 +1424,41 @@ pub fn entity(v: &Value, e: &EntityView, w: &dyn World, origin: [f64; 3]) -> boo
             "minecraft:type_specific/fishing_hook" => p["in_open_water"]
                 .as_bool()
                 .is_none_or(|want| e.fishing_open_water == Some(want)),
+            // `SheepPredicate.matches`: only a sheep, then the optional
+            // `sheared` flag (an omitted one asks nothing).
+            "minecraft:type_specific/sheep" => e
+                .sheep_sheared
+                .is_some_and(|have| p["sheared"].as_bool().is_none_or(|want| want == have)),
+            // `CubeMobPredicate.matches`: only a slime, magma cube or sulfur
+            // cube, then the `size` bounds on `AbstractCubeMob.getSize`.
+            "minecraft:type_specific/cube_mob" => e
+                .cube_size
+                .is_some_and(|size| range_i(&p["size"], i64::from(size))),
+            // `RaiderPredicate.matches`: only a raider, then both flags
+            // (they default to false in the codec).
+            "minecraft:type_specific/raider" => e.raider.is_some_and(|raider| {
+                p["has_raid"].as_bool().unwrap_or(false) == raider.has_raid
+                    && p["is_captain"].as_bool().unwrap_or(false) == raider.is_captain
+            }),
+            // `PeriodicEntityTickPredicate.matches`: `entity.tickCount`
+            // modulo the period, a positive integer in the codec.
+            "minecraft:periodic_tick" => {
+                let period = p.as_i64().filter(|n| *n > 0);
+                period.is_some_and(|n| e.tick_count.is_some_and(|t| i64::from(t) % n == 0))
+            }
             "minecraft:components" => components(p, e),
             // `TeamPredicate.matches`: a non-null effective team whose name
             // equals the string exactly.
             "minecraft:team" => {
                 matches!((p.as_str(), &e.team), (Some(want), Some(have)) if want == have)
             }
-            "minecraft:predicates" => true,
+            // `EntityPartialComponentsPredicate.matches`: every listed
+            // component predicate must hold; a type this view cannot supply
+            // fails rather than passing unconstrained.
+            "minecraft:predicates" => entity_components(p, e, w),
+            // `EntityTagPredicate.matches`: any_of, all_of and none_of over
+            // `Entity.getTags`; omitted lists ask nothing.
+            "minecraft:entity_tags" => entity_tags(p, e),
             _ => false,
         };
         if !ok {
@@ -1322,6 +1466,158 @@ pub fn entity(v: &Value, e: &EntityView, w: &dyn World, origin: [f64; 3]) -> boo
         }
     }
     true
+}
+/// `Vec3.atCenterOf(BlockPos)`: the point a location predicate reads for a
+/// block a sub-predicate names.
+fn block_center(p: [i32; 3]) -> [f64; 3] {
+    [
+        f64::from(p[0]) + 0.5,
+        f64::from(p[1]) + 0.5,
+        f64::from(p[2]) + 0.5,
+    ]
+}
+/// `Entity.getOnPos(offset)`: the main supporting block, except that walls,
+/// fence gates and (below half a block) fences keep the entity's supporting
+/// block instead of the column below its feet; without a supporting block the
+/// column below the feet is used.
+fn on_pos(e: &EntityView, offset: f32, w: &dyn World) -> [i32; 3] {
+    let y = (e.position[1] - f64::from(offset)).floor() as i32;
+    let Some(p) = e.supporting_block else {
+        return [
+            e.position[0].floor() as i32,
+            y,
+            e.position[2].floor() as i32,
+        ];
+    };
+    if offset <= 1.0e-5 {
+        return p;
+    }
+    let (name, _) = w.block(p);
+    let keeps_support = w.in_tag("block", "minecraft:walls", &name)
+        || w.in_tag("block", "minecraft:fence_gates", &name)
+        || (offset <= 0.5 && w.in_tag("block", "minecraft:fences", &name));
+    if keeps_support { p } else { [p[0], y, p[2]] }
+}
+/// The optional string list a tag predicate field carries. `None` is the
+/// omitted field; a non-list or a non-string entry is no predicate.
+fn tag_list(p: &Value, key: &str) -> Result<Option<Vec<String>>, ()> {
+    match &p[key] {
+        Value::Null => Ok(None),
+        Value::Array(a) => a
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned).ok_or(()))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+        _ => Err(()),
+    }
+}
+/// `EntityTagPredicate.matches`: the entity's command tags. A view without
+/// them fails rather than matching an invented empty set.
+fn entity_tags(p: &Value, e: &EntityView) -> bool {
+    let Some(tags) = e.entity_tags.as_ref() else {
+        return false;
+    };
+    if !p.is_object() {
+        return false;
+    }
+    let (Ok(any_of), Ok(all_of), Ok(none_of)) = (
+        tag_list(p, "any_of"),
+        tag_list(p, "all_of"),
+        tag_list(p, "none_of"),
+    ) else {
+        return false;
+    };
+    any_of.is_none_or(|list| list.iter().any(|tag| tags.contains(tag)))
+        && none_of.is_none_or(|list| !list.iter().any(|tag| tags.contains(tag)))
+        && all_of.is_none_or(|list| list.iter().all(|tag| tags.contains(tag)))
+}
+/// `EntityPartialComponentsPredicate.matches`: the component predicates an
+/// entity can carry. Of the registered predicate types, only `custom_data` and
+/// `villager/variant` name components an entity has; the others name item
+/// components, which `Entity.get` answers null for, so they fail. A component
+/// type key (`DataComponentPredicate.AnyValue`) is not projected and fails
+/// rather than passing unconstrained.
+fn entity_components(v: &Value, e: &EntityView, w: &dyn World) -> bool {
+    v.as_object().is_some_and(|map| {
+        map.iter().all(|(key, want)| match &*full(key) {
+            "minecraft:custom_data" => want.as_str().is_some_and(|s| {
+                e.custom_data.as_ref().is_some_and(|actual| {
+                    horizon_core::nbt::parse_snbt(s).is_ok_and(|(pattern, _)| {
+                        crate::nbt_path::compare_nbt(&pattern, Some(actual))
+                    })
+                })
+            }),
+            "minecraft:villager/variant" => {
+                !want.is_null()
+                    && e.variant
+                        .as_deref()
+                        .is_some_and(|variant| id_matches(want, "villager_type", variant, w))
+            }
+            _ => false,
+        })
+    })
+}
+/// `SlotsPredicate.matches`: every named `SlotRange` needs a slot whose
+/// stack matches its `ItemPredicate`. A range the view cannot supply fails
+/// (vanilla skips a slot whose `getSlot` is null too).
+fn slots(v: &Value, e: &EntityView, w: &dyn World) -> bool {
+    v.as_object().is_some_and(|ranges| {
+        ranges.iter().all(|(range, item_pred)| {
+            slot_range_ids(range).is_some_and(|ids| {
+                ids.iter().any(|id| {
+                    e.slots
+                        .get(id)
+                        .is_some_and(|stack| item(item_pred, stack, w))
+                })
+            })
+        })
+    })
+}
+/// The numbered slots a `SlotRanges` name selects. These are the exact names
+/// its codec accepts (`container.N`, `container.*` and so on); any other
+/// name is no range and fails.
+fn slot_range_ids(name: &str) -> Option<Vec<i32>> {
+    let fixed = |ids: &[i32]| Some(ids.to_vec());
+    match name {
+        "contents" => fixed(&[0]),
+        "weapon" | "weapon.mainhand" => fixed(&[98]),
+        "weapon.offhand" => fixed(&[99]),
+        "weapon.*" => fixed(&[98, 99]),
+        "armor.head" => fixed(&[103]),
+        "armor.chest" => fixed(&[102]),
+        "armor.legs" => fixed(&[101]),
+        "armor.feet" => fixed(&[100]),
+        "armor.body" => fixed(&[105]),
+        "armor.*" => fixed(&[103, 102, 101, 100, 105]),
+        "saddle" => fixed(&[106]),
+        "horse.chest" | "player.cursor" => fixed(&[499]),
+        _ => {
+            for (prefix, start, len) in [
+                ("container.", 0, 54),
+                ("hotbar.", 0, 9),
+                ("inventory.", 9, 27),
+                ("enderchest.", 200, 27),
+                ("mob.inventory.", 300, 8),
+                ("horse.", 500, 15),
+                ("player.crafting.", 500, 4),
+            ] {
+                let Some(rest) = name.strip_prefix(prefix) else {
+                    continue;
+                };
+                if rest == "*" {
+                    return Some((start..start + len).collect());
+                }
+                let Ok(i) = rest.parse::<i32>() else {
+                    return None;
+                };
+                if i < 0 || i >= len || i.to_string() != rest {
+                    return None;
+                }
+                return Some(vec![start + i]);
+            }
+            None
+        }
+    }
 }
 /// The rest of `PlayerPredicate.matches` (expected from it): the experience
 /// level in the `level` bounds; the food (`FoodPredicate.matches`); each

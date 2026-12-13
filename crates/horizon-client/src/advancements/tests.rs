@@ -37,6 +37,125 @@ fn a_pack_filter_hides_the_games_advancements() {
     );
     std::fs::remove_dir_all(data).unwrap();
 }
+/// `SlotsPredicate.matches`: a range matches when one of its slots holds
+/// a stack the `ItemPredicate` accepts, including its components.
+#[test]
+fn slots_predicate_matches_an_item_in_a_range() {
+    let mut view = mob("minecraft:zombie");
+    view.slots.insert(
+        98,
+        ItemView {
+            id: "minecraft:diamond_sword".into(),
+            count: 1,
+            damage: 5,
+            ..Default::default()
+        },
+    );
+    let ask = |v: Value| entity(&v, &view, &Flat, [0.0; 3]);
+    assert!(ask(json!({"minecraft:slots": {
+        "weapon.mainhand": {"items": "minecraft:diamond_sword"}
+    }})));
+    assert!(ask(json!({"minecraft:slots": {
+        "weapon.mainhand": {
+            "items": "minecraft:diamond_sword",
+            "components": {"minecraft:damage": 5}
+        }
+    }})));
+    assert!(!ask(json!({"minecraft:slots": {
+        "weapon.mainhand": {"components": {"minecraft:damage": 4}}
+    }})));
+    assert!(!ask(json!({"minecraft:slots": {
+        "weapon.mainhand": {"items": "minecraft:iron_sword"}
+    }})));
+    // `weapon.*` checks the main hand and the off hand; one match is enough.
+    assert!(ask(json!({"minecraft:slots": {
+        "weapon.*": {"items": "minecraft:diamond_sword"}
+    }})));
+}
+/// A range the view cannot supply fails instead of matching an invented
+/// stack; a real empty slot still takes an empty predicate.
+#[test]
+fn slots_predicate_fails_for_a_missing_slot() {
+    let missing = mob("minecraft:zombie");
+    assert!(!entity(
+        &json!({"minecraft:slots": {"weapon.mainhand": {}}}),
+        &missing,
+        &Flat,
+        [0.0; 3]
+    ));
+    let mut empty = mob("minecraft:zombie");
+    empty.slots.insert(
+        98,
+        ItemView {
+            id: "minecraft:air".into(),
+            ..Default::default()
+        },
+    );
+    assert!(entity(
+        &json!({"minecraft:slots": {"weapon.mainhand": {}}}),
+        &empty,
+        &Flat,
+        [0.0; 3]
+    ));
+    assert!(!entity(
+        &json!({"minecraft:slots": {
+            "weapon.mainhand": {"items": "minecraft:diamond_sword"}
+        }}),
+        &empty,
+        &Flat,
+        [0.0; 3]
+    ));
+    assert!(!entity(
+        &json!({"minecraft:slots": {"not.a.range": {}}}),
+        &empty,
+        &Flat,
+        [0.0; 3]
+    ));
+}
+/// `SlotRanges` selects the player inventory slots vanilla numbers:
+/// hotbar 0..9, inventory 9..36, container 0..54, the cursor 499 and the
+/// 2x2 crafting grid 500..504.
+#[test]
+fn player_slot_ranges_select_inventory_slots() {
+    assert_eq!(slot_range_ids("hotbar.*"), Some((0..9).collect()));
+    assert_eq!(slot_range_ids("hotbar.2"), Some(vec![2]));
+    assert_eq!(slot_range_ids("inventory.*"), Some((9..36).collect()));
+    assert_eq!(slot_range_ids("inventory.0"), Some(vec![9]));
+    assert_eq!(slot_range_ids("container.*"), Some((0..54).collect()));
+    assert_eq!(slot_range_ids("player.cursor"), Some(vec![499]));
+    assert_eq!(
+        slot_range_ids("player.crafting.*"),
+        Some((500..504).collect())
+    );
+    assert_eq!(slot_range_ids("armor.head"), Some(vec![103]));
+    assert_eq!(slot_range_ids("weapon.offhand"), Some(vec![99]));
+    assert_eq!(slot_range_ids("enderchest.26"), Some(vec![226]));
+    assert_eq!(slot_range_ids("enderchest.27"), None);
+    assert_eq!(slot_range_ids("container.54"), None);
+    assert_eq!(slot_range_ids("weapon.mainhand.1"), None);
+
+    let mut slots = BTreeMap::new();
+    slots.insert(
+        9,
+        ItemView {
+            id: "minecraft:diamond".into(),
+            count: 1,
+            ..Default::default()
+        },
+    );
+    let view = EntityView {
+        kind: "minecraft:player".into(),
+        slots,
+        ..Default::default()
+    };
+    let ask = |v: Value| entity(&v, &view, &Flat, [0.0; 3]);
+    assert!(ask(json!({"minecraft:slots": {
+        "inventory.0": {"items": "minecraft:diamond"}
+    }})));
+    assert!(!ask(json!({"minecraft:slots": {
+        "hotbar.0": {"items": "minecraft:diamond"}
+    }})));
+}
 #[test]
 fn conditional_advancements_select_before_filtering_and_cache_by_inventory() {
     let data = std::env::temp_dir().join(format!(
@@ -564,6 +683,550 @@ fn team_predicate_needs_the_exact_team_name() {
         [0.0; 3]
     ));
 }
+/// `MovementAffectedByPredicate.matches`: the location predicate at the
+/// centre of the block below the entity whose movement it affects, from
+/// the main supporting block when there is one.
+#[test]
+fn movement_affected_by_predicate_uses_the_supporting_block() {
+    let o = [0.0; 3];
+    let mut e = mob("minecraft:zombie");
+    e.position = [1.0, 5.0, 2.0];
+    e.supporting_block = Some([3, 4, 2]);
+    let want = serde_json::json!({"minecraft:movement_affected_by": {
+        "position": {"x": 3.5, "y": 4.5, "z": 2.5}
+    }});
+    assert!(entity(&want, &e, &Flat, o), "the supporting block's column");
+    assert!(!entity(
+        &serde_json::json!({"minecraft:movement_affected_by": {
+            "position": {"y": 3.5}
+        }}),
+        &e,
+        &Flat,
+        o
+    ));
+    // Without a supporting block the column below the feet is used.
+    e.supporting_block = None;
+    assert!(entity(
+        &serde_json::json!({"minecraft:movement_affected_by": {
+            "position": {"x": 1.5, "y": 4.5, "z": 2.5}
+        }}),
+        &e,
+        &Flat,
+        o
+    ));
+}
+/// `SteppingOnPredicate.matches`: only while on the ground, at the centre
+/// of `Entity.getOnPos()` (the supporting block, or the column below).
+#[test]
+fn stepping_on_predicate_needs_ground_and_uses_the_supporting_block() {
+    let o = [0.0; 3];
+    let mut e = mob("minecraft:zombie");
+    e.position = [1.0, 5.0, 2.0];
+    e.supporting_block = Some([3, 4, 2]);
+    let want = serde_json::json!({"minecraft:stepping_on": {
+        "position": {"x": 3.5, "y": 4.5, "z": 2.5}
+    }});
+    assert!(!entity(&want, &e, &Flat, o), "not on the ground");
+    e.on_ground = true;
+    assert!(entity(&want, &e, &Flat, o));
+    e.supporting_block = None;
+    assert!(entity(
+        &serde_json::json!({"minecraft:stepping_on": {
+            "position": {"x": 1.5, "y": 4.5, "z": 2.5}
+        }}),
+        &e,
+        &Flat,
+        o
+    ));
+}
+/// `TargetedEntityPredicate.matches`: the nested predicate tests
+/// `Mob.getTarget()`, resolved by the world on demand, and recurses into
+/// it; an entity without a target never matches, even an empty predicate.
+#[test]
+fn targeted_entity_predicate_tests_the_mobs_target() {
+    use crate::mobs::Who;
+    /// Targets by entity id, as `Mob.getTarget` names them.
+    struct Targeted(Vec<(u32, EntityView)>);
+    impl World for Targeted {
+        fn dimension(&self) -> &str {
+            Flat.dimension()
+        }
+        fn weather(&self) -> (bool, bool) {
+            Flat.weather()
+        }
+        fn biome(&self, p: [i32; 3]) -> String {
+            Flat.biome(p)
+        }
+        fn structures(&self, p: [i32; 3]) -> Vec<String> {
+            Flat.structures(p)
+        }
+        fn block(&self, p: [i32; 3]) -> (String, BTreeMap<String, String>) {
+            Flat.block(p)
+        }
+        fn fluid(&self, p: [i32; 3]) -> Option<String> {
+            Flat.fluid(p)
+        }
+        fn can_see_sky(&self, p: [i32; 3]) -> bool {
+            Flat.can_see_sky(p)
+        }
+        fn light(&self, p: [i32; 3]) -> i32 {
+            Flat.light(p)
+        }
+        fn smokey(&self, p: [i32; 3]) -> bool {
+            Flat.smokey(p)
+        }
+        fn in_tag(&self, registry: &str, tag: &str, id: &str) -> bool {
+            Flat.in_tag(registry, tag, id)
+        }
+        fn entity_view(&self, who: Who) -> Option<EntityView> {
+            match who {
+                Who::Mob(id) => self
+                    .0
+                    .iter()
+                    .find(|(mob, _)| *mob == id)
+                    .map(|(_, view)| view.clone()),
+                Who::Player => None,
+            }
+        }
+    }
+    let o = [0.0; 3];
+    let golem = mob("minecraft:iron_golem");
+    let prey = EntityView {
+        targeted_entity: Some(Who::Mob(8)),
+        ..mob("minecraft:pig")
+    };
+    let world = Targeted(vec![(7, prey), (8, golem)]);
+    let hunter = EntityView {
+        targeted_entity: Some(Who::Mob(7)),
+        ..mob("minecraft:zombie")
+    };
+    assert!(
+        !entity(
+            &serde_json::json!({"minecraft:targeted_entity": {}}),
+            &mob("minecraft:zombie"),
+            &world,
+            o
+        ),
+        "an empty nested predicate still needs a target"
+    );
+    assert!(entity(
+        &serde_json::json!({"minecraft:targeted_entity": {}}),
+        &hunter,
+        &world,
+        o
+    ));
+    assert!(entity(
+        &serde_json::json!({"minecraft:targeted_entity": {
+            "minecraft:entity_type": "minecraft:pig"
+        }}),
+        &hunter,
+        &world,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:targeted_entity": {
+            "minecraft:entity_type": "minecraft:cow"
+        }}),
+        &hunter,
+        &world,
+        o
+    ));
+    // The nested predicate recurses: the pig targets the golem.
+    assert!(entity(
+        &serde_json::json!({"minecraft:targeted_entity": {
+            "minecraft:targeted_entity": {
+                "minecraft:entity_type": "minecraft:iron_golem"
+            }
+        }}),
+        &hunter,
+        &world,
+        o
+    ));
+    // A target the world cannot resolve is a missing projection and fails.
+    let orphan = EntityView {
+        targeted_entity: Some(Who::Mob(99)),
+        ..mob("minecraft:zombie")
+    };
+    assert!(!entity(
+        &serde_json::json!({"minecraft:targeted_entity": {}}),
+        &orphan,
+        &world,
+        o
+    ));
+}
+/// `EntityTagPredicate.matches`: any_of, all_of and none_of over the
+/// entity's command tags; an omitted list asks nothing and an absent
+/// projection fails.
+#[test]
+fn entity_tags_predicate_splits_any_all_none() {
+    let o = [0.0; 3];
+    let mut e = mob("minecraft:zombie");
+    e.entity_tags = Some(
+        ["alpha".to_owned(), "beta".to_owned()]
+            .into_iter()
+            .collect(),
+    );
+    let ask = |v: Value| entity(&v, &e, &Flat, o);
+    assert!(ask(serde_json::json!({"minecraft:entity_tags": {
+        "any_of": ["beta"]
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:entity_tags": {
+        "any_of": ["gamma"]
+    }})));
+    assert!(
+        !ask(serde_json::json!({"minecraft:entity_tags": {"any_of": []}})),
+        "an empty any_of wants at least one tag"
+    );
+    assert!(ask(serde_json::json!({"minecraft:entity_tags": {
+        "all_of": ["alpha", "beta"]
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:entity_tags": {
+        "all_of": ["alpha", "gamma"]
+    }})));
+    assert!(ask(serde_json::json!({"minecraft:entity_tags": {
+        "none_of": ["gamma"]
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:entity_tags": {
+        "none_of": ["alpha"]
+    }})));
+    assert!(ask(serde_json::json!({"minecraft:entity_tags": {}})));
+    let mut bare = e.clone();
+    bare.entity_tags = None;
+    assert!(
+        !entity(
+            &serde_json::json!({"minecraft:entity_tags": {}}),
+            &bare,
+            &Flat,
+            o
+        ),
+        "no tags projected"
+    );
+}
+/// `EntityPartialComponentsPredicate.matches`: only component predicates an
+/// entity can carry are read; a missing custom-data projection fails and an
+/// item-component predicate never matches an entity.
+#[test]
+fn entity_predicates_read_custom_data_and_villager_variant() {
+    let o = [0.0; 3];
+    let mut e = mob("minecraft:villager");
+    e.custom_data = Some(horizon_core::nbt::parse_snbt("{h289:1b}").unwrap().0);
+    e.variant = Some("minecraft:taiga".into());
+    let ask = |v: Value| entity(&v, &e, &Flat, o);
+    assert!(ask(serde_json::json!({"minecraft:predicates": {
+        "minecraft:custom_data": "{h289:1b}",
+        "minecraft:villager/variant": "minecraft:taiga"
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:predicates": {
+        "minecraft:custom_data": "{h289:2b}"
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:predicates": {
+        "minecraft:villager/variant": "minecraft:desert"
+    }})));
+    assert!(
+        !ask(serde_json::json!({"minecraft:predicates": {
+            "minecraft:damage": {"damage": {"min": 0}}
+        }})),
+        "an entity carries no item damage component"
+    );
+    let mut bare = mob("minecraft:villager");
+    bare.variant = Some("minecraft:taiga".into());
+    assert!(
+        !entity(
+            &serde_json::json!({"minecraft:predicates": {
+                "minecraft:custom_data": "{}"
+            }}),
+            &bare,
+            &Flat,
+            o
+        ),
+        "no custom-data projection"
+    );
+}
+/// `MobEffectsPredicate.MobEffectInstancePredicate`: an expected `ambient`
+/// or `visible` must equal the instance's flag; an omitted one asks
+/// nothing, and the instance still has to exist.
+#[test]
+fn entity_effects_predicate_reads_ambient_and_visible() {
+    let player = EntityView {
+        kind: "minecraft:player".into(),
+        effects: vec![
+            EffectView {
+                id: "minecraft:speed".into(),
+                amplifier: 0,
+                duration: 100,
+                ambient: true,
+                visible: false,
+            },
+            EffectView {
+                id: "minecraft:regeneration".into(),
+                amplifier: 1,
+                duration: 200,
+                ambient: false,
+                visible: true,
+            },
+        ],
+        ..Default::default()
+    };
+    let ask = |v: Value| entity(&v, &player, &Flat, [0.0; 3]);
+    assert!(ask(serde_json::json!({"minecraft:effects": {
+        "minecraft:speed": {"ambient": true, "visible": false}
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:effects": {
+        "minecraft:speed": {"ambient": false}
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:effects": {
+        "minecraft:speed": {"visible": true}
+    }})));
+    // An omitted flag asks nothing of the instance.
+    assert!(ask(serde_json::json!({"minecraft:effects": {
+        "minecraft:regeneration": {"amplifier": 1}
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:effects": {
+        "minecraft:slowness": {"ambient": true}
+    }})));
+}
+/// `EntityFlagsPredicate.matches`: `is_in_water` reads `isInWater`,
+/// `is_fall_flying` reads `isFallFlying`, and `is_flying` is a glide or a
+/// player's creative flight.
+#[test]
+fn entity_flags_predicate_reads_water_and_fall_flying() {
+    let o = [0.0; 3];
+    let zombie = EntityView {
+        in_water: true,
+        fall_flying: true,
+        ..mob("minecraft:zombie")
+    };
+    let ask = |v: Value| entity(&v, &zombie, &Flat, o);
+    assert!(ask(serde_json::json!({"minecraft:flags": {
+        "is_in_water": true, "is_fall_flying": true, "is_flying": true
+    }})));
+    assert!(!ask(
+        serde_json::json!({"minecraft:flags": {"is_in_water": false}})
+    ));
+    assert!(!ask(
+        serde_json::json!({"minecraft:flags": {"is_fall_flying": false}})
+    ));
+    // Creative flight is flying without a glide.
+    let player = EntityView {
+        flying: true,
+        ..mob("minecraft:player")
+    };
+    assert!(entity(
+        &serde_json::json!({"minecraft:flags": {"is_flying": true, "is_fall_flying": false}}),
+        &player,
+        &Flat,
+        o
+    ));
+    // A non-living entity passes `is_fall_flying: false`, as vanilla's
+    // `instanceof LivingEntity` arm does.
+    assert!(entity(
+        &serde_json::json!({"minecraft:flags": {"is_fall_flying": false, "is_in_water": false}}),
+        &mob("minecraft:item"),
+        &Flat,
+        o
+    ));
+}
+/// `SheepPredicate.matches`: only a sheep, then the optional `sheared`
+/// flag.
+#[test]
+fn sheep_predicate_reads_the_sheared_flag() {
+    let o = [0.0; 3];
+    let sheep = EntityView {
+        sheep_sheared: Some(true),
+        ..mob("minecraft:sheep")
+    };
+    assert!(entity(
+        &serde_json::json!({"minecraft:type_specific/sheep": {"sheared": true}}),
+        &sheep,
+        &Flat,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/sheep": {"sheared": false}}),
+        &sheep,
+        &Flat,
+        o
+    ));
+    assert!(entity(
+        &serde_json::json!({"minecraft:type_specific/sheep": {}}),
+        &sheep,
+        &Flat,
+        o
+    ));
+    // Not a sheep, so even an empty predicate fails.
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/sheep": {}}),
+        &mob("minecraft:cow"),
+        &Flat,
+        o
+    ));
+}
+/// `CubeMobPredicate.matches`: only a cube mob, then the `size` bounds.
+#[test]
+fn cube_mob_predicate_reads_the_size() {
+    let o = [0.0; 3];
+    let slime = EntityView {
+        cube_size: Some(2),
+        ..mob("minecraft:slime")
+    };
+    assert!(entity(
+        &serde_json::json!({"minecraft:type_specific/cube_mob": {"size": 2}}),
+        &slime,
+        &Flat,
+        o
+    ));
+    assert!(entity(
+        &serde_json::json!({"minecraft:type_specific/cube_mob": {
+            "size": {"min": 2, "max": 3}
+        }}),
+        &slime,
+        &Flat,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/cube_mob": {"size": {"max": 1}}}),
+        &slime,
+        &Flat,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/cube_mob": {}}),
+        &mob("minecraft:zombie"),
+        &Flat,
+        o
+    ));
+    // A cube mob whose size was never set fails instead of inventing one.
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/cube_mob": {"size": 1}}),
+        &mob("minecraft:slime"),
+        &Flat,
+        o
+    ));
+}
+/// `RaiderPredicate.matches`: only a raider, then `has_raid` and
+/// `is_captain`, both false unless the data says otherwise.
+#[test]
+fn raider_predicate_reads_raid_and_captain() {
+    let o = [0.0; 3];
+    let captain = EntityView {
+        raider: Some(RaiderView {
+            has_raid: false,
+            is_captain: true,
+        }),
+        ..mob("minecraft:pillager")
+    };
+    assert!(entity(
+        &serde_json::json!({"minecraft:type_specific/raider": {
+            "has_raid": false, "is_captain": true
+        }}),
+        &captain,
+        &Flat,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/raider": {"is_captain": false}}),
+        &captain,
+        &Flat,
+        o
+    ));
+    let plain = EntityView {
+        raider: Some(RaiderView {
+            has_raid: false,
+            is_captain: false,
+        }),
+        ..mob("minecraft:pillager")
+    };
+    assert!(entity(
+        &serde_json::json!({"minecraft:type_specific/raider": {}}),
+        &plain,
+        &Flat,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/raider": {"has_raid": true}}),
+        &plain,
+        &Flat,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/raider": {}}),
+        &mob("minecraft:zombie"),
+        &Flat,
+        o
+    ));
+}
+/// `PeriodicEntityTickPredicate.matches`: `entity.tickCount` modulo the
+/// period, which the codec keeps positive.
+#[test]
+fn periodic_tick_predicate_reads_the_tick_count() {
+    let o = [0.0; 3];
+    let zombie = EntityView {
+        tick_count: Some(20),
+        ..mob("minecraft:zombie")
+    };
+    assert!(entity(
+        &serde_json::json!({"minecraft:periodic_tick": 20}),
+        &zombie,
+        &Flat,
+        o
+    ));
+    assert!(entity(
+        &serde_json::json!({"minecraft:periodic_tick": 5}),
+        &zombie,
+        &Flat,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:periodic_tick": 3}),
+        &zombie,
+        &Flat,
+        o
+    ));
+    // A zero period never matches; the codec only accepts positive ones.
+    assert!(!entity(
+        &serde_json::json!({"minecraft:periodic_tick": 0}),
+        &zombie,
+        &Flat,
+        o
+    ));
+    // No known tick count fails rather than inventing one.
+    assert!(!entity(
+        &serde_json::json!({"minecraft:periodic_tick": 20}),
+        &mob("minecraft:item"),
+        &Flat,
+        o
+    ));
+}
+/// `LightningBoltPredicate.matches` needs a lightning bolt before it reads
+/// the blocks set on fire or the entities struck.
+#[test]
+fn lightning_predicate_needs_a_bolt() {
+    let o = [0.0; 3];
+    assert!(entity(
+        &serde_json::json!({"minecraft:type_specific/lightning": {}}),
+        &mob("minecraft:lightning_bolt"),
+        &Flat,
+        o
+    ));
+    assert!(!entity(
+        &serde_json::json!({"minecraft:type_specific/lightning": {}}),
+        &mob("minecraft:zombie"),
+        &Flat,
+        o
+    ));
+    let bolt = EntityView {
+        blocks_set_on_fire: 3,
+        ..mob("minecraft:lightning_bolt")
+    };
+    assert!(entity(
+        &serde_json::json!({"minecraft:type_specific/lightning": {
+            "blocks_set_on_fire": {"min": 1}
+        }}),
+        &bolt,
+        &Flat,
+        o
+    ));
+}
 /// `entity_killed_player` by a mob's melee hit: the mob is the killer and
 /// the blow's causing and direct entity.
 #[test]
@@ -813,7 +1476,13 @@ fn bare_ids_and_tags_mean_minecraft() {
     let player = EntityView {
         kind: "minecraft:player".into(),
         position: [0.5, 64.0, 0.5],
-        effects: vec![("minecraft:speed".into(), 0, 100)],
+        effects: vec![EffectView {
+            id: "minecraft:speed".into(),
+            amplifier: 0,
+            duration: 100,
+            ambient: false,
+            visible: true,
+        }],
         ..Default::default()
     };
     let stone = ItemView {
@@ -1955,7 +2624,13 @@ fn tick_filter_never_rejects_matching_entity_views() {
                                     kind: "minecraft:horse".into(),
                                     ..Default::default()
                                 })),
-                                effects: vec![("minecraft:speed".into(), 0, 100)],
+                                effects: vec![EffectView {
+                                    id: "minecraft:speed".into(),
+                                    amplifier: 0,
+                                    duration: 100,
+                                    ambient: false,
+                                    visible: true,
+                                }],
                                 ..Default::default()
                             });
                         }
