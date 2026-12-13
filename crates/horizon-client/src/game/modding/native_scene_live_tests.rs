@@ -925,3 +925,140 @@ fn a_guide_ticks_another_mods_block_entity_copy_and_draws_its_changed_fields() {
         assert_eq!(game.world.game_time, 500);
     });
 }
+
+/// #20530: a mod particle spawned in a GUI scene draws a frame of its own
+/// sprite set from the packed atlas, not the smoke/dust fallback. The
+/// fixture namespace is written into the prepared resources root for the
+/// duration of the test (the atlas and particle resolution read it at
+/// game load), then removed.
+#[test]
+#[ignore = "daily"]
+fn a_scene_mod_particle_draws_its_own_sprite_set() {
+    use crate::game::native_entity_refs::tests::run_fresh_cases;
+    if run_fresh_cases(
+        "game::native_scene_live_tests::a_scene_mod_particle_draws_its_own_sprite_set",
+        "HORIZON_SCENE_SPARK_CHILD",
+        &["game"],
+    ) {
+        return;
+    }
+    struct Drift;
+    impl mod_api::ParticleProvider for Drift {
+        fn tick(&self, particle: &mut mod_api::ModParticle) {
+            particle.position[0] += 0.1;
+            particle.position[1] = 5.0;
+            particle.frame = 1;
+        }
+    }
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for SparkProvider {
+        fn register_particle_providers(
+            &self,
+            _: &mod_api::RegistrationContext,
+            event: &mut mod_api::RegisterParticleProvidersEvent<'_>,
+        ) {
+            event
+                .providers
+                .register("scenespark:spark".into(), std::sync::Arc::new(Drift));
+        }
+    }
+    struct SparkProvider;
+    // A 1x1 transparent PNG.
+    const PNG: [u8; 67] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let base = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    let ns = base.join("assets/scenespark");
+    std::fs::create_dir_all(ns.join("particles")).unwrap();
+    std::fs::create_dir_all(ns.join("textures/particle")).unwrap();
+    std::fs::write(
+        ns.join("particles/spark.json"),
+        br#"{"textures":["scenespark:spark_a","scenespark:spark_b"]}"#,
+    )
+    .unwrap();
+    std::fs::write(ns.join("textures/particle/spark_a.png"), PNG).unwrap();
+    std::fs::write(ns.join("textures/particle/spark_b.png"), PNG).unwrap();
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "scenespark",
+        Box::new(SparkProvider),
+    )]
+    .into();
+    mod_platform::__private::install(mods.clone());
+    crate::game::api_values::install_parts(&mods).unwrap();
+    let root = crate::game::mods::content_root(&base, &Default::default())
+        .unwrap()
+        .prepared()
+        .to_path_buf();
+    let mut captured: Option<(
+        Option<horizon_client::hud::Rect>,
+        Option<horizon_client::hud::Rect>,
+        Vec<[f32; 2]>,
+        Vec<String>,
+        Vec<([f64; 3], [f64; 3], i32)>,
+    )> = None;
+    // `run_with` registers the mods' particle providers before the game
+    // loads; the fixture bypasses it, so register the test mod's here.
+    assert!(horizon_client::particles::register_particle_providers(
+        [(
+            "scenespark:spark".to_owned(),
+            std::sync::Arc::new(Drift) as std::sync::Arc<dyn mod_api::ParticleProvider>,
+        )]
+        .into_iter()
+        .collect(),
+    ));
+    crate::game::native_entity_refs::tests::with_game_role(
+        root,
+        crate::game::execution_role::ExecutionRole::Client,
+        |game| {
+            let key = mod_api::__private::particle_named_key("scenespark:spark")
+                .expect("the fixture particle resolved");
+            let mut batch = HudBatch::scratch([320, 240]);
+            for tick in 0..=2 {
+                let scene = Scene::new(Vec::new())
+                    .with_clock(SceneClock::new(97, tick, 0.0))
+                    .with_particles(vec![SceneParticle::new(
+                        mod_api::ParticleOptions::simple(key),
+                        [0.5, 0.5, 0.5],
+                        [0.0; 3],
+                    )]);
+                GameDrawContext::new(game, &mut batch)
+                    .draw_scene(RECT, &scene, view())
+                    .expect("the scene draws");
+            }
+            captured = Some((
+                game.gui.atlas.sprites.get("scenespark:particle/spark_a").cloned(),
+                game.gui.atlas.sprites.get("scenespark:particle/spark_b").cloned(),
+                batch.vertices.iter().map(|v| v.uv).collect(),
+                game
+                    .gui
+                    .atlas
+                    .sprites
+                    .keys()
+                    .filter(|k| k.contains("scenespark"))
+                    .cloned()
+                    .collect(),
+                game.scene_particles("", 97),
+            ));
+        },
+    );
+    let _ = std::fs::remove_dir_all(&ns);
+    let (spark_a, spark_b, uvs, spark_keys, positions) = captured.expect("the scene drew");
+    assert!(
+        positions.iter().any(|(pos, _, _)| (pos[1] - 5.0).abs() < 1e-6),
+        "the provider ticked the scene particle: {positions:?}"
+    );
+    let b = spark_b.expect("spark_b packed into the atlas");
+    let _ = spark_a;
+    let inside = |uv: [f32; 2], r: &horizon_client::hud::Rect| {
+        uv[0] >= r.u0 && uv[0] <= r.u1 && uv[1] >= r.v0 && uv[1] <= r.v1
+    };
+    assert!(
+        uvs.iter().any(|uv| inside(*uv, &b)),
+        "no vertex uv in the provider-chosen spark frame; spark keys {spark_keys:?};          first uvs {:?}",
+        &uvs[..uvs.len().min(4)]
+    );
+}

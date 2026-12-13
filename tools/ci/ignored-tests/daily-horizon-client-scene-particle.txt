@@ -1,0 +1,2 @@
+# Scene mod particles (#20530): a provider particle in a GUI scene draws its own sprite-set frame.
+horizon-client game::native_scene_live_tests::a_scene_mod_particle_draws_its_own_sprite_set lib daily resources

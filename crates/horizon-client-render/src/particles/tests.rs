@@ -1760,3 +1760,187 @@ fn lights_skips_empty_and_filters_by_particle_type_bitmask() {
     assert_eq!(lights[0], ([3.0, 5.0, 6.0], 0x00FF_7F00, 8.0, 0.5));
     assert_eq!(lights[1], ([7.0, 8.0, 9.0], 0x00FF_7F00, 8.0, 1.0));
 }
+
+/// #20530: with the scene engine's exact construction (the packed GUI
+/// atlas over the pack source), a mod particle draws a frame of its own
+/// sprite set, not the smoke/dust fallback.
+#[test]
+fn a_mod_sprite_set_draws_its_own_frames_from_the_packed_atlas() {
+    fn write_png(path: &std::path::Path, rgba: [u8; 4]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut encoded, 2, 2);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&rgba.repeat(4)).unwrap();
+        }
+        std::fs::write(path, encoded).unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("horizon-scene-spark-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("assets/testmod/particles")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/minecraft/particles")).unwrap();
+    std::fs::write(
+        dir.join("assets/testmod/particles/spark.json"),
+        br#"{"textures":["testmod:spark_a","testmod:spark_b"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("assets/minecraft/particles/smoke.json"),
+        br#"{"textures":["generic_0"]}"#,
+    )
+    .unwrap();
+    write_png(
+        &dir.join("assets/testmod/textures/particle/spark_a.png"),
+        [255, 0, 0, 255],
+    );
+    write_png(
+        &dir.join("assets/testmod/textures/particle/spark_b.png"),
+        [0, 0, 255, 255],
+    );
+    write_png(
+        &dir.join("assets/minecraft/textures/particle/generic_0.png"),
+        [128, 128, 128, 255],
+    );
+    let source = ResourceSource::directory(dir.clone());
+    let atlas = crate::hud::HudAtlas::build(&source).unwrap();
+    let spark_keys: Vec<&String> = atlas
+        .sprites
+        .keys()
+        .filter(|k| k.contains("spark"))
+        .collect();
+    let mut engine = ParticleEngine::new(&source, &atlas.sprites, &atlas.translucent);
+    engine.add(&ParticleOptions::named("testmod:spark"), [0.0; 3], [0.0; 3]);
+    with_empty_particle_level(|level| engine.tick(level));
+    assert_eq!(engine.len(), 1, "the mod particle spawned");
+    let mut verts = Vec::new();
+    engine.render(
+        glam::DVec3::ZERO,
+        glam::Quat::IDENTITY,
+        0.0,
+        &|_| 0,
+        &mut verts,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        verts.len(),
+        4,
+        "one quad drew; atlas spark keys: {spark_keys:?}"
+    );
+    let uv = verts[0].uv;
+    let inside = |name: &str| {
+        atlas
+            .sprites
+            .get(name)
+            .is_some_and(|r| uv[0] >= r.u0 && uv[0] <= r.u1 && uv[1] >= r.v0 && uv[1] <= r.v1)
+    };
+    assert!(
+        inside("testmod:particle/spark_a") || inside("testmod:particle/spark_b"),
+        "uv {uv:?} is in neither spark frame (generic_0 inside: {})",
+        inside("particle/generic_0")
+    );
+}
+
+/// #20530: a registered provider's particle, spawned and drawn through an
+/// engine built exactly as the GUI scene engine is (packed GUI atlas over
+/// the pack source), moves by the provider and draws the frame it chose.
+#[test]
+fn a_registered_provider_moves_its_particle_from_the_packed_atlas() {
+    struct Drift;
+    impl mod_api::ParticleProvider for Drift {
+        fn tick(&self, particle: &mut mod_api::ModParticle) {
+            particle.position[0] += 0.1;
+            particle.frame = 1;
+        }
+    }
+    let registered = register_particle_providers(
+        [(
+            "testmod:spark".to_owned(),
+            std::sync::Arc::new(Drift) as std::sync::Arc<dyn mod_api::ParticleProvider>,
+        )]
+        .into_iter()
+        .collect(),
+    );
+    assert!(
+        registered,
+        "providers were already registered in this process"
+    );
+    fn write_png(path: &std::path::Path, rgba: [u8; 4]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut encoded, 2, 2);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&rgba.repeat(4)).unwrap();
+        }
+        std::fs::write(path, encoded).unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("horizon-provider-spark-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("assets/testmod/particles")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/minecraft/particles")).unwrap();
+    std::fs::write(
+        dir.join("assets/testmod/particles/spark.json"),
+        br#"{"textures":["testmod:spark_a","testmod:spark_b"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("assets/minecraft/particles/smoke.json"),
+        br#"{"textures":["generic_0"]}"#,
+    )
+    .unwrap();
+    write_png(
+        &dir.join("assets/testmod/textures/particle/spark_a.png"),
+        [255, 0, 0, 255],
+    );
+    write_png(
+        &dir.join("assets/testmod/textures/particle/spark_b.png"),
+        [0, 0, 255, 255],
+    );
+    write_png(
+        &dir.join("assets/minecraft/textures/particle/generic_0.png"),
+        [128, 128, 128, 255],
+    );
+    let source = ResourceSource::directory(dir.clone());
+    let atlas = crate::hud::HudAtlas::build(&source).unwrap();
+    let mut engine = ParticleEngine::new(&source, &atlas.sprites, &atlas.translucent);
+    engine.add(&ParticleOptions::named("testmod:spark"), [0.0; 3], [0.0; 3]);
+    with_empty_particle_level(|level| {
+        engine.tick(level);
+        engine.tick(level);
+    });
+    assert_eq!(engine.len(), 1, "the mod particle spawned and lived");
+    let mut verts = Vec::new();
+    engine.render(
+        glam::DVec3::ZERO,
+        glam::Quat::IDENTITY,
+        1.0,
+        &|_| 0,
+        &mut verts,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(verts.len(), 4, "one quad drew");
+    let mut center = [0.0f32; 3];
+    for v in &verts {
+        for a in 0..3 {
+            center[a] += v.pos[a] / 4.0;
+        }
+    }
+    assert!(
+        (center[0] - 0.1).abs() < 1e-6 && center[1].abs() < 1e-6 && center[2].abs() < 1e-6,
+        "the provider moved it to {center:?}"
+    );
+    let b = atlas
+        .sprites
+        .get("testmod:particle/spark_b")
+        .expect("spark_b packed");
+    let uv = verts[0].uv;
+    assert!(
+        uv[0] >= b.u0 && uv[0] <= b.u1 && uv[1] >= b.v0 && uv[1] <= b.v1,
+        "uv {uv:?} outside the provider-chosen spark_b frame {b:?}"
+    );
+}
