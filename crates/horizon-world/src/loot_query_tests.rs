@@ -191,3 +191,65 @@ fn queried_ability_tags_use_prepared_world_sets() {
     assert!(reloaded.contains("item", "minecraft:swords", "minecraft:stick"));
     assert!(data.contains("item", "minecraft:swords", "minecraft:diamond_sword"));
 }
+
+/// `LootPool.addRandomItems`: base `rolls` draws before `bonus_rolls`
+/// (`rolls.getInt(context) + Mth.floor(bonusRolls.getFloat(context) * context.getLuck())`).
+#[test]
+fn pool_draws_base_rolls_before_bonus_rolls() {
+    let loot = data(vec![(
+        "minecraft:test",
+        json!({
+            "pools": [{
+                "rolls": {"type": "minecraft:uniform", "min": 1, "max": 10},
+                "bonus_rolls": {"type": "minecraft:uniform", "min": 0.0, "max": 4.0},
+                "entries": [{"type": "minecraft:item", "name": "minecraft:stone"}]
+            }]
+        }),
+    )]);
+    let luck = 2.0_f32;
+    let mut saw_order_difference = false;
+    for seed in 0..32_i64 {
+        let mut rng = LegacyRandom::new(seed);
+        let items = loot.roll("minecraft:test", &mut rng, luck, None, None);
+
+        let mut expected = LegacyRandom::new(seed);
+        let base = 1 + expected.next_int_bound(10).unwrap();
+        let bonus = expected.next_float() * 4.0;
+        let want = (base + (bonus * luck).floor() as i32).max(0) as usize;
+
+        let mut reversed = LegacyRandom::new(seed);
+        let rev_bonus = reversed.next_float() * 4.0;
+        let rev_base = 1 + reversed.next_int_bound(10).unwrap();
+        let rev_want = (rev_base + (rev_bonus * luck).floor() as i32).max(0) as usize;
+        if want != rev_want {
+            saw_order_difference = true;
+        }
+
+        assert_eq!(items.len(), want, "seed {seed}");
+        assert_eq!(rng.next_long(), expected.next_long(), "seed {seed}");
+    }
+    assert!(
+        saw_order_difference,
+        "test seeds must distinguish base-before-bonus from bonus-before-base"
+    );
+
+    // Negative luck can reduce total rolls to <= 0, emitting no items.
+    let neg = data(vec![(
+        "minecraft:test",
+        json!({
+            "pools": [{
+                "rolls": 1,
+                "bonus_rolls": 2.0,
+                "entries": [{"type": "minecraft:item", "name": "minecraft:stone"}]
+            }]
+        }),
+    )]);
+    let items = neg.roll(
+        "minecraft:test",
+        &mut LegacyRandom::new(7),
+        -1.0,
+        None,
+        None,
+    );
+    assert!(items.is_empty());
+}

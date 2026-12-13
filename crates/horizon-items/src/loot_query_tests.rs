@@ -349,6 +349,7 @@ fn queried_ability_tags_use_prepared_item_sets() {
         properties: &props,
         held: Some(&tool),
         killed_by_player: false,
+        luck: 0.0,
         explosion_radius: None,
         this_entity: false,
         entity_levels: None,
@@ -402,4 +403,81 @@ fn set_count_truncates_a_fractional_constant() {
             "{modifier}"
         );
     }
+}
+
+/// `LootPool.addRandomItems`: base `rolls` draws before `bonus_rolls`
+/// (`rolls.getInt(context) + Mth.floor(bonusRolls.getFloat(context) * context.getLuck())`).
+#[test]
+fn pool_draws_base_rolls_before_bonus_rolls() {
+    let items = Items::for_tests(HashMap::new());
+    let props = horizon_world::chunk::BlockProperties::new();
+    let table = json!({
+        "pools": [{
+            "rolls": {"type": "minecraft:uniform", "min": 1, "max": 10},
+            "bonus_rolls": {"type": "minecraft:uniform", "min": 0.0, "max": 4.0},
+            "entries": [{"type": "minecraft:item", "name": "minecraft:stone"}]
+        }]
+    });
+    let luck = 2.0_f32;
+    let context = LootContext {
+        query: query::current_query(),
+        items: &items,
+        block: "",
+        properties: &props,
+        held: None,
+        killed_by_player: false,
+        luck,
+        explosion_radius: None,
+        this_entity: false,
+        entity_levels: None,
+        block_levels: None,
+        target: None,
+        interact_target: None,
+        interact_actor: None,
+        location: None,
+        keep_empty: false,
+    };
+    let mut saw_order_difference = false;
+    for seed in 0..32_i64 {
+        let mut rng = LegacyRandom::new(seed);
+        let drops = context.evaluate(&table, &mut rng);
+
+        let mut expected = LegacyRandom::new(seed);
+        let base = 1 + expected.next_int_bound(10).unwrap();
+        let bonus = expected.next_float() * 4.0;
+        let want = (base + (bonus * luck).floor() as i32).max(0) as usize;
+
+        let mut reversed = LegacyRandom::new(seed);
+        let rev_bonus = reversed.next_float() * 4.0;
+        let rev_base = 1 + reversed.next_int_bound(10).unwrap();
+        let rev_want = (rev_base + (rev_bonus * luck).floor() as i32).max(0) as usize;
+        if want != rev_want {
+            saw_order_difference = true;
+        }
+
+        assert_eq!(drops.len(), want, "seed {seed}");
+        assert_eq!(rng.next_long(), expected.next_long(), "seed {seed}");
+    }
+    assert!(
+        saw_order_difference,
+        "test seeds must distinguish base-before-bonus from bonus-before-base"
+    );
+
+    // Negative luck can reduce total rolls to <= 0, emitting no items.
+    let neg_table = json!({
+        "pools": [{
+            "rolls": 1,
+            "bonus_rolls": 2.0,
+            "entries": [{"type": "minecraft:item", "name": "minecraft:stone"}]
+        }]
+    });
+    let neg_ctx = LootContext {
+        luck: -1.0,
+        ..context
+    };
+    assert!(
+        neg_ctx
+            .evaluate(&neg_table, &mut LegacyRandom::new(7))
+            .is_empty()
+    );
 }

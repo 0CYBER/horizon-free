@@ -69,7 +69,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                     .map(|(id, lvl)| (id.to_string(), *lvl as i32))
                     .collect(),
             }),
-            luck: 0.0,
+            luck: self.luck,
             biome: None,
             seed: random.next_long(),
             place: horizon_world::loot::current_native_loot_place(),

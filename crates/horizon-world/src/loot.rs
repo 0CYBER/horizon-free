@@ -2618,12 +2618,13 @@ impl<R: RandomSource> Context<'_, R> {
             if !pool["condition"].is_null() && !self.condition(&pool["condition"]) {
                 continue;
             }
+            let base = self.int(&pool["rolls"]);
             let bonus = if pool["bonus_rolls"].is_null() {
                 0.0
             } else {
                 self.float(&pool["bonus_rolls"])
             };
-            let rolls = self.int(&pool["rolls"]) + (bonus * self.luck).floor() as i32;
+            let rolls = base + (bonus * self.luck).floor() as i32;
             for _ in 0..rolls {
                 self.add_random_item(pool, &mut |c, stack| {
                     let stack = c.modify(&pool["modifier"], stack);
