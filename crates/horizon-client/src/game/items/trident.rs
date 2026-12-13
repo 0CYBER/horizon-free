@@ -904,6 +904,9 @@ impl Game<'_> {
                             |conn| self.command_guest(conn),
                             self.creative,
                         );
+                        // `ThrownTrident.onHitEntity`: the source's entity is
+                        // the thrower (or the guest whose trident it is).
+                        let cause = Some(t.guest.map_or(Target::Player, Target::Guest));
                         let causing = match t.guest {
                             Some(conn) => self.command_guest(conn).map_or(0, |g| g.entity_id),
                             None => self.own_entity_id(),
@@ -926,8 +929,7 @@ impl Game<'_> {
                                 )
                             {
                                 // `damageSources().trident(this, owner)` names its thrower.
-                                let by = t.guest.map_or(Target::Player, Target::Guest);
-                                self.hurt_boat_by(i, damage, creative, Some(by));
+                                self.hurt_boat_by(i, damage, creative, cause);
                             }
                         } else if let Some(i) = self.carts.iter().position(|c| c.id == id) {
                             let kind = self.carts[i].kind.id();
@@ -951,7 +953,7 @@ impl Game<'_> {
                             self.command_damage_stand(id, "minecraft:trident", Some(by));
                         } else {
                             // ItemFrame.hurtServer: the item comes out, or the frame breaks.
-                            self.projectile_hurts_frame(id, true, creative);
+                            self.projectile_hurts_frame_from(id, cause, creative);
                         }
                         // ThrownTrident.onHitEntity on another player.
                         if let Some(conn) = self.trident_guest_conn(id) {

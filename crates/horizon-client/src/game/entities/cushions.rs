@@ -442,8 +442,7 @@ impl Game<'_> {
             1.0,
         );
         self.cushion_break_particles(&c);
-        // `Cushion.dropItem`: the item unless drops are off or the cause is a
-        // player with infinite materials (the TNT's owner for a blast).
+        // `Cushion.dropItem` suppresses drops for a player with infinite materials.
         if !self
             .ui
             .rules
@@ -455,6 +454,7 @@ impl Game<'_> {
         let stack = c.item_stack_with_data();
         self.spawn_item(stack, [p.x, p.y, p.z], [0.0; 3], 10);
     }
+
     /// `Player.hasInfiniteMaterials` of a hurt's cause: the mode of the body in
     /// place, or of the guest the blast names.
     fn infinite_materials(&self, source: Option<&super::commands::Target>) -> bool {

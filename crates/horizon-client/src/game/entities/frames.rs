@@ -580,44 +580,79 @@ impl Game<'_> {
     /// gives way to a creative player's shot (`canHurtWhenFixed`), and then
     /// breaks whole (`BlockAttachedEntity.hurtServer`). `creative`: that player
     /// has infinite materials. False when the frame refused the hit.
+    #[allow(dead_code)] // The mod point's original signature; callers with a source use the `_from` form.
     pub(super) fn projectile_hurts_frame(
         &mut self,
         id: u32,
         by_player: bool,
         creative: bool,
     ) -> bool {
+        let source = by_player.then_some(super::commands::Target::Player);
+        self.projectile_hurts_frame_from(id, source, creative)
+    }
+    /// `ItemFrame.hurtServer` from a projectile, with the damage source's entity:
+    /// `source` is that entity and `creative` says it has infinite materials.
+    pub(super) fn projectile_hurts_frame_from(
+        &mut self,
+        id: u32,
+        source: Option<super::commands::Target>,
+        creative: bool,
+    ) -> bool {
         let Some(i) = self.item_frames.iter().position(|f| f.id == id) else {
             return false;
         };
-        let fixed = self.item_frames[i].fixed;
-        if fixed && !creative {
-            return false;
+        if self.item_frames[i].fixed {
+            if !creative {
+                return false;
+            }
+            // `ItemFrame.dropItem` does nothing for a fixed frame: the item goes
+            // with the frame, so leave it in place for the break below.
+            return self.hit_frame_from(i, true, source, creative);
         }
-        self.hit_frame(i, by_player, creative, fixed);
-        true
+        let with_frame = self.item_frames[i].item.is_none();
+        self.hit_frame_from(i, with_frame, source, creative)
     }
-    /// The non-fixed part of `ItemFrame.hurtServer`: a filled frame gives its
-    /// item up (`shouldDamageDropItem`), an empty one breaks
+    /// `ItemFrame.hurtServer`'s non-fixed part: a filled frame gives its item
+    /// up (`shouldDamageDropItem`), an empty or exploded one breaks whole
     /// (`BlockAttachedEntity.hurtServer`). `by_player`: the damage source's
     /// entity is the acting player, `creative` when they have infinite
     /// materials (no drops). `whole`: the frame breaks even with an item in it
     /// (a fixed frame hurt by a creative player keeps its item until the
     /// break hook lets the whole frame go).
-    fn hit_frame(&mut self, mut i: usize, by_player: bool, creative: bool, whole: bool) {
+    fn hit_frame(&mut self, i: usize, by_player: bool, creative: bool, whole: bool) {
         let with_frame = whole || self.item_frames[i].item.is_none();
+        let source = by_player.then_some(super::commands::Target::Player);
+        self.hit_frame_from(i, with_frame, source, creative);
+    }
+    /// `hit_frame` with the damage source's entity: a filled frame gives its
+    /// item up, an empty or exploded one breaks whole. A fixed frame keeps its
+    /// item until the frame is removed. True when the frame took the hit.
+    pub(super) fn hit_frame_from(
+        &mut self,
+        mut i: usize,
+        with_frame: bool,
+        source: Option<super::commands::Target>,
+        creative: bool,
+    ) -> bool {
+        use super::commands::Target;
+        let by_player = matches!(source, Some(Target::Player | Target::Guest(_)));
         let entity_id = self.item_frames[i].id;
         if with_frame {
+            let had_item = self.item_frames[i].item.is_some();
             let (kind, pos) = (self.item_frames[i].kind(), self.item_frames[i].pos);
             if self.hanging_break_cancelled(kind, pos, by_player) {
-                return;
+                return false;
             }
             // The hook had `&mut self`: find the frame again by id.
             let Some(now) = self.item_frames.iter().position(|f| f.id == entity_id) else {
-                return;
+                return false;
             };
             i = now;
-            if !whole && self.item_frames[i].item.is_some() {
-                return;
+            // A hook that filled an empty frame keeps it: only a frame that
+            // held its item when the hit came (a fixed frame or an explosion)
+            // breaks with it.
+            if self.item_frames[i].item.is_some() && !had_item {
+                return false;
             }
         }
         let old_item = self.item_frames[i]
@@ -636,11 +671,12 @@ impl Game<'_> {
             self.item_frames[i].item = None;
         } else {
             // BlockAttachedEntity.kill precedes ItemFrame.dropItem's break sound.
-            self.entity_killed_event(at, true);
+            self.entity_killed_event_by(at, source);
             self.audio.play(&sound(&f, "break"), Some(at), 1.0, 1.0);
         }
-        // ItemFrame.dropItem clears the item (updating comparators) before drops.
-        if f.item.is_some() {
+        // ItemFrame.dropItem clears the item (updating comparators) before drops;
+        // a fixed frame's dropItem does nothing.
+        if !f.fixed && f.item.is_some() {
             self.frame_output_changed(f.pos);
         }
         self.drop_frame_items(&mut f, with_frame, by_player, creative);
@@ -649,9 +685,7 @@ impl Game<'_> {
         }
         // BLOCK_CHANGE by the attacker after the drops: ItemFrame.hurtServer
         // for the item, ItemFrame.dropItem(level, causedBy) for the frame.
-        let who = by_player.then_some(horizon_client::mobs::Who::Player);
-        let ctx = self.who_context(who, None);
-        self.post_game_event("minecraft:block_change", at, ctx);
+        self.entity_event_by("minecraft:block_change", at, source);
         if !with_frame {
             // ItemFrame.hurtServer plays this after the event.
             self.audio
@@ -671,6 +705,7 @@ impl Game<'_> {
                 rotation.rem_euclid(8) as u8,
             );
         }
+        true
     }
     /// `ItemFrame.setItem(stack, true)`: keeps one item, plays the add sound
     /// for a non-empty stack and updates the comparators.
@@ -712,6 +747,11 @@ impl Game<'_> {
         by_player: bool,
         creative: bool,
     ) {
+        // `ItemFrame.dropItem(level, causedBy, withFrame)` does nothing at all
+        // for a fixed frame.
+        if f.fixed {
+            return;
+        }
         // The framed map forgets the frame, except when the drops are off and
         // something caused the break (`removeFramedMap` runs only for a null
         // `causedBy` then).
