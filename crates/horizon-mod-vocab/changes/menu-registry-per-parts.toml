@@ -1,0 +1,3 @@
+ids = ["core:wire"]
+why = "The built-in menu registry now lives on the installed Parts table (resolved_menus on Installed, with a fallback when no Parts is installed), so parallel fixtures and successive installations do not leak or reorder each other's menu keys. The compiled core layout of the wire core changes, so wasm mods built against the previous SDK are refused at load until rebuilt."
+migrate = "Rebuild wasm mods against this SDK. No source change is needed for mods that only use menu keys; their menus are now resolved per Parts installation."
