@@ -40,6 +40,7 @@ fn thorns_wear_a_wolfs_body_piece_and_a_break_sends_its_event() {
         from: None,
         attacker_species: None,
         direct: false,
+        direct_on_fire: false,
     };
     assert!(
         game.mob_hits_mob(WOLF, 24.0, thorns),

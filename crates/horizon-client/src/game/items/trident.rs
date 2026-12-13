@@ -846,6 +846,7 @@ impl Game<'_> {
                         attack.projectile = Some(t.id as i32);
                         attack.projectile_is_arrow = true;
                         Self::set_projectile_weapon(&mut attack, Some(&t.stack));
+                        let mut hurt_events = Vec::new();
                         if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
                             let from = Some([t.position.x, t.position.y, t.position.z]);
                             let hurt = m.damage_projectile(
@@ -857,6 +858,10 @@ impl Game<'_> {
                                     from,
                                     attacker_species: None,
                                     direct: true,
+                                    // `SulfurCube.hurtServer`: a thrown
+                                    // trident on fire lights an explosive
+                                    // cube inside the hurt.
+                                    direct_on_fire: t.fire_ticks > 0,
                                 },
                                 aim,
                                 [t.velocity.x, t.velocity.z],
@@ -864,7 +869,15 @@ impl Game<'_> {
                             if hurt {
                                 hurt_at = Some([m.position.x, m.position.y, m.position.z]);
                             }
+                            // The hurt's own sounds and events (a primed
+                            // cube's `entity.tnt.primed` and `PRIME_FUSE`)
+                            // go out now, inside the hurt: this tick runs
+                            // before the mobs', so waiting for the mob-tick
+                            // outbox drain would sound them after this
+                            // trident's hit sound, reversing vanilla's order.
+                            hurt_events = std::mem::take(&mut m.outbox);
                         }
+                        let _ = self.handle_mob_events(hurt_events);
                         self.settle_dealt_stats_of(t.guest);
                         // ThrownTrident.onHitEntity on a boat or minecart:
                         // VehicleEntity.hurtServer takes the damage; an item
@@ -1283,6 +1296,58 @@ mod tests {
             assert_eq!(t.position.y, 64.5);
             // (4, 0, 0) * -0.1, then the air drag.
             assert_eq!(t.velocity.x, -0.4 * f64::from(0.99_f32));
+        });
+    }
+
+    /// `ThrownTrident.onHitEntity` into `SulfurCube.hurtServer`: a burning
+    /// player-thrown trident primes an explosive cube inside the hurt, so
+    /// `entity.tnt.primed` sounds before the trident's own hit sound, and
+    /// before the knockback's hit sound (still pending its mob tick, after
+    /// the priming). `tick_tridents` runs before the mobs tick, so the
+    /// hurt drains the cube's outbox itself instead of leaving the priming
+    /// to the deferred mob-tick drain.
+    #[test]
+    #[ignore = "daily"]
+    fn a_burning_thrown_trident_primes_a_sulfur_cube_before_its_hit_sound() {
+        use crate::game::native_projectiles::impact_probe::{Action, with_probe};
+        use horizon_client::mobs::{Mob, sulfur_cube};
+        use horizon_core::geometry::Vec3;
+        with_probe(Action::Allow, true, |game, _observed| {
+            sulfur_cube::set_tnt_explodes(true);
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:sulfur_cube")
+                .unwrap()
+                .clone();
+            let mut mob = Mob::new(101, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+            mob.extra.set_body(Some("minecraft:tnt".into()));
+            mob.extra.armor_attributes =
+                game.motion.attributes.create(&mob.kind.id).map(Box::new);
+            sulfur_cube::adopt_body(&mut mob);
+            game.mobs.push(mob);
+            let mut t = super::ThrownTrident::remote(102, Vec3::new(0.5, 64.9, 3.5), 0.0, 0.0);
+            t.velocity = Vec3::new(0.0, 0.0, -3.0);
+            t.fire_ticks = 100;
+            game.tridents.push(t);
+            game.audio.capture = Some(Vec::new());
+            game.tick_tridents();
+            let heard = game.audio.capture.take().unwrap_or_default();
+            let cube = game.mobs.iter().find(|m| m.id == 101).expect("the cube");
+            assert!(sulfur_cube::primed(cube), "lit inside the hurt: {heard:?}");
+            assert!(
+                cube.outbox.is_empty(),
+                "drained in the hurt, not at the mob tick: {:?}",
+                cube.outbox
+            );
+            let at = |name: &str| heard.iter().position(|s| s.event.contains(name));
+            let primed_at = at("entity.tnt.primed").expect("the primed sound plays in the hurt");
+            let hit_at = at("item.trident.hit").expect("the trident's hit sound plays");
+            assert!(primed_at < hit_at, "primed before the hit sound: {heard:?}");
+            assert!(
+                at("sulfur_cube.explosive.hit").is_none() && cube.extra.scratch[1] & 2 == 2,
+                "the knockback hit sound waits for the mob tick, after the priming: {heard:?}"
+            );
         });
     }
 

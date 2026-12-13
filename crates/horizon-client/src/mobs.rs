@@ -821,6 +821,12 @@ pub struct Damage {
     /// primed TNT, cart or crystal), with no causing entity. See
     /// [`Damage::has_direct_entity`].
     pub direct: bool,
+    /// The direct entity is a burning `AbstractArrow` (an arrow or a thrown
+    /// trident on fire), as `SulfurCube.hurtServer` reads it from
+    /// `source.getDirectEntity()`: its damage type is unchanged (never
+    /// `is_fire` by this alone), but the flag lights an explosive cube's
+    /// fuse inside the hurt, before its knockback.
+    pub direct_on_fire: bool,
 }
 impl Damage {
     pub fn fall() -> Self {
@@ -833,6 +839,7 @@ impl Damage {
             from: None,
             attacker_species: None,
             direct: false,
+            direct_on_fire: false,
         }
     }
     pub fn player(from: [f64; 3]) -> Self {
@@ -842,6 +849,7 @@ impl Damage {
             from: Some(from),
             attacker_species: None,
             direct: true,
+            direct_on_fire: false,
         }
     }
     /// `DamageSources.mace`: a player's smash attack.
@@ -852,6 +860,7 @@ impl Damage {
             from: Some(from),
             attacker_species: None,
             direct: true,
+            direct_on_fire: false,
         }
     }
     /// `DamageSources.spear`: a player's stab with a spear.
@@ -862,6 +871,7 @@ impl Damage {
             from: Some(from),
             attacker_species: None,
             direct: true,
+            direct_on_fire: false,
         }
     }
     /// `DamageSources.indirectMagic(potion, owner)`: `attacker` is the owner
@@ -874,6 +884,7 @@ impl Damage {
             from: Some(from),
             attacker_species: None,
             direct: true,
+            direct_on_fire: false,
         }
     }
     /// `DamageSources.fireworks(rocket, owner)`: `attacker` is the owner
@@ -886,6 +897,7 @@ impl Damage {
             from: Some(from),
             attacker_species: None,
             direct: true,
+            direct_on_fire: false,
         }
     }
     pub fn mob(id: u32, from: [f64; 3]) -> Self {
@@ -895,6 +907,7 @@ impl Damage {
             from: Some(from),
             attacker_species: None,
             direct: true,
+            direct_on_fire: false,
         }
     }
     pub fn with_species(mut self, species: Species) -> Self {
@@ -6280,6 +6293,7 @@ mod fire_resistance_damage_tests {
             from: None,
             attacker_species: None,
             direct: false,
+            direct_on_fire: false,
         };
         assert!(mob.damage(level, 1.0, source));
         assert_eq!(mob.health, 10.0);
@@ -6540,6 +6554,7 @@ mod magic_absorb_tests {
             from: Some([4.0, 2.0, 3.0]),
             attacker_species: None,
             direct: false,
+            direct_on_fire: false,
         };
         // playSecondaryHurtSound: HOSTILE for every non-player.
         let sounds = |m: &Mob| -> Vec<(&'static str, [f64; 3], f32, f32)> {
@@ -6617,6 +6632,7 @@ mod magic_absorb_tests {
             from: None,
             attacker_species: Some(Species::Witch),
             direct: false,
+            direct_on_fire: false,
         };
         m.damage(level, 20.0, own);
         assert_eq!(m.health, 10.0);

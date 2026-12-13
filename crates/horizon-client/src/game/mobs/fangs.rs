@@ -354,6 +354,7 @@ impl Game<'_> {
                         // `indirectMagic(fangs, owner)`: the fangs are the
                         // direct entity with or without an owner.
                         direct: true,
+                        direct_on_fire: false,
                     },
                 )
                 && owner.is_some()

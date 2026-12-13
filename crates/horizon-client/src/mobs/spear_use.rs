@@ -333,6 +333,7 @@ fn stab_attack(
         from: Some(from),
         attacker_species: Some(m.species()),
         direct: true,
+        direct_on_fire: false,
     };
     let mut affected = deals_knockback;
     if deals_damage {

@@ -24,6 +24,7 @@ fn thorns() -> Damage {
         from: None,
         attacker_species: None,
         direct: false,
+        direct_on_fire: false,
     }
 }
 

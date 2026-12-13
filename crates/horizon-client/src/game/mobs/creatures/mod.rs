@@ -3026,6 +3026,7 @@ impl Game<'_> {
                                 from: Some(from),
                                 attacker_species: Some(Species::Warden),
                                 direct: true,
+                                direct_on_fire: false,
                             };
                             let hurt = self.mob_hits_mob(id, 10.0, source);
                             let resistance = self
@@ -5287,6 +5288,7 @@ impl Game<'_> {
             from: None,
             attacker_species: None,
             direct: false,
+            direct_on_fire: false,
         });
         if let Some(i) = self.boats.iter().position(|b| b.id == id) {
             let kind = self.boats[i].entity_type();
@@ -5941,12 +5943,21 @@ impl Game<'_> {
             Some(Who::Mob(id)) => self.mobs.iter().find(|m| m.id == id).map(|m| m.species()),
             _ => None,
         };
+        // `SulfurCube.hurtServer`: a direct hit by a burning `AbstractArrow`
+        // (an arrow or a thrown trident on fire) lights an explosive cube
+        // inside the hurt, without making the damage type fire. The flag
+        // reads the projectile's own on-fire state and its arrow state.
+        let direct_on_fire = matches!(
+            p.kind,
+            ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. }
+        ) && (p.on_fire() || p.arrow.as_ref().is_some_and(|a| a.on_fire()));
         let source = Damage {
             kind: source_kind,
             attacker: p.owner,
             from: Some([p.previous.x, p.previous.y, p.previous.z]),
             attacker_species,
             direct: true,
+            direct_on_fire,
         };
         let aim = self.attacker_aim(source.attacker);
         match (&p.kind, hit) {
@@ -5977,7 +5988,6 @@ impl Game<'_> {
                 } else {
                     EntityHit::Refused
                 };
-                self.burning_arrow_primes(p, who);
                 self.finish_arrow_hit(trident, outcome);
             }
             // AbstractArrow.onHitBlock plays its sound itself (ArrowEvent).
@@ -6087,7 +6097,6 @@ impl Game<'_> {
                         hurt
                     }
                 };
-                self.burning_arrow_primes(p, who);
                 // doKnockback: Punch pushes along the flight, less the target's
                 // knockback resistance.
                 let flight = (p.velocity.x * p.velocity.x + p.velocity.z * p.velocity.z).sqrt();
@@ -10360,6 +10369,7 @@ mod damage_type_tests {
                     from: None,
                     attacker_species: None,
                     direct: false,
+                    direct_on_fire: false,
                 }),
                 "example:fan_fire"
             );
@@ -10383,6 +10393,7 @@ mod damage_type_tests {
                     from: None,
                     attacker_species: None,
                     direct: false,
+                    direct_on_fire: false,
                 }),
                 ty
             );
@@ -10412,6 +10423,7 @@ mod damage_type_tests {
                         from,
                         attacker_species: None,
                         direct: false,
+                        direct_on_fire: false,
                     },
                 ));
                 assert_eq!(mob.health, 8.0, "the source still bypasses armor");
@@ -10504,6 +10516,7 @@ mod damage_type_tests {
             from: Some([0.0; 3]),
             attacker_species: None,
             direct: false,
+            direct_on_fire: false,
         };
         let creeper = blast(Some(Who::Mob(7)));
         assert_eq!(source_damage_type(creeper), "minecraft:player_explosion");

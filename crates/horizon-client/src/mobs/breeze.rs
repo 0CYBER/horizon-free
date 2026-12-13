@@ -588,6 +588,7 @@ mod invulnerability_tests {
             from: Some([1.0, 0.0, 0.0]),
             attacker_species: Some(Species::Breeze),
             direct: false,
+            direct_on_fire: false,
         };
         assert!(
             !b.damage(&mut level, 3.0, other_breeze_proj),

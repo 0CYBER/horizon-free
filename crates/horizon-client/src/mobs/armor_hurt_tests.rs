@@ -106,6 +106,7 @@ fn a_hurt_horse_reports_the_body_armour_wear() {
         from: None,
         attacker_species: None,
         direct: false,
+        direct_on_fire: false,
     };
     let mut m = horse();
     m.extra

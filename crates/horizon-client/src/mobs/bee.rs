@@ -401,6 +401,7 @@ pub fn sting(m: &mut Mob, who: Who, cx: &mut Cx) {
         from: Some(from),
         attacker_species: Some(Species::Bee),
         direct: true,
+        direct_on_fire: false,
     };
     cx.events.push(cx.w.route_player_event(MobEvent::Sting {
         target: who,

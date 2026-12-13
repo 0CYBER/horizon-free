@@ -163,6 +163,7 @@ impl Goal for GuardianAttack {
                         from: Some(from),
                         attacker_species: Some(m.species()),
                         direct: false,
+                        direct_on_fire: false,
                     },
                 }),
             }
@@ -353,6 +354,7 @@ pub fn hurt_server(m: &mut Mob, d: &Damage) {
                     from: Some(from),
                     attacker_species: Some(m.species()),
                     direct: true,
+                    direct_on_fire: false,
                 },
             }),
             None => {}

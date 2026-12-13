@@ -1311,6 +1311,7 @@ impl Game<'_> {
                             // cart or crystal); a bed's blast has neither.
                             direct: self.combat.explosion_direct.is_some()
                                 || self.combat.explosion_source.is_some(),
+                            direct_on_fire: false,
                         };
                         // `DamageSource.isDirect`: a blast's direct entity is the
                         // one that exploded, so only a mob's own blast (a creeper's,

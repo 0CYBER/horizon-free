@@ -41,6 +41,7 @@ pub fn contact_part(
         from: Some([f.origin.x, f.origin.y, f.origin.z]),
         attacker_species: None,
         direct: true,
+        direct_on_fire: false,
     };
     if part < 2 {
         if f.wings[part].intersects(bounds) {

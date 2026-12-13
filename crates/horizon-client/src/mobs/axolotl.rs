@@ -246,6 +246,7 @@ mod axolotl_parity_tests {
             from: Some([0.0, 0.0, 0.0]),
             attacker_species: None,
             direct: true,
+            direct_on_fire: false,
         };
         assert!(tnt.has_direct_entity());
         let mut m = axolotl();

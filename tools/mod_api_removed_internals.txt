@@ -211,3 +211,4 @@ horizon_client_render::gfx::surface_setup::mesh_shader::PreparedChunks  kind=enu
 horizon_client_render::gfx::surface_setup::mesh_shader::PreparedPass  kind=struct  #11045
 horizon_client_render::gfx::surface_setup::mesh_shader::MeshShaderConfig  kind=struct  #11045
 horizon_client::game::remote_mob_use::dye_color  kind=fn  #22244
+horizon_client::game::sulfur_cubes::Game<'_>::burning_arrow_primes  #22447

@@ -1422,6 +1422,7 @@ mod guest_hit_tests {
                         from: Some(from),
                         attacker_species: Some(Species::Bee),
                         direct: false,
+                        direct_on_fire: false,
                     },
                 },
             ];

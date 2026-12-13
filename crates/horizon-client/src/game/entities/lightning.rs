@@ -619,6 +619,7 @@ impl Game<'_> {
             from: Some(b.at),
             attacker_species: None,
             direct: false,
+            direct_on_fire: false,
         };
         let bolt = b.id;
         let mut struck = Vec::new();

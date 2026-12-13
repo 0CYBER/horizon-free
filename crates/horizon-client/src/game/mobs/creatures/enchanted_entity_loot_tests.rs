@@ -109,6 +109,7 @@ fn a_kills_loot_uses_the_level_a_mod_answers() {
                 from: Some([0.0; 3]),
                 attacker_species: None,
                 direct: false,
+                direct_on_fire: false,
             };
             let mut victim = zombie(game, by_player);
             victim.ai.last_hurt_by_player = 100;
@@ -192,6 +193,7 @@ fn the_hosts_kill_hands_the_host_as_the_attacker() {
                 from: Some([0.0; 3]),
                 attacker_species: None,
                 direct: false,
+                direct_on_fire: false,
             };
             let mut victim = zombie(game, by_player);
             victim.ai.last_hurt_by_player = 100;

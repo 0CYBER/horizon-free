@@ -717,6 +717,7 @@ fn is_fire(kind: DamageKind) -> bool {
         from: None,
         attacker_species: None,
         direct: false,
+        direct_on_fire: false,
     };
     source.is_fire()
 }
@@ -2226,6 +2227,7 @@ impl Game<'_> {
                 from: None,
                 attacker_species: None,
                 direct: false,
+                direct_on_fire: false,
             });
             // `damageSources().explosion(crystal, player)`: the crystal is the direct entity.
             if kind == DamageKind::Explosion {
