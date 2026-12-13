@@ -208,6 +208,76 @@ pub fn write_saved_flags(tag: &mut Tag, on_ground: bool, no_gravity: bool) {
     }
 }
 
+/// Per-entity save keys an older Minecraft wrote and the datafixer renamed or
+/// dropped (`datafix::fixes_b`, `fixes_old`, `fixes_a`, `fixes_legacy`), which
+/// vanilla 26.3 reads for backward compatibility where it reads them at all
+/// and never writes in `addAdditionalSaveData`. The modern name beside each
+/// is the only one a 26.3 save carries. Keys another kind does write stay:
+/// `Size` is a slime's, `Variant` a horse's or axolotl's, `Facing` an item
+/// frame's, `Type` a fox's.
+fn legacy_keys(id: &str) -> &'static [&'static str] {
+    match id.strip_prefix("minecraft:").unwrap_or(id) {
+        "vex" => &["BoundX", "BoundY", "BoundZ", "LifeTicks"],
+        "phantom" => &["AX", "AY", "AZ", "Size"],
+        "pig" | "strider" => &["Saddle", "saddle"],
+        "horse" => &["Saddle", "SaddleItem", "saddle", "ArmorItem"],
+        "donkey" | "mule" | "skeleton_horse" | "zombie_horse" => {
+            &["Saddle", "SaddleItem", "saddle"]
+        }
+        "camel" | "camel_husk" => &["SaddleItem", "saddle"],
+        "llama" | "trader_llama" => &["SaddleItem", "saddle", "DecorItem"],
+        // Added with the `equipment` slots, so no legacy saddle key of their
+        // own; a carried one is still one 26.3 never writes.
+        "happy_ghast" | "nautilus" | "zombie_nautilus" => &["Saddle", "SaddleItem", "saddle"],
+        "frog" => &["Variant"],
+        "cat" => &["CatType"],
+        "turtle" => &[
+            "HasEgg",
+            "HomePosX",
+            "HomePosY",
+            "HomePosZ",
+            "TravelPosX",
+            "TravelPosY",
+            "TravelPosZ",
+        ],
+        "wolf" | "iron_golem" | "polar_bear" | "enderman" | "zombified_piglin" => {
+            &["AngerTime", "AngryAt"]
+        }
+        "bee" => &["AngerTime", "AngryAt", "HivePos", "FlowerPos"],
+        "wandering_trader" => &["WanderTarget"],
+        "witch" | "ravager" | "pillager" | "illusioner" | "evoker" | "vindicator" => {
+            &["PatrolTarget"]
+        }
+        "item_frame" | "glow_item_frame" | "leash_knot" => &["TileX", "TileY", "TileZ"],
+        "painting" => &["TileX", "TileY", "TileZ", "Motive", "Facing"],
+        "tnt" => &["TNTFuse"],
+        "armor_stand" => &[
+            "HandItems",
+            "ArmorItems",
+            "HandDropChances",
+            "ArmorDropChances",
+        ],
+        _ => &[],
+    }
+}
+
+/// Strip the loaded compound's obsolete per-entity keys ([`legacy_keys`]) and
+/// the `FallDistance` every entity renamed to `fall_distance`. Encoding
+/// overlays onto the loaded compound, so without this the legacy keys linger
+/// in fresh saves and `/data get entity` where vanilla's fresh
+/// `saveWithoutId` output carries only the current fields. Unowned keys
+/// (command tags, `CustomData`, mod data) are not touched.
+pub fn strip_legacy_entity_keys(tag: &mut Tag) {
+    let Tag::Compound(map) = tag else { return };
+    map.remove(&horizon_core::nbt::JavaString::from("FallDistance"));
+    let Some(id) = text(map.get(&"id".into())) else {
+        return;
+    };
+    for key in legacy_keys(&id) {
+        map.remove(&horizon_core::nbt::JavaString::from(*key));
+    }
+}
+
 /// `Entity.saveWithoutId` fields every entity has, over the loaded compound.
 struct Base<'a> {
     id: &'a str,
@@ -258,6 +328,7 @@ impl Base<'_> {
         }
         let no_gravity = flag(&tag, "NoGravity");
         write_saved_flags(&mut tag, self.on_ground, no_gravity);
+        strip_legacy_entity_keys(&mut tag);
         tag
     }
     /// Preserve Entity data without flags owned by Mob's save writer.
@@ -1198,6 +1269,9 @@ pub fn mob_to_nbt(
                         p[2].floor() as i32,
                     ]),
                 );
+            } else {
+                // `storeNullable`: no target, no key.
+                map.remove(&"wander_target".into());
             }
         }
         "minecraft:axolotl" => {
@@ -4846,6 +4920,9 @@ mod camel_inherited_saved_tests;
 
 #[cfg(test)]
 mod equine_temper_preservation_tests;
+
+#[cfg(test)]
+mod legacy_keys_tests;
 
 #[cfg(test)]
 mod sulfur_bucket_content_tests {

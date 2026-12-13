@@ -416,6 +416,9 @@ pub(super) fn with_raw(mut modelled: Tag, raw: Option<&Tag>) -> Tag {
     let on_ground = entity_nbt::flag(&modelled, "OnGround");
     let no_gravity = entity_nbt::flag(&modelled, "NoGravity");
     entity_nbt::write_saved_flags(&mut modelled, on_ground, no_gravity);
+    // The overlay above restores the loaded compound's legacy keys; a 26.3
+    // save carries only the current fields (see `strip_legacy_entity_keys`).
+    entity_nbt::strip_legacy_entity_keys(&mut modelled);
     modelled
 }
 

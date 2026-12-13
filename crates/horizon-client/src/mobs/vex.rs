@@ -316,11 +316,20 @@ pub fn write_nbt(
     uuid_of: &mut impl FnMut(u32) -> Option<[i32; 4]>,
 ) {
     use horizon_core::nbt::Tag;
-    if let Some(h) = m.extra.home {
-        map.insert("bound_pos".into(), Tag::IntArray(h.to_vec()));
+    // `storeNullable`/conditional: an unbound vex and one with no limited
+    // life carry neither key, whatever the loaded compound held.
+    match m.extra.home {
+        Some(h) => {
+            map.insert("bound_pos".into(), Tag::IntArray(h.to_vec()));
+        }
+        None => {
+            map.remove(&"bound_pos".into());
+        }
     }
     if m.extra.egg_time > 0 {
         map.insert("life_ticks".into(), Tag::Int(m.extra.egg_time));
+    } else {
+        map.remove(&"life_ticks".into());
     }
     let resolved = if m.extra.counter2 != 0 {
         crate::entity_nbt::who_uuid(Who::Mob(m.extra.counter2 as u32), uuid_of)
