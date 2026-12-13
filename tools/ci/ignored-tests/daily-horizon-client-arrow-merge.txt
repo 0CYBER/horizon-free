@@ -1,0 +1,4 @@
+horizon-client game::commands::data::arrow_merge_tests::a_merged_compound_leaves_a_non_arrow_projectile_on_the_partial_read lib daily resources
+horizon-client game::commands::data::arrow_merge_tests::a_merged_compound_reloads_every_saved_arrow_field lib daily resources
+horizon-client game::commands::data::arrow_merge_tests::a_merged_tipped_item_recomputes_the_arrows_effect_like_a_fresh_load lib daily resources
+horizon-client game::commands::data::arrow_merge_tests::merging_id_cannot_change_an_arrows_class_and_removing_owner_clears_it lib daily resources

@@ -907,26 +907,122 @@ impl Game<'_> {
                     .iter()
                     .position(|p| p.id == id)
                     .ok_or_else(stale)?;
-                self.creatures.projectiles.update(index, |p| {
-                    if let Some(pos) = entity_nbt::position(&tag) {
-                        p.position = pos;
-                        p.previous = pos;
+                // `EntityDataAccessor.setData` is `Entity.load` on the resident
+                // entity: for an arrow (or spectral arrow) that runs the whole
+                // `Projectile` + `AbstractArrow` (+ `SpectralArrow`) read, the
+                // same decode a chunk load runs. Adopt its decoded fields on
+                // the resident projectile, whose runtime id, join, random,
+                // tick counters and unsaved arrow state stay. Other
+                // projectiles keep the partial read below.
+                let is_arrow = matches!(
+                    self.creatures.projectiles[index].kind,
+                    horizon_client::projectiles::ProjectileKind::Arrow { .. }
+                ) && self.creatures.projectiles[index].arrow.is_some();
+                if is_arrow {
+                    // `Entity.load` cannot change the entity's class: a
+                    // spectral arrow (its own type, recognized by
+                    // `is_spectral_arrow` however it was fired) stays one,
+                    // and a plain arrow never becomes one, whatever `id`
+                    // the compound carries. The loader keys its spectral
+                    // reads (the flag, the `Duration` default and the
+                    // pickup-item default) off `id`, so rewrite it from
+                    // the resident class before decoding.
+                    let was_spectral = self.creatures.projectiles[index].is_spectral_arrow();
+                    set_key(
+                        &mut tag,
+                        "id",
+                        Tag::String(
+                            if was_spectral {
+                                "minecraft:spectral_arrow"
+                            } else {
+                                "minecraft:arrow"
+                            }
+                            .into(),
+                        ),
+                    );
+                    let (mut fresh, in_block) = entity_nbt::arrow_from_nbt(
+                        &tag,
+                        self.saved_player_uuid(),
+                        crate::game::dispenser::tipped_effect,
+                    )
+                    .ok_or_else(stale)?;
+                    if let Some(a) = fresh.arrow.as_mut() {
+                        self.clean_stack(&mut a.pickup_item);
                     }
-                    p.velocity = entity_nbt::motion(&tag);
-                    let [yaw, pitch] = entity_nbt::rotation(&tag);
-                    p.yaw = yaw;
-                    p.pitch = pitch;
-                    p.no_gravity = entity_nbt::flag(&tag, "NoGravity");
-                    p.on_ground = entity_nbt::flag(&tag, "OnGround");
-                    // `SpectralArrow.readAdditionalSaveData`: a load reads the glow
-                    // `Duration` again (200 when the compound has none), so a merge
-                    // restarts the glow the arrow's next hit gives.
-                    if let Some(a) = p.arrow.as_mut()
-                        && a.is_spectral_type()
-                    {
-                        a.read_spectral_duration(&tag);
-                    }
-                });
+                    self.claim_owner(&mut fresh);
+                    // An unchanged `Owner` keeps the resident binding (guest
+                    // attribution, vehicle); a changed one takes the loaded
+                    // projectile's, as `Projectile.readAdditionalSaveData`'s
+                    // `setOwner` resolves it on a fresh load. A removed
+                    // `Owner` (no UUID decoded) clears the binding even
+                    // when the resident never kept one (a live-shot arrow's
+                    // `owner` with no `owner_uuid`).
+                    let adopt_owner = fresh.owner_uuid.is_none()
+                        || fresh.owner_uuid != self.creatures.projectiles[index].owner_uuid;
+                    let last_state = in_block.and_then(|t| self.state_from_nbt(&t));
+                    self.creatures.projectiles.update(index, move |p| {
+                        p.kind = fresh.kind.clone();
+                        p.position = fresh.position;
+                        // `Entity.load`'s `setOldPosAndRot`.
+                        p.previous = fresh.position;
+                        p.velocity = fresh.velocity;
+                        p.yaw = fresh.yaw;
+                        p.pitch = fresh.pitch;
+                        p.previous_yaw = fresh.yaw;
+                        p.previous_pitch = fresh.pitch;
+                        p.stuck = fresh.stuck;
+                        p.left_owner = fresh.left_owner;
+                        p.no_gravity = fresh.no_gravity;
+                        p.on_ground = fresh.on_ground;
+                        p.air_supply = fresh.air_supply;
+                        if adopt_owner {
+                            p.owner = fresh.owner;
+                            p.guest = fresh.guest;
+                            p.owner_vehicle = fresh.owner_vehicle;
+                            p.owner_uuid = fresh.owner_uuid;
+                        }
+                        p.needs_sync = true;
+                        if let (Some(a), Some(fa)) = (p.arrow.as_mut(), fresh.arrow.as_deref()) {
+                            // `AbstractArrow.readAdditionalSaveData` (+ the
+                            // spectral `Duration`): every saved arrow field.
+                            // The unsaved state (fluids, first tick, pierced
+                            // lists, `inGroundTime`, pending events) stays.
+                            a.in_ground = fa.in_ground;
+                            a.life = fa.life;
+                            a.shake = fa.shake;
+                            a.last_state = last_state;
+                            a.pickup = fa.pickup;
+                            // The resident class, never the compound's `id`
+                            // (see `was_spectral` above); only a spectral
+                            // arrow adopts the decoded glow `Duration`.
+                            a.spectral = was_spectral;
+                            if was_spectral {
+                                a.spectral_duration = fa.spectral_duration;
+                            }
+                            a.pickup_item = fa.pickup_item.clone();
+                            a.fired_from_weapon = fa.fired_from_weapon.clone();
+                            a.crossbow_hit_sound = fa.crossbow_hit_sound;
+                            a.pierce = fa.pierce;
+                            a.fire_ticks = fa.fire_ticks;
+                            a.fall_distance = fa.fall_distance;
+                            a.has_been_shot = fa.has_been_shot;
+                            a.can_break = fa.can_break.clone();
+                        }
+                    });
+                } else {
+                    self.creatures.projectiles.update(index, |p| {
+                        if let Some(pos) = entity_nbt::position(&tag) {
+                            p.position = pos;
+                            p.previous = pos;
+                        }
+                        p.velocity = entity_nbt::motion(&tag);
+                        let [yaw, pitch] = entity_nbt::rotation(&tag);
+                        p.yaw = yaw;
+                        p.pitch = pitch;
+                        p.no_gravity = entity_nbt::flag(&tag, "NoGravity");
+                        p.on_ground = entity_nbt::flag(&tag, "OnGround");
+                    });
+                }
                 // Entity.load reads portalCooldown and leaves the portal
                 // process as it is; the read path writes the live value back.
                 if let Some(portal) = self.portals.entities.get_mut(&id) {
@@ -2342,6 +2438,9 @@ mod mod_block_entity_tests;
 
 #[cfg(test)]
 mod spectral_merge_tests;
+
+#[cfg(test)]
+mod arrow_merge_tests;
 
 #[cfg(test)]
 mod residency_tests;
