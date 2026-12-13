@@ -1202,23 +1202,37 @@ fn armor_stand_drops_a_motion_component_past_ten() {
 }
 
 fn falling_decode_registry() -> BlockRegistry {
+    let door = |facing: &str, open: &str| {
+        Tag::compound([
+            ("id", string("test:door")),
+            (
+                "properties",
+                Tag::compound([("facing", string(facing)), ("open", string(open))]),
+            ),
+        ])
+    };
+    let mut states: Vec<Tag> = ["minecraft:air", "minecraft:sand", "minecraft:gravel"]
+        .into_iter()
+        .map(string)
+        .collect();
+    // Door states 3..=6: the default is north/false (3); east/false is 4,
+    // north/true is 5 and east/true is 6.
+    states.extend([
+        door("north", "false"),
+        door("east", "false"),
+        door("north", "true"),
+        door("east", "true"),
+    ]);
     BlockRegistry::from_nbt(&Tag::compound([
         ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
-        (
-            "states",
-            Tag::List(
-                ["minecraft:air", "minecraft:sand", "minecraft:gravel"]
-                    .into_iter()
-                    .map(string)
-                    .collect(),
-            ),
-        ),
+        ("states", Tag::List(states)),
         (
             "defaults",
             Tag::compound([
                 ("minecraft:air", Tag::Int(0)),
                 ("minecraft:sand", Tag::Int(1)),
                 ("minecraft:gravel", Tag::Int(2)),
+                ("test:door", Tag::Int(3)),
             ]),
         ),
     ]))
@@ -1288,6 +1302,62 @@ fn falling_decode_modern_boundary_keeps_shared_legacy_reader() {
         let saved = falling_decode_save(&registry, &input);
         assert_eq!(saved.get("BlockState"), Some(&string(expected)));
     }
+}
+
+#[test]
+fn block_state_readers_keep_valid_properties_beside_invalid_ones() {
+    let registry = falling_decode_registry();
+    let modern =
+        |properties: Tag| Tag::compound([("id", string("test:door")), ("properties", properties)]);
+    // East/false (4): `facing` is valid and applies, `open` is invalid and
+    // keeps its default `false`, and the unknown key is ignored.
+    let invalid_beside_valid = modern(Tag::compound([
+        ("facing", string("east")),
+        ("open", string("bogus")),
+        ("bogus", string("x")),
+    ]));
+    assert_eq!(
+        state_from_nbt(&registry, &invalid_beside_valid).map(|id| id.0),
+        Some(4)
+    );
+    assert_eq!(
+        falling_state_from_nbt(&registry, &invalid_beside_valid).map(|id| id.0),
+        Some(4)
+    );
+    // A non-string value is an invalid value for its property only.
+    let non_string = modern(Tag::compound([
+        ("facing", string("east")),
+        ("open", Tag::Int(1)),
+    ]));
+    assert_eq!(
+        state_from_nbt(&registry, &non_string).map(|id| id.0),
+        Some(4)
+    );
+    // The legacy form resolves the same way.
+    let legacy = Tag::compound([
+        ("Name", string("test:door")),
+        (
+            "Properties",
+            Tag::compound([("facing", string("east")), ("open", string("bogus"))]),
+        ),
+    ]);
+    assert_eq!(state_from_nbt(&registry, &legacy).map(|id| id.0), Some(4));
+    // A missing property keeps its default while a valid sibling applies:
+    // north/true (5).
+    let missing = modern(Tag::compound([("open", string("true"))]));
+    assert_eq!(state_from_nbt(&registry, &missing).map(|id| id.0), Some(5));
+    assert_eq!(
+        falling_state_from_nbt(&registry, &missing).map(|id| id.0),
+        Some(5)
+    );
+    // An unknown block name reads as no state, and a falling block falls
+    // back to sand (1).
+    let unknown = Tag::compound([("id", string("minecraft:nope"))]);
+    assert_eq!(state_from_nbt(&registry, &unknown), None);
+    assert_eq!(
+        falling_state_from_nbt(&registry, &unknown).map(|id| id.0),
+        Some(1)
+    );
 }
 
 #[test]

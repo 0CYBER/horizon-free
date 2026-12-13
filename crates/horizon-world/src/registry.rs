@@ -84,6 +84,21 @@ fn cacheable_saved_state(tag: &Tag) -> bool {
         _ => false,
     }
 }
+/// The string-valued entries of a compound tag field, lossily decoded: a
+/// missing or non-compound field reads as no entries, and a non-string
+/// value is skipped (an invalid value for its property).
+fn string_properties(tag: &Tag, key: &str) -> Vec<(String, String)> {
+    match tag.get(key) {
+        Some(Tag::Compound(map)) => map
+            .iter()
+            .filter_map(|(k, v)| match v {
+                Tag::String(v) => Some((k.to_string_lossy(), v.to_string_lossy())),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
 /// The hash [`BlockRegistry`] indexes states by (fixed keys: the same in
 /// every process).
 fn state_key(state: &BlockState) -> u64 {
@@ -249,10 +264,11 @@ impl BlockRegistry {
     }
 
     /// The id a saved palette entry resolves to, with `decode_column`'s rules:
-    /// a missing or unknown property takes the block's default, an entry that
-    /// does not parse at all is air (`None`). Memoized by the entry's own NBT,
-    /// so a repeated state costs one hash of its name and properties and one
-    /// comparison, with no `String`, no `Debug` and no UTF-16 decoding.
+    /// a missing, unknown or invalid property keeps the block's default for
+    /// just that property, and an entry with no readable known block name is
+    /// air (`None`). Memoized by the entry's own NBT, so a repeated state
+    /// costs one hash of its name and properties and one comparison, with no
+    /// `String`, no `Debug` and no UTF-16 decoding.
     ///
     /// Equal entries always resolve alike; entries the old parsed-state cache
     /// would have merged but that differ in NBT (an ignored extra key, or two
@@ -268,19 +284,7 @@ impl BlockRegistry {
         {
             return hit;
         }
-        let id = BlockState::from_nbt(tag).ok().and_then(|state| {
-            self.id(&state).or_else(|| {
-                // Missing properties take the block's defaults.
-                let default = self.default_state(&state.name)?;
-                let mut full = self.state(default)?.clone();
-                for (key, value) in &state.properties {
-                    if full.properties.contains_key(key) {
-                        full.properties.insert(key.clone(), value.clone());
-                    }
-                }
-                self.id(&full).or(Some(default))
-            })
-        });
+        let id = self.tolerant_state_id_from_nbt(tag);
         if cacheable {
             let mut cache = self.saved_states.write().unwrap_or_else(|e| e.into_inner());
             if !cache.contains_key(tag) && reserve_saved_state_slot() {
@@ -291,6 +295,84 @@ impl BlockRegistry {
     }
     pub fn default_state(&self, name: &str) -> Option<BlockStateId> {
         self.data.defaults.get(name).copied()
+    }
+
+    /// Resolve `name` with a supplied property set the way vanilla 26.3's
+    /// tolerant block-state readers do (`NbtUtils.readBlockState` and
+    /// `BlockState.CODEC`): start from the block's default state, apply each
+    /// supplied property whose value the block accepts, and keep the current
+    /// value for a property whose value it does not. Missing properties keep
+    /// their defaults and unknown property keys are ignored, so valid
+    /// properties survive alongside missing, unknown and invalid ones. An
+    /// unknown block name is `None`.
+    ///
+    /// Allocation-light: the candidate is the default state's borrowed
+    /// property pairs, each supplied value validated by one exact lookup
+    /// against the combination built so far, never a cloned state. The exact
+    /// lookup is skipped for a complete supplied set already in registry
+    /// order, which hits in one step.
+    pub fn tolerant_state_id(
+        &self,
+        name: &str,
+        properties: &[(&str, &str)],
+    ) -> Option<BlockStateId> {
+        let default = self.default_state(name)?;
+        let default_state = self.state(default)?;
+        if default_state.properties.is_empty() {
+            return Some(default);
+        }
+        if properties.len() == default_state.properties.len()
+            && properties
+                .iter()
+                .zip(default_state.properties.iter())
+                .all(|(supplied, known)| supplied.0 == known.0.as_str())
+            && let Some(id) = self.id_by_properties(name, properties)
+        {
+            return Some(id);
+        }
+        let mut candidate: Vec<(&str, &str)> = default_state
+            .properties
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        for &(key, value) in properties {
+            let Some(slot) = candidate.iter().position(|(known, _)| *known == key) else {
+                continue;
+            };
+            if candidate[slot].1 == value {
+                continue;
+            }
+            let previous = candidate[slot].1;
+            candidate[slot].1 = value;
+            if self.id_by_properties(name, &candidate).is_none() {
+                // Invalid value: keep the value already resolved for this
+                // property (the default, or an earlier valid supplied one).
+                candidate[slot].1 = previous;
+            }
+        }
+        self.id_by_properties(name, &candidate).or(Some(default))
+    }
+
+    /// [`Self::tolerant_state_id`] over a saved modern entry: a bare block
+    /// name, or `{id, properties}`. A non-string property value is an invalid
+    /// value and skips its property; a `properties` that is not a compound
+    /// reads as no properties. An entry with no readable `id` is `None`.
+    pub fn tolerant_state_id_from_nbt(&self, tag: &Tag) -> Option<BlockStateId> {
+        let (name, properties) = match tag {
+            Tag::String(name) => (name.to_string_lossy(), Vec::new()),
+            _ => {
+                let Tag::String(name) = tag.get("id")? else {
+                    return None;
+                };
+                let properties = string_properties(tag, "properties");
+                (name.to_string_lossy(), properties)
+            }
+        };
+        let properties: Vec<(&str, &str)> = properties
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        self.tolerant_state_id(&name, &properties)
     }
 
     /// The values `property` takes on `block`, in `Property.getPossibleValues`
@@ -568,14 +650,9 @@ mod tests {
                 ("id", Tag::String("minecraft:stone".into())),
                 ("extra", Tag::Int(7)),
             ]),
-            // Entries `from_nbt` rejects, which resolve to air.
+            // Entries with no readable modern block id, which resolve to air.
             Tag::compound([("Name", Tag::String("minecraft:stone".into()))]),
             Tag::compound([("id", Tag::Int(1))]),
-            Tag::compound([
-                ("id", Tag::String("test:log".into())),
-                ("properties", Tag::String("axis=y".into())),
-            ]),
-            materialized("test:log", &[("axis", Tag::Int(5))]),
             Tag::String(JavaString(vec![0xd800])),
             Tag::Compound(Compound::new()),
             // An unknown block name.
@@ -601,6 +678,52 @@ mod tests {
         assert_eq!(id(&state("test:door", &[("open", "true")])), 7);
         assert_eq!(id(&state("test:door", &[("facing", "east")])), 6);
         assert_eq!(id(&Tag::String(JavaString(vec![0xd800]))), air);
+        // An invalid value keeps only its own property's default: the valid
+        // `facing` still applies, `open` stays at its default `false`, and
+        // the unknown key is ignored. A non-string value, and a
+        // `properties` that is not a compound, behave the same way.
+        assert_eq!(
+            id(&state(
+                "test:door",
+                &[("facing", "east"), ("open", "bogus"), ("bogus", "x")],
+            )),
+            6
+        );
+        assert_eq!(id(&materialized("test:log", &[("axis", Tag::Int(5))])), 3);
+        assert_eq!(
+            id(&Tag::compound([
+                ("id", Tag::String("test:log".into())),
+                ("properties", Tag::String("axis=y".into())),
+            ])),
+            3
+        );
+    }
+    #[test]
+    fn tolerant_resolution_keeps_valid_siblings_of_invalid_properties() {
+        let registry = registry();
+        // Door states: 5 = north/false (default), 6 = east/false, 7 = north/true.
+        assert_eq!(
+            registry.tolerant_state_id(
+                "test:door",
+                &[("facing", "east"), ("open", "bogus"), ("bogus", "x")],
+            ),
+            Some(BlockStateId(6)),
+        );
+        // A missing property keeps its default while a valid sibling applies.
+        assert_eq!(
+            registry.tolerant_state_id("test:door", &[("open", "true")]),
+            Some(BlockStateId(7)),
+        );
+        // An invalid repeat of a property keeps the earlier valid value.
+        assert_eq!(
+            registry.tolerant_state_id("test:door", &[("facing", "east"), ("facing", "bogus")]),
+            Some(BlockStateId(6)),
+        );
+        assert_eq!(
+            registry.tolerant_state_id("test:log", &[("axis", "bogus")]),
+            Some(BlockStateId(3)),
+        );
+        assert_eq!(registry.tolerant_state_id("test:nope", &[]), None);
     }
     #[test]
     fn saved_cache_is_bounded_and_registry_local_under_concurrency() {
