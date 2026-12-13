@@ -187,6 +187,8 @@ impl Level<'_, NoGame> {
             self.w.world,
             self.w.dimension_type,
             r.position,
+            self.host.overworld_clock,
+            None,
         );
         let mut level = LaneFinalize {
             l: self,

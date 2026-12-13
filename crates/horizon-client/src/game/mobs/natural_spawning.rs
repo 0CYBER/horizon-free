@@ -130,13 +130,21 @@ mod spawn_ticks_tests {
     }
 }
 
-/// `ServerLevel.canSpawnEntitiesInChunk` of `world`: the chunk is loaded.
+/// `ServerLevel.canSpawnEntitiesInChunk`: the chunk is loaded and both its
+/// border corners are inside `border`, as [`SpawnLevel::can_spawn_in_chunk`]
+/// answers it for natural spawning.
 pub(super) fn can_spawn_entities_in_chunk(
     world: &horizon_client::world::World,
+    border: &horizon_client::worldborder::WorldBorder,
     cx: i32,
     cz: i32,
 ) -> bool {
     world.chunks.contains_key(&(cx, cz))
+        && border.contains(f64::from(cx << 4), f64::from(cz << 4))
+        && border.contains(
+            f64::from((cx << 4).wrapping_add(15)),
+            f64::from((cz << 4).wrapping_add(15)),
+        )
 }
 
 /// Natural spawning's candidate chunks (`ChunkMap.collectSpawningChunks`):
@@ -680,6 +688,9 @@ impl LevelHost for NoGame {
 #[cfg_attr(not(feature = "upstream-parallel-mobs"), allow(dead_code))]
 pub(super) struct SpawnHost<'g> {
     pub(super) biome_zoom: BiomeZoom,
+    /// The overworld clock's total (`Level.getOverworldClockTime`), which every
+    /// level's local difficulty is built on, whatever its own clock says.
+    pub(super) overworld_clock: i64,
     pub(super) border: &'g horizon_core::geometry::border::BorderGeometry,
     pub(super) mob_types: &'g HashMap<String, Arc<horizon_client::mobs::MobType>>,
     pub(super) structure_spawns: &'g StructureSpawns,
@@ -1310,6 +1321,7 @@ impl<'a> Game<'a> {
         let data = self.finalize_spawn_data();
         SpawnHost {
             biome_zoom: self.streaming.biome_zoom,
+            overworld_clock: self.named_clock_time("minecraft:overworld"),
             border: self.border.geometry(),
             mob_types: self.res.mob_types(),
             structure_spawns: &self.structure_spawns,

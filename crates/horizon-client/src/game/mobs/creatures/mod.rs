@@ -1272,7 +1272,68 @@ impl Game<'_> {
     }
     /// `ServerLevel.getCurrentDifficultyAt` in the level in place.
     pub(super) fn local_difficulty(&self, at: [f64; 3]) -> spawning::LocalDifficulty {
-        local_difficulty_in(&self.world, self.dimension_type(), at)
+        let dimension = self.dimension_type();
+        local_difficulty_in(
+            &self.world,
+            dimension,
+            at,
+            self.named_clock_time("minecraft:overworld"),
+            self.moon_brightness_at(&self.world, self.dim, at),
+        )
+    }
+    /// `ServerLevel.getMoonBrightness(at)` in `world` of the level `dimension`: the
+    /// `visual/moon_phase` environment attribute sampled at `at` (a timeline
+    /// track reads the clock it names, a biome layer the biome stored there),
+    /// through `MOON_BRIGHTNESS_PER_PHASE`. None where the chunk at `at` is
+    /// not loaded, matching the difficulty's own gate. The environment is the
+    /// level's own (a custom level's registered one, not the Overworld's for
+    /// want of a dimension-type table) and the biome is read through the
+    /// world's biome table, whose ids the chunks store.
+    pub(in crate::game) fn moon_brightness_at(
+        &self,
+        world: &horizon_client::world::World,
+        dimension: Dim,
+        at: [f64; 3],
+    ) -> Option<f32> {
+        use horizon_world::dimension_type::MOON_BRIGHTNESS_PER_PHASE;
+        use horizon_world::environment_attributes::Value;
+        let (x, y, z) = (
+            at[0].floor() as i32,
+            at[1].floor() as i32,
+            at[2].floor() as i32,
+        );
+        let chunk = world.chunks.get(&(x >> 4, z >> 4))?;
+        let info = world_biomes!(self).get(chunk.biome(x, y, z));
+        let (environment, _, _) = self.level_environment_in(world, dimension);
+        let attributes = environment.biome(&info.name).unwrap_or(&info.attributes);
+        let weather = if std::ptr::eq(world, &self.world) {
+            self.weather_levels(1.0)
+        } else {
+            (0.0, 0.0)
+        };
+        let value = environment.value_at(
+            "visual/moon_phase",
+            &|name: &str| self.named_clock_time(name),
+            weather,
+            Some(attributes),
+            Some(attributes),
+        )?;
+        // `MoonPhase.index` of the sampled name, `FULL_MOON` (0) for the
+        // attribute's default and anything unrecognized.
+        let phase = match &value {
+            Value::Other(name) => match name.as_str() {
+                Some("waning_gibbous") => 1,
+                Some("third_quarter") => 2,
+                Some("waning_crescent") => 3,
+                Some("new_moon") => 4,
+                Some("waxing_crescent") => 5,
+                Some("first_quarter") => 6,
+                Some("waxing_gibbous") => 7,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        Some(MOON_BRIGHTNESS_PER_PHASE[phase])
     }
     /// Generation's animals for the chunks generated since, once lit: chunk
     /// generation places them whether the level ticks or not.
@@ -11641,12 +11702,20 @@ mod loaded_mob_arrow_permission_tests {
 #[cfg(test)]
 mod h169_glide_travel_tests;
 
-/// `ServerLevel.getCurrentDifficultyAt` in `world`: the difficulty, the level's clock, and
-/// the inhabited time and moon of the chunk at `at` (both 0 when it isn't loaded).
+/// `ServerLevel.getCurrentDifficultyAt` in `world`: the difficulty, the
+/// overworld clock's `clock_total` (`Level.getOverworldClockTime`, shared by
+/// every level as in vanilla, not this level's own `day_time`), and the
+/// inhabited time and moon of the chunk at `at` (both 0 when it isn't
+/// loaded). `moon` is the sampled `visual/moon_phase` brightness
+/// (`ServerLevel.getMoonBrightness`) where the caller could sample it; a lane
+/// without the game passes None and the dimension's moon timeline at the
+/// overworld clock answers instead.
 pub(in crate::game) fn local_difficulty_in(
     world: &horizon_client::world::World,
     dimension: &horizon_world::dimension_type::DimensionFacts,
     at: [f64; 3],
+    clock_total: i64,
+    moon: Option<f32>,
 ) -> spawning::LocalDifficulty {
     use horizon_world::food::Difficulty;
     let base = match world.health_rules.difficulty {
@@ -11659,12 +11728,12 @@ pub(in crate::game) fn local_difficulty_in(
     let (inhabited, moon) = if world.chunks.contains_key(&key) {
         (
             world.inhabited.get(&key).copied().unwrap_or(0),
-            dimension.moon_brightness(world.day_time),
+            moon.unwrap_or_else(|| dimension.moon_brightness(clock_total)),
         )
     } else {
         (0, 0.0)
     };
-    spawning::LocalDifficulty::new(base, world.day_time, inhabited, moon)
+    spawning::LocalDifficulty::new(base, clock_total, inhabited, moon)
 }
 #[cfg(test)]
 #[path = "../../entities/tests/leash_without_item_criterion_tests.rs"]

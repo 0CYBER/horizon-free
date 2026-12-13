@@ -88,3 +88,85 @@ fn the_nether_and_the_end_keep_a_full_moon_whatever_the_overworld_clock_says() {
         "the Nether and the End have no moon timeline:\n{wrong:#?}"
     );
 }
+
+/// `getCurrentDifficultyAt` builds its difficulty on the server-wide overworld
+/// clock (`getOverworldClockTime`), not the level's own clock: long overworld
+/// play raises the global scale in the End even though the End clock sits at
+/// its own small total.
+#[test]
+#[ignore = "daily"]
+fn local_difficulty_in_the_end_runs_on_the_overworld_clock() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.build_registries();
+    game.world.health_rules.difficulty = Difficulty::Normal;
+    let at = [8.5, 100.0, 8.5];
+    game.world.day_time = 400_000;
+    game.enter_level(Dim::End).unwrap();
+    assert_eq!(game.command_clock_time("minecraft:overworld"), 400_000);
+    // The End's own clock is near zero, and its moon is full (no moon
+    // timeline there), so only the overworld total can move the scale.
+    game.world.day_time = 100;
+    game.world.chunks.insert(
+        (0, 0),
+        std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+    );
+    assert_eq!(
+        game.local_difficulty(at).effective,
+        effective(400_000, 1.0),
+        "the global scale follows the overworld clock into the End"
+    );
+}
+
+/// A custom level whose dimension type has no timelines keeps its own moon: the
+/// world's biome stored in the chunk sets `visual/moon_phase`, read through the
+/// world's biome table in the level's registered environment. At the overworld
+/// clock 48000 the Overworld timeline would give a third quarter, and no moon
+/// at all would give a full moon; the biome's new moon gives none.
+#[test]
+#[ignore = "daily"]
+fn a_custom_levels_biome_sets_its_moon() {
+    let previous_extra = Dim::snapshot_extras();
+    Dim::add_extra("test:moonless_pocket");
+    horizon_client::environment::Environment::set_level_attributes(vec![(
+        "test:moonless_pocket".to_owned(),
+        serde_json::json!({"timelines": []}),
+    )]);
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.build_registries();
+    game.world.health_rules.difficulty = Difficulty::Normal;
+    let at = [8.5, 100.0, 8.5];
+    let biome_file =
+        serde_json::json!({"attributes": {"minecraft:visual/moon_phase": "new_moon"}});
+    let biomes = game
+        .res
+        .biomes()
+        .with_packs([("test:moonless", &biome_file)]);
+    let moonless = biomes.id("test:moonless");
+    game.world_biomes = Some(std::sync::Arc::new(biomes));
+    game.world_biomes_base = game.world_biomes.clone();
+    game.world.chunks.mutate_chunk((0, 0), |chunk| {
+        let chunk = std::sync::Arc::make_mut(chunk);
+        let qy = (100 - chunk.min_y()) >> 2;
+        chunk.set_biome_cell(8 >> 2, qy, 8 >> 2, moonless);
+    });
+    assert_eq!(
+        game.world
+            .chunks
+            .get(&(0, 0))
+            .map(|chunk| chunk.biome(8, 100, 8)),
+        Some(moonless),
+        "the chunk stores the world biome's id"
+    );
+    game.dim = Dim::from_id("test:moonless_pocket");
+    game.world.day_time = 48_000;
+    let got = game.local_difficulty(at).effective;
+    horizon_client::environment::Environment::set_level_attributes(Vec::new());
+    Dim::restore_extras(previous_extra);
+    assert_eq!(
+        got,
+        effective(48_000, 0.0),
+        "the custom biome's new moon, not the overworld timeline's third quarter"
+    );
+}

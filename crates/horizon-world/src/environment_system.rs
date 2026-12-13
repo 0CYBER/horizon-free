@@ -155,6 +155,20 @@ impl Builder {
         self
     }
 
+    /// A biome layer for one attribute, whether or not a loaded biome sets it: a world's
+    /// biome can set an attribute no loaded biome does (a data pack's `visual/moon_phase`),
+    /// and a positional read of that biome's map needs the layer to apply it through.
+    pub fn biome_layer_for(&mut self, attribute: &'static Attribute) -> &mut Self {
+        let has_biome_layer = self
+            .layers
+            .get(attribute.id)
+            .is_some_and(|(_, layers)| layers.iter().any(|l| matches!(l, Layer::Biome)));
+        if !has_biome_layer {
+            self.push(attribute, Layer::Biome);
+        }
+        self
+    }
+
     /// `EnvironmentAttributeSystem.Builder.addTimelineLayer`: a time-based layer per track
     /// (`Timeline.createTrackSampler`), reading the timeline's clock.
     pub fn timeline_layer(&mut self, timeline: &Timeline) -> &mut Self {
