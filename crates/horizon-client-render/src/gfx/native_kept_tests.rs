@@ -350,7 +350,8 @@ fn frame_events_move_the_epochs_they_reset() {
     let hud = crate::hud::HudBatch::scratch([4, 4]);
     let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
     let mut native =
-        super::super::NativeFrame::new(&device, None, Vec::new(), Default::default(), None, false);
+        super::super::NativeFrame::new(&device, None, Vec::new(), Default::default(), None, false)
+            .unwrap();
     native.epochs = Some(Epochs::new(Some(64)));
     let mut next = |frame: &crate::gfx::Frame, size, hdr| epochs_of(&mut native, frame, size, hdr);
     assert_eq!(next(&frame, [4, 4], false), [1, 1, REASON_LOAD]);
@@ -375,6 +376,7 @@ fn frame_events_move_the_epochs_they_reset() {
     // teleport across it still resets.
     let new = || {
         super::super::NativeFrame::new(&device, None, Vec::new(), Default::default(), None, false)
+            .unwrap()
     };
     let mut rebuilt = new();
     rebuilt.carry(&mut native);
@@ -571,7 +573,8 @@ impl Chain {
             Default::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let inputs = horizon_shader_api::Frame {
             headroom: 1.0,
             ..Default::default()
@@ -1551,7 +1554,8 @@ fn a_reload_never_holds_two_stores() {
         return;
     }
     let frame =
-        super::super::NativeFrame::new(&device, None, Vec::new(), Default::default(), None, false);
+        super::super::NativeFrame::new(&device, None, Vec::new(), Default::default(), None, false)
+            .unwrap();
     let build = |resources: &str, colour: &str| {
         let pass = format!("fn post(input: PostInput) -> vec4<f32> {{ return {colour}; }}\n");
         let report = report(

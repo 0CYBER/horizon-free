@@ -193,7 +193,8 @@ fn a_pack_reads_the_light_source_tier_the_engine_s_look_reads() {
         Default::default(),
         None,
         false,
-    );
+    )
+    .unwrap();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
@@ -607,7 +608,8 @@ fn an_entity_s_surface_is_present_where_its_depth_is() {
             Default::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -858,7 +860,8 @@ fn engine_coverage_discards_before_the_entity_stage_runs() {
         Default::default(),
         None,
         false,
-    );
+    )
+    .unwrap();
     let make_atlas = |alpha: u8| {
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: None,

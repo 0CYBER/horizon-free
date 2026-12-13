@@ -347,7 +347,8 @@ fn material_module(
         Default::default(),
         None,
         false,
-    );
+    )
+    .unwrap();
     pack_frame(queue, &frame, globals, &lightmap, rows);
     let n = sprites.len() as u32;
     let texels: Vec<u8> = sprites
@@ -898,7 +899,8 @@ fn the_look_packs_entity_stage_draws_horizons_entities() {
             Default::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         pack_frame(&queue, &frame, &globals, &lightmap, rows);
         let mut atlas: Vec<u8> = TEXELS
             .iter()
@@ -1004,7 +1006,8 @@ fn the_look_packs_tone_curve_builds_in_the_renderer() {
             Default::default(),
             None,
             false,
-        );
+        )
+        .unwrap();
         let format = wgpu::TextureFormat::Rgba16Float;
         let built = super::native_post::NativePost::new(
             &device,

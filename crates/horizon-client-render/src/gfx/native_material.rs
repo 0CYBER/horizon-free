@@ -827,224 +827,235 @@ impl NativeMaterial {
             constants.push(("horizon_displace_cells", f64::from(d.cells)));
             constants.push(("horizon_displace_steps", f64::from(u8::from(d.steps))));
         }
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(&super::dx12_compiler::module_label(&stage.label)),
-            source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
-        });
-        let layout = |flat: Option<&wgpu::BindGroupLayout>| {
-            let mut groups: [Option<&wgpu::BindGroupLayout>; GROUP as usize + 1] =
-                Default::default();
-            groups[0] = Some(shape.globals);
-            groups[1] = flat;
-            groups[super::looks::GROUP as usize] = shape.looks;
-            groups[GROUP as usize] = Some(frame_group);
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Native shader pack terrain"),
-                bind_group_layouts: &groups,
-                ..Default::default()
-            })
-        };
-        let instance_attributes = wgpu::vertex_attr_array![5=>Float32x4];
-        let vertices = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<super::TerrainVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &super::TERRAIN_ATTRIBUTES,
-        };
-        let instances = wgpu::VertexBufferLayout {
-            array_stride: 16,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &instance_attributes,
-        };
-        // As the renderer's terrain pipelines (gfx.rs): back faces culled, reversed depth.
-        let staged = vertex;
-        let pipeline = |layout: &wgpu::PipelineLayout,
-                        vertex: &str,
-                        buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
-                        fragment: &str,
-                        blend: Option<wgpu::BlendState>,
-                        samples: u32,
-                        depth: Depth| {
-            let mut constants = constants.clone();
-            if staged {
-                let translucent = fragment == "horizon_material_fs_translucent";
-                constants.push((
-                    "horizon_material_translucent",
-                    f64::from(u8::from(translucent)),
-                ));
-            }
-            let options = wgpu::PipelineCompilationOptions {
-                constants: &constants,
-                ..Default::default()
-            };
-            // The pre-pass draws into the same targets, writing none of them.
-            let writes = if fragment.starts_with("horizon_material_fs_depth") {
-                wgpu::ColorWrites::empty()
-            } else {
-                wgpu::ColorWrites::ALL
-            };
-            let solid_targets = [
-                Some(wgpu::ColorTargetState {
-                    format: shape.format,
-                    blend,
-                    write_mask: writes,
-                }),
-                Some(wgpu::ColorTargetState {
-                    format: SURFACE_FORMAT,
-                    blend: None,
-                    write_mask: writes,
-                }),
-            ];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(&stage.label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some(vertex),
-                    compilation_options: options.clone(),
-                    buffers,
-                },
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: Some(wgpu::Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(depth == Depth::Write),
-                    depth_compare: Some(match depth {
-                        Depth::Write => wgpu::CompareFunction::GreaterEqual,
-                        Depth::Equal => wgpu::CompareFunction::Equal,
-                    }),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: super::msaa::state(samples),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(fragment),
-                    compilation_options: options,
-                    targets: if fragment != "horizon_material_fs_translucent" && writes_surface {
-                        &solid_targets
+        let (solid, translucent, flat, msaa, displaced, depth) =
+            super::native_pack::checked(device, || {
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(&super::dx12_compiler::module_label(&stage.label)),
+                    source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
+                });
+                let layout = |flat: Option<&wgpu::BindGroupLayout>| {
+                    let mut groups: [Option<&wgpu::BindGroupLayout>; GROUP as usize + 1] =
+                        Default::default();
+                    groups[0] = Some(shape.globals);
+                    groups[1] = flat;
+                    groups[super::looks::GROUP as usize] = shape.looks;
+                    groups[GROUP as usize] = Some(frame_group);
+                    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("Native shader pack terrain"),
+                        bind_group_layouts: &groups,
+                        ..Default::default()
+                    })
+                };
+                let instance_attributes = wgpu::vertex_attr_array![5=>Float32x4];
+                let vertices = wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<super::TerrainVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &super::TERRAIN_ATTRIBUTES,
+                };
+                let instances = wgpu::VertexBufferLayout {
+                    array_stride: 16,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &instance_attributes,
+                };
+                // As the renderer's terrain pipelines (gfx.rs): back faces culled, reversed depth.
+                let staged = vertex;
+                let pipeline = |layout: &wgpu::PipelineLayout,
+                                vertex: &str,
+                                buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+                                fragment: &str,
+                                blend: Option<wgpu::BlendState>,
+                                samples: u32,
+                                depth: Depth| {
+                    let mut constants = constants.clone();
+                    if staged {
+                        let translucent = fragment == "horizon_material_fs_translucent";
+                        constants.push((
+                            "horizon_material_translucent",
+                            f64::from(u8::from(translucent)),
+                        ));
+                    }
+                    let options = wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    };
+                    // The pre-pass draws into the same targets, writing none of them.
+                    let writes = if fragment.starts_with("horizon_material_fs_depth") {
+                        wgpu::ColorWrites::empty()
                     } else {
-                        &solid_targets[..1]
-                    },
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
-        let instanced = layout(None);
-        let buffers = [Some(vertices.clone()), Some(instances.clone())];
-        // With flat draws' page groups the solid draws read the page themselves
-        // (`SECTION_CORNER`), in either layout of the solid quads, as the renderer's do.
-        let paged = shape.flat.map(|group| layout(Some(group)));
-        let origins = [None, Some(instances)];
-        // The solid draws' pipeline, single-sampled or 4x MSAA's (`horizon_material_fs_msaa`).
-        // Under `coverage = engine`, the solid draws go through a depth pre-pass
-        // (`DepthPipelines`) and test equal to it after.
-        let prepass = !pack;
-        let shaded = if prepass { Depth::Equal } else { Depth::Write };
-        let solid_with = |fragment: &str, samples: u32, depth: Depth| match &paged {
-            Some(paged) => pipeline(
-                paged,
-                "horizon_material_vs_section",
-                &origins,
-                fragment,
-                None,
-                samples,
-                depth,
-            ),
-            None => pipeline(
-                &instanced,
-                "horizon_material_vs",
-                &buffers,
-                fragment,
-                None,
-                samples,
-                depth,
-            ),
-        };
-        let flat_with =
-            |layout: &wgpu::PipelineLayout, fragment: &str, samples: u32, depth: Depth| {
-                pipeline(
-                    layout,
-                    "horizon_material_vs_section_flat",
-                    &[],
-                    fragment,
-                    None,
-                    samples,
-                    depth,
-                )
-            };
-        let solid = solid_with("horizon_material_fs_solid", 1, shaded);
-        let translucent = pipeline(
-            &instanced,
-            "horizon_material_vs",
-            &buffers,
-            "horizon_material_fs_translucent",
-            blend,
-            1,
-            Depth::Write,
-        );
-        let flat = paged.as_ref().map(|layout| {
-            let buffers = [Some(vertices.clone())];
-            (
-                flat_with(layout, "horizon_material_fs_solid", 1, shaded),
-                pipeline(
-                    layout,
-                    "horizon_material_vs_flat",
+                        wgpu::ColorWrites::ALL
+                    };
+                    let solid_targets = [
+                        Some(wgpu::ColorTargetState {
+                            format: shape.format,
+                            blend,
+                            write_mask: writes,
+                        }),
+                        Some(wgpu::ColorTargetState {
+                            format: SURFACE_FORMAT,
+                            blend: None,
+                            write_mask: writes,
+                        }),
+                    ];
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some(&stage.label),
+                        layout: Some(layout),
+                        vertex: wgpu::VertexState {
+                            module: &module,
+                            entry_point: Some(vertex),
+                            compilation_options: options.clone(),
+                            buffers,
+                        },
+                        primitive: wgpu::PrimitiveState {
+                            cull_mode: Some(wgpu::Face::Back),
+                            ..Default::default()
+                        },
+                        depth_stencil: Some(wgpu::DepthStencilState {
+                            format: wgpu::TextureFormat::Depth32Float,
+                            depth_write_enabled: Some(depth == Depth::Write),
+                            depth_compare: Some(match depth {
+                                Depth::Write => wgpu::CompareFunction::GreaterEqual,
+                                Depth::Equal => wgpu::CompareFunction::Equal,
+                            }),
+                            stencil: Default::default(),
+                            bias: Default::default(),
+                        }),
+                        multisample: super::msaa::state(samples),
+                        fragment: Some(wgpu::FragmentState {
+                            module: &module,
+                            entry_point: Some(fragment),
+                            compilation_options: options,
+                            targets: if fragment != "horizon_material_fs_translucent"
+                                && writes_surface
+                            {
+                                &solid_targets
+                            } else {
+                                &solid_targets[..1]
+                            },
+                        }),
+                        multiview_mask: None,
+                        cache: None,
+                    })
+                };
+                let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
+                let instanced = layout(None);
+                let buffers = [Some(vertices.clone()), Some(instances.clone())];
+                // With flat draws' page groups the solid draws read the page themselves
+                // (`SECTION_CORNER`), in either layout of the solid quads, as the renderer's do.
+                let paged = shape.flat.map(|group| layout(Some(group)));
+                let origins = [None, Some(instances)];
+                // The solid draws' pipeline, single-sampled or 4x MSAA's (`horizon_material_fs_msaa`).
+                // Under `coverage = engine`, the solid draws go through a depth pre-pass
+                // (`DepthPipelines`) and test equal to it after.
+                let prepass = !pack;
+                let shaded = if prepass { Depth::Equal } else { Depth::Write };
+                let solid_with = |fragment: &str, samples: u32, depth: Depth| match &paged {
+                    Some(paged) => pipeline(
+                        paged,
+                        "horizon_material_vs_section",
+                        &origins,
+                        fragment,
+                        None,
+                        samples,
+                        depth,
+                    ),
+                    None => pipeline(
+                        &instanced,
+                        "horizon_material_vs",
+                        &buffers,
+                        fragment,
+                        None,
+                        samples,
+                        depth,
+                    ),
+                };
+                let flat_with =
+                    |layout: &wgpu::PipelineLayout, fragment: &str, samples: u32, depth: Depth| {
+                        pipeline(
+                            layout,
+                            "horizon_material_vs_section_flat",
+                            &[],
+                            fragment,
+                            None,
+                            samples,
+                            depth,
+                        )
+                    };
+                let solid = solid_with("horizon_material_fs_solid", 1, shaded);
+                let translucent = pipeline(
+                    &instanced,
+                    "horizon_material_vs",
                     &buffers,
                     "horizon_material_fs_translucent",
                     blend,
                     1,
                     Depth::Write,
-                ),
-            )
-        });
-        // A driver that refuses them costs the pack 4x MSAA, not its load.
-        let msaa_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let msaa_internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let samples = super::msaa::SAMPLES;
-        let msaa_with = |fragment: &str, depth: Depth| {
-            let solid = solid_with(fragment, samples, depth);
-            let flat = (paged.as_ref()).map(|layout| flat_with(layout, fragment, samples, depth));
-            (solid, flat)
-        };
-        let msaa = (shape.msaa && displaced.is_none()).then(|| {
-            let colour = msaa_with("horizon_material_fs_msaa", shaded);
-            let depth = prepass.then(|| msaa_with("horizon_material_fs_depth_msaa", Depth::Write));
-            (colour, depth)
-        });
-        let msaa_internal = pollster::block_on(msaa_internal.pop());
-        let msaa = match msaa_internal.or(pollster::block_on(msaa_scope.pop())) {
-            Some(e) => {
-                log::warn!(
-                    "{}: no 4x MSAA pipelines, it draws single-sampled ({e})",
-                    stage.file
                 );
-                None
-            }
-            None => msaa,
-        };
-        let (msaa, msaa_depth) = msaa.map_or((None, None), |(shaded, depth)| (Some(shaded), depth));
-        // The grid's corners come from its group 1, not from vertex buffers.
-        let displaced = displaced.map(|d| {
-            pipeline(
-                &layout(Some(d.layout)),
-                "horizon_material_vs_displaced",
-                &[],
-                "horizon_material_fs_displaced",
-                None,
-                1,
-                Depth::Write,
-            )
-        });
-        let depth = prepass.then(|| DepthPipelines {
-            solid: solid_with("horizon_material_fs_depth", 1, Depth::Write),
-            flat: (paged.as_ref())
-                .map(|layout| flat_with(layout, "horizon_material_fs_depth", 1, Depth::Write)),
-            msaa: msaa_depth,
-        });
+                let flat = paged.as_ref().map(|layout| {
+                    let buffers = [Some(vertices.clone())];
+                    (
+                        flat_with(layout, "horizon_material_fs_solid", 1, shaded),
+                        pipeline(
+                            layout,
+                            "horizon_material_vs_flat",
+                            &buffers,
+                            "horizon_material_fs_translucent",
+                            blend,
+                            1,
+                            Depth::Write,
+                        ),
+                    )
+                });
+                // A driver that refuses them costs the pack 4x MSAA, not its load.
+                let msaa_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let msaa_internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+                let samples = super::msaa::SAMPLES;
+                let msaa_with = |fragment: &str, depth: Depth| {
+                    let solid = solid_with(fragment, samples, depth);
+                    let flat =
+                        (paged.as_ref()).map(|layout| flat_with(layout, fragment, samples, depth));
+                    (solid, flat)
+                };
+                let msaa = (shape.msaa && displaced.is_none()).then(|| {
+                    let colour = msaa_with("horizon_material_fs_msaa", shaded);
+                    let depth =
+                        prepass.then(|| msaa_with("horizon_material_fs_depth_msaa", Depth::Write));
+                    (colour, depth)
+                });
+                let msaa_internal = pollster::block_on(msaa_internal.pop());
+                let msaa = match msaa_internal.or(pollster::block_on(msaa_scope.pop())) {
+                    Some(e) => {
+                        log::warn!(
+                            "{}: no 4x MSAA pipelines, it draws single-sampled ({e})",
+                            stage.file
+                        );
+                        None
+                    }
+                    None => msaa,
+                };
+                let (msaa, msaa_depth) =
+                    msaa.map_or((None, None), |(shaded, depth)| (Some(shaded), depth));
+                // The grid's corners come from its group 1, not from vertex buffers.
+                let displaced = displaced.map(|d| {
+                    pipeline(
+                        &layout(Some(d.layout)),
+                        "horizon_material_vs_displaced",
+                        &[],
+                        "horizon_material_fs_displaced",
+                        None,
+                        1,
+                        Depth::Write,
+                    )
+                });
+                let depth = prepass.then(|| DepthPipelines {
+                    solid: solid_with("horizon_material_fs_depth", 1, Depth::Write),
+                    flat: (paged.as_ref()).map(|layout| {
+                        flat_with(layout, "horizon_material_fs_depth", 1, Depth::Write)
+                    }),
+                    msaa: msaa_depth,
+                });
+                (solid, translucent, flat, msaa, displaced, depth)
+            })
+            .map_err(|e| format!("{}: {e}", stage.file))?;
         Ok(MaterialPipelines {
             solid,
             translucent,
@@ -2075,7 +2086,8 @@ struct TestOut {{
             Default::default(),
             None,
             true,
-        );
+        )
+        .unwrap();
         frame.full_lightmap = super::super::native_post::full_lightmap(&lightmap);
         let hud = crate::hud::HudBatch::scratch([4, 4]);
         let renderer = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
