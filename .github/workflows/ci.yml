@@ -226,6 +226,18 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || github.event.before || '' }}
         run: python3 tools/ci/nested_locks.py ${BASE:+--base "$BASE"}
+      # Validate contributed records, not only the checker's synthetic test fixtures. Unchanged old records keep
+      # their historical meaning; dispatch/new-branch runs without a base check history without carrying it to HEAD.
+      - name: Scoped review records match the candidate
+        if: steps.queued.outputs.tested != 'true'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || github.event.before || '' }}
+        run: |
+          if [ -n "$BASE" ] && [ "${BASE//0/}" != '' ]; then
+            python3 tools/check_security_review.py --base "$BASE" --against HEAD
+          else
+            python3 tools/check_security_review.py --all
+          fi
       # One module per process, on every core: in one process the suite took ~2 minutes.
       - name: Test offline research tooling
         if: steps.queued.outputs.tested != 'true'

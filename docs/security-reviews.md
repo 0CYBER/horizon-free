@@ -28,6 +28,37 @@ does not run the reviewed scripts or contact game services.
 If objects are missing in a shallow checkout, fetch the recorded commit first.
 Neither command authenticates the reviewer or validates their conclusions.
 
+## Contribution checks
+
+`tools/pr_ready.py` and CI's `verify-tree` job explicitly check records added or
+modified by the contribution, using committed record and source objects:
+
+```sh
+python3 tools/check_security_review.py --base BASE_COMMIT --against HEAD --worktree
+```
+
+`--base` compares that exact commit with the candidate (`--against`, default
+`HEAD`); `pr_ready` supplies the branch's merge base. Added and modified JSON
+records, including rename destinations, must match their recorded source commit
+and the candidate's source bytes and modes. The source commit may precede the
+candidate when those bytes and modes are unchanged. Missing Git objects fail
+the check; prepare them explicitly rather than fetching through the checker.
+
+`--worktree` also rejects uncommitted review records (including new untracked
+records) and uncommitted source named by selected records. Commit these changes
+before checking them; a pass on committed objects does not validate dirty edits.
+Other source changes do not require a record under this check.
+
+Unchanged records remain historical evidence and are not compared with today's
+source. Deleting a record does not assert a new review. Without an event base,
+CI uses `--all` to validate all committed records against their own source
+commits, without transferring old conclusions to `HEAD`.
+
+The existing required `verify` aggregates `verify-tree`; this change adds record
+validation to that path. It does not authenticate review execution, require a
+record for every code change, or protect the workflow itself from modification.
+Those policies and a remote merge-rejection test need maintainer ownership.
+
 ## Record format
 
 - `schema_version`: `1`.

@@ -7,7 +7,9 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -64,6 +66,27 @@ class GitChangedPathsTests(unittest.TestCase):
     def commit(self):
         self.git("add", ".")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "base")
+
+    def test_review_step_runs_checker_and_rejects_uncommitted_then_invalid_records(self):
+        self.write("source.rs", "fn fixture() {}\n")
+        checker = pr_ready.__file__.replace("pr_ready.py", "check_security_review.py")
+        self.write("tools/check_security_review.py", Path(checker).read_text(encoding="utf-8"))
+        self.commit()
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write("docs/security-reviews/invalid.json", "{}\n")
+        steps = pr_ready.plan(args(quick=True), "unrelated-moving-ref", {"docs/security-reviews/invalid.json"},
+                              {}, set(), {}, review_base=base)
+        step = next(step for step in steps if step.name == "Scoped review records")
+        self.assertEqual(step.where, "here")
+        self.assertIsNone(step.skip)
+        for committed, message in ((False, "uncommitted review records"), (True, "expected fields")):
+            with self.subTest(committed=committed):
+                if committed:
+                    self.commit()
+                command = [sys.executable, *shlex.split(step.command)[1:]]
+                result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
 
     @unittest.skipUnless(os.name == "posix", "requires POSIX symlinks and FIFO")
     def test_revision_snapshot_never_reads_symlink_targets_or_nonregular_files(self):

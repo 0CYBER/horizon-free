@@ -3,6 +3,8 @@
 
     python3 tools/check_security_review.py docs/security-reviews/*.json
     python3 tools/check_security_review.py docs/security-reviews/*.json --against HEAD
+    python3 tools/check_security_review.py --base BASE --against HEAD --worktree
+    python3 tools/check_security_review.py --all
 """
 import argparse
 import datetime
@@ -15,6 +17,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+RECORDS = "docs/security-reviews/"
 
 
 def fields(value, expected, where):
@@ -115,12 +118,59 @@ def verify(document, root=ROOT, against=None):
     return len(entries)
 
 
+def revision(root, value):
+    return git(root, "rev-parse", "--verify", "--end-of-options", f"{value}^{{commit}}").strip().decode("ascii")
+
+
+def check_committed(root, base=None, against="HEAD", worktree=False):
+    """Check candidate records from Git objects; an absent base checks history only."""
+    target = revision(root, against)
+    if worktree:
+        if target != revision(root, "HEAD"):
+            raise ValueError("--worktree requires the candidate to be HEAD")
+        dirty = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", RECORDS)
+        # Status -z includes both paths of a rename; either JSON name needs committing.
+        if any(name.endswith(b".json") for name in dirty.split(b"\0")):
+            raise ValueError("uncommitted review records; commit them before checking the candidate")
+    if base is None:
+        names = git(root, "ls-tree", "-r", "--name-only", "-z", target, "--", RECORDS)
+    else:
+        names = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                    "--name-only", "--diff-filter=ACMT", "-z", revision(root, base), target, "--", RECORDS)
+    paths = [name.decode("utf-8") for name in names.split(b"\0") if name.endswith(b".json")]
+    for path in paths:
+        _, data = source(root, target, path)
+        document = json.loads(data.decode("utf-8"))
+        count = verify(document, root, against=target if base is not None else None)
+        if worktree and git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--",
+                            *(entry["path"] for entry in document["files"])):
+            raise ValueError(f"{path}: uncommitted reviewed source; commit it before checking the candidate")
+        print(f"{path}: {count} scoped record(s) match source; whole-file security remains pending")
+    scope = "changed candidate" if base is not None else "historical"
+    print(f"{len(paths)} {scope} review record(s) checked at {target}; no review execution is attested")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("records", type=Path, nargs="+")
+    parser.add_argument("records", type=Path, nargs="*")
     parser.add_argument("--against", help="also reject changed source bytes or modes at this Git revision")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--base", help="check records added or modified between this exact commit and --against (default HEAD)")
+    selection.add_argument("--all", action="store_true", help="check all committed records as historical evidence at HEAD")
+    parser.add_argument("--worktree", action="store_true", help="with --base, reject uncommitted records and selected reviewed source")
     args = parser.parse_args(argv)
+    if args.records and (args.base is not None or args.all):
+        parser.error("explicit records cannot be combined with --base or --all")
+    if not args.records and args.base is None and not args.all:
+        parser.error("provide records, --base, or --all")
+    if args.worktree and args.base is None:
+        parser.error("--worktree requires --base")
+    if args.all and args.against is not None:
+        parser.error("--all checks historical evidence, not --against")
     try:
+        if args.base is not None or args.all:
+            check_committed(ROOT, args.base, args.against or "HEAD", args.worktree)
+            return 0
         for record in args.records:
             count = verify(json.loads(record.read_text(encoding="utf-8")), against=args.against)
             print(f"{record}: {count} scoped record(s) match source; whole-file security remains pending")

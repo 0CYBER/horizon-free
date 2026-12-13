@@ -11,6 +11,10 @@ import unittest
 
 from tools import check_security_review as review
 
+BASH = shutil.which("bash")
+POSIX_BASH = BASH is not None and not (
+    os.name == "nt" and os.path.basename(os.path.dirname(os.path.normcase(BASH))) in ("system32", "windowsapps"))
+
 
 class ScopedReviewTests(unittest.TestCase):
     def setUp(self):
@@ -40,6 +44,162 @@ class ScopedReviewTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, env=self.env, check=True,
                               capture_output=True, text=True).stdout
+
+    def commit_record(self, document=None, path="docs/security-reviews/new.json"):
+        record = self.root / path
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps(self.record if document is None else document), encoding="utf-8")
+        self.git("add", path)
+        self.git("commit", "-qm", "record fixture")
+        return self.git("rev-parse", "HEAD").strip()
+
+    def cli(self, *arguments):
+        checker = self.root / "tools/check_security_review.py"
+        checker.parent.mkdir(exist_ok=True)
+        shutil.copyfile(review.__file__, checker)
+        return subprocess.run([sys.executable, str(checker), *arguments], cwd=self.root,
+                              env=self.env, capture_output=True, text=True)
+
+    def test_added_record_uses_committed_candidate_and_earlier_matching_source(self):
+        candidate = self.commit_record()
+        result = self.cli("--base", self.commit, "--worktree")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 changed candidate review record(s)", result.stdout)
+        self.assertIn(candidate, result.stdout)
+        # An unstaged invalid JSON cannot replace the immutable record checked by CI.
+        (self.root / "docs/security-reviews/new.json").write_text("not JSON", encoding="utf-8")
+        result = self.cli("--base", self.commit)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_added_candidate_records_fail_the_cli(self):
+        for invalid, message in (({}, "expected fields"),
+                                 (dict(self.record, source_commit="0" * 40), "Git object unavailable")):
+            with self.subTest(message=message):
+                self.commit_record(invalid)
+                result = self.cli("--base", self.commit)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+        invalid = copy.deepcopy(self.record)
+        invalid["files"][0]["sha256"] = "0" * 64
+        self.commit_record(invalid)
+        result = self.cli("--base", self.commit)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SHA-256 differs", result.stderr)
+
+    def test_changed_candidate_source_bytes_or_mode_fail(self):
+        self.commit_record()
+        self.git("update-index", "--chmod=+x", "source.rs")
+        self.git("commit", "-qm", "mode change")
+        result = self.cli("--base", self.commit)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("changed at", result.stderr)
+        (self.root / "source.rs").write_bytes(b"fn different() {}\n")
+        self.git("add", "source.rs")
+        self.git("update-index", "--chmod=-x", "source.rs")
+        self.git("commit", "-qm", "bytes change")
+        result = self.cli("--base", self.commit)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("changed at", result.stderr)
+
+    def test_unchanged_historical_records_survive_source_changes(self):
+        base = self.commit_record()
+        (self.root / "source.rs").write_bytes(b"fn later() {}\n")
+        self.git("add", "source.rs")
+        self.git("commit", "-qm", "later source")
+        result = self.cli("--base", base, "--worktree")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0 changed candidate review record(s)", result.stdout)
+        result = self.cli("--all")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 historical review record(s)", result.stdout)
+        # Editing an old assertion makes it a new contribution, checked against the candidate.
+        self.record["reviewer"]["method"] = "updated inspection"
+        self.commit_record()
+        result = self.cli("--base", base)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("changed at", result.stderr)
+
+    def test_rename_destination_is_checked_and_deletion_asserts_no_review(self):
+        base = self.commit_record()
+        (self.root / "source.rs").write_bytes(b"fn later() {}\n")
+        self.git("add", "source.rs")
+        self.git("mv", "docs/security-reviews/new.json", "docs/security-reviews/renamed.json")
+        self.git("commit", "-qm", "rename and source change")
+        result = self.cli("--base", base)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("changed at", result.stderr)
+        self.git("rm", "docs/security-reviews/renamed.json")
+        self.git("commit", "-qm", "remove assertion")
+        result = self.cli("--base", base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0 changed candidate review record(s)", result.stdout)
+
+    def test_uncommitted_records_fail_even_with_empty_committed_selection(self):
+        path = self.root / "docs/security-reviews/new.json"
+        path.parent.mkdir(parents=True)
+        path.write_text("{}", encoding="utf-8")
+        result = self.cli("--base", self.commit, "--worktree")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("uncommitted review records", result.stderr)
+        self.git("add", str(path.relative_to(self.root)))
+        result = self.cli("--base", self.commit, "--worktree")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("uncommitted review records", result.stderr)
+
+    def test_dirty_selected_source_fails_with_staged_and_restored_worktree(self):
+        self.commit_record()
+        source = self.root / "source.rs"
+        source.write_bytes(b"fn dirty() {}\n")
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                if staged:
+                    self.git("add", "source.rs")
+                    source.write_bytes(self.data)
+                result = self.cli("--base", self.commit, "--worktree")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("uncommitted reviewed source", result.stderr)
+
+    def test_non_json_documentation_does_not_require_committing_review_records(self):
+        path = self.root / "docs/security-reviews/README.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("Documentation, not a review record.\n", encoding="utf-8")
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                if staged:
+                    self.git("add", str(path.relative_to(self.root)))
+                result = self.cli("--base", self.commit, "--worktree")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("0 changed candidate review record(s)", result.stdout)
+
+    def test_missing_base_and_nonregular_candidate_records_fail(self):
+        self.commit_record()
+        result = self.cli("--base", "0" * 40)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Git object unavailable", result.stderr)
+        blob = self.git("hash-object", "source.rs").strip()
+        self.git("update-index", "--cacheinfo", "120000", blob, "docs/security-reviews/new.json")
+        self.git("commit", "-qm", "symlink record")
+        result = self.cli("--base", self.commit)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not a symlink", result.stderr)
+
+    @unittest.skipUnless(POSIX_BASH, "CI step needs POSIX Bash, not a WSL launcher")
+    def test_ci_step_propagates_invalid_record_failure_with_and_without_base(self):
+        sys.path.insert(0, str(review.ROOT / "tools/ci/vendor/pyyaml-6.0.3.zip"))
+        import yaml
+        jobs = yaml.safe_load((review.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+        step = next(step for step in jobs["verify-tree"]["steps"]
+                    if "check_security_review.py" in step.get("run", ""))
+        self.assertIn("verify-tree", jobs["verify"]["needs"])
+        self.assertFalse(step.get("continue-on-error", False))
+        self.commit_record({})
+        self.cli("--base", self.commit)  # Copy the real checker into the isolated candidate.
+        for base in (self.commit, "", "0" * 40):
+            with self.subTest(base=base):
+                result = subprocess.run([BASH, "-e", "-c", step["run"]], cwd=self.root,
+                                        env=dict(self.env, BASE=base), capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("expected fields", result.stderr)
 
     def test_exact_source_matches_without_approving_other_code(self):
         before = copy.deepcopy(self.record)
