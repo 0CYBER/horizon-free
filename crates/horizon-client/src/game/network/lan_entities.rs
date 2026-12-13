@@ -8,7 +8,7 @@ use horizon_client::lan::{
     entity::{EntityState, Riding, States},
     playerdata::ints_uuid,
 };
-use horizon_protocol::entity_data::{Value, serializer};
+use horizon_protocol::entity_data::{Value, encode_optional_unsigned_int, serializer};
 use {horizon_core::nbt::Tag, horizon_world::registry::BlockStateId};
 
 /// Allocate once: a native summon may need its id before the tracking tick.
@@ -1103,8 +1103,13 @@ impl Game<'_> {
             if r.attached
                 && let Some(player) = boosted
             {
-                e.meta
-                    .push((9, serializer::OPTIONAL_UNSIGNED_INT, Value::Id(player + 1)));
+                // DATA_ATTACHED_TO_TARGET: the entity id plus one, wrapping
+                // as Java's OPTIONAL_UNSIGNED_INT codec does.
+                e.meta.push((
+                    9,
+                    serializer::OPTIONAL_UNSIGNED_INT,
+                    Value::Id(encode_optional_unsigned_int(Some(player))),
+                ));
             }
             if r.angled {
                 e.meta.push((10, serializer::BOOLEAN, Value::Bool(true)));

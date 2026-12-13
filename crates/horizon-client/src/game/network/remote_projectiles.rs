@@ -10,7 +10,7 @@ use horizon_client::{
     particles::{ParticleOptions, ParticleType},
 };
 use horizon_core::{geometry::Vec3, position::BlockPos, random::RandomSource};
-use horizon_protocol::entity_data::Value;
+use horizon_protocol::entity_data::{Value, decode_optional_unsigned_int};
 use horizon_world::registry::BlockStateId;
 
 /// An `AreaEffectCloud` a server tracks: what its client tick reads.
@@ -583,9 +583,10 @@ impl Game<'_> {
                             r.item = stack;
                         }
                     }
-                    // DATA_ATTACHED_TO_TARGET (OptionalInt: the id plus 1).
+                    // DATA_ATTACHED_TO_TARGET (OptionalInt: the id plus 1,
+                    // wrapping — a negative wire value is a high-bit id).
                     (9, Value::Id(v)) => {
-                        let v = (*v > 0).then(|| (*v - 1) as u32);
+                        let v = decode_optional_unsigned_int(*v).map(|id| id as u32);
                         if let Some(r) = self.rockets.iter_mut().find(|r| r.id == id) {
                             r.attached_to = v;
                         }

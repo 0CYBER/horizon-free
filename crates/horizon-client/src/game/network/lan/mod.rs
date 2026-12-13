@@ -45,7 +45,7 @@ use horizon_client::{
     world::World,
 };
 use horizon_protocol::{
-    entity_data::{Value, serializer},
+    entity_data::{Value, encode_optional_unsigned_int, serializer},
     packets::play::{self, Clientbound as C},
 };
 use horizon_world::block_collision::BlockCollisionRegistry;
@@ -919,10 +919,12 @@ pub(super) fn mob_meta_sync(
             defaults.push((18, serializer::ARMADILLO_STATE, Value::Id(0)));
         }
         // Frog.DATA_TONGUE_TARGET_ID (after the variant): the entity id plus
-        // one, 0 for none.
+        // one, 0 for none, in Java's wrapping `int` arithmetic — a high-bit
+        // id keeps its bits (and `u32::MAX`, Java -1, wraps to the none
+        // wire value 0, as vanilla's codec does).
         "minecraft:frog" => {
             if let Some(target) = e.frog.tongue_target {
-                let id = i32::try_from(target).map_or(0, |t| t + 1);
+                let id = encode_optional_unsigned_int(Some(target as i32));
                 meta.push((19, serializer::OPTIONAL_UNSIGNED_INT, Value::Id(id)));
             }
             defaults.push((19, serializer::OPTIONAL_UNSIGNED_INT, Value::Id(0)));

@@ -121,3 +121,59 @@ fn a_wolf_cat_and_parrot_register_the_tame_flags_default() {
         );
     }
 }
+
+/// `Frog.DATA_TONGUE_TARGET_ID` (19, an `OPTIONAL_UNSIGNED_INT`): the
+/// target's entity id plus one in Java's wrapping `int` arithmetic, so a
+/// high-bit id keeps its bits instead of collapsing to none — and
+/// `u32::MAX` (Java -1) wraps to the wire value 0, as vanilla sends it.
+#[test]
+fn a_frogs_tongue_target_wraps_like_vanilla() {
+    use horizon_client::mobs::Mob;
+    use horizon_protocol::entity_data::{Value, serializer};
+    let root = std::env::temp_dir().join(format!("horizon-frog-meta-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("entity-types.json"),
+        r#"{"minecraft:frog":{"width":0.5,"height":0.5,"eye_height":0.375,"category":"creature","attributes":{"minecraft:max_health":10}}}"#,
+    )
+    .unwrap();
+    let attributes = &horizon_world::attributes::entity::Catalog::from_json(&serde_json::json!({
+        "data_version": horizon_world::DATA_VERSION,
+        "attributes": [],
+        "entities": {},
+    }))
+    .unwrap();
+    let types = horizon_client::mobs::MobTypes::load_for_server(&root, attributes).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let kind = std::sync::Arc::new(types.types["minecraft:frog"].clone());
+    let hub = super::tests::meta_hub("FrogTongueMetaTest");
+    let at = horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5);
+    let mut frog = Mob::new(1, kind, at, 0.0);
+    let meta_of = |m: &Mob| {
+        let (mut meta, mut defaults) = (Vec::new(), Vec::new());
+        super::mob_meta(m, &hub, None, 0, &mut meta, &mut defaults);
+        (meta, defaults)
+    };
+
+    // No target: only the default (none) is registered.
+    let (meta, defaults) = meta_of(&frog);
+    assert!(meta.iter().all(|e| e.0 != 19), "{meta:?}");
+    assert!(
+        defaults.contains(&(19, serializer::OPTIONAL_UNSIGNED_INT, Value::Id(0))),
+        "{defaults:?}"
+    );
+
+    for (target, wire) in [
+        (42u32, 43),
+        (0x7FFF_FFFF, i32::MIN),
+        (0x8000_0000, 0x8000_0001u32 as i32),
+        (u32::MAX, 0),
+    ] {
+        frog.extra.frog.tongue_target = Some(target);
+        let (meta, _) = meta_of(&frog);
+        assert!(
+            meta.contains(&(19, serializer::OPTIONAL_UNSIGNED_INT, Value::Id(wire))),
+            "{target:#010x}: {meta:?}"
+        );
+    }
+}

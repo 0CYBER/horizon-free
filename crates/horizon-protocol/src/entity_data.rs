@@ -583,6 +583,22 @@ fn write_value(kind: i32, v: &Value, w: &mut Writer) {
     let _ = kind;
 }
 
+/// `EntityDataSerializers.OPTIONAL_UNSIGNED_INT_CODEC.encode`: Java writes
+/// `value.orElse(-1) + 1` as a VarInt, in wrapping `int` arithmetic, so the
+/// wire value is 0 for none and the value plus one otherwise. An id of -1
+/// (the bit pattern `u32::MAX`) wraps to the wire value 0 and reads back as
+/// none, exactly as vanilla loses it.
+pub fn encode_optional_unsigned_int(value: Option<i32>) -> i32 {
+    value.map_or(0, |v| v.wrapping_add(1))
+}
+
+/// The codec's decode: wire 0 is none, anything else is the value minus one,
+/// wrapping — so wire `i32::MIN` (written for the value `i32::MAX`) reads
+/// back as `i32::MAX`, and wire -1 as -2.
+pub fn decode_optional_unsigned_int(wire: i32) -> Option<i32> {
+    (wire != 0).then(|| wire.wrapping_sub(1))
+}
+
 /// (index, serializer id, value) entries.
 pub struct EntityData;
 impl Codec<Vec<(u8, i32, Value)>> for EntityData {
@@ -1227,6 +1243,39 @@ mod tests {
             EntityData::read(&mut Reader::new(&w.data)).unwrap(),
             entries
         );
+    }
+
+    /// Vanilla 26.3 `OPTIONAL_UNSIGNED_INT_CODEC`: encode is
+    /// `value.orElse(-1) + 1`, decode is `v - 1` unless `v` is 0, both in
+    /// wrapping Java `int` arithmetic. Over entity ids (read as the same
+    /// 32 bits): `0x7FFF_FFFF` wraps to wire `i32::MIN`, `0x8000_0000` stays
+    /// high-bit, and `u32::MAX` (Java -1) wraps to wire 0, which decodes
+    /// back to none — vanilla loses that one id, and so does this.
+    #[test]
+    fn optional_unsigned_int_wraps_like_vanilla() {
+        for (id, wire) in [
+            (0u32, 1),
+            (42, 43),
+            (0x7FFF_FFFF, i32::MIN),
+            (0x8000_0000, 0x8000_0001u32 as i32),
+            (0xFFFF_FFFE, -1),
+            (u32::MAX, 0),
+        ] {
+            let encoded = encode_optional_unsigned_int(Some(id as i32));
+            assert_eq!(encoded, wire, "{id:#010x}");
+            let expected = (id != u32::MAX).then_some(id);
+            assert_eq!(
+                decode_optional_unsigned_int(encoded).map(|v| v as u32),
+                expected,
+                "{id:#010x}"
+            );
+            // The wire value itself survives the VarInt codec bit-exactly.
+            let mut w = Writer::new();
+            w.varint(encoded);
+            assert_eq!(Reader::new(&w.data).varint().unwrap(), wire, "{id:#010x}");
+        }
+        assert_eq!(encode_optional_unsigned_int(None), 0);
+        assert_eq!(decode_optional_unsigned_int(0), None);
     }
 
     /// `EntityDataSerializers.VECTOR3` and `QUATERNION`
