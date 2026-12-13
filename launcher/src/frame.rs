@@ -1220,8 +1220,9 @@ impl Launcher {
                 this.menu_closed_at = Some(event.position);
                 cx.notify();
             }));
-        for (i, (who, name, how)) in self.players().into_iter().enumerate() {
-            let chosen = Some(&who) == now.as_ref();
+        for (i, row) in self.players().into_iter().enumerate() {
+            let chosen = Some(&row.uuid) == now.as_ref();
+            let who = row.uuid;
             let id = SharedString::from(format!("account-pick-{i}"));
             menu = menu.child(keyboard(
                 track_hover(
@@ -1259,9 +1260,14 @@ impl Launcher {
                                 .child(
                                     ui::text(14., FontWeight::MEDIUM, ink::FULL)
                                         .truncate()
-                                        .child(name),
+                                        .child(row.name),
                                 )
-                                .child(ui::text(12., FontWeight::NORMAL, ink::FAINT).child(how)),
+                                .child(
+                                    ui::text(12., FontWeight::NORMAL, ink::FAINT)
+                                        .when(row.needs_sign_in, |d| d.text_color(ui::warn()))
+                                        .truncate()
+                                        .child(row.subtitle),
+                                ),
                         )
                         .when(chosen, |d| {
                             d.child(ui::icon("tick-02", 16., ui::color(soft)).relative())

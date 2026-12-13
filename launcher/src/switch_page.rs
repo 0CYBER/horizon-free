@@ -2,6 +2,48 @@
 //! Microsoft accounts.
 use super::*;
 
+/// One row in the top-bar account chip menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AccountMenuRow {
+    pub(super) uuid: String,
+    pub(super) name: String,
+    pub(super) subtitle: &'static str,
+    pub(super) needs_sign_in: bool,
+}
+
+/// Builds the account chip menu rows, flagging cached accounts whose session requires sign-in.
+pub(super) fn account_menu_rows(
+    accounts: &[account::Account],
+    auth_status: &HashMap<String, account::session::Status>,
+) -> Vec<AccountMenuRow> {
+    accounts
+        .iter()
+        .map(|a| {
+            let needs_sign_in = auth_status
+                .get(&a.uuid)
+                .is_some_and(|s| s.state == account::session::State::SignInRequired);
+            AccountMenuRow {
+                uuid: a.uuid.clone(),
+                name: a.name.clone(),
+                subtitle: if needs_sign_in {
+                    tr("Sign in again")
+                } else {
+                    tr("Microsoft")
+                },
+                needs_sign_in,
+            }
+        })
+        .collect()
+}
+
+fn account_menu_subtitle_color(needs_sign_in: bool, t: &Theme) -> Hsla {
+    if needs_sign_in {
+        t.warn
+    } else {
+        t.muted
+    }
+}
+
 impl Launcher {
     /// The chip's two lines: the name that plays, and how.
     pub(super) fn who_plays(&self) -> (String, &'static str) {
@@ -21,13 +63,9 @@ impl Launcher {
         self.account_menu = false;
     }
 
-    /// Everyone the player can play as (each account's UUID and name), with how each signs in.
-    pub(super) fn players(&self) -> Vec<(String, String, &'static str)> {
-        self.accounts
-            .accounts
-            .iter()
-            .map(|a| (a.uuid.clone(), a.name.clone(), tr("Microsoft")))
-            .collect()
+    /// Everyone the player can play as (each account's UUID, name, subtitle, and sign-in flag).
+    pub(super) fn players(&self) -> Vec<AccountMenuRow> {
+        account_menu_rows(&self.accounts.accounts, &self.auth_status)
     }
 
     /// The menu under the account chip, while open.
@@ -55,8 +93,10 @@ impl Launcher {
                 this.menu_closed_at = Some(event.position);
                 cx.notify();
             }));
-        for (i, (who, name, how)) in self.players().into_iter().enumerate() {
-            let chosen = Some(&who) == now.as_ref();
+        for (i, row) in self.players().into_iter().enumerate() {
+            let chosen = Some(&row.uuid) == now.as_ref();
+            let who = row.uuid;
+            let subtitle_color = account_menu_subtitle_color(row.needs_sign_in, &t);
             menu = menu.child(
                 div()
                     .id(SharedString::from(format!("account-pick-{i}")))
@@ -79,8 +119,18 @@ impl Launcher {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(text(theme::LABEL).truncate().text_color(t.ink).child(name))
-                            .child(text(theme::CAPTION).text_color(t.muted).child(how)),
+                            .child(
+                                text(theme::LABEL)
+                                    .truncate()
+                                    .text_color(t.ink)
+                                    .child(row.name),
+                            )
+                            .child(
+                                text(theme::CAPTION)
+                                    .truncate()
+                                    .text_color(subtitle_color)
+                                    .child(row.subtitle),
+                            ),
                     )
                     .when(chosen, |d| d.child(div().size(px(6.)).bg(t.accent)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -109,5 +159,72 @@ impl Launcher {
                 })),
         );
         Some(gpui::deferred(menu).with_priority(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_account(uuid: &str, name: &str) -> account::Account {
+        account::Account {
+            uuid: uuid.into(),
+            name: name.into(),
+            skin: None,
+            cape: None,
+        }
+    }
+
+    fn test_status(state: account::session::State) -> account::session::Status {
+        account::session::Status {
+            state,
+            expires_at: None,
+            message: String::new(),
+        }
+    }
+
+    #[test]
+    fn signed_out_accounts_carry_warning_subtitle_in_chip_menu() {
+        let accounts = vec![
+            test_account("11111111111111111111111111111111", "Alex"),
+            test_account("22222222222222222222222222222222", "Steve"),
+            test_account("33333333333333333333333333333333", "Kai"),
+        ];
+        let auth_status = HashMap::from([
+            (
+                "11111111111111111111111111111111".into(),
+                test_status(account::session::State::Ready),
+            ),
+            (
+                "22222222222222222222222222222222".into(),
+                test_status(account::session::State::SignInRequired),
+            ),
+        ]);
+
+        let rows = account_menu_rows(&accounts, &auth_status);
+        let t = theme::from_settings(&Settings::default(), gpui::WindowAppearance::Dark);
+
+        assert_eq!(rows.len(), 3);
+
+        assert!(!rows[0].needs_sign_in);
+        assert_eq!(rows[0].subtitle, tr("Microsoft"));
+        assert_eq!(
+            account_menu_subtitle_color(rows[0].needs_sign_in, &t),
+            t.muted
+        );
+
+        assert!(rows[1].needs_sign_in);
+        assert_eq!(rows[1].subtitle, tr("Sign in again"));
+        assert_eq!(
+            account_menu_subtitle_color(rows[1].needs_sign_in, &t),
+            t.warn
+        );
+
+        assert!(!rows[2].needs_sign_in);
+        assert_eq!(rows[2].subtitle, tr("Microsoft"));
+        assert_eq!(
+            account_menu_subtitle_color(rows[2].needs_sign_in, &t),
+            t.muted
+        );
     }
 }
