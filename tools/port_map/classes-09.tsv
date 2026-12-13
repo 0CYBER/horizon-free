@@ -110,7 +110,7 @@ TimerQueue.createComparator	inline	crates/horizon-client/src/game/administration
 TimerQueue.pack	port	crates/horizon-client/src/game/administration/functions.rs::Game::save_schedule	writes data/minecraft/scheduled_events.dat sorted by (time, seq)
 TimerQueue.remove	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_schedule	schedule clear arm
 TimerQueue.schedule	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_schedule	schedule function arm
-TimerQueue.tick	port	crates/horizon-client/src/game/administration/functions.rs::Game::tick_functions	runs due events in (time, seq) order, then the tick tag
+TimerQueue.tick	port	crates/horizon-client/src/game/administration/functions.rs::Game::run_scheduled_functions	runs due events in (time, seq) order via TimerQueue::pop_due; Game::tick_functions is ServerFunctionManager.tick (the #minecraft:tick tag)
 TimerQueue.Event.Packed.codec	skip:java		codec
 TimerQueue.Packed.codec	skip:java		codec
 ContentValidationException.getMessage	skip:java		exception message getter

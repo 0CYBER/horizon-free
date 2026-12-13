@@ -53,7 +53,7 @@ Term.Repeated.parse	port	crates/horizon-command/src/packrat.rs::State::term	one 
 Term.RepeatedWithSeparator.parse	port	crates/horizon-command/src/packrat.rs::State::term	one arm of State::term
 Term.Sequence.parse	port	crates/horizon-command/src/packrat.rs::State::term	one arm of State::term
 GreedyPatternParseRule.parse	port	crates/horizon-core/src/nbt_snbt.rs::Parser::escape	scans a Unicode character name before Character.codePointOf-equivalent lookup
-GreedyPredicateParseRule.parse	port	crates/horizon-core/src/nbt_snbt.rs::Parser::unquoted	consumes the permitted unquoted character class
+GreedyPredicateParseRule.parse	port	crates/horizon-core/src/nbt_snbt.rs::Parser::string	the greedy predicate loop's vanilla uses: SnbtGrammar's PLAIN_STRING_CHUNK (the quoted-string chunk scan here) and its hex-literal subclass (the hex digit scans in Parser::escape); Parser::unquoted is UnquotedStringParseRule's port
 NumberRunParseRule.parse	port	crates/horizon-core/src/nbt_snbt.rs::Parser::digits	scans radix digits and underscores and rejects boundary underscores
 StringReaderTerms.TerminalCharacters.parse	port	crates/horizon-command/src/packrat.rs::State::term	Chars arm
 StringReaderTerms.TerminalWord.parse	port	crates/horizon-command/src/packrat.rs::State::term	Word arm

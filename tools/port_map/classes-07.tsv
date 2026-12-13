@@ -170,7 +170,7 @@ NodeEvaluator.prepare	port	crates/horizon-client/src/mobs/path.rs::Finder::new	p
 PathTypeCache.compute	port	crates/horizon-client/src/mobs/path.rs::Finder::compute_path_type
 PathTypeCache.get	port	crates/horizon-client/src/mobs/path.rs::Finder::cached
 PathTypeCache.getOrCompute	port	crates/horizon-client/src/mobs/path.rs::Finder::cached
-PathTypeCache.invalidate	skip:java		the cache lives for one query, so nothing is invalidated
+PathTypeCache.invalidate	port	crates/horizon-client-render/src/world/path_type_cache.rs::PathTypeCache::invalidate	the cache is per-level and persistent; block updates invalidate the slot (World::path_type_block_updated)
 SwimNodeEvaluator.findAcceptedNode	port	crates/horizon-client/src/mobs/path.rs::Finder::swim_accepted
 SwimNodeEvaluator.getCachedBlockType	port	crates/horizon-client/src/mobs/path.rs::Finder::cached
 SwimNodeEvaluator.getNeighbors	port	crates/horizon-client/src/mobs/path.rs::Finder::swim_neighbors
