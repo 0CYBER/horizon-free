@@ -339,7 +339,18 @@ impl PrimedTnt {
         Ok((tops, landed))
     }
 }
-horizon_client::impl_joined!(PrimedTnt);
+impl horizon_client::join_seq::Joined for PrimedTnt {
+    fn join_seq(&self) -> horizon_client::join_seq::JoinSeq {
+        self.join
+    }
+    fn set_join_seq(&mut self, seq: horizon_client::join_seq::JoinSeq) {
+        self.join = seq;
+    }
+    /// Primed TNT is found by box through its list's cell grid (`join_seq/grid.rs`).
+    fn grid_point(&self) -> Option<[f64; 3]> {
+        Some([self.position.x, self.position.y, self.position.z])
+    }
+}
 horizon_mod_runtime::impl_attachment_lifetime!(PrimedTnt);
 impl EntityRules for PrimedTnt {
     fn is_no_gravity(&self) -> bool {

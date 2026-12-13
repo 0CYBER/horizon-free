@@ -15,6 +15,7 @@ use std::{
     slice::SliceIndex,
 };
 
+mod grid;
 #[path = "join_seq/residency.rs"]
 pub mod residency;
 #[path = "join_seq/visibility.rs"]
@@ -83,6 +84,11 @@ impl JoinSeq {
 pub trait Joined {
     fn join_seq(&self) -> JoinSeq;
     fn set_join_seq(&mut self, seq: JoinSeq);
+    /// Where a box query of the list's grid finds this entity (its position), or None for a kind that is not
+    /// queried by box. Read only while the grid is brought up to date.
+    fn grid_point(&self) -> Option<[f64; 3]> {
+        None
+    }
     /// Called by every list on each `&mut` it hands out for this entity (an index, `get_mut`, an
     /// iterator, an edit callback): the entity may be about to change. A kind that keeps what
     /// it last told its observers sets a flag here; the lists are the only way to a `&mut`, so
@@ -183,10 +189,19 @@ pub struct JoinList<T, const DIRECT: bool = true>(
     ListStamp,
     Option<visibility::Binding>,
     Option<visibility::PassLease>,
+    // The cell grid of a list that is queried by box (`grid_indices`); None until the first query.
+    std::sync::Mutex<Option<grid::JoinGrid>>,
 );
 impl<T: Clone, const DIRECT: bool> Clone for JoinList<T, DIRECT> {
     fn clone(&self) -> Self {
-        Self(self.0.clone(), None, ListStamp::new(), None, None)
+        Self(
+            self.0.clone(),
+            None,
+            ListStamp::new(),
+            None,
+            None,
+            Default::default(),
+        )
     }
 }
 impl<T, const DIRECT: bool> Drop for JoinList<T, DIRECT> {
@@ -510,7 +525,14 @@ impl<'a, T> IntoIterator for &'a ResidentList<T> {
 
 impl<T, const DIRECT: bool> Default for JoinList<T, DIRECT> {
     fn default() -> Self {
-        Self(Vec::new(), None, ListStamp::new(), None, None)
+        Self(
+            Vec::new(),
+            None,
+            ListStamp::new(),
+            None,
+            None,
+            Default::default(),
+        )
     }
 }
 
@@ -536,6 +558,22 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
     }
     fn written(&mut self) {
         self.2.writes += 1;
+        // A write the grid cannot name: it starts over at its next query.
+        if let Ok(Some(grid)) = self.5.get_mut() {
+            grid.all_dirty = true;
+        }
+    }
+    /// A removal: the stamp moves, the grid needs nothing (it drops a removed join when a query meets it).
+    fn written_removal(&mut self) {
+        self.2.writes += 1;
+    }
+    /// A single entity was lent out or pushed: the grid files it again at its next query.
+    fn written_at(&mut self, join: JoinSeq) {
+        self.2.writes += 1;
+        let len = self.0.len();
+        if let Ok(Some(grid)) = self.5.get_mut() {
+            grid.note(join, len);
+        }
     }
     /// Associate storage with its owning dimension; old membership leaves first.
     pub fn bind_residency(
@@ -681,6 +719,7 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
             ListStamp::new(),
             None,
             None,
+            Default::default(),
         )
     }
     /// Move a batch back without changing its join numbers or order.
@@ -703,7 +742,7 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
         self.0.append(&mut other.0);
     }
     pub fn remove(&mut self, index: usize) -> T {
-        self.written();
+        self.written_removal();
         let entity = self.0.remove(index);
         if let Some(binding) = &self.1 {
             binding.entity(&entity, residency::Change::Remove);
@@ -862,7 +901,8 @@ impl<T: Joined> JoinList<T> {
     /// let escaped = list.update(0, |entity| entity);
     /// ```
     pub fn update<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
-        self.written();
+        let join = self.0[index].join_seq();
+        self.written_at(join);
         self.0[index].touch();
         edit(&mut self.0[index])
     }
@@ -885,13 +925,15 @@ impl<T: Joined> JoinList<T> {
         IterMut(self.0.iter_mut())
     }
     pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
-        self.written();
+        let join = self.0.get(index)?.join_seq();
+        self.written_at(join);
         let t = self.0.get_mut(index)?;
         t.touch();
         Some(t)
     }
     pub fn last_mut(&mut self) -> Option<&mut T> {
-        self.written();
+        let join = self.0.last()?.join_seq();
+        self.written_at(join);
         let t = self.0.last_mut()?;
         t.touch();
         Some(t)
@@ -1005,7 +1047,8 @@ impl<T, I: SliceIndex<[T]>, const DIRECT: bool> Index<I> for JoinList<T, DIRECT>
 }
 impl<T: Joined> IndexMut<usize> for JoinList<T> {
     fn index_mut(&mut self, index: usize) -> &mut T {
-        self.written();
+        let join = self.0[index].join_seq();
+        self.written_at(join);
         let t = &mut self.0[index];
         t.touch();
         t
@@ -1023,6 +1066,18 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
         }
     }
 
+    /// The indices, ascending, of the entities whose grid point is within `reach` of the box `lo..hi`: a
+    /// superset of the entities whose own box meets it when `reach` is the most a box reaches out of its grid
+    /// point, for the caller to check each against the entity as it stands. None for a kind with no grid point,
+    /// and for a box too big for the grid. See `join_seq/grid.rs`.
+    pub fn grid_indices(&self, lo: [f64; 3], hi: [f64; 3], reach: f64) -> Option<Vec<usize>> {
+        if self.0.first().is_some_and(|e| e.grid_point().is_none()) {
+            return None;
+        }
+        let mut guard = self.5.lock().ok()?;
+        let grid = guard.get_or_insert_with(grid::JoinGrid::unbuilt);
+        grid.indices(&self.0, |join| self.locate(join), lo, hi, reach)
+    }
     /// Temporarily lift one numbered owner without treating it as a retirement.
     pub fn extract(&mut self, join: JoinSeq) -> Option<T> {
         self.written();
@@ -1052,18 +1107,18 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
         }
     }
     pub fn push(&mut self, mut entity: T) {
-        self.written();
         entity.touch();
         Self::number(&mut entity);
+        self.written_at(entity.join_seq());
         self.0.push(entity);
         if let Some(binding) = &self.1 {
             binding.entity(self.0.last().unwrap(), residency::Change::Install);
         }
     }
     pub fn insert(&mut self, index: usize, mut entity: T) {
-        self.written();
         entity.touch();
         Self::number(&mut entity);
+        self.written_at(entity.join_seq());
         self.0.insert(index, entity);
         if let Some(binding) = &self.1 {
             binding.entity(&self.0[index], residency::Change::Install);
