@@ -28,6 +28,18 @@ mod impact;
 /// The table a catch rolls where no mod's fishing medium names one.
 const FISHING_TABLE: &str = "minecraft:gameplay/fishing";
 
+/// Resolve the loot table a catch rolls against the currently loaded loot data:
+/// the medium's table if it still exists, otherwise the vanilla fishing table.
+fn catch_loot_table<'a>(
+    loot: &horizon_world::loot::LootData,
+    medium: Option<&'a HookMedium>,
+) -> &'a str {
+    medium
+        .and_then(|m| m.loot_table.as_deref())
+        .filter(|table| loot.has_table(table))
+        .unwrap_or(FISHING_TABLE)
+}
+
 /// `FishingHook.retrieve`: the table's named random sequence, or the level
 /// random when a datapack table does not name one.
 #[allow(clippy::too_many_arguments)]
@@ -720,11 +732,7 @@ impl Game<'_> {
             // explicit random source. LootContext uses the table's sequence,
             // or the level random if the table has no sequence.
             let luck = hook.luck as f32 + owner_luck;
-            let table = hook
-                .medium
-                .as_ref()
-                .and_then(|m| m.loot_table.as_deref())
-                .unwrap_or(FISHING_TABLE);
+            let table = catch_loot_table(&loot, hook.medium.as_ref());
             let items = fishing_loot(
                 &loot,
                 table,
@@ -2832,6 +2840,78 @@ mod tests {
         assert_eq!(hooks.len(), 2);
         assert!(!hooks.iter().any(|h| h.owner == 7 && h.owner_fishing));
         assert!(hooks.iter().any(|h| h.owner == 12 && h.owner_fishing));
+    }
+
+    #[test]
+    fn catch_rolls_present_medium_table_and_falls_back_after_reload_removes_it() {
+        let root = tempfile::tempdir().unwrap();
+        let vanilla_table = root
+            .path()
+            .join("data/minecraft/loot_table/gameplay/fishing.json");
+        std::fs::create_dir_all(vanilla_table.parent().unwrap()).unwrap();
+        std::fs::write(
+            &vanilla_table,
+            r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:cod"}]}]}"#,
+        )
+        .unwrap();
+
+        std::fs::write(root.path().join("items.json"), "{}").unwrap();
+        let defaults = horizon_world::item_defaults::read(root.path()).unwrap();
+        let custom_files = [(
+            "loot_table/test:custom_fishing".to_owned(),
+            vec![
+                br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:emerald"}]}]}"#
+                    .to_vec(),
+            ],
+        )];
+        let medium = Some(super::HookMedium {
+            loot_table: Some("test:custom_fishing".into()),
+            lure_ticks: None,
+        });
+
+        let roll_with = |loot: &horizon_world::loot::LootData| {
+            let table = super::catch_loot_table(loot, medium.as_ref());
+            let mut sequences = horizon_client::random_sequences::RandomSequences::default();
+            let mut level_random = horizon_core::random::LevelRandom::for_level(
+                horizon_core::random::LegacyRandom::new(12345),
+            );
+            super::fishing_loot(
+                loot,
+                table,
+                &mut sequences,
+                &mut level_random,
+                12345,
+                0.0,
+                None,
+                true,
+            )
+            .into_iter()
+            .map(|stack| (stack.item, stack.count))
+            .collect::<Vec<_>>()
+        };
+
+        let with_custom = horizon_world::loot::LootData::load(
+            root.path(),
+            &horizon_world::loot::PackOverlay::new(&custom_files),
+            &defaults,
+        )
+        .unwrap();
+        assert!(with_custom.has_table("test:custom_fishing"));
+        assert_eq!(
+            roll_with(&with_custom),
+            vec![("minecraft:emerald".into(), 1)]
+        );
+
+        // Reloading without the pack removes the cached medium's table; catching
+        // falls back to the vanilla fishing table.
+        let reloaded = horizon_world::loot::LootData::load(
+            root.path(),
+            &horizon_world::loot::PackOverlay::NONE,
+            &defaults,
+        )
+        .unwrap();
+        assert!(!reloaded.has_table("test:custom_fishing"));
+        assert_eq!(roll_with(&reloaded), vec![("minecraft:cod".into(), 1)]);
     }
 }
 
