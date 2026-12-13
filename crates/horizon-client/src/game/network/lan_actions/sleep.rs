@@ -339,6 +339,10 @@ impl Game<'_> {
             }
             if self.options.dedicated.is_none() {
                 self.system_message(text);
+            } else {
+                // `PlayerList.broadcastSystemMessage`'s other half:
+                // `MinecraftServer.sendSystemMessage` logs the line.
+                crate::game::dedicated::log("INFO", &format!("System chat: {}", text.plain()));
             }
         }
     }
@@ -379,6 +383,30 @@ mod sleep_status_tests {
             game.sleep_seen = (0, 0);
             game.announce_sleep_status();
             assert!(game.titles.overlay.is_some());
+        });
+    }
+
+    /// `PlayerList.broadcastSystemMessage` logs through
+    /// `MinecraftServer.sendSystemMessage` on a dedicated server: a
+    /// guest's advancement announcement reaches `latest.log` as a
+    /// `System chat:` line, not only the guests' chat.
+    #[test]
+    #[ignore = "daily"]
+    fn a_guests_advancement_announcement_is_logged_on_a_dedicated_server() {
+        use horizon_client::text::Text;
+
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.adv.announced.push(Text::literal(
+                "guest12 has made the advancement [Stone Age]",
+            ));
+            let console =
+                crate::game::dedicated::capture_log(|| game.announce_guest_advancements());
+            assert_eq!(
+                console,
+                ["System chat: guest12 has made the advancement [Stone Age]"]
+            );
+            assert!(game.adv.announced.is_empty());
         });
     }
 }

@@ -1030,6 +1030,9 @@ impl Game<'_> {
         // The mods' server configs, read before the server starts.
         if let Ok(dir) = std::env::current_dir() {
             self.native_configs_server_start(&dir.join("saves").join(&launch.folder), false);
+            // Services.create(gameDirectory): the integrated server's and
+            // its LAN guests' nameToIdCache, which their joins fill.
+            super::dedicated::load_integrated_user_cache(&dir);
         }
         let prepared = self.prepare_early_game_rules(opening.world?)?;
         self.native_server_about_to_start(false);
@@ -1170,6 +1173,8 @@ impl Game<'_> {
     /// `MinecraftServer.stopServer`: the players are saved and sent away,
     /// then the world is saved.
     pub(super) fn stop_integrated(&mut self, crashed: bool) -> Result<()> {
+        // The integrated server's nameToIdCache goes with the server.
+        super::dedicated::clear_user_cache();
         // Abort background terrain generation/decoration on shutdown, matching vanilla behavior.
         self.streaming.abort_generation();
         // The close request: lifecycle observation stops.

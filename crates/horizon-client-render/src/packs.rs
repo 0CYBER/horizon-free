@@ -754,6 +754,13 @@ fn pack(id: String, title: Text, source: Source) -> Option<Pack> {
 /// A pack whose compatibility is against `format`.
 pub fn pack_for(id: String, title: Text, source: Source, format: (i64, i64)) -> Option<Pack> {
     let meta = read_meta(&source)?;
+    // `Pack.readPackMetadata`: even its fallback codec requires a pack
+    // section and description, so a pack without one is not a pack at all —
+    // neither listed here nor, through `folder`, offered or installed by
+    // the data-pack screen, matching the world-load gate in `datapack`.
+    if !crate::datapack::metadata_present(&meta) {
+        return None;
+    }
     let polytone_configs = polytone_configs(&source);
     let (raw_description, description_style) = component_root(&meta["pack"]["description"]);
     Some(Pack {

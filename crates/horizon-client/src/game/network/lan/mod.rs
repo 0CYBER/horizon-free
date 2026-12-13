@@ -2456,9 +2456,8 @@ impl Game<'_> {
                     // PlayerList.placeNewPlayer: the name the user cache knew,
                     // before it learns this one, for a renamed player's join line.
                     let mut renamed = None;
-                    if self.options.execution_role.is_dedicated_server()
-                        && let Some((uuid, name)) =
-                            host.hub.guest(conn).map(|g| (g.uuid, g.name.clone()))
+                    if let Some((uuid, name)) =
+                        host.hub.guest(conn).map(|g| (g.uuid, g.name.clone()))
                         && let Some(old) = super::dedicated::cached_user_by_id(uuid)
                     {
                         if !old.name.eq_ignore_ascii_case(&name) {
@@ -2467,12 +2466,22 @@ impl Game<'_> {
                         host.hub.former_names.insert(uuid, old.name);
                     }
                     self.lan_guest_joined(conn, entities, spawn);
+                    // PlayerList.placeNewPlayer: the joined player is added
+                    // to the nameToIdCache (and the file saved), on an
+                    // integrated server's joins as on a dedicated one's.
+                    if let Some((uuid, name)) = self
+                        .lan
+                        .as_ref()
+                        .and_then(|host| host.hub.guest(conn))
+                        .map(|g| (g.uuid, g.name.clone()))
+                    {
+                        super::dedicated::player_joined(uuid, &name);
+                    }
                     let host = self.lan.as_ref()?;
                     if self.is_dedicated_server()
                         && let Some(g) = host.hub.guest(conn)
                     {
                         // PlayerList.placeNewPlayer, then the broadcast join message.
-                        super::dedicated::player_joined(g.uuid, &g.name);
                         super::dedicated::events::record(
                             "join",
                             &g.name,
@@ -2520,10 +2529,14 @@ impl Game<'_> {
                         // The host's chat hears of the newcomer as the guests do.
                         let (uuid, name) = (g.uuid, g.name.clone());
                         let who = self.player_text(&name, uuid);
-                        self.system_message(
-                            Text::translate("multiplayer.player.joined", &[who])
-                                .with_color(horizon_client::text::YELLOW),
-                        );
+                        let joined = match renamed {
+                            Some(old) => Text::translate(
+                                "multiplayer.player.joined.renamed",
+                                &[who, Text::literal(old)],
+                            ),
+                            None => Text::translate("multiplayer.player.joined", &[who]),
+                        };
+                        self.system_message(joined.with_color(horizon_client::text::YELLOW));
                     }
                     if let Some((uuid, name)) = self
                         .lan
@@ -5229,6 +5242,121 @@ mod tests {
                 );
                 assert_eq!(*heard.lock().unwrap(), ["slur"]);
             });
+        });
+    }
+
+    /// `PlayerList.placeNewPlayer` on an integrated server: the joined
+    /// guest is added to the nameToIdCache (and `usercache.json` saved),
+    /// and a guest the cache knew under another name is announced to the
+    /// guests already in as renamed. The cache is the one
+    /// `integrated_open` loads and `stop_integrated` clears, so the test
+    /// goes through those helpers; `USER_CACHE` is process-wide, and an
+    /// integrated server started or stopped by another test in this
+    /// binary would replace or clear it under this fixture, so it runs
+    /// alone in a fresh process.
+    #[test]
+    #[ignore = "daily"]
+    fn a_lan_join_fills_the_user_cache() {
+        if crate::game::native_entity_refs::tests::run_fresh_cases(
+            "game::lan::tests::a_lan_join_fills_the_user_cache",
+            "HORIZON_LAN_USER_CACHE_JOIN",
+            &["join"],
+        ) {
+            return;
+        }
+        use horizon_client::lan::hub::HostEvent;
+        use horizon_client::lan::{Joined, Out, PlayerSender, guest::Guest};
+        use horizon_protocol::packets::{configuration::ClientInformation, play};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicI32, AtomicUsize},
+            mpsc,
+        };
+
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            let dir = std::env::temp_dir()
+                .join(format!("hz-integrated-usercache-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("usercache.json");
+            // UUID 12345 under its former name.
+            std::fs::write(
+                &file,
+                r#"[{"uuid":"00000000-0000-0000-0000-000000003039","name":"OldName","expiresOn":"2099-01-01 00:00:00 +0000"}]"#,
+            )
+            .unwrap();
+            // `integrated_open`'s load: the game directory's cache, installed.
+            crate::game::dedicated::load_integrated_user_cache(&dir);
+            assert_eq!(
+                crate::game::dedicated::cached_user_by_id(12345).map(|u| u.name),
+                Some("OldName".to_owned())
+            );
+
+            let (tx12, rx12) = mpsc::channel();
+            let (tx20, _rx20) = mpsc::channel();
+            let host = game.lan.as_mut().unwrap();
+            let i = host.hub.guests.iter().position(|g| g.conn == 12).unwrap();
+            host.hub
+                .guests
+                .update(i, |g| g.sender = PlayerSender::new(tx12, Arc::default()));
+            host.hub.guests.push(Guest::new(
+                Joined {
+                    conn: 20,
+                    uuid: 12345,
+                    name: "NewName".into(),
+                    properties: Vec::new(),
+                    info: ClientInformation::new(8),
+                    brand: String::new(),
+                    sender: PlayerSender::new(tx20, Arc::new(AtomicUsize::new(0))),
+                    latency: Arc::new(AtomicI32::new(0)),
+                    address: "127.0.0.1:1".parse().unwrap(),
+                    expected: false,
+                },
+                20,
+                [0.5, 64.0, 0.5],
+                2,
+            ));
+
+            let host = game.lan.take().unwrap();
+            game.lan =
+                game.lan_process_events(host, [HostEvent::Joined(20)], &[], [0.5, 64.0, 0.5]);
+
+            // The join added the new name and saved the file.
+            let saved = std::fs::read_to_string(&file).unwrap();
+            assert!(saved.contains(r#""name":"NewName""#), "{saved}");
+            assert_eq!(
+                crate::game::dedicated::cached_user_by_id(12345).map(|u| u.name),
+                Some("NewName".to_owned())
+            );
+            // The guest already in hears of the rename.
+            let mut heard = Vec::new();
+            for out in rx12.try_iter() {
+                let bodies = match out {
+                    Out::Packet(body) => vec![body],
+                    Out::Packets(bodies) => bodies,
+                    Out::Disconnect(_) => continue,
+                };
+                for body in bodies {
+                    let mut reader = horizon_protocol::buf::Reader::new(&body);
+                    if let Ok(id) = reader.varint()
+                        && let Ok(play::Clientbound::SystemChat(chat)) =
+                            play::Clientbound::decode(id, reader.rest())
+                    {
+                        heard.push(horizon_client::component::name_text(&chat.content).plain());
+                    }
+                }
+            }
+            assert!(
+                heard
+                    .iter()
+                    .any(|line| line.contains("NewName") && line.contains("OldName")),
+                "{heard:?}"
+            );
+
+            // `stop_integrated`'s clear: the cache goes with the server.
+            crate::game::dedicated::clear_user_cache();
+            assert!(crate::game::dedicated::cached_user_by_id(12345).is_none());
+            let _ = std::fs::remove_dir_all(&dir);
         });
     }
 

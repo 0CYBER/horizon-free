@@ -156,19 +156,29 @@ pub(crate) fn discover_folder_with(
             }
         };
         let id = format!("file/{name}");
-        let source = if path.is_dir() && folder_metadata_present(&path) {
-            ResourceSource::directory(path)
+        // The metadata is read once here: the gate's parsed value is handed
+        // to `with_overlays`, so a zip's `pack.mcmeta` is not charged to the
+        // archive's shared unpack budget a second time.
+        let (source, meta) = if path.is_dir() {
+            let Some(meta) = folder_metadata(&path) else {
+                continue;
+            };
+            (ResourceSource::directory(path), meta)
         } else if path
             .file_name()
             .is_some_and(|n| n.to_string_lossy().ends_with(".zip"))
-            && let Ok(z) = Zip::open(&path)
-            && z.contains("pack.mcmeta")
         {
-            ResourceSource::opened_archive(z)
+            let Ok(z) = Zip::open(&path) else {
+                continue;
+            };
+            let Some(meta) = zip_metadata(&z, &id) else {
+                continue;
+            };
+            (ResourceSource::opened_archive(z), meta)
         } else {
             continue;
         };
-        if let Some(source) = with_overlays(&id, source) {
+        if let Some(source) = with_overlays(&id, source, Some(&meta)) {
             packs.push(DataPack {
                 id,
                 source,
@@ -183,14 +193,24 @@ pub(crate) fn discover_folder_with(
 /// `overlays` entries that apply to the data pack format laid over its base
 /// (`OverlayedPackResources`), so every reader of the pack sees them. None
 /// when the overlay section does not parse: vanilla then drops the pack.
-fn with_overlays(id: &str, base: ResourceSource) -> Option<ResourceSource> {
-    let meta = base
-        .read("pack.mcmeta")
-        .ok()
-        .and_then(|bytes| crate::packs::parse_meta(&bytes))
-        .unwrap_or_default();
-    let overlays = match crate::packs::overlays_for(&meta, horizon_core::version::DATA_PACK_FORMAT)
-    {
+fn with_overlays(
+    id: &str,
+    base: ResourceSource,
+    parsed: Option<&serde_json::Value>,
+) -> Option<ResourceSource> {
+    let fallback;
+    let meta = match parsed {
+        Some(meta) => meta,
+        None => {
+            fallback = base
+                .read("pack.mcmeta")
+                .ok()
+                .and_then(|bytes| crate::packs::parse_meta(&bytes))
+                .unwrap_or_default();
+            &fallback
+        }
+    };
+    let overlays = match crate::packs::overlays_for(meta, horizon_core::version::DATA_PACK_FORMAT) {
         Ok(overlays) => overlays,
         Err(error) => {
             log::warn!("Failed to read pack {id} metadata: {error}");
@@ -203,14 +223,39 @@ fn with_overlays(id: &str, base: ResourceSource) -> Option<ResourceSource> {
 }
 /// `Pack.readPackMetadata`: even its fallback codec requires a pack section
 /// and description. Keep this folder gate separate from format compatibility
-/// and the existing interpretation of the description component.
-fn folder_metadata_present(path: &Path) -> bool {
-    let Some(meta) = std::fs::read(path.join("pack.mcmeta"))
+/// and the existing interpretation of the description component. The parsed
+/// metadata rides along to `with_overlays`, which does not read it again.
+fn folder_metadata(path: &Path) -> Option<serde_json::Value> {
+    let meta = std::fs::read(path.join("pack.mcmeta"))
         .ok()
-        .and_then(|bytes| crate::packs::parse_meta(&bytes))
-    else {
-        return false;
+        .and_then(|bytes| crate::packs::parse_meta(&bytes))?;
+    metadata_present(&meta).then_some(meta)
+}
+/// The zip branch's [`folder_metadata`]: `Pack.readPackMetadata` reads a zip
+/// pack's metadata the same way, so a `pack.mcmeta` that does not parse (or
+/// has no description) drops the pack instead of loading it with the
+/// metadata defaulted away — with the failure logged, as the overlay gate
+/// below logs its own, so a dropped pack is not a silent one.
+fn zip_metadata(zip: &Zip, id: &str) -> Option<serde_json::Value> {
+    let bytes = match zip.read("pack.mcmeta") {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            log::warn!("Failed to read pack {id} metadata: {error}");
+            return None;
+        }
     };
+    let Some(meta) = crate::packs::parse_meta(&bytes) else {
+        log::warn!("Failed to read pack {id} metadata: pack.mcmeta does not parse");
+        return None;
+    };
+    if metadata_present(&meta) {
+        Some(meta)
+    } else {
+        log::warn!("Failed to read pack {id} metadata: pack.mcmeta has no pack description");
+        None
+    }
+}
+pub(crate) fn metadata_present(meta: &serde_json::Value) -> bool {
     meta.as_object()
         .and_then(|root| root.get("pack"))
         .and_then(serde_json::Value::as_object)
@@ -231,7 +276,7 @@ pub fn feature_packs(resources: &Path) -> Vec<DataPack> {
         let path = e.path();
         if path.join("pack.mcmeta").exists() {
             let id = e.file_name().to_string_lossy().into_owned();
-            let Some(source) = with_overlays(&id, ResourceSource::directory(path)) else {
+            let Some(source) = with_overlays(&id, ResourceSource::directory(path), None) else {
                 continue;
             };
             let mut pack = DataPack {
@@ -3009,7 +3054,11 @@ mod tests {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(dir.join("old.zip")).unwrap());
         zip.start_file("pack.mcmeta", zip::write::SimpleFileOptions::default())
             .unwrap();
-        std::io::Write::write_all(&mut zip, br#"{"pack":{"pack_format":48}}"#).unwrap();
+        std::io::Write::write_all(
+            &mut zip,
+            br#"{"pack":{"description":"fixture","pack_format":48}}"#,
+        )
+        .unwrap();
         zip.finish().unwrap();
         let infos = screen_packs(&dir, &root);
         let ids: Vec<&str> = infos.iter().map(|p| p.id.as_str()).collect();
@@ -3029,6 +3078,61 @@ mod tests {
         let packs = discover(&world);
         let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["file/fns", "file/off", "file/old.zip"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `Pack.readMetaAndCreate` reads a zip pack's metadata as a folder
+    /// pack's: a zip whose `pack.mcmeta` does not parse, or parses without
+    /// a description, is dropped rather than loaded with the metadata
+    /// defaulted away, while a sound zip loads beside a sound folder. The
+    /// same gate keeps a dropped pack out of the data-pack screen and out
+    /// of what `install` copies into a new world.
+    #[test]
+    fn a_zip_pack_with_unreadable_metadata_is_dropped() {
+        let root =
+            std::env::temp_dir().join(format!("hz-datapack-zip-metadata-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let zip_pack = |name: &str, meta: &[u8]| {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(root.join(name)).unwrap());
+            zip.start_file("pack.mcmeta", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut zip, meta).unwrap();
+            zip.finish().unwrap();
+        };
+        zip_pack("corrupt.zip", b"{");
+        zip_pack("nodescription.zip", br#"{"pack":{"pack_format":48}}"#);
+        zip_pack(
+            "sound.zip",
+            br#"{"pack":{"description":"fixture","pack_format":48}}"#,
+        );
+        let folder = root.join("folderpack");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("pack.mcmeta"),
+            r#"{"pack":{"description":"fixture"}}"#,
+        )
+        .unwrap();
+        let bare = root.join("barefolder");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(bare.join("pack.mcmeta"), r#"{"pack":{"pack_format":48}}"#).unwrap();
+        let packs = discover_folder(&root);
+        let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["file/folderpack", "file/sound.zip"]);
+        let screened: Vec<String> = screen_packs(&root, &root)
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(screened, ["file/folderpack", "file/sound.zip", "vanilla"]);
+        let world = std::env::temp_dir().join(format!(
+            "hz-datapack-zip-metadata-world-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&world);
+        install(&root, &world).unwrap();
+        let installed: Vec<String> = discover(&world).into_iter().map(|p| p.id).collect();
+        assert_eq!(installed, ["file/folderpack", "file/sound.zip"]);
+        let _ = std::fs::remove_dir_all(&world);
         let _ = std::fs::remove_dir_all(&root);
     }
 
