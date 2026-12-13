@@ -965,6 +965,17 @@ impl Mob {
     /// forCombat().ignoreInvisibilityTesting() for the player: the check for
     /// a target the mob already has, which ignores the visibility scaling.
     pub fn can_keep_target_player(&mut self, w: &MobWorld, range: f64) -> bool {
+        self.can_target_player_ignoring_visibility(w, range, true)
+    }
+    /// forCombat().ignoreInvisibilityTesting() for the player, with the
+    /// line-of-sight test optional (the `*_IGNORE_LINE_OF_SIGHT` conditions
+    /// drop it): alive, not creative, within the unscaled range.
+    pub fn can_target_player_ignoring_visibility(
+        &mut self,
+        w: &MobWorld,
+        range: f64,
+        check_sight: bool,
+    ) -> bool {
         let Some(p) = w.selected_player() else {
             return false;
         };
@@ -974,12 +985,18 @@ impl Mob {
         if p.creative || p.allies.contains(&self.id) {
             return false;
         }
-        self.player_in_range(w, range, true, false)
+        self.player_in_range(w, range, check_sight, false)
     }
     /// TargetingConditions.forNonCombat().range(range).test for the player
     /// (seen by anyone, within range scaled by visibility, in sight).
     pub fn can_see_player(&mut self, w: &MobWorld, range: f64) -> bool {
         self.player_in_range(w, range, true, true)
+    }
+    /// forNonCombat().ignoreInvisibilityTesting() for the player: a target
+    /// the mob already has (`Sensor.isEntityTargetable`'s attack-target
+    /// arm), seen by anyone within the unscaled range, in sight.
+    pub fn can_see_player_ignoring_visibility(&mut self, w: &MobWorld, range: f64) -> bool {
+        self.player_in_range(w, range, true, false)
     }
     /// `TargetingConditions.forNonCombat().range(range).ignoreLineOfSight()`
     /// for the player (still scaled by visibility).

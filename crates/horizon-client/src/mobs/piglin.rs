@@ -261,9 +261,13 @@ impl Memories {
 }
 /// `Sensor.isEntityTargetable`: `TargetingConditions.forNonCombat()` within
 /// the follow range and in sight, which a `NearestVisibleLivingEntities`
-/// applies to every entity it lists.
+/// applies to every entity it lists. The range is scaled by the target's
+/// visibility, except for the body's current attack target (`ai.target`,
+/// the stand-in for the `ATTACK_TARGET` memory), which is tested with
+/// invisibility testing ignored.
 fn visible(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
     let range = m.attrs.follow_range;
+    let current = m.ai.target == Some(who);
     match who {
         Who::Player => {
             let Some(p) = w.selected_player() else {
@@ -272,13 +276,22 @@ fn visible(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
             if !p.alive || p.spectator {
                 return false;
             }
-            let r =
-                (range * w.player_visibility(p, m.id, p.visibility_percent(m.species()))).max(2.0);
+            let visibility = if current {
+                1.0
+            } else {
+                w.player_visibility(p, m.id, p.visibility_percent(m.species()))
+            };
+            let r = (range * visibility).max(2.0);
             m.distance_sqr(p.position) <= r * r && m.sees(w, who)
         }
         Who::Mob(id) => {
             let Some(s) = w.seen(id) else { return false };
-            s.alive && m.distance_sqr(s.position) <= range * range && m.sees(w, who)
+            let reach = if current {
+                range.max(2.0).powi(2)
+            } else {
+                w.reach_sqr(id, m, range)
+            };
+            s.alive && m.distance_sqr(s.position) <= reach && m.sees(w, who)
         }
     }
 }
@@ -916,16 +929,24 @@ fn much_further_than_target(m: &Mob, w: &MobWorld, other: Vec3) -> bool {
 }
 /// `Sensor.isEntityAttackable`, or `isEntityAttackableIgnoringLineOfSight`
 /// without `check_sight`: `TargetingConditions.forCombat()` within the
-/// follow range.
+/// follow range, scaled by the target's visibility except for the body's
+/// current attack target, which ignores invisibility testing.
 fn attackable(m: &mut Mob, w: &MobWorld, who: Who, check_sight: bool) -> bool {
     let range = m.attrs.follow_range;
+    let current = m.ai.target == Some(who);
     match who {
+        Who::Player if current => m.can_target_player_ignoring_visibility(w, range, check_sight),
         Who::Player => m.can_target_player(w, range, check_sight),
         Who::Mob(id) => {
             let Some(s) = w.seen(id) else { return false };
+            let reach = if current {
+                range.max(2.0).powi(2)
+            } else {
+                w.reach_sqr(id, m, range)
+            };
             s.alive
                 && !s.playing_dead
-                && m.distance_sqr(s.position) <= range * range
+                && m.distance_sqr(s.position) <= reach
                 && (!check_sight || m.sees(w, who))
         }
     }
@@ -933,26 +954,40 @@ fn attackable(m: &mut Mob, w: &MobWorld, who: Who, check_sight: bool) -> bool {
 /// `Sensor.isEntityAttackableIgnoringLineOfSight(recipient, target)` for a
 /// broadcast recipient known only by its snapshot: `PiglinAi.setAngerTarget`'s
 /// own recheck — forCombat within the recipient's follow range, no sight
-/// test and no visibility scaling. The player rules are `can_target_player`'s
-/// (alive, not spectator or creative, never an ally) at the recipient's range.
+/// test, scaled by the target's visibility as seen by the recipient. The
+/// recipient's current attack target (`Seen::target`, piglins' stand-in for
+/// the `ATTACK_TARGET` memory) ignores invisibility testing. The player
+/// rules are `can_target_player`'s (alive, not spectator or creative, never
+/// an ally) at the recipient's range.
 fn recipient_attackable(recipient: &Seen, w: &MobWorld, by: Who) -> bool {
     let range = recipient.follow_range;
+    let current = recipient.target == Some(by);
     match by {
         Who::Player => {
             let Some(p) = w.selected_player() else {
                 return false;
             };
+            let reach = if current {
+                range.max(2.0).powi(2)
+            } else {
+                let visibility =
+                    w.player_visibility(p, recipient.id, p.visibility_percent(recipient.species));
+                (range * visibility).max(2.0).powi(2)
+            };
             p.alive
                 && !p.spectator
                 && !p.creative
                 && !p.allies.contains(&recipient.id)
-                && recipient.position.distance_squared(p.position) <= range * range
+                && recipient.position.distance_squared(p.position) <= reach
         }
         Who::Mob(id) => {
             let Some(t) = w.seen(id) else { return false };
-            t.alive
-                && !t.playing_dead
-                && recipient.position.distance_squared(t.position) <= range * range
+            let reach = if current {
+                range.max(2.0).powi(2)
+            } else {
+                w.seen_reach_sqr(id, recipient.id, recipient.species, range)
+            };
+            t.alive && !t.playing_dead && recipient.position.distance_squared(t.position) <= reach
         }
     }
 }
@@ -1492,7 +1527,8 @@ fn sees_player(m: &Mob, w: &MobWorld) -> bool {
 /// `Sensor.isEntityAttackableIgnoringLineOfSight` for the player, in the
 /// shape a `when` gate (a shared `&Mob`) can ask: alive, not a spectator or
 /// creative, not spared, no ally, within the follow range scaled by the
-/// player's visibility (`TargetingConditions`: max(range * visibility, 2)).
+/// player's visibility (`TargetingConditions`: max(range * visibility, 2)),
+/// except for the current attack target, which ignores invisibility testing.
 fn player_attackable_ignoring_los(m: &Mob, w: &MobWorld) -> bool {
     let Some(p) = w.selected_player() else {
         return false;
@@ -1500,7 +1536,11 @@ fn player_attackable_ignoring_los(m: &Mob, w: &MobWorld) -> bool {
     if !p.alive || p.spectator || p.creative || m.spares_players(w) || p.allies.contains(&m.id) {
         return false;
     }
-    let visibility = w.player_visibility(p, m.id, p.visibility_percent(m.species()));
+    let visibility = if m.ai.target == Some(Who::Player) {
+        1.0
+    } else {
+        w.player_visibility(p, m.id, p.visibility_percent(m.species()))
+    };
     let range = (m.attrs.follow_range * visibility).max(2.0);
     m.distance_sqr(p.position) <= range * range
 }
@@ -1531,11 +1571,18 @@ fn angry_mob_valid(m: &Mob, w: &MobWorld) -> bool {
     };
     let range = m.attrs.follow_range;
     // The scaled range of `TargetingConditions`, as `reach_sqr` computes it
-    // for a mob target.
+    // for a mob target — unless the angry mob is also the current attack
+    // target, which `isEntityAttackableIgnoringLineOfSight` tests with
+    // invisibility testing ignored.
+    let reach = if m.ai.target == Some(Who::Mob(id)) {
+        range.max(2.0).powi(2)
+    } else {
+        w.reach_sqr(id, m, range)
+    };
     s.alive
         && !s.playing_dead
         && !m.spares_target(w, Who::Mob(id))
-        && m.distance_sqr(s.position) <= w.reach_sqr(id, m, range)
+        && m.distance_sqr(s.position) <= reach
 }
 /// `StartAttacking`'s own gates for a piglin, shared by its player and
 /// nemesis goals: an adult, not retreating, not next to a zombified piglin
@@ -3510,6 +3557,136 @@ mod target_priority_tests {
             let mut brute = mob(1, Species::PiglinBrute, Vec3::new(0.0, 64.0, 0.0));
             register_brute(&mut brute);
             assert_eq!(acquire(&mut brute, &w), Some(Who::Mob(2)));
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `Sensor.isEntityTargetable` / `isEntityAttackable` scale the follow
+    /// range by the target's visibility (`TargetingConditions.test`:
+    /// `max(range * getVisibilityPercent, 2)`): a bare invisible mob at 10
+    /// blocks is beyond a piglin's 2-block floor, a fully armoured invisible
+    /// one (16 * 0.7 * 1.0) is not, and a worn piglin head halves the range
+    /// to a piglin. The current attack target ignores invisibility testing
+    /// in every arm, including a broadcast recipient's.
+    #[test]
+    #[ignore = "daily"]
+    fn brain_sensors_scale_the_range_by_a_mobs_visibility() {
+        use horizon_items::equipment::{CHEST, FEET, HEAD, LEGS};
+        let items = crate::items::Items::empty();
+        let seen_of = |species: Species, x: f64, invisible: bool, worn: &[&str]| {
+            let mut target = mob(2, species, Vec3::new(x, 64.0, 0.0));
+            target.invisible = invisible;
+            for (slot, item) in [FEET, LEGS, CHEST, HEAD].into_iter().zip(worn.iter()) {
+                target.extra.set_slot_id(slot, Some((*item).into()));
+            }
+            target.seen(None, &items)
+        };
+        let armour = [
+            "minecraft:iron_boots",
+            "minecraft:iron_leggings",
+            "minecraft:iron_chestplate",
+            "minecraft:iron_helmet",
+        ];
+        for (name, seen, expected) in [
+            (
+                "a visible wither skeleton at 10 blocks",
+                seen_of(Species::WitherSkeleton, 10.0, false, &[]),
+                true,
+            ),
+            (
+                "a bare invisible wither skeleton at 10 blocks (16 * 0.07, floored to 2)",
+                seen_of(Species::WitherSkeleton, 10.0, true, &[]),
+                false,
+            ),
+            (
+                "the same invisible skeleton at 1.5 blocks, inside the floor",
+                seen_of(Species::WitherSkeleton, 1.5, true, &[]),
+                true,
+            ),
+            (
+                "a fully armoured invisible skeleton at 10 blocks (16 * 0.7)",
+                seen_of(Species::WitherSkeleton, 10.0, true, &armour),
+                true,
+            ),
+            (
+                "a zombie in a piglin head at 10 blocks (16 * 0.5)",
+                seen_of(
+                    Species::Zombie,
+                    10.0,
+                    false,
+                    &["", "", "", "minecraft:piglin_head"],
+                ),
+                false,
+            ),
+            (
+                "the same zombie at 7 blocks",
+                seen_of(
+                    Species::Zombie,
+                    7.0,
+                    false,
+                    &["", "", "", "minecraft:piglin_head"],
+                ),
+                true,
+            ),
+        ] {
+            let others = [seen];
+            let ran = with_test_world(&others, |w, _| {
+                let mut w = w.clone();
+                w.others = &others;
+                let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+                piglin.attrs.follow_range = 16.0;
+                assert_eq!(visible(&mut piglin, &w, Who::Mob(2)), expected, "{name}");
+                assert_eq!(
+                    attackable(&mut piglin, &w, Who::Mob(2), true),
+                    expected,
+                    "{name}"
+                );
+                assert_eq!(
+                    attackable(&mut piglin, &w, Who::Mob(2), false),
+                    expected,
+                    "{name} (ignoring line of sight)"
+                );
+                let recipient =
+                    mob(3, Species::Piglin, Vec3::new(0.0, 64.0, 0.0)).seen(None, &items);
+                assert_eq!(
+                    recipient_attackable(&recipient, &w, Who::Mob(2)),
+                    expected,
+                    "{name} (broadcast recipient)"
+                );
+            });
+            assert!(ran, "vanilla data is missing");
+        }
+        // The current attack target ignores invisibility testing: the same
+        // bare invisible skeleton at 10 blocks.
+        let others = [seen_of(Species::WitherSkeleton, 10.0, true, &[])];
+        let ran = with_test_world(&others, |w, _| {
+            let mut w = w.clone();
+            w.others = &others;
+            let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+            piglin.attrs.follow_range = 16.0;
+            set_anger_target(&mut piglin, Who::Mob(2), Some(Species::WitherSkeleton));
+            assert!(!visible(&mut piglin, &w, Who::Mob(2)), "not yet the target");
+            assert!(!angry_mob_valid(&piglin, &w), "scaled range is 2 blocks");
+            piglin.ai.target = Some(Who::Mob(2));
+            assert!(visible(&mut piglin, &w, Who::Mob(2)), "the attack target");
+            assert!(attackable(&mut piglin, &w, Who::Mob(2), true));
+            assert!(attackable(&mut piglin, &w, Who::Mob(2), false));
+            assert!(angry_mob_valid(&piglin, &w));
+            let mut recipient_mob = mob(3, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+            recipient_mob.ai.target = Some(Who::Mob(2));
+            let recipient = recipient_mob.seen(None, &items);
+            assert!(recipient_attackable(&recipient, &w, Who::Mob(2)));
+            // The player arm scales the same way, with the same exemption.
+            let mut player = test_player(Vec3::new(10.0, 64.0, 0.0));
+            player.invisible = true;
+            w.player = Some(player);
+            piglin.ai.target = None;
+            assert!(
+                !visible(&mut piglin, &w, Who::Player),
+                "an invisible player at 10 blocks"
+            );
+            piglin.ai.target = Some(Who::Player);
+            assert!(visible(&mut piglin, &w, Who::Player), "the attack target");
         });
         assert!(ran, "vanilla data is missing");
     }

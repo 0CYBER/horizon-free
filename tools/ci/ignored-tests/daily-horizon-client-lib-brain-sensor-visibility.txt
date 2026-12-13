@@ -1,0 +1,5 @@
+horizon-client-lib mobs::animal_brain::visibility_sensor_tests::an_axolotl_senses_an_invisible_mob_only_within_the_scaled_range lib daily resources
+horizon-client-lib mobs::monster_brain::target_hook_tests::brain_sensors_scale_the_range_by_a_mobs_visibility lib daily resources
+horizon-client-lib mobs::piglin::target_priority_tests::brain_sensors_scale_the_range_by_a_mobs_visibility lib daily resources
+horizon-client-lib mobs::villager_brain::reputation_witness_tests::a_villager_senses_an_invisible_zombie_only_within_the_scaled_range lib daily resources
+horizon-client-lib mobs::warden_brain::tests::brain_sensors_scale_the_range_by_a_mobs_visibility lib daily resources

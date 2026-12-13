@@ -349,14 +349,23 @@ fn sense_hurt(m: &mut Mob, w: &MobWorld) {
     }
 }
 /// `Sensor.isEntityTargetable`: `TargetingConditions.forNonCombat()` within
-/// the follow range, in sight.
+/// the follow range, in sight. The range is scaled by the target's
+/// visibility, except for the body's current `ATTACK_TARGET`, which is
+/// tested with invisibility testing ignored.
 fn targetable(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
     let range = m.attrs.follow_range;
+    let current = mem_ref(m).attack_target.value() == Some(who);
     match who {
+        Who::Player if current => m.can_see_player_ignoring_visibility(w, range),
         Who::Player => m.can_see_player(w, range),
         Who::Mob(id) => {
             let Some(s) = w.seen(id) else { return false };
-            s.alive && m.distance_sqr(s.position) <= range * range && m.sees(w, who)
+            let reach = if current {
+                range.max(2.0).powi(2)
+            } else {
+                w.reach_sqr(id, m, range)
+            };
+            s.alive && m.distance_sqr(s.position) <= reach && m.sees(w, who)
         }
     }
 }
@@ -383,7 +392,8 @@ fn can_attack(m: &Mob, w: &MobWorld, who: Who) -> bool {
     }
 }
 /// `Sensor.isEntityAttackable`: `TargetingConditions.forCombat()` within the
-/// follow range, in sight.
+/// follow range, in sight, scaled by the target's visibility except for the
+/// current `ATTACK_TARGET`, which ignores invisibility testing.
 fn attackable(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
     // The current ATTACK_TARGET is tested with ignoreInvisibilityTesting.
     let current = mem_ref(m).attack_target.value() == Some(who);
@@ -396,7 +406,12 @@ fn attackable(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
         Who::Player => m.can_target_player(w, range, true),
         Who::Mob(id) => {
             let Some(s) = w.seen(id) else { return false };
-            m.distance_sqr(s.position) <= range * range && m.sees(w, who)
+            let reach = if current {
+                range.max(2.0).powi(2)
+            } else {
+                w.reach_sqr(id, m, range)
+            };
+            m.distance_sqr(s.position) <= reach && m.sees(w, who)
         }
     }
 }

@@ -462,14 +462,23 @@ fn tick_sensors(m: &mut Mob, w: &MobWorld) {
     }
 }
 /// `TargetingConditions.forNonCombat().range(followRange)` (sensors use the
-/// follow range of the mob that scanned last).
+/// follow range of the mob that scanned last), as `Sensor.isEntityTargetable`
+/// applies it: scaled by the target's visibility, except for the body's
+/// current `ATTACK_TARGET`, which ignores invisibility testing.
 fn targetable(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
     let range = m.attrs.follow_range;
+    let current = mem_ref(m).and_then(|mm| mm.attack_target.value()) == Some(who);
     match who {
+        Who::Player if current => m.can_see_player_ignoring_visibility(w, range),
         Who::Player => m.can_see_player(w, range),
         Who::Mob(id) => {
             let Some(s) = w.seen(id) else { return false };
-            s.alive && m.distance_sqr(s.position) <= range.max(2.0).powi(2) && m.sees(w, who)
+            let reach = if current {
+                range.max(2.0).powi(2)
+            } else {
+                w.reach_sqr(id, m, range)
+            };
+            s.alive && m.distance_sqr(s.position) <= reach && m.sees(w, who)
         }
     }
 }
@@ -1773,5 +1782,61 @@ mod tests {
             ));
         });
         assert!(ran, "vanilla data is missing");
+    }
+
+    /// `Sensor.isEntityTargetable` scales the follow range by the target's
+    /// visibility: a bare invisible zombie at 10 blocks is beyond a warden's
+    /// 2-block floor (16 * 0.07), and the zombie its `ATTACK_TARGET` memory
+    /// holds ignores invisibility testing.
+    #[test]
+    #[ignore = "daily"]
+    fn brain_sensors_scale_the_range_by_a_mobs_visibility() {
+        use crate::mobs::Species;
+        use std::sync::Arc;
+        let items = crate::items::Items::empty();
+        for (name, x, invisible, current, expected) in [
+            ("a visible zombie at 10 blocks", 10.5, false, false, true),
+            (
+                "a bare invisible zombie at 10 blocks (16 * 0.07, floored to 2)",
+                10.5,
+                true,
+                false,
+                false,
+            ),
+            (
+                "the invisible zombie at 1.5 blocks, inside the floor",
+                2.0,
+                true,
+                false,
+                true,
+            ),
+            (
+                "the invisible zombie at 10 blocks as the attack target",
+                10.5,
+                true,
+                true,
+                true,
+            ),
+        ] {
+            let mut zombie_kind = crate::mobs::sensor_scan_tests::kind();
+            Arc::make_mut(&mut zombie_kind).species = Species::Zombie;
+            let mut zombie = Mob::new(2, zombie_kind, Vec3::new(x, 64.0, 0.5), 0.0);
+            zombie.invisible = invisible;
+            let others = [zombie.seen(None, &items)];
+            let ran = crate::mobs::world::with_test_world(&others, |w, _| {
+                let mut w = w.clone();
+                w.others = &others;
+                let mut warden_kind = crate::mobs::sensor_scan_tests::kind();
+                Arc::make_mut(&mut warden_kind).species = Species::Warden;
+                let mut m = Mob::new(1, warden_kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                m.attrs.follow_range = 16.0;
+                warden::register(&mut m);
+                if current {
+                    mem(&mut m).attack_target.set(Who::Mob(2));
+                }
+                assert_eq!(targetable(&mut m, &w, Who::Mob(2)), expected, "{name}");
+            });
+            assert!(ran, "vanilla data is missing");
+        }
     }
 }

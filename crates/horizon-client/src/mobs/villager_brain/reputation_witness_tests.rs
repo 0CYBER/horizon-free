@@ -98,3 +98,48 @@ fn witnesses_use_sensor_candidates_radius_invisibility_and_cached_results() {
         },
     ));
 }
+
+/// `Sensor.isEntityTargetable` scales by the target's visibility for every
+/// mob, not only villagers: a bare invisible zombie 10 blocks away is
+/// beyond a villager's 2-block floor (16 * 0.07), so it is no hostile the
+/// villager senses (and no panic source), while a visible one is.
+#[test]
+#[ignore = "daily"]
+fn a_villager_senses_an_invisible_zombie_only_within_the_scaled_range() {
+    let items = crate::items::Items::empty();
+    for (name, x, invisible, expected) in [
+        ("a visible zombie at 10 blocks", 10.0, false, true),
+        (
+            "a bare invisible zombie at 10 blocks (16 * 0.07, floored to 2)",
+            10.0,
+            true,
+            false,
+        ),
+        (
+            "the invisible zombie at 1.5 blocks, inside the floor",
+            1.5,
+            true,
+            true,
+        ),
+    ] {
+        let mut zombie_kind = super::super::sensor_scan_tests::kind();
+        let zk = Arc::make_mut(&mut zombie_kind);
+        zk.id = "minecraft:zombie".into();
+        zk.species = Species::Zombie;
+        let mut zombie = Mob::new(2, zombie_kind, Vec3::new(x, 1.0, 0.0), 0.0);
+        zombie.invisible = invisible;
+        let seen = [zombie.seen(None, &items)];
+        let ran = super::super::world::with_test_world(&seen, |w, _| {
+            let mut w = w.clone();
+            w.others = &seen;
+            let mut observer = villager(1, 0.0, 0.0, false);
+            observer.attrs.follow_range = 16.0;
+            assert_eq!(
+                targetable(&mut observer, &w, Who::Mob(2)),
+                expected,
+                "{name}"
+            );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+}

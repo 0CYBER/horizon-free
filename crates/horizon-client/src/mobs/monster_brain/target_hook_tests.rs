@@ -90,6 +90,72 @@ fn start_attacking_brain_honors_cancel_and_redirect() {
     );
 }
 
+/// `Sensor.isEntityTargetable` / `isEntityAttackable` scale the follow
+/// range by the target's visibility: a bare invisible zombie at 10 blocks is
+/// beyond a creaking's 2-block floor (16 * 0.07), and the zombie its
+/// `ATTACK_TARGET` memory holds ignores invisibility testing in both.
+#[test]
+#[ignore = "daily"]
+fn brain_sensors_scale_the_range_by_a_mobs_visibility() {
+    let items = crate::items::Items::empty();
+    for (name, x, invisible, current, expected) in [
+        ("a visible zombie at 10 blocks", 10.5, false, false, true),
+        (
+            "a bare invisible zombie at 10 blocks (16 * 0.07, floored to 2)",
+            10.5,
+            true,
+            false,
+            false,
+        ),
+        (
+            "the invisible zombie at 1.5 blocks, inside the floor",
+            2.0,
+            true,
+            false,
+            true,
+        ),
+        (
+            "the invisible zombie at 10 blocks as the attack target",
+            10.5,
+            true,
+            true,
+            true,
+        ),
+    ] {
+        let mut seen_pair = None;
+        assert!(
+            with_test_world(&[], |_, types| {
+                let mut zombie = Mob::new(
+                    9,
+                    Arc::new(types.types["minecraft:zombie"].clone()),
+                    Vec3::new(x, 64.0, 0.5),
+                    0.0,
+                );
+                zombie.invisible = invisible;
+                seen_pair = Some(zombie.seen(None, &items));
+            }),
+            "prepared entity resources are required"
+        );
+        let others = [seen_pair.unwrap()];
+        assert!(
+            with_test_world(&others, |world, types| {
+                let mut w = world.clone();
+                w.others = &others;
+                let creaking = Arc::new(types.types["minecraft:creaking"].clone());
+                let mut m = Mob::new(7, creaking, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                m.attrs.follow_range = 16.0;
+                init(&mut m, 7);
+                if current {
+                    mem(&mut m).attack_target.set(Who::Mob(9));
+                }
+                assert_eq!(targetable(&mut m, &w, Who::Mob(9)), expected, "{name}");
+                assert_eq!(attackable(&mut m, &w, Who::Mob(9)), expected, "{name}");
+            }),
+            "prepared entity resources are required"
+        );
+    }
+}
+
 /// `Sensor.isEntityAttackable` (`TargetingConditions.forCombat`) asks
 /// `canAttack`, whose target side is `canBeSeenAsEnemy`: an invulnerable
 /// player (the abilities flag or the entity flag/window, both carried on

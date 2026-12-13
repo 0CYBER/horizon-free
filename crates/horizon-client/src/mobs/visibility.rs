@@ -78,12 +78,23 @@ impl MobWorld<'_> {
     /// visibility, which a mod's `living_visibility` scales last and which
     /// clamps to 0..=10 as vanilla's does.
     pub fn reach_sqr(&self, target: u32, looking: &super::Mob, range: f64) -> f64 {
+        self.seen_reach_sqr(target, looking.id, looking.species(), range)
+    }
+    /// [`reach_sqr`](Self::reach_sqr) for a looking mob known only by its
+    /// snapshot (`Seen`): its id and species are the snapshot's.
+    pub(crate) fn seen_reach_sqr(
+        &self,
+        target: u32,
+        looking_id: u32,
+        looking: Species,
+        range: f64,
+    ) -> f64 {
         let Some(seen) = self.seen(target) else {
             return range * range;
         };
-        let visibility = seen.visibility_percent(looking.species());
+        let visibility = seen.visibility_percent(looking);
         let visibility = match self.mob_hooks {
-            Some(hooks) => hooks.living_visibility_mob(target, looking.id, visibility),
+            Some(hooks) => hooks.living_visibility_mob(target, looking_id, visibility),
             None => visibility,
         };
         (range * visibility.clamp(0.0, 10.0)).max(2.0).powi(2)
