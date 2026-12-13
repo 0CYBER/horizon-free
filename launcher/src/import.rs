@@ -182,9 +182,12 @@ pub fn import_instance(file: &Path, progress: &dyn Fn(&str, f32)) -> Result<Inst
     import_into(file, progress, &|name| instances::create(name, None))
 }
 
-/// The most a shared instance or a `.mrpack` may unpack to, all files together. A zip's sizes are its
-/// own claim, so [`fill`] counts the bytes actually inflated: a few kilobytes of zip bomb can't fill the
-/// disk.
+/// The most a shared instance or a `.mrpack` may unpack to, all files together, overrides and
+/// listed downloads alike. A zip's sizes are its own claim, so [`fill`] counts the bytes actually
+/// inflated: a few kilobytes of zip bomb can't fill the disk. A `.mrpack`'s listed files count
+/// with the sizes their index declares, checked before any is fetched ([`listed_size`]); each
+/// download is refused unless it is exactly its declared size, so the declared sizes bound what
+/// is stored, and what landed is counted again as it arrives.
 pub const MAX_IMPORT: u64 = 8 << 30;
 
 /// [`import_instance`] with the instance made by `create`.
@@ -230,6 +233,16 @@ fn import_any(
         true => Some(read_index(&mut zip)?),
         false => None,
     };
+    // What the pack lists must fit on its own before an instance is made or anything is
+    // downloaded; `fill` then holds overrides and downloads together to the same limit.
+    if let Some(index) = &index {
+        if listed_size(index).is_none_or(|size| size > limit) {
+            return Err(crate::i18n::trf(
+                "{file} unpacks to more than {limit}: it isn't imported.",
+                &[("file", &name_of(file)), ("limit", &size_text(limit))],
+            ));
+        }
+    }
     let stem = file
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -255,6 +268,28 @@ fn import_any(
         return Err(e);
     }
     Ok(instance)
+}
+
+/// What a pack's listed files add up to: the `fileSize`s its index gives, over the files the
+/// client takes (`fill` skips `env.client == "unsupported"`). A file with no size, or 0 (which
+/// the downloader reads as unknown), counts as the most one download may take
+/// ([`download::MAX`]). `None` when the sum overflows `u64` -- more than any limit.
+fn listed_size(index: &serde_json::Value) -> Option<u64> {
+    let Some(files) = index["files"].as_array() else {
+        return Some(0);
+    };
+    let mut sum = 0u64;
+    for f in files {
+        if f["env"]["client"] == "unsupported" {
+            continue;
+        }
+        let size = f["fileSize"]
+            .as_u64()
+            .filter(|&s| s > 0)
+            .unwrap_or(download::MAX);
+        sum = sum.checked_add(size)?;
+    }
+    Some(sum)
 }
 
 /// `limit` as people read it: GiB from 1 GiB up, else KiB.
@@ -285,7 +320,17 @@ fn fill(
                 .is_some_and(|name| name.starts_with(OVERRIDES[1]))
         });
     }
-    let mut total = 0u64;
+    // The listed downloads count against the same limit as the overrides, at the sizes their
+    // index declares: the running total starts at their sum, so what is copied now plus what
+    // will be downloaded stays within `limit` (and what actually lands is counted again below).
+    // `import_any` has already refused a sum over the limit; `u64::MAX` here only trips the
+    // checks below.
+    let listed = match index {
+        Some(index) => listed_size(index).unwrap_or(u64::MAX),
+        None => 0,
+    };
+    let mut total = listed;
+    let mut unpacked = 0u64;
     for (done, i) in order.into_iter().enumerate() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name().map_err(|e| e.to_string())?.into_owned();
@@ -306,6 +351,7 @@ fn fill(
         let written = std::io::copy(&mut (&mut entry).take(room.saturating_add(1)), &mut out)
             .map_err(|e| format!("{}: {e}", to.display()))?;
         total = total.saturating_add(written);
+        unpacked = unpacked.saturating_add(written);
         if written > room {
             return Err(crate::i18n::trf(
                 "{file} unpacks to more than {limit}: it isn't imported.",
@@ -321,6 +367,7 @@ fn fill(
         .and_then(|i| i["files"].as_array())
         .cloned()
         .unwrap_or_default();
+    let mut downloaded = 0u64;
     for f in files {
         if f["env"]["client"] == "unsupported" {
             continue;
@@ -338,8 +385,19 @@ fn fill(
             primary: true,
         };
         let folder = to.parent().expect("inside home");
-        download::fetch(&file, folder, &|p| progress(&file.name, p))
+        let landed = download::fetch(&file, folder, &|p| progress(&file.name, p))
             .map_err(|e| format!("{relative}: {e}"))?;
+        // What actually landed counts against the same limit too, at the path the download
+        // returned (its file name is normalized on the way in, so it can differ from `to`).
+        // Each download is held to its declared size, so this stays within what `listed`
+        // reserved for it; counted again here in case that ever stops being true.
+        downloaded = downloaded.saturating_add(fs::metadata(&landed).map_or(0, |m| m.len()));
+        if unpacked.saturating_add(downloaded) > limit {
+            return Err(crate::i18n::trf(
+                "{file} unpacks to more than {limit}: it isn't imported.",
+                &[("file", &name_of(&to)), ("limit", &size_text(limit))],
+            ));
+        }
     }
     Ok(())
 }

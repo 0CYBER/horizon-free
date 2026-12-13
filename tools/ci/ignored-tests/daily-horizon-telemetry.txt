@@ -8,5 +8,6 @@ horizon-telemetry everything_off_sends_nothing_and_deletes_what_waited test:cons
 horizon-telemetry never_asked_sends_nothing test:consent_gating daily network
 horizon-telemetry only_the_allowed_kinds_leave_in_one_compressed_batch test:consent_gating daily network
 horizon-telemetry server_status::tests::a_server_answers_its_player_count lib daily network
+horizon-telemetry server_status::tests::a_trickling_answer_stops_at_the_deadline lib daily network
 horizon-telemetry server_status::tests::nobody_listening_fails_within_the_timeout lib daily network
 horizon-telemetry the_preview_is_what_would_be_sent_and_deletion_names_the_install test:consent_gating daily network

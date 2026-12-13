@@ -17,4 +17,5 @@ horizon-protocol rsa::tests::generated_keys_round_trip lib daily slow
 horizon-protocol rsa::tests::generated_keys_sign lib daily slow
 horizon-protocol secure_chat::tests::encoder_signs_what_the_chain_accepts lib daily slow
 horizon-protocol server_status::tests::a_server_answers_its_player_count lib daily network
+horizon-protocol server_status::tests::a_trickling_answer_stops_at_the_deadline lib daily network
 horizon-protocol server_status::tests::nobody_listening_fails_within_the_timeout lib daily network

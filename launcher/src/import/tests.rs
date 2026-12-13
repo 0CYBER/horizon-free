@@ -436,3 +436,93 @@ fn a_mrpack_bomb_stops_at_the_limit_too() {
     assert!(!made.join("bomb").exists(), "the half-made instance goes");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A `.mrpack`'s listed files count against the same limit as its overrides, at the sizes their
+/// index declares, checked before anything is downloaded: with a 16 KiB limit, two listed files
+/// of 10 KiB, one listed file giving no size, and 10 KiB listed beside 8 KiB of overrides are
+/// all refused for their size, while files under the limit go on to the download -- which then
+/// fails on the host check, as these URLs are on no allowed host and nothing touches the network.
+#[test]
+fn a_mrpacks_listed_files_count_against_the_limit_before_any_download() {
+    let dir = scratch("listed");
+    let made = dir.join("instances");
+    let entry = |path: &str, size: Option<u64>, unsupported: bool| {
+        let size = size
+            .map(|s| format!(r#","fileSize":{s}"#))
+            .unwrap_or_default();
+        let env = if unsupported {
+            r#","env":{"client":"unsupported"}"#
+        } else {
+            ""
+        };
+        format!(
+            r#"{{"path":"{path}","hashes":{{"sha1":"00","sha512":"00"}},"downloads":["https://example.com/{path}"]{size}{env}}}"#
+        )
+    };
+    let pack = |name: &str, files: &[String], overrides: &[(&str, &[u8])]| {
+        let path = dir.join(format!("{name}.mrpack"));
+        let index = format!(
+            r#"{{"formatVersion":1,"name":"{name}","files":[{}],"dependencies":{{"minecraft":"26.3"}}}}"#,
+            files.join(",")
+        );
+        let mut entries: Vec<(&str, &[u8])> = vec![("modrinth.index.json", index.as_bytes())];
+        entries.extend_from_slice(overrides);
+        zip_file(&path, &entries);
+        path
+    };
+    // Two listed files of 10 KiB: over the limit together, refused before any download (a
+    // download tried first would fail on the host check instead).
+    let big = pack(
+        "Listed",
+        &[
+            entry("resourcepacks/a.zip", Some(10 << 10), false),
+            entry("resourcepacks/b.zip", Some(10 << 10), false),
+        ],
+        &[],
+    );
+    let refused = import_any(&big, NONE, &maker(&made), false, 16 << 10).unwrap_err();
+    assert!(refused.contains("more than 16 KiB"), "{refused}");
+    assert!(!made.join("listed").exists(), "no instance is made");
+    // A listed file giving no size counts as the most one download may take.
+    let no_size = pack("Unsized", &[entry("resourcepacks/a.zip", None, false)], &[]);
+    let refused = import_any(&no_size, NONE, &maker(&made), false, 16 << 10).unwrap_err();
+    assert!(refused.contains("more than 16 KiB"), "{refused}");
+    assert!(!made.join("unsized").exists(), "no instance is made");
+    // Listed files and overrides together: 10 KiB listed beside 8 KiB of overrides is over.
+    let mixed = pack(
+        "Mixed",
+        &[entry("resourcepacks/a.zip", Some(10 << 10), false)],
+        &[("overrides/options.txt", &[1u8; 8 << 10])],
+    );
+    let refused = import_any(&mixed, NONE, &maker(&made), false, 16 << 10).unwrap_err();
+    assert!(refused.contains("more than 16 KiB"), "{refused}");
+    assert!(!made.join("mixed").exists(), "the half-made instance goes");
+    // Under the limit, the files go on to the download -- and fail there, on the host check:
+    // refused for where they come from, not for their size.
+    let small = pack(
+        "Small",
+        &[
+            entry("resourcepacks/a.zip", Some(4 << 10), false),
+            entry("resourcepacks/b.zip", Some(4 << 10), false),
+        ],
+        &[],
+    );
+    let refused = import_any(&small, NONE, &maker(&made), false, 16 << 10).unwrap_err();
+    assert!(refused.contains("isn't on Modrinth's"), "{refused}");
+    assert!(!refused.contains("more than"), "{refused}");
+    assert!(!made.join("small").exists(), "the half-made instance goes");
+    // A file the client does not take is not counted: beside a small kept file, an unsupported
+    // one of 100 MiB does not refuse the pack for its size.
+    let skipped = pack(
+        "Skipped",
+        &[
+            entry("resourcepacks/big.zip", Some(100 << 20), true),
+            entry("resourcepacks/a.zip", Some(4 << 10), false),
+        ],
+        &[],
+    );
+    let refused = import_any(&skipped, NONE, &maker(&made), false, 16 << 10).unwrap_err();
+    assert!(refused.contains("isn't on Modrinth's"), "{refused}");
+    assert!(!refused.contains("more than"), "{refused}");
+    fs::remove_dir_all(&dir).unwrap();
+}
