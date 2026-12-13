@@ -883,7 +883,8 @@ runtime or new dependency. Server-sent events can replace the polling later if a
     `game/interface/dedicated/management.rs`), so the source, expiry, log lines and kicks are vanilla's;
   - notifications: the supervisor pushes them to every connected client as vanilla's `JsonRpcNotificationService`
     does (a JSON-RPC request without an `id`, its one parameter in an array), through a queue and a thread so a slow
-    client never holds the game's output. Built: `server/started` (the game's `Done`) and `server/stopping`
+    client never holds the game's output. Built: `server/started` (once the game answers after its
+    post-`Done` initial save, as vanilla sends it after `saveEverything`) and `server/stopping`
     (when the supervisor or the game's own `stop` begins the shutdown, once per run; with `[transfer]` on and
     players placed, at the start of the wait, `Stopping in N s`, so a proxy has that long to move them),
     `server/saving` and `server/saved` (around every world save of the running game: `save-all`, the autosave, the

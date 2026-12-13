@@ -35,6 +35,10 @@ const FIRST_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 /// How long `stop` may take before the game is killed.
 const STOP_TIMEOUT: Duration = Duration::from_secs(120);
+/// How often the post-`Done` readiness probe retries while the game finishes its initial save and
+/// hands its control endpoint from the startup stub to the tick loop. Short, so `Running` (and with
+/// it `notification/server/started`) follows the game's first real answer within milliseconds.
+const READY_PROBE_INTERVAL: Duration = Duration::from_millis(15);
 
 /// A line from the supervisor, in the game's log format (`[HH:mm:ss] [thread/LEVEL]: message`, local time
 /// as the game's own lines), on stdout and in the log the API serves.
@@ -683,16 +687,23 @@ fn is_done_message(message: &str) -> bool {
     message.starts_with("Done (")
 }
 
-/// Marks the process ready only if it is still the current process in its startup phase.
+/// Marks the process ready only if it is still the current process in its startup phase. Called by
+/// the readiness probe once the game's control endpoint answers for real — after its post-`Done`
+/// initial save and the startup-control handover, as vanilla sends `serverStarted` after
+/// `saveEverything` at the end of `initServer` — never at the `Done` line itself. The started
+/// notification goes out before waiters are woken, so no dispatch can answer ahead of it.
 fn mark_running(shared: &Shared, pid: u32) -> bool {
-    let mut state = shared.state.lock().unwrap();
-    if state.engine_pid != Some(pid) || state.phase != Phase::Starting {
-        return false;
+    {
+        let mut state = shared.state.lock().unwrap();
+        if state.engine_pid != Some(pid) || state.phase != Phase::Starting {
+            return false;
+        }
+        state.phase = Phase::Running;
+        state.done_seen = false;
     }
-    state.phase = Phase::Running;
-    drop(state);
     shared.emit("phase", json!({ "phase": "running" }));
     crate::management::started(shared);
+    shared.phase_changed.notify_all();
     true
 }
 
@@ -732,7 +743,7 @@ fn wait_for_ready(shared: Arc<Shared>, pid: u32) {
             }
             Err(_) => {}
         }
-        thread::sleep(Duration::from_millis(250));
+        thread::sleep(READY_PROBE_INTERVAL);
     }
 }
 
@@ -753,6 +764,9 @@ fn pump(shared: &Arc<Shared>, pid: u32, from: impl Read + Send + 'static, to_std
                     let message = info_message(&line);
                     if is_done_message(message) && !readiness_started {
                         readiness_started = true;
+                        // The post-`Done` window opens here: dispatch waits for readiness from now
+                        // on (management.rs), while the probe below still decides when that is.
+                        shared.note_done_seen(pid);
                         let ready = shared.clone();
                         let _ = thread::Builder::new()
                             .name("engine-readiness".into())
@@ -1578,6 +1592,190 @@ mod tests {
             "Done without a control endpoint is ready"
         );
         assert_eq!(state.phase, Phase::Running);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A control-endpoint stub for `dir`: the first `server-status` is answered with the startup
+    /// stub's error (the game is between `Done` and its first tick), then the gate channel captures
+    /// the stub until the test lets it go, after which each further connection gets the next of
+    /// `later_replies` to its `server-status`. Returns the channel told once the error went out,
+    /// the gate to send on, and the stub thread.
+    fn startup_stub(
+        dir: &Path,
+        later_replies: &'static [&'static str],
+    ) -> (mpsc::Receiver<()>, mpsc::Sender<()>, thread::JoinHandle<()>) {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+
+        std::fs::create_dir_all(dir.join(".horizon")).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(
+            launch::control_path(dir),
+            json!({ "port": port, "token": "t" }).to_string(),
+        )
+        .unwrap();
+        let (error_tx, error_rx) = mpsc::channel();
+        let (gate_tx, gate_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let mut first = listener.accept().unwrap().0;
+            {
+                let mut reader = BufReader::new(first.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                first.write_all(b"{\"ok\":true}\n").unwrap();
+                request.clear();
+                reader.read_line(&mut request).unwrap();
+                assert_eq!(request.trim(), "server-status");
+                first
+                    .write_all(b"{\"error\":\"the dedicated server is still starting\"}\n")
+                    .unwrap();
+                error_tx.send(()).unwrap();
+                gate_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            drop(first);
+            for reply in later_replies {
+                let mut stream = listener.accept().unwrap().0;
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                stream.write_all(b"{\"ok\":true}\n").unwrap();
+                request.clear();
+                reader.read_line(&mut request).unwrap();
+                assert_eq!(request.trim(), "server-status");
+                stream.write_all(format!("{reply}\n").as_bytes()).unwrap();
+                drop(reader);
+                drop(stream);
+            }
+        });
+        (error_rx, gate_tx, server)
+    }
+
+    /// A management dispatch sent after `Done` but while the control endpoint still answers with
+    /// the startup stub's error: it waits (as vanilla's `submit(...).join()` does), the phase stays
+    /// `Starting` and no `server/started` goes out, then the first real answer flips the phase,
+    /// sends `server/started` and lets the dispatch answer from the game.
+    #[test]
+    fn dispatch_after_done_waits_for_readiness_then_answers() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-dispatch-wait-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shared = Shared::with_install(&dir, None);
+        let note_rx = crate::management::test_outbox(&shared);
+        let pid = std::process::id();
+        shared.state.lock().unwrap().engine_pid = Some(pid);
+        // The probe's retry, then the dispatch's `players` (`server-status`).
+        let (error_rx, gate_tx, server) =
+            startup_stub(&dir, &["{\"tps\":20.0}", "{\"players\":[]}"]);
+        pump(
+            &shared,
+            pid,
+            std::io::Cursor::new(b"[12:00:00] [Server thread/INFO]: Done (2.1s)!\n".to_vec()),
+            false,
+        );
+        error_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(shared.phase(), Phase::Starting);
+        assert!(shared.state.lock().unwrap().done_seen);
+        assert!(
+            note_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "`server/started` waits for readiness, not just `Done`"
+        );
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let dispatch_shared = shared.clone();
+        let dispatch = thread::spawn(move || {
+            let reply = crate::management::receive(
+                &dispatch_shared,
+                1,
+                r#"{"jsonrpc":"2.0","id":1,"method":"minecraft:players"}"#,
+            );
+            let _ = reply_tx.send(reply);
+        });
+        assert!(
+            reply_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the dispatch waits instead of failing from the startup stub"
+        );
+
+        gate_tx.send(()).unwrap();
+        assert_eq!(
+            note_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            r#"{"jsonrpc":"2.0","method":"minecraft:notification/server/started"}"#
+        );
+        let reply = reply_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply["result"], json!([]));
+        assert_eq!(shared.phase(), Phase::Running);
+        dispatch.join().unwrap();
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same post-`Done` dispatch, but the run ends before the endpoint ever answers (the
+    /// initial save failed): the waiter wakes with the pre-initialization refusal, the phase never
+    /// reaches `Running` and `server/started` is never sent.
+    #[test]
+    fn dispatch_after_done_fails_when_the_run_ends_before_readiness() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-dispatch-crash-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shared = Shared::with_install(&dir, None);
+        let note_rx = crate::management::test_outbox(&shared);
+        let pid = std::process::id();
+        shared.state.lock().unwrap().engine_pid = Some(pid);
+        let (error_rx, gate_tx, server) = startup_stub(&dir, &[]);
+        pump(
+            &shared,
+            pid,
+            std::io::Cursor::new(b"[12:00:00] [Server thread/INFO]: Done (2.1s)!\n".to_vec()),
+            false,
+        );
+        error_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(shared.phase(), Phase::Starting);
+        assert!(shared.state.lock().unwrap().done_seen);
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let dispatch_shared = shared.clone();
+        let dispatch = thread::spawn(move || {
+            let reply = crate::management::receive(
+                &dispatch_shared,
+                1,
+                r#"{"jsonrpc":"2.0","id":1,"method":"minecraft:players"}"#,
+            );
+            let _ = reply_tx.send(reply);
+        });
+        assert!(
+            reply_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the dispatch is waiting out the startup window"
+        );
+
+        // What the supervisor does after a crash, before the restart backoff.
+        shared.set_phase(Phase::Restarting);
+        let reply = reply_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reply["error"]["data"],
+            "Method cannot be dispatched pre server initialization: minecraft:players"
+        );
+        assert_ne!(shared.phase(), Phase::Running);
+        assert!(
+            note_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "`server/started` is never sent for a run that never came up"
+        );
+        gate_tx.send(()).unwrap();
+        dispatch.join().unwrap();
+        server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
