@@ -1,0 +1,2 @@
+ids = ["handle:text::Text::translate_with_fallback"]
+why = "Additive: Text::translate_with_fallback(key, fallback, arguments) constructs a translatable text component with a fallback template used when the translation key is absent, matching TextContent::Translatable's existing fallback field. Available to native and WebAssembly mods."
