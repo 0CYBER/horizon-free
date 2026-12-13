@@ -35,6 +35,19 @@ fn observer(conn: u32, position: [f64; 3], dimension: &str) -> (Guest, mpsc::Rec
     (guest, rx)
 }
 
+/// Conn 1's dig clock: dig starts stamp `play.dig_start` from `play.game_ticks` and dig
+/// feedback measures elapsed ticks from it, so a test that works in ticks since a START
+/// sets it directly (the hub's own tick count no longer drives digging).
+fn set_game_ticks(game: &mut Game<'_>, ticks: u64) {
+    game.lan
+        .as_mut()
+        .unwrap()
+        .play
+        .entry(1)
+        .or_default()
+        .game_ticks = ticks;
+}
+
 /// The crack stages a guest was sent.
 fn cracks(rx: &mpsc::Receiver<Out>) -> Vec<(i32, [i32; 3], u8)> {
     received(rx)
@@ -183,12 +196,12 @@ fn crack_packets_follow_start_clock_and_strict_observer_radius() {
                     sequence: 1,
                 })
             };
-            game.lan.as_mut().unwrap().hub.ticks = 100;
+            set_game_ticks(game, 100);
             game.lan_guest_packet(1, action(0));
             let mut trace = cracks(&receivers[1]);
             assert_eq!(trace, [(1, pos, 0)], "START sends stage zero immediately");
             for tick in 101..=103 {
-                game.lan.as_mut().unwrap().hub.ticks = tick;
+                set_game_ticks(game, tick);
                 game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
                     g.inventory[0] =
                         (tick != 102).then(|| ItemStack::new("minecraft:diamond_pickaxe", 1))
@@ -365,6 +378,7 @@ fn a_dig_cracks_off_the_face_the_client_turned_to() {
             };
             // Bare-handed stone: 100 ticks of digging, far more than this test runs.
             game.lan.as_mut().unwrap().hub.ticks = 100;
+            set_game_ticks(game, 100);
             game.lan_guest_packet(1, action(0, pos, 1));
             tick(game);
             assert_eq!(dig_event_faces(&receivers[1]), [1], "START's face: up");
@@ -537,15 +551,6 @@ fn a_delayed_destroy_counts_from_its_start_tick_and_holds_the_digs_events() {
                     direction: 1,
                     sequence: 1,
                 })
-            };
-            let set_game_ticks = |game: &mut Game<'_>, ticks| {
-                game.lan
-                    .as_mut()
-                    .unwrap()
-                    .play
-                    .entry(1)
-                    .or_default()
-                    .game_ticks = ticks;
             };
             let air = |game: &Game<'_>, pos: [i32; 3]| {
                 game.res
