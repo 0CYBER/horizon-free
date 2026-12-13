@@ -785,11 +785,31 @@ pub(crate) fn load_tag_lists(
             if overlay.hides(namespace, &format!("tags/{kind}/{}.json", file.name)) {
                 continue;
             }
-            let v: Value = serde_json::from_slice(file.bytes()?)?;
-            raw.insert(
-                format!("{namespace}:{}", file.name),
-                TagLayers::from_file(&v),
-            );
+            // One malformed prepared file is skipped with a warning naming
+            // its tag, as in vanilla's `TagLoader.load`; the remaining
+            // files still load.
+            let tag = format!("{namespace}:{}", file.name);
+            let bytes = match file.bytes() {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    log::warn!(
+                        "Horizon: tag {tag} from {} skipped: {e}",
+                        file.path.display()
+                    );
+                    continue;
+                }
+            };
+            let v: Value = match serde_json::from_slice(bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    log::warn!(
+                        "Horizon: tag {tag} from {} skipped: {e}",
+                        file.path.display()
+                    );
+                    continue;
+                }
+            };
+            raw.insert(tag, TagLayers::from_file(&v));
         }
         Ok(())
     }
@@ -808,10 +828,16 @@ pub(crate) fn load_tag_lists(
     // map is keyed by.
     for (id, files) in overlay.tag_kind(kind) {
         for bytes in files {
-            let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
-                continue;
-            };
-            raw.entry(id.to_owned()).or_default().push(&v);
+            // A malformed pack file is skipped with a warning naming its
+            // tag, as in vanilla's `TagLoader.load`.
+            match serde_json::from_slice::<Value>(bytes) {
+                Ok(v) => {
+                    raw.entry(id.to_owned()).or_default().push(&v);
+                }
+                Err(e) => {
+                    log::warn!("Horizon: tag {id} from a data pack skipped: {e}");
+                }
+            }
         }
     }
     let known = frozen_registry_ids(root, kind);
@@ -3946,6 +3972,53 @@ mod tests {
         let loaded = load_tag_lists(&root, "item", &PackOverlay::new(&files)).unwrap();
         assert!(loaded["test:things"].is_empty());
         assert_eq!(loaded["test:other"], ["minecraft:sand"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn malformed_tag_files_are_skipped_and_valid_ones_still_load() {
+        let root = std::env::temp_dir().join(format!(
+            "horizon-tag-malformed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir = root.join("data/minecraft/tags/worldgen/biome");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("valid.json"),
+            json!({"values": ["minecraft:plains"]}).to_string(),
+        )
+        .unwrap();
+        fs::write(dir.join("broken.json"), "{").unwrap();
+        let files = vec![
+            (
+                "tags/minecraft:worldgen/biome/valid".to_owned(),
+                vec![
+                    json!({"values": ["minecraft:desert"]})
+                        .to_string()
+                        .into_bytes(),
+                ],
+            ),
+            (
+                "tags/minecraft:worldgen/biome/packbroken".to_owned(),
+                vec![
+                    b"{".to_vec(),
+                    json!({"values": ["minecraft:taiga"]})
+                        .to_string()
+                        .into_bytes(),
+                ],
+            ),
+        ];
+        let loaded = load_tag_lists(&root, "worldgen/biome", &PackOverlay::new(&files)).unwrap();
+        assert_eq!(
+            loaded["minecraft:valid"],
+            ["minecraft:plains", "minecraft:desert"]
+        );
+        assert!(!loaded.contains_key("minecraft:broken"), "{loaded:?}");
+        assert_eq!(loaded["minecraft:packbroken"], ["minecraft:taiga"]);
         fs::remove_dir_all(root).unwrap();
     }
 

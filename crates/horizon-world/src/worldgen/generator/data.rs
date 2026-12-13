@@ -116,9 +116,10 @@ fn read_optional_bundle(
 /// prepared ones. A tag naming what is not there fails on its own, as
 /// vanilla's TagLoader leaves it out. Without packs the prepared tags must
 /// all resolve; with them (a pack's tag can also break a prepared tag that
-/// includes it), each failed tag goes into `dropped` for the log. A pack
-/// layer that does not decode is likewise skipped into `dropped`, naming
-/// its pack and tag, instead of aborting the build.
+/// includes it), each failed tag goes into `dropped` for the log. A tag
+/// file that does not decode, prepared or from a pack, is likewise skipped
+/// into `dropped`, naming its source and tag, instead of aborting the
+/// build: one malformed file cannot stop the remaining ones loading.
 pub(super) fn build_tags(
     raw: &Bundle,
     overrides: &WorldgenOverrides,
@@ -127,8 +128,15 @@ pub(super) fn build_tags(
     known: impl Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Vec<String>>, GeneratorError> {
     let mut definitions = TagDefinitions::default();
-    for (name, json) in raw {
-        definitions.apply_json(name, "vanilla", json)?;
+    for (tag, json) in raw {
+        // A malformed prepared file is skipped, not fatal, as in vanilla's
+        // `TagLoader.load`. `apply_json` decodes before applying, so a
+        // codec-rejected file leaves at most the empty tag it created and
+        // a syntax-rejected one leaves none; the no-packs unresolved check
+        // below then only sees tags other prepared tags require.
+        if let Err(e) = definitions.apply_json(tag, "vanilla", json) {
+            dropped.push(format!("{name}: tag {tag} from vanilla skipped: {e}"));
+        }
     }
     let mut has_pack_layers = false;
     for (id, pack, json) in overrides.tags(name) {
