@@ -93,9 +93,9 @@ fn level_event_sounds_play_on_the_source_the_handler_names() {
 fn a_totem_plays_on_its_holders_sound_source() {
     with_client_game(|game| {
         let _server = sounding_client(game);
-        game.spawn_entity(40, "minecraft:player", [3.0, 64.0, 3.0], [0.0; 3]);
-        game.spawn_entity(41, "minecraft:fox", [4.0, 64.0, 3.0], [0.0; 3]);
-        game.spawn_entity(42, "minecraft:zombie", [5.0, 64.0, 3.0], [0.0; 3]);
+        game.spawn_entity(40, 40, "minecraft:player", [3.0, 64.0, 3.0], [0.0; 3]);
+        game.spawn_entity(41, 41, "minecraft:fox", [4.0, 64.0, 3.0], [0.0; 3]);
+        game.spawn_entity(42, 42, "minecraft:zombie", [5.0, 64.0, 3.0], [0.0; 3]);
         for (id, source) in [
             (7, "player"),
             (40, "player"),

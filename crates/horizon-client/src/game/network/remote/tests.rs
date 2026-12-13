@@ -547,6 +547,7 @@ fn update_attributes_answers_the_local_players_living_reads() {
             60,
             super::Tracked {
                 kind: "minecraft:zombie".into(),
+                uuid: 0,
                 position: [0.0; 3],
                 codec_base: [0.0; 3],
                 silent: false,
@@ -3778,7 +3779,7 @@ fn tracking_emitters_follow_the_packet_target() {
     ];
     let target = 40;
     let start = [5.0, 64.0, 7.0];
-    game.spawn_entity(target, "minecraft:player", start, [0.0; 3]);
+    game.spawn_entity(target, u128::from(target as u32), "minecraft:player", start, [0.0; 3]);
     game.particles.requested = Some(Vec::new());
     for action in [1, 2] {
         game.handle_packet(C::Animate(play::Animate { id: target, action }))
@@ -3828,7 +3829,7 @@ fn tracking_emitters_follow_the_packet_target() {
         ids: vec![target],
     }))
     .unwrap();
-    game.spawn_entity(target, "minecraft:player", [28.0, 67.0, 1.0], [0.0; 3]);
+    game.spawn_entity(target, u128::from(target as u32), "minecraft:player", [28.0, 67.0, 1.0], [0.0; 3]);
     game.tick_particles();
     for ty in types {
         check(&game, ty, last, 1.5);
@@ -4280,9 +4281,9 @@ fn plugin_player_stack_follows_network_moves_and_local_carriers() {
     game.connect_local(client, "SeatTest").unwrap();
     game.remote.as_mut().unwrap().entity_id = 7;
     game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
-    game.spawn_entity(40, "minecraft:player", [2.0, 64.0, 3.0], [0.0; 3]);
-    game.spawn_entity(41, "minecraft:player", [0.0, 64.0, 0.0], [0.0; 3]);
-    game.spawn_entity(42, "minecraft:area_effect_cloud", [0.0; 3], [0.0; 3]);
+    game.spawn_entity(40, 40, "minecraft:player", [2.0, 64.0, 3.0], [0.0; 3]);
+    game.spawn_entity(41, 41, "minecraft:player", [0.0, 64.0, 0.0], [0.0; 3]);
+    game.spawn_entity(42, 42, "minecraft:area_effect_cloud", [0.0; 3], [0.0; 3]);
     let set = |g: &mut Game<'_>, vehicle, passengers: Vec<i32>| {
         g.handle_packet(C::SetPassengers(play::SetPassengers {
             vehicle,
@@ -5146,6 +5147,7 @@ fn any_tracked_passenger_makes_its_vehicle_a_vehicle() {
     use std::collections::{HashMap, HashSet};
     let tracked = |kind: &str| super::Tracked {
         kind: kind.to_owned(),
+        uuid: 0,
         position: [0.0, 64.0, 0.0],
         codec_base: [0.0, 64.0, 0.0],
         silent: false,
@@ -5191,6 +5193,7 @@ fn a_passenger_set_seats_as_the_list_scan_did() {
     }
     let tracked = |vehicle: Option<u32>| super::Tracked {
         kind: "minecraft:item_display".to_owned(),
+        uuid: 0,
         position: [0.0, 64.0, 0.0],
         codec_base: [0.0, 64.0, 0.0],
         silent: false,
@@ -5245,6 +5248,7 @@ fn a_sound_entity_is_heard_where_its_entity_is() {
         7,
         super::Tracked {
             kind: "minecraft:cow".to_owned(),
+            uuid: 0,
             position: [8.5, 64.0, -3.5],
             codec_base: [8.5, 64.0, -3.5],
             silent: false,
@@ -5289,6 +5293,7 @@ fn a_sound_entity_retains_silence_for_players_and_non_mob_targets() {
         7,
         super::Tracked {
             kind: "minecraft:arrow".to_owned(),
+            uuid: 0,
             position: [8.5, 64.0, -3.5],
             codec_base: [8.5, 64.0, -3.5],
             silent: true,
@@ -5882,7 +5887,7 @@ fn a_servers_mannequin_is_drawn_in_its_pose() {
         let (client, _server) = horizon_protocol::connection::Pipe::pair();
         game.connect_local(client, "mannequin-client").unwrap();
         game.remote.as_mut().unwrap().entity_id = 42;
-        game.spawn_entity(66, "minecraft:mannequin", [0.5, 64.0, 0.5], [0.0; 3]);
+        game.spawn_entity(66, 66, "minecraft:mannequin", [0.5, 64.0, 0.5], [0.0; 3]);
 
         data(
             game,

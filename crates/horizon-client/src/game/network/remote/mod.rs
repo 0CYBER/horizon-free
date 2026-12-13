@@ -245,6 +245,9 @@ impl ChunkGenerator for NoTerrain {
 /// A server entity the client tracks (position as last sent).
 pub(super) struct Tracked {
     kind: String,
+    /// The entity's UUID (`ClientboundAddEntityPacket`), as `Level.getEntity(UUID)`
+    /// resolves it for waypoint and camera identity.
+    uuid: u128,
     position: [f64; 3],
     /// `Entity.getPositionCodec`'s base: the position the server last
     /// reported (AddEntity, MoveEntity, EntityPositionSync), which a move
@@ -1214,11 +1217,12 @@ impl Game<'_> {
     pub(super) fn spawn_entity(
         &mut self,
         id: i32,
+        uuid: u128,
         kind: &str,
         position: [f64; 3],
         rotation: [f32; 3],
     ) {
-        self.spawn_entity_body(id, kind, position, rotation)
+        self.spawn_entity_body(id, uuid, kind, position, rotation)
     }
     fn move_entity(
         &mut self,
@@ -2521,6 +2525,22 @@ impl Remote {
             .iter()
             .find(|(_, u)| **u == uuid)
             .map(|(id, _)| *id as u32)
+    }
+    /// The entity id of a tracked entity, by the UUID its spawn carried
+    /// (`Level.getEntity(UUID)` for any entity, not only players).
+    pub(super) fn entity_id_by_uuid(&self, uuid: u128) -> Option<u32> {
+        self.entities
+            .iter()
+            .find(|(_, t)| t.uuid == uuid)
+            .map(|(id, _)| *id as u32)
+    }
+    /// A tracked entity's UUID, by entity id: a player's profile UUID, or
+    /// the UUID its spawn carried.
+    pub(super) fn tracked_uuid(&self, id: u32) -> Option<u128> {
+        self.level_players
+            .get(&(id as i32))
+            .copied()
+            .or_else(|| self.entities.get(&(id as i32)).map(|t| t.uuid))
     }
     /// The kind and last sent position of a tracked server entity.
     pub(super) fn tracked(&self, id: i32) -> Option<(&str, [f64; 3])> {

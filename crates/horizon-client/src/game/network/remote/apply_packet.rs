@@ -446,7 +446,7 @@ impl Game<'_> {
                 };
                 self.initialize_entity(holder, &kind);
                 let replace = self.tracks_remote_entity(p.id);
-                self.spawn_entity(p.id, &kind, p.position, rotation);
+                self.spawn_entity(p.id, p.uuid, &kind, p.position, rotation);
                 if let Some(r) = self.remote.as_mut() {
                     r.cart_lerps.remove(&p.id);
                     r.lerps.remove(&p.id);

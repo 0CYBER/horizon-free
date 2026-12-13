@@ -788,6 +788,102 @@ mod tests {
         assert_eq!(x, 209 + 43);
     }
 
+    /// `LocatorBar.extractRenderState` hangs on `Minecraft.getCameraEntity()`:
+    /// while spectating a mob far from the player, bearing and distance come
+    /// from the mob, the mob's own dot hides, and the local player's dot
+    /// still draws. Unspecced, the player's own dot hides instead.
+    #[test]
+    fn a_spectated_camera_measures_from_its_entity() {
+        let styles = WaypointStyles(
+            [(
+                "minecraft:default".to_owned(),
+                WaypointStyle {
+                    near_distance: 128,
+                    far_distance: 332,
+                    sprites: vec![
+                        "hud/locator_bar_dot/default_0".into(),
+                        "hud/locator_bar_dot/default_1".into(),
+                        "hud/locator_bar_dot/default_2".into(),
+                        "hud/locator_bar_dot/default_3".into(),
+                    ],
+                },
+            )]
+            .into(),
+            HashMap::new(),
+        );
+        let project = |p: [f64; 3]| [p[0], p[1], 0.5];
+        let entity = |_: u128| None;
+        // The spectated mob stands 100 blocks ahead of the player, looking +z.
+        let spectated = View {
+            gui_width: 427,
+            gui_height: 240,
+            camera_uuid: 77,
+            camera_entity_pos: [0.5, 64.0, 100.5],
+            camera_pos: [0.5, 65.62, 100.5],
+            yaw: 0.0,
+            pitch: 0.0,
+            fov: 70.0,
+            project: &project,
+            entity: &entity,
+            styles: &styles,
+            tick: 0,
+        };
+        let mut w = ClientWaypoints::default();
+        // The mob's own waypoint (ahead of its camera) is hidden.
+        w.apply(&tracked(
+            waypoint_operation::TRACK,
+            77,
+            WaypointTarget::Block([0, 65, 140]),
+        ));
+        // The player's own waypoint is drawn; from the mob it is 40 blocks
+        // ahead (the near sprite), not 140 from the player (the far sprite).
+        w.apply(&tracked(
+            waypoint_operation::TRACK,
+            9,
+            WaypointTarget::Block([0, 65, 140]),
+        ));
+        // Behind the spectated camera: not drawn, though ahead of the player.
+        w.apply(&tracked(
+            waypoint_operation::TRACK,
+            3,
+            WaypointTarget::Block([0, 65, -40]),
+        ));
+        let draws = w.draw(&spectated);
+        assert_eq!(draws.len(), 1, "{draws:?}");
+        let GuiDraw::Sprite { sprite, x, .. } = &draws[0] else {
+            panic!("{draws:?}");
+        };
+        assert_eq!(sprite.as_ref(), "hud/locator_bar_dot/default_0");
+        assert_eq!(*x, 209);
+
+        // Unspecced: the player's camera identity, its own dot hidden, and
+        // the same block 140 blocks away takes the far sprite.
+        let own = View {
+            camera_uuid: 9,
+            camera_entity_pos: [0.5, 64.0, 0.5],
+            camera_pos: [0.5, 65.62, 0.5],
+            ..spectated
+        };
+        let mut w = ClientWaypoints::default();
+        w.apply(&tracked(
+            waypoint_operation::TRACK,
+            9,
+            WaypointTarget::Block([0, 65, 40]),
+        ));
+        w.apply(&tracked(
+            waypoint_operation::TRACK,
+            77,
+            WaypointTarget::Block([0, 65, 140]),
+        ));
+        let draws = w.draw(&own);
+        assert_eq!(draws.len(), 1, "{draws:?}");
+        let GuiDraw::Sprite { sprite, x, .. } = &draws[0] else {
+            panic!("{draws:?}");
+        };
+        assert_eq!(sprite.as_ref(), "hud/locator_bar_dot/default_1");
+        assert_eq!(*x, 209);
+    }
+
     #[test]
     fn contextual_bar_priorities() {
         use ContextualBar as B;

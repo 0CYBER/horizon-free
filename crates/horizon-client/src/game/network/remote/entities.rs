@@ -30,6 +30,7 @@ impl Game<'_> {
     pub(super) fn spawn_entity_body(
         &mut self,
         id: i32,
+        uuid: u128,
         kind: &str,
         position: [f64; 3],
         rotation: [f32; 3],
@@ -82,6 +83,7 @@ impl Game<'_> {
                 id,
                 Tracked {
                     kind: kind.to_owned(),
+                    uuid,
                     position,
                     codec_base: position,
                     silent: false,

@@ -21,7 +21,7 @@ fn a_reeled_in_hook_pulls_this_player_and_the_boat_it_steers() {
         game.remote.as_mut().unwrap().entity_id = 7;
         game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.0, 64.0, 0.0)).unwrap());
         // The angler, 8 east and 2 above the hook.
-        game.spawn_entity(40, "minecraft:player", [10.0, 66.0, 0.0], [0.0; 3]);
+        game.spawn_entity(40, 40, "minecraft:player", [10.0, 66.0, 0.0], [0.0; 3]);
         let zombie = game
             .res
             .mob_types()

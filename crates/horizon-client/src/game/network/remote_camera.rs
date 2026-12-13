@@ -263,7 +263,7 @@ impl Game<'_> {
         self.camera_entities().view(id)
     }
     /// The level's entities a server camera may name.
-    fn camera_entities(&self) -> CameraEntities<'_> {
+    pub(in crate::game) fn camera_entities(&self) -> CameraEntities<'_> {
         CameraEntities {
             mobs: &self.mobs,
             stands: &self.armor_stands,

@@ -94,6 +94,7 @@ fn a_mounted_tick_keeps_the_seat_past_the_world_edge() {
         let seat = Vec3::new(29_999_999.5, 64.0, 8.0);
         game.spawn_entity(
             90,
+            90,
             "minecraft:area_effect_cloud",
             [seat.x, seat.y, seat.z],
             [0.0; 3],

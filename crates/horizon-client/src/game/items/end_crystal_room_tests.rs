@@ -246,7 +246,7 @@ fn a_dragon_over_the_cell_refuses_the_crystal_and_its_flight_frees_it() {
         f64::from(ABOVE[1]),
         f64::from(ABOVE[2]) + 0.5,
     ];
-    game.spawn_entity(11, "minecraft:ender_dragon", over_cell, [0.0; 3]);
+    game.spawn_entity(11, 11, "minecraft:ender_dragon", over_cell, [0.0; 3]);
     assert!(
         game.remote_use_block(Hand::Main),
         "a dragon over the cell ends the click"

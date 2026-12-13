@@ -354,7 +354,7 @@ mod tests {
                     (0.0, 0.0),
                 ));
             } else {
-                game.spawn_entity(id, kind, [0.0, 64.0, 0.0], [0.0; 3]);
+                game.spawn_entity(id, u128::from(id as u32), kind, [0.0, 64.0, 0.0], [0.0; 3]);
             }
         }
         for id in [49, 50] {

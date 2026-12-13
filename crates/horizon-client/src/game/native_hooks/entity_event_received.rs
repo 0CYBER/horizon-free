@@ -47,7 +47,7 @@ mod entity_event_received_tests {
             with_client_game(|game| {
                 let (client, _server) = Pipe::pair();
                 game.connect_local(client, "EventTest").unwrap();
-                game.spawn_entity(40, "minecraft:player", [5.0, 64.0, 7.0], [0.0; 3]);
+                game.spawn_entity(40, 40, "minecraft:player", [5.0, 64.0, 7.0], [0.0; 3]);
                 for (id, event) in [(40, 35), (40, 2), (99, 3)] {
                     game.handle_packet(C::EntityEvent(EntityEvent { id, event }))
                         .unwrap();
