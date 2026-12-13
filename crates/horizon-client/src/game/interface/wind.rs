@@ -2,7 +2,7 @@
 //! breezes shoot, and the burst they make (`ServerExplosion` with
 //! `TRIGGER_BLOCK`: no damage, only knockback and the blocks that react).
 use super::Game;
-use super::entity::{Blast, Entity as _, for_each_entity_mut};
+use super::entity::{Blast, Entity as _, finite_velocity_add, for_each_entity_mut};
 use horizon_client::advancements::EntityView;
 use horizon_client::chunk::LevelShape;
 use horizon_client::join_seq::Joined as _;
@@ -295,12 +295,13 @@ impl Game<'_> {
             *component *= f64::from(multiplier);
         }
         self.native_explosion_knockback(self.dim.id(), center, blocks, Some(id), &mut push);
-        if let Some(d) = self.dragon.as_mut() {
-            d.velocity = Vec3::new(
-                d.velocity.x + push[0],
-                d.velocity.y + push[1],
-                d.velocity.z + push[2],
-            );
+        // As in `explosion_hits_special`: the dragon is stored apart from
+        // the mobs, so the finite gate is applied here whole or not at all.
+        if let Some(d) = self.dragon.as_mut()
+            && let Some(summed) =
+                finite_velocity_add(d.velocity, Vec3::new(push[0], push[1], push[2]))
+        {
+            d.velocity = summed;
         }
     }
 
@@ -857,11 +858,15 @@ impl Game<'_> {
         };
         self.native_explosion_knockback(self.dim.id(), center, blocks, None, &mut push);
         let p = self.player.as_mut()?;
-        p.velocity = Vec3::new(
-            p.velocity.x + push[0],
-            p.velocity.y + push[1],
-            p.velocity.z + push[2],
-        );
+        // A rejected (non-finite) push leaves the velocity standing and is
+        // not reported in the packet; the burst still reaches the player.
+        let applied = match finite_velocity_add(p.velocity, Vec3::new(push[0], push[1], push[2])) {
+            Some(summed) => {
+                p.velocity = summed;
+                true
+            }
+            None => false,
+        };
         // ServerPlayer.onExplosionHit: a wind charge's burst cancels the
         // fall; any other burst ends the grace of the last impulse.
         let at = p.position;
@@ -881,7 +886,7 @@ impl Game<'_> {
             ..EntityView::default()
         });
         self.adv.marks.blast = Some(([at.x, at.y, at.z], cause));
-        (!flying).then_some(push)
+        (!flying && applied).then_some(push)
     }
     /// The burst: knockback, the blocks that react, the gust and the sound.
     pub(super) fn wind_burst(

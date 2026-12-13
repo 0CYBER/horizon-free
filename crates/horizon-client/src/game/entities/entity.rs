@@ -56,6 +56,19 @@ pub(super) enum ThunderHit {
     Item,
 }
 
+/// A blast push added to a velocity, guarded against non-finite results:
+/// a push with any non-finite component, or a sum with any non-finite
+/// component (finite + finite overflowing to infinity included), is
+/// rejected whole and the existing velocity stands. `None` for a rejected
+/// push, so callers apply (and report) only a push that was accepted.
+pub(in crate::game) fn finite_velocity_add(current: Vec3, push: Vec3) -> Option<Vec3> {
+    if !push.is_finite() {
+        return None;
+    }
+    let summed = current.add_vector(push);
+    summed.is_finite().then_some(summed)
+}
+
 /// What a blast knows about itself, for the entities in its reach to answer.
 #[derive(Clone, Copy)]
 pub(super) struct Blast {
@@ -209,7 +222,9 @@ pub(super) trait Entity: EntityRules {
     /// `Entity.push` with the explosion's knockback.
     fn push_from_explosion(&mut self, push: Vec3) {
         let v = self.velocity_mut();
-        *v = Vec3::new(v.x + push.x, v.y + push.y, v.z + push.z);
+        if let Some(summed) = finite_velocity_add(*v, push) {
+            *v = summed;
+        }
     }
     /// `Entity.isSupportedBy`.
     fn is_supported_by(&self, _pos: BlockPos) -> bool {
@@ -1765,12 +1780,10 @@ impl Entity for Mob {
     }
     /// `Entity.push` sets `needsSync`.
     fn push_from_explosion(&mut self, push: Vec3) {
-        self.velocity = Vec3::new(
-            self.velocity.x + push.x,
-            self.velocity.y + push.y,
-            self.velocity.z + push.z,
-        );
-        self.needs_sync = true;
+        if let Some(summed) = finite_velocity_add(self.velocity, push) {
+            self.velocity = summed;
+            self.needs_sync = true;
+        }
     }
     fn is_supported_by(&self, pos: BlockPos) -> bool {
         self.supporting == Some([pos.x, pos.y, pos.z])
@@ -2623,12 +2636,10 @@ impl Entity for Projectile {
         self.kind.eye_height()
     }
     fn push_from_explosion(&mut self, push: Vec3) {
-        self.velocity = Vec3::new(
-            self.velocity.x + push.x,
-            self.velocity.y + push.y,
-            self.velocity.z + push.z,
-        );
-        self.needs_sync = true;
+        if let Some(summed) = finite_velocity_add(self.velocity, push) {
+            self.velocity = summed;
+            self.needs_sync = true;
+        }
     }
     fn bounds(&self) -> Aabb {
         Projectile::bounds(self)
