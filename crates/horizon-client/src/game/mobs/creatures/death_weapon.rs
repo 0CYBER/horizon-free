@@ -259,11 +259,7 @@ impl Game<'_> {
                 direct,
             }
         });
-        let vehicle = m
-            .extra
-            .mount
-            .and_then(|id| self.mobs.iter().find(|o| o.id == id))
-            .map(|o| LootEntity::new(&o.kind.id));
+        let vehicle = self.vehicle_loot_entity(m.extra.mount);
         let kind = crate::game::native_hooks::mob_kind(m);
         let death = drops::Death {
             loot: &loot,
@@ -409,7 +405,8 @@ impl Game<'_> {
                     // on the enderman's own random, as vanilla enchants it.
                     use horizon_client::mobs::enderman;
                     let at_pos = [m.position.x, m.position.y, m.position.z];
-                    let mut tool = horizon_client::items::ItemStack::new("minecraft:diamond_axe", 1);
+                    let mut tool =
+                        horizon_client::items::ItemStack::new("minecraft:diamond_axe", 1);
                     let special = self.local_difficulty(at_pos).special();
                     let picked = world_stations!(self).enchantments.enchant_from_provider(
                         world_items!(self),

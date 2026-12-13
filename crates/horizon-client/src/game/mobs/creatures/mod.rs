@@ -8104,7 +8104,7 @@ impl Game<'_> {
         let table = "minecraft:brush/armadillo";
         // `dropFromEntityInteractLootTable`: the armadillo is the target
         // entity and the brushing player the interacting entity.
-        let target = horizon_client::mobs::drops::loot_entity(&self.mobs[index], None);
+        let target = self.mob_loot_entity(&self.mobs[index]);
         let interacting = self.killer_loot_entity(None);
         let mut stacks = self.sequence_loot_entity_interact(
             table,

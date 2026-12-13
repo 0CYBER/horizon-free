@@ -2498,7 +2498,7 @@ impl Game<'_> {
             }
             let at = self.mobs[i].position;
             let (id, kind) = (self.mobs[i].id, self.mobs[i].kind.id.clone());
-            let target = horizon_client::mobs::drops::loot_entity(&self.mobs[i], None);
+            let target = self.mob_loot_entity(&self.mobs[i]);
             let mut drops = self.sequence_loot_entity_interact(
                 "minecraft:brush/armadillo",
                 Some(&stack),

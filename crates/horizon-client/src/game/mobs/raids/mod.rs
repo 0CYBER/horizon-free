@@ -494,10 +494,10 @@ impl Game<'_> {
     pub(super) fn raid_at_mob(&self, m: &Mob) -> bool {
         self.raiding_nearby(block_of(m.position)).is_some()
     }
-    /// The loot facts of a live mob (`drops::loot_entity`), with a raider's
-    /// whole `Raider.hasRaid`: its own raid, or an active raid at its block.
-    pub(super) fn mob_loot_entity(&self, m: &Mob) -> horizon_world::loot::LootEntity {
-        let mut e = horizon_client::mobs::drops::loot_entity(m, None);
+    /// The loot facts of a live mob (`drops::loot_entity`), its vehicle, and `Raider.hasRaid`.
+    pub(in crate::game) fn mob_loot_entity(&self, m: &Mob) -> horizon_world::loot::LootEntity {
+        let mut e =
+            horizon_client::mobs::drops::loot_entity(m, self.vehicle_loot_entity(m.extra.mount));
         if e.captain.is_some() && !e.has_raid {
             e.has_raid = self.raid_at_mob(m);
         }

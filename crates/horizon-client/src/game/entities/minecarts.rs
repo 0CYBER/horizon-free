@@ -862,7 +862,7 @@ impl Game<'_> {
             map.remove(&"Fire".into());
         }
     }
-    fn cart_loaded_on_fire(&self, id: u32) -> bool {
+    pub(in crate::game) fn cart_loaded_on_fire(&self, id: u32) -> bool {
         self.persist
             .raw
             .get(&id)
