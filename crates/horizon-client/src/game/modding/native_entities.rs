@@ -315,8 +315,85 @@ impl Game<'_> {
         assign_resident_ids!(self.rockets, r, &mut self.next_entity, None);
     }
     /// The entity inserted earliest after `mark` (and, with a `through`, no later than it), but
-    /// the `skipped`.
+    /// the `skipped`. Through the resident table's join order when it can say, else by a walk of every list.
     fn next_unannounced(
+        &self,
+        mark: horizon_client::join_seq::JoinSeq,
+        skipped: &[u32],
+        through: Option<horizon_client::join_seq::JoinSeq>,
+    ) -> Option<(Slot, u32, horizon_client::join_seq::JoinSeq)> {
+        if let Some(fast) = self.next_unannounced_indexed(mark, skipped, through) {
+            return fast;
+        }
+        self.next_unannounced_scan(mark, skipped, through)
+    }
+    /// [`Self::next_unannounced`] by the resident table: the rows above `mark` in join order, the first one the
+    /// walk lists hold in the level in place, then the kept-apart lists (small) as the walk does. The outer None:
+    /// the table is busy and the walk decides.
+    fn next_unannounced_indexed(
+        &self,
+        mark: horizon_client::join_seq::JoinSeq,
+        skipped: &[u32],
+        through: Option<horizon_client::join_seq::JoinSeq>,
+    ) -> Option<Option<(Slot, u32, horizon_client::join_seq::JoinSeq)>> {
+        use horizon_client::join_seq::JoinSeq;
+        let refused = |id: u32| {
+            skipped.contains(&id)
+                || self
+                    .persist
+                    .removals
+                    .iter()
+                    .chain(self.persist.destroying_vehicles.iter())
+                    .any(|target| {
+                        matches!(*target, super::commands::Target::Boat(n) | super::commands::Target::Cart(n) if n == id)
+                    })
+        };
+        let dimension = self.dim.key();
+        let found = self
+            .resident_entities
+            .table
+            .try_borrow_mut()
+            .ok()?
+            .first_joined_after(mark, through, |id, at| {
+                if at.owner.dimension != dimension || refused(id) {
+                    return None;
+                }
+                self.resident_handle_at(at, id)
+            });
+        let mut best: Option<(Slot, u32, JoinSeq)> =
+            found.map(|(seq, id, handle)| (Slot::Walk(handle), id, seq));
+        let mut offer = |slot: Slot, id: u32, seq: JoinSeq| {
+            if refused(id) {
+                return;
+            }
+            if seq > mark
+                && through.is_none_or(|through| seq <= through)
+                && best.is_none_or(|(_, _, previous)| seq < previous)
+            {
+                best = Some((slot, id, seq));
+            }
+        };
+        for (i, c) in self.crystals.iter().enumerate() {
+            offer(Slot::Apart(Apart::Crystal(i)), c.id, c.join);
+        }
+        for (i, c) in self.cushions.iter().enumerate() {
+            offer(Slot::Apart(Apart::Cushion(i)), c.id, c.join);
+        }
+        for (i, p) in self.paintings.iter().enumerate() {
+            offer(Slot::Apart(Apart::Painting(i)), p.id, p.join);
+        }
+        for (i, f) in self.item_frames.iter().enumerate() {
+            offer(Slot::Apart(Apart::Frame(i)), f.id, f.join);
+        }
+        if let Some(d) = self.dragon.as_ref() {
+            offer(Slot::Apart(Apart::Dragon), d.id, d.join);
+        }
+        // A toss still being asked (`item_toss`) ends the flush: it and what joined after wait.
+        Some(best.filter(|&(_, id, _)| !self.native_lifecycle.held_joins.contains(&id)))
+    }
+    /// The entity inserted earliest after `mark` (and, with a `through`, no later than it), but
+    /// the `skipped`.
+    fn next_unannounced_scan(
         &self,
         mark: horizon_client::join_seq::JoinSeq,
         skipped: &[u32],
@@ -477,10 +554,128 @@ impl Game<'_> {
         }
         self.leaves_now();
     }
+    /// [`Self::native_leaves_flush`] for the end of a blast: the entities that may have left are the ids the
+    /// resident table retired since the last look (the blast removed its own TNT, the items and orbs it destroyed),
+    /// so only those are checked, not every entity of the level. The first blast of a game tick takes the full
+    /// sweep, so anything that left by a way the table does not see waits at most for it.
+    pub(super) fn native_leaves_flush_after_blast(&mut self) {
+        self.native_removals_flush();
+        if self.persist.live.is_empty()
+            || self.remote.is_some()
+            || self.hold_announcement(super::transactions::Announcement::Leaves)
+        {
+            return;
+        }
+        if self.leaves_from_removals() {
+            return;
+        }
+        self.leaves_now();
+    }
+    /// The quick check of [`Self::native_leaves_flush_after_blast`]: false when it cannot be trusted (no full sweep
+    /// yet this tick, the log was dropped, an id it names is of a kind the check does not know) and nothing was told.
+    fn leaves_from_removals(&mut self) -> bool {
+        if self.persist.leaves_full_at != Some(self.world.game_time) {
+            return false;
+        }
+        let dimension = self.dim.key();
+        let Some(mut ids) = self
+            .resident_entities
+            .table
+            .get_mut()
+            .take_removed(dimension)
+        else {
+            return false;
+        };
+        ids.sort_unstable();
+        ids.dedup();
+        let mut gone = Vec::new();
+        for id in ids {
+            if self
+                .persist
+                .live
+                .binary_search_by_key(&id, |l| l.0)
+                .is_err()
+            {
+                continue;
+            }
+            let at = self.resident_entities.table.get_mut().peek_location(id);
+            match at {
+                None => gone.push(id),
+                Some(at) if at.owner.dimension != dimension => gone.push(id),
+                Some(at) => match self.resident_present_at(at, id) {
+                    Some(true) => {}
+                    Some(false) => gone.push(id),
+                    // A kind the check does not know: look at everything. The ids taken from the log are
+                    // still told by that sweep, which finds them gone or here.
+                    None => return false,
+                },
+            }
+        }
+        for id in gone {
+            if let Ok(i) = self.persist.live.binary_search_by_key(&id, |l| l.0) {
+                let (id, kind, _) = self.persist.live.remove(i);
+                self.entity_section_forget(id);
+                let dimension = self.dim.id();
+                self.native_entity_leave_level(dimension, id, &kind);
+            }
+        }
+        true
+    }
+    /// Whether entity `id` is in the list its table row names (Some), or None for a kind this does not know.
+    fn resident_present_at(
+        &self,
+        at: horizon_client::join_seq::residency::table::Location,
+        id: u32,
+    ) -> Option<bool> {
+        use horizon_client::join_seq::residency::Kind;
+        let join = at.join;
+        Some(match at.owner.kind {
+            Kind::Crystal => self
+                .crystals
+                .locate(join)
+                .is_some_and(|i| self.crystals[i].id == id),
+            Kind::Cushion => self
+                .cushions
+                .locate(join)
+                .is_some_and(|i| self.cushions[i].id == id),
+            Kind::Painting => self
+                .paintings
+                .locate(join)
+                .is_some_and(|i| self.paintings[i].id == id),
+            Kind::Frame => self
+                .item_frames
+                .locate(join)
+                .is_some_and(|i| self.item_frames[i].id == id),
+            Kind::Dragon => self.dragon.as_ref().is_some_and(|d| d.id == id),
+            kind => match kind {
+                Kind::Mob
+                | Kind::Item
+                | Kind::Boat
+                | Kind::Cart
+                | Kind::Stand
+                | Kind::Tnt
+                | Kind::Falling
+                | Kind::Orb
+                | Kind::Projectile
+                | Kind::Rocket
+                | Kind::Trident
+                | Kind::General => self.resident_handle_at(at, id).is_some(),
+                _ => return None,
+            },
+        })
+    }
     /// [`Self::native_leaves_flush`] past its guards and told now, though a transaction or a
     /// commit holds the rest: the root commit's own telling.
     pub(in crate::game) fn leaves_now(&mut self) {
         use super::entity::Entity;
+        // A full look: what the removal log holds is seen by it, and a blast's quick check may trust the log for
+        // the rest of this tick.
+        self.persist.leaves_full_at = Some(self.world.game_time);
+        let dimension = self.dim.key();
+        self.resident_entities
+            .table
+            .get_mut()
+            .clear_removed(dimension);
         for l in &mut self.persist.live {
             l.2 = false;
         }

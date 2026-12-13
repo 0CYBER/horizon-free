@@ -238,6 +238,9 @@ pub struct EntityMemory {
     /// increasing order), type, and whether the last leave sweep saw it.
     /// Only filled while a mod is loaded.
     pub(super) live: Vec<(u32, String, bool)>,
+    /// The game tick of the last full leave sweep (`leaves_now`): a blast's quick check of the removal log is
+    /// trusted only after one full sweep this tick.
+    pub(super) leaves_full_at: Option<i64>,
     /// Entities a native mod removed (`entity_discard`): gone for every
     /// lookup from the call on, taken out of their lists at the next sweep of
     /// departed entities. Mobs go at once and never wait here.

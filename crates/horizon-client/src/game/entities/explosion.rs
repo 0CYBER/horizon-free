@@ -1642,7 +1642,7 @@ impl Game<'_> {
         // The original target walk is finished: released contents cannot be
         // hurt or pushed by the explosion that destroyed their container.
         self.spawn_destroyed_contents_observed(destroyed_contents, gone);
-        self.native_leaves_flush();
+        self.native_leaves_flush_after_blast();
         // Frames, paintings, cushions and armour stands last: vanilla lists
         // the entities in reach before hurting any, so the items they drop
         // here are neither destroyed nor pushed by the same blast.
