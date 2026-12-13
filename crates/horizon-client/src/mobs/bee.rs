@@ -495,9 +495,19 @@ fn hive_near_fire(m: &Mob, w: &MobWorld) -> bool {
 }
 /// `EnvironmentAttributes.BEES_STAY_IN_HIVE`: the overworld's night, or rain.
 pub fn bees_stay_in_hive(w: &MobWorld) -> bool {
-    let night = w.dimension_type.has_timeline("minecraft:day")
-        && (12542..23460).contains(&w.day_time.rem_euclid(24000));
-    night || w.raining
+    bees_stay_in(w.dimension_type, w.day_time, w.raining)
+}
+/// [`bees_stay_in_hive`] from the three things it reads, for a hive's tick,
+/// which has no [`MobWorld`] to build: the level's dimension type, its day
+/// time and whether it rains there (a level with weather, rain level over 0.2).
+pub fn bees_stay_in(
+    dimension_type: &horizon_world::dimension_type::DimensionFacts,
+    day_time: i64,
+    raining: bool,
+) -> bool {
+    let night = dimension_type.has_timeline("minecraft:day")
+        && (12542..23460).contains(&day_time.rem_euclid(24000));
+    night || raining
 }
 fn tired_of_looking_for_nectar(m: &Mob) -> bool {
     get(m).is_some_and(|b| b.ticks_without_nectar > 3600)

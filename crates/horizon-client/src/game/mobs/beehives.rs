@@ -41,7 +41,11 @@ impl HiveHost for GameHive<'_, '_> {
         if let Some(stay) = self.stay.get() {
             return stay;
         }
-        let stay = bee::bees_stay_in_hive(&self.game.mob_world_base(&[]));
+        // The values `mob_world_base` would hold, without building one (its
+        // teams pass over every entity of the level).
+        let game = &*self.game;
+        let raining = game.can_have_weather() && game.weather_levels(1.0).0 > 0.2;
+        let stay = bee::bees_stay_in(game.dimension_type(), game.world.day_time, raining);
         self.stay.set(Some(stay));
         stay
     }
