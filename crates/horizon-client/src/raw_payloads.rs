@@ -204,13 +204,15 @@ impl Local {
         !self.manifest.entries().is_empty() || !self.raw.is_empty()
     }
     /// Whether a mod declared a negotiated payload, beside the engine's own declarations.
-    /// Only then does a client open negotiation itself: otherwise it answers the server's
-    /// query, so a vanilla server is sent nothing it was not sent before.
     pub fn has_mod_declarations(&self) -> bool {
         self.manifest
             .entries()
             .iter()
             .any(|entry| !engine::is_engine(entry.phase(), entry.id()))
+    }
+    #[cfg(test)]
+    pub(crate) fn for_manifest(manifest: Manifest) -> Arc<Self> {
+        Arc::new(Self::new(manifest, None))
     }
     /// Whether `id` is a raw play channel a mod declared on this server.
     pub fn is_raw(&self, id: &str) -> bool {
