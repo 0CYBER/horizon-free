@@ -1,5 +1,6 @@
 # Prepared-resource tests for #16576 (death-message-parity).
 # PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::combat::death_message_tests::a_fireball_without_an_owner_hits_the_player_as_unattributed lib daily resources
 horizon-client game::combat::death_message_tests::a_trident_kills_with_the_trident_message lib daily resources
 horizon-client game::combat::death_message_tests::combat_enter_and_leave_queue_their_packets_for_the_acting_guest lib daily resources
 horizon-client game::combat::death_message_tests::the_bad_respawn_point_link_carries_its_click_and_hover lib daily resources

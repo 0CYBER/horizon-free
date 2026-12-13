@@ -67,6 +67,52 @@ fn a_trident_kills_with_the_trident_message() {
     );
 }
 
+/// `DamageSources.fireball(fireball, owner)`: a fireball nobody shot hurts
+/// with `unattributed_fireball` (message id `onFire`), an owned one's type
+/// is `fireball` — on the player as on a mob.
+#[test]
+#[ignore = "daily"]
+fn a_fireball_without_an_owner_hits_the_player_as_unattributed() {
+    for (owner, expected) in [
+        (None, "death.attack.onFire"),
+        (Some(Who::Mob(90)), "death.attack.fireball"),
+    ] {
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        game.build_registries();
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+        if owner.is_some() {
+            let blaze = game.res.mob_types().get("minecraft:blaze").unwrap().clone();
+            game.mobs
+                .push(Mob::new(90, blaze, Vec3::new(5.5, 64.0, 0.5), 0.0));
+        }
+        let ball = Projectile::new(
+            ProjectileKind::SmallFireball,
+            Vec3::new(0.5, 64.0, 0.5),
+            owner,
+        );
+        game.projectile_hit(
+            &ball,
+            Hit::Entity {
+                who: Who::Player,
+                at: ball.position,
+            },
+        )
+        .unwrap();
+        let player = game.player.as_ref().unwrap();
+        assert!(player.health.health() < 20.0, "the fireball's 5 must land");
+        let events = std::mem::take(&mut game.player.as_mut().unwrap().events);
+        game.record_combat(&events);
+        let text = game.combat_death_message_for(Text::literal("Victim"));
+        assert_eq!(
+            text.translation_key(),
+            Some(expected),
+            "{}",
+            text.plain()
+        );
+    }
+}
+
 /// `CombatTracker.getFallMessage` compares display names: two unnamed zombies
 /// are the same attacker, so the last blow finishes the fall. The killing blow
 /// is a `fall` an entity caused, as `/damage <target> minecraft:fall from
