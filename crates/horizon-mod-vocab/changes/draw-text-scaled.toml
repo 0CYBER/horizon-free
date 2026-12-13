@@ -1,0 +1,3 @@
+ids = ["method:DrawContext::text_scaled"]
+why = "A HUD mod's text-size setting can scale its glyphs (horizon-rust/horizon#18692, the fpsdisplay port's remaining gap): DrawContext::text_scaled(text, at, argb, shadow, scale) draws text as DrawContext::text does, scaled by scale about at, shadow included, as vanilla's pose scale draws it. Scale 1.0 is the unscaled draw; a scale that is not finite, zero or negative draws nothing. The drawn width is text_width(text) * scale. Additive: text is unchanged, so existing mods keep working."
+migrate = "Nothing to migrate. Call text_scaled where a text-size setting should scale the line; text still draws unscaled."

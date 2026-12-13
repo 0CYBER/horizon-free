@@ -108,6 +108,16 @@ fn tab_list_latency_draw(
 }
 ```
 
+## Scaled text
+
+`DrawContext::text_scaled(text, at, argb, shadow, scale)` draws a line as `text` does, scaled by
+`scale` about `at`: the glyphs and their shadow grow from the line's top left, as vanilla's pose
+scale draws them. A text-size setting of 1.5 draws the line half again as wide and tall. Scale 1.0
+is the unscaled draw; a scale that is not finite, zero or negative draws nothing. The drawn width
+is `text_width(text) * scale`, which is what centring or right-aligning the line needs. It follows
+the hook call's translation and clip as `text` does. In a `gui_paint` buffer, a `Push` with
+`PoseOp::Scale` around a `GuiDraw::Text` op does the same.
+
 ## Gradient fills
 
 `DrawContext::fill_gradient(rect, top, bottom)` is vanilla's `GuiGraphics.fillGradient`, the call screen

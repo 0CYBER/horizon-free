@@ -81,6 +81,15 @@ pub trait DrawContext {
     fn text(&mut self, text: &str, at: [f32; 2], argb: u32, shadow: bool) {
         unimplemented!("DrawContext::text")
     }
+    /// [`text`](Self::text) scaled by `scale` about `at`, so a text-size setting
+    /// scales the glyphs (and the shadow) as vanilla's pose scale does: `scale`
+    /// 2.0 draws them twice as wide and tall, with `at` still the line's top
+    /// left. A scale of 1.0 draws exactly as `text` does. A scale that is not
+    /// finite, zero or negative draws nothing. The drawn width is
+    /// `text_width(text) * scale`.
+    fn text_scaled(&mut self, text: &str, at: [f32; 2], argb: u32, shadow: bool, scale: f32) {
+        unimplemented!("DrawContext::text_scaled")
+    }
     /// Stack drawing does not enforce resident count or damage maxima. Unknown
     /// item identities or unrepresentable component payloads still refuse drawing.
     /// Draw a stack and its slot decorations, except the count, at `at`,

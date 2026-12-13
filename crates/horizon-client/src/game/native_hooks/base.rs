@@ -4839,6 +4839,33 @@ impl Game<'_> {
             shadow,
         );
     }
+    /// [`native_text`](Self::native_text) scaled by `scale` about `at`, for
+    /// `DrawContext::text_scaled`: a scale that is not finite, zero or
+    /// negative draws nothing, as does fully transparent text.
+    pub(in crate::game) fn native_text_scaled(
+        &self,
+        batch: &mut HudBatch,
+        text: &str,
+        at: [f32; 2],
+        argb: u32,
+        shadow: bool,
+        scale: f32,
+    ) {
+        let [a, r, g, b] = argb.to_be_bytes();
+        if a == 0 {
+            return;
+        }
+        let [x, y] = at;
+        batch.text_styled_scaled(
+            &self.gui.atlas,
+            &Text::literal(text),
+            x,
+            y,
+            rgba(r, g, b, a),
+            shadow,
+            scale,
+        );
+    }
     /// The clock of the world this window shows, for client mods: its game
     /// time and time of day as the server last sent them
     /// (`ClientboundSetTimePacket`), advanced each tick between packets; none

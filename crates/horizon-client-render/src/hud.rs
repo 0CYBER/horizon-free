@@ -3116,6 +3116,31 @@ impl HudBatch {
             atlas.text_shaders.has_gui(),
         )
     }
+    /// [`Self::text_styled`] scaled by `scale` about `(x, y)`, as a pose scale
+    /// about that point draws it: the glyphs and their shadow grow from the
+    /// line's top left. Returns the drawn width, the unscaled advance times
+    /// `scale`. A scale of 1.0 draws exactly as `text_styled` does; a scale
+    /// that is not finite, zero or negative draws nothing and returns 0.
+    pub fn text_styled_scaled(
+        &mut self,
+        atlas: &HudAtlas,
+        text: &crate::text::Text,
+        x: f32,
+        y: f32,
+        color: u32,
+        shadow: bool,
+        scale: f32,
+    ) -> f32 {
+        if !scale.is_finite() || scale <= 0.0 {
+            return 0.0;
+        }
+        let start = self.vertices.len();
+        let width = self.text_styled(atlas, text, x, y, color, shadow);
+        if scale != 1.0 {
+            self.scale_since(start, x, y, scale, scale);
+        }
+        width * scale
+    }
     /// [`Self::text_styled`], reusing `scratch` for staged glyphs across draws.
     pub fn text_styled_with_scratch(
         &mut self,
@@ -4622,6 +4647,69 @@ mod tests {
         let expected = horizon_client_input::window::GuiSize::new([960, 720], 0, false);
         assert_eq!(batch.scale, expected.scale as f32);
         assert_eq!([batch.width, batch.height], expected.size.map(|v| v as f32));
+    }
+    #[test]
+    fn scaled_text_grows_from_its_top_left_and_a_bad_scale_draws_nothing() {
+        let atlas = HudAtlas::build(&ResourceSource::directory(
+            "/nonexistent/horizon-test-assets".into(),
+        ))
+        .unwrap();
+        let text = crate::text::Text::literal("FPS: 60");
+        let bounds = |batch: &HudBatch| {
+            batch.vertices.iter().fold(
+                [
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                ],
+                |[a, b, c, d], v| {
+                    [
+                        a.min(v.pos[0]),
+                        b.min(v.pos[1]),
+                        c.max(v.pos[0]),
+                        d.max(v.pos[1]),
+                    ]
+                },
+            )
+        };
+        let mut plain = HudBatch::scratch([320, 240]);
+        let width = plain.text_styled(&atlas, &text, 10.0, 20.0, u32::MAX, true);
+        assert!(!plain.vertices.is_empty());
+        assert!(width > 0.0);
+        // Scale 1.0 is the unscaled draw, vertex for vertex.
+        let mut same = HudBatch::scratch([320, 240]);
+        let same_width = same.text_styled_scaled(&atlas, &text, 10.0, 20.0, u32::MAX, true, 1.0);
+        assert_eq!(same_width, width);
+        assert_eq!(
+            same.vertices.iter().map(|v| v.pos).collect::<Vec<_>>(),
+            plain.vertices.iter().map(|v| v.pos).collect::<Vec<_>>()
+        );
+        // Scale 2.0 doubles every offset from (10, 20), shadow included, and
+        // the returned width.
+        let mut big = HudBatch::scratch([320, 240]);
+        let big_width = big.text_styled_scaled(&atlas, &text, 10.0, 20.0, u32::MAX, true, 2.0);
+        assert_eq!(big_width, width * 2.0);
+        assert_eq!(big.vertices.len(), plain.vertices.len());
+        let [x0, y0, x1, y1] = bounds(&plain);
+        assert_eq!(
+            bounds(&big),
+            [
+                10.0 + (x0 - 10.0) * 2.0,
+                20.0 + (y0 - 20.0) * 2.0,
+                10.0 + (x1 - 10.0) * 2.0,
+                20.0 + (y1 - 20.0) * 2.0,
+            ]
+        );
+        for scale in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            let mut batch = HudBatch::scratch([320, 240]);
+            assert_eq!(
+                batch.text_styled_scaled(&atlas, &text, 10.0, 20.0, u32::MAX, true, scale),
+                0.0,
+                "scale {scale}"
+            );
+            assert!(batch.vertices.is_empty(), "scale {scale}");
+        }
     }
     #[test]
     fn animated_texture_metadata_ignores_trailing_pack_signature() {
