@@ -31,7 +31,9 @@ impl Launcher {
     pub(super) fn glass_servers_page(&mut self, cx: &mut Context<Self>) -> Div {
         let head = glass_ui::page_head(
             tr("Servers"),
-            tr("Host a world for your friends with buttons and no commands. The same program runs on a rented server too."),
+            tr(
+                "Host a world for your friends with buttons and no commands. The same program runs on a rented server too.",
+            ),
         );
         // The mockup always shows a server: the open one, else the first.
         if self.servers.open.is_none() {
@@ -154,7 +156,7 @@ impl Launcher {
             panel.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 match servers::Api::open(&d).map(|a| a.panel_link()) {
                     Some(Ok(url)) => cx.open_url(&url),
-                    Some(Err(e)) => this.servers.problem = Some(Problem::plain(e)),
+                    Some(Err(e)) => this.servers.set_problem(Problem::plain(e)),
                     None => {}
                 }
                 cx.notify();
@@ -358,7 +360,7 @@ impl Launcher {
                     button("problem-dismiss", "Dismiss", Kind::Ghost, &t)
                         .h(px(32.))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.servers.problem = None;
+                            this.servers.clear_problem();
                             cx.notify();
                         })),
                 ),
@@ -640,11 +642,7 @@ impl Launcher {
     /// How friends reach the open server: on this network, over the internet (Tailscale), and who
     /// is online now.
     fn glass_addresses(&mut self, status: &Status, cx: &mut Context<Self>) -> Div {
-        let port = self
-            .servers
-            .setting("server", "port")
-            .and_then(Value::as_u64)
-            .unwrap_or(25565) as u16;
+        let port = self.servers.shown_u64("server", "port").unwrap_or(25565) as u16;
         let lan = match servers::lan_address() {
             Some(ip) if port == 25565 => ip.to_string(),
             Some(ip) => format!("{ip}:{port}"),
@@ -850,10 +848,7 @@ impl Launcher {
 
 /// The open server's port.
 fn port_of(this: &Launcher) -> u16 {
-    this.servers
-        .setting("server", "port")
-        .and_then(Value::as_u64)
-        .unwrap_or(25565) as u16
+    this.servers.shown_u64("server", "port").unwrap_or(25565) as u16
 }
 
 /// A settings row in the glass look, the mockup's `SettingRow`: the name in 15 px semibold, one
@@ -861,11 +856,11 @@ fn port_of(this: &Launcher) -> u16 {
 pub(super) fn glass_setting_row(
     name: &str,
     about: String,
-    error: Option<&'static str>,
+    error: Option<String>,
     control: AnyElement,
 ) -> Div {
     let note = match error {
-        Some(e) => ui::card_note(tr(e)).text_color(gpui::rgb(horizon_theme::glass::DANGER)),
+        Some(e) => ui::card_note(e).text_color(gpui::rgb(horizon_theme::glass::DANGER)),
         None => ui::card_note(about).text_color(white(0.6)),
     };
     div()
