@@ -3,6 +3,7 @@
 //! babies, calling iron golems and the prices they ask.
 use crate::{item_areas::ItemAreas, mob_level::MobLevel, villager_level::VillagerLevel};
 use horizon_client::{
+    entities::ItemEntity,
     gossip::{self, GossipType},
     items::{ItemStack, Items},
     mobs::{Mob, Species, spawning, villager, villager_brain},
@@ -309,7 +310,11 @@ pub fn villager_item_sense<L: VillagerLevel + ?Sized>(l: &mut L) {
                 || requested.iter().any(|key| key == &**item);
             let fits = villager::ext(m).is_none_or(|x| x.can_add(&e.stack, l.item_max_stack(item)));
             // ItemEntity's eye height is 0.2125.
-            let at = Vec3::new(e.position.x, e.position.y + 0.2125, e.position.z);
+            let at = Vec3::new(
+                e.position.x,
+                e.position.y + ItemEntity::EYE_HEIGHT,
+                e.position.z,
+            );
             if wants && fits && w.line_of_sight(eye, at) {
                 best = Some((d, e.position));
             }

@@ -593,9 +593,11 @@ impl ItemEntity {
         self.position = position;
     }
     pub const WIDTH: f64 = 0.25;
-    /// `EntityType.ITEM` declares `eyeHeight(0.2125)`: an item is lit from the
+    /// `EntityType.ITEM` declares `eyeHeight(0.2125F)`: an item is lit from the
     /// block its eye is in, most of a block above the one its base rests in.
-    pub const EYE_HEIGHT: f64 = 0.2125;
+    /// Vanilla's `eyeHeight` is a `float`, widened to `double` by
+    /// `Entity.getEyeY`, so this is the widened `f32`, not the `f64` literal.
+    pub const EYE_HEIGHT: f64 = 0.2125f32 as f64;
     /// `Entity.getLightProbePosition(partialTick)` for a dropped item: the eye
     /// position (`getEyePosition`) over the position drawn this frame
     /// (`getPosition(partialTick)`), not this tick's own.
@@ -5481,7 +5483,7 @@ mod dropped_item_light_tests {
     fn a_dropped_item_is_lit_from_the_block_its_eye_is_in() {
         let falling = item(64.85, 64.85);
         let probe = falling.light_probe(1.0);
-        assert!((probe[1] - 65.062_5).abs() < 1e-9);
+        assert_eq!(probe[1], 64.85 + f64::from(0.2125f32));
         assert_eq!(probe[1].floor(), 65.0);
         // The old probe, `(y + 0.1).floor()`, and the base cell itself.
         assert_eq!((64.85_f64 + 0.1).floor(), 64.0);
@@ -5489,7 +5491,24 @@ mod dropped_item_light_tests {
         // Resting on a block top the two agree: the eye is 0.2125 up.
         let resting = item(64.0, 64.0);
         assert_eq!(resting.light_probe(1.0)[1].floor(), 64.0);
-        assert!((resting.light_probe(1.0)[1] - 64.212_5).abs() < 1e-9);
+        assert_eq!(resting.light_probe(1.0)[1], 64.0 + f64::from(0.2125f32));
+    }
+
+    /// Vanilla's item eye height is the `float` `0.2125F` in
+    /// `EntityDimensions`, widened to `double` by `getEyeY`; the widened
+    /// value differs bit-for-bit from the `f64` literal `0.2125`.
+    #[test]
+    fn a_dropped_item_eye_height_is_the_widened_float() {
+        let widened = f64::from(0.2125f32);
+        assert_eq!(widened.to_bits(), f64::from(0.25f32 * 0.85f32).to_bits());
+        assert_ne!(widened.to_bits(), 0.2125f64.to_bits());
+        assert_eq!(ItemEntity::EYE_HEIGHT.to_bits(), widened.to_bits());
+        let resting = item(64.0, 64.0);
+        assert_eq!(
+            resting.light_probe(1.0)[1].to_bits(),
+            (64.0 + widened).to_bits()
+        );
+        assert_eq!(resting.fluid_eye_y().to_bits(), (64.0 + widened).to_bits());
     }
 
     /// `Entity.getLightProbePosition(partialTick)` follows `getPosition(partialTick)`:
@@ -5500,7 +5519,7 @@ mod dropped_item_light_tests {
     fn an_item_probe_follows_the_frame() {
         let falling = item(64.0, 65.0);
         let mid = falling.light_probe(0.5);
-        assert!((mid[1] - 64.712_5).abs() < 1e-9);
+        assert_eq!(mid[1], 64.5 + f64::from(0.2125f32));
         assert_eq!(mid[1].floor(), 64.0);
         assert_eq!(falling.light_probe(1.0)[1].floor(), 65.0);
         // Across x and z too, not just down.

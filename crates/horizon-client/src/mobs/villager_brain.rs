@@ -19,6 +19,7 @@ use super::{
     brain::{Timed, living_near},
     path::{Path, PathNode},
 };
+use crate::entities::ItemEntity;
 use crate::health::DamageLevel;
 use horizon_core::{
     geometry::Vec3,
@@ -1833,8 +1834,11 @@ impl B {
                     }
                     let mm = mem(m);
                     // The item's eye height is 0.2125.
-                    mm.look_target
-                        .set(Tracker::Point([at[0], at[1] + 0.2125, at[2]]));
+                    mm.look_target.set(Tracker::Point([
+                        at[0],
+                        at[1] + ItemEntity::EYE_HEIGHT,
+                        at[2],
+                    ]));
                     mm.walk_target.set(WalkTarget {
                         target: Tracker::Point(at),
                         speed: 0.5,

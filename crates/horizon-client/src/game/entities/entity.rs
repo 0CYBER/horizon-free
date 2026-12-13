@@ -1880,7 +1880,7 @@ impl Entity for ItemEntity {
         blast.items_ignore
     }
     fn explosion_eye_height(&self) -> f64 {
-        0.2125
+        ItemEntity::EYE_HEIGHT
     }
     fn bounds(&self) -> Aabb {
         ItemEntity::bounds(self)
@@ -2743,9 +2743,10 @@ impl Entity for Rocket {
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Rocket(self.id))
     }
-    /// 0.25 wide, so 0.2125 to the eyes.
+    /// 0.25 tall with no declared eye height, so the default
+    /// `height * 0.85F` (in `f32`), widened to `f64` here.
     fn explosion_eye_height(&self) -> f64 {
-        0.2125
+        f64::from(0.25f32 * 0.85f32)
     }
     fn bounds(&self) -> Aabb {
         Rocket::bounds(self)
@@ -2875,6 +2876,35 @@ impl EntityRules for FallingBlock {
     /// `FallingBlockEntity.getDefaultGravity`.
     fn get_default_gravity(&self) -> f64 {
         0.04
+    }
+}
+
+#[cfg(test)]
+mod dropped_item_eye_height_tests {
+    use super::Entity as _;
+    use horizon_client::entities::ItemEntity;
+    use horizon_client::items::ItemStack;
+    use horizon_core::geometry::Vec3;
+
+    /// `ServerExplosion` aims knockback `getEyeHeight` above the feet; for a
+    /// dropped item that is vanilla's `float` `0.2125F` widened to `f64`,
+    /// which differs bit-for-bit from the `f64` literal `0.2125`.
+    #[test]
+    fn a_dropped_item_explosion_eye_height_is_the_widened_float() {
+        let item = ItemEntity::new(
+            1,
+            ItemStack::new("minecraft:stone", 1),
+            Vec3::new(0.5, 64.0, 0.5),
+            Vec3::ZERO,
+            0.0,
+        );
+        let widened = f64::from(0.2125f32);
+        assert_eq!(item.explosion_eye_height().to_bits(), widened.to_bits());
+        assert_eq!(
+            item.explosion_eye_height().to_bits(),
+            ItemEntity::EYE_HEIGHT.to_bits()
+        );
+        assert_ne!(item.explosion_eye_height().to_bits(), 0.2125f64.to_bits());
     }
 }
 

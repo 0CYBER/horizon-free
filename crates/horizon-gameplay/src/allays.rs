@@ -2,6 +2,7 @@
 //! throwing their load to the liked player or note block (`AllayAi`).
 use crate::mob_level::MobLevel;
 use horizon_client::{
+    entities::ItemEntity,
     items::ItemStack,
     mobs::{Species, allay},
 };
@@ -97,7 +98,11 @@ pub fn tick_allays<L: AllayLevel + ?Sized>(l: &mut L) {
                 .filter(|(j, _)| {
                     // ItemEntity's eye height is 0.2125.
                     let e = &dropped[*j];
-                    let at = Vec3::new(e.position.x, e.position.y + 0.2125, e.position.z);
+                    let at = Vec3::new(
+                        e.position.x,
+                        e.position.y + ItemEntity::EYE_HEIGHT,
+                        e.position.z,
+                    );
                     w.line_of_sight(eye, at)
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1))
