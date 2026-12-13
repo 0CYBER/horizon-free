@@ -180,7 +180,9 @@ fn allowed_while_running(words: &[&str]) -> bool {
                 | "record-status"
                 | "record-list",
             ..
-        ] | ["container", _, _, _]
+        ] | ["audio", "status"]
+            | ["audio", "record", "status"]
+            | ["container", _, _, _]
             | ["studio", "replay" | "record", "status"]
             | ["profile", "status"]
             | ["profile", "client" | "server", "status"]
@@ -192,6 +194,17 @@ fn allowed_while_running(words: &[&str]) -> bool {
             | ["stats"]
             | ["stats", "raw"]
     )
+}
+
+#[cfg(test)]
+#[test]
+fn running_export_allows_audio_queries_but_not_writes() {
+    assert!(allowed_while_running(&["audio", "status"]));
+    assert!(allowed_while_running(&["audio", "record", "status"]));
+    assert!(!allowed_while_running(&["audio", "record", "stop"]));
+    assert!(!allowed_while_running(&[
+        "audio", "record", "start", "take.wav"
+    ]));
 }
 
 pub(super) struct Session {

@@ -658,6 +658,10 @@ pub const COMMANDS: &[Cmd] = &[
           flag("format", Ty::Enum(&["png", "encoder"]), "start: PNG sequence (default) or external encoder"),
           flag("hud", Ty::Bool, "start: keep the HUD"), flag("hold", Ty::Bool, "start: wait for explicit steps"),
           flag("no-settle", Ty::Bool, "start: capture before pending terrain work has finished")], mcp: true, local: false),
+    cmd!("audio", Scripting, "audio status | audio record start PATH | audio record stop | audio record status", "the listener, the live output and an explicit capture of Horizon's own final mix to a float WAV",
+        "status replies with the listener position, yaw and pitch, the live output device and format (null without a stream) and the active or last capture. record start PATH records only Horizon's own finished mix (after spatialization and the limiter) as 32-bit float WAV in the output's format; it never starts by itself, never overwrites an existing file and needs the primary live output. record stop replies after the writer finalizes the WAV, with its final counters and timing (started_stream_frame, ended_stream_frame, started_unix_ms, started_tick, frames_written) for aligning audio with video. record status gives the same for the running or last capture; capture_error is a take failure, not a query failure. A capture that overflows, or whose output device is lost or reopened, ends as failed with the frames it wrote; starting twice is an error; stop reports the last take if it failed before the request.",
+        ["horizon-ctl audio status", "horizon-ctl audio record start take.wav", "horizon-ctl audio record status", "horizon-ctl audio record stop"],
+        &[p("kind", Ty::Enum(&["status", "record"]), "audio status, or record a capture"), opt("action", Ty::Enum(&["start", "stop", "status"]), "record: start, stop or status"), opt("path", Ty::Rest, "record start: the WAV file to write")], mcp: true, local: false),
     cmd!("screenshot-sequence", Scripting, "screenshot-sequence FRAMES STEP_MS PATH|cancel", "draw a shader pack's first FRAMES frames on a set clock and write the last as a PNG",
         "Needs HORIZON_STILL and a frozen world (docs/agent-control.md). The pack starts over, frame n's clock is n frames and (n - 1) × STEP_MS milliseconds, the PNG is written as screenshot PATH writes it, and the reply comes once it is. Relative paths are taken from horizon-ctl's directory. cancel stops a running sequence.",
         ["horizon-ctl screenshot-sequence 64 50 frame64.png", "horizon-ctl screenshot-sequence 64 16.666667 frame64.png", "horizon-ctl screenshot-sequence cancel"],
@@ -1082,6 +1086,35 @@ mod tests {
                 ["export", action]
             );
         }
+    }
+
+    #[test]
+    fn the_audio_tool_uses_the_same_commands_as_the_cli() {
+        let cmd = find("audio").unwrap();
+        assert!(cmd.mcp);
+        assert_eq!(
+            line_for(cmd, &json!({ "kind": "status" })).unwrap(),
+            ["audio", "status"]
+        );
+        assert_eq!(
+            line_for(
+                cmd,
+                &json!({ "kind": "record", "action": "start", "path": "take.wav" })
+            )
+            .unwrap(),
+            ["audio", "record", "start", "take.wav"]
+        );
+        for action in ["stop", "status"] {
+            assert_eq!(
+                line_for(cmd, &json!({ "kind": "record", "action": action })).unwrap(),
+                ["audio", "record", action]
+            );
+        }
+        assert!(
+            line_for(cmd, &json!({}))
+                .unwrap_err()
+                .contains("kind is required")
+        );
     }
 
     #[test]

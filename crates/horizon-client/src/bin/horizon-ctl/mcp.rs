@@ -74,7 +74,16 @@ pub fn base64(bytes: &[u8]) -> String {
 
 /// Under `--paced`, whether a tool runs without the world moving: it only reads, or it
 /// manages the session or the pause itself.
-fn still(cmd: &commands::Cmd) -> bool {
+fn still(cmd: &commands::Cmd, args: &Value) -> bool {
+    if cmd.name == "audio" {
+        return matches!(
+            (
+                args.get("kind").and_then(Value::as_str),
+                args.get("action").and_then(Value::as_str)
+            ),
+            (Some("status"), None) | (Some("record"), Some("status"))
+        );
+    }
     matches!(cmd.group, commands::Group::Observe)
         || matches!(
             cmd.name,
@@ -127,7 +136,7 @@ impl Session {
             .iter()
             .find(|c| c.mcp && commands::tool_name(c) == name);
         let pace = self.paced
-            && cmd.is_some_and(|c| !still(c))
+            && cmd.is_some_and(|c| !still(c, args))
             && !self
                 .game("export status")
                 .is_ok_and(|state| state["active"] == true);
@@ -284,7 +293,7 @@ mod tests {
             "pause",
             "save",
         ] {
-            assert!(still(find(n)), "{n} should not let time pass");
+            assert!(still(find(n), &Value::Null), "{n} should not let time pass");
         }
         let moving = [
             "goto",
@@ -297,8 +306,49 @@ mod tests {
             "click-slot",
         ];
         for n in moving {
-            assert!(!still(find(n)), "{n} needs the world running");
+            assert!(!still(find(n), &Value::Null), "{n} needs the world running");
         }
+    }
+
+    #[test]
+    fn paced_audio_leaves_the_world_paused_for_queries_only() {
+        let cmd = commands::find("audio").unwrap();
+        for args in [
+            json!({"kind": "status"}),
+            json!({"kind": "record", "action": "status"}),
+        ] {
+            assert!(still(cmd, &args));
+        }
+        for action in ["start", "stop"] {
+            assert!(!still(cmd, &json!({"kind": "record", "action": action})));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paced_audio_status_sends_only_the_two_queries() {
+        let (path, game) = crate::tests::fake_game_with("paced-audio-status", |line| match line {
+            "audio status" => r#"{"ok":true,"live":true}"#,
+            "audio record status" => r#"{"ok":true,"failed":true,"capture_error":"disk full"}"#,
+            _ => r#"{"error":"unexpected command"}"#,
+        });
+        let mut session = Session::new(path.clone(), Some(std::time::Duration::from_secs(5)));
+        session.home = std::env::temp_dir().join("horizon-ctl-paced-audio-no-home");
+        session.paced = true;
+        session.held = true;
+        assert!(!session.call("audio", &json!({"kind":"status"})).1);
+        assert!(
+            !session
+                .call("audio", &json!({"kind":"record","action":"status"}))
+                .1
+        );
+        assert!(session.held);
+        drop(session);
+        assert_eq!(
+            game.join().unwrap(),
+            ["audio status", "audio record status"]
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[cfg(unix)]

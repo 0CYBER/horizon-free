@@ -134,6 +134,13 @@ fn check_api(client: &mut Client, line: &str) -> Result<(), Failure> {
     }
 }
 
+/// Whether a game reply reports a failure: an `error` that is present and
+/// not JSON null (healthy replies, such as the audio capture ones, carry
+/// `"error": null`).
+fn reply_has_error(reply: &Value) -> bool {
+    matches!(reply.get("error"), Some(error) if !error.is_null())
+}
+
 /// Global options and the connection, opened on first use.
 pub struct Session {
     pub socket: PathBuf,
@@ -177,7 +184,7 @@ impl Session {
         }
         Ok(self.client.as_mut().unwrap())
     }
-    /// Send a line to the game; a reply with "error" is a failure.
+    /// Send a line to the game; a reply with a non-null "error" is a failure.
     pub fn game(&mut self, line: &str) -> Result<Value, Failure> {
         let result = self.client()?.send(line);
         if result.as_ref().is_err_and(|f| f.status == UNREACHABLE) {
@@ -190,7 +197,7 @@ impl Session {
         {
             self.exporting = active;
         }
-        if reply.get("error").is_some() {
+        if reply_has_error(&reply) {
             return Err(Failure {
                 reply,
                 status: GAME_ERROR,
@@ -437,6 +444,13 @@ impl Session {
                         words.splice(0..1, wire.split(' ').map(str::to_owned));
                     }
                 }
+                if let [audio, record, start, path @ ..] = words.as_slice()
+                    && audio == "audio"
+                    && record == "record"
+                    && start == "start"
+                {
+                    validate_audio_path(&path.join(" "))?;
+                }
                 absolute_paths(&mut words);
                 self.game(&words.join(" "))
             }
@@ -615,6 +629,15 @@ fn usage(name: &str) -> String {
     commands::find(name).map_or_else(|| name.to_owned(), |c| format!("horizon-ctl {}", c.usage))
 }
 
+fn validate_audio_path(path: &str) -> Result<(), Failure> {
+    if path.is_empty() || path.contains(['\n', '\r', '\0']) {
+        return Err(Failure::usage(
+            "usage: audio record start PATH (a nonempty path without line breaks)",
+        ));
+    }
+    Ok(())
+}
+
 /// Paths are written by the game process: make them absolute here.
 fn absolute_paths(words: &mut Vec<String>) {
     let Ok(cwd) = std::env::current_dir() else {
@@ -637,6 +660,13 @@ fn absolute_paths(words: &mut Vec<String>) {
             if let Some(path) = words.get_mut(3) {
                 *path = cwd.join(&*path).display().to_string();
             }
+        }
+        // `audio record start PATH`: the rest of the line is the path, spaces
+        // included, so collapse it to one absolute argument here.
+        Some("audio") if words.len() > 3 && words[1] == "record" && words[2] == "start" => {
+            let path = cwd.join(words[3..].join(" ")).display().to_string();
+            words.truncate(3);
+            words.push(path);
         }
         // `repro-export [NAME] [PATH]`: the second positional is the zip.
         Some("repro-export") => {
@@ -1251,6 +1281,14 @@ mod tests {
     }
 
     #[test]
+    fn a_null_error_is_not_a_failure() {
+        assert!(!reply_has_error(&json!({ "error": null, "ok": true })));
+        assert!(!reply_has_error(&json!({ "ok": true })));
+        assert!(reply_has_error(&json!({ "error": "boom" })));
+        assert!(reply_has_error(&json!({ "error": { "code": 1 } })));
+    }
+
+    #[test]
     fn screenshot_paths_become_absolute() {
         let mut words = vec!["screenshot".to_owned(), "a.png".to_owned()];
         absolute_paths(&mut words);
@@ -1271,5 +1309,39 @@ mod tests {
         absolute_paths(&mut words);
         assert_eq!(words[1], "--");
         assert!(words[2].ends_with("a --b.png"));
+        // `audio record start PATH`: one word, a space inside one word, and a
+        // space across words (the socket keeps the raw path remainder).
+        for (given, want) in [
+            (vec!["audio", "record", "start", "take.wav"], "take.wav"),
+            (
+                vec!["audio", "record", "start", "my  take.wav "],
+                "my  take.wav ",
+            ),
+            (
+                vec!["audio", "record", "start", "my take.wav"],
+                "my take.wav",
+            ),
+            (
+                vec!["audio", "record", "start", "my", "take.wav"],
+                "my take.wav",
+            ),
+        ] {
+            let mut words: Vec<String> = given.into_iter().map(str::to_owned).collect();
+            absolute_paths(&mut words);
+            assert_eq!(words.len(), 4, "{words:?}");
+            assert_eq!(words[..3], ["audio", "record", "start"]);
+            assert!(Path::new(&words[3]).is_absolute(), "{}", words[3]);
+            assert!(words[3].ends_with(want), "{}", words[3]);
+        }
+        for invalid in ["", "take\n.wav", "take\r.wav", "take\0.wav"] {
+            assert_eq!(validate_audio_path(invalid).unwrap_err().status, USAGE);
+        }
+        // The other audio forms carry no path and stay untouched.
+        for given in [vec!["audio", "status"], vec!["audio", "record", "stop"]] {
+            let mut words: Vec<String> = given.iter().map(|s| s.to_string()).collect();
+            absolute_paths(&mut words);
+            let expected: Vec<String> = given.iter().map(|s| s.to_string()).collect();
+            assert_eq!(words, expected);
+        }
     }
 }
