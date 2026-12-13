@@ -53,7 +53,16 @@ fn registry(output: &mut String) -> std::fmt::Result {
             ),
             _ => "-".into(),
         };
-        let default = default.map_or("unported".into(), |v| format(&v));
+        // `Kind::Other` types are not ported (their modifiers are not), so they
+        // read "unported" however much of a default is known -- `moon_phase`'s
+        // name, say -- matching the oracle's PORTED gate in
+        // VanillaEnvironmentAttributeModifierOracle.
+        let ported = !matches!(a.kind, Kind::Other);
+        let default = if ported {
+            default.map_or("unported".into(), |v| format(&v))
+        } else {
+            "unported".into()
+        };
         writeln!(output, "minecraft:{}\t{kind}\t{default}\t{range}", a.id)?;
     }
     Ok(())

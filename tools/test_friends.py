@@ -254,7 +254,11 @@ def full(args, work):
         # (a) The code alone: no relay anywhere.
         code = host_world(host)
         status = host('friends status')
-        assert status['short'] is None and len(code) > 30, status
+        # A full invite is at least 24 symbols (15 bytes: version, secret, port
+        # and checksum, in crates/horizon-friends/src/invite.rs) however few
+        # endpoints the host offered -- one loopback IPv4 included; a relay's
+        # short code is 8. `status['short'] is None` says the same from the host.
+        assert status['short'] is None and len(code.replace('-', '')) >= 24, status
         print(f'host shares the world: a {len(code.replace("-", ""))}-symbol code, no relay; {status["summary"]}')
         if args.baseline:
             # The same checks over plain LAN, without the tunnel: the behaviour
