@@ -1007,12 +1007,16 @@ impl Game<'_> {
     }
     /// `Level.getHeight` for `execute positioned over <heightmap>`: one above
     /// the highest block of the column that `Heightmap.Types`' predicate
-    /// counts. WORLD_SURFACE is `!state.isAir()`; OCEAN_FLOOR is
+    /// counts, or the sea level + 1 outside -30000000 <= x, z < 30000000.
+    /// WORLD_SURFACE is `!state.isAir()`; OCEAN_FLOOR is
     /// `#blocks_motion_in_heightmap`, MOTION_BLOCKING that or a fluid, and
     /// MOTION_BLOCKING_NO_LEAVES `#blocks_motion_in_heightmap_no_leaves` or a
     /// fluid. The tags, not `BlockState.isSolid()`: a cobweb or a bamboo
     /// sapling is solid but in neither tag, so the scan passes through it.
     fn heightmap_at(&self, kind: &str, x: i32, z: i32) -> i32 {
+        if !(x >= -30000000 && z >= -30000000 && x < 30000000 && z < 30000000) {
+            return self.dim.sea_level().wrapping_add(1);
+        }
         let kind = match kind {
             "ocean_floor" => HeightmapType::OceanFloor,
             "motion_blocking" => HeightmapType::MotionBlocking,

@@ -1,2 +1,4 @@
 # #20771: `execute positioned over` reads the heightmap block tags, with the prepared 26.3 data.
 horizon-client game::commands::execute::execute_facing_tests::over_motion_heightmaps_pass_through_cobwebs_and_bamboo_saplings lib daily resources
+# `Level.getHeight` past the world edge answers the sea level + 1, with the prepared 26.3 data.
+horizon-client game::commands::execute::execute_facing_tests::over_outside_the_world_edge_is_sea_level_plus_one lib daily resources

@@ -723,6 +723,47 @@ fn snowy_biomes_freeze_and_snow() {
     assert_eq!(rain.kind, PrecipitationKind::Rain);
 }
 
+/// `getHeightmapPos(MOTION_BLOCKING, pos)` goes through `Level.getHeight`:
+/// inside -30000000 <= x, z < 30000000 the column is scanned; outside it
+/// the top is the sea level + 1, whatever the column holds.
+#[test]
+fn motion_blocking_top_outside_the_world_edge_is_sea_level_plus_one() {
+    let Some(f) = fixture() else { return };
+    let mut w = World::new(f, 1);
+    let stone = w.id("stone", &[]);
+    let inside = [(-30_000_000, -30_000_000), (29_999_999, 29_999_999)];
+    let outside = [
+        (30_000_000, 0),
+        (0, 30_000_000),
+        (-30_000_001, 0),
+        (0, -30_000_001),
+    ];
+    for &(x, z) in inside.iter().chain(&outside) {
+        w.put(BlockPos::new(x, 100, z), stone);
+    }
+    let b = &f.behaviours;
+    for &(x, z) in &inside {
+        assert_eq!(
+            b.motion_blocking_top(&w.level, BlockPos::new(x, 0, z)),
+            BlockPos::new(x, 101, z),
+            "inside ({x}, {z}) scans the column"
+        );
+    }
+    let sea_plus_one = w.level.sea_level() + 1;
+    for &(x, z) in &outside {
+        assert_eq!(
+            b.motion_blocking_top(&w.level, BlockPos::new(x, 0, z)),
+            BlockPos::new(x, sea_plus_one, z),
+            "outside ({x}, {z}) is the sea level + 1"
+        );
+    }
+    // An empty outside column also answers sea level + 1, not the minimum Y.
+    assert_eq!(
+        b.motion_blocking_top(&w.level, BlockPos::new(30_000_000, 0, 5)),
+        BlockPos::new(30_000_000, sea_plus_one, 5)
+    );
+}
+
 /// `/place feature` on a live level reaches the hooks `ServerLevel` gives a
 /// feature: a bonus chest's loot table, an End spike's crystals, an End
 /// gateway's exit and a snowy biome's freezing (#20861).

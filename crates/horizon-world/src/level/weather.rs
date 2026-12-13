@@ -36,13 +36,17 @@ impl Behaviours {
             BiomePrecipitation::Rain
         }
     }
-    /// `getHeightmapPos(MOTION_BLOCKING, pos)`, scanning down from the
-    /// world surface (air neither blocks motion nor holds a fluid).
+    /// `getHeightmapPos(MOTION_BLOCKING, pos)`: the sea level + 1 outside
+    /// -30000000 <= x, z < 30000000 (`Level.getHeight`), else scanning down
+    /// from the world surface (air neither blocks motion nor holds a fluid).
     pub fn motion_blocking_top<L: LevelAccess + ?Sized>(
         &self,
         level: &L,
         pos: BlockPos,
     ) -> BlockPos {
+        if !(pos.x >= -30000000 && pos.z >= -30000000 && pos.x < 30000000 && pos.z < 30000000) {
+            return BlockPos::new(pos.x, sea_level(level).wrapping_add(1), pos.z);
+        }
         let blocks = self.tag("minecraft:blocks_motion_in_heightmap");
         let top = level.world_surface(pos.x, pos.z).min(level.max_y());
         for y in (level.min_y()..top).rev() {
