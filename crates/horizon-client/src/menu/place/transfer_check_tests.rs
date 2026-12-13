@@ -104,3 +104,58 @@ fn a_check_counts_sources_and_changes_nothing() {
         assert_eq!(state(station), before);
     });
 }
+
+/// Shared/alternative ingredients and worn viewer-eligible stacks report the
+/// exact recipe cells that transfer cannot fill (preserving shaped slot
+/// indices).
+#[test]
+fn check_transfer_reports_exact_missing_cells_for_shared_and_worn_items() {
+    // Shaped recipe with empty cells and alternative ingredients:
+    // wooden_pickaxe is 3x3: [P, P, P, _, S, _, _, S, _].
+    // With 1 oak_planks, 1 birch_planks, and 1 stick, cells 2 (third plank)
+    // and 7 (second stick) are missing; supplying them makes transfer succeed.
+    with_menu(Kind::Crafting, |env, menu| {
+        menu.set_player_item(0, stack("oak_planks", 1));
+        menu.set_player_item(1, stack("birch_planks", 1));
+        menu.set_player_item(2, stack("stick", 1));
+        assert_eq!(
+            menu.check_transfer(env, "minecraft:wooden_pickaxe"),
+            missing(vec![2, 7])
+        );
+        menu.set_player_item(3, stack("spruce_planks", 1));
+        menu.set_player_item(4, stack("stick", 1));
+        assert_eq!(
+            menu.check_transfer(env, "minecraft:wooden_pickaxe").result,
+            Ok(())
+        );
+        assert_eq!(
+            menu.clone()
+                .transfer_recipe(env, "minecraft:wooden_pickaxe", false),
+            Ok(())
+        );
+    });
+
+    // Worn items are usable by viewer transfers: carrot_on_a_stick is 2x2
+    // [fishing_rod, _, _, carrot], so a damaged fishing rod fills cell 0 and
+    // only cell 3 (carrot) is missing.
+    with_menu(Kind::Inventory, |env, menu| {
+        let mut rod = stack("fishing_rod", 1).unwrap();
+        rod.damage = 40;
+        menu.set_player_item(0, Some(rod));
+        assert_eq!(
+            menu.check_transfer(env, "minecraft:carrot_on_a_stick"),
+            missing(vec![3])
+        );
+        menu.set_player_item(1, stack("carrot", 1));
+        assert_eq!(
+            menu.check_transfer(env, "minecraft:carrot_on_a_stick")
+                .result,
+            Ok(())
+        );
+        assert_eq!(
+            menu.clone()
+                .transfer_recipe(env, "minecraft:carrot_on_a_stick", false),
+            Ok(())
+        );
+    });
+}

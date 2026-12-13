@@ -46,8 +46,8 @@ pub(super) struct GuestCrafting {
 /// The most containers `native_recipe_sources` adds to one placement.
 const MAX_RECIPE_SOURCES: usize = 64;
 /// `GuestPlay::recipe_checks`: what one viewer check adds, and from what the
-/// next goes unanswered: ten at once, then one a second.
-const RECIPE_CHECK_COST: u32 = 20;
+/// next goes unanswered: 40 at once, then four a second.
+const RECIPE_CHECK_COST: u32 = 5;
 const RECIPE_CHECK_LIMIT: u32 = 200;
 /// The most containers `native_menu_links` links one menu's slots to.
 const MAX_MENU_LINKS: usize = 64;
@@ -1097,7 +1097,7 @@ impl Game<'_> {
     /// and placement `guest_recipe_transfer` makes, the mods' recipe sources
     /// counted, on a copy of the guest's menu (`lan_check_recipe`). Nothing is
     /// written back: no slot, block entity or `container_changed`, and no
-    /// packet but the reply. Ten at once, then one a second
+    /// packet but the reply. 40 at once, then four a second
     /// (`GuestPlay::recipe_checks`); more go unanswered.
     pub(super) fn guest_recipe_check(&mut self, conn: u32, data: &[u8]) {
         use horizon_protocol::buf::{Reader, Writer};
@@ -2537,7 +2537,7 @@ mod recipe_check_tests {
         });
     }
 
-    /// Ten checks at once are answered, the next is dropped, and one more
+    /// A burst up to the limit is answered, the next is dropped, and one more
     /// goes through once the throttle has drained.
     #[test]
     #[ignore = "daily"]
@@ -2550,17 +2550,19 @@ mod recipe_check_tests {
                 g.sender = PlayerSender::new(tx, Arc::default());
             });
             let conn = host.hub.guests[0].conn;
-            for tag in 0..11 {
+            let burst = (RECIPE_CHECK_LIMIT / RECIPE_CHECK_COST) as i32;
+            for tag in 0..=burst {
                 game.guest_recipe_check(conn, &request(0, tag, "minecraft:stick"));
             }
             let replies = sent(&rx);
-            assert_eq!(replies.len(), 10);
+            assert_eq!(replies.len(), burst as usize);
             for _ in 0..RECIPE_CHECK_COST {
                 let play = game.lan.as_mut().unwrap().play.entry(conn).or_default();
                 play.recipe_checks = play.recipe_checks.saturating_sub(1);
             }
-            game.guest_recipe_check(conn, &request(0, 11, "minecraft:stick"));
-            assert_eq!(reply(&sent(&rx)).1, 11);
+            let next_tag = burst + 1;
+            game.guest_recipe_check(conn, &request(0, next_tag, "minecraft:stick"));
+            assert_eq!(reply(&sent(&rx)).1, next_tag);
         });
     }
 }

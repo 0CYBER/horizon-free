@@ -225,3 +225,5 @@ horizon_client::game::remote_camera::CameraEntities<'_>::holds  #23269
 horizon_client::game::lightning::Game<'_>::tick_thunder  #11375
 horizon_client::game::campfire::Game<'_>::campfire_result_enabled  kind=method  #23371
 horizon_client_render::gfx::MeshFacts<'_>::translucent  kind=field  #20493
+horizon_client::game::recipe_book::CHECK_REFRESHES  #22539
+horizon_client::game::recipe_book::CheckAnswer::refreshes  kind=field  #22539

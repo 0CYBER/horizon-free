@@ -72,7 +72,17 @@ impl<'a> Picker<'a> {
     pub(in crate::menu) fn try_pick(
         &mut self,
         capacity: i32,
+        output: Option<&mut Vec<usize>>,
+    ) -> bool {
+        self.try_pick_with_missing(capacity, output, None)
+    }
+    /// Like `try_pick`, and when the matching fails, appends the indices of
+    /// the unsatisfied ingredients to `missing`.
+    pub(in crate::menu) fn try_pick_with_missing(
+        &mut self,
+        capacity: i32,
         mut output: Option<&mut Vec<usize>>,
+        mut missing: Option<&mut Vec<usize>>,
     ) -> bool {
         if capacity <= 0 {
             return true;
@@ -82,6 +92,9 @@ impl<'a> Picker<'a> {
             let Some(path) = self.try_assigning_new_item(capacity) else {
                 let valid = satisfied_count == self.ingredient_count;
                 let has_output = valid && output.is_some();
+                if !valid && let Some(unfilled) = missing.as_deref_mut() {
+                    unfilled.extend((0..self.ingredient_count).filter(|&g| !self.satisfied[g]));
+                }
                 self.clear_visited();
                 self.satisfied.fill(false);
                 for g in 0..self.ingredient_count {

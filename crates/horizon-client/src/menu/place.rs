@@ -93,6 +93,7 @@ impl Stacked {
         amount: i32,
         all: bool,
         output: Option<&mut Vec<Arc<str>>>,
+        missing: Option<&mut Vec<usize>>,
     ) -> i32 {
         let keys = &self.keys;
         let mut picker = Picker::new(&mut self.amounts, ingredients.len(), |key, ingredient| {
@@ -107,7 +108,7 @@ impl Stacked {
         let result = if all {
             picker.try_pick_all(amount, target)
         } else {
-            i32::from(picker.try_pick(amount, target))
+            i32::from(picker.try_pick_with_missing(amount, target, missing))
         };
         if let Some(output) = output {
             output.extend(selected.into_iter().map(|index| keys[index].clone()));
@@ -124,7 +125,16 @@ impl Stacked {
         amount: i32,
         output: Option<&mut Vec<Arc<str>>>,
     ) -> bool {
-        self.pick(ingredients, amount, false, output) != 0
+        self.pick(ingredients, amount, false, output, None) != 0
+    }
+    /// Like `try_pick(ingredients, 1, None)`, and when it fails, appends the
+    /// indices of the ingredients that could not be matched to `missing`.
+    pub fn try_pick_missing(
+        &mut self,
+        ingredients: &[&Ingredient],
+        missing: &mut Vec<usize>,
+    ) -> bool {
+        self.pick(ingredients, 1, false, None, Some(missing)) != 0
     }
     /// `tryPickAll` (`getBiggestCraftableStack`).
     pub fn try_pick_all(
@@ -133,7 +143,7 @@ impl Stacked {
         max_size: i32,
         output: Option<&mut Vec<Arc<str>>>,
     ) -> i32 {
-        self.pick(ingredients, max_size, true, output)
+        self.pick(ingredients, max_size, true, output, None)
     }
 }
 
@@ -369,7 +379,7 @@ impl Menu {
     /// JEI's transfer and crafting by hand do.
     pub fn transfer_recipe(&mut self, env: &Env, id: &str, all: bool) -> Result<(), TransferError> {
         self.touch();
-        let (grid, placement, mut stacked) = self.transfer_match(env, id)?;
+        let (grid, placement, mut stacked) = self.transfer_match(env, id).map_err(|(e, _)| e)?;
         self.transfer_place(env, id, &grid, &placement, &mut stacked, all)?;
         self.recompute(env);
         Ok(())
@@ -378,55 +388,71 @@ impl Menu {
     /// What `transfer_recipe(env, id, false)` would answer, worked out on a
     /// copy of the menu: the same matching, then the same placement on the
     /// copy for the room it needs. With `Missing`, the recipe's cells the
-    /// counted items can't fill. `self` is only read, so nothing moves, no
-    /// source changes and nothing drops.
+    /// viewer matching couldn't fill, derived directly from that matching pass.
+    /// `self` is only read, so nothing moves, no source changes and nothing
+    /// drops.
     pub fn check_transfer(&self, env: &Env, id: &str) -> TransferCheck {
-        let result = match self.transfer_match(env, id) {
+        match self.transfer_match(env, id) {
             Ok((grid, placement, mut stacked)) => {
                 let mut copy = self.clone();
-                copy.transfer_place(env, id, &grid, &placement, &mut stacked, false)
+                let result = copy.transfer_place(env, id, &grid, &placement, &mut stacked, false);
+                TransferCheck {
+                    result,
+                    missing: Vec::new(),
+                }
             }
-            Err(error) => Err(error),
-        };
-        let missing = match result {
-            Err(TransferError::Missing) => self.missing_cells(env, id),
-            _ => Vec::new(),
-        };
-        TransferCheck { result, missing }
+            Err((error, missing)) => TransferCheck {
+                result: Err(error),
+                missing,
+            },
+        }
     }
 
     /// A viewer transfer's matching, shared by `transfer_recipe` and
     /// `check_transfer`: whether the recipe goes into this menu's grid, then
-    /// `stacked_contents` (the inventory, the mods' sources and the grid) and
-    /// one set picked from them. Reads the menu only.
+    /// `stacked_for(env, true)` (the inventory, the mods' sources and the grid)
+    /// and one set picked from them. On `Missing`, maps the unfilled
+    /// ingredients from that matching directly to recipe cell indices in
+    /// `placement.slots`. Reads the menu only.
     fn transfer_match(
         &self,
         env: &Env,
         id: &str,
-    ) -> Result<(Grid, Placement, Stacked), TransferError> {
+    ) -> Result<(Grid, Placement, Stacked), (TransferError, Vec<usize>)> {
         if !(matches!(self.state.kind, Kind::Inventory | Kind::Crafting)
             || self.mod_crafting().is_some())
             || self.state.carried.is_some()
         {
-            return Err(TransferError::Unavailable);
+            return Err((TransferError::Unavailable, Vec::new()));
         }
-        let grid = self.place_grid().ok_or(TransferError::Unavailable)?;
+        let grid = self
+            .place_grid()
+            .ok_or((TransferError::Unavailable, Vec::new()))?;
         let placement = env
             .recipes
             .placement(id)
-            .ok_or(TransferError::Unavailable)?;
+            .ok_or((TransferError::Unavailable, Vec::new()))?;
         if placement.impossible()
             || placement.ingredients.len() > grid.inputs.len()
             || placement
                 .shaped
                 .is_some_and(|(w, h)| w > grid.width || h > grid.height)
         {
-            return Err(TransferError::Unavailable);
+            return Err((TransferError::Unavailable, Vec::new()));
         }
         let mut stacked = self.stacked_for(env, true);
         let ingredients: Vec<_> = placement.ingredients.iter().collect();
-        if !stacked.try_pick(&ingredients, 1, None) {
-            return Err(TransferError::Missing);
+        let mut unfilled = Vec::new();
+        if !stacked.try_pick_missing(&ingredients, &mut unfilled) {
+            let missing = placement
+                .slots
+                .iter()
+                .enumerate()
+                .filter_map(|(cell, &k)| {
+                    (k >= 0 && unfilled.contains(&(k as usize))).then_some(cell)
+                })
+                .collect();
+            return Err((TransferError::Missing, missing));
         }
         Ok((grid, placement, stacked))
     }
@@ -462,32 +488,6 @@ impl Menu {
             });
         }
         Ok(())
-    }
-
-    /// The cells of recipe `id` the counted items can't fill
-    /// (`check_transfer`): its ingredients taken one at a time in order, each
-    /// kept when the items still cover it with the ones kept before, as
-    /// `StackedItemContents` matches them, so alternatives and shared items
-    /// count as the transfer counts them. Indices into the recipe's `slots`
-    /// (width by height for a shaped recipe, else its ingredients in order).
-    fn missing_cells(&self, env: &Env, id: &str) -> Vec<usize> {
-        let Some(placement) = env.recipes.placement(id) else {
-            return Vec::new();
-        };
-        let mut stacked = self.stacked_contents(env);
-        let mut kept: Vec<&Ingredient> = Vec::new();
-        let mut lacking = Vec::new();
-        for (k, ingredient) in placement.ingredients.iter().enumerate() {
-            kept.push(ingredient);
-            if !stacked.try_pick(&kept, 1, None) {
-                kept.pop();
-                lacking.push(k as i32);
-            }
-        }
-        (placement.slots.iter().enumerate())
-            .filter(|(_, k)| lacking.contains(k))
-            .map(|(cell, _)| cell)
-            .collect()
     }
 
     /// `recipeMatches`: the recipe already fills the grid.
