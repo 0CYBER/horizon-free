@@ -104,6 +104,9 @@ def main():
             ok = got == expected
             failures += not ok
             print(f'reopen {cycle}: {len(got)} minecarts', 'ok' if ok else f'FAIL (expected {len(expected)})')
+            if not ok:
+                print(f'  before close: {expected}')
+                print(f'  after reopen: {got}')
     finally:
         ctl('quit', check=False)
         if not args.keep and not failures:
