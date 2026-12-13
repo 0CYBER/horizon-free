@@ -24,9 +24,10 @@ pub(super) const MEMORY_HINTS: wgpu::MemoryHints = wgpu::MemoryHints::Manual {
 };
 
 /// Sets the window surface up on `device`: the swapchain format (`surface_format`), the
-/// copies screenshots and frame generation make, and Mailbox when the surface offers it
-/// (`keep_mode`, a replaced renderer's mode, first). `caps` are the surface's capabilities
-/// on `adapter`. Errs, instead of wgpu's panic, when the surface can't be configured on
+/// copies screenshots and frame generation make, Mailbox when the surface offers it
+/// (`keep_mode`, a replaced renderer's mode, first), and how many frames the swapchain may
+/// hold ahead (`direct_scanout`, a Wayland window: `output_apply::frame_latency`). `caps`
+/// are the surface's capabilities on `adapter`. Errs, instead of wgpu's panic, when the surface can't be configured on
 /// this device: a hybrid laptop's discrete GPU under Wayland accepts the surface in
 /// `request_adapter` and fails only here (#13493).
 #[allow(clippy::too_many_arguments)]
@@ -38,6 +39,7 @@ pub(super) fn set_up_surface(
     caps: wgpu::SurfaceCapabilities,
     size: winit::dpi::PhysicalSize<u32>,
     keep_mode: Option<wgpu::PresentMode>,
+    direct_scanout: bool,
     log_step: bool,
 ) -> std::result::Result<(wgpu::SurfaceConfiguration, wgpu::SurfaceCapabilities), String> {
     let max_side = device.limits().max_texture_dimension_2d;
@@ -75,11 +77,12 @@ pub(super) fn set_up_surface(
                 wgpu::PresentMode::Fifo
             }
         });
-    config.desired_maximum_frame_latency = super::output_apply::frame_latency(config.present_mode);
+    config.desired_maximum_frame_latency =
+        super::output_apply::frame_latency(config.present_mode, direct_scanout);
     if log_step {
         log_configured(&config, Some("device ready; "));
     }
-    Renderer::configure(device, surface, &config, None, device_lost)?;
+    Renderer::configure(device, surface, &config, None, direct_scanout, device_lost)?;
     Ok((config, caps))
 }
 /// The swapchain's size, format and present mode as last logged.
@@ -293,6 +296,7 @@ pub(super) async fn open_adapter(
                 caps,
                 window.inner_size(),
                 None,
+                super::window_on_wayland(window),
                 true,
             )
             .map_err(AdapterFailure::CannotPresent)?,

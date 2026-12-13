@@ -81,8 +81,9 @@ impl Renderer {
     pub fn wait_submissions(&mut self) {
         self.queue.wait();
     }
-    /// Frames presented without VSync: the swapchain keeps more images than frames may run
-    /// ahead (`output_apply::frame_latency`), so acquiring one no longer holds the CPU back.
+    /// Frames presented without VSync: no swapchain pacing holds them back (the swapchain
+    /// keeps more images only for direct scanout, `output_apply::frame_latency`), so
+    /// `wait_frames` keeps at most two on the GPU here.
     pub(super) fn unpaced(&self) -> bool {
         self.config.present_mode != wgpu::PresentMode::Fifo
     }
