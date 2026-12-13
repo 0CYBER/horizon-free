@@ -1085,6 +1085,23 @@ class InstallRustTests(unittest.TestCase):
         self.assertIn("sudo timeout -k 30 300 apt-get update", result.stdout)
         self.assertIn(f"sudo timeout -k 30 300 {install}", result.stdout)
 
+    def test_update_fetches_only_binary_indexes(self):
+        # #20384: translations, AppStream Components, command-not-found and deb-src Sources are not inputs to the
+        # binary install, so the bounded update switches each off; the install invocation itself stays unchanged.
+        result = self.install("libudev-dev")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        updates = [line for line in lines if "apt-get update" in line]
+        installs = [line for line in lines if "apt-get install" in line]
+        self.assertTrue(updates, result.stdout)
+        self.assertTrue(installs, result.stdout)
+        for option in ("-o Acquire::Languages=none",
+                       "-o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false",
+                       "-o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false",
+                       "-o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false"):
+            self.assertTrue(all(option in line for line in updates), updates)
+            self.assertTrue(all(option not in line for line in installs), installs)
+
     def test_a_rustup_failure_still_reaps_apt_and_shows_it(self):
         result = self.install("libudev-dev", FAKE_RUSTUP="3", FAKE_APT_SLEEP="1")
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
