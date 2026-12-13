@@ -1270,6 +1270,78 @@ def minecart_numeric_fields():
                        '/tick unfreeze', '/forceload remove 0 0 15 15')
 
 
+def projectile_honey_slide():
+    """#14469: a projectile beside a honey block slides down it. `Entity.applyEffectsFromBlocks` runs
+    `HoneyBlock.entityInside` for every honey block the move's box went through: off the ground, below
+    its top (y + 0.9375), falling faster than -0.08 by `getOldDeltaY` and outside its inset collision shape
+    (`isSlidingDown`), `doSlideMovement` sets the motion to `getNewDeltaY(-0.05)`, scaling the horizontal by
+    `-0.05 / getOldDeltaY` when that is below -0.13, and resets the fall. Its sound and entity event are for
+    living entities, minecarts, TNT and boats only. Snowballs and ender pearls (`ThrowableProjectile`), a
+    small fireball and a dragon fireball (`AbstractHurtingProjectile`), an arrow and a trident
+    (`AbstractArrow`) and a slow
+    snowball that does not slide; frozen, then read tick by tick.
+    """
+    x0, y0, z0 = 5440, 200, 5440
+    # Entities tick once every chunk within 2 columns is loaded (ChunkMap.prepareEntityTickingChunk).
+    chunk = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-2, 3) for dz in range(-2, 3)]
+    ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
+           cmd('/tick freeze', False),
+           cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
+    # (name, entity, NBT); each beside its own honey column, 0.6 east of its centre (0.72 for the arrows,
+    # 0.5 wide, 0.96 for the dragon fireball, 1 wide): inside the block's cell, outside its shape
+    # (0.4375 + half the width).
+    cases = [('snowball', 'snowball', 'Motion:[0d,-0.5d,0d],fall_distance:5d'),
+             ('sideways', 'snowball', 'Motion:[0.1d,-0.6d,0.05d]'),
+             ('pearl', 'ender_pearl', 'Motion:[0d,-0.4d,0d],fall_distance:3d'),
+             ('fireball', 'small_fireball', 'Motion:[0d,-0.5d,0d],acceleration_power:0d'),
+             ('slow', 'snowball', 'Motion:[0d,0d,0d]'),
+             ('arrow', 'arrow', 'Motion:[0d,-0.5d,0d],fall_distance:4d,pickup:0b'),
+             ('trident', 'trident', 'Motion:[0.05d,-0.6d,0d],fall_distance:6d,pickup:0b'),
+             ('dragon', 'dragon_fireball', 'Motion:[0d,-0.5d,0d],acceleration_power:0d')]
+    for n, (name, entity, nbt) in enumerate(cases, 1):
+        z = z0 + 1 + (n - 1) * 2  # all in the forced chunk
+        ops.append(cmd(f'/fill {x0 + 2} {y0} {z} {x0 + 2} {y0 + 9} {z} honey_block', expect_result=10))
+        east = {'arrow': 3.22, 'trident': 3.22, 'dragon_fireball': 3.46}.get(entity, 3.1)
+        ops.append(cmd(f'/summon {entity} {x0 + east} {y0 + 9} {z}.5 {{UUID:[I;21000,0,{n},1],{nbt}}}',
+                       expect_result=1))
+    # A trident that slides and hits a chicken in the same move: `stepMoveAndHit` stops it where the
+    # move met the chicken's top (halfway, y0 + 8.7), though honey slows the motion before `onHit`.
+    impale = len(cases) + 1
+    ops += [cmd(f'/fill {x0 + 8} {y0} {z0 + 1} {x0 + 8} {y0 + 9} {z0 + 1} honey_block', expect_result=10),
+            cmd(f'/summon chicken {x0 + 9.22} {y0 + 8} {z0 + 1}.5 '
+                '{NoAI:1b,NoGravity:1b,Invulnerable:1b,UUID:[I;21000,0,99,1]}', expect_result=1),
+            cmd(f'/summon trident {x0 + 9.22} {y0 + 9} {z0 + 1}.5 {{UUID:[I;21000,0,{impale},1],'
+                'Motion:[0.05d,-0.6d,0d],pickup:0b}', expect_result=1)]
+    # A piston pushes a falling arrow south along an upward bubble column (x = xs) into the honey beside it
+    # (xs + 1, one block south). `moveEntityByPiston`'s `applyEffectsFromBlocks` visits each block the push
+    # crossed once, in the sweep's order: the column's push and the honey's slide each act once.
+    # The arrow's box reaches 0.03 into the honey's cell, outside its inset shape (it slides).
+    xs, yb, zb = x0 + 12, y0, z0 + 6
+    pushed = impale + 1
+    ops += [cmd(f'/setblock {xs} {yb - 1} {zb} soul_sand', expect_result=1),
+            cmd(f'/setblock {xs} {yb - 1} {zb + 1} soul_sand', expect_result=1),
+            cmd(f'/fill {xs} {yb} {zb} {xs} {yb + 3} {zb + 1} bubble_column[drag=false]', expect_result=8),
+            cmd(f'/fill {xs + 1} {yb} {zb + 1} {xs + 1} {yb + 3} {zb + 1} honey_block', expect_result=4),
+            cmd(f'/setblock {xs + 1} {yb + 2} {zb - 2} piston[facing=south]', expect_result=1),
+            cmd(f'/setblock {xs + 1} {yb + 2} {zb - 1} stone', expect_result=1),
+            cmd(f'/summon arrow {xs + 0.78} {yb + 2.6} {zb}.5 {{UUID:[I;21000,0,{pushed},1],'
+                'Motion:[0d,-0.5d,0d],NoGravity:1b,fall_distance:4d,pickup:0b}', expect_result=1),
+            cmd(f'/setblock {xs + 1} {yb + 3} {zb - 2} redstone_block', expect_result=1)]
+
+    def reads():
+        for n in range(1, pushed + 1):
+            for key in ('Motion', 'Pos', 'fall_distance'):
+                ops.append(cmd(f'/data get entity 00005208-0000-0000-0000-{n:04x}00000001 {key}'))
+
+    reads()
+    for _ in range(6):
+        ops += [cmd('/tick unfreeze', False), {'op': 'tick', 'n': 1}, cmd('/tick freeze', False)]
+        reads()
+    return ops + setup('/tick unfreeze',
+                       f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=32,dz=16]',
+                       f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 + 12} {z0 + 15} air',
+                       f'/forceload remove {x0} {z0}')
+
 def tnt_minecart_explosion_power():
     """MinecartTNT reads explosion_power / explosion_speed_factor with getFloatOr (4 and 1), clamped
     to 0..128, and writes each only when it is not the default. explode() blows with
@@ -9196,6 +9268,7 @@ def groups():
         ('vehicle saved ground and fall', vehicle_saved_ground_and_fall()),
         ('ravager saved movement speed', ravager_saved_movement_speed()),
         ('text component key order', text_component_key_order()),
+        ('projectile honey slide', projectile_honey_slide()),
         ('primed tnt base fields', primed_tnt_base_fields()),
         # Last: it leaves the player in other food than it found.
         (player_food.GROUP, player_food.cases(cmd, setup)),

@@ -213,6 +213,10 @@ impl Game<'_> {
     /// axis, so the boxes it started and ended in cover the blocks it crossed.
     fn projectile_piston_block_effects(&mut self, i: usize, from: Vec3) {
         let p = &self.creatures.projectiles[i];
+        // `Entity.isAffectedByBlocks`: nothing acts on an arrow without physics.
+        if p.arrow.as_ref().is_some_and(|a| a.no_physics) {
+            return;
+        }
         let end = p.aabb();
         let offset = from.subtract(p.position);
         let start = end.move_by(offset);
@@ -244,16 +248,17 @@ impl Game<'_> {
                 .projectiles
                 .update(i, |p| p.stuck_speed = stuck);
         }
-        // The bubble columns it went through push it too
-        // (`Projectile.onInsideBubbleColumn` / `onAboveBubbleColumn`): every
-        // projectile, arrows and llama spit included, whatever its own tick
-        // applies. A stuck arrow isn't pushed (`AbstractArrow`'s overrides
+        // The honey (`HoneyBlock.entityInside`) and bubble columns
+        // (`Projectile.onInsideBubbleColumn` / `onAboveBubbleColumn`) it went
+        // through act on every projectile, arrows and llama spit included,
+        // whatever its own tick applies: once each, in the sweep's order. A
+        // stuck arrow isn't pushed by a column (`AbstractArrow`'s overrides
         // return when `isInGround`), as in its own tick.
         let stuck_arrow = self.creatures.projectiles[i]
             .arrow
             .as_ref()
             .is_some_and(|a| a.in_ground);
-        if !stuck_arrow {
+        {
             let (world, registry, facts, collision) = (
                 &self.world,
                 self.pack.assets.registry,
@@ -262,16 +267,24 @@ impl Game<'_> {
             );
             let tops = self.creatures.projectiles.update(i, |p| {
                 p.bubble_surfaces.clear();
-                p.bubble_columns_since(from, |at| {
-                    horizon_client::motion::bubble_column_at(
-                        world,
-                        registry,
-                        facts,
-                        collision,
-                        BlockPos::new(at[0], at[1], at[2]),
-                    )
-                    .map(|c| (c.drag, c.surface))
-                });
+                p.bubble_columns_since(
+                    from,
+                    |at| {
+                        horizon_client::motion::bubble_column_at(
+                            world,
+                            registry,
+                            facts,
+                            collision,
+                            BlockPos::new(at[0], at[1], at[2]),
+                        )
+                        .map(|c| (c.drag, c.surface))
+                    },
+                    |at| {
+                        &*facts.get(world.block(at[0], at[1], at[2])).name
+                            == "minecraft:honey_block"
+                    },
+                    !stuck_arrow,
+                );
                 std::mem::take(&mut p.bubble_surfaces)
             });
             if self.remote.is_none() {
@@ -2217,6 +2230,46 @@ mod h255_mob_piston_ground_tests {
                 !p.arrow.as_ref().unwrap().in_ground,
                 "nothing holds it, so it falls"
             );
+        });
+    }
+    /// `moveEntityByPiston`'s `applyEffectsFromBlocks` returns for an entity
+    /// without physics (`Entity.isAffectedByBlocks`): honey beside the push
+    /// slides a falling arrow, not one with `noPhysics`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_pushed_arrow_without_physics_ignores_the_honey_beside_it() {
+        with_game(|game| {
+            assert!(game.run_command("setblock 6 202 4 minecraft:honey_block"));
+            let mut pushed = |no_physics: bool| {
+                game.creatures.projectiles.clear();
+                assert!(game.run_command("summon minecraft:arrow 7.22 202.3 4.4"));
+                let i = game
+                    .creatures
+                    .projectiles
+                    .iter()
+                    .position(|p| p.arrow.is_some())
+                    .expect("the arrow");
+                game.creatures.projectiles.update(i, |p| {
+                    p.velocity = Vec3::new(0.0, -0.5, 0.0);
+                    p.arrow.as_mut().unwrap().no_physics = no_physics;
+                });
+                let p = &game.creatures.projectiles[i];
+                let (bounds, at) = (p.bounds(), [p.position.x, p.position.z]);
+                game.move_pushed(
+                    MoveWho::Entity(EntityHandle::Projectile(i)),
+                    bounds,
+                    at,
+                    0.0,
+                    false,
+                    Vec3::new(0.0, 0.0, 0.1),
+                    Direction::South,
+                    &mut std::collections::HashMap::new(),
+                    &mut Vec::new(),
+                );
+                game.creatures.projectiles[i].velocity
+            };
+            assert_eq!(pushed(false), Vec3::new(0.0, -0.12740000247955321, 0.0));
+            assert_eq!(pushed(true), Vec3::new(0.0, -0.5, 0.0));
         });
     }
     #[test]
