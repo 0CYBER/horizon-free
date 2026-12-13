@@ -21,6 +21,9 @@ impl Game<'_> {
             || !self.world.moving_pistons.is_empty()
             || !self.world.shulkers.is_empty()
             || a.vehicle.is_some()
+            // A stand at zero health counts its deathTime up every tick
+            // (`LivingEntity.tickDeath`), so it never rests.
+            || a.health <= 0.0
             || a.fire_ticks > 0
             || (0..horizon_items::equipment::SLOT_NAMES.len()).any(|s| a.equipment[s].is_some())
         {

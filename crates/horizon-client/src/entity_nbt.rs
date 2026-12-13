@@ -3928,6 +3928,8 @@ pub fn armor_stand_to_nbt(a: &ArmorStand, uuid: [i32; 4], raw: Option<&Tag>) -> 
         );
     }
     put(&mut tag, "Health", Tag::Float(a.health.to_bits()));
+    // LivingEntity.addAdditionalSaveData: `(short) deathTime`, live.
+    put(&mut tag, "DeathTime", Tag::Short(a.death_time as i16));
     put(&mut tag, "Fire", Tag::Short(a.fire_ticks as i16));
     // ArmorStand.addAdditionalSaveData: the `Pose` parts that are not default.
     let pose: Vec<(&str, Tag)> = ArmorStand::POSE_KEYS
@@ -3942,7 +3944,6 @@ pub fn armor_stand_to_nbt(a: &ArmorStand, uuid: [i32; 4], raw: Option<&Tag>) -> 
     if let Tag::Compound(map) = &mut tag {
         for (key, value) in [
             ("HurtTime", Tag::Short(0)),
-            ("DeathTime", Tag::Short(0)),
             ("AbsorptionAmount", Tag::Float(0)),
             ("FallFlying", Tag::Byte(0)),
             ("current_impulse_context_reset_grace_time", Tag::Int(0)),
@@ -3993,7 +3994,11 @@ pub fn armor_stand_from_nbt(tag: &Tag, id: u32) -> Option<ArmorStand> {
     a.speed_instance = matches!(tag.get("attributes"), Some(Tag::List(list))
         if list.iter().any(|attr| text(attr.get("id")).as_deref() == Some(SPEED_ATTRIBUTE)));
     a.velocity = loaded_motion(tag);
-    a.health = float(tag.get("Health")).unwrap_or(20.0) as f32;
+    // LivingEntity.setHealth clamps at 0: a negative saved health loads as 0.
+    let health = float(tag.get("Health")).unwrap_or(20.0) as f32;
+    a.health = if health < 0.0 { 0.0 } else { health };
+    // LivingEntity.readAdditionalSaveData: `(short) DeathTime`.
+    a.death_time = i32::from(number(tag.get("DeathTime")).unwrap_or(0) as i16);
     a.fire_ticks = i32::from(number(tag.get("Fire")).unwrap_or(0) as i16);
     a.custom_name = tag.get("CustomName").map(name_text);
     a.name_visible = flag(tag, "CustomNameVisible");

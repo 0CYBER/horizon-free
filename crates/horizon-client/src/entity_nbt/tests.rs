@@ -1148,6 +1148,38 @@ fn armor_stand_keeps_no_gravity_through_a_save() {
     assert!(!armor_stand_from_nbt(&cleared, 7).unwrap().no_gravity);
 }
 
+/// `LivingEntity.readAdditionalSaveData`/`addAdditionalSaveData`: the short
+/// `DeathTime` loads and saves live (a zero-health stand's death count
+/// survives a save), and `setHealth` clamps a negative health to 0.
+#[test]
+fn armor_stand_death_time_and_zero_health_round_trip() {
+    let doubles = |v: [f64; 3]| Tag::List(v.map(|d| Tag::Double(d.to_bits())).to_vec());
+    let tag = Tag::compound([
+        ("id", string("minecraft:armor_stand")),
+        ("Pos", doubles([0.0, 64.0, 0.0])),
+        ("Health", Tag::Float(0.0f32.to_bits())),
+        ("DeathTime", Tag::Short(7)),
+    ]);
+    let mut a = armor_stand_from_nbt(&tag, 7).unwrap();
+    assert_eq!((a.health, a.death_time), (0.0, 7));
+    a.death_time = 19;
+    let saved = armor_stand_to_nbt(&a, [0; 4], Some(&tag));
+    assert_eq!(saved.get("DeathTime"), Some(&Tag::Short(19)));
+    assert_eq!(saved.get("Health"), Some(&Tag::Float(0.0f32.to_bits())));
+    let restored = armor_stand_from_nbt(&saved, 7).unwrap();
+    assert_eq!((restored.health, restored.death_time), (0.0, 19));
+    // A negative saved health loads as 0, and DeathTime narrows to a short.
+    let tag = Tag::compound([
+        ("id", string("minecraft:armor_stand")),
+        ("Pos", doubles([0.0, 64.0, 0.0])),
+        ("Health", Tag::Float((-3.0f32).to_bits())),
+        ("DeathTime", Tag::Int(70000)),
+    ]);
+    let a = armor_stand_from_nbt(&tag, 7).unwrap();
+    assert_eq!(a.health, 0.0);
+    assert_eq!(a.death_time, 4464, "70000 narrowed to a short");
+}
+
 /// `Entity.load`: a Motion component past 10 blocks a tick loads as 0,
 /// the others as saved.
 #[test]

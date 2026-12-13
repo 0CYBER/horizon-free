@@ -1,0 +1,3 @@
+horizon-client game::armor_stands::death_time_tests::a_low_health_stand_survives_ticking_until_damaged lib daily resources
+horizon-client game::armor_stands::death_time_tests::a_zero_health_stand_expires_without_drops lib daily resources
+horizon-client game::armor_stands::death_time_tests::a_stand_merged_to_zero_health_expires_without_drops lib daily resources

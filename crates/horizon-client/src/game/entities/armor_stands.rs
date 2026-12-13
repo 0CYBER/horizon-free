@@ -339,13 +339,15 @@ pub(super) fn worn_equipment_layers<'a>(
 /// One armor-stand pass's shared state: the obstacle grid a stand's move
 /// collides with (built at the first travelling stand), the scratch for its
 /// neighbours, whether anything stops movers at all (asked once, by the first
-/// stand that wants it, for the rest key), and the stands environment damage
-/// killed this pass, broken once the pass ends.
+/// stand that wants it, for the rest key), the stands environment damage
+/// killed this pass, broken once the pass ends, and the stands whose
+/// `deathTime` ran out this pass, discarded once the pass ends.
 struct StandTickPass {
     obstacles: Option<horizon_client::entities::ObstacleGrid>,
     nearby: Vec<Aabb>,
     obstacle_free: Option<bool>,
     dead: Vec<(u32, &'static str)>,
+    expired: Vec<u32>,
 }
 impl Game<'_> {
     /// OptiFine CIT: the winning armour or elytra rule (`kind`) of the worn `stack`. No lookup
@@ -1255,6 +1257,7 @@ impl Game<'_> {
             nearby: Vec::new(),
             obstacle_free: None,
             dead: Vec::new(),
+            expired: Vec::new(),
         };
         for i in 0..self.armor_stands.len() {
             if !take(self.armor_stands[i].join) {
@@ -1266,6 +1269,19 @@ impl Game<'_> {
         for (id, damage_type) in pass.dead {
             if let Some(i) = self.armor_stands.iter().position(|a| a.id == id) {
                 self.break_armor_stand_by_anything(i, damage_type, 0);
+            }
+        }
+        // `LivingEntity.tickDeath` at 20: broadcast 60 (the poof) and
+        // discard, no drops.
+        for id in pass.expired {
+            if let Some(i) = self.armor_stands.iter().position(|a| a.id == id) {
+                let a = self.armor_stands.remove(i);
+                let (width, height) = stand_box(&a);
+                let at = [a.position.x, a.position.y, a.position.z];
+                self.lan_entity_event(id as i32, 60, at);
+                self.death_poof(at, f64::from(width), f64::from(height));
+                let block = [a.position.x.floor() as i32, a.position.z.floor() as i32];
+                self.world.modified.insert((block[0] >> 4, block[1] >> 4));
             }
         }
         Ok(())
@@ -1308,6 +1324,17 @@ impl Game<'_> {
         // (arismoko/horizon#916).
         self.tick_saved_invulnerable_time(self.armor_stands[i].id);
         self.armor_stand_location_effects(i, false);
+        // `LivingEntity.baseTick` -> `tickDeath`: a stand at zero health
+        // (loaded or merged so; damage breaks a stand at once instead)
+        // counts its deathTime up and is discarded at 20, dropping nothing.
+        // The removal waits for the pass end (`pass.expired`).
+        if self.armor_stands[i].health <= 0.0 {
+            self.armor_stands[i].death_time += 1;
+            if self.armor_stands[i].death_time >= 20 {
+                pass.expired.push(self.armor_stands[i].id);
+                return Ok(());
+            }
+        }
         // ArmorStand.travel: a marker or a NoGravity stand does not move.
         // The pass's grid holds the boxes that stop a stand's move (a
         // living shulker, a boat, a happy ghast held still), gathered at
@@ -3076,6 +3103,9 @@ mod hit_event_tests;
 #[cfg(test)]
 #[path = "armor_stands/swap_tests.rs"]
 mod swap_tests;
+#[cfg(test)]
+#[path = "armor_stands/death_time_tests.rs"]
+mod death_time_tests;
 #[cfg(test)]
 mod push_tests {
     use super::super::minecarts::{CartKind, Minecart};
