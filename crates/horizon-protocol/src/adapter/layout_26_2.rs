@@ -8,7 +8,9 @@
 //! bytes; the `map_decoration_type` and `custom_stat` registries differ in their numbering).
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::ids::{self, Ids, Way, down_or_substitute};
+use super::ids::{
+    self, Ids, STAT_CUSTOM, STAT_KILLED, STAT_KILLED_BY, STAT_MINED, Way, down_or_substitute,
+};
 use super::pinned_ids::item::BARRIER;
 use crate::{
     Result, State,
@@ -241,12 +243,6 @@ fn map_item_data(ids: &Ids, payload: &[u8]) -> Result<Vec<u8>> {
     play::MapItemData::write(&p, &mut w);
     Ok(w.data)
 }
-
-/// `minecraft:stat_type` in vanilla's registration order (Stats): what each type's value is an id of.
-const STAT_MINED: i32 = 0;
-const STAT_KILLED: i32 = 6;
-const STAT_KILLED_BY: i32 = 7;
-const STAT_CUSTOM: i32 = 8;
 
 /// Stats with their type and value in 26.2's numbering; one naming what 26.2 lacks isn't sent.
 fn award_stats(ids: &Ids, payload: &[u8]) -> Result<Vec<u8>> {

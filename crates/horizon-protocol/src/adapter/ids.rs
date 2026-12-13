@@ -426,6 +426,25 @@ pub fn block_state(id: i32) -> i32 {
 pub fn entity_type(id: i32) -> i32 {
     apply(id, |ids| ids.entity_type)
 }
+/// A block id as read or about to be written on this thread.
+pub fn block(id: i32) -> i32 {
+    apply(id, |ids| ids.block)
+}
+/// A custom stat id as read or about to be written on this thread.
+pub fn custom_stat(id: i32) -> i32 {
+    apply(id, |ids| ids.custom_stat)
+}
+/// `minecraft:stat_type` in vanilla's registration order (Stats): what
+/// each type's value is an id of.
+pub const STAT_MINED: i32 = 0;
+pub const STAT_KILLED: i32 = 6;
+pub const STAT_KILLED_BY: i32 = 7;
+pub const STAT_CUSTOM: i32 = 8;
+
+/// A stat type id as read or about to be written on this thread.
+pub fn stat_type(id: i32) -> i32 {
+    apply(id, |ids| ids.stat_type)
+}
 /// A sound event id as read or about to be written on this thread.
 pub fn sound_event(id: i32) -> i32 {
     apply(id, |ids| ids.sound_event)
