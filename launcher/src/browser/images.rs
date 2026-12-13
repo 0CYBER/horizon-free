@@ -5,9 +5,11 @@
 //! dropping the oldest files. After [`FRESH`] an image is asked for again with its server's
 //! validators (`If-None-Match`, `If-Modified-Since`): unchanged, it costs one small answer.
 use sha1::{Digest, Sha1};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// Hosts images may come from, besides the registry index's own images under its list's bases
 /// ([`super::horizon::listed_image`]).
@@ -129,8 +131,97 @@ pub fn fetch(home: &Path, url: &str, size: u32) -> Result<PathBuf, String> {
     Ok(stored)
 }
 
+/// Tracked bytes per cache folder, seeded by one scan the first time a folder is seen. Storing
+/// an icon then only adjusts the tracked total by the size delta, so the full scan and sort run
+/// only once the cap is crossed (and resync the total from what survives on disk).
+static CACHE_TOTALS: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+
+fn totals_lock() -> MutexGuard<'static, HashMap<PathBuf, u64>> {
+    CACHE_TOTALS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The folder's files, oldest first, beside their total bytes.
+fn scan_folder(folder: &Path) -> (Vec<(std::time::SystemTime, u64, PathBuf)>, u64) {
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
+    let total = files
+        .iter()
+        .fold(0u64, |total, file| total.saturating_add(file.1));
+    files.sort();
+    (files, total)
+}
+
+/// The tracked total for `folder`, seeding it with one scan if this folder is new.
+fn seeded_total(folder: &Path) -> u64 {
+    let mut totals = totals_lock();
+    if let Some(&total) = totals.get(folder) {
+        return total;
+    }
+    let (_, total) = scan_folder(folder);
+    totals.insert(folder.to_path_buf(), total);
+    total
+}
+
+/// Adjusts `folder`'s tracked total for a stored file replacing `old_len` bytes with `new_len`.
+fn add_store_delta(folder: &Path, old_len: u64, new_len: u64) -> u64 {
+    if !totals_lock().contains_key(folder) {
+        seeded_total(folder);
+    }
+    let mut totals = totals_lock();
+    let total = totals.entry(folder.to_path_buf()).or_insert(0);
+    *total = total.saturating_sub(old_len).saturating_add(new_len);
+    *total
+}
+
+/// Trims `folder` oldest-first until it holds at most `max` bytes, resyncs the tracked total
+/// from the surviving files, and returns that total.
+fn prune_and_resync(folder: &Path, max: u64) -> u64 {
+    let (files, mut total) = scan_folder(folder);
+    for (_, len, path) in files {
+        if total <= max {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+    totals_lock().insert(folder.to_path_buf(), total);
+    total
+}
+
+/// Runs the full scan and trim only when the tracked total is over `max` (a `max` of 0 always
+/// trims); otherwise the tracked total is returned untouched.
+fn prune_if_over(folder: &Path, max: u64) -> u64 {
+    let tracked = seeded_total(folder);
+    if max != 0 && tracked <= max {
+        return tracked;
+    }
+    prune_and_resync(folder, max)
+}
+
 /// Decodes `bytes`, scales them to fit `size` and writes the PNG.
 pub fn store(home: &Path, url: &str, size: u32, bytes: &[u8]) -> Result<PathBuf, String> {
+    store_with_cap(home, url, size, bytes, MAX_CACHE)
+}
+
+/// [`store`] under an explicit cache cap, so tests can cross a small cap.
+fn store_with_cap(
+    home: &Path,
+    url: &str,
+    size: u32,
+    bytes: &[u8],
+    max_cache: u64,
+) -> Result<PathBuf, String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -148,36 +239,24 @@ pub fn store(home: &Path, url: &str, size: u32, bytes: &[u8]) -> Result<PathBuf,
     let target = path(home, url, size);
     let folder = dir(home);
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    // The replaced file's size and the one-time seed, both before the rename overwrites it.
+    let old_len = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    seeded_total(&folder);
     let part = target.with_extension("part");
     scaled
         .save_with_format(&part, image::ImageFormat::Png)
         .map_err(|e| format!("{}: {e}", part.display()))?;
     fs::rename(&part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
-    prune(&folder, MAX_CACHE);
+    let new_len = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    add_store_delta(&folder, old_len, new_len);
+    prune_if_over(&folder, max_cache);
     Ok(target)
 }
 
-/// Drops the oldest files until the folder holds at most `max` bytes.
+/// Drops the oldest files until the folder holds at most `max` bytes, always scanning.
+#[cfg(test)]
 fn prune(folder: &Path, max: u64) {
-    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let m = e.metadata().ok()?;
-            Some((m.modified().ok()?, m.len(), e.path()))
-        })
-        .collect();
-    let mut total: u64 = files.iter().map(|f| f.1).sum();
-    files.sort();
-    for (_, len, path) in files {
-        if total <= max {
-            break;
-        }
-        if fs::remove_file(&path).is_ok() {
-            total -= len;
-        }
-    }
+    let _ = prune_and_resync(folder, max);
 }
 
 /// The most a jar's icon may weigh: a mod's own logo, never a texture atlas.
@@ -391,6 +470,138 @@ mod tests {
         assert!(store(&home, url, ICON, b"not an image").is_err());
         prune(&dir(&home), 0);
         assert!(cached(&home, url, ICON).is_none());
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    static NEXT_HOME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn unique_home(label: &str) -> PathBuf {
+        let n = NEXT_HOME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home =
+            std::env::temp_dir().join(format!("horizon-images-{label}-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        home
+    }
+
+    fn png_bytes(width: u32, height: u32, varied: bool) -> Vec<u8> {
+        let mut png = Vec::new();
+        if varied {
+            image::RgbaImage::from_fn(width, height, |x, y| {
+                image::Rgba([
+                    ((x * 37 + y) % 256) as u8,
+                    ((y * 57 + x) % 256) as u8,
+                    ((x + y) * 13 % 256) as u8,
+                    255,
+                ])
+            })
+        } else {
+            image::RgbaImage::from_pixel(width, height, image::Rgba([1, 2, 3, 255]))
+        }
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+        png
+    }
+
+    fn write_file(folder: &Path, name: &str, len: usize, age_secs: u64) -> PathBuf {
+        fs::create_dir_all(folder).unwrap();
+        let path = folder.join(name);
+        fs::write(&path, vec![b'x'; len]).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs))
+            .unwrap();
+        path
+    }
+
+    fn disk_total(folder: &Path) -> u64 {
+        fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .map(|e| e.metadata().unwrap().len())
+            .sum()
+    }
+
+    fn tracked(folder: &Path) -> u64 {
+        totals_lock()
+            .get(folder)
+            .copied()
+            .expect("the folder was seeded")
+    }
+
+    #[test]
+    fn seeding_reads_the_total_from_files_already_on_disk() {
+        let home = unique_home("seeded");
+        let folder = dir(&home);
+        write_file(&folder, "a.png", 300, 7_200);
+        write_file(&folder, "b.png", 200, 3_600);
+        assert_eq!(seeded_total(&folder), 500);
+        assert_eq!(tracked(&folder), 500);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn storing_within_the_cap_does_not_prune() {
+        let home = unique_home("within-cap");
+        let folder = dir(&home);
+        let sentinel = write_file(&folder, "old.png", 100, 7_200);
+        let url = "https://cdn.modrinth.com/data/x/icon.png";
+        let stored = store_with_cap(&home, url, ICON, &png_bytes(8, 8, false), 10_000).unwrap();
+        assert!(sentinel.is_file());
+        assert_eq!(tracked(&folder), 100 + fs::metadata(&stored).unwrap().len());
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_scan_is_skipped_until_the_tracked_total_crosses_the_cap() {
+        let home = unique_home("no-scan");
+        let folder = dir(&home);
+        write_file(&folder, "a.png", 100, 7_200);
+        assert_eq!(seeded_total(&folder), 100);
+        // Added behind the tracker's back: a scan would prune this, the tracked total cannot see it.
+        let huge = write_file(&folder, "huge.png", 5_000, 3_600);
+        assert_eq!(prune_if_over(&folder, 1_000), 100);
+        assert!(huge.is_file());
+        // A forced prune does scan, and resyncs the tracked total to what survives.
+        prune(&folder, 1_000);
+        assert!(!huge.exists());
+        assert_eq!(tracked(&folder), disk_total(&folder));
+        assert!(tracked(&folder) <= 1_000);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn replacing_an_icon_adjusts_the_tracked_total_by_the_delta() {
+        let home = unique_home("replace");
+        let folder = dir(&home);
+        let url = "https://cdn.modrinth.com/data/x/icon.png";
+        let first = store_with_cap(&home, url, ICON, &png_bytes(8, 8, false), 10_000).unwrap();
+        let first_len = fs::metadata(&first).unwrap().len();
+        let bigger = png_bytes(64, 64, true);
+        // Between the new icon's size and double-counting both sizes.
+        let cap = bigger.len() as u64 + 16;
+        assert!(cap < first_len + bigger.len() as u64);
+        let second = store_with_cap(&home, url, ICON, &bigger, cap).unwrap();
+        assert_eq!(second, first);
+        assert_eq!(tracked(&folder), fs::metadata(&second).unwrap().len());
+        assert!(second.is_file());
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn crossing_the_cap_prunes_oldest_first_and_resyncs() {
+        let home = unique_home("crossing");
+        let folder = dir(&home);
+        let oldest = write_file(&folder, "oldest.png", 1_000, 7_200);
+        let middle = write_file(&folder, "middle.png", 1_000, 3_600);
+        let url = "https://cdn.modrinth.com/data/x/icon.png";
+        let stored = store_with_cap(&home, url, ICON, &png_bytes(8, 8, false), 1_500).unwrap();
+        assert!(!oldest.exists());
+        assert!(middle.is_file());
+        assert!(stored.is_file());
+        assert_eq!(tracked(&folder), disk_total(&folder));
+        assert!(disk_total(&folder) <= 1_500);
         fs::remove_dir_all(&home).unwrap();
     }
 }
