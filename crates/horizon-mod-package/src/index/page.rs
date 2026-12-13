@@ -280,6 +280,176 @@ pub fn image_size(bytes: &[u8]) -> Option<(Image, u32, u32)> {
     }
 }
 
+/// Whether `bytes` is a structurally complete JPEG: every segment's length
+/// fits inside the file, a frame precedes every scan, the scans cover every
+/// component of the frame (each component exactly once across the scans of
+/// a sequential frame, which may be non-interleaved, any number of scans in
+/// a progressive one), each scan's entropy-coded data runs to a terminating
+/// marker, and the file ends with the end-of-image marker. A cut-short JPEG
+/// fails one of these instead of passing on its header alone. Only the
+/// Huffman frame types a browser writes (baseline, extended sequential and
+/// progressive) are accepted; arithmetic-coded, lossless and hierarchical
+/// frames are reported as unsupported. Every step is bounds-checked against
+/// the bytes present, and each loop advances past at least one byte, so
+/// malformed input cannot panic, loop forever or allocate by a length field.
+fn validate_jpeg(bytes: &[u8]) -> Result<(), &'static str> {
+    if !bytes.starts_with(&[0xff, 0xd8]) {
+        return Err("not a JPEG");
+    }
+    // The frame's components and whether each has been scanned yet.
+    let mut frame: Option<(bool, Vec<u8>)> = None;
+    let mut scanned: Vec<bool> = Vec::new();
+    let mut scans = 0usize;
+    let mut at = 2;
+    loop {
+        while bytes.get(at) == Some(&0xff) && bytes.get(at + 1) == Some(&0xff) {
+            at += 1;
+        }
+        if bytes.get(at) != Some(&0xff) {
+            return Err(if at >= bytes.len() {
+                "truncated JPEG (no end-of-image marker)"
+            } else {
+                "malformed JPEG marker"
+            });
+        }
+        let Some(&marker) = bytes.get(at + 1) else {
+            return Err("truncated JPEG header");
+        };
+        at += 2;
+        match marker {
+            0x01 => continue,
+            0xd9 => {
+                if frame.is_none() {
+                    return Err("JPEG has no frame");
+                }
+                if scans == 0 {
+                    return Err("JPEG has no scan");
+                }
+                if scanned.iter().any(|&done| !done) {
+                    return Err("JPEG scans are missing components");
+                }
+                return Ok(());
+            }
+            0x00 | 0xd8 => return Err("malformed JPEG marker"),
+            0xd0..=0xd7 => return Err("JPEG restart marker outside a scan"),
+            _ => {}
+        }
+        let length = match bytes.get(at..).and_then(|rest| rest.get(..2)) {
+            Some([hi, lo]) => usize::from(u16::from_be_bytes([*hi, *lo])),
+            _ => return Err("truncated JPEG header"),
+        };
+        if length < 2 {
+            return Err("malformed JPEG marker length");
+        }
+        let Some(seg_end) = at.checked_add(length).filter(|&end| end <= bytes.len()) else {
+            return Err("truncated JPEG segment");
+        };
+        let payload = &bytes[at + 2..seg_end];
+        match marker {
+            0xc0..=0xcf if !matches!(marker, 0xc4 | 0xc8 | 0xcc) => {
+                if frame.is_some() {
+                    return Err("JPEG has more than one frame");
+                }
+                if !matches!(marker, 0xc0..=0xc2) {
+                    return Err("unsupported JPEG frame type");
+                }
+                let Some(&count) = payload.get(5) else {
+                    return Err("truncated JPEG frame header");
+                };
+                if count == 0 || payload.len() != 6 + 3 * usize::from(count) {
+                    return Err("malformed JPEG frame length");
+                }
+                let height = u16::from_be_bytes([payload[1], payload[2]]);
+                let width = u16::from_be_bytes([payload[3], payload[4]]);
+                if height == 0 || width == 0 {
+                    return Err("malformed JPEG frame");
+                }
+                let mut ids = Vec::with_capacity(usize::from(count));
+                for i in 0..usize::from(count) {
+                    let id = payload[6 + 3 * i];
+                    if ids.contains(&id) {
+                        return Err("malformed JPEG frame");
+                    }
+                    ids.push(id);
+                }
+                scanned = vec![false; ids.len()];
+                frame = Some((marker == 0xc2, ids));
+            }
+            0xda => {
+                let Some(&(progressive, ref ids)) = frame.as_ref() else {
+                    return Err("JPEG scan before its frame");
+                };
+                let Some(&count) = payload.first() else {
+                    return Err("truncated JPEG scan header");
+                };
+                if count == 0 || payload.len() != 4 + 2 * usize::from(count) {
+                    return Err("malformed JPEG scan length");
+                }
+                let mut yours = Vec::with_capacity(usize::from(count));
+                for i in 0..usize::from(count) {
+                    let id = payload[1 + 2 * i];
+                    let Some(slot) = ids.iter().position(|&known| known == id) else {
+                        return Err("JPEG scan names an unknown component");
+                    };
+                    if yours.contains(&slot) {
+                        return Err("malformed JPEG scan");
+                    }
+                    yours.push(slot);
+                }
+                if !progressive && yours.iter().any(|&slot| scanned[slot]) {
+                    return Err("sequential JPEG scans a component twice");
+                }
+                for slot in yours {
+                    scanned[slot] = true;
+                }
+                scans += 1;
+                // Entropy-coded data: bytes, `FF 00` for a literal `FF` and
+                // restart markers in their cycle, until the next marker.
+                let mut i = seg_end;
+                let mut restart = 0u8;
+                let mut data = 0usize;
+                loop {
+                    match bytes.get(i) {
+                        None => return Err("truncated JPEG scan"),
+                        Some(&0xff) => {}
+                        Some(_) => {
+                            i += 1;
+                            data += 1;
+                            continue;
+                        }
+                    }
+                    let Some(&next) = bytes.get(i + 1) else {
+                        return Err("truncated JPEG scan");
+                    };
+                    match next {
+                        0x00 => {
+                            i += 2;
+                            data += 2;
+                        }
+                        0xff => i += 1,
+                        0xd0..=0xd7 => {
+                            if next - 0xd0 != restart {
+                                return Err("JPEG restart markers out of order");
+                            }
+                            restart = (restart + 1) % 8;
+                            i += 2;
+                        }
+                        _ => break,
+                    }
+                }
+                if data == 0 {
+                    return Err("empty JPEG scan");
+                }
+                at = i;
+                continue;
+            }
+            0xdd if length != 4 => return Err("malformed JPEG marker length"),
+            _ => {}
+        }
+        at = seg_end;
+    }
+}
+
 /// Checks an icon's bytes: a square PNG of [`ICON_SIDE`] pixels.
 pub fn check_icon(bytes: &[u8]) -> Result<(), String> {
     match image_size(bytes) {
@@ -294,8 +464,8 @@ pub fn check_icon(bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Checks a screenshot's bytes and its file name's extension: a PNG or a
-/// JPEG within [`SCREENSHOT_MIN`] and [`SCREENSHOT_MAX`], at most
-/// [`MAX_SCREENSHOT`] bytes.
+/// complete JPEG ([`validate_jpeg`]) within [`SCREENSHOT_MIN`] and
+/// [`SCREENSHOT_MAX`], at most [`MAX_SCREENSHOT`] bytes.
 pub fn check_screenshot(name: &str, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() as u64 > MAX_SCREENSHOT {
         return Err(format!(
@@ -319,6 +489,9 @@ pub fn check_screenshot(name: &str, bytes: &[u8]) -> Result<(), String> {
         return Err(format!(
             "{name}: {w}×{h} pixels, from {min_w}×{min_h} to {max_w}×{max_h}"
         ));
+    }
+    if format == Image::Jpeg {
+        validate_jpeg(bytes).map_err(|why| format!("{name}: {why}"))?;
     }
     Ok(())
 }
@@ -407,14 +580,61 @@ mod tests {
         b
     }
 
+    fn seg(b: &mut Vec<u8>, marker: u8, payload: &[u8]) {
+        b.extend([0xff, marker]);
+        b.extend(u16::try_from(payload.len() + 2).unwrap().to_be_bytes());
+        b.extend(payload);
+    }
+
+    /// SOI, an APP0 and a DQT segment, then a frame of three components.
+    fn jpeg_head(marker: u8, w: u16, h: u16) -> Vec<u8> {
+        let mut b = vec![0xff, 0xd8];
+        seg(&mut b, 0xe0, &[0; 14]);
+        seg(&mut b, 0xdb, &[0; 65]);
+        let mut sof = vec![8];
+        sof.extend(h.to_be_bytes());
+        sof.extend(w.to_be_bytes());
+        sof.extend([3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]);
+        seg(&mut b, marker, &sof);
+        b
+    }
+
+    fn scan(b: &mut Vec<u8>, ids: &[u8], entropy: &[u8]) {
+        let mut head = vec![u8::try_from(ids.len()).unwrap()];
+        for id in ids {
+            head.extend([*id, 0]);
+        }
+        head.extend([0, 63, 0]);
+        seg(b, 0xda, &head);
+        b.extend(entropy);
+    }
+
     fn jpeg(w: u16, h: u16) -> Vec<u8> {
-        // SOI, an APP0 segment of 16 bytes, then a baseline SOF0.
-        let mut b = vec![0xff, 0xd8, 0xff, 0xe0, 0, 16];
-        b.extend([0; 14]);
-        b.extend([0xff, 0xc0, 0, 17, 8]);
-        b.extend(h.to_be_bytes());
-        b.extend(w.to_be_bytes());
-        b.extend([3; 12]);
+        let mut b = jpeg_head(0xc0, w, h);
+        // One entropy byte is a stuffed `FF 00` pair.
+        scan(&mut b, &[1, 2, 3], &[0x11, 0x22, 0xff, 0x00, 0x33]);
+        b.extend([0xff, 0xd9]);
+        b
+    }
+
+    fn progressive_jpeg(w: u16, h: u16) -> Vec<u8> {
+        let mut b = jpeg_head(0xc2, w, h);
+        scan(&mut b, &[1], &[0x11, 0x22]);
+        seg(&mut b, 0xfe, b"a comment");
+        scan(&mut b, &[2, 3], &[0x33, 0xff, 0x00, 0x44]);
+        b.extend([0xff, 0xd9]);
+        b
+    }
+
+    fn jpeg_with_restarts(w: u16, h: u16) -> Vec<u8> {
+        let mut b = jpeg_head(0xc0, w, h);
+        seg(&mut b, 0xdd, &[0, 2]);
+        scan(
+            &mut b,
+            &[1, 2, 3],
+            &[0x11, 0xff, 0xd0, 0x22, 0xff, 0x00, 0x33, 0xff, 0xd1, 0x44],
+        );
+        b.extend([0xff, 0xd9]);
         b
     }
 
@@ -455,5 +675,131 @@ mod tests {
         let mut big = png(1920, 1080);
         big.resize(MAX_SCREENSHOT as usize + 1, 0);
         assert!(check_screenshot("1.png", &big).unwrap_err().contains("KiB"));
+    }
+
+    #[test]
+    fn complete_jpegs_pass_and_cut_short_ones_do_not() {
+        assert!(validate_jpeg(&jpeg(1920, 1080)).is_ok());
+        assert!(check_screenshot("1.jpg", &jpeg(1920, 1080)).is_ok());
+        // Cut short in the scan: the end-of-image marker is gone.
+        let mut cut = jpeg(1920, 1080);
+        cut.truncate(cut.len() - 2);
+        assert!(validate_jpeg(&cut).unwrap_err().contains("truncated"));
+        assert!(
+            check_screenshot("1.jpg", &cut)
+                .unwrap_err()
+                .contains("truncated")
+        );
+        // Cut short deep in the entropy data.
+        let mut cut = jpeg(1920, 1080);
+        cut.truncate(cut.len() - 5);
+        assert!(validate_jpeg(&cut).unwrap_err().contains("truncated"));
+        // Cut short in the scan header, after a whole frame header.
+        let mut cut = jpeg(1920, 1080);
+        cut.truncate(jpeg_head(0xc0, 1920, 1080).len() + 3);
+        assert!(validate_jpeg(&cut).unwrap_err().contains("truncated"));
+        // A frame header with nothing after it.
+        let head = jpeg_head(0xc0, 1920, 1080);
+        assert!(validate_jpeg(&head).unwrap_err().contains("truncated"));
+        // Trailing bytes after the end-of-image marker are tolerated.
+        let mut b = jpeg(1920, 1080);
+        b.extend(b"\ntrailing");
+        assert!(validate_jpeg(&b).is_ok());
+        assert!(check_screenshot("1.jpg", &b).is_ok());
+    }
+
+    #[test]
+    fn sequential_jpegs_may_scan_components_one_at_a_time() {
+        // SOF1 with three single-component (non-interleaved) scans.
+        let mut b = jpeg_head(0xc1, 1920, 1080);
+        scan(&mut b, &[1], &[0x11]);
+        scan(&mut b, &[2], &[0x22]);
+        scan(&mut b, &[3], &[0x33]);
+        b.extend([0xff, 0xd9]);
+        assert!(validate_jpeg(&b).is_ok());
+        assert!(check_screenshot("1.jpg", &b).is_ok());
+        // Scanning a component again is not allowed in a sequential frame.
+        let mut b = jpeg_head(0xc0, 1920, 1080);
+        scan(&mut b, &[1], &[0x11]);
+        scan(&mut b, &[2], &[0x22]);
+        scan(&mut b, &[1], &[0x33]);
+        b.extend([0xff, 0xd9]);
+        assert!(validate_jpeg(&b).unwrap_err().contains("twice"));
+        // And missing one entirely is still caught at the end of image.
+        let mut b = jpeg_head(0xc0, 1920, 1080);
+        scan(&mut b, &[1], &[0x11]);
+        scan(&mut b, &[2], &[0x22]);
+        b.extend([0xff, 0xd9]);
+        assert!(
+            validate_jpeg(&b)
+                .unwrap_err()
+                .contains("missing components")
+        );
+    }
+
+    #[test]
+    fn progressive_jpegs_need_every_component_scanned() {
+        assert!(validate_jpeg(&progressive_jpeg(1920, 1080)).is_ok());
+        assert!(check_screenshot("1.jpg", &progressive_jpeg(1920, 1080)).is_ok());
+        // Only the first component is ever scanned.
+        let mut b = jpeg_head(0xc2, 1920, 1080);
+        scan(&mut b, &[1], &[0x11]);
+        b.extend([0xff, 0xd9]);
+        assert!(
+            validate_jpeg(&b)
+                .unwrap_err()
+                .contains("missing components")
+        );
+        // The last scan is cut short, with no end-of-image marker.
+        let mut b = progressive_jpeg(1920, 1080);
+        b.truncate(b.len() - 2);
+        assert!(validate_jpeg(&b).unwrap_err().contains("truncated"));
+    }
+
+    #[test]
+    fn jpeg_marker_lengths_and_restarts_are_checked() {
+        assert!(validate_jpeg(&jpeg_with_restarts(1920, 1080)).is_ok());
+        assert!(check_screenshot("1.jpg", &jpeg_with_restarts(1920, 1080)).is_ok());
+        // The APP0 length (bytes 4 and 5) drops below its own two bytes.
+        let mut bad = jpeg(1920, 1080);
+        bad[5] = 1;
+        assert!(validate_jpeg(&bad).unwrap_err().contains("marker length"));
+        // Or claims far more than the file holds.
+        let mut bad = jpeg(1920, 1080);
+        bad[4] = 0xff;
+        bad[5] = 0xff;
+        assert!(validate_jpeg(&bad).unwrap_err().contains("truncated"));
+        // Restart markers must come in their cycle, starting at RST0.
+        let mut b = jpeg_head(0xc0, 1920, 1080);
+        seg(&mut b, 0xdd, &[0, 2]);
+        scan(&mut b, &[1, 2, 3], &[0x11, 0xff, 0xd1, 0x22]);
+        b.extend([0xff, 0xd9]);
+        assert!(validate_jpeg(&b).unwrap_err().contains("restart"));
+        // ... and wrap from RST7 back to RST0.
+        let mut entropy = vec![0x11];
+        for restart in 0xd0u8..=0xd7 {
+            entropy.extend([0xff, restart, 0x11]);
+        }
+        entropy.extend([0xff, 0xd0, 0x22]);
+        let mut b = jpeg_head(0xc0, 1920, 1080);
+        seg(&mut b, 0xdd, &[0, 1]);
+        scan(&mut b, &[1, 2, 3], &entropy);
+        b.extend([0xff, 0xd9]);
+        assert!(validate_jpeg(&b).is_ok());
+        // Fill bytes may pad a marker, restart and end-of-image alike.
+        let mut b = jpeg_head(0xc0, 1920, 1080);
+        seg(&mut b, 0xdd, &[0, 1]);
+        scan(
+            &mut b,
+            &[1, 2, 3],
+            &[0x11, 0xff, 0xff, 0xd0, 0x22, 0xff, 0xff, 0xd9],
+        );
+        assert!(validate_jpeg(&b).is_ok());
+        // A scan holding nothing but a restart marker is empty.
+        let mut b = jpeg_head(0xc0, 1920, 1080);
+        seg(&mut b, 0xdd, &[0, 1]);
+        scan(&mut b, &[1, 2, 3], &[0xff, 0xd0]);
+        b.extend([0xff, 0xd9]);
+        assert!(validate_jpeg(&b).unwrap_err().contains("empty"));
     }
 }
