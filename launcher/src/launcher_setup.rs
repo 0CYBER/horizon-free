@@ -256,7 +256,7 @@ impl Launcher {
             tx,
             rx,
             _appearance: appearance,
-            _activation: cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            _activation: observe_window_focus(window, cx, Launcher::reload_instances),
             perf: perf::Perf::new("session"),
             install_started: None,
             prepare_started: None,
@@ -702,5 +702,86 @@ impl Launcher {
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Links(backend::links()));
         });
+    }
+}
+
+/// Observes window activation changes: runs `on_active` whenever the window becomes active
+/// (used to reload the profile list after external edits) and notifies the view on every
+/// transition so inactive chrome repaints.
+fn observe_window_focus<T: 'static>(
+    window: &mut Window,
+    cx: &mut Context<T>,
+    mut on_active: impl FnMut(&mut T) + 'static,
+) -> gpui::Subscription {
+    cx.observe_window_activation(window, move |this, window, cx| {
+        if window.is_window_active() {
+            on_active(this);
+        }
+        cx.notify();
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    async fn window_regaining_focus_reloads_and_notifies(cx: &mut gpui::TestAppContext) {
+        struct FocusProbe {
+            reloads: usize,
+            _activation: gpui::Subscription,
+        }
+
+        impl Render for FocusProbe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+
+        let (view, window) = cx.add_window_view(|window, cx| FocusProbe {
+            reloads: 0,
+            _activation: observe_window_focus(window, cx, |probe: &mut FocusProbe| {
+                probe.reloads += 1;
+            }),
+        });
+        let notifications = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let notifications_seen = notifications.clone();
+        let _observe = window.update(|_, cx| {
+            cx.observe(&view, move |_, _| {
+                notifications_seen.set(notifications_seen.get() + 1);
+            })
+        });
+
+        window.update(|window, _| window.activate_window());
+        window.run_until_parked();
+        let reloads_before = view.read_with(window, |probe, _| probe.reloads);
+        let notifications_before = notifications.get();
+
+        // Losing focus repaints the window without reloading profiles.
+        window.deactivate_window();
+        assert_eq!(
+            view.read_with(window, |probe, _| probe.reloads),
+            reloads_before,
+            "deactivating the window should not reload profiles"
+        );
+        assert!(
+            notifications.get() > notifications_before,
+            "deactivating the window should still notify to repaint"
+        );
+
+        let notifications_after_blur = notifications.get();
+
+        // Regaining focus reloads profiles and notifies to repaint.
+        window.update(|window, _| window.activate_window());
+        window.run_until_parked();
+        assert_eq!(
+            view.read_with(window, |probe, _| probe.reloads),
+            reloads_before + 1,
+            "reactivating the window should reload profiles"
+        );
+        assert!(
+            notifications.get() > notifications_after_blur,
+            "reactivating the window should notify to repaint"
+        );
     }
 }
