@@ -1,10 +1,8 @@
 //! A client mod's dynamic textures (`ClientRenderClientHost::create_dynamic_texture`,
 //! `update_dynamic_texture`, `free_dynamic_texture` and `dynamic_texture_budget`, vanilla's
 //! `DynamicTexture` registered in the `TextureManager`): RGBA images kept in one page of the GUI
-//! atlas, each mod's in its own half of it, within a budget per mod; what a mod has left of it,
-//! and why a call was refused. The names and signatures are Sunrise's (sunrise-org/sunrise), and
-//! so are the byte budget and the longest side; the page and the image count are Horizon's, and
-//! Sunrise's size classes and its `ClassChange` refusal have no counterpart here.
+//! atlas, each mod's in its own half of it, within a per-mod image and byte budget; what a mod
+//! has left of its budget, and why a call was refused.
 
 /// The longest side of a dynamic texture: a longer one is [`DynamicTextureError::TooLarge`].
 pub const DYNAMIC_TEXTURE_MAX_SIDE: u32 = 1024;

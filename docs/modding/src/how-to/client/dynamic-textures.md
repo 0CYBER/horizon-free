@@ -6,12 +6,6 @@ vanilla's `DynamicTexture`: Java registers one with `TextureManager.register(id,
 `DynamicTexture.upload()`, draws it with `GuiGraphics.blit(id, ...)` and frees it with `TextureManager.release(id)`.
 In Horizon the image lives in a page of the GUI atlas, so it draws wherever a GUI sprite does.
 
-Sunrise added this capability first, so the calls, `DynamicTextureBudget` and the refusals have Sunrise's names
-and signatures: code that calls only these four and matches `DynamicTextureError` non-exhaustively reads the
-same in both games. Sunrise's size classes (`DYNAMIC_TEXTURE_CLASSES`) and its `ClassChange` refusal have no
-counterpart here, so a mod that names either builds only for Sunrise. The byte budget and the longest side are
-Sunrise's too; the image budget is not: 1024 images a mod here, 16 there.
-
 ```rust,ignore
 use mod_api::prelude::*;
 use mod_api::{DynamicTextureError, Identifier};
@@ -139,8 +133,9 @@ Every call answers `Result<_, DynamicTextureError>`, and a refused call changes 
 | `Unknown` | `update` or `free` of an id that names no image |
 | `Unavailable` | no page here: a server, or no client mod loaded |
 
-Match `DynamicTextureError` non-exhaustively. Sunrise's `ClassChange` is not here: its images live in slots of
-fixed size classes, and an update across classes is refused there; here an update that does not fit moves.
+Match `DynamicTextureError` non-exhaustively so future variants do not break callers. An `update` that grows an
+image past its current slot moves it to a larger free space in the mod's half of the page (or returns `NoSlot` if
+none fits).
 
 ## Resource reloads
 

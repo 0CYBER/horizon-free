@@ -136,7 +136,7 @@ pub const NORD: Theme = Theme {
     look: Look::Solid,
 };
 
-/// Sunrise's night: the website's Dawn palette (plum canvas, rose and peach, warm white text).
+/// Sunrise's night: warm dawn palette (plum canvas, rose and peach, warm white text).
 pub const SUNRISE_DARK: Night = Night {
     sky: [0x170c19, 0x1f0f20, 0x2c1229, 0x5a1d3a, 0x9c3a5a, 0xf08a6a],
     page: 0x170c19,
@@ -208,7 +208,7 @@ pub const HYPR_DARK: Night = Night {
     },
 };
 
-/// Sunrise: the Sunrise website's warm dawn, on Horizon's glass pages.
+/// Sunrise: warm dawn palette on Horizon's glass pages.
 pub const SUNRISE: Theme = Theme {
     id: "sunrise",
     name: "Sunrise",
