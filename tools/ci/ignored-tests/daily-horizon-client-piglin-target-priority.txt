@@ -13,3 +13,7 @@ horizon-client-lib mobs::piglin::target_priority_tests::a_piglins_goldless_playe
 horizon-client-lib mobs::piglin::target_priority_tests::reaching_the_target_erases_the_cant_reach_time_without_a_path lib daily resources
 horizon-client-lib mobs::piglin::target_priority_tests::a_brute_with_a_crossbow_still_melees_but_a_piglin_does_not lib daily resources
 horizon-client-lib mobs::piglin::target_priority_tests::a_goldless_memory_does_not_transfer_to_a_rebound_player lib daily resources
+horizon-client-lib mobs::piglin::target_priority_tests::a_piglin_switches_to_its_anger_behind_a_wall_over_a_nemesis lib daily resources
+horizon-client-lib mobs::piglin::target_priority_tests::a_piglin_switches_from_a_goldless_player_to_a_nemesis lib daily resources
+horizon-client-lib mobs::piglin::target_priority_tests::a_piglin_switches_to_a_nearer_wither_boss lib daily resources
+horizon-client-lib mobs::piglin::target_priority_tests::a_piglin_acquires_the_sensed_nemesis_not_the_eye_nearest lib daily resources

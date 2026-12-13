@@ -1701,6 +1701,139 @@ fn piglin_gold_less_player(m: &Mob, w: &MobWorld) -> bool {
         && !(m.extra.piglin.universal_anger > 0 && player_visible_attackable(m, w))
         && m.extra.piglin.nemesis.is_none()
 }
+/// The nemesis branch as a target goal: acquires through
+/// [`piglin_nemesis_branch`], so the target it takes is the one
+/// `piglin_is_nearest_valid_attack_target` keeps — a plain
+/// `NearestTarget` live scan orders from the eyes and could take (and
+/// keep re-taking) a nemesis the sensed memory, ordered from the feet,
+/// ranks behind another. Sight is required to keep the target, as the
+/// `NearestTarget` goal it replaces required it.
+#[derive(Clone, Debug)]
+struct NemesisTarget {
+    found: Option<Who>,
+    st: TargetState,
+}
+impl NemesisTarget {
+    fn new() -> Self {
+        let mut st = TargetState::default();
+        st.unseen_memory = 60;
+        Self { found: None, st }
+    }
+}
+impl Goal for NemesisTarget {
+    goal_clone!();
+    fn flags(&self) -> u8 {
+        TARGET
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if m.random.next_int_bound(reduced(10)).unwrap_or(1) != 0 {
+            return false;
+        }
+        if !piglin_nemesis_gate(m, cx.w) {
+            return false;
+        }
+        self.found = piglin_nemesis_branch(m, cx.w);
+        self.found.is_some()
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        target_continue(&mut self.st, true, m, cx)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        m.set_ai_target(cx.w, self.found);
+        let mut st = TargetState::default();
+        st.unseen_memory = 60;
+        self.st = st;
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        m.set_ai_target(cx.w, None);
+    }
+}
+/// The nemesis branch's live scan, which [`piglin_nemesis_branch`] falls
+/// back to when no sensed nemesis stands: the nearest wither skeleton or
+/// wither in reach and in sight, targetable and not allied, ordered from
+/// the eyes. `piglin_sense`'s `NEAREST_VISIBLE_NEMESIS` memory is the
+/// sensed form of the same list; the scan covers a nemesis that appears
+/// between sensor ticks.
+fn piglin_nearest_visible_nemesis(m: &mut Mob, w: &MobWorld) -> Option<Who> {
+    let range = m.attrs.follow_range;
+    let pos = Vec3::new(m.position.x, m.eye_y(), m.position.z);
+    let id = m.id;
+    let teams = &w.teams;
+    let own = teams.of(Who::Mob(id));
+    w.nearby_species(
+        pos,
+        range,
+        &[Species::WitherSkeleton, Species::Wither],
+        move |s| {
+            s.id != id
+                && matches!(s.species, Species::WitherSkeleton | Species::Wither)
+                && s.targetable
+                && !s.playing_dead
+                && (own.is_none()
+                    || !crate::scoreboard::teams_allied(own, teams.of(Who::Mob(s.id))))
+        },
+    )
+    .find(|s| {
+        m.distance_sqr(s.position) <= w.reach_sqr(s.id, m, range) && m.sees(w, Who::Mob(s.id))
+    })
+    .map(|s| Who::Mob(s.id))
+}
+/// `findNearestValidAttackTarget`'s nemesis branch, shared by the finder
+/// and the nemesis target goal so acquisition and the held-target check
+/// cannot disagree: the sensed `NEAREST_VISIBLE_NEMESIS` while it still
+/// stands, else the live scan. The sensor orders by distance from the
+/// feet while the goal's live scan orders from the eyes, so on uneven
+/// ground they can name different nemeses; preferring the sensed one in
+/// both keeps the acquired target the one the check keeps.
+fn piglin_nemesis_branch(m: &mut Mob, w: &MobWorld) -> Option<Who> {
+    if let Some(nemesis @ Who::Mob(id)) = m.extra.piglin.nemesis
+        && w.seen(id)
+            .is_some_and(|s| s.alive && s.targetable && !s.playing_dead)
+    {
+        return Some(nemesis);
+    }
+    piglin_nearest_visible_nemesis(m, w)
+}
+/// `PiglinAi.findNearestValidAttackTarget`, whole and in its order: empty
+/// while a zombified piglin is near, else the `ANGRY_AT` entity attackable
+/// ignoring line of sight, else under `UNIVERSAL_ANGER` the nearest visible
+/// attackable player, else the sensed `NEAREST_VISIBLE_NEMESIS`, else the
+/// sensed player not wearing gold while it stays attackable.
+fn piglin_find_nearest_valid_attack_target(m: &mut Mob, w: &MobWorld) -> Option<Who> {
+    if near_zombified(m, w).is_some() {
+        return None;
+    }
+    if angry_mob_valid(m, w) {
+        return m.extra.piglin.angry_at;
+    }
+    if angry_player_valid(m, w) {
+        return Some(Who::Player);
+    }
+    if m.extra.piglin.universal_anger > 0 && player_visible_attackable(m, w) {
+        return Some(Who::Player);
+    }
+    // `NEAREST_VISIBLE_NEMESIS`: sensed first, else the live scan — the
+    // same branch the nemesis goal acquires with.
+    if let Some(nemesis) = piglin_nemesis_branch(m, w) {
+        return Some(nemesis);
+    }
+    // `NEAREST_TARGETABLE_PLAYER_NOT_WEARING_GOLD`, rechecked as
+    // `Sensor.isEntityAttackable` (sight included) rechecks it in vanilla.
+    if m.extra
+        .piglin
+        .gold_less_player
+        .is_some_and(|uuid| w.selected_player().is_some_and(|p| p.uuid == uuid))
+        && attackable(m, w, Who::Player, true)
+    {
+        return Some(Who::Player);
+    }
+    None
+}
+/// `PiglinAi.isNearestValidAttackTarget`: the held target is the one
+/// `findNearestValidAttackTarget` now picks.
+fn piglin_is_nearest_valid_attack_target(m: &mut Mob, w: &MobWorld) -> bool {
+    m.ai.target.is_some() && piglin_find_nearest_valid_attack_target(m, w) == m.ai.target
+}
 /// `PiglinBruteAi.findNearestValidAttackTarget` for the player: the nearest
 /// visible attackable player, unless an `ANGRY_AT` mob stands ahead of it.
 fn brute_player_gate(m: &Mob, w: &MobWorld) -> bool {
@@ -1948,11 +2081,7 @@ pub fn register_piglin(m: &mut Mob) {
     // mob or player and the universal-anger player, then a nemesis, then a
     // player not wearing gold.
     m.ai.targets.add(2, AngryTarget::new(piglin_angry_branch));
-    m.ai.targets.add(
-        3,
-        NearestTarget::species(&[Species::WitherSkeleton, Species::Wither], true)
-            .when(piglin_nemesis_gate),
-    );
+    m.ai.targets.add(3, NemesisTarget::new());
     m.ai.targets
         .add(4, NearestTarget::player(true).when(piglin_gold_less_player));
     m.ai.targets.add(5, HuntHoglin::default());
@@ -2590,6 +2719,20 @@ pub fn ai_step(
         && activity(m) == Activity::Fight
         && near_zombified(m, w).is_some()
         && m.ai.target.is_some()
+        && let super::TargetChange::Set(target) = w.change_target(m, true, None)
+    {
+        m.ai.target = target;
+    }
+    // `PiglinAi.initFightActivity`: `StopAttackingIfTargetInvalid` with
+    // `!isNearestValidAttackTarget`: an adult piglin gives up a held target
+    // `findNearestValidAttackTarget` no longer picks — a nemesis over the
+    // gold-less player, a nearer nemesis, an `ANGRY_AT` mob or player over
+    // both — for the target goals to re-pick in its order.
+    if m.species() == Species::Piglin
+        && !m.is_baby()
+        && activity(m) == Activity::Fight
+        && m.ai.target.is_some()
+        && !piglin_is_nearest_valid_attack_target(m, w)
         && let super::TargetChange::Set(target) = w.change_target(m, true, None)
     {
         m.ai.target = target;
@@ -3510,6 +3653,31 @@ mod target_priority_tests {
         m.ai.targets = targets;
         taken
     }
+    /// Tick `ai_step` once, as the mob tick does after its goals.
+    fn step_piglin(m: &mut Mob, w: &MobWorld) {
+        let mut events = Vec::new();
+        ai_step(m, w, &mut crate::mobs::world::level_random(0), &mut events);
+    }
+    /// Tick the target goals until `want` is held, as in play.
+    fn acquire_piglin_until(m: &mut Mob, w: &MobWorld, want: Who) -> Option<Who> {
+        let mut targets = std::mem::take(&mut m.ai.targets);
+        let mut level = crate::health::TestLevel::new(0);
+        let mut events = Vec::new();
+        let mut cx = Cx {
+            w,
+            level: &mut level.level(),
+            events: &mut events,
+        };
+        for _ in 0..400 {
+            targets.tick(m, &mut cx);
+            if m.ai.target == Some(want) {
+                break;
+            }
+        }
+        let taken = m.ai.target;
+        m.ai.targets = targets;
+        taken
+    }
 
     /// `PiglinAi.findNearestValidAttackTarget`: a visible nemesis (a wither
     /// skeleton here) outranks a player not wearing gold, and an `ANGRY_AT`
@@ -3972,6 +4140,172 @@ mod target_priority_tests {
                 "the nemesis branch is first"
             );
             assert_eq!(acquire(&mut piglin, &w), Some(Who::Mob(2)));
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `PiglinAi.isNearestValidAttackTarget`: a piglin fighting a nemesis
+    /// gives it up for an `ANGRY_AT` mob behind a wall — the anger branch
+    /// ignores line of sight and outranks the nemesis, and while it stands
+    /// the nemesis is not re-picked.
+    #[test]
+    #[ignore = "daily"]
+    fn a_piglin_switches_to_its_anger_behind_a_wall_over_a_nemesis() {
+        use crate::mobs::world::with_built_test_world;
+        let skeleton = mob(2, Species::WitherSkeleton, Vec3::new(-3.0, 64.0, 0.0));
+        let zombie = mob(9, Species::ZombifiedPiglin, Vec3::new(5.0, 64.0, 0.0));
+        let items = crate::items::Items::empty();
+        let others = [skeleton.seen(None, &items), zombie.seen(None, &items)];
+        let ran = with_built_test_world(&others, wall_build, |w, _| {
+            let mut w = w.clone();
+            w.others = &others;
+            let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+            register_piglin(&mut piglin);
+            assert_eq!(acquire(&mut piglin, &w), Some(Who::Mob(2)));
+            set_anger_target(&mut piglin, Who::Mob(9), Some(Species::ZombifiedPiglin));
+            assert!(
+                !piglin.sees(&w, Who::Mob(9)),
+                "the wall hides the angry mob"
+            );
+            step_piglin(&mut piglin, &w);
+            assert_eq!(
+                piglin.ai.target, None,
+                "the nemesis is no longer the nearest valid target"
+            );
+            assert_eq!(
+                acquire_piglin_until(&mut piglin, &w, Who::Mob(9)),
+                Some(Who::Mob(9))
+            );
+            step_piglin(&mut piglin, &w);
+            assert_eq!(
+                piglin.ai.target,
+                Some(Who::Mob(9)),
+                "the anger branch still picks the mob over the nemesis"
+            );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `PiglinAi.isNearestValidAttackTarget`: a piglin fighting a player
+    /// not wearing gold keeps it while it is still the sensed gold-less
+    /// player, and gives it up for a nemesis the sensor then sees — the
+    /// nemesis branch stands between the anger branches and the gold-less
+    /// player.
+    #[test]
+    #[ignore = "daily"]
+    fn a_piglin_switches_from_a_goldless_player_to_a_nemesis() {
+        let skeleton = mob(2, Species::WitherSkeleton, Vec3::new(3.0, 64.0, 0.0));
+        let items = crate::items::Items::empty();
+        let first: [Seen; 0] = [];
+        let both = [skeleton.seen(None, &items)];
+        let ran = with_test_world(&first, |w, _| {
+            let mut w = w.clone();
+            w.player = Some(test_player(Vec3::new(2.0, 64.0, 0.0)));
+            let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+            register_piglin(&mut piglin);
+            piglin_sense(&mut piglin, &w);
+            assert_eq!(acquire(&mut piglin, &w), Some(Who::Player));
+            step_piglin(&mut piglin, &w);
+            assert_eq!(
+                piglin.ai.target,
+                Some(Who::Player),
+                "the sensed gold-less player is still the nearest valid target"
+            );
+            w.others = &both;
+            piglin_sense(&mut piglin, &w);
+            assert!(
+                piglin.extra.piglin.nemesis.is_some(),
+                "the sensor now sees the nemesis"
+            );
+            step_piglin(&mut piglin, &w);
+            assert_eq!(
+                piglin.ai.target, None,
+                "the gold-less player is no longer the nearest valid target"
+            );
+            assert_eq!(
+                acquire_piglin_until(&mut piglin, &w, Who::Mob(2)),
+                Some(Who::Mob(2))
+            );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `PiglinAi.isNearestValidAttackTarget`: a piglin fighting a wither
+    /// skeleton gives it up for a nearer nemesis — here the wither boss,
+    /// which the nemesis branch names beside the skeleton.
+    #[test]
+    #[ignore = "daily"]
+    fn a_piglin_switches_to_a_nearer_wither_boss() {
+        let skeleton = mob(2, Species::WitherSkeleton, Vec3::new(6.0, 64.0, 0.0));
+        let wither = mob(3, Species::Wither, Vec3::new(3.0, 64.0, 0.0));
+        let items = crate::items::Items::empty();
+        let first = [skeleton.seen(None, &items)];
+        let both = [skeleton.seen(None, &items), wither.seen(None, &items)];
+        let ran = with_test_world(&first, |w, _| {
+            let mut w = w.clone();
+            w.others = &first;
+            let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+            register_piglin(&mut piglin);
+            assert_eq!(acquire(&mut piglin, &w), Some(Who::Mob(2)));
+            step_piglin(&mut piglin, &w);
+            assert_eq!(
+                piglin.ai.target,
+                Some(Who::Mob(2)),
+                "the only nemesis is still the nearest valid target"
+            );
+            w.others = &both;
+            piglin_sense(&mut piglin, &w);
+            step_piglin(&mut piglin, &w);
+            assert_eq!(
+                piglin.ai.target, None,
+                "the skeleton is no longer the nearest valid target"
+            );
+            assert_eq!(
+                acquire_piglin_until(&mut piglin, &w, Who::Mob(3)),
+                Some(Who::Mob(3))
+            );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `PiglinAi.isNearestValidAttackTarget`: acquisition and the
+    /// held-target check name the same nemesis on uneven ground. The
+    /// sensor orders from the feet, so it senses the skeleton at
+    /// (3, 64, 0) over the wither at (3.1, 65, 0); a live scan from the
+    /// eyes (eye height 1.3 in this helper) would order them the other
+    /// way and re-take a target the check keeps clearing.
+    #[test]
+    #[ignore = "daily"]
+    fn a_piglin_acquires_the_sensed_nemesis_not_the_eye_nearest() {
+        let skeleton = mob(2, Species::WitherSkeleton, Vec3::new(3.0, 64.0, 0.0));
+        let wither = mob(3, Species::Wither, Vec3::new(3.1, 65.0, 0.0));
+        let items = crate::items::Items::empty();
+        let both = [skeleton.seen(None, &items), wither.seen(None, &items)];
+        let ran = with_test_world(&both, |w, _| {
+            let mut w = w.clone();
+            w.others = &both;
+            let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+            register_piglin(&mut piglin);
+            piglin_sense(&mut piglin, &w);
+            assert_eq!(
+                piglin.extra.piglin.nemesis,
+                Some(Who::Mob(2)),
+                "the sensor orders nemeses from the feet"
+            );
+            assert_eq!(
+                acquire(&mut piglin, &w),
+                Some(Who::Mob(2)),
+                "acquisition takes the sensed nemesis, not the eye-nearest"
+            );
+            for _ in 0..3 {
+                piglin_sense(&mut piglin, &w);
+                step_piglin(&mut piglin, &w);
+                assert_eq!(
+                    piglin.ai.target,
+                    Some(Who::Mob(2)),
+                    "the held sensed nemesis is not cleared and re-taken"
+                );
+            }
         });
         assert!(ran, "vanilla data is missing");
     }
