@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 import test_command_exec_parity as driver
-from allay_pickup_cooldown_corpus import allay_pickup_cooldown
+from allay_pickup_cooldown_corpus import DELIVERY_ORACLE, allay_pickup_cooldown
 
 if __name__ == '__main__':
     full = '--full-diagnostic' in sys.argv
@@ -24,12 +24,16 @@ if __name__ == '__main__':
     driver.corpus_module.groups = lambda: [('allay pickup cooldown', ops)]
     sys.argv.append('--allow-gaps')
     driver.main()
-    recorded = [op for op in ops if op['op'] == 'cmd' and op.get('record', True)]
+    recorded = [op for op in ops if op['op'] == 'player_loop' or (op['op'] == 'cmd' and op.get('record', True))]
     java = [json.loads(s) for s in (build / 'vanilla.jsonl').read_text().splitlines()]
     assert len(java) == len(recorded)
     for op, row in zip(recorded, java):
         if 'expect_results' in op:
             assert row['results'] == op['expect_results'], ('Java action/callback admission', op, row)
+    delivery_java = {op['label']: row for op, row in zip(recorded, java)
+                     if op['label'].startswith('target-delivery-')}
+    assert delivery_java == DELIVERY_ORACLE[driver.lab.VERSION], (
+        'fresh Java delivery rows differed from pinned DELIVERY_ORACLE', delivery_java)
     if '--reference-only' not in sys.argv:
         source = build / 'vanilla.jsonl' if full else (reference or build / 'vanilla.jsonl')
         if reference and not full:

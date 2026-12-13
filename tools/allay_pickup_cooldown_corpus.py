@@ -12,9 +12,11 @@ The world is frozen; ticks are stepped. Allays with fixed UUIDs fly in a loaded 
   appears beside it; it fetches it and throws it to the player, which starts the cooldown.
 
 Label classes, declared before any native run: `target-` rows read the cooldown memory (`supplied`,
-`frozen`, `plain`) and the full Brain; `rand-` rows are recorded and reported, not compared: their tick depends
-on the natural delivery's flight (the `natural` allay's memory and pocket per tick); `diag-` rows are
-recorded diagnostics (clock, positions); every other row is a setup admission or a control.
+`frozen`, `plain`), the full Brain, and the final delivery to the liked player (`target-delivery-*`);
+`rand-` rows are recorded and reported, not compared: their tick depends on the natural delivery's flight
+(the `natural` allay's memory and pocket per tick, and the delivery `player_loop` whose advancement chat
+lands on the pickup tick); `diag-` rows are recorded diagnostics (clock, positions); every other row is a
+setup admission or a control.
 """
 
 Y = 100
@@ -29,6 +31,71 @@ ALLAYS = [('supplied', 1, 4.5, False, 30), ('frozen', 2, 7.5, True, 30), ('plain
           ('natural', 4, 13.5, False, None)]
 DIAMOND = uuid(9)
 TICKS = 80
+DELIVERY_TICKS = 120
+# Pinned vanilla oracle answers for the `target-delivery-*` rows, keyed by game version (`lab.VERSION`).
+DELIVERY_ORACLE = {
+    '26.3': {
+        'target-delivery-player-inventory': {
+            'cmd': '/data get entity @s Inventory',
+            'messages': [[
+                ['Player has the following entity data: [{', [None, False, False, False, False, False]],
+                ['count', [5636095, False, False, False, False, False]],
+                [': ', [None, False, False, False, False, False]],
+                ['1', [16755200, False, False, False, False, False]],
+                [', ', [None, False, False, False, False, False]],
+                ['Slot', [5636095, False, False, False, False, False]],
+                [': ', [None, False, False, False, False, False]],
+                ['0', [16755200, False, False, False, False, False]],
+                ['b', [16733525, False, False, False, False, False]],
+                [', ', [None, False, False, False, False, False]],
+                ['id', [5636095, False, False, False, False, False]],
+                [': "', [None, False, False, False, False, False]],
+                ['minecraft:diamond', [5635925, False, False, False, False, False]],
+                ['"}]', [None, False, False, False, False, False]],
+            ]],
+            'results': [[True, 1]],
+        },
+        'target-delivery-advancement': {
+            'cmd': '/execute if entity @s[advancements={minecraft:husbandry/allay_deliver_item_to_player=true}]',
+            'messages': [[['Test passed. Count: 1', [None, False, False, False, False, False]]]],
+            'results': [[True, 1]],
+        },
+        'target-delivery-stat': {
+            'cmd': '/scoreboard players get @s picked',
+            'messages': [[['Player has 1 [picked]', [None, False, False, False, False, False]]]],
+            'results': [[True, 1]],
+        },
+        'target-delivery-no-diamond': {
+            'cmd': '/execute unless entity @e[type=item,nbt={Item:{id:"minecraft:diamond"}}]',
+            'messages': [[['Test passed', [None, False, False, False, False, False]]]],
+            'results': [[True, 1]],
+        },
+        'target-delivery-allay-pocket': {
+            'cmd': f'/data get entity {uuid(4)} Inventory',
+            'messages': [[['Allay has the following entity data: []', [None, False, False, False, False, False]]]],
+            'results': [[True, 0]],
+        },
+        'target-delivery-allay-liked': {
+            'cmd': f'/data get entity {uuid(4)} Brain.memories."minecraft:liked_player"',
+            'messages': [[
+                ['Allay has the following entity data: {', [None, False, False, False, False, False]],
+                ['value', [5636095, False, False, False, False, False]],
+                [': [', [None, False, False, False, False, False]],
+                ['I', [16733525, False, False, False, False, False]],
+                ['; ', [None, False, False, False, False, False]],
+                ['-1608632253', [16755200, False, False, False, False, False]],
+                [', ', [None, False, False, False, False, False]],
+                ['-450807400', [16755200, False, False, False, False, False]],
+                [', ', [None, False, False, False, False, False]],
+                ['-1786055591', [16755200, False, False, False, False, False]],
+                [', ', [None, False, False, False, False, False]],
+                ['-2146546415', [16755200, False, False, False, False, False]],
+                [']}', [None, False, False, False, False, False]],
+            ]],
+            'results': [[True, 1]],
+        },
+    },
+}
 
 
 def allay_pickup_cooldown(full=False):
@@ -71,6 +138,7 @@ def allay_pickup_cooldown(full=False):
             f'/execute as {uuid(n)} if entity @s[nbt=!{{NoAI:1b}}]', f'{name}-ai-mode', 1)
         cmd(f'/data get entity {uuid(n)} Health', f'{name}-health', admission=False)
     cmd('/scoreboard objectives add ap dummy', 'objective', 1)
+    cmd('/scoreboard objectives add picked minecraft.picked_up:minecraft.diamond', 'picked-objective', 2)
     cmd('/execute store result score #start ap run time query gametime', 'diag-clock-start',
         admission=False, diagnostic=True)
 
@@ -98,7 +166,19 @@ def allay_pickup_cooldown(full=False):
             for name, n, *_ in ALLAYS[:3]:
                 read(f'{name}-t{tick:03d}', n)
     read('natural-end', 4, 'rand')
+    cmd(f'/tick step {DELIVERY_TICKS}', 'delivery-step', admission=False)
+    ops.append({'op': 'player_loop', 'n': DELIVERY_TICKS, 'label': 'rand-delivery-loop',
+                'expect_result': DELIVERY_TICKS, 'admission': False})
+    cmd('/data get entity @s Inventory', 'target-delivery-player-inventory', admission=False)
+    cmd('/execute if entity @s[advancements={minecraft:husbandry/allay_deliver_item_to_player=true}]',
+        'target-delivery-advancement', admission=False)
+    cmd('/scoreboard players get @s picked', 'target-delivery-stat', admission=False)
+    cmd('/execute unless entity @e[type=item,nbt={Item:{id:"minecraft:diamond"}}]',
+        'target-delivery-no-diamond', admission=False)
+    cmd(f'/data get entity {uuid(4)} Inventory', 'target-delivery-allay-pocket', admission=False)
+    cmd(f'/data get entity {uuid(4)} Brain.memories."minecraft:liked_player"', 'target-delivery-allay-liked',
+        admission=False)
     cmd('/execute store result score #now ap run time query gametime', 'diag-clock-now', admission=False,
         diagnostic=True)
-    cmd('/scoreboard players operation #now ap -= #start ap', 'clock', TICKS)
+    cmd('/scoreboard players operation #now ap -= #start ap', 'clock', TICKS + DELIVERY_TICKS)
     return ops
