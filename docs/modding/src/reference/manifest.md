@@ -152,6 +152,19 @@ checks, or manufacture a missing library. Physical libraries still resolve depen
 or refuse by name. Content constraints do not require an API package.
 See [Dependencies between mods](../concepts/dependencies.md).
 
+Native mods can request Cargo features from native API libraries in the detailed dependency
+form. The library defines them in its own Cargo.toml.
+
+```toml
+[dependencies]
+physics = { version = "^1", features = ["dim3", "f32"], default-features = false }
+```
+
+Cargo combines feature requests from the active dependents. Each dependency enables the
+library's defaults unless it sets `default-features = false`. One dependent can still enable
+defaults when another opts out. Feature selections affect the native build's identity.
+SDK and game crates keep their pinned feature sets.
+
 Top-level `[properties]` holds free-form values other mods read: strings, integers, floats and booleans only,
 at most 64 keys and 8 KiB (keys and strings by length, 8 bytes per number, 1 per boolean); a table, an array
 or a larger table refuses the package. A mod reads any loaded package's manifest through

@@ -3,6 +3,7 @@
 use super::{api, dependencies, internals, Target};
 use crate::i18n::{tr, trf};
 use crate::rust_toolchain::{self, Toolchain};
+use horizon_platform::mod_package::index::native::all_dependencies;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
@@ -26,6 +27,14 @@ pub enum Refusal {
     BuildScript { mod_id: String },
     /// A mod declares Cargo features, or asks the mod API for features of its own.
     Features { mod_id: String },
+    /// A mod asks for features from a dependency that reaches into the game.
+    LibraryFeatures { mod_id: String, library: String },
+    /// A dependency does not offer a requested feature.
+    UnknownFeature {
+        mod_id: String,
+        library: String,
+        feature: String,
+    },
     /// The game build's mod SDK can't be used.
     Sdk(super::sdk_cache::Refusal),
 }
@@ -40,6 +49,18 @@ impl std::fmt::Display for Refusal {
             Self::Features { mod_id } => trf(
                 "E_NATIVE_FEATURES: {mod} requests Cargo features; use the pinned SDK feature set",
                 &[("mod", mod_id)],
+            ),
+            Self::LibraryFeatures { mod_id, library } => trf(
+                "E_NATIVE_FEATURES: {mod} requests Cargo features from {library}; only native API libraries support feature selection",
+                &[("mod", mod_id), ("library", library)],
+            ),
+            Self::UnknownFeature {
+                mod_id,
+                library,
+                feature,
+            } => trf(
+                "E_NATIVE_FEATURES: {mod} requests unknown Cargo feature {feature} from {library}",
+                &[("mod", mod_id), ("library", library), ("feature", feature)],
             ),
             Self::Sdk(refusal) => refusal.to_string(),
         };
@@ -56,7 +77,9 @@ impl Refusal {
                 "{mod} can't be built here: it brings build steps of its own, which Horizon doesn't run.",
                 &[("mod", mod_id)],
             ),
-            Self::Features { mod_id } => trf(
+            Self::Features { mod_id }
+            | Self::LibraryFeatures { mod_id, .. }
+            | Self::UnknownFeature { mod_id, .. } => trf(
                 "{mod} can't be built here: it asks for build options Horizon's game doesn't offer.",
                 &[("mod", mod_id)],
             ),
@@ -70,8 +93,83 @@ impl Refusal {
 }
 
 /// The first structural reason these projects cannot use the prebuilt game.
-pub(super) fn refusal(projects: &[api::Project<'_>]) -> Option<Refusal> {
-    projects.iter().find_map(project_refusal)
+pub(super) fn refusal(
+    projects: &[api::Project<'_>],
+    declared: &[Vec<dependencies::Dependency>],
+) -> Option<Refusal> {
+    let active: BTreeMap<_, _> = projects
+        .iter()
+        .map(|project| (project.bundle.manifest.id.as_str(), project))
+        .collect();
+    for (project, deps) in projects.iter().zip(declared) {
+        if let Some(reason) = project_refusal(project) {
+            return Some(reason);
+        }
+        let mod_id = &project.bundle.manifest.id;
+        for dependency in deps {
+            if dependency.features.is_empty() && dependency.default_features {
+                continue;
+            }
+            let Some(&library) = active.get(dependency.id.as_str()) else {
+                // Link resolution handles missing libraries, including absent optional ones.
+                continue;
+            };
+            if changes_game(library).is_some() {
+                return Some(Refusal::LibraryFeatures {
+                    mod_id: mod_id.clone(),
+                    library: dependency.id.clone(),
+                });
+            }
+            for feature in &dependency.features {
+                if !offers_feature(library, feature) {
+                    return Some(Refusal::UnknownFeature {
+                        mod_id: mod_id.clone(),
+                        library: dependency.id.clone(),
+                        feature: feature.clone(),
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
+fn cargo_features<'a>(project: &'a api::Project<'_>) -> Option<&'a toml::Table> {
+    project
+        .cargo
+        .get("features")
+        .and_then(toml::Value::as_table)
+}
+
+fn feature_entries<'a>(project: &'a api::Project<'_>) -> impl Iterator<Item = &'a str> {
+    cargo_features(project)
+        .into_iter()
+        .flat_map(toml::Table::values)
+        .filter_map(toml::Value::as_array)
+        .flatten()
+        .filter_map(toml::Value::as_str)
+}
+
+fn sdk_package(key: &str, value: &toml::Value) -> bool {
+    let package = value
+        .get("package")
+        .and_then(toml::Value::as_str)
+        .unwrap_or(key);
+    api::PACKAGES.iter().any(|(name, _)| *name == package)
+}
+
+fn offers_feature(project: &api::Project<'_>, feature: &str) -> bool {
+    if cargo_features(project).is_some_and(|features| features.contains_key(feature)) {
+        return true;
+    }
+    // Cargo exposes optional dependencies as implicit features unless named with dep:.
+    let optional = project.dependency_tables().any(|(_, deps)| {
+        deps.get(feature).is_some_and(|value| {
+            !sdk_package(feature, value)
+                && value.get("optional").and_then(toml::Value::as_bool) == Some(true)
+        })
+    });
+    optional && !feature_entries(project).any(|entry| entry.strip_prefix("dep:") == Some(feature))
 }
 
 /// Why `project` alone can't build against the prebuilt game, or `None` when it can.
@@ -91,30 +189,32 @@ pub(super) fn project_refusal(project: &api::Project<'_>) -> Option<Refusal> {
         if has_script {
             return Some(Refusal::BuildScript { mod_id: mod_id() });
         }
-        if cargo
-            .get("features")
-            .and_then(toml::Value::as_table)
-            .is_some_and(|t| !t.is_empty())
+        if changes_game(project).is_some()
+            && cargo_features(project).is_some_and(|features| !features.is_empty())
         {
             return Some(Refusal::Features { mod_id: mod_id() });
         }
-        for (_, dependencies) in project.dependency_tables() {
-            for (key, value) in dependencies {
-                let krate = value
-                    .get("package")
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or(key);
-                if !api::PACKAGES.iter().any(|(package, _)| *package == krate) {
-                    continue;
-                }
-                let own_features = value
-                    .get("features")
-                    .and_then(toml::Value::as_array)
-                    .is_some_and(|f| !f.is_empty())
-                    || value.get("default-features").and_then(toml::Value::as_bool) == Some(false);
-                if own_features {
-                    return Some(Refusal::Features { mod_id: mod_id() });
-                }
+        for (key, value) in all_dependencies(cargo) {
+            if !sdk_package(key, value) {
+                continue;
+            }
+            let own_features = value
+                .get("features")
+                .and_then(toml::Value::as_array)
+                .is_some_and(|f| !f.is_empty())
+                || value.get("default-features").and_then(toml::Value::as_bool) == Some(false);
+            let mentions_sdk = feature_entries(project).any(|entry| {
+                entry.strip_prefix("dep:") == Some(key.as_str())
+                    || entry
+                        .split_once('/')
+                        .is_some_and(|(alias, _)| alias.trim_end_matches('?') == key)
+                    || (entry == key
+                        && value.get("optional").and_then(toml::Value::as_bool) == Some(true)
+                        && !cargo_features(project)
+                            .is_some_and(|features| features.contains_key(key)))
+            });
+            if own_features || mentions_sdk {
+                return Some(Refusal::Features { mod_id: mod_id() });
             }
         }
         None
@@ -578,7 +678,11 @@ pub(super) enum Route {
 impl Route {
     /// The route of the set `projects`: the strongest one any of its mods needs.
     pub(super) fn of(projects: &[api::Project<'_>]) -> Self {
-        if projects.iter().any(registry_dependency) {
+        // Cargo unifies feature requests from all consumers and evaluates feature definitions.
+        if projects.iter().any(|project| {
+            registry_dependency(project)
+                || cargo_features(project).is_some_and(|features| !features.is_empty())
+        }) {
             Self::Registry
         } else if projects
             .iter()
@@ -1512,7 +1616,7 @@ mod tests {
         )
         .unwrap();
         let bundle = super::super::bundle_in(&dir).unwrap().unwrap();
-        refusal(&[api::Project::read(&bundle).unwrap()])
+        project_refusal(&api::Project::read(&bundle).unwrap())
     }
 
     #[test]
@@ -1652,7 +1756,11 @@ mod tests {
                 Refusal::Features { mod_id: id() },
             ),
             (
-                "[dependencies]\nhorizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}\n[features]\nextra=[]",
+                "[dependencies]\nhorizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}\n[features]\nextra=['horizon-mod-api/testing']",
+                Refusal::Features { mod_id: id() },
+            ),
+            (
+                "[target.'cfg(unix)'.dev-dependencies]\napi={package='horizon-mod-api',path='.horizon/sdk/api/crates/horizon-mod-api',default-features=false}\n[dependencies]\nhorizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}",
                 Refusal::Features { mod_id: id() },
             ),
             (
@@ -1662,6 +1770,77 @@ mod tests {
         ] {
             assert_eq!(refusal_of(cargo), Some(reason), "{cargo}");
         }
+    }
+
+    #[test]
+    fn native_library_features_choose_cargo_and_refuse_unknown_names() {
+        use horizon_platform::mod_package::manifest::{Side, MANIFEST};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let physics = scratch.path().join("physics");
+        let consumer = scratch.path().join("consumer");
+        for (dir, id, features) in [
+            (
+                &physics,
+                "physics",
+                "[features]\ndefault=['std']\nstd=[]\nsimd=[]\n",
+            ),
+            (&consumer, "consumer", ""),
+        ] {
+            super::super::tests::write_bundle(dir, id, "");
+            fs::write(
+                dir.join("Cargo.toml"),
+                format!("[package]\nname='{id}'\nversion='1.0.0'\n[dependencies]\nhorizon-mod-api={{path='.horizon/sdk/api/crates/horizon-mod-api'}}\n{features}"),
+            )
+            .unwrap();
+        }
+        let manifest = consumer.join(MANIFEST);
+        let base = fs::read_to_string(&manifest).unwrap();
+        let declare = |feature| {
+            fs::write(
+                &manifest,
+                format!(
+                    "{base}\n[dependencies]\nphysics={{version='*', features=['{feature}']}}\n"
+                ),
+            )
+            .unwrap();
+        };
+        let mut library = super::super::bundle_in(&physics).unwrap().unwrap();
+        for feature in ["simd", "default", "missing-simd"] {
+            declare(feature);
+            let user = super::super::bundle_in(&consumer).unwrap().unwrap();
+            let projects = [
+                api::Project::read(&library).unwrap(),
+                api::Project::read(&user).unwrap(),
+            ];
+            let declared = projects.each_ref().map(|project| {
+                dependencies::from_manifest(&project.bundle.manifest.dependencies, Side::Client)
+            });
+            let reason = refusal(&projects, &declared);
+            if feature == "missing-simd" {
+                let error = reason.unwrap().to_string();
+                for part in ["consumer", "physics", "missing-simd"] {
+                    assert!(error.contains(part), "{error}");
+                }
+            } else {
+                assert_eq!(reason, None);
+                assert_eq!(Route::of(&projects), Route::Registry);
+            }
+        }
+        declare("simd");
+        library
+            .manifest
+            .internals
+            .push(horizon_platform::mod_package::manifest::Internal {
+                path: "horizon_client::Game".into(),
+                kind: None,
+                hash: None,
+            });
+        let project = api::Project::read(&library).unwrap();
+        assert!(matches!(
+            project_refusal(&project),
+            Some(Refusal::Features { .. })
+        ));
     }
 
     #[test]

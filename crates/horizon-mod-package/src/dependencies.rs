@@ -118,6 +118,8 @@ pub struct Dependency {
     pub id: String,
     pub requirement: VersionReq,
     pub optional: bool,
+    pub features: Vec<String>,
+    pub default_features: bool,
     pub side: Side,
     pub reason: Option<String>,
     pub url: Option<String>,
@@ -139,6 +141,8 @@ pub fn from_manifest(
                 id: id.clone(),
                 requirement: details.version,
                 optional: details.optional,
+                features: details.features,
+                default_features: details.default_features.unwrap_or(true),
                 side: details.side,
                 reason: details.reason,
                 url: details.url,
@@ -584,6 +588,19 @@ pub fn rewrite(
             entry.insert("package".into(), package.into());
             if target.dependency.optional {
                 entry.insert("optional".into(), true.into());
+            }
+            if !target.dependency.default_features {
+                entry.insert("default-features".into(), false.into());
+            }
+            if !target.dependency.features.is_empty() {
+                let features = target
+                    .dependency
+                    .features
+                    .iter()
+                    .cloned()
+                    .map(toml::Value::String)
+                    .collect();
+                entry.insert("features".into(), toml::Value::Array(features));
             }
             dependencies.insert(id.clone(), toml::Value::Table(entry));
         } else if !target.dependency.optional {

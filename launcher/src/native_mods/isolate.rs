@@ -178,6 +178,8 @@ mod tests {
             id: id.into(),
             requirement: semver::VersionReq::STAR,
             optional,
+            features: Vec::new(),
+            default_features: true,
             side: horizon_platform::mod_package::manifest::Side::Both,
             reason: None,
             url: None,

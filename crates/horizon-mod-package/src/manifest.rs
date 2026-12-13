@@ -168,6 +168,12 @@ pub struct DependencyDetails {
     pub version: semver::VersionReq,
     #[serde(default)]
     pub optional: bool,
+    /// Additional Cargo features requested from a native library dependency.
+    #[serde(default)]
+    pub features: Vec<String>,
+    /// Cargo enables the library's default features unless explicitly disabled.
+    #[serde(default, rename = "default-features")]
+    pub default_features: Option<bool>,
     /// The installation on which this dependency declaration applies.
     #[serde(default = "both_sides")]
     pub side: Side,
@@ -189,6 +195,8 @@ impl Dependency {
             Self::Version(version) => DependencyDetails {
                 version: version.clone(),
                 optional: false,
+                features: Vec::new(),
+                default_features: None,
                 side: Side::Both,
                 reason: None,
                 url: None,
@@ -484,6 +492,16 @@ impl Manifest {
             let details = dependency.details();
             (id, details.reason, details.url)
         });
+        if m.native.is_none()
+            && let Some((id, _)) = m.dependencies.iter().find(|(_, dependency)| {
+                matches!(dependency, Dependency::Detailed(details)
+                        if !details.features.is_empty() || details.default_features.is_some())
+            })
+        {
+            return Err(format!(
+                "{MANIFEST}: Cargo features for {id} need a [native] mod"
+            ));
+        }
         for (id, reason, url) in rule_notes.chain(dependency_notes) {
             if reason.as_ref().is_some_and(|reason| reason.len() > 512) {
                 return Err(format!("{MANIFEST}: rule for {id}: reason over 512 bytes"));

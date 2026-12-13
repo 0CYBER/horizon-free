@@ -5,7 +5,7 @@ use crate::{
     rust_toolchain::Toolchain,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -24,6 +24,45 @@ fn sibling_link_args() -> Vec<String> {
         Vec::new()
     }
 }
+
+/// Cargo sees every mod as a direct dependency of the wrapper so it builds all of their dylibs.
+/// A synthetic wrapper edge must not enable defaults another mod explicitly disabled. Cargo
+/// still enables them if any real consumer requests them.
+fn library_default_opt_outs(declared: &[Vec<dependencies::Dependency>]) -> BTreeSet<&str> {
+    declared
+        .iter()
+        .flatten()
+        .filter(|dep| !dep.default_features)
+        .map(|dep| dep.id.as_str())
+        .collect()
+}
+
+fn wrapper_edge(
+    relative: &str,
+    package: &str,
+    enabled: Vec<String>,
+    default_features: bool,
+) -> toml::Table {
+    let mut edge = toml::toml! { path = (relative) package = (package) };
+    if !enabled.is_empty() {
+        edge.insert(
+            "features".into(),
+            enabled
+                .into_iter()
+                .map(toml::Value::String)
+                .collect::<Vec<_>>()
+                .into(),
+        );
+    }
+    if !default_features {
+        edge.insert("default-features".into(), false.into());
+    }
+    edge
+}
+
+// Each mod's wrapper or dependency edge controls its feature selection. Workspace roots
+// must not implicitly enable defaults, including for libraries whose consumers opted out.
+const WORKSPACE_SELECTION: [&str; 2] = ["--workspace", "--no-default-features"];
 
 /// Keep mod registration in the individual DLLs, but let rustc load one copy of the
 /// registry crates they share. The provider has no hooks or function replacements.
@@ -230,6 +269,7 @@ pub(super) fn compile(
     let mut bindings = BTreeMap::new();
     let mut members = Vec::new();
     let mut wrapper_deps = toml::Table::new();
+    let opt_outs = library_default_opt_outs(declared);
     let deps = game.join("deps");
     let packages: BTreeMap<_, _> = projects
         .iter()
@@ -299,18 +339,12 @@ pub(super) fn compile(
                     .collect();
                 let enabled = dependencies::rewrite(id, &mut manifest, &targets)
                     .map_err(|e| e.to_string())?;
-                let mut dependency =
-                    toml::toml! { path = (relative.clone()) package = (project.package.clone()) };
-                if !enabled.is_empty() {
-                    dependency.insert(
-                        "features".into(),
-                        enabled
-                            .into_iter()
-                            .map(toml::Value::String)
-                            .collect::<Vec<_>>()
-                            .into(),
-                    );
-                }
+                let dependency = wrapper_edge(
+                    &relative,
+                    &project.package,
+                    enabled,
+                    !opt_outs.contains(id.as_str()),
+                );
                 wrapper_deps.insert(format!("mod_{position}"), dependency.into());
                 let lib = manifest
                     .entry("lib")
@@ -596,8 +630,8 @@ pub(super) fn compile(
     }
     let mut command = super::cargo(rust, out, "build");
     command
+        .args(WORKSPACE_SELECTION)
         .args([
-            "--workspace",
             "--lib",
             "--offline",
             "--locked",
@@ -808,6 +842,107 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn native_library_features_resolve_cargo_edges_with_unified_defaults() {
+        use horizon_platform::mod_package::manifest::{Manifest, Side};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let write_package = |id: &str, cargo: &toml::Table| {
+            let dir = root.join(id);
+            fs::create_dir_all(dir.join("src")).unwrap();
+            fs::write(dir.join("src/lib.rs"), "").unwrap();
+            fs::write(dir.join("Cargo.toml"), cargo.to_string()).unwrap();
+        };
+        write_package(
+            "physics",
+            &toml::toml! {
+                [package] name = "physics" version = "1.0.0" edition = "2024"
+                [features] default = ["std"] std = [] simd = ["math"] math = [] parallel = []
+            },
+        );
+        for (second_consumer, expected) in [
+            (false, &["math", "simd"][..]),
+            (true, &["default", "math", "parallel", "simd", "std"][..]),
+        ] {
+            let mut declared = Vec::new();
+            let mut edges = toml::Table::new();
+            for (id, fields) in [
+                ("consumer", "features=['simd'], default-features=false"),
+                ("another", "features=['parallel']"),
+            ]
+            .into_iter()
+            .take(if second_consumer { 2 } else { 1 })
+            {
+                let source = format!(
+                    "id='{id}'\nname='{id}'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n[dependencies]\nphysics={{version='^1', {fields}}}\n[native]\ngame='26.3'\nhorizon='{}'\nmixins='{}'\n",
+                    "a".repeat(40),
+                    "b".repeat(40),
+                );
+                let manifest = Manifest::parse(&source).unwrap();
+                let deps = dependencies::from_manifest(&manifest.dependencies, Side::Client);
+                let mut cargo = toml::toml! {
+                    [package] name = (id) version = "1.0.0" edition = "2024"
+                };
+                dependencies::rewrite(
+                    id,
+                    &mut cargo,
+                    &[dependencies::Package {
+                        dependency: &deps[0],
+                        package: Some("physics"),
+                    }],
+                )
+                .unwrap();
+                write_package(id, &cargo);
+                edges.insert(id.into(), wrapper_edge(id, id, Vec::new(), true).into());
+                declared.push(deps);
+            }
+            let defaults = library_default_opt_outs(&declared);
+            edges.insert(
+                "physics".into(),
+                wrapper_edge(
+                    "physics",
+                    "physics",
+                    Vec::new(),
+                    !defaults.contains("physics"),
+                )
+                .into(),
+            );
+            let mut cargo = toml::toml! {
+                [package] name = "wrapper" version = "1.0.0" edition = "2024"
+                [workspace] resolver = "2"
+            };
+            cargo.insert("dependencies".into(), edges.into());
+            write_package("", &cargo);
+
+            let output = std::process::Command::new(env!("CARGO"))
+                .args(["tree", "--offline"])
+                .args(WORKSPACE_SELECTION)
+                .args([
+                    "--edges",
+                    "normal",
+                    "--prefix",
+                    "none",
+                    "--format",
+                    "{lib}|{f}",
+                ])
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let tree = String::from_utf8(output.stdout).unwrap();
+            let features = tree
+                .lines()
+                .find_map(|line| line.strip_prefix("physics|"))
+                .unwrap();
+            assert_eq!(features.split(',').collect::<Vec<_>>(), expected, "{tree}");
+        }
+    }
 
     #[test]
     #[ignore = "daily"]
