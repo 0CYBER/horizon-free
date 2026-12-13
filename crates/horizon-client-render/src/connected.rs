@@ -142,12 +142,14 @@ impl ConnectedTextures {
     }
 
     /// Loaded rules with their tiles inserted into `sprites` (before it finishes).
-    /// `face_layer` answers a block state's sprite on a side, for rules that connect by tile.
+    /// `is_pane` answers whether a block state belongs to the bars/pane class (`IronBarsBlock`),
+    /// and `face_layer` answers a block state's sprite on a side, for rules that connect by tile.
     pub fn load(
         _root: &ResourceSource,
         mut rules: Vec<Rule>,
         registry: &BlockRegistry,
         sprites: &mut Sprites,
+        is_pane: impl Fn(BlockStateId) -> bool,
         mut face_layer: impl FnMut(BlockStateId, Face) -> Option<u32>,
     ) -> Self {
         // Rules with a custom name load no tiles: section meshes see no block entity.
@@ -210,7 +212,13 @@ impl ConnectedTextures {
                 .state(BlockStateId(id))
                 .map(|s| (s.name.as_str(), &s.properties))
         });
-        let mut out = Self::build(loaded, states, |name| sprites.layers.get(name).copied());
+        let mut out = Self::build(
+            loaded,
+            states,
+            |name| sprites.layers.get(name).copied(),
+            is_pane,
+            &mut face_layer,
+        );
         if out
             .rules
             .iter()
@@ -223,32 +231,19 @@ impl ConnectedTextures {
                 })
                 .collect();
         }
-        // Panes whose sprites tile rules name (`matchTiles=glass`) are connected too, by a rule
-        // that can draw on them: here, one naming no block (a rule naming the pane is in its
-        // own list already).
-        for id in (0..out.states.len()).filter(|_| !out.by_layer.is_empty()) {
-            let pane = registry
-                .state(BlockStateId(id as u32))
-                .is_some_and(|s| s.name.ends_with("glass_pane"));
-            if pane && !out.states[id].has_rules {
-                out.states[id].has_rules = Face::ALL.into_iter().any(|f| {
-                    face_layer(BlockStateId(id as u32), f).is_some_and(|l| {
-                        out.list(&out.by_layer, l as usize)
-                            .iter()
-                            .any(|&i| out.rules[usize::from(i)].rule.match_blocks.is_empty())
-                    })
-                });
-            }
-        }
         out
     }
 
     /// The lookups for `rules` (already ordered) over every block state (`None` for an id the
-    /// registry skips), `layer` answering a sprite name's layer.
+    /// registry skips), `layer` answering a sprite name's layer, `is_pane` answering whether a
+    /// block state belongs to the bars/pane class (`IronBarsBlock`), and `face_layer` answering a
+    /// block state's sprite on a side.
     fn build<'a>(
         rules: Vec<LoadedRule>,
         states: impl Iterator<Item = Option<(&'a str, &'a BlockProperties)>>,
         layer: impl Fn(&str) -> Option<u32>,
+        is_pane: impl Fn(BlockStateId) -> bool,
+        mut face_layer: impl FnMut(BlockStateId, Face) -> Option<u32>,
     ) -> Self {
         let mut out = Self {
             rules,
@@ -377,7 +372,7 @@ impl ConnectedTextures {
             })
             .collect();
         let mut list = Vec::new();
-        for state in states {
+        for (id, state) in states.into_iter().enumerate() {
             let Some((name, props)) = state else {
                 out.by_state.push((0, 0));
                 out.states.push(StateInfo::default());
@@ -411,7 +406,21 @@ impl ConnectedTextures {
                         .filter(|&&i| out.rules[usize::from(i)].rule.matches_block(name, prop)),
                 );
             }
-            out.states.last_mut().expect("pushed above").has_rules = !list.is_empty();
+            let state_id = BlockStateId(id as u32);
+            let mut has_rules = !list.is_empty();
+            // Panes whose sprites tile rules name (`matchTiles=glass`) are connected too, by a
+            // rule that can draw on them: here, one naming no block (a rule naming the pane is
+            // in its own list already).
+            if !has_rules && !out.by_layer.is_empty() && is_pane(state_id) {
+                has_rules = Face::ALL.into_iter().any(|f| {
+                    face_layer(state_id, f).is_some_and(|l| {
+                        out.list(&out.by_layer, l as usize)
+                            .iter()
+                            .any(|&i| out.rules[usize::from(i)].rule.match_blocks.is_empty())
+                    })
+                });
+            }
+            out.states.last_mut().expect("pushed above").has_rules = has_rules;
             let range = push_list(&mut out.lists, &list);
             out.by_state.push(range);
         }
@@ -795,6 +804,8 @@ mod tests {
                 | "assets/minecraft/optifine/ctm/aaa/1.png" => Some(3000),
                 _ => None,
             },
+            |_| false,
+            |_, _| None,
         )
     }
 
@@ -1394,6 +1405,8 @@ mod tests {
             )]),
             states.iter().map(|(n, p)| Some((*n, p))),
             |_| None,
+            |_| true,
+            |_, _| None,
         );
         let (post, north, east) = ([0.5, 0.5], [0.5, 0.2], [0.8, 0.5]);
         assert!(ctm.stacked_pane_hides(0, 1, post));
@@ -1408,6 +1421,34 @@ mod tests {
         // Another block, or a pane without rules, hides nothing.
         assert!(!ctm.stacked_pane_hides(1, 2, post));
         assert!(!ctm.stacked_pane_hides(3, 3, post));
+    }
+
+    #[test]
+    fn tile_rules_recognise_panes_by_class_not_name() {
+        let north: BlockProperties = [("north".into(), "true".into())].into_iter().collect();
+        // 0..=1: mod pane (`IronBarsBlock`), 2..=3: iron bars (`IronBarsBlock`),
+        // 4..=5: `*_glass_pane` name without `IronBarsBlock`.
+        let names = [
+            "mod:crystal_pane",
+            "mod:crystal_pane",
+            "minecraft:iron_bars",
+            "minecraft:iron_bars",
+            "mod:fake_glass_pane",
+            "mod:fake_glass_pane",
+        ];
+        let ctm = ConnectedTextures::build(
+            rules(&[(
+                "tile.properties",
+                "matchTiles=crystal\nmethod=ctm\ntiles=0-46",
+            )]),
+            names.iter().map(|n| Some((*n, &north))),
+            |name| (name == "minecraft:block/crystal").then_some(5),
+            |id| matches!(id.0, 0..=3),
+            |_, _| Some(5),
+        );
+        assert!(ctm.stacked_pane_hides(0, 1, [0.5, 0.5]));
+        assert!(ctm.stacked_pane_hides(2, 3, [0.5, 0.5]));
+        assert!(!ctm.stacked_pane_hides(4, 5, [0.5, 0.5]));
     }
 
     #[test]

@@ -975,18 +975,14 @@ mod tests {
             &mut sprites,
             &mut catalog,
         );
-        assert!(
-            catalog.collect(BlockStateId(0), BlockPos::new(0, 0, 0))?[0]
-                .1
-                .faces[0]
-                .fusion
-                .is_some()
-        );
+        let first = &catalog.collect(BlockStateId(0), BlockPos::new(0, 0, 0))?[0];
+        assert!(first.1.faces[0].fusion.is_some());
         let connected = crate::connected::ConnectedTextures::load(
             root.source(),
             horizon_optifine::ctm::load(root.source()),
             &registry,
             &mut sprites,
+            |_| false,
             |_, _| Some(base),
         );
         assert!(!connected.is_empty());
