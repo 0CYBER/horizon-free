@@ -1,0 +1,1 @@
+horizon-client-lib mobs::ai::burn_and_rose_tests::a_burning_mob_loaded_into_lava_takes_on_fire_damage_on_its_first_tick lib daily resources

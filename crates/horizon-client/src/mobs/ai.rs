@@ -2301,7 +2301,10 @@ fn base_tick(
         if m.kind.flags.fire_immune {
             m.fire_ticks = 0;
         } else {
-            if m.fire_ticks % 20 == 0 && !m.fluids.in_lava {
+            // `Entity.isInLava` is false on the first tick (`!firstTick && ...`),
+            // and `firstTick` clears below, after this check: a mob loaded
+            // burning into lava takes this hit on tick 1 only.
+            if m.fire_ticks % 20 == 0 && (m.first_tick || !m.fluids.in_lava) {
                 m.damage(level, 1.0, Damage::of(DamageKind::OnFire));
                 // Entity.baseTick's hurt teleports before later contact is
                 // checked, so the old spot's fire cannot ignite the landing.
@@ -7050,6 +7053,57 @@ mod burn_and_rose_tests {
                 }
                 assert_eq!(m.health, start - 8.0, "second hit on tick 11");
                 assert_eq!(m.fire_ticks, 300);
+            },
+        );
+        assert!(ran, "the vanilla test resources must be available");
+    }
+
+    /// `Entity.baseTick`: `isInLava()` is false while `firstTick` holds, so a
+    /// mob loaded burning (Fire a multiple of 20) into lava takes the 1-point
+    /// on-fire hit on its first tick; the lava contact after it then lands
+    /// only the excess over that hit (4 - 1) inside the hurt cooldown. From
+    /// the second tick the periodic hit is suppressed in lava again.
+    #[test]
+    #[ignore = "daily"]
+    fn a_burning_mob_loaded_into_lava_takes_on_fire_damage_on_its_first_tick() {
+        let mut test_level = crate::health::TestLevel::new(0);
+        let level = &mut test_level.level();
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            build_with("minecraft:lava"),
+            |w, types| {
+                let mut m = golem(types);
+                assert!(m.first_tick);
+                m.fire_ticks = 20;
+                let mut events = Vec::new();
+                let start = m.health;
+                base_tick(&mut m, w, level, &mut events);
+                let hits: Vec<(DamageKind, f32)> = m
+                    .combat
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.source.kind, entry.damage))
+                    .collect();
+                assert_eq!(
+                    hits,
+                    [(DamageKind::OnFire, 1.0), (DamageKind::Lava, 3.0)],
+                    "tick 1: on-fire hit, then lava's excess"
+                );
+                assert_eq!(
+                    m.health,
+                    start - 4.0,
+                    "one plus the excess is the lava hit's 4"
+                );
+                assert_eq!(
+                    m.fire_ticks, 300,
+                    "lava contact re-ignites to the full time"
+                );
+                assert!(!m.first_tick);
+                // Second tick: in lava for good now, so no periodic hit, and
+                // the lava hit is refused inside the first tick's cooldown.
+                base_tick(&mut m, w, level, &mut events);
+                assert_eq!(m.combat.entries.len(), 2, "no new hit on tick 2");
+                assert_eq!(m.health, start - 4.0);
             },
         );
         assert!(ran, "the vanilla test resources must be available");
