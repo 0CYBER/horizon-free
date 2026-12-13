@@ -37,7 +37,6 @@ pub struct Ticks {
     /// (`PistonMovingBlockEntity.tick`'s `moveCollidedEntities` call). The
     /// caller moves entities by these; `Ticks` has no entities of its own.
     pub piston_pushes: Vec<(BlockPos, super::pistons::MovingPiston, f32)>,
-    pub(crate) next_block_entity_id: u64,
     /// `ServerLevel.blockEvents`, run by `Behaviours::run_block_events`.
     /// Changed only through [`Ticks::queue_block_event`], [`Ticks::pop_block_event`]
     /// and [`Ticks::retain_block_events`], which keep `block_event_keys` in step.
@@ -90,7 +89,6 @@ impl Ticks {
             moving_pistons: Vec::new(),
             moving_piston_ids: FxHashMap::default(),
             piston_pushes: Vec::new(),
-            next_block_entity_id: 0,
             block_events: Default::default(),
             block_event_keys: Default::default(),
             handling_tick: 0,
@@ -180,8 +178,9 @@ impl Ticks {
         mut piston: super::pistons::MovingPiston,
     ) {
         self.take_moving_piston(pos);
-        self.next_block_entity_id += 1;
-        piston.id = self.next_block_entity_id;
+        // The shared ticker sequence: the id also orders this ticker against
+        // the other block entities' tickers in `Level.blockEntityTickers`.
+        piston.id = horizon_core::ticker_seq::next();
         self.moving_pistons.push((pos, piston));
         self.moving_piston_ids.insert(pos, piston.id);
     }
@@ -488,5 +487,24 @@ mod tests {
         let id = ticks.moving_pistons[scan(&ticks, at(2)).unwrap()].1.id;
         assert!(ticks.moving_piston_has(at(2), id));
         assert!(!ticks.moving_piston_has(at(2), id + 1));
+    }
+
+    /// A moving piston's id comes from the shared ticker sequence, so it
+    /// orders against ticker requests made between two pistons' starts,
+    /// across `Ticks` stores too.
+    #[test]
+    fn moving_piston_ids_rise_across_stores() {
+        let mut first = Ticks::default();
+        let mut second = Ticks::default();
+        first.load_moving_piston(at(1), piston(0.0));
+        let between = horizon_core::ticker_seq::next();
+        second.load_moving_piston(at(2), piston(0.0));
+        first.load_moving_piston(at(3), piston(0.0));
+        let ids = [
+            first.moving_pistons[0].1.id,
+            second.moving_pistons[0].1.id,
+            first.moving_pistons[1].1.id,
+        ];
+        assert!(ids[0] > 0 && ids[0] < between && between < ids[1] && ids[1] < ids[2]);
     }
 }

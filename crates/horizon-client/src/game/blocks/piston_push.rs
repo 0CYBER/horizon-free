@@ -34,6 +34,17 @@ use horizon_world::{
 /// `moveCollidedEntities` runs at (before the tick stores it).
 pub(super) type Push = (BlockPos, MovingPiston, f32);
 
+/// What the tick's piston pushes keep from one piston to the next: how far
+/// they have moved each entity on each axis (`Entity.pistonDeltas`), and the
+/// vehicles a cactus pricked on the way, hurt once the pushes end. Split
+/// pushes (a geyser launching between two runs of pistons, in ticker order)
+/// carry it across the runs.
+#[derive(Default)]
+pub(super) struct PistonDeltas {
+    moves: std::collections::HashMap<MoveWho, PistonMovement>,
+    pricked: Vec<u32>,
+}
+
 /// What one shulker box asks for this tick (`moveCollidedEntities`): where it
 /// is, its facing as a 3D data value, and the lid box it swept
 /// (`Shulker.getProgressDeltaAabb`).
@@ -107,8 +118,24 @@ impl Game<'_> {
         if pushes.is_empty() {
             return;
         }
-        let mut accumulators = std::collections::HashMap::new();
-        let mut pricked = Vec::new();
+        let mut deltas = PistonDeltas::default();
+        self.push_piston_entities_in(pushes, &mut deltas);
+        self.end_piston_pushes(deltas);
+    }
+
+    /// [`Self::push_piston_entities`] for a part of the tick's pistons: the
+    /// limit on how far one tick's pistons move an entity
+    /// (`Entity.limitPistonMovement`) and the vehicles a cactus pricked carry
+    /// over in `deltas` between the parts; [`Self::end_piston_pushes`] ends
+    /// the tick's pushes.
+    pub(super) fn push_piston_entities_in(&mut self, pushes: Vec<Push>, deltas: &mut PistonDeltas) {
+        if pushes.is_empty() {
+            return;
+        }
+        let PistonDeltas {
+            moves: accumulators,
+            pricked,
+        } = deltas;
         // Where each moving piston first sits in both lists, so a clock of a
         // thousand pistons doesn't scan them a thousand times a tick.
         let mut index = PistonIndex::default();
@@ -122,10 +149,15 @@ impl Game<'_> {
         let targets = self.piston_push_targets(&pushes, &steps);
         for push in pushes {
             let pos = push.0;
-            self.push_for_piston(push, &targets, &steps, &mut accumulators, &mut pricked);
+            self.push_for_piston(push, &targets, &steps, accumulators, pricked);
             self.advance_piston_collision(pos, &index);
         }
-        self.hurt_cactus_pricked_vehicles(pricked);
+    }
+
+    /// After the tick's last pushes: the vehicles a cactus pricked on the way
+    /// are hurt.
+    pub(super) fn end_piston_pushes(&mut self, deltas: PistonDeltas) {
+        self.hurt_cactus_pricked_vehicles(deltas.pricked);
     }
 
     /// `moveEntityByPiston`'s `applyEffectsFromBlocks` for a boat or a
@@ -1822,6 +1854,118 @@ mod order_tests {
             assert_eq!(game.tnts[0].velocity.y.to_bits(), final_vy.to_bits());
             assert!(game.tnts[0].on_ground);
         }
+    }
+
+    /// A continuous geyser and a moving piston pushing the same primed TNT
+    /// out of a cobweb (#14624): vanilla ticks both from
+    /// `Level.blockEntityTickers` in the order they joined it. The geyser
+    /// here joined at its placement, before the piston started, so its 0.2
+    /// lands first and the piston's push wipes the TNT's motion out (a
+    /// pending cobweb stuck multiplier: `Entity.move` starts a stuck entity
+    /// from rest); with no piston the 0.2 stands. A geyser placed after the
+    /// piston started joined after it, so its 0.2 stands after the push.
+    #[test]
+    #[ignore = "daily"]
+    fn a_geysers_push_is_wiped_by_a_piston_that_joined_after_it() {
+        super::h255_mob_piston_ground_tests::with_game(|game| {
+            for cmd in [
+                "setblock 5 199 5 minecraft:lava",
+                "setblock 5 200 5 minecraft:potent_sulfur[potent_sulfur_state=continuous]",
+                "setblock 5 201 5 minecraft:water",
+                "setblock 5 202 5 minecraft:cobweb",
+                "summon tnt 6.2 202 5.5 {fuse:200,Motion:[0.0d,0.0d,0.0d]}",
+            ] {
+                assert!(game.run_command(cmd), "{cmd}");
+            }
+            assert!(
+                game.world
+                    .block_entities
+                    .listed(horizon_client::block_entities::Listed::PotentSulfur)
+                    .next()
+                    .is_some(),
+                "the geyser has a block entity"
+            );
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            let start = Vec3::new(6.2, 202.0, 5.5);
+            let reset_tnt = |game: &mut Game<'_>| {
+                game.tnts[0].position = start;
+                game.tnts[0].velocity = Vec3::ZERO;
+                // The stuck multiplier its cobweb contact leaves for the
+                // next move, as the tick's entity pass before these left it.
+                game.tnts[0].stuck = horizon_client::falling_block::web_multiplier();
+            };
+            let tick_both = |game: &mut Game<'_>| {
+                game.world.game_time += 1;
+                game.tick_moving_pistons().unwrap();
+                game.tick_block_entities().unwrap();
+            };
+
+            // Control: no piston, the geyser's 0.2 stands.
+            reset_tnt(game);
+            tick_both(game);
+            assert_eq!(
+                game.tnts[0].velocity.y,
+                f64::from(0.2f32),
+                "control: the geyser launches the TNT"
+            );
+            assert_eq!(game.tnts[0].position, start);
+
+            // The geyser joined first: a piston starting after it pushes
+            // after it, and the push wipes the 0.2 out.
+            assert!(game.run_command("setblock 7 202 5 minecraft:moving_piston"));
+            let piston = MovingPiston {
+                moved_state: stone,
+                direction: Direction::West,
+                extending: true,
+                source: false,
+                progress: 0.0,
+                progress_o: 0.0,
+                last_ticked: 0,
+                death_ticks: 0,
+                id: 0,
+            };
+            game.block_ticks
+                .load_moving_piston(BlockPos::new(7, 202, 5), piston);
+            game.sync_moving_pistons();
+            reset_tnt(game);
+            tick_both(game);
+            assert!(
+                game.tnts[0].position.x < start.x - 0.05,
+                "the piston pushed the TNT: {:?}",
+                game.tnts[0].position
+            );
+            assert_eq!(
+                game.tnts[0].velocity.y, 0.0,
+                "the piston push after the geyser wipes its 0.2 out"
+            );
+
+            // A geyser placed after the piston started joined after it: the
+            // piston pushes first, then the geyser's 0.2 stands.
+            assert!(game.run_command("setblock 5 200 5 minecraft:air"));
+            game.block_ticks
+                .load_moving_piston(BlockPos::new(7, 202, 5), piston);
+            game.sync_moving_pistons();
+            assert!(game.run_command(
+                "setblock 5 200 5 minecraft:potent_sulfur[potent_sulfur_state=continuous]"
+            ));
+            reset_tnt(game);
+            tick_both(game);
+            assert!(
+                game.tnts[0].position.x < start.x - 0.05,
+                "the piston pushed the TNT: {:?}",
+                game.tnts[0].position
+            );
+            assert_eq!(
+                game.tnts[0].velocity.y,
+                f64::from(0.2f32),
+                "a geyser that joined after the piston launches after its push"
+            );
+        });
     }
 }
 

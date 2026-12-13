@@ -143,11 +143,18 @@ impl Game<'_> {
     /// `PotentSulfurBlock.getTicker` on the server, for the block entity at
     /// `pos`: a wet block gives nausea; a dormant one counts down, then gives
     /// nausea; an erupting one pushes entities, then counts down; a continuous
-    /// one pushes entities. A dry block has no ticker.
-    pub(super) fn tick_potent_sulfur(&mut self, pos: Pos) -> Result<()> {
+    /// one pushes entities. A dry block has no ticker. The push itself may
+    /// already have run among the moving pistons (`launch_potent_sulfur`,
+    /// recorded in `geyser_early_launches`); a block entity pass on its own
+    /// (no moving pistons that tick) still launches here.
+    pub(super) fn tick_potent_sulfur(&mut self, pos: Pos, ticker: (Pos, u32)) -> Result<()> {
         let Some((state, geyser)) = self.potent_sulfur_state(pos) else {
             return Ok(());
         };
+        let launched_early = self
+            .geyser_early_launches
+            .iter()
+            .any(|&(t, time)| t == ticker && time == self.world.game_time);
         match geyser {
             Geyser::Dry => {}
             Geyser::Wet => self.server_nausea_effect_ticker(pos),
@@ -156,12 +163,37 @@ impl Game<'_> {
                 self.server_nausea_effect_ticker(pos);
             }
             Geyser::Erupting => {
-                self.launch_entity_ticker(pos);
+                if !launched_early {
+                    self.launch_entity_ticker(pos);
+                }
                 self.server_waiting_countdown_ticker(pos, state, geyser)?;
             }
-            Geyser::Continuous => self.launch_entity_ticker(pos),
+            Geyser::Continuous => {
+                if !launched_early {
+                    self.launch_entity_ticker(pos);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Whether the geyser at `pos` has the push in its ticker
+    /// (`LAUNCH_ENTITY_TICKER`): erupting or continuous.
+    pub(super) fn launches(&self, pos: Pos) -> bool {
+        matches!(
+            self.potent_sulfur_state(pos),
+            Some((_, Geyser::Erupting | Geyser::Continuous))
+        )
+    }
+
+    /// The push of an erupting or continuous geyser at `pos`
+    /// (`LAUNCH_ENTITY_TICKER`), which `tick_moving_pistons` runs among the
+    /// tick's moving pistons, in join order. Checked again here: a piston
+    /// ticked before it may have changed its state since the pass began.
+    pub(super) fn launch_potent_sulfur(&mut self, pos: Pos) {
+        if self.launches(pos) {
+            self.launch_entity_ticker(pos);
+        }
     }
 
     /// `PotentSulfurBlockEntity.SERVER_NAUSEA_EFFECT_TICKER`: every 10 ticks,
@@ -454,8 +486,10 @@ impl Game<'_> {
     }
 
     /// `PotentSulfurBlockEntity.LAUNCH_ENTITY_TICKER` on the client: the local
-    /// player in the column, unless spectating, flying or riding.
-    fn launch_local_player_ticker(&mut self, pos: Pos) {
+    /// player in the column, unless spectating, flying or riding. Run among
+    /// the moving pistons by `launch_geyser` when the push already ran there
+    /// this tick (stamped in `geyser_early_launches`); otherwise here.
+    pub(super) fn launch_local_player_ticker(&mut self, pos: Pos) {
         let Some(source) = self.potent_sulfur_source(pos) else {
             return;
         };
@@ -523,6 +557,13 @@ impl Game<'_> {
             return;
         };
         let time = self.world.game_time;
+        // The player's push already ran among the moving pistons this tick
+        // (`launch_geyser`, stamped): the plume and sound still tick here,
+        // the push does not run again after the piston pushes.
+        let launched_early = self
+            .geyser_early_launches
+            .iter()
+            .any(|&(t, at)| t.0 == pos && at == time);
         // PotentSulfurBlockEntity.setLevel.
         let eruption_tick = match self.world.block_entities.get_mut(&pos) {
             Some(BlockEntity::PotentSulfur(sulfur)) => {
@@ -561,7 +602,9 @@ impl Game<'_> {
                         self.audio.play_unshared(sound, Some(at), 1.0, 1.0);
                     }
                 }
-                self.launch_local_player_ticker(pos);
+                if !launched_early {
+                    self.launch_local_player_ticker(pos);
+                }
             }
         }
     }

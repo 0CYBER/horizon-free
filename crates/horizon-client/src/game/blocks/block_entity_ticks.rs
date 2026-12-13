@@ -11,6 +11,7 @@ use horizon_client::{
     block_entities::{Pos, Ticking},
     block_entity_anim::Ticker,
     containers::{BlockEntity, FurnaceKind, HOPPER_SLOTS},
+    fast_hash::FxHashSet,
     furnace::{Cooked, FurnaceCooking},
 };
 use horizon_core::position::BlockPos;
@@ -287,6 +288,101 @@ impl Drop for Enclosing<'_, '_> {
 }
 
 impl Game<'_> {
+    /// The ticking-state tables, built once (`BlockEntities::set_states` and
+    /// the mod container, fluid and energy tables beside it). Promotion of
+    /// pending tickers reads them, so a pass that promotes early (the
+    /// geysers among the moving pistons) builds them first too.
+    fn ensure_block_entity_states(&mut self) {
+        if !self.world.block_entities.has_states() {
+            let states = self.ticking_states();
+            self.world.block_entities.set_states(states);
+            let containers = self.native_containers();
+            self.world.block_entities.set_mod_containers(containers);
+            let fluids = self.native_fluid_tables();
+            self.world.block_entities.set_mod_fluids(fluids);
+            let energy = self.native_energy_tables();
+            self.world.block_entities.set_mod_energy(energy);
+        }
+    }
+
+    /// The geysers whose ticker pushes entities this tick
+    /// (`PotentSulfurBlockEntity.LAUNCH_ENTITY_TICKER`: erupting or
+    /// continuous), in ticker join order, each with when its ticker joined
+    /// the list (taken when its slot was requested, carried by
+    /// `awake_block_entity_tickers`). `tick_moving_pistons` runs them
+    /// between the moving pistons by that number, as
+    /// `Level.tickBlockEntities` runs its one list in join order: a geyser
+    /// requested before a piston started pushes before it, one requested
+    /// after it pushes after it.
+    ///
+    /// With no potent sulfur block entity there is nothing to promote or
+    /// scan: the common tick pays one empty-set look. Otherwise the awake
+    /// ticker list is walked once, taking each geyser's join number from
+    /// the list itself: a sleeping geyser is absent from it, and
+    /// `launch_geyser` would skip it asleep anyway.
+    pub(super) fn geyser_launchers(&mut self) -> Vec<((Pos, u32), u64)> {
+        // A native mod build may install a `[[native.loop]]` slot on
+        // `block_entities.tick` that returns `LoopFlow::Skip` or `Stop` for
+        // `TickedKind::PotentSulfur`; keep geyser launches inside that loop so
+        // the published-loop contract is never bypassed.
+        if !self.mods.native.built().is_empty() {
+            return Vec::new();
+        }
+        let pots: FxHashSet<Pos> = self
+            .world
+            .block_entities
+            .listed(horizon_client::block_entities::Listed::PotentSulfur)
+            .map(|(p, _)| *p)
+            .collect();
+        if pots.is_empty() {
+            return Vec::new();
+        }
+        self.ensure_block_entity_states();
+        // Promotion is the start of `Level.tickBlockEntities`, here at the
+        // start of its moving-piston part: pending slots join with the join
+        // number of their request, freed ones leave.
+        let awake = self.world.awake_block_entity_tickers();
+        let mut launchers: Vec<((Pos, u32), u64)> = awake
+            .iter()
+            .copied()
+            .filter(|(pos, _, _)| pots.contains(pos) && self.launches(*pos))
+            .map(|(pos, slot, order)| ((pos, slot), order))
+            .collect();
+        launchers.sort_by_key(|&(_, joined)| joined);
+        launchers
+    }
+
+    /// The push of the geyser in ticker `slot`, unless a tick before it this
+    /// pass removed it (`TickingBlockEntity.isRemoved`), put it to sleep, or
+    /// it stands where block entities do not tick. A push that ran is
+    /// recorded, so the geyser's own block entity tick later in the pass
+    /// does not launch it again. The local player's push is the client half
+    /// of the same ticker: where `tick_block_entities` runs it (the client
+    /// role, as in a singleplayer window simulating its world), it runs
+    /// here under the same stamp, between the pistons, instead of after
+    /// every piston push in `client_tick_potent_sulfur`.
+    pub(super) fn launch_geyser(&mut self, slot: (Pos, u32)) {
+        let pos = slot.0;
+        if self.world.block_entities.is_asleep(&pos)
+            || !self.world.block_entities.is_live(slot)
+            || !self.block_ticking_at(pos.0, pos.2)
+            || !self.border.contains(f64::from(pos.0), f64::from(pos.2))
+            || !self.launches(pos)
+            || (self.native_authoritative()
+                && crate::game::code_block_owners::suppressed(
+                    self.pack.assets.registry,
+                    self.world.block(pos.0, pos.1, pos.2),
+                ))
+        {
+            return;
+        }
+        self.geyser_early_launches.push((slot, self.world.game_time));
+        self.launch_potent_sulfur(pos);
+        if self.options.execution_role.is_client() {
+            self.launch_local_player_ticker(pos);
+        }
+    }
+
     /// The published loop `block_entities.tick` (`published_loops.rs`): with no
     /// `[[native.loop]]` mod its slot is `()`, and a mod build installs its own copy of this
     /// function, with the mods' slots, through its replacement cell.
@@ -326,16 +422,7 @@ impl Game<'_> {
         this.tick_container_reach();
         this.load_entity_types();
         this.ensure_stateful_entity_table();
-        if !this.world.block_entities.has_states() {
-            let states = this.ticking_states();
-            this.world.block_entities.set_states(states);
-            let containers = this.native_containers();
-            this.world.block_entities.set_mod_containers(containers);
-            let fluids = this.native_fluid_tables();
-            this.world.block_entities.set_mod_fluids(fluids);
-            let energy = this.native_energy_tables();
-            this.world.block_entities.set_mod_energy(energy);
-        }
+        this.ensure_block_entity_states();
         // Only lingering cooldowns are dropped; a hopper that ticks checks
         // its own block. Once a second is soon enough for the rest.
         if this.world.game_time % 20 == 0 {
@@ -490,7 +577,7 @@ impl Game<'_> {
                 TickedKind::Campfire => this.tick_campfire(pos)?,
                 TickedKind::Mod => this.tick_mod_block_entity(pos),
                 TickedKind::PotentSulfur => {
-                    this.tick_potent_sulfur(pos)?;
+                    this.tick_potent_sulfur(pos, ticker)?;
                     // A window that simulates the world itself is its own
                     // client; a server's clients tick it on their own.
                     if this.options.execution_role.is_client() {

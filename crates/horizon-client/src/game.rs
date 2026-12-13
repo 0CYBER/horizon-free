@@ -1788,6 +1788,12 @@ struct Game<'a> {
     pickup_columns: Option<machines::StampedItemColumns>,
     /// Where the mobs are, while the block entities tick (potent sulfur gas).
     pass_mobs: Option<potent_sulfur::PassMobs>,
+    /// The potent sulfur tickers whose launch already ran this tick, among
+    /// the moving pistons (`tick_moving_pistons`, in ticker join order), as
+    /// `(ticker, game time)`: their block entity tick later in the pass does
+    /// not launch them again. Cleared at the next `tick_moving_pistons`, so
+    /// it holds at most one tick's launches.
+    geyser_early_launches: Vec<((horizon_client::block_entities::Pos, u32), i64)>,
     /// Block-entity positions retained between ticks for client effects.
     spawner_tick_positions: Vec<horizon_client::block_entities::Pos>,
     trial_spawner_tick_positions: Vec<horizon_client::block_entities::Pos>,
@@ -12200,6 +12206,7 @@ impl<'a> Game<'a> {
             item_columns: None,
             pickup_columns: None,
             pass_mobs: None,
+            geyser_early_launches: Vec::new(),
             spawner_tick_positions: Vec::new(),
             trial_spawner_tick_positions: Vec::new(),
             loop_states: Default::default(),
