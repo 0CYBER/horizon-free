@@ -48,6 +48,19 @@ pub(crate) fn resolved_block_entity_types()
     installed().map_or(&EMPTY, |installed| &installed.resolved_block_entity_types)
 }
 
+/// Whether the block entity parts attached to block `block` subscribe to `hook`, read from the
+/// live parts table each call: after a reload resolves a new table the answer follows it, with
+/// no cached set to refresh. The game asks per block entity per frame, so a block with no part
+/// for the hook skips the work that leads to it.
+pub fn block_entity_listens(hook: HookId, block: &str) -> bool {
+    if !has_part_hook(hook) {
+        return false;
+    }
+    parts(hook, "block entity routing")
+        .for_hook(hook)
+        .is_some_and(|table| !table.block_entity(|| Some(block)).is_empty())
+}
+
 impl HookParts {
     pub(crate) fn block_entity<'k>(
         &self,

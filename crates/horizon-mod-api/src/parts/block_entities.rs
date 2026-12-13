@@ -323,6 +323,57 @@ pub mod tests {
         assert_eq!(distance("doubler:press_entity"), 64.0);
         assert_eq!(distance("test:other"), 64.0);
     }
+
+    /// `block_entity_listens` names the blocks a part draws, as the dispatch would call it:
+    /// the part's own block, not another block, not its entity type, and not a hook it does
+    /// not subscribe to; reinstalling another mod's parts moves the answer with the table.
+    #[test]
+    pub(crate) fn block_entity_listens_follows_the_installed_parts_per_block() {
+        struct Rotor;
+        #[mod_api::horizon_part]
+        impl BlockPart for Rotor {}
+        #[mod_api::horizon_part]
+        impl BlockEntityPart for Rotor {
+            fn block_entity_submit(
+                &self,
+                _: &dyn ClientHost,
+                _: &mut BlockEntitySubmitEvent<'_>,
+            ) {
+            }
+        }
+        struct Machine(&'static str, &'static str);
+        #[mod_api::__subscriptions]
+        impl Hooks for Machine {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let kind = r.block_entity_type(self.0).blocks(&[self.1]).build();
+                r.block_entity_part(&kind, Rotor).unwrap();
+            }
+        }
+        // Another test may have installed parts with tags: a dispatch must run on a game thread.
+        mark_game_thread();
+        let listens = |block| {
+            crate::__private::block_entity_listens(HookId::BlockEntitySubmit, block)
+        };
+        let install = |kind: &'static str, block: &'static str| {
+            let mods: Mods = vec![ModEntry::new("test", Box::new(Machine(kind, block)))].into();
+            crate::__private::install(mods.clone());
+            install_parts(&mods, &crate::parts::tests::rule_schema(), |_| false).unwrap();
+        };
+        install("rotor", "test:casing");
+        assert!(listens("test:casing"), "the part's block draws");
+        assert!(!listens("test:other"), "another block does not");
+        assert!(!listens("test:rotor"), "the entity type is not the block");
+        assert!(
+            !crate::__private::block_entity_listens(
+                HookId::BlockEntityRenderBoundingBox,
+                "test:casing"
+            ),
+            "the part does not subscribe to the bounds hook"
+        );
+        install("shutter", "test:other");
+        assert!(!listens("test:casing"), "the reinstalled table no longer draws it");
+        assert!(listens("test:other"), "the reinstalled table draws its block");
+    }
 }
 
 impl BlockEntitiesRegistrar for PartRegistrar {

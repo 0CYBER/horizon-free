@@ -22,9 +22,31 @@ mod state_flags { pub const BLOCK_ENTITY: u32 = 1; }
 #[derive(Clone, Copy, PartialEq, Debug)] struct BlockStateId(u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)] struct BlockPos { x: i32, y: i32, z: i32 }
 enum BlockEntity { Mod(u8), Chest(u8) }
-struct Facts { block_entity: bool }
+mod mod_api {
+    pub enum HookId { BlockEntitySubmit }
+    pub mod __private {
+        pub fn has_part_hook(_: super::HookId) -> bool { true }
+        pub fn block_entity_listens(_: super::HookId, block: &str) -> bool { block == "test:casing" }
+    }
+}
+#[derive(Default)]
+struct Kept { entries: Vec<[i32; 3]> }
+impl Kept {
+    fn is_empty(&self) -> bool { self.entries.is_empty() }
+    fn contains(&self, pos: [i32; 3]) -> bool { self.entries.contains(&pos) }
+}
+struct Facts { block_entity: bool, name: &'static str }
 struct Res;
-impl Res { fn facts(&self) -> &Self { self } fn get(&self, s: BlockStateId) -> Facts { Facts { block_entity: s.0 == 1 } } }
+impl Res {
+    fn facts(&self) -> &Self { self }
+    fn get(&self, s: BlockStateId) -> Facts {
+        match s.0 {
+            1 => Facts { block_entity: true, name: "test:templated" },
+            2 => Facts { block_entity: false, name: "test:other" },
+            _ => Facts { block_entity: false, name: "test:casing" },
+        }
+    }
+}
 struct Blocks { templated: Vec<BlockStateId> }
 impl Blocks { fn has_flag(&self, s: BlockStateId, _f: u32) -> bool { self.templated.contains(&s) } }
 #[derive(Default)] struct Entities(std::collections::HashMap<(i32, i32, i32), BlockEntity>);
@@ -40,7 +62,13 @@ impl Entities {
 struct DVec3 { x: f64, z: f64 }
 const VIEW_DISTANCE: f64 = 64.0;
 struct World { block_entities: Entities }
-impl World { fn block(&self, x: i32, y: i32, z: i32) -> BlockStateId { BlockStateId((x != 0) as u32) } }
+impl World {
+    fn block(&self, x: i32, _y: i32, _z: i32) -> BlockStateId {
+        // x == 0: test:casing (no template entity, a part draws it); x == 2: test:other
+        // (no template entity, no part draws it); else test:templated (has a template entity)
+        BlockStateId(match x { 0 => 0, 2 => 2, _ => 1 })
+    }
+}
 struct GameLevel { world: World, carries: Option<bool> }
 impl GameLevel {
     HAS_MOD
@@ -48,7 +76,7 @@ impl GameLevel {
     fn adjust_piston_carries_block_entity(&self, _pos: BlockPos, _state: BlockStateId) -> Option<bool> { self.carries }
 }
 struct ViewDistances { furthest: f64 }
-struct Game { world: World, res: Res }
+struct Game { world: World, res: Res, kept_block_entities: std::cell::RefCell<Kept> }
 impl Game {
     // The parts' view distances are their own test (`view_distances_are_asked_once_per_mod_block`).
     fn view_distances(&self) -> ViewDistances { ViewDistances { furthest: VIEW_DISTANCE } }
@@ -116,15 +144,24 @@ fn a_carry_answer_moves_mod_and_vanilla_block_entities_alike() {
 }
 #[test]
 fn the_render_list_holds_mod_entities_of_templates_without_one() {
-    let game = Game {
-        world: World { block_entities: Entities([((0, 64, 0), BlockEntity::Mod(0)), ((1, 64, 0), BlockEntity::Mod(0)),
-                                        ((2, 64, 0), BlockEntity::Chest(0))].into_iter().collect()) },
+    let game = |entities: Vec<((i32, i32, i32), BlockEntity)>| Game {
+        world: World { block_entities: Entities(entities.into_iter().collect()) },
         res: Res,
+        kept_block_entities: std::cell::RefCell::new(Kept::default()),
     };
-    // x == 0 gives state 0 (template without an entity); x != 0 state 1 (has one: the mesher lists it)
+    // x == 0 gives state 0 (template without an entity, a part draws test:casing);
+    // x == 1 state 1 (has one: the mesher lists it); x == 2 state 2 (test:other, no template
+    // entity but no part draws it either, so it is not collected for drawing)
+    let mut game = game(vec![((0, 64, 0), BlockEntity::Mod(0)), ((1, 64, 0), BlockEntity::Mod(0)),
+                             ((2, 64, 0), BlockEntity::Mod(0))]);
     let mut listed = game.untemplated_mod_block_entities(DVec3 { x: 0.0, z: 0.0 });
     listed.sort();
     assert_eq!(listed, vec![([0, 64, 0], 0)]);
+    // Kept geometry at the unhandled block still draws, so it is collected
+    game.kept_block_entities.borrow_mut().entries.push([2, 64, 0]);
+    let mut listed = game.untemplated_mod_block_entities(DVec3 { x: 0.0, z: 0.0 });
+    listed.sort();
+    assert_eq!(listed, vec![([0, 64, 0], 0), ([2, 64, 0], 2)]);
 }
 """
 
