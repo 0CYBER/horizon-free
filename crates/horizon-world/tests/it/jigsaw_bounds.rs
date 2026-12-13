@@ -32,14 +32,19 @@ fn places(fields: Value) -> bool {
     matches!(kind(fields), StructureKind::Jigsaw(_))
 }
 
-/// `JigsawStructure.CODEC` reads `size` with `Codec.intRange(0, 20)`.
+/// `JigsawStructure.CODEC` reads `size` with `Codec.intRange(0, 20)` as a
+/// required field: absent or non-integer, the definition is refused.
 #[test]
-fn a_jigsaw_structures_size_stops_at_twenty() {
+fn a_jigsaw_structures_size_is_required_and_stops_at_twenty() {
     assert!(places(json!({"size": 0})));
     assert!(places(json!({"size": 20})));
-    // Absent, the field is read as a depth of 0, as before.
-    assert!(places(json!({})));
     for bad in [
+        json!({}),
+        json!({"size": "7"}),
+        json!({"size": 7.5}),
+        json!({"size": 7.0}),
+        json!({"size": true}),
+        json!({"size": null}),
         json!({"size": 21}),
         json!({"size": 200}),
         json!({"size": -1}),
@@ -54,23 +59,52 @@ fn a_jigsaw_structures_size_stops_at_twenty() {
 #[test]
 fn a_jigsaw_structures_reach_stays_inside_vanillas() {
     for good in [
-        json!({"max_distance_from_center": 1}),
-        json!({"max_distance_from_center": 128}),
-        json!({"max_distance_from_center": {"horizontal": 1, "vertical": 1}}),
-        json!({"max_distance_from_center": {"horizontal": 128, "vertical": 4064}}),
+        json!({"size": 1, "max_distance_from_center": 1}),
+        json!({"size": 1, "max_distance_from_center": 128}),
+        json!({"size": 1, "max_distance_from_center": {"horizontal": 1, "vertical": 1}}),
+        json!({"size": 1, "max_distance_from_center": {"horizontal": 128, "vertical": 4064}}),
         // Absent, the reach stays at the 80 by 80 it had.
-        json!({}),
+        json!({"size": 1}),
     ] {
         assert!(places(good.clone()), "{good}");
     }
     for bad in [
-        json!({"max_distance_from_center": 0}),
-        json!({"max_distance_from_center": 129}),
-        json!({"max_distance_from_center": -8}),
-        json!({"max_distance_from_center": {"horizontal": 0, "vertical": 100}}),
-        json!({"max_distance_from_center": {"horizontal": 64, "vertical": 0}}),
-        json!({"max_distance_from_center": {"horizontal": 128, "vertical": 4065}}),
+        json!({"size": 1, "max_distance_from_center": 0}),
+        json!({"size": 1, "max_distance_from_center": 129}),
+        json!({"size": 1, "max_distance_from_center": -8}),
+        json!({"size": 1, "max_distance_from_center": {"horizontal": 0, "vertical": 100}}),
+        json!({"size": 1, "max_distance_from_center": {"horizontal": 64, "vertical": 0}}),
+        json!({"size": 1, "max_distance_from_center": {"horizontal": 128, "vertical": 4065}}),
     ] {
         assert!(!places(bad.clone()), "{bad}");
     }
+}
+
+/// `JigsawStructure.verifyRange`: the horizontal reach plus the terrain
+/// adaptation's edge (12 for every adaptation but `none`, 0 for `none`)
+/// must not exceed `MAX_TOTAL_STRUCTURE_RANGE` (128).
+#[test]
+fn a_jigsaw_structures_total_range_counts_the_terrain_edge() {
+    for adaptation in ["bury", "beard_thin", "beard_box", "encapsulate"] {
+        assert!(
+            places(json!({"size": 1, "max_distance_from_center": 116,
+                "terrain_adaptation": adaptation})),
+            "{adaptation} at 116 + 12 == 128"
+        );
+        assert!(
+            !places(json!({"size": 1, "max_distance_from_center": 117,
+                "terrain_adaptation": adaptation})),
+            "{adaptation} at 117 + 12 == 129"
+        );
+    }
+    assert!(
+        places(json!({"size": 1, "max_distance_from_center": 128,
+            "terrain_adaptation": "none"})),
+        "128 + 0 with no adaptation"
+    );
+    assert!(
+        !places(json!({"size": 1, "max_distance_from_center": 129,
+            "terrain_adaptation": "none"})),
+        "129 past the total range"
+    );
 }

@@ -310,20 +310,23 @@ fn terrain(name: Option<&str>) -> TerrainAdjustment {
 /// A jigsaw field given as one number or as an object of two. In the object a
 /// missing `a` is 0 and a missing `b` is `missing_b` (`JigsawStructure.MaxDistance`
 /// and `DimensionPadding` default their second value, not copy the first).
-fn pair(value: Option<&Value>, a: &str, b: &str, default: i32, missing_b: i32) -> [i32; 2] {
+fn pair(value: Option<&Value>, a: &str, b: &str, default: i64, missing_b: i64) -> [i64; 2] {
     match value {
-        Some(Value::Number(n)) => [n.as_i64().unwrap_or(0) as i32; 2],
+        Some(Value::Number(n)) => [n.as_i64().unwrap_or(0); 2],
         Some(Value::Object(o)) => {
-            let get = |k: &str| o.get(k).and_then(Value::as_i64).map(|v| v as i32);
+            let get = |k: &str| o.get(k).and_then(Value::as_i64);
             [get(a).unwrap_or(0), get(b).unwrap_or(missing_b)]
         }
         _ => [default; 2],
     }
 }
 /// `JigsawStructure`'s `size` (its depth) and `max_distance_from_center`.
-fn jigsaw_depth_and_reach(v: &Value) -> (i32, [i32; 2]) {
+/// `size` is `None` when it is absent or not an integer: the codec reads
+/// it with `Codec.intRange(0, 20)` as a required field, so a definition
+/// carrying no integer `size` is refused outright, not read as depth 0.
+fn jigsaw_depth_and_reach(v: &Value) -> (Option<i64>, [i64; 2]) {
     (
-        v["size"].as_i64().unwrap_or(0) as i32,
+        v.get("size").and_then(Value::as_i64),
         pair(
             v.get("max_distance_from_center"),
             "horizontal",
@@ -334,12 +337,28 @@ fn jigsaw_depth_and_reach(v: &Value) -> (i32, [i32; 2]) {
         ),
     )
 }
-/// The bounds `JigsawStructure`'s codec puts on those two: `size` is
-/// `Codec.intRange(0, 20)` and `MaxDistance` is `horizontal`
+/// The bounds `JigsawStructure`'s codec and `verifyRange` put on those
+/// two: `size` is `Codec.intRange(0, 20)`, `MaxDistance` is `horizontal`
 /// `Codec.intRange(1, 128)` beside `vertical`
-/// `ExtraCodecs.intRange(1, DimensionType.Y_SIZE)`.
-fn jigsaw_reach_in_range(depth: i32, [horizontal, vertical]: [i32; 2]) -> bool {
-    (0..=20).contains(&depth) && (1..=128).contains(&horizontal) && (1..=4064).contains(&vertical)
+/// `ExtraCodecs.intRange(1, DimensionType.Y_SIZE)`, and the horizontal
+/// reach plus the terrain adaptation's edge (12, or 0 for `none`) must
+/// not exceed `MAX_TOTAL_STRUCTURE_RANGE` (128).
+fn jigsaw_in_range(
+    depth: Option<i64>,
+    [horizontal, vertical]: [i64; 2],
+    terrain_adjustment: TerrainAdjustment,
+) -> bool {
+    let edge_needed = match terrain_adjustment {
+        TerrainAdjustment::None => 0,
+        TerrainAdjustment::Bury
+        | TerrainAdjustment::BeardThin
+        | TerrainAdjustment::BeardBox
+        | TerrainAdjustment::Encapsulate => 12,
+    };
+    matches!(depth, Some(0..=20))
+        && (1..=128).contains(&horizontal)
+        && (1..=4064).contains(&vertical)
+        && horizontal <= 128 - edge_needed
 }
 
 /// All structures and structure sets of a resource bundle, in registry
@@ -379,13 +398,14 @@ impl StructureRegistry {
                         draws,
                         start_pool: v["start_pool"].as_str().unwrap_or_default().to_owned(),
                         start_jigsaw: v["start_jigsaw_name"].as_str().map(str::to_owned),
-                        max_depth: depth,
+                        max_depth: depth.and_then(|d| i32::try_from(d).ok()).unwrap_or(0),
                         start_height: HeightProvider::from_json(&v["start_height"].to_string())?,
                         use_expansion_hack: v["use_expansion_hack"].as_bool().unwrap_or(false),
                         project_to: v["project_start_to_heightmap"].as_str().and_then(heightmap),
-                        max_distance,
+                        max_distance: max_distance.map(|d| d as i32),
                         aliases: v["pool_aliases"].as_array().cloned().unwrap_or_default(),
-                        padding: pair(v.get("dimension_padding"), "bottom", "top", 0, 0),
+                        padding: pair(v.get("dimension_padding"), "bottom", "top", 0, 0)
+                            .map(|d| d as i32),
                         waterlogging: v["liquid_settings"].as_str() != Some("ignore_waterlogging"),
                         checks: super::start_checks::StartChecks::decode(
                             v.get("horizon:start_checks"),
@@ -394,12 +414,18 @@ impl StructureRegistry {
                             .get("horizon:piece_limited")
                             .map(super::piece_limited::Config::decode),
                     };
-                    // JigsawStructure's codec bounds `size` and
-                    // `max_distance_from_center`: vanilla registers no
-                    // structure carrying others, so one that does places
-                    // nothing here either rather than reaching past what the
-                    // generator allows.
-                    if jigsaw_reach_in_range(depth, max_distance) {
+                    // JigsawStructure's codec requires `size` and bounds it
+                    // and `max_distance_from_center`, and `verifyRange`
+                    // bounds the horizontal reach plus the terrain
+                    // adaptation's edge: vanilla registers no structure
+                    // carrying others, so one that does places nothing here
+                    // either rather than reaching past what the generator
+                    // allows.
+                    if jigsaw_in_range(
+                        depth,
+                        max_distance,
+                        terrain(v["terrain_adaptation"].as_str()),
+                    ) {
                         StructureKind::Jigsaw(def)
                     } else {
                         StructureKind::Unsupported("minecraft:jigsaw".into())
