@@ -39,7 +39,7 @@ impl Stopwatches {
         let mut s = Self::default();
         let now = current_time();
         if let Some(Tag::Compound(data)) =
-            save::read_dat(&file(root)).and_then(|t| t.get("data").cloned())
+            save::read_saved_dat(&file(root)).and_then(|t| t.get("data").cloned())
             && let Some(Tag::Compound(map)) = data.get(&JavaString::from("stopwatches"))
         {
             for (k, v) in map.iter() {

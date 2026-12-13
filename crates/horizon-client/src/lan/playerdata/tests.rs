@@ -1683,6 +1683,71 @@ fn a_downloaded_realms_world_finds_the_accounts_player_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #20903 `PlayerDataStorage.load`: a guest's file saved by 1.20.2, in a world whose level.dat is
+/// current, is upgraded as it loads: its stacks keep their counts and damage instead of being
+/// read with 26.3's `count` and `components` rules.
+#[test]
+fn an_older_player_file_is_upgraded_as_it_loads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    // `Count` and `tag.Damage`, the format before item components.
+    let old = horizon_core::nbt::parse_snbt(
+        "{DataVersion: 3578, Pos: [0.5d, 64.0d, 0.5d], Inventory: [\
+         {Slot: 0b, id: \"minecraft:diamond\", Count: 5b}, \
+         {Slot: 1b, id: \"minecraft:diamond_sword\", Count: 1b, tag: {Damage: 5}}]}",
+    )
+    .unwrap()
+    .0;
+    write_dat(&path(&dir, 9), old).unwrap();
+    let mut g = guest();
+    g.uuid = 9;
+    assert!(load(&mut g, &dir, &Default::default()));
+    let slot = |i: usize| {
+        let s = g.inventory[i].as_ref().expect("a stack");
+        (s.item.to_string(), s.count, s.damage)
+    };
+    assert_eq!(slot(0), ("minecraft:diamond".to_owned(), 5, 0));
+    assert_eq!(slot(1), ("minecraft:diamond_sword".to_owned(), 1, 5));
+}
+
+/// #20903: migrating an offline owner's older player file upgrades it as it
+/// moves, so the account's file and the loaded player keep their counts and
+/// damage instead of the raw old format being written back.
+#[test]
+fn migrating_an_older_owner_file_upgrades_it_as_it_moves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let old_uuid = horizon_protocol::crypto::offline_uuid("Player46606");
+    let new_uuid = 0x0123_4567_89ab_cdef_0123_4567_89ab_cdef;
+    // `Count` and `tag.Damage`, the format before item components.
+    let old_file = horizon_core::nbt::parse_snbt(
+        "{DataVersion: 3578, Pos: [0.5d, 64.0d, 0.5d], Inventory: [\
+         {Slot: 0b, id: \"minecraft:diamond\", Count: 5b}, \
+         {Slot: 1b, id: \"minecraft:diamond_sword\", Count: 1b, tag: {Damage: 5}}]}",
+    )
+    .unwrap()
+    .0;
+    write_dat(&path(&dir, old_uuid), old_file).unwrap();
+    let mut level = Level {
+        player_uuid: Some(uuid_ints(old_uuid)),
+        ..Level::default()
+    };
+    assert!(migrate_owner(&dir, &mut level, old_uuid, new_uuid));
+    assert_eq!(
+        level.inventory,
+        vec![
+            (0, "minecraft:diamond".to_owned(), 5, 0),
+            (1, "minecraft:diamond_sword".to_owned(), 1, 5),
+        ]
+    );
+    let moved = read_dat(&path(&dir, new_uuid)).expect("the account's player file");
+    assert_eq!(
+        moved.get("DataVersion"),
+        Some(&Tag::Int(horizon_world::DATA_VERSION))
+    );
+    assert_eq!(uuid_from_tag(moved.get("UUID")), Some(uuid_ints(new_uuid)));
+}
+
 /// #20845: LivingEntity's impulse context rides the player's file. A wind-charge
 /// launch saved mid-air comes back measuring its fall from the impact point, and once
 /// the context has ended the file's old point is not written back.

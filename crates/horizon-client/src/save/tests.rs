@@ -5627,3 +5627,98 @@ fn far_terrain_reads_a_real_bobby_cache() {
         let _ = fs::remove_dir_all(&own);
     }
 }
+
+/// A 1.20.2 player file (DataVersion 3578): 5 diamonds and a diamond sword with 5 damage, as
+/// `Count` and `tag.Damage`, the format before item components.
+const PLAYER_1_20_2: &str = "{DataVersion: 3578, Pos: [0.5d, 64.0d, 0.5d], Inventory: [\
+     {Slot: 0b, id: \"minecraft:diamond\", Count: 5b}, \
+     {Slot: 1b, id: \"minecraft:diamond_sword\", Count: 1b, tag: {Damage: 5}}]}";
+
+/// #20903 `PlayerDataStorage.load`: the owner's player file, older than a current level.dat,
+/// is upgraded as the world opens, so its stacks keep their counts and damage.
+#[test]
+fn the_owners_older_player_file_is_upgraded_as_it_is_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let uuid = [0, 0, 0, 5];
+    super::write_dat(
+        &dir.join("level.dat"),
+        Tag::compound([(
+            "Data",
+            Tag::compound([
+                ("DataVersion", Tag::Int(super::DATA_VERSION)),
+                ("version", Tag::Int(19133)),
+                ("singleplayer_uuid", Tag::IntArray(uuid.to_vec())),
+            ]),
+        )]),
+    )
+    .unwrap();
+    let player = horizon_core::nbt::parse_snbt(PLAYER_1_20_2).unwrap().0;
+    let file = dir
+        .join("players/data")
+        .join(format!("{}.dat", super::uuid_text(uuid)));
+    super::write_dat(&file, player).unwrap();
+    let level = super::Level::read_summary(&dir).unwrap();
+    assert!(level.singleplayer_file);
+    assert_eq!(
+        level.inventory,
+        vec![
+            (0, "minecraft:diamond".to_owned(), 5, 0),
+            (1, "minecraft:diamond_sword".to_owned(), 1, 5),
+        ]
+    );
+}
+
+/// #20903 `SavedDataStorage.readTagFromDisk`: a map saved by 1.20.2 (DataVersion 3578) in a world
+/// whose level.dat is current is upgraded as it is read: its banner's `Pos` compound is 26.3's
+/// `pos` int array, `Color` is `color`. A file of Horizon's own is read as it is, a file already
+/// at the current DataVersion is left as it is even for a known type, and command storage in a
+/// namespace named `data` still resolves to its type.
+#[test]
+fn an_older_saved_data_file_is_upgraded_as_it_is_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let map = dir.join("data/minecraft/maps/0.dat");
+    let old = horizon_core::nbt::parse_snbt(
+        "{DataVersion: 3578, data: {banners: [{Pos: {X: 1, Y: 64, Z: -3}, Color: \"red\"}]}}",
+    )
+    .unwrap()
+    .0;
+    super::write_dat(&map, old.clone()).unwrap();
+    let read = super::read_saved_dat(&map).unwrap();
+    let banners = read.get("data").and_then(|d| d.get("banners"));
+    let Some(Tag::List(banners)) = banners else {
+        panic!("no banners: {read:?}");
+    };
+    assert_eq!(banners[0].get("pos"), Some(&Tag::IntArray(vec![1, 64, -3])));
+    assert_eq!(banners[0].get("Pos"), None);
+    assert!(banners[0].get("color").is_some());
+    let own = dir.join("data/horizon/attachments.dat");
+    super::write_dat(&own, old.clone()).unwrap();
+    assert_eq!(super::read_saved_dat(&own), Some(old.clone()));
+    // Already current: the version gate leaves a known type's file as it is,
+    // old field names and all.
+    let mut current = old.clone();
+    super::put(&mut current, "DataVersion", Tag::Int(super::DATA_VERSION));
+    let current_file = dir.join("data/minecraft/maps/1.dat");
+    super::write_dat(&current_file, current.clone()).unwrap();
+    assert_eq!(super::read_saved_dat(&current_file), Some(current));
+    // A namespace named `data`: the type resolves below the first `data`
+    // folder, so the file is stamped current on the upgrade path.
+    let storage = dir.join("data/data/command_storage.dat");
+    super::write_dat(&storage, old.clone()).unwrap();
+    assert_eq!(
+        super::read_saved_dat(&storage).and_then(|t| t.get("DataVersion").cloned()),
+        Some(Tag::Int(super::DATA_VERSION))
+    );
+}
+
+/// An upgrade whose fix fails leaves the tag as it was read (and logs it):
+/// the fallback `read_player_dat`/`read_saved_dat` read the file as saved.
+#[test]
+fn a_failed_upgrade_leaves_the_tag_as_read() {
+    let mut tag = Tag::compound([("DataVersion", Tag::Int(1))]);
+    let before = tag.clone();
+    super::upgrade_tag(&mut tag, -1, "player file", |_| panic!("fix failed"));
+    assert_eq!(tag, before);
+}

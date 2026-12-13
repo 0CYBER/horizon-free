@@ -300,7 +300,7 @@ impl Game<'_> {
         self.raiding.loaded = Some(self.dim);
         self.raiding.bar_hurts.clear();
         self.raiding.homes.clear();
-        let (raids, order) = match horizon_client::save::read_dat(&self.raids_path(self.dim))
+        let (raids, order) = match horizon_client::save::read_saved_dat(&self.raids_path(self.dim))
             .and_then(|tag| tag.get("data").cloned())
         {
             Some(data) => Raids::from_nbt_unseeded(&data),

@@ -7,7 +7,8 @@ use super::{Dim, Game};
 use horizon_core::geometry::Vec3;
 use horizon_core::random::RandomSource;
 pub(super) use horizon_gameplay::stats::{
-    Stats, locate_player_json, player_json, write_player_json,
+    Stats, locate_player_json, player_json, read_advancements_json, read_stats_json,
+    write_player_json,
 };
 use horizon_gameplay::stats::{namespaced, phantom_group_size};
 use std::path::PathBuf;

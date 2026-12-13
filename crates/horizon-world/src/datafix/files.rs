@@ -1400,10 +1400,20 @@ fn upgrade_json(path: &Path, ty: Ty) -> io::Result<()> {
 
 fn upgrade_json_to(path: &Path, ty: Ty, to: i32) -> io::Result<()> {
     let text = fs::read_to_string(path)?;
+    let parsed =
+        parse_json(&text).ok_or_else(|| invalid(format!("bad JSON in {}", path.display())))?;
+    let out = upgraded_json(&parsed, ty, to);
+    // In place, a truncated file would not parse, the upgrade would fail before
+    // level.dat is stamped and the world would not open, at every open (#18771).
+    write_via_temporary(path, out.as_bytes())
+}
+fn parse_json(text: &str) -> Option<Json> {
     let units: Vec<u16> = text.encode_utf16().collect();
-    let parsed = json::parse_lenient(&units)
-        .ok_or_else(|| invalid(format!("bad JSON in {}", path.display())))?;
-    let mut tag = json_to_tag(&parsed);
+    json::parse_lenient(&units)
+}
+/// A statistics or advancements file's JSON brought to `to`, stamped with it.
+fn upgraded_json(parsed: &Json, ty: Ty, to: i32) -> String {
+    let mut tag = json_to_tag(parsed);
     let from = super::dynamic::as_int(tag.get("DataVersion"), 1343);
     if ty == Ty::Advancements {
         // `PlayerAdvancements`: the version field is not part of the data.
@@ -1411,10 +1421,41 @@ fn upgrade_json_to(path: &Path, ty: Ty, to: i32) -> io::Result<()> {
     }
     update(ty, &mut tag, from, to);
     set(&mut tag, "DataVersion", Tag::Int(to));
-    let out = json::to_stable_string(&tag_to_json(&tag));
-    // In place, a truncated file would not parse, the upgrade would fail before
-    // level.dat is stamped and the world would not open, at every open (#18771).
-    write_via_temporary(path, String::from_utf16_lossy(&out).as_bytes())
+    String::from_utf16_lossy(&json::to_stable_string(&tag_to_json(&tag)))
+}
+/// A player's statistics or advancements file as it is read, `text` brought to the current
+/// version: None when it is current already (its DataVersion, 1343 when it has none), isn't a
+/// JSON object or its fix failed, and the caller reads `text` as it is. A world 26.3 has opened keeps the files of a
+/// player who hasn't joined since an older version in that version's format (#20903).
+fn upgrade_player_json(text: &str, ty: Ty) -> Option<String> {
+    let parsed = parse_json(text)?;
+    if !matches!(parsed, Json::Obj(_)) {
+        return None;
+    }
+    // Only the version field converts here: a current file is read as it is,
+    // without converting the whole tree to NBT first.
+    let version = super::dynamic::as_int(parsed.get("DataVersion").map(json_to_tag).as_ref(), 1343);
+    if version >= CURRENT {
+        return None;
+    }
+    // A fix that fails leaves the file to be read as it is.
+    match std::panic::catch_unwind(|| upgraded_json(&parsed, ty, CURRENT)) {
+        Ok(out) => Some(out),
+        Err(_) => {
+            log::warn!("Horizon: upgrading an older {ty:?} file failed; it is read as saved");
+            None
+        }
+    }
+}
+/// `ServerStatsCounter.parse`: `DataFixTypes.STATS.updateToCurrentVersion` on a statistics file
+/// (`players/stats/<uuid>.json`) as it is read; see [`upgrade_player_json`].
+pub fn upgrade_stats_json(text: &str) -> Option<String> {
+    upgrade_player_json(text, Ty::Stats)
+}
+/// `PlayerAdvancements.load`: `DataFixTypes.ADVANCEMENTS.wrapCodec(..., 1343)` on an advancements
+/// file (`players/advancements/<uuid>.json`) as it is read; see [`upgrade_player_json`].
+pub fn upgrade_advancements_json(text: &str) -> Option<String> {
+    upgrade_player_json(text, Ty::Advancements)
 }
 
 /// Everything vanilla upgrades as it reads a world, done at once: every chunk,

@@ -108,7 +108,7 @@ impl Game<'_> {
             return;
         }
         self.bosses.loaded = true;
-        if let Some(root) = save::read_dat(&self.bossbar_path())
+        if let Some(root) = save::read_saved_dat(&self.bossbar_path())
             && let Some(data) = root.get("data")
         {
             self.bosses.bars = BossBars::unpack(data);

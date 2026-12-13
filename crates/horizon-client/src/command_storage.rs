@@ -31,7 +31,7 @@ impl CommandStorage {
         for dir in dirs.flatten() {
             let namespace = dir.file_name().to_string_lossy().into_owned();
             let Some(data) =
-                save::read_dat(&file(root, &namespace)).and_then(|t| t.get("data").cloned())
+                save::read_saved_dat(&file(root, &namespace)).and_then(|t| t.get("data").cloned())
             else {
                 continue;
             };

@@ -589,7 +589,9 @@ hosting a world, which is vanilla's default. Read only.
 ## A player who is not online
 
 `host.offline_player_data(uuid)` returns the saved player file of a player who is not connected (`players/data/<uuid>.dat`)
-as the vanilla player compound, or None when there is no file, the file is not a compound, or the world is remote. It only
+as the vanilla player compound, or None when there is no file, the file is not a compound, or the world is remote. A file
+saved by an older version is upgraded to the current format as it is read (and stamped with the current `DataVersion`), so
+handing the compound back through `host.set_offline_player_data(uuid, data)` rewrites the file in the current format. It only
 reads. `host.set_offline_player_data(uuid, data)` replaces that file whole, the way a save writes it. It refuses with
 `OfflinePlayerDataRefusal::Online` while the player is connected: change a connected player through the player writes
 (their inventory, ender chest and hands), since their file is written again when they leave. A client or a remote world

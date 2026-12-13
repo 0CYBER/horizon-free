@@ -648,8 +648,7 @@ impl Game<'_> {
         self.advancement_tree();
         let progress = self
             .adv_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|p| super::stats::read_advancements_json(&p))
             .map(|v| Progress::from_json(&v))
             .unwrap_or_default();
         // The known recipes are the player's own (`recipeBook`), not the

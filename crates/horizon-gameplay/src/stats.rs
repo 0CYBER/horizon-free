@@ -278,13 +278,10 @@ impl Stats {
             })
             .collect()
     }
-    /// `ServerStatsCounter.parseLocal`: the counters of a stats file.
+    /// `ServerStatsCounter.parseLocal`: the counters of a stats file, upgraded as it is read
+    /// ([`read_stats_json`]).
     pub fn read(path: &Path) -> Self {
-        let json = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .unwrap_or_default();
-        Self::from_json(&json)
+        Self::from_json(&read_stats_json(path).unwrap_or_default())
     }
     /// The counters of a stats file's JSON, or of a hand-over's record (`player-import`).
     pub fn from_json(json: &serde_json::Value) -> Self {
@@ -388,6 +385,26 @@ pub fn write_player_json(path: &Path, json: &serde_json::Value) -> Result<(), St
     horizon_client::save::write_durable(path, text.as_bytes())
         .map_err(|e| format!("{} is not saved: {e}", path.display()))
 }
+/// `ServerStatsCounter.parse`: a statistics file's JSON with `DataFixTypes.STATS` run on it when it
+/// was saved by an older version (#20903). None for a missing file or one that isn't JSON; a file
+/// whose upgrade fails is read as saved (the failure is logged).
+pub fn read_stats_json(path: &Path) -> Option<serde_json::Value> {
+    read_player_json(path, horizon_world::datafix::files::upgrade_stats_json)
+}
+/// `PlayerAdvancements.load`: an advancements file's JSON with `DataFixTypes.ADVANCEMENTS` run on
+/// it when it was saved by an older version (#20903). None for a missing file or one that isn't
+/// JSON; a file whose upgrade fails is read as saved (the failure is logged).
+pub fn read_advancements_json(path: &Path) -> Option<serde_json::Value> {
+    read_player_json(
+        path,
+        horizon_world::datafix::files::upgrade_advancements_json,
+    )
+}
+fn read_player_json(path: &Path, upgrade: fn(&str) -> Option<String>) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = upgrade(&text).unwrap_or(text);
+    serde_json::from_str(&text).ok()
+}
 /// `players/<dir>/<uuid>.json` of a world (advancements, stats).
 pub fn player_json(world: &Path, dir: &str, uuid: [i32; 4]) -> PathBuf {
     let hex: String = uuid.iter().map(|v| format!("{:08x}", *v as u32)).collect();
@@ -451,6 +468,44 @@ pub fn phantom_group_size(random: &mut impl RandomSource, difficulty_id: i32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #20903 `ServerStatsCounter.parse` and `PlayerAdvancements.load`: a player's statistics and
+    /// advancements files saved by an older version, in a world whose level.dat is current, are
+    /// upgraded as they are read: 1.16.5's `play_one_minute` is 1.17's `play_time` (V2710), and
+    /// 1.21.4's `nether/use_lodestone` is 1.21.5's `adventure/use_lodestone` (V4311).
+    #[test]
+    fn older_statistics_and_advancements_files_are_upgraded_as_they_are_read() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-old-player-json-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stats = dir.join("stats.json");
+        std::fs::write(
+            &stats,
+            r#"{"DataVersion":2586,"stats":{"minecraft:custom":{"minecraft:play_one_minute":40}}}"#,
+        )
+        .unwrap();
+        let read = Stats::read(&stats);
+        assert_eq!(read.get("custom", "minecraft:play_time"), 40);
+        let advancements = dir.join("advancements.json");
+        std::fs::write(
+            &advancements,
+            r#"{"minecraft:nether/use_lodestone":{"criteria":{"use_lodestone":"2024-01-01 00:00:00 +0000"},"done":true},"DataVersion":4300}"#,
+        )
+        .unwrap();
+        let json = read_advancements_json(&advancements).unwrap();
+        assert!(
+            json.get("minecraft:adventure/use_lodestone").is_some(),
+            "{json}"
+        );
+        assert!(
+            json.get("minecraft:nether/use_lodestone").is_none(),
+            "{json}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// `PlayerList.locateStatsFile`: a stats file an older version named after the player is moved
     /// to the uuid file the first time it is asked for; a uuid file that is already there wins, and

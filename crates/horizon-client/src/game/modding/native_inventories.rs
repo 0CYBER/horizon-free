@@ -10,7 +10,7 @@ use super::{Game, api_values::TryIntoApi, commands::Target};
 use horizon_client::{
     items::ItemStack,
     lan::{guest::Guest, playerdata},
-    save::{BODY_SLOT, Level, SADDLE_SLOT, read_dat, write_dat_checked},
+    save::{BODY_SLOT, Level, SADDLE_SLOT, read_player_dat, write_dat_checked},
 };
 use horizon_core::{
     nbt::{JavaString, Tag},
@@ -190,7 +190,7 @@ struct SavedPlayer {
 /// Keep the whole player compound and remember which file supplied it.
 fn read_level(world: &Path, uuid: u128) -> Option<SavedPlayer> {
     let file = playerdata::path(world, uuid);
-    let read = |path: &Path| read_dat(path).filter(|tag| matches!(tag, Tag::Compound(_)));
+    let read = |path: &Path| read_player_dat(path).filter(|tag| matches!(tag, Tag::Compound(_)));
     let (tag, backup_only) = match read(&file) {
         Some(tag) => (tag, false),
         None => (read(&file.with_extension("dat_old"))?, true),
@@ -664,7 +664,7 @@ fn survives_the_wire(packet: &C) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{super::native_guest_turn_tests::with_guests, *};
-    use horizon_client::save::write_dat;
+    use horizon_client::save::{read_dat, write_dat};
     use std::{fs, sync::Arc};
 
     fn stack(item: &str, count: u32) -> ItemStack {

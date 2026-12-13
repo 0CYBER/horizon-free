@@ -1,5 +1,5 @@
 //! `SavedDataStorage`'s files under `data/minecraft/`, moved out of `save.rs` unchanged.
-use super::{DATA_VERSION, Tag, read_dat, write_dat};
+use super::{DATA_VERSION, Tag, read_saved_dat, write_dat};
 use std::path::{Component, Path, PathBuf};
 
 /// `SavedDataStorage.getDataFile`: the id's path under the data folder, with
@@ -33,7 +33,7 @@ pub(super) fn saved_data_path(world: &Path, name: &str) -> PathBuf {
 /// is quiet there too).
 pub(super) fn read_saved_data(world: &Path, name: &str) -> Option<Tag> {
     let path = saved_data_path(world, name);
-    let root = read_dat(&path)?;
+    let root = read_saved_dat(&path)?;
     root.get("data").cloned().or_else(|| {
         // `readSavedData` logs a file it cannot use; a missing one is quiet.
         log::warn!("Horizon: saved data {name} has no data tag");

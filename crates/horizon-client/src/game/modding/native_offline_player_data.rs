@@ -1,9 +1,12 @@
 //! A saved player file (`players/data/<uuid>.dat`) read and written whole for native server mods,
-//! for a player who is not online: the vanilla player compound `PlayerDataStorage` keeps.
+//! for a player who is not online: the vanilla player compound `PlayerDataStorage` keeps. An
+//! older file is upgraded to the current format as it is read (`read_player_dat`), so the
+//! compound returned here carries the current `DataVersion`, and writing it back through
+//! `set_offline_player_data` rewrites the file in the current format.
 use super::Game;
 use horizon_client::{
     lan::playerdata,
-    save::{read_dat, write_dat},
+    save::{read_player_dat, write_dat},
 };
 use horizon_core::nbt::{Compound, Tag};
 use mod_api::OfflinePlayerDataRefusal;
@@ -26,7 +29,7 @@ impl Game<'_> {
         if self.remote.is_some() {
             return None;
         }
-        match read_dat(&playerdata::path(&self.world_root, uuid))? {
+        match read_player_dat(&playerdata::path(&self.world_root, uuid))? {
             Tag::Compound(data) => Some(data),
             _ => None,
         }

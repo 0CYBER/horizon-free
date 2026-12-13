@@ -404,9 +404,11 @@ pub fn saved_data_type(relative: &str) -> Option<Ty> {
     if name.ends_with("/command_storage") {
         return Some(Ty::SavedCommandStorage);
     }
+    // `MapId.key()` is `"maps/" + id` for any int, negative ids included.
     if let Some(n) = name.strip_prefix("minecraft/maps/")
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
+        && let Some(digits) = n.strip_prefix('-').or(Some(n))
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
     {
         return Some(Ty::SavedMapData);
     }

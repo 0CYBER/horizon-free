@@ -2,7 +2,7 @@
 //! when it runs out a trader may appear near the player (or the first
 //! meeting POI within 48 blocks), bringing two llamas on leads, and wanders off after two days.
 use super::{Dim, Game, creatures::Creatures};
-use horizon_client::save::{read_dat, write_dat};
+use horizon_client::save::{read_saved_dat, write_dat};
 use horizon_gameplay::wandering_trader::TraderLevel;
 
 pub(super) use horizon_gameplay::wandering_trader::Spawner;
@@ -24,7 +24,7 @@ impl Game<'_> {
         if self.creatures.trader.is_loaded() {
             return;
         }
-        let tag = read_dat(&self.trader_path());
+        let tag = read_saved_dat(&self.trader_path());
         self.creatures
             .trader
             .load(tag.as_ref().and_then(|t| t.get("data")));
