@@ -92,7 +92,7 @@ impl HiveHost for GameHive<'_, '_> {
             .play(&format!("minecraft:{name}"), Some(at), 1.0, 1.0);
     }
     fn set_changed(&mut self, at: [i32; 3]) {
-        self.game.world.modified.insert((at[0] >> 4, at[2] >> 4));
+        self.game.world.mark_dirty((at[0] >> 4, at[2] >> 4));
     }
 }
 

@@ -334,7 +334,7 @@ impl Game<'_> {
         items.resize(keep, None);
         m.extra.items = items;
         let (x, z) = (at[0].floor() as i32 >> 4, at[2].floor() as i32 >> 4);
-        self.world.modified.insert((x, z));
+        self.world.mark_dirty((x, z));
         // `LivingEntity.onEquipItem`: `playSeededSound` at the mount's feet on
         // its own `getSoundSource()`, unless it is silent.
         if let Some(sound) = sound

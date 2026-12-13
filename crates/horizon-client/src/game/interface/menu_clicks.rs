@@ -836,7 +836,7 @@ impl Game<'_> {
         }
         if held_shift && self.container.is_some() && self.container_quick_move(slot) {
             if let Some(key) = self.container {
-                self.world.modified.insert((key.0 >> 4, key.2 >> 4));
+                self.world.mark_dirty((key.0 >> 4, key.2 >> 4));
             }
             return;
         }
@@ -849,7 +849,7 @@ impl Game<'_> {
         if slot >= 300
             && let Some(key) = self.container
         {
-            self.world.modified.insert((key.0 >> 4, key.2 >> 4));
+            self.world.mark_dirty((key.0 >> 4, key.2 >> 4));
         }
         let is_furnace = matches!(self.container_kind(), Some(BlockEntity::Furnace(_)));
         if is_furnace && slot == 302 {

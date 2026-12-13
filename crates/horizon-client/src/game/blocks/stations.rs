@@ -2592,7 +2592,7 @@ impl Game<'_> {
             };
             let brewing = &world_stations!(self).brewing;
             b.brew_after_pre(asked, brewing, &|_| rest.clone(), &mut out);
-            self.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+            self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
             post = hooked && (out.brewed || cancelled);
         }
         if out.fuel_taken
@@ -2631,7 +2631,7 @@ impl Game<'_> {
         };
         b.sync_bottles(&mut out);
         if out != brewing::BrewTick::default() {
-            self.world.modified.insert((x >> 4, z >> 4));
+            self.world.mark_dirty((x >> 4, z >> 4));
             if let Some(bottles) = out.bottles {
                 let state = self.world.block(x, y, z);
                 if let Some(mut s) = self.pack.assets.registry.state(state).cloned()

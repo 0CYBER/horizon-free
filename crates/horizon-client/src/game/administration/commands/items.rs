@@ -562,7 +562,7 @@ impl Game<'_> {
             }
             Some(BlockEntity::Furnace(f)) => {
                 f.items[i] = stack;
-                self.world.modified.insert((p[0] >> 4, p[2] >> 4));
+                self.world.mark_dirty((p[0] >> 4, p[2] >> 4));
                 return true;
             }
             Some(BlockEntity::ChiseledBookshelf(_)) if !book => return true,

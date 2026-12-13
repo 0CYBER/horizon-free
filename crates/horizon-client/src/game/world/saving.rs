@@ -183,6 +183,10 @@ impl Game<'_> {
                 provenance_pot(&mut view, &mut self.world, world_items!(self), at);
             }
             if view.changed_ids() {
+                // Queued directly, not through `World::mark_dirty`: an unload
+                // census runs after streaming removed the column, and the IDs
+                // it assigned must still select the chunk for its unload save
+                // before its block entities drop.
                 self.world.modified.insert((cx, cz));
             }
             self_ids.extend(view.finish());

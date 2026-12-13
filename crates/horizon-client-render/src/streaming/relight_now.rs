@@ -40,7 +40,7 @@ impl Streaming {
             return;
         };
         if mark_modified {
-            world.modified.insert((x, z));
+            world.mark_dirty((x, z));
         }
         if first {
             for dz in -1..=1 {

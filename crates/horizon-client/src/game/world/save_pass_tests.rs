@@ -66,7 +66,7 @@ fn save_requested_during_pickup_keeps_lifted_items_on_disk() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            game.world.modified.insert((0, 0));
+            game.world.mark_dirty((0, 0));
             // Each intrinsic family must refuse both full and single-level snapshots.
             macro_rules! refuses {
                 ($($field:ident).+) => {{

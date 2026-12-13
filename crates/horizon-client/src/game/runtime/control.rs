@@ -1639,7 +1639,9 @@ impl Game<'_> {
     fn control_save(&mut self, all: bool) -> Result<()> {
         if all {
             let keys: Vec<_> = self.world.chunks.keys().copied().collect();
-            self.world.modified.extend(keys);
+            for key in keys {
+                self.world.mark_dirty(key);
+            }
         }
         self.save_game()
     }

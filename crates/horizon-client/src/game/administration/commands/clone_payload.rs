@@ -58,7 +58,7 @@ impl Game<'_> {
             );
         }
         if view.changed_ids() {
-            self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+            self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
         }
         let mut after = view.finish();
         if id.is_tracked() {

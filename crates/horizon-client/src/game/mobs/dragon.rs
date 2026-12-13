@@ -4540,7 +4540,7 @@ impl Game<'_> {
         });
         // EndCrystalItem.useOn: ENTITY_PLACE at the block above, by the player.
         self.post_block_game_event("minecraft:entity_place", above, self.sculk_actor(), None);
-        self.world.modified.insert((above[0] >> 4, above[2] >> 4));
+        self.world.mark_dirty((above[0] >> 4, above[2] >> 4));
         if self.dimension_type().has_ender_dragon_fight {
             self.try_respawn();
         }
@@ -4830,7 +4830,7 @@ impl Game<'_> {
         });
         let _ = self.set_state_named([cx, h, cz], "minecraft:bedrock", &[]);
         let _ = self.set_state_named([cx, h + 1, cz], "minecraft:fire", &[]);
-        self.world.modified.insert((cx >> 4, cz >> 4));
+        self.world.mark_dirty((cx >> 4, cz >> 4));
     }
     /// Iron bars connected north, south, west and east.
     fn set_bars(&mut self, pos: [i32; 3], sides: [bool; 4]) {
@@ -4948,7 +4948,7 @@ impl Game<'_> {
                 .position(|c| r.is(c, self.persist.uuids.get(&c.id).copied()))
             {
                 let c = self.crystals.remove(i);
-                self.world.modified.insert((
+                self.world.mark_dirty((
                     c.position.x.floor() as i32 >> 4,
                     c.position.z.floor() as i32 >> 4,
                 ));

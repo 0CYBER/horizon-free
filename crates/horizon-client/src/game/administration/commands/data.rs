@@ -1088,7 +1088,7 @@ impl Game<'_> {
         if let Some(changed) = self.load_comparator_output(pos, &tag) {
             let changed = changed.unwrap_or(false);
             if changed {
-                self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+                self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
             }
             return changed;
         }
@@ -1137,7 +1137,7 @@ impl Game<'_> {
         self.world.block_entities.insert(key, new);
         self.update_spawner_display(key);
         self.command_block_loaded(key, was_auto);
-        self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
         true
     }
     fn normalize_command_block_components(&self, pos: [i32; 3], tag: &mut Tag) {

@@ -47,7 +47,7 @@ impl Game<'_> {
             }
             _ => return false,
         };
-        self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
         true
     }
 
@@ -65,7 +65,7 @@ impl Game<'_> {
         };
         frame.rotation = (rotation % 8) as i8;
         let pos = frame.pos;
-        self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
         self.frame_output_changed(pos);
         true
     }

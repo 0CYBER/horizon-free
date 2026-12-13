@@ -273,7 +273,7 @@ impl Game<'_> {
         self.journal_block_entity(key);
         if let Some(BlockEntity::Mod(m)) = self.world.block_entities.get_mut(&key) {
             write_tanks(&mut m.nbt, state);
-            self.world.modified.insert((key.0 >> 4, key.2 >> 4));
+            self.world.mark_dirty((key.0 >> 4, key.2 >> 4));
         }
     }
     /// The tanks the game's own fluid capability reaches at `at`: in the level in place only.

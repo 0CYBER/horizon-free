@@ -1722,7 +1722,7 @@ mod tests {
             let chunk = &game.world.chunks[&(8, 8)];
             let id = chunk.biome(4, 16, 8);
             assert_eq!(world_biomes!(game).saved_name(id), "gone_mod:highland");
-            game.world.modified.insert((8, 8));
+            game.world.mark_dirty((8, 8));
             game.save_level(true).unwrap();
             let reloaded = game
                 .save

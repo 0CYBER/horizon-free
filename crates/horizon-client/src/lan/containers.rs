@@ -102,7 +102,7 @@ pub struct ObservedClick {
 impl ObservedClick {
     pub fn mark_reidentified_chunks(&self, world: &mut World) {
         for &chunk in &self.reidentified_chunks {
-            world.modified.insert(chunk);
+            world.mark_dirty(chunk);
         }
     }
 

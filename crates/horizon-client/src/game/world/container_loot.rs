@@ -293,7 +293,7 @@ pub(super) fn take_block_pending(
     }
     let mut pending = None;
     world.with_chunk_extras(key, |extras| pending = extras.pending_loot.remove(&key));
-    world.modified.insert((key.0 >> 4, key.2 >> 4));
+    world.mark_dirty((key.0 >> 4, key.2 >> 4));
     pending
 }
 
@@ -363,6 +363,57 @@ fn unpack_slots<R: RandomSource + Clone>(
 }
 
 impl super::GameLevel<'_> {
+    /// The roll's place for a null-player unpack through this level: vanilla's
+    /// `LootParams.Builder(level)` reads the block, light, fluid and level
+    /// facts at `ORIGIN` for its `location_check`s, so capture them here as
+    /// `Game::loot_place_at` does for a player's open. Structures and the
+    /// smokey fact stay uncaptured: this level carries neither.
+    fn unpack_place(
+        &self,
+        origin: [f64; 3],
+        at: (i32, i32, i32),
+        biome: Option<String>,
+        block_entity: Option<Tag>,
+    ) -> horizon_world::loot::LootPlace {
+        let loaded = self.world.is_loaded_at(at.0, at.1, at.2);
+        let state = loaded.then(|| self.world.block(at.0, at.1, at.2));
+        let fluid = state.map(|state| match self.facts.get(state).fluid {
+            crate::blocks::Fluid::Water => "minecraft:water".to_owned(),
+            crate::blocks::Fluid::Lava => "minecraft:lava".to_owned(),
+            _ => "minecraft:empty".to_owned(),
+        });
+        let packed = loaded.then(|| self.world.light(at.0, at.1, at.2));
+        horizon_world::loot::LootPlace {
+            origin: Some(origin),
+            block_entity_components: block_entity.as_ref().map(|tag| {
+                Tag::Compound(crate::block_entity_item::collected_components(tag))
+            }),
+            block_entity,
+            level: Some(horizon_world::loot::LootLevel {
+                dimension: self.dimension.key().id().to_owned(),
+                game_time: self.world.game_time,
+                day_time: self.world.day_time,
+                raining: self.raining,
+                thundering: self.thundering,
+            }),
+            biome,
+            block: state.map(|state| horizon_world::loot::LootBlockState {
+                name: self.facts.get(state).name.to_string(),
+                properties: self
+                    .registry
+                    .state(state)
+                    .map(|definition| definition.properties.clone())
+                    .unwrap_or_default(),
+            }),
+            light: packed.map(|packed| {
+                i32::from(packed & 15).max(i32::from(packed >> 4) - self.darken)
+            }),
+            can_see_sky: packed.map(|packed| packed >> 4 >= 15),
+            fluid,
+            fluid_captured: state.is_some(),
+            ..Default::default()
+        }
+    }
     /// Null-player accesses inside world behavior (comparator, destruction).
     pub(super) fn unpack_loot(&mut self, target: LootTarget, player: Option<mod_api::PlayerRef>) {
         debug_assert!(player.is_none());
@@ -398,11 +449,7 @@ impl super::GameLevel<'_> {
             let mut sequences = std::mem::take(self.rand_sequences);
             // The null-player access still rolls with vanilla's ORIGIN (the
             // vehicle's position); only the entity and luck are absent.
-            let place = horizon_world::loot::LootPlace {
-                origin: Some([p.x, p.y, p.z]),
-                biome: biome.clone(),
-                ..Default::default()
-            };
+            let place = self.unpack_place([p.x, p.y, p.z], pos, biome.clone(), None);
             fill_with_random(
                 &pending,
                 &mut slots,
@@ -461,15 +508,19 @@ impl super::GameLevel<'_> {
         let mut sequences = std::mem::take(self.rand_sequences);
         // The null-player access still rolls with vanilla's ORIGIN (the
         // block's centre); only the entity and luck are absent.
-        let place = horizon_world::loot::LootPlace {
-            origin: Some([
+        let state = self.world.block(key.0, key.1, key.2);
+        let name = self.facts.get(state).name.to_string();
+        let block_entity = crate::save::full_block_entity_data(key, entity, &name, None, None, None);
+        let place = self.unpack_place(
+            [
                 key.0 as f64 + 0.5,
                 key.1 as f64 + 0.5,
                 key.2 as f64 + 0.5,
-            ]),
-            biome: biome.clone(),
-            ..Default::default()
-        };
+            ],
+            key,
+            biome.clone(),
+            Some(block_entity),
+        );
         fill_with_random(
             &pending,
             &mut slots,

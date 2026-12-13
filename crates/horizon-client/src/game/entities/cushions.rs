@@ -427,7 +427,7 @@ impl Game<'_> {
     ) {
         let c = self.cushions.remove(index);
         let p = c.position;
-        self.world.modified.insert((c.pos[0] >> 4, c.pos[2] >> 4));
+        self.world.mark_dirty((c.pos[0] >> 4, c.pos[2] >> 4));
         if self.riding == Some(c.id) {
             self.dismount_removed_vehicle(p.y);
         }
@@ -475,7 +475,7 @@ impl Game<'_> {
             return;
         };
         let c = self.cushions.remove(i);
-        self.world.modified.insert((c.pos[0] >> 4, c.pos[2] >> 4));
+        self.world.mark_dirty((c.pos[0] >> 4, c.pos[2] >> 4));
         if self.riding == Some(c.id) {
             self.dismount_removed_vehicle(c.position.y);
         }

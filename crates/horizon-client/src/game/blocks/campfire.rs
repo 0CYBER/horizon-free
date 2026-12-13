@@ -105,7 +105,7 @@ impl Game<'_> {
             c.cooldown_tick()
         };
         if changed {
-            self.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+            self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
         }
         if !lit {
             self.sleep_idle_campfire(pos, false);

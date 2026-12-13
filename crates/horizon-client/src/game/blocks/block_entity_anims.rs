@@ -827,7 +827,7 @@ impl Game<'_> {
         if aged {
             // `TheEndGatewayBlockEntity.portalTick` ends with `setChanged`: the
             // age the beam and the chunk save read moved.
-            self.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+            self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
         }
         if triggered {
             self.gateway_cooldown_event(key);

@@ -4033,7 +4033,7 @@ impl Game<'_> {
                     if let Some(mut entity) = self.world.block_entities.remove(&key) {
                         self.take_loot_table(key, &tag, &mut entity);
                         self.world.block_entities.insert(key, entity);
-                        self.world.modified.insert((pos.x >> 4, pos.z >> 4));
+                        self.world.mark_dirty((pos.x >> 4, pos.z >> 4));
                     }
                 }
                 // A prime the mods refused is silent: no fuse sound, no game event.
@@ -5869,7 +5869,7 @@ impl Game<'_> {
                 );
                 self.container_edge_sound(key, false);
             }
-            self.world.modified.insert((key.0 >> 4, key.2 >> 4));
+            self.world.mark_dirty((key.0 >> 4, key.2 >> 4));
         }
         self.close_ender_chest();
     }

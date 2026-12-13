@@ -172,7 +172,7 @@ impl Game<'_> {
         } else {
             self.journal_set_block(pos, new);
         }
-        self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
         self.post_block_game_event("minecraft:block_change", pos, None, Some(new));
     }
 

@@ -219,7 +219,7 @@ impl Game<'_> {
             b.table_seed_tag = tag.get("LootTableSeed").cloned();
             b.item = item;
         }
-        self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
     }
 
     /// `BrushableBlockEntity.brushingCompleted`: the item drops out of the

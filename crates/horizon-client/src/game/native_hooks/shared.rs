@@ -2290,7 +2290,7 @@ impl Game<'_> {
         let items = m.items.clone();
         let out = change(m);
         let moved = m.items != items;
-        self.world.modified.insert((key.0 >> 4, key.2 >> 4));
+        self.world.mark_dirty((key.0 >> 4, key.2 >> 4));
         if moved {
             self.container_changed(key);
         }
@@ -3376,7 +3376,7 @@ impl Game<'_> {
             **m = taken;
             // BlockEntity.setChanged: the next save writes its chunk, and
             // comparators read a container whose items changed.
-            self.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+            self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
             if moved {
                 self.container_changed(pos);
             }

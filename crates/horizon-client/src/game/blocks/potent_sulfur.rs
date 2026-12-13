@@ -335,7 +335,7 @@ impl Game<'_> {
         };
         let at = BlockPos::new(pos.0, pos.1, pos.2);
         self.with_level(|b, level, ticks| b.set_block(level, ticks, at, next, flags::UPDATE_ALL));
-        self.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+        self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
         if to_set == "dormant" {
             self.post_block_game_event(
                 "minecraft:block_deactivate",

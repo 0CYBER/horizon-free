@@ -13,7 +13,6 @@ impl Streaming {
         self.lit.remove(&key);
         self.lighting.remove(&key);
         self.light_snapshots.remove(&key);
-        world.modified.insert(key);
         world.install_chunk_block_entities(&mut chunk);
         world
             .block_names
@@ -23,6 +22,7 @@ impl Streaming {
         chunk.entities.clear();
         chunk.dynamic_pending = self.light_tables.holds_dynamic(&chunk);
         world.chunks.insert(key, Arc::new(chunk));
+        world.mark_dirty(key);
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let n = (key.0 + dx, key.1 + dz);

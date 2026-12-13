@@ -137,7 +137,7 @@ impl Game<'_> {
                         .block_entities
                         .insert((pos[0], pos[1], pos[2]), entity);
                 }
-                self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+                self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
                 ok()
             }
             "use" => {

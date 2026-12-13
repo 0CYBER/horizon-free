@@ -444,7 +444,7 @@ impl Game<'_> {
                 level.remove_block_entity(*pos, old, false);
                 _b.set_block(level, ticks, *pos, air, 3);
             });
-            self.world.modified.insert((pos.x >> 4, pos.z >> 4));
+            self.world.mark_dirty((pos.x >> 4, pos.z >> 4));
         }
         // Fence the world cells and the carrier until the barrier lifts.
         for pos in cells {
@@ -699,7 +699,7 @@ impl Game<'_> {
             self.with_level(|_b, level, ticks| {
                 _b.set_block(level, ticks, pos, state, 3);
             });
-            self.world.modified.insert((pos.x >> 4, pos.z >> 4));
+            self.world.mark_dirty((pos.x >> 4, pos.z >> 4));
             if let Some(Tag::Compound(map)) = cell.after.entity.clone() {
                 self.with_level(|_b, level, _ticks| {
                     level.load_block_entity(pos, map);

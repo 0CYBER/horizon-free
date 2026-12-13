@@ -38,7 +38,7 @@ pub(super) fn with_save_game(root: &std::path::Path, test: impl FnOnce(&mut Game
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        game.world.modified.insert((0, 0));
+        game.world.mark_dirty((0, 0));
         game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.0, 64.0, 2.0)).unwrap());
         game.level.player_uuid = Some([0, 0, 0, 99]);
         test(game);

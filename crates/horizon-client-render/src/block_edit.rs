@@ -165,7 +165,7 @@ impl World {
                 })
                 .expect("looked up above");
             self.revision = self.revision.wrapping_add(1);
-            self.modified.insert(key);
+            self.mark_dirty(key);
             if self.block_log.is_some() {
                 self.bulk_log.insert(key);
             }

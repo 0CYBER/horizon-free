@@ -543,7 +543,7 @@ impl Game<'_> {
                             }
                         }
                         if view.changed_ids() {
-                            self.world.modified.insert((x >> 4, z >> 4));
+                            self.world.mark_dirty((x >> 4, z >> 4));
                         }
                     }
                 },

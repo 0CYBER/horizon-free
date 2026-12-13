@@ -145,7 +145,7 @@ impl Game<'_> {
         columns: &[(i32, i32)],
     ) {
         for key in touched {
-            self.world.modified.insert(*key);
+            self.world.mark_dirty(*key);
             for sy in 0..self.world.layout().sections() as i32 {
                 self.world.dirty_sections.insert((key.0, sy, key.1));
             }

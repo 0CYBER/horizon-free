@@ -31,6 +31,7 @@ fn world_attachments(
             .block_entities
             .attachments_mut(pos)
             .ok_or(AttachmentError::MissingHolder)?;
+        // The chunk was found above, so its data is loaded for setDirty.
         world.modified.insert((x >> 4, z >> 4));
         return Ok(map);
     }
@@ -38,6 +39,7 @@ fn world_attachments(
         return Err(AttachmentError::MissingHolder);
     };
     let map = world.chunks.attachments_mut(&(x, z))?;
+    // attachments_mut required the chunk, so its data is loaded for setDirty.
     world.modified.insert((x, z));
     Ok(map)
 }

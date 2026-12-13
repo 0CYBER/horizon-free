@@ -474,7 +474,7 @@ impl Game<'_> {
         if let Some(log) = self.world.block_log.as_mut() {
             log.push(key);
         }
-        self.world.modified.insert((key.0 >> 4, key.2 >> 4));
+        self.world.mark_dirty((key.0 >> 4, key.2 >> 4));
     }
     /// `LivingEntity.makePoofParticles` (entity event 20) for a mob.
     pub(super) fn mob_poof(&mut self, id: u32) {

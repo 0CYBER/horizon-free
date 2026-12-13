@@ -91,7 +91,7 @@ impl Game<'_> {
         let before = self.world.block(pos[0], pos[1], pos[2]);
         let at = BlockPos::new(pos[0], pos[1], pos[2]);
         let after = self.with_level(|b, level, ticks| b.composter_insert(level, ticks, at, layers));
-        self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
         // The game event and level event 1500 happen here, before the caller goes on.
         let _ = self.process_level_events();
         after != before
@@ -289,7 +289,7 @@ impl Game<'_> {
         let layers = self.composter_layers(pos, &layers);
         let at = BlockPos::new(pos[0], pos[1], pos[2]);
         self.with_level(|b, level, ticks| b.composter_layer(level, ticks, at, layers));
-        self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
         let _ = self.process_level_events();
         let inventory = &mut villager::ext_mut(&mut self.mobs[mob]).inventory;
         inventory[slot].count -= 1;

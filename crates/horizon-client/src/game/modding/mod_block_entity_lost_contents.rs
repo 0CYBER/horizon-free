@@ -18,7 +18,7 @@ impl Game<'_> {
                 z: pos.2,
             };
             self.with_level(|_, level, _| level.drop_lost_contents(at, lost));
-            self.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+            self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
         }
     }
 }
