@@ -4728,18 +4728,18 @@ impl Game<'_> {
             self.mining = None;
             return Ok(());
         };
-        // Player.blockActionRestricted: spectators, and adventure players
-        // without a matching can_break item.
-        if self.block_action_restricted(hit.pos)
-            || !self
-                .res
-                .items()
-                .can_destroy_block(self.held(), self.creative)
+        // Local-only guards: guests check restrictions on START/destroyBlock, not on tick.
+        if self.lan_acting.is_none()
+            && (self.block_action_restricted(hit.pos)
+                || !self
+                    .res
+                    .items()
+                    .can_destroy_block(self.held(), self.creative))
         {
             self.mining = None;
             return Ok(());
         }
-        if self.creative {
+        if self.creative && self.lan_acting.is_none() {
             if self.destroy_delay == 0 {
                 self.break_block(hit.pos)?;
                 self.destroy_delay = 5;

@@ -1,0 +1,2 @@
+# A guest turning creative mid-dig keeps the started dig until STOP (#23151), using prepared vanilla resources.
+horizon-client game::lan_actions::crack_feedback_tests::a_guest_turning_creative_mid_dig_keeps_started_dig_until_stop lib daily resources

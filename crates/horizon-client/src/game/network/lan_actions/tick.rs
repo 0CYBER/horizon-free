@@ -203,14 +203,15 @@ impl Game<'_> {
                     }
                 });
                 self.land_player_stabs();
-                // ServerPlayerGameMode.handleBlockBreakAction: creative and
-                // instant survival STARTs finish without a STOP from the client.
-                // tick_mining clears mining on completion; forget the START too,
-                // so a flower or crop planted here later is not broken again.
+                // ServerPlayerGameMode.handleBlockBreakAction: an instant survival
+                // START finishes without a STOP from the client. tick_mining clears
+                // mining on completion; forget the START too, so a flower or crop
+                // planted here later is not broken again. A guest who switched to
+                // creative mid-dig keeps the started dig until STOP, ABORT, or air.
                 if digging.is_some()
                     && let Some(host) = self.lan.as_mut()
                     && let Some(play) = host.play.get_mut(&conn)
-                    && (host.hub.guests[gi].creative() || play.mining.is_none())
+                    && play.mining.is_none()
                 {
                     play.digging = None;
                 }
