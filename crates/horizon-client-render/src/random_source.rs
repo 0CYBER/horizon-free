@@ -200,7 +200,7 @@ fn allocate_seed() -> i64 {
 }
 
 /// `HORIZON_STILL=1`, read once, as the clock's `still_requested` reads it.
-fn still() -> bool {
+pub(crate) fn still() -> bool {
     static STILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *STILL.get_or_init(|| std::env::var("HORIZON_STILL").is_ok_and(|v| v == "1"))
 }

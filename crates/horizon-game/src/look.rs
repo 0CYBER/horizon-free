@@ -2,7 +2,7 @@
 //! sizes and fonts of the menus vanilla doesn't have (`docs/design-system.md`). The window icon is
 //! branding, so the official executable gives it ([`crate::set_icon_png`]).
 use horizon_client::menu_style::{
-    Fonts, MenuStyle, OverlayColours, SettingsColours, Sizes, Surfaces,
+    Fonts, MenuStyle, Motion, OverlayColours, SettingsColours, Sizes, Surfaces,
 };
 use horizon_theme as theme;
 
@@ -62,5 +62,9 @@ pub(crate) fn give_menus() {
             mono: theme::fonts::GEIST_MONO,
         }),
         surfaces: Surfaces::Flat,
+        motion: Motion {
+            ms: theme::MOVE.ms,
+            curve: theme::MOVE.curve,
+        },
     });
 }

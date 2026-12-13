@@ -10,6 +10,13 @@
 //! read is one atomic load, and only those screens make it.
 use std::sync::OnceLock;
 
+/// A duration and its easing curve (`cubic-bezier` control points), matching `horizon_theme::Motion`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    pub ms: u64,
+    pub curve: [f32; 4],
+}
+
 /// Colours as `0xRRGGBB`, sizes in dp (the launcher's logical pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuStyle {
@@ -20,6 +27,8 @@ pub struct MenuStyle {
     pub fonts: Option<Fonts>,
     /// What the settings pages are drawn with: their panels, lists and controls.
     pub surfaces: Surfaces,
+    /// The ease-out curve for selection and tab movement (`horizon_theme::MOVE`).
+    pub motion: Motion,
 }
 
 /// The settings pages' surfaces: panels, page list, rules, buttons, tick boxes, sliders, fields.
@@ -143,6 +152,10 @@ pub const NEUTRAL: MenuStyle = MenuStyle {
     },
     fonts: None,
     surfaces: Surfaces::Vanilla,
+    motion: Motion {
+        ms: 240,
+        curve: [0.23, 1.0, 0.32, 1.0],
+    },
 };
 
 static STYLE: OnceLock<MenuStyle> = OnceLock::new();
@@ -186,4 +199,15 @@ pub fn get() -> &'static MenuStyle {
 /// `0xRRGGBB` and an alpha in the HUD's colour encoding (`0xAABBGGRR`).
 pub const fn hud_colour(rgb: u32, alpha: u8) -> u32 {
     (alpha as u32) << 24 | (rgb & 0xff) << 16 | (rgb >> 8 & 0xff) << 8 | (rgb >> 16 & 0xff)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NEUTRAL;
+
+    #[test]
+    fn neutral_motion_matches_design_system_move() {
+        assert_eq!(NEUTRAL.motion.ms, horizon_theme::MOVE.ms);
+        assert_eq!(NEUTRAL.motion.curve, horizon_theme::MOVE.curve);
+    }
 }

@@ -840,3 +840,67 @@ fn the_right_button_steps_no_choice_as_vanillas_cycle_button() {
     );
     assert!(shell.screen.pressed.is_empty());
 }
+
+#[test]
+fn tab_highlight_slides_snapped_to_gui_pixels_and_settles() {
+    use crate::{
+        hud_kit::motion::Clock,
+        menu_style::{Surfaces, with_surfaces},
+    };
+    use std::time::{Duration, Instant};
+
+    with_surfaces(Surfaces::Flat, || {
+        let s = Settings::default();
+        let mut shell = Shell::<Probe>::default();
+        let view = shell.view(&s, SIZE);
+        let mut list = shell.page_list(&view, None);
+        let tab0 = list.places[0].1;
+        let tab1 = list.places[1].1;
+        let t0 = Instant::now();
+
+        list.lit = Some(0);
+        assert_eq!(shell.update_tab_slide(&list, Clock::new(t0, false)), None);
+
+        list.lit = Some(1);
+        let start = shell
+            .update_tab_slide(&list, Clock::new(t0, false))
+            .expect("slide starts when switching tabs");
+        assert_eq!(start[1], tab0[1]);
+
+        let mid = shell
+            .update_tab_slide(&list, Clock::new(t0 + Duration::from_millis(60), false))
+            .expect("slide in flight");
+        assert_eq!(mid[1], mid[1].round());
+        assert!(mid[1] > tab0[1] && mid[1] < tab1[1]);
+
+        let settled =
+            shell.update_tab_slide(&list, Clock::new(t0 + Duration::from_millis(300), false));
+        assert_eq!(settled, None);
+        assert!(shell.tab_slide.is_none());
+
+        list.lit = Some(0);
+        assert_eq!(shell.update_tab_slide(&list, Clock::new(t0, true)), None);
+
+        // Resizing the window mid-slide clears the stale slide instead of animating to old coordinates.
+        list.lit = Some(0);
+        assert_eq!(shell.update_tab_slide(&list, Clock::new(t0, false)), None);
+        list.lit = Some(1);
+        assert!(
+            shell
+                .update_tab_slide(&list, Clock::new(t0, false))
+                .is_some()
+        );
+        let resized_view = shell.view(&s, (SIZE.0, 260.0));
+        let mut resized_list = shell.page_list(&resized_view, None);
+        resized_list.lit = Some(1);
+        assert_ne!(resized_list.places[1].1[1], tab1[1]);
+        assert_eq!(
+            shell.update_tab_slide(
+                &resized_list,
+                Clock::new(t0 + Duration::from_millis(60), false)
+            ),
+            None
+        );
+        assert!(shell.tab_slide.is_none());
+    });
+}
