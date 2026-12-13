@@ -5,7 +5,7 @@ use pp_rs::token::{PreprocessorError, Token as PPToken, TokenValue as PPTokenVal
 
 use super::{
     ast::{FunctionKind, Profile, TypeQualifiers},
-    context::{Context, ExprPos},
+    context::{Context, ExprPos, StmtContext},
     error::ExpectedToken,
     error::{Error, ErrorKind},
     lex::{Lexer, LexerResultKind},
@@ -205,11 +205,7 @@ impl<'source> ParsingContext<'source> {
         frontend: &mut Frontend,
         ctx: &mut Context,
     ) -> Result<(u32, Span)> {
-        let (const_expr, meta) = self.parse_constant_expression(
-            frontend,
-            ctx.module,
-            ctx.global_expression_kind_tracker,
-        )?;
+        let (const_expr, meta) = self.parse_constant_expression(frontend, ctx)?;
 
         let res = ctx.module.to_ctx().get_const_val(const_expr);
 
@@ -228,19 +224,51 @@ impl<'source> ParsingContext<'source> {
         Ok((int, meta))
     }
 
+    /// Parses a constant expression in the enclosing context.
+    ///
+    /// A constant expression is written at some point in some scope (a
+    /// function body, a block, or nested inside another expression), and
+    /// its names mean what they mean there: a local `const` shadowing a
+    /// global must win. Parsing in a fresh [`Context`] would lose every
+    /// local and silently fall back to globals, so parse and lower in
+    /// `ctx` itself, toggling `is_const` for the duration. Expressions
+    /// lowered in const mode go to the module's global expression arena,
+    /// not the enclosing context's arena, and the enclosing statement
+    /// context is restored exactly: taken back if it was idle, or left
+    /// active (held by an outer expression) if it was not.
     fn parse_constant_expression(
         &mut self,
         frontend: &mut Frontend,
-        module: &mut Module,
-        global_expression_kind_tracker: &mut crate::proc::ExpressionKindTracker,
+        ctx: &mut Context,
     ) -> Result<(Handle<Expression>, Span)> {
-        let mut ctx = Context::new(frontend, module, true, global_expression_kind_tracker)?;
+        let prev_is_const = ctx.is_const;
+        ctx.is_const = true;
 
-        let mut stmt_ctx = ctx.stmt_ctx();
-        let expr = self.parse_conditional(frontend, &mut ctx, &mut stmt_ctx, None)?;
-        let (root, meta) = ctx.lower_expect(stmt_ctx, frontend, expr, ExprPos::Rhs)?;
+        let (mut stmt_ctx, stmt_ctx_in_slot) = match ctx.take_stmt_ctx() {
+            Some(stmt_ctx) => (stmt_ctx, true),
+            None => (StmtContext::new(), false),
+        };
 
-        Ok((root, meta))
+        let result = match self.parse_conditional(frontend, ctx, &mut stmt_ctx, None) {
+            Ok(expr) => {
+                let result = ctx.lower_expect(stmt_ctx, frontend, expr, ExprPos::Rhs);
+                if !stmt_ctx_in_slot {
+                    // Lowering returned the fresh statement context to the
+                    // slot; an outer expression owns the slot's absence.
+                    let _ = ctx.take_stmt_ctx();
+                }
+                result
+            }
+            Err(err) => {
+                if stmt_ctx_in_slot {
+                    ctx.restore_stmt_ctx(stmt_ctx);
+                }
+                Err(err)
+            }
+        };
+
+        ctx.is_const = prev_is_const;
+        result
     }
 }
 

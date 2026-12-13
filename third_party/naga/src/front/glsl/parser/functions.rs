@@ -207,11 +207,8 @@ impl ParsingContext<'_> {
                         TokenValue::Case => {
                             self.bump(frontend)?;
 
-                            let (const_expr, meta) = self.parse_constant_expression(
-                                frontend,
-                                ctx.module,
-                                ctx.global_expression_kind_tracker,
-                            )?;
+                            let (const_expr, meta) =
+                                self.parse_constant_expression(frontend, ctx)?;
 
                             match ctx.module.global_expressions[const_expr] {
                                 Expression::Literal(Literal::I32(value)) => match uint {

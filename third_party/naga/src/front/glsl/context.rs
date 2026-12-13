@@ -432,6 +432,24 @@ impl<'a> Context<'a> {
         self.stmt_ctx.take().unwrap()
     }
 
+    /// Takes the idle [`StmtContext`] out of the context, if there is one.
+    ///
+    /// A nested constant expression is parsed while an outer expression's
+    /// `StmtContext` is active (held by the caller, not in this slot), so
+    /// the constant parser needs this to tell an idle slot apart from an
+    /// active outer context and restore the slot exactly afterwards.
+    pub(crate) const fn take_stmt_ctx(&mut self) -> Option<StmtContext> {
+        self.stmt_ctx.take()
+    }
+
+    /// Returns a [`StmtContext`] taken with [`take_stmt_ctx`](Self::take_stmt_ctx)
+    /// to the idle slot after a failed parse that never reached lowering.
+    pub(crate) fn restore_stmt_ctx(&mut self, mut stmt: StmtContext) {
+        debug_assert!(self.stmt_ctx.is_none());
+        stmt.hir_exprs.clear();
+        self.stmt_ctx = Some(stmt);
+    }
+
     /// Lowers a [`HirExpr`] which might produce a [`Expression`].
     ///
     /// consumes a [`StmtContext`] returning it to the context so that it can be
@@ -1183,6 +1201,19 @@ impl<'a> Context<'a> {
                     let (constant, _) = var.constant.unwrap();
                     self.add_expression(Expression::Constant(constant), meta)?
                 }
+                // In a constant expression, a variable that is not a named
+                // constant (a local, a `const` parameter, a global) has no
+                // global-arena expression: `var.expr` lives in this
+                // context's arena, and leaking it into the global arena
+                // panics or silently reads another constant's value.
+                ExprPos::AccessBase { .. } if self.is_const => {
+                    return Err(Error {
+                        kind: ErrorKind::SemanticError(
+                            "Variable is not a constant expression".into(),
+                        ),
+                        meta,
+                    });
+                }
                 ExprPos::AccessBase { constant_index } => {
                     // If the index isn't constant all accesses backed by a constant base need
                     // to be done through a proxy local variable, since constants have a non
@@ -1204,6 +1235,14 @@ impl<'a> Context<'a> {
                         } else {
                             var.expr
                         }
+                    } else if let Some((constant, _)) = var.constant {
+                        // Build the named constant in this context's arena
+                        // rather than reusing `var.expr`: that handle belongs
+                        // to the arena that built the variable reference,
+                        // which need not be the arena being lowered into
+                        // here (a constant expression toggles `is_const`
+                        // off to measure an array, for instance).
+                        self.add_expression(Expression::Constant(constant), meta)?
                     } else {
                         var.expr
                     }
@@ -1214,18 +1253,25 @@ impl<'a> Context<'a> {
                 ExprPos::Rhs => {
                     if let Some((constant, _)) = self.is_const.then_some(var.constant).flatten() {
                         self.add_expression(Expression::Constant(constant), meta)?
-                    } else {
-                        // Check if this is an Override expression in const context
-                        if self.is_const {
-                            if let Expression::Override(o) = self.expressions[var.expr] {
-                                // Need to add the Override expression to the global arena
-                                self.add_expression(Expression::Override(o), meta)?
-                            } else {
-                                var.expr
-                            }
+                    } else if self.is_const {
+                        // Only an override has a global-arena presence in a
+                        // constant expression. Any other non-constant
+                        // variable (a local, a `const` parameter, a global)
+                        // lives in this context's arena: returning its
+                        // handle would leak it into the global arena.
+                        if let Expression::Override(o) = self.expressions[var.expr] {
+                            // Need to add the Override expression to the global arena
+                            self.add_expression(Expression::Override(o), meta)?
                         } else {
-                            var.expr
+                            return Err(Error {
+                                kind: ErrorKind::SemanticError(
+                                    "Variable is not a constant expression".into(),
+                                ),
+                                meta,
+                            });
                         }
+                    } else {
+                        var.expr
                     }
                 }
             },
@@ -1483,11 +1529,32 @@ impl<'a> Context<'a> {
                             // `.length()` of an explicitly sized array is a constant expression
                             // whether or not the array is (GLSL 4.60, 4.3.3, as #8463 quotes
                             // it): the array is lowered outside the constant context, for its
-                            // type only.
-                            self.is_const = false;
-                            let size = self.constant_array_size(stmt, frontend, object, meta);
-                            self.is_const = true;
-                            if let Some(size) = size? {
+                            // type only. A named constant array needs no lowering at all:
+                            // its type is the constant's declared type, so no expression
+                            // handle from another arena is ever consulted.
+                            let named_size = match stmt.hir_exprs[object].kind {
+                                HirExprKind::Variable(ref var) => {
+                                    var.constant.and_then(|(_, ty)| {
+                                        match self.module.types[ty].inner {
+                                            TypeInner::Array {
+                                                size: crate::ArraySize::Constant(size),
+                                                ..
+                                            } => Some(size),
+                                            _ => None,
+                                        }
+                                    })
+                                }
+                                _ => None,
+                            };
+                            let size = if let Some(size) = named_size {
+                                Some(size)
+                            } else {
+                                self.is_const = false;
+                                let size = self.constant_array_size(stmt, frontend, object, meta);
+                                self.is_const = true;
+                                size?
+                            };
+                            if let Some(size) = size {
                                 let mut array_length = self.add_expression(
                                     Expression::Literal(Literal::U32(size.get())),
                                     meta,
@@ -1732,7 +1799,7 @@ pub struct StmtContext {
 }
 
 impl StmtContext {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         StmtContext {
             hir_exprs: Arena::new(),
         }

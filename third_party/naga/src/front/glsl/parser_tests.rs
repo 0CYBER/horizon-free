@@ -1177,3 +1177,315 @@ fn expressions() {
         )
         .unwrap();
 }
+
+fn constant_array_sizes(module: &crate::Module) -> Vec<u32> {
+    module
+        .types
+        .iter()
+        .filter_map(|(_, ty)| match ty.inner {
+            crate::TypeInner::Array {
+                size: crate::ArraySize::Constant(size),
+                ..
+            } => Some(size.get()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn validate_glsl_module(module: &crate::Module) {
+    crate::valid::Validator::new(
+        crate::valid::ValidationFlags::all(),
+        crate::valid::Capabilities::all(),
+    )
+    .validate(module)
+    .unwrap();
+}
+
+#[test]
+fn nested_constant_expressions_keep_the_enclosing_scope() {
+    let options = Options::from(ShaderStage::Vertex);
+
+    // An array size inside a function is a constant expression written in
+    // that function's scope: it must see the local `N` (5), shadowing the
+    // global `N` (2), and a local `const` initializer built from it.
+    let module = Frontend::default()
+        .parse(
+            &options,
+            r#"
+        #version 450
+        const int N = 2;
+        layout(location = 0) out vec4 color;
+        void main() {
+            const int N = 5;
+            const int M = N + 1;
+            float sized[N];
+            float chained[M];
+            color = vec4(sized[0] + sized[4] + chained[5]);
+            gl_Position = color;
+        }
+        "#,
+        )
+        .unwrap();
+    validate_glsl_module(&module);
+    assert_eq!(constant_array_sizes(&module), vec![5, 6]);
+
+    // The innermost block's `N` wins inside the block, and the enclosing
+    // function's `N` wins again after it.
+    let module = Frontend::default()
+        .parse(
+            &options,
+            r#"
+        #version 450
+        layout(location = 0) out vec4 color;
+        void main() {
+            const int N = 3;
+            float outer_sum = 0.0;
+            {
+                const int N = 4;
+                float inner[N];
+                outer_sum += inner[3];
+            }
+            float outer[N];
+            color = vec4(outer_sum + outer[2]);
+            gl_Position = vec4(outer_sum + outer[2]);
+        }
+        "#,
+        )
+        .unwrap();
+    validate_glsl_module(&module);
+    assert_eq!(constant_array_sizes(&module), vec![4, 3]);
+
+    // A switch case label is a constant expression too: the local `K`
+    // (7), not the global (2), is the case value.
+    fn collect_switch_values(stmts: &[crate::Statement], values: &mut Vec<crate::SwitchValue>) {
+        for stmt in stmts {
+            match *stmt {
+                crate::Statement::Block(ref block) => collect_switch_values(block, values),
+                crate::Statement::If {
+                    ref accept,
+                    ref reject,
+                    ..
+                } => {
+                    collect_switch_values(accept, values);
+                    collect_switch_values(reject, values);
+                }
+                crate::Statement::Loop {
+                    ref body,
+                    ref continuing,
+                    ..
+                } => {
+                    collect_switch_values(body, values);
+                    collect_switch_values(continuing, values);
+                }
+                crate::Statement::Switch { ref cases, .. } => {
+                    for case in cases {
+                        values.push(case.value);
+                        collect_switch_values(&case.body, values);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let module = Frontend::default()
+        .parse(
+            &options,
+            r#"
+        #version 450
+        const int K = 2;
+        layout(location = 0) out vec4 color;
+        void main() {
+            const int K = 7;
+            int v = 0;
+            switch (v) {
+                case K:
+                    v = 1;
+                    break;
+                default:
+                    v = 0;
+            }
+            color = vec4(float(v));
+            gl_Position = color;
+        }
+        "#,
+        )
+        .unwrap();
+    validate_glsl_module(&module);
+    let mut values = Vec::new();
+    collect_switch_values(&module.entry_points[0].function.body, &mut values);
+    for (_, function) in module.functions.iter() {
+        collect_switch_values(&function.body, &mut values);
+    }
+    assert_eq!(
+        values,
+        vec![crate::SwitchValue::I32(7), crate::SwitchValue::Default]
+    );
+
+    // A constant expression nested inside an active outer expression:
+    // the array constructor's size is parsed while the initializer's
+    // statement context is held by the outer expression, and must still
+    // see the shadowing local `N` (3), not the global (2).
+    let module = Frontend::default()
+        .parse(
+            &options,
+            r#"
+        #version 450
+        const int N = 2;
+        layout(location = 0) out vec4 color;
+        void main() {
+            const int N = 3;
+            float x = float[N](1.0, 2.0, 3.0)[0];
+            color = vec4(x);
+            gl_Position = color;
+        }
+        "#,
+        )
+        .unwrap();
+    validate_glsl_module(&module);
+    assert_eq!(constant_array_sizes(&module), vec![3]);
+}
+
+#[test]
+fn length_of_named_constant_arrays_in_constant_expressions() {
+    let options = Options::from(ShaderStage::Vertex);
+
+    // `.length()` of a global named constant array in a global constant
+    // initializer, and again in an array size in a function.
+    let module = Frontend::default()
+        .parse(
+            &options,
+            r#"
+        #version 450
+        const float values[3] = float[3](1.0, 2.0, 3.0);
+        const int COUNT = values.length();
+        layout(location = 0) out vec4 color;
+        void main() {
+            float sized[COUNT];
+            float direct[values.length()];
+            int n = values.length();
+            color = vec4(float(n) + sized[0] + direct[0]);
+            gl_Position = color;
+        }
+        "#,
+        )
+        .unwrap();
+    validate_glsl_module(&module);
+    assert_eq!(constant_array_sizes(&module), vec![3]);
+
+    // `.length()` of a local named constant array: in a local `const`
+    // initializer, in array sizes (nested constant expressions), and in
+    // ordinary function code.
+    let module = Frontend::default()
+        .parse(
+            &options,
+            r#"
+        #version 450
+        layout(location = 0) out vec4 color;
+        void main() {
+            const float values[3] = float[3](1.0, 2.0, 3.0);
+            const int LOCAL_N = values.length();
+            float sized[values.length()];
+            float chained[LOCAL_N];
+            int n = values.length();
+            color = vec4(float(n) + sized[0] + chained[0]);
+            gl_Position = color;
+        }
+        "#,
+        )
+        .unwrap();
+    validate_glsl_module(&module);
+    assert_eq!(constant_array_sizes(&module), vec![3]);
+
+    // `.length()` of a row of a multi-dimensional named constant array
+    // in a constant expression (an array size), and in function code.
+    let module = Frontend::default()
+        .parse(
+            &options,
+            r#"
+        #version 450
+        layout(location = 0) out vec4 color;
+        void main() {
+            const float m[3][3] = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}, {7.0, 8.0, 9.0}};
+            const int ROW = m[0].length();
+            float sized[m[0].length()];
+            float chained[ROW];
+            int n = m[0].length();
+            color = vec4(float(n) + sized[0] + chained[0] + m[1][2]);
+            gl_Position = color;
+        }
+        "#,
+        )
+        .unwrap();
+    validate_glsl_module(&module);
+    assert_eq!(constant_array_sizes(&module), vec![3, 3]);
+}
+
+#[test]
+fn non_constant_variables_are_rejected_in_constant_expressions() {
+    let options = Options::from(ShaderStage::Vertex);
+    // The global `G = 42` comes first so that a leaked function-arena
+    // handle either panics (out of bounds in the global arena) or
+    // silently evaluates to 42 instead of erroring.
+    let sources = [
+        // A `const` parameter is not a named constant: its value is the
+        // caller's argument, in the function arena.
+        r#"
+        #version 450
+        const int G = 42;
+        layout(location = 0) out vec4 color;
+        void f(const int x) {
+            float a[x];
+            color = vec4(a[0]);
+        }
+        void main() {
+            f(1);
+            gl_Position = vec4(0.0);
+        }
+        "#,
+        // The same rejection through a switch case label.
+        r#"
+        #version 450
+        const int G = 42;
+        layout(location = 0) out vec4 color;
+        void f(const int x) {
+            int v = 0;
+            switch (v) {
+                case x:
+                    v = 1;
+                    break;
+                default:
+                    v = 0;
+            }
+            color = vec4(float(v));
+        }
+        void main() {
+            f(1);
+            gl_Position = vec4(0.0);
+        }
+        "#,
+        // A plain local read through an access base.
+        r#"
+        #version 450
+        const int G = 42;
+        layout(location = 0) out vec4 color;
+        void main() {
+            int arr[3];
+            float a[arr[0]];
+            color = vec4(a[0]);
+            gl_Position = color;
+        }
+        "#,
+    ];
+
+    for source in sources {
+        let errors = Frontend::default().parse(&options, source).unwrap_err();
+        assert!(
+            errors.errors.iter().any(|error| matches!(
+                &error.kind,
+                ErrorKind::SemanticError(message) if message.contains("constant expression")
+            )),
+            "{source}: {errors:?}"
+        );
+    }
+}
