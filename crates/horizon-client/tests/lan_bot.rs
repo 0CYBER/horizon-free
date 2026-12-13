@@ -1260,6 +1260,7 @@ fn menu_extra_data_comes_right_before_its_menu() {
     s.hub.open_container(
         conn,
         "minecraft:generic_3x3",
+        None,
         title(),
         key,
         Slots::Block(key),
@@ -1271,6 +1272,7 @@ fn menu_extra_data_comes_right_before_its_menu() {
     s.hub.open_container(
         conn,
         "minecraft:generic_3x3",
+        None,
         title(),
         key,
         Slots::Block(key),
@@ -1341,6 +1343,7 @@ fn a_spectators_container_click_is_taken_back() {
     s.hub.open_container(
         conn,
         "minecraft:generic_9x3",
+        None,
         horizon_protocol::text::translatable("container.chest", &[]),
         key,
         Slots::Block(key),
@@ -1500,6 +1503,7 @@ fn a_click_past_the_menu_is_ignored() {
     s.hub.open_container(
         conn,
         "minecraft:generic_9x3",
+        None,
         horizon_protocol::text::translatable("container.chest", &[]),
         key,
         Slots::Block(key),

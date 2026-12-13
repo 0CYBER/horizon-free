@@ -659,6 +659,7 @@ mod quarantine_tests {
                 .open_menu_window(
                     12,
                     "minecraft:generic_9x3",
+                    None,
                     horizon_core::nbt::Tag::String("test".into()),
                     Some(key),
                     horizon_client::lan::menu::Slots::Block(key),

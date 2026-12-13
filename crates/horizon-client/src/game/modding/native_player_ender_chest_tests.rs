@@ -115,6 +115,7 @@ fn a_written_slot_is_what_the_open_ender_chest_menu_shows_and_clicks() {
         hub.open_container(
             13,
             "minecraft:generic_9x3",
+            None,
             horizon_core::nbt::Tag::String("test".into()),
             (1, 64, 1),
             Slots::Ender,

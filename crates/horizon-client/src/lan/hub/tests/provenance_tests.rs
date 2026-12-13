@@ -128,6 +128,7 @@ impl Fixture {
                 .open_menu_window(
                     index as u32 + 1,
                     "minecraft:generic_9x6",
+                    None,
                     Tag::String("Chest".into()),
                     Some(CHEST),
                     Slots::Block(CHEST),
@@ -441,6 +442,7 @@ fn provenance_survival_storage_and_drops_round_trip_without_alerts() {
         .open_menu_window(
             1,
             "minecraft:generic_9x6",
+            None,
             Tag::String("Chest".into()),
             Some(CHEST),
             Slots::Block(CHEST),

@@ -263,3 +263,184 @@ fn a_slot_changed_beside_a_click_goes_out_with_the_next_sync() {
     );
     assert!(next[0].item.is_some(), "with the stone it holds");
 }
+
+/// Every packet the guest was sent since the last drain, decoded.
+fn packets_sent(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<C> {
+    let mut bodies = Vec::new();
+    while let Ok(out) = rx.try_recv() {
+        match out {
+            crate::lan::Out::Packet(body) => bodies.push(body),
+            crate::lan::Out::Packets(batch) => bodies.extend(batch),
+            crate::lan::Out::Disconnect(_) => {}
+        }
+    }
+    bodies
+        .iter()
+        .map(|body| {
+            let mut reader = horizon_protocol::buf::Reader::new(body);
+            let id = reader.varint().unwrap();
+            C::decode(id, reader.rest()).unwrap()
+        })
+        .collect()
+}
+
+/// The `ContainerSetData` packets since the last drain, as
+/// `(container, id, value)`.
+fn data_slots_sent(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(i32, i16, i16)> {
+    packets_sent(rx)
+        .iter()
+        .filter_map(|packet| match packet {
+            C::ContainerSetData(data) => Some((data.container, data.id, data.value)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A menu kind that collides with a mod menu type's id is the caller's to
+/// settle, not the hub's: opened with `mod_type: None` it stays a stock menu
+/// (no mod type, no `stillValid` ask, no mod data slots), and opened with
+/// `Some(..)` the same kind carries its mod type, so its data slots are
+/// sent at the type's declared count and its extra data goes first. The
+/// leaked type is deliberately not registered: a lookup by `menu_kind`
+/// would find nothing, so the `Some` half only passes through the explicit
+/// parameter.
+#[test]
+fn an_explicit_mod_type_settles_a_colliding_menu_kind() {
+    use crate::containers::{BlockEntity, ModBlockEntity, ModBlockEntityFields, ModMenuType};
+    use horizon_core::nbt::Tag;
+    let mut sync = SyncData::empty();
+    sync.builtin.registries.insert(
+        "minecraft:menu".to_string(),
+        horizon_protocol::registry::Ids::from_names(vec!["minecraft:generic_9x1".to_string()]),
+    );
+    let (mut hub, rx) = hub_with_sync(sync);
+    let pos = (0, 64, 0);
+    let title = || Tag::String("test".into());
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    world
+        .block_entities
+        .insert(pos, BlockEntity::Chest(vec![None; 9]));
+
+    hub.open_container(
+        1,
+        "minecraft:generic_9x1",
+        None,
+        title(),
+        pos,
+        Slots::Block(pos),
+        vec![None; 9],
+        None,
+    );
+    let menu = hub.guests[0].menu.as_ref().expect("the stock menu");
+    assert_eq!(&*menu.registry_id, "minecraft:generic_9x1");
+    assert_eq!(menu.mod_type, None, "the explicit choice, not a lookup");
+    assert!(!menu.asks_still_valid, "a stock menu never asks its parts");
+    let stock_window = menu.window;
+    packets_sent(&rx);
+    hub.sync_containers(&world);
+    assert!(
+        data_slots_sent(&rx).is_empty(),
+        "window {stock_window}: a stock menu sends no mod data slots"
+    );
+
+    let mod_type: &'static ModMenuType = Box::leak(Box::new(ModMenuType {
+        id: "minecraft:generic_9x1",
+        slots: 9,
+        data_slots: 2,
+        results: Vec::new(),
+        crafting: None,
+        links: None,
+    }));
+    world.block_entities.insert(
+        pos,
+        BlockEntity::Mod(Box::new(ModBlockEntity::new(
+            "test:machine".into(),
+            ModBlockEntityFields {
+                items: vec![None; 9],
+                data: vec![7],
+                ..Default::default()
+            },
+        ))),
+    );
+    hub.open_container(
+        1,
+        "minecraft:generic_9x1",
+        Some(mod_type),
+        title(),
+        pos,
+        Slots::Block(pos),
+        vec![None; 9],
+        Some(vec![9]),
+    );
+    let menu = hub.guests[0].menu.as_ref().expect("the mod menu");
+    assert_eq!(menu.mod_type, Some(mod_type));
+    let mod_window = menu.window;
+    let opened = packets_sent(&rx);
+    let extra_at = opened.iter().position(|packet| {
+        matches!(packet, C::CustomPayload(p) if p.channel == horizon_protocol::menu_extra::CHANNEL)
+    });
+    let screen_at = opened
+        .iter()
+        .position(|packet| matches!(packet, C::OpenScreen(p) if p.container == mod_window));
+    assert!(
+        extra_at.is_some_and(|extra| screen_at.is_some_and(|screen| extra < screen)),
+        "the mod menu's extra data precedes its screen: {opened:?}"
+    );
+    hub.sync_containers(&world);
+    assert_eq!(
+        data_slots_sent(&rx),
+        [(mod_window, 0, 7), (mod_window, 1, 0)],
+        "the entity's one data slot, padded to the type's two"
+    );
+}
+
+/// The registered half of the collision above: with a mod menu type actually
+/// registered under the opened kind — visible to a by-kind lookup — an
+/// explicit `mod_type: None` still opens a stock menu. A hub that fell back
+/// to `mod_menu_type(menu_kind)` would store the registered type here and
+/// fail. The kind id is unique to this test, so registering it in the
+/// process-wide table cannot collide with another test's menu kind.
+#[test]
+fn an_explicit_none_ignores_the_registered_type_for_its_kind() {
+    use crate::containers::{BlockEntity, register_mod_menu_types};
+    use horizon_core::nbt::Tag;
+    const KIND: &str = "test:explicit_none_collision";
+    let registered = register_mod_menu_types([(KIND.into(), 9, 2, Vec::new(), None, None)]);
+    assert!(
+        registered || crate::containers::mod_menu_type(KIND).is_some(),
+        "the colliding type must be registered (here or by an earlier call in this process)"
+    );
+    assert!(
+        crate::containers::mod_menu_type(KIND).is_some(),
+        "a lookup by menu_kind would find the registered type"
+    );
+
+    let mut sync = SyncData::empty();
+    sync.builtin.registries.insert(
+        "minecraft:menu".to_string(),
+        horizon_protocol::registry::Ids::from_names(vec![KIND.to_string()]),
+    );
+    let (mut hub, _rx) = hub_with_sync(sync);
+    let pos = (0, 64, 0);
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    world
+        .block_entities
+        .insert(pos, BlockEntity::Chest(vec![None; 9]));
+    hub.open_container(
+        1,
+        KIND,
+        None,
+        Tag::String("test".into()),
+        pos,
+        Slots::Block(pos),
+        vec![None; 9],
+        None,
+    );
+    let menu = hub.guests[0].menu.as_ref().expect("the stock menu");
+    assert_eq!(&*menu.registry_id, KIND);
+    assert_eq!(
+        menu.mod_type, None,
+        "the explicit None, not the registered type for this kind"
+    );
+    assert!(!menu.asks_still_valid, "a stock menu never asks its parts");
+}

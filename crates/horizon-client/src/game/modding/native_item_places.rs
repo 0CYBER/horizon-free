@@ -1421,6 +1421,7 @@ pub(super) mod tests {
             game.lan.as_mut().unwrap().hub.open_container(
                 1,
                 "minecraft:generic_9x3",
+                None,
                 title,
                 (0, 64, 0),
                 Slots::Block((0, 64, 0)),
@@ -1510,6 +1511,7 @@ pub(super) mod tests {
             game.lan.as_mut().unwrap().hub.open_container(
                 1,
                 "minecraft:generic_9x3",
+                None,
                 title,
                 (0, 64, 0),
                 Slots::Block((0, 64, 0)),
@@ -1675,6 +1677,7 @@ pub(super) mod tests {
             game.lan.as_mut().unwrap().hub.open_container(
                 1,
                 "minecraft:furnace",
+                None,
                 horizon_core::nbt::Tag::String("furnace".into()),
                 (0, 64, 0),
                 Slots::Block((0, 64, 0)),

@@ -204,6 +204,7 @@ fn a_lan_hub_click_asks_the_same_questions_in_the_same_order() {
             host.hub.open_container(
                 12,
                 "minecraft:generic_9x3",
+                None,
                 horizon_core::nbt::Tag::String("test".into()),
                 pos,
                 Slots::Block(pos),

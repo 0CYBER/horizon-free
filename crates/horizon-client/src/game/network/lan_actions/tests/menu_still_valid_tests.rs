@@ -103,6 +103,7 @@ fn a_mod_menu_part_decides_whether_its_menu_stays_open() {
                 host.hub.open_container(
                     12,
                     "minecraft:generic_9x3",
+                    None,
                     horizon_core::nbt::Tag::String("test".into()),
                     pos,
                     slots,

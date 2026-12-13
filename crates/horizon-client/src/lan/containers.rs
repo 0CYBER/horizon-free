@@ -432,31 +432,48 @@ impl Hub {
         );
     }
 
-    /// Open a block container for a guest (ServerPlayer.openMenu). `extra`,
-    /// for a mod menu type, goes first in a `horizon:menu_extra` payload with
-    /// the window and `pos` (`openMenu` with an extra-data writer).
+    /// Open a block container for a guest (ServerPlayer.openMenu). `mod_type`
+    /// is the caller's explicit choice: the resolved mod menu type for a mod
+    /// block's open, `None` for a stock or vehicle menu — never a registry
+    /// lookup by `menu_kind`, whose id may collide with a mod menu type.
+    /// `extra`, for a mod menu type, goes first in a `horizon:menu_extra`
+    /// payload with the window and `pos` (`openMenu` with an extra-data writer).
     #[allow(clippy::too_many_arguments)]
     pub fn open_container(
         &mut self,
         conn: u32,
         menu_kind: &str,
+        mod_type: Option<&'static crate::containers::ModMenuType>,
         title: Tag,
         pos: (i32, i32, i32),
         slots: Slots,
         items: Vec<Option<ItemStack>>,
         extra: Option<Vec<u8>>,
     ) {
-        self.open_menu_window(conn, menu_kind, title, Some(pos), slots, items, extra);
+        self.open_menu_window(
+            conn,
+            menu_kind,
+            mod_type,
+            title,
+            Some(pos),
+            slots,
+            items,
+            extra,
+        );
     }
 
     /// Open menu type `menu_kind` for a guest, of a block at `pos` or of none:
-    /// its window id, None for an unknown type or guest. A [`Slots::Native`]
-    /// menu's items are the guest's `native_menu`, as `open_native_menu` keeps.
+    /// its window id, None for an unknown type or guest. `mod_type` is the
+    /// caller's explicit choice (see [`Hub::open_container`]): the menu's
+    /// `asks_still_valid` answer and its data-slot count key off it alone.
+    /// A [`Slots::Native`] menu's items are the guest's `native_menu`, as
+    /// `open_native_menu` keeps.
     #[allow(clippy::too_many_arguments)]
     pub fn open_menu_window(
         &mut self,
         conn: u32,
         menu_kind: &str,
+        mod_type: Option<&'static crate::containers::ModMenuType>,
         title: Tag,
         pos: Option<(i32, i32, i32)>,
         slots: Slots,
@@ -501,7 +518,6 @@ impl Hub {
                 menu: kind,
                 title,
             }));
-            let mod_type = crate::containers::mod_menu_type(menu_kind);
             g.menu = Some(Menu {
                 window,
                 kind,

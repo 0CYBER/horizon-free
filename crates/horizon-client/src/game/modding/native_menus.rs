@@ -169,6 +169,7 @@ impl Game<'_> {
         let window = host.hub.open_menu_window(
             conn,
             &id,
+            Some(kind),
             component_nbt(&title.component()),
             pos.map(|[x, y, z]| (x, y, z)),
             horizon_client::lan::menu::Slots::Native,

@@ -88,6 +88,7 @@ mod container_click_tests {
                 host.hub.open_container(
                     12,
                     "minecraft:generic_9x3",
+                    None,
                     horizon_core::nbt::Tag::String("test".into()),
                     pos,
                     Slots::Block(pos),
