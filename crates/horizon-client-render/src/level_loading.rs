@@ -745,9 +745,14 @@ pub fn draw_connecting(
 ) {
     let (w, h) = (batch.width, batch.height);
     crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
-    let tw = atlas.font.width_text(status);
-    let (x, y) = (((w - tw) / 2.0).trunc(), (h / 2.0).trunc() - 50.0);
-    batch.text_styled(atlas, status, x, y, u32::MAX, true);
+    centered_line(
+        batch,
+        atlas,
+        status,
+        (w as i32) / 2,
+        (h as i32) / 2 - 50,
+        u32::MAX,
+    );
     if cancel {
         let (x, y) = connect_cancel(w, h);
         let hover = crate::ui::hovered(cursor, x, y, 200.0, 20.0);
@@ -760,6 +765,12 @@ pub fn draw_connecting(
 /// ((width - 200) / 2, height / 2 + 100), 200 x 20.
 pub fn file_fixer_cancel(w: f32, h: f32) -> (f32, f32) {
     (((w as i32 - 200) / 2) as f32, (h as i32 / 2 + 100) as f32)
+}
+
+/// `GuiGraphicsExtractor.centeredText`'s x: `x - font.width/2` in Java
+/// int arithmetic, which truncates toward zero like Rust's `i32` division.
+fn centered_x(x_center: i32, text_width: i32) -> i32 {
+    x_center - text_width / 2
 }
 
 /// `GuiGraphicsExtractor.centeredText` with the screen's grey (`-6250336`) or white.
@@ -775,7 +786,7 @@ fn centered_line(
     batch.text_styled(
         atlas,
         text,
-        (x_center - tw / 2) as f32,
+        centered_x(x_center, tw) as f32,
         y as f32,
         color,
         true,
@@ -921,6 +932,20 @@ mod tests {
         assert_eq!(brand_background(false), LOGO_BACKGROUND_COLOR);
         assert_eq!(LOGO_BACKGROUND_COLOR_DARK, 0xFF00_0000);
         assert_eq!(LOGO_BACKGROUND_COLOR, crate::hud::rgba(239, 50, 61, 255));
+    }
+
+    #[test]
+    fn centred_text_x_divides_the_width_before_subtracting() {
+        // Vanilla oracle, `GuiGraphicsExtractor.centeredText`:
+        // `x - font.width(text) / 2` with Java int division (toward zero).
+        // An odd width therefore sits one pixel right of `((x*2 - width) / 2)`:
+        // a 100-wide screen centred on a 7-wide status starts at 47, not 46.
+        assert_eq!(centered_x(50, 7), 47);
+        assert_eq!(centered_x(50, 8), 46);
+        assert_eq!(centered_x(213, 7), 210);
+        assert_eq!(centered_x(0, 7), -3);
+        assert_eq!(centered_x(0, -7), 3);
+        assert_eq!(centered_x(-50, 7), -53);
     }
 
     #[test]
