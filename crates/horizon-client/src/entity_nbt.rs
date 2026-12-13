@@ -3350,11 +3350,13 @@ pub fn throwable_from_nbt(tag: &Tag, player: Option<[i32; 4]>) -> Option<Project
     p.no_gravity = flag(tag, "NoGravity");
     load_projectile_entity_fields(&mut p, tag);
     p.on_ground = flag(tag, "OnGround");
-    if !matches!(p.kind, ProjectileKind::Potion(..))
-        && let Some(item) = tag.get("Item").and_then(item_from_nbt)
-    {
+    if !matches!(p.kind, ProjectileKind::Potion(..)) {
+        // `readAdditionalSaveData`: `setItem(Item orElseGet(default item))`.
         // Kept on the projectile: the tag it was loaded from is found by its
         // position, so it is gone once the projectile has moved.
+        let item = tag.get("Item").and_then(item_from_nbt).unwrap_or_else(|| {
+            crate::items::ItemStack::new(p.thrown_default_item().unwrap_or(p.kind.id()), 1)
+        });
         p.set_thrown_item(&item);
     }
     Some(p)

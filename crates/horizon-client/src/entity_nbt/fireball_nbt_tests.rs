@@ -563,6 +563,15 @@ fn thrown_item_projectiles_round_trip_their_flight_item_and_owner() {
     ]);
     let pearl = throwable_from_nbt(&floating, None).unwrap();
     assert!(pearl.no_gravity);
+    // No `Item` tag: loaded as its kind's default item (`getDefaultItem`).
+    assert_eq!(
+        pearl.thrown_stack().map(|s| (s.item.to_string(), s.count)),
+        Some(("minecraft:ender_pearl".into(), 1))
+    );
+    assert_eq!(
+        pearl.drawn_item().map(|s| (s.item.to_string(), s.count)),
+        Some(("minecraft:ender_pearl".into(), 1))
+    );
     let tag = throwable_to_nbt(&pearl, [1; 4], None, None).unwrap();
     assert_eq!(number(tag.get("NoGravity")), Some(1));
     assert!(

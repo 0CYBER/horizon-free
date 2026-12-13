@@ -622,6 +622,10 @@ impl Game<'_> {
 /// `level.addFreshEntity` makes a level entity like a summoned one, so
 /// selectors and `/data` find it (#13201).
 pub(super) fn thrown_projectile(stack: ItemStack, position: Vec3, by_player: bool) -> Projectile {
+    // `ThrownExperienceBottle(level, owner, stack)` keeps the stack it was
+    // thrown as (`ThrowableItemProjectile.setItem`); a potion keeps its in
+    // its kind.
+    let carried = stack.clone();
     let kind = match &*stack.item {
         "minecraft:experience_bottle" => ProjectileKind::ExperienceBottle,
         item => {
@@ -629,7 +633,11 @@ pub(super) fn thrown_projectile(stack: ItemStack, position: Vec3, by_player: boo
             ProjectileKind::Potion(Box::new(stack), lingering)
         }
     };
-    Projectile::new(kind, position, by_player.then_some(Who::Player))
+    let mut p = Projectile::new(kind, position, by_player.then_some(Who::Player));
+    if matches!(p.kind, ProjectileKind::ExperienceBottle) {
+        p.set_thrown_stack(&carried);
+    }
+    p
 }
 /// The player's equipment slots in `EquipmentSlot.VALUES` order, for
 /// `EnchantmentHelper.runIterationOnEquipment` (body and saddle hold
