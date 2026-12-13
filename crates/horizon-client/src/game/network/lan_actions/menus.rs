@@ -435,7 +435,8 @@ impl Game<'_> {
     /// does (`ServerPlayer.doCloseContainer`, `AbstractContainerMenu.removed`):
     /// the container's lid, a vehicle's stand-in (its items go back to the
     /// vehicle), the trade (written back to the villager), the crafting table,
-    /// station and mount menus, and the cursor stack back to the inventory.
+    /// station and mount menus, and the cursor stack back to the inventory (for a
+    /// dead guest, the stacks and inputs drop instead: `lan_place_back`).
     /// Nothing is sent to the client: this is for a guest who is leaving or
     /// whose server is closing. The guest must be in `host.hub.guests` and the
     /// level they are in must be the one in place.
@@ -540,7 +541,9 @@ impl Game<'_> {
 
     /// `ServerPlayer.tick`'s `stillValid`: a guest's block container closes
     /// once its block is removed or out of reach. Death removes every kind
-    /// of open menu through the same cleanup and synchronous close boundary.
+    /// of open menu through the same cleanup and synchronous close boundary,
+    /// the tick after it (vanilla closes it as the body is removed, 20 ticks on),
+    /// and what the menu held drops where the guest died.
     pub(super) fn lan_containers_tick(&mut self) {
         let Some(host) = self.lan.as_ref() else {
             return;

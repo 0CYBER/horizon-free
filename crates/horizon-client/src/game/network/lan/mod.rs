@@ -1473,7 +1473,10 @@ impl Game<'_> {
         };
         // Every open menu closes first, in its guest's level
         // (`ServerPlayer.disconnect` -> `doCloseContainer`), so the cursor,
-        // the trade and the inputs are back in the file that is saved.
+        // the trade and the inputs are back in the file that is saved. A dead
+        // guest's drop where it died instead (`lan_place_back`): vanilla's
+        // `dropOrPlaceInInventory` drops for every player who has disconnected.
+        // They land in the level, which is saved after the players.
         let back = self.dim;
         let open: Vec<(u32, super::Dim)> = host
             .hub

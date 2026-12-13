@@ -589,8 +589,66 @@ impl Game<'_> {
                 f64::from(dimensions.height),
             );
             if !death_canceled {
-                self.guest_drop_carried(gi);
+                self.guest_body_removed(gi);
             }
+        }
+    }
+
+    /// `Player.remove` of a dead guest's body (`LivingEntity.tickDeath` on its twentieth
+    /// death tick, or `PlayerList.respawn` before then; both remove it as `KILLED`):
+    /// `InventoryMenu.removed` drops the cursor stack and the 2x2 grid where the body is
+    /// (`AbstractContainerMenu.dropOrPlaceInInventory` drops for a removed player), whether
+    /// keepInventory kept the inventory or not. Held stacks stay in custody exactly as
+    /// `drop_inventory` leaves them in their slots through the death: a held cursor
+    /// through `guest_return_held_cursor`, a held grid stack in its grid slot.
+    pub(super) fn guest_body_removed(&mut self, gi: usize) {
+        let cursor_held = self.guest_return_held_cursor(gi);
+        let Some((conn, grid_held)) = self.lan.as_ref().map(|host| {
+            let standing = host.hub.provenance_host();
+            (
+                host.hub.guests[gi].conn,
+                host.hub.guests[gi]
+                    .craft_grid
+                    .iter()
+                    .map(|slot| {
+                        slot.as_ref().is_some_and(|stack| {
+                            standing.is_some_and(|standing| standing.holds(stack))
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }) else {
+            return;
+        };
+        let mut grid: Vec<ItemStack> = Vec::new();
+        if let Some(host) = self.lan.as_mut() {
+            grid = host.hub.guests.update(gi, |g| {
+                g.craft_result = None;
+                g.craft_grid
+                    .iter_mut()
+                    .zip(&grid_held)
+                    .filter_map(|(slot, held)| if *held { None } else { slot.take() })
+                    .collect()
+            });
+        }
+        let mut stacks: Vec<ItemStack> = Vec::new();
+        if !cursor_held {
+            let carried = self.lan.as_mut().and_then(|host| {
+                host.hub.guests.update(gi, |g| {
+                    g.retained_cursor = false;
+                    g.carried.take()
+                })
+            });
+            stacks.extend(carried);
+        }
+        stacks.extend(grid);
+        if let Some(host) = self.lan.as_mut()
+            && let Some(menus) = host.menus.get_mut(&conn)
+        {
+            *menus.crafting.inventory = None;
+        }
+        if !stacks.is_empty() {
+            self.drop_guest_items(gi, stacks);
         }
     }
 

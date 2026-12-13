@@ -624,6 +624,35 @@ impl Game<'_> {
     /// MerchantMenu.removed, then the villager gets its state back.
     pub(super) fn lan_merchant_closed(&mut self, conn: u32, window: Option<i32>) -> bool {
         let held = self.lan_merchant_take_held(conn, window);
+        // MerchantMenu.removed for a player who is not alive: the cursor stack
+        // (AbstractContainerMenu.removed), then both payment slots, drop where
+        // it died. Held stacks are already aside in custody: a held payment in
+        // `retained_inputs`, a held cursor restored below. Only what remains
+        // in the slots and on the cursor drops.
+        let dead = self.lan.as_mut().and_then(|host| {
+            let gi = host.hub.guests.iter().position(|g| g.conn == conn && g.dead)?;
+            let gm = host
+                .play
+                .get_mut(&conn)?
+                .merchant
+                .as_mut()
+                .filter(|gm| window.is_none_or(|w| gm.window == w))?;
+            let payment: Vec<ItemStack> =
+                gm.slots[..2].iter_mut().filter_map(Option::take).collect();
+            let carried = host.hub.guests.update(gi, |g| {
+                let carried = g.carried.take();
+                if carried.is_some() {
+                    g.retained_cursor = false;
+                }
+                carried
+            });
+            Some((gi, carried.into_iter().chain(payment).collect::<Vec<_>>()))
+        });
+        if let Some((gi, stacks)) = dead
+            && !stacks.is_empty()
+        {
+            self.drop_guest_items(gi, stacks);
+        }
         let closed =
             self.lan_merchant_op(conn, window, false, |menu, env| menu.merchant_close(env));
         if let Some((gi, cursor)) = held {
@@ -1421,6 +1450,146 @@ mod tests {
                     )
                 );
             });
+        });
+    }
+
+    /// `MerchantMenu.removed` for a player who is not alive: the cursor stack and both
+    /// payment slots drop where it died, none goes back into its inventory.
+    #[test]
+    #[ignore = "daily"]
+    fn a_dead_traders_payment_and_cursor_drop_where_it_died() {
+        with_game(|game| {
+            let _ = open_trade(game, 1);
+            let gm = game
+                .lan
+                .as_mut()
+                .unwrap()
+                .play
+                .get_mut(&12)
+                .unwrap()
+                .merchant
+                .as_mut()
+                .unwrap();
+            gm.slots[0] = Some(ItemStack::new("minecraft:wheat", 20));
+            gm.slots[1] = Some(ItemStack::new("minecraft:coal", 2));
+            let dimension = game.dim.id().to_owned();
+            game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.dimension = dimension.into();
+                g.carried = Some(ItemStack::new("minecraft:apple", 3));
+                g.health = 0.0;
+                g.dead = true;
+            });
+            let since = game.dropped.len();
+            // The close a dead player's menu gets (the tick after its death, or its respawn).
+            game.guest_close_menus_and_tell(12);
+            assert!(game.lan.as_ref().unwrap().play[&12].merchant.is_none());
+            let g = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert!(g.carried.is_none());
+            assert!(g.inventory.iter().all(Option::is_none), "{:?}", g.inventory);
+            let mut ground: Vec<(String, u32)> = game
+                .dropped
+                .iter()
+                .skip(since)
+                .map(|e| (e.stack.item.to_string(), e.stack.count))
+                .collect();
+            ground.sort();
+            assert_eq!(
+                ground,
+                [
+                    ("minecraft:apple".to_owned(), 3),
+                    ("minecraft:coal".to_owned(), 2),
+                    ("minecraft:wheat".to_owned(), 20),
+                ]
+            );
+        });
+    }
+
+    /// A held payment stays in the dead trader's custody through the close, as
+    /// `drop_inventory` keeps held stacks through the death; the other payment
+    /// slot and the cursor stack drop where it died.
+    #[test]
+    #[ignore = "daily"]
+    fn a_dead_traders_held_payment_stays_in_custody_while_the_rest_drops() {
+        use horizon_core::provenance::{
+            Actor, Loaded, Location, MintSource, Minted, Query, StackId,
+        };
+        with_game(|game| {
+            let _ = open_trade(game, 1);
+            let dir = tempfile::tempdir().unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\nmode='quarantine'\nlog=''",
+                dir.path(),
+            ) else {
+                panic!("expected quarantine ledger")
+            };
+            let mut wheat = ItemStack::new("minecraft:wheat", 20);
+            wheat.stack_id = StackId::from_raw(sink.reserve(1).start);
+            sink.minted(&Minted {
+                tick: 0,
+                id: wheat.stack_id,
+                item: wheat.item.clone(),
+                count: wheat.count,
+                actor: Actor::Server,
+                source: MintSource::Command,
+                at: Location::PlayerSlot { player: 12, slot: 0 },
+            });
+            assert!(
+                sink.query_as(0, &Query::Quarantine(wheat.stack_id), 1, Actor::Server).lines[0]
+                    .ends_with("held.")
+            );
+            let wheat_id = wheat.stack_id.raw();
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+            let gm = game
+                .lan
+                .as_mut()
+                .unwrap()
+                .play
+                .get_mut(&12)
+                .unwrap()
+                .merchant
+                .as_mut()
+                .unwrap();
+            gm.slots[0] = Some(wheat);
+            gm.slots[1] = Some(ItemStack::new("minecraft:coal", 2));
+            let dimension = game.dim.id().to_owned();
+            game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.dimension = dimension.into();
+                g.carried = Some(ItemStack::new("minecraft:apple", 3));
+                g.health = 0.0;
+                g.dead = true;
+            });
+            let since = game.dropped.len();
+            game.guest_close_menus_and_tell(12);
+            assert!(game.lan.as_ref().unwrap().play[&12].merchant.is_none());
+            let g = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert!(g.carried.is_none());
+            let mut custody: Vec<u64> = g
+                .inventory
+                .iter()
+                .chain([&g.carried])
+                .flatten()
+                .map(|s| s.stack_id.raw())
+                .collect();
+            custody.extend(g.retained_inputs.iter().map(|s| s.stack_id.raw()));
+            assert_eq!(custody.iter().filter(|&&id| id == wheat_id).count(), 1);
+            let mut ground: Vec<(String, u32)> = game
+                .dropped
+                .iter()
+                .skip(since)
+                .map(|e| (e.stack.item.to_string(), e.stack.count))
+                .collect();
+            ground.sort();
+            assert_eq!(
+                ground,
+                [
+                    ("minecraft:apple".to_owned(), 3),
+                    ("minecraft:coal".to_owned(), 2),
+                ]
+            );
         });
     }
 }

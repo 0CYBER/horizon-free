@@ -1932,9 +1932,20 @@ impl Game<'_> {
             .update(gi, |guest| return_retained_inputs(guest, items));
     }
 
-    /// `Inventory.placeItemBackInInventory` of `stacks` for guest `gi`, what
-    /// doesn't fit dropped (`clearContainer`).
+    /// `AbstractContainerMenu.dropOrPlaceInInventory` of `stacks` for guest `gi`:
+    /// `Inventory.placeItemBackInInventory`, what doesn't fit dropped (`clearContainer`).
+    /// A dead guest's menus close as its body is removed (`Player.remove`), and a removed
+    /// player's stacks drop where it is: its inventory was dropped or kept at its death,
+    /// and nothing comes back into it through a menu.
     pub(super) fn lan_place_back(&mut self, gi: usize, stacks: Vec<ItemStack>) {
+        if self
+            .lan
+            .as_ref()
+            .is_some_and(|host| host.hub.guests[gi].dead)
+        {
+            self.drop_guest_items(gi, stacks);
+            return;
+        }
         let mut menu = Menu::new(Kind::Inventory);
         self.guest_menu_op(gi, &mut menu, |menu, env| place_back(menu, env, stacks));
     }

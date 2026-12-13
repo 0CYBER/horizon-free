@@ -45,7 +45,7 @@ impl Game<'_> {
                 &C::PlayerCombatEnd(play::PlayerCombatEnd { duration }),
             );
         }
-        self.guest_drop_carried(i);
+        self.guest_body_removed(i);
         // AbstractContainerScreen.tick / ServerPlayer.closeContainer: the dead
         // player's open container goes with it, so a chest's lid (its opener
         // count) falls instead of staying up for a player who is gone.
