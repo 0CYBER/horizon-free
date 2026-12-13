@@ -63,6 +63,9 @@ fn route_player_events(
 
 pub(super) struct BorrowedMobTick<'a> {
     pub(super) mobs: &'a mut horizon_client::join_seq::JoinList<Mob>,
+    /// The clouds' mob doses due in this pass, given before the turn of the
+    /// first mob that joined after each (`potions/cloud_tick.rs`).
+    pub(super) doses: &'a mut super::super::potions::CloudDoses,
     pub(super) snapshot: &'a mut Vec<Seen>,
     pub(super) passenger_objects: &'a [Seen],
     pub(super) blocked: &'a std::collections::HashSet<u32>,
@@ -100,6 +103,7 @@ impl Game<'_> {
         let mut blocked = std::borrow::Cow::Borrowed(state.blocked);
         let lazy_passengers = state.lazy_passengers;
         let mut mobs = state.mobs.take_owned_pass();
+        let doses = state.doses;
         let mut snapshot = std::mem::take(state.snapshot);
         let mut events = std::mem::take(state.events);
         let mut dead = std::mem::take(state.dead);
@@ -243,6 +247,32 @@ impl Game<'_> {
                             i
                         }
                     };
+                    // A cloud that joined before this mob doses it now, at its place in the join
+                    // order (`potions/cloud_tick.rs`): `i` is that place, and `index` the mobs'
+                    // snapshot slots. A resumed turn was dosed before its pause; the mobs after
+                    // it find theirs through the rebuilt list.
+                    if !resuming {
+                        // A panic in a dose's callback (an instant damage's hooks, a mod's
+                        // notice) unwinds the pass like one in a mob's turn.
+                        let dosed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            self.run_cloud_doses(
+                                doses,
+                                &mut level,
+                                i,
+                                &mut mobs,
+                                &index,
+                                &keep,
+                                (&mut snapshot, &mut grid),
+                                &mut player_credit,
+                                &mut dead,
+                                &mut died,
+                            );
+                        }));
+                        if let Err(payload) = dosed {
+                            dispatch_panic = Some(payload);
+                            break;
+                        }
+                    }
                     let m = &mut mobs[i];
                     let retried = retried_rider.take() == Some(m.id);
                     if blocked.contains(&m.id) {
