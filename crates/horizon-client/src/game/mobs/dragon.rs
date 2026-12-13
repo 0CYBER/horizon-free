@@ -874,6 +874,16 @@ impl Dragon {
             Vec3::new(p.x + w / 2.0, p.y + h, p.z + w / 2.0),
         )
     }
+    /// The parts' boxes at a partial tick, as `EntityHitboxDebugRenderer.showHitboxes`
+    /// draws each `EnderDragonPart`: `getBoundingBox().move(getPosition(pt) - position())`,
+    /// from where `EnderDragon.aiStep` left the part last tick (`xo`) to where it is now.
+    pub(in crate::game) fn part_boxes_at(&self, alpha: f32) -> [Aabb; 8] {
+        std::array::from_fn(|i| {
+            let (now, old) = (self.parts[i].0, self.parts[i].1);
+            self.part_box(i)
+                .move_by(old.lerp(now, f64::from(alpha)).subtract(now))
+        })
+    }
     /// `EnderDragonPart.hurtServer`: `isInvulnerableToBase` refuses fire
     /// (the dragon's type is fire immune) before `EnderDragon.hurt`.
     /// `direct` is the projectile that hit: a direct `AbstractArrow` or a

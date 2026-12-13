@@ -1286,11 +1286,14 @@ impl Game<'_> {
         // (`EnderDragon.getSubEntities`, in `showHitboxes`' own order).
         if let Some(d) = self.dragon.as_ref() {
             let pos = at(d.previous, d.position);
-            let parts: Vec<([f64; 3], [f64; 3])> = self
-                .special_targets()
+            // Each part's box at the partial tick, as its own entity's; a
+            // dead dragon's parts are left out, as the projectile targets do.
+            let alive = d.alive();
+            let parts: Vec<([f64; 3], [f64; 3])> = d
+                .part_boxes_at(alpha)
                 .into_iter()
-                .filter(|(id, _)| (super::dragon::SPECIAL..super::dragon::SPECIAL + 8).contains(id))
-                .map(|(_, b)| {
+                .filter(|_| alive)
+                .map(|b| {
                     (
                         [b.min(Axis::X), b.min(Axis::Y), b.min(Axis::Z)],
                         [b.max(Axis::X), b.max(Axis::Y), b.max(Axis::Z)],
