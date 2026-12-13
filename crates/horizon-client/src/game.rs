@@ -5011,20 +5011,21 @@ impl Game<'_> {
         }
         self.begin_ordered_ticks();
         // Set beside the early stands below, read again after the mobs.
-        let mut stand_cutoff = horizon_client::join_seq::JoinSeq::MAX;
+        let mut late_stands = std::collections::HashSet::new();
         if running {
             horizon_client::spans::time("tick_paintings", || self.tick_paintings());
             horizon_client::spans::time("tick_item_frames", || self.tick_item_frames());
             self.tick_explicit_knots();
             self.tick_summoned_eyes();
             self.ordered_before(ordered_tick::Batch::ArmorStands)?;
-            // Stands that joined before every shulker tick here; those that
-            // joined after one wait for the mobs below, so the shulker's lid
-            // push lands before they travel, as in vanilla's join-order tick
-            // (`ServerLevel.tick`'s `entityTickList.forEach`).
-            stand_cutoff = self.first_shulker_join();
+            // Stands an earlier-joined shulker can reach wait for the mobs
+            // below, so its lid push lands before they travel, as in
+            // vanilla's join-order tick (`ServerLevel.tick`'s
+            // `entityTickList.forEach`); the rest tick here, ahead of a
+            // later shulker's push.
+            late_stands = self.late_armor_stand_joins();
             horizon_client::spans::time("tick_armor_stands", || {
-                self.tick_armor_stands_if(|join| join < stand_cutoff)
+                self.tick_armor_stands_if(|a| !late_stands.contains(&a.join))
             })?;
             horizon_client::spans::time("tick_cushions", || self.tick_cushions());
             // ServerLevel.tick: the arrivals of this server tick are in the level
@@ -5079,14 +5080,23 @@ impl Game<'_> {
         if running {
             self.ordered_before(ordered_tick::Batch::Mobs)?;
             horizon_client::spans::time("tick_mobs", || self.tick_mobs())?;
-            // The stands that joined after a shulker travel now, behind its
+            // The stands an earlier shulker can reach travel now, behind its
             // lid push (delivered with the mobs' events above); stands that
             // joined during the tick wait for the next one, as in vanilla.
-            if stand_cutoff != horizon_client::join_seq::JoinSeq::MAX {
+            if !late_stands.is_empty() {
                 let born = self.ordered.born;
-                horizon_client::spans::time("tick_armor_stands_late", || {
-                    self.tick_armor_stands_if(|join| join >= stand_cutoff && join < born)
+                let moved = horizon_client::spans::time("tick_armor_stands_late", || {
+                    self.tick_armor_stands_if(|a| late_stands.contains(&a.join) && a.join < born)
                 })?;
+                if !moved.is_empty() {
+                    // `positionRider` for the late stands' passengers: the
+                    // mobs' seating ran before these stands travelled, so a
+                    // rider would sit where its stand stood last tick. Only
+                    // the moved stands' passengers are re-seated (their
+                    // chains included) — a second full seating pass would
+                    // re-run the boat seats, which are not idempotent.
+                    self.position_stand_riders(&moved);
+                }
             }
             // Dead, despawned or gone into a hive.
             span("mods_leaves_flush", || self.native_leaves_flush());

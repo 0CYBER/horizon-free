@@ -71,9 +71,9 @@ impl OrderedTicks {
 /// The batches of the other kinds, in the order they tick.
 #[derive(Clone, Copy)]
 pub(super) enum Batch {
-    /// The stands that joined before every shulker tick at this batch; the
-    /// ones that joined after a shulker tick after the mobs instead, behind
-    /// its lid push (`tick_world`'s join cutoff).
+    /// The stands tick at this batch, except the ones an earlier shulker
+    /// can reach, which tick after the mobs instead, behind its lid push
+    /// (`late_armor_stand_joins` in `tick_world`).
     ArmorStands,
     Boats,
     Carts,

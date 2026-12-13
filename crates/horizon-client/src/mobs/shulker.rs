@@ -173,6 +173,19 @@ pub fn bounds_at(m: &Mob, position: Vec3) -> Aabb {
         m.model_scale(),
     )
 }
+/// Every box this shell or its sweeping lid can occupy: [`bounds_at`] grown
+/// to a fully open lid, which contains each opening step's swept box
+/// (`peek_push`'s area). The reach within which a stand that joined after
+/// this shulker ticks behind it (`Game::late_armor_stand_joins`).
+pub fn lid_reach(m: &Mob) -> Aabb {
+    progress_aabb(
+        opposite(m.extra.variant3),
+        -1.0,
+        1.0,
+        m.position,
+        m.model_scale(),
+    )
+}
 /// Where `ShulkerBullet(level, shulker, ...)` starts: the centre of the
 /// shulker's box (`getBoundingBox().getCenter()`), which `Shulker.makeBoundingBox`
 /// grows toward the open side by the lid's physical peek, so an open shulker

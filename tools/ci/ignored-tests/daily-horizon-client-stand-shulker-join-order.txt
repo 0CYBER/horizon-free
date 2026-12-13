@@ -1,2 +1,8 @@
 # A stand that joined after a shulker ticks after its lid push and stays grounded when the floor stops the push.
 horizon-client game::armor_stands::stand_shulker_join_order_tests::a_later_stand_stays_grounded_when_a_shulker_lid_push_is_stopped_by_the_floor lib daily resources
+# A stand joined before its shulker ticks ahead of the lid push even when an unrelated shulker joined earlier.
+horizon-client game::armor_stands::stand_shulker_join_order_tests::a_stand_joined_before_its_shulker_ticks_ahead_of_the_push_despite_an_earlier_shulker lib daily resources
+# A rider of a late-ticked stand is seated on it the same tick, not a tick behind.
+horizon-client game::armor_stands::stand_shulker_join_order_tests::a_rider_sits_on_its_stand_the_same_tick_the_stand_ticks_after_an_earlier_shulker lib daily resources
+# Re-seating a late stand's passengers must not re-run the boat seats (they turn a rider's head per call).
+horizon-client game::armor_stands::stand_shulker_join_order_tests::reseating_a_moved_stand_leaves_a_turning_boats_rider_head_alone lib daily resources

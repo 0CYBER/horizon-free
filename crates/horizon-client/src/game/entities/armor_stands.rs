@@ -20,7 +20,10 @@ use horizon_core::{
     position::BlockPos,
     random::RandomSource,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 pub(super) const TYPE_ID: &str = "minecraft:armor_stand";
 /// `ArmorStand.handleEntityEvent` 32: a first hit, which wobbles the stand and
 /// plays its hit sound on each client.
@@ -348,6 +351,8 @@ struct StandTickPass {
     obstacle_free: Option<bool>,
     dead: Vec<(u32, &'static str)>,
     expired: Vec<u32>,
+    /// Stands whose travel moved them this pass, by id.
+    moved: Vec<u32>,
 }
 impl Game<'_> {
     /// OptiFine CIT: the winning armour or elytra rule (`kind`) of the worn `stack`. No lookup
@@ -1234,18 +1239,19 @@ impl Game<'_> {
     }
     #[allow(dead_code)]
     pub(super) fn tick_armor_stands(&mut self) -> Result<()> {
-        self.tick_armor_stands_if(|_| true)
+        self.tick_armor_stands_if(|_| true).map(|_| ())
     }
-    /// Ticks, in list order, the stands whose join satisfies `take`, sharing
-    /// one obstacle grid and rest-key answer across the pass (`StandTickPass`).
-    /// `tick_world` splits the stands by the shulker join cutoff: stands that
-    /// joined before every shulker tick before the mobs, and those that joined
-    /// after one tick after them, so an opening lid's push lands before a
-    /// later stand travels, as in vanilla's join-order tick.
+    /// Ticks, in list order, the stands `take` accepts, sharing one obstacle
+    /// grid and rest-key answer across the pass (`StandTickPass`), and
+    /// returns the ids of the stands the pass moved. `tick_world` splits the
+    /// stands by [`Self::late_armor_stand_joins`]: a stand an earlier shulker
+    /// can reach ticks after the mobs, so the shulker's lid push lands before
+    /// it travels, as in vanilla's join-order tick; the rest tick before the
+    /// mobs, ahead of a later shulker's push.
     pub(super) fn tick_armor_stands_if(
         &mut self,
-        mut take: impl FnMut(horizon_client::join_seq::JoinSeq) -> bool,
-    ) -> Result<()> {
+        mut take: impl FnMut(&ArmorStand) -> bool,
+    ) -> Result<Vec<u32>> {
         // `LivingEntity.getDefaultGravity` reads the gravity attribute: a
         // stand whose saved gravity no map holds yet builds its map before
         // any stand falls, so its first tick already reads it.
@@ -1258,9 +1264,10 @@ impl Game<'_> {
             obstacle_free: None,
             dead: Vec::new(),
             expired: Vec::new(),
+            moved: Vec::new(),
         };
         for i in 0..self.armor_stands.len() {
-            if !take(self.armor_stands[i].join) {
+            if !take(&self.armor_stands[i]) {
                 continue;
             }
             self.tick_one_armor_stand(i, &mut pass, &ticking)?;
@@ -1284,18 +1291,35 @@ impl Game<'_> {
                 self.world.modified.insert((block[0] >> 4, block[1] >> 4));
             }
         }
-        Ok(())
+        Ok(pass.moved)
     }
-    /// The lowest join among the level's shulkers, or `JoinSeq::MAX` when it
-    /// has none: stands at or after it joined after a shulker (one placed on
-    /// its shell does), so they tick after the mobs, behind its lid push.
-    pub(super) fn first_shulker_join(&self) -> horizon_client::join_seq::JoinSeq {
-        self.mobs
+    /// The joins of the stands `tick_world` ticks after the mobs: a stand an
+    /// earlier-joined shulker can reach with its shell or sweeping lid
+    /// (`shulker::lid_reach` meets its box), so that shulker's push lands
+    /// before it travels, as in vanilla's join-order tick. A stand none of
+    /// the earlier shulkers reaches — ones joined after it, or a distant one
+    /// that happened to join first — ticks before the mobs, ahead of a later
+    /// shulker's push.
+    pub(super) fn late_armor_stand_joins(&self) -> HashSet<horizon_client::join_seq::JoinSeq> {
+        let reaches: Vec<(horizon_client::join_seq::JoinSeq, Aabb)> = self
+            .mobs
             .iter()
             .filter(|m| m.species() == Species::Shulker)
-            .map(|m| m.join)
-            .min()
-            .unwrap_or(horizon_client::join_seq::JoinSeq::MAX)
+            .map(|m| (m.join, horizon_client::mobs::shulker::lid_reach(m)))
+            .collect();
+        if reaches.is_empty() {
+            return HashSet::new();
+        }
+        self.armor_stands
+            .iter()
+            .filter(|a| {
+                let bounds = a.bounds();
+                reaches
+                    .iter()
+                    .any(|&(join, reach)| join < a.join && reach.intersects(bounds))
+            })
+            .map(|a| a.join)
+            .collect()
     }
     /// One stand's tick (`tick_armor_stands_if`'s loop body), over the pass's
     /// shared grid and scratch.
@@ -1557,6 +1581,9 @@ impl Game<'_> {
         } else {
             None
         };
+        if self.armor_stands[i].previous != self.armor_stands[i].position {
+            pass.moved.push(self.armor_stands[i].id);
+        }
         let (id, from, to) = section_step;
         self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
         Ok(())
@@ -1564,10 +1591,11 @@ impl Game<'_> {
     /// A lid's `Entity.move` for armor stand `i`, one with physics (vanilla's
     /// `!noPhysics`: not a marker, not `NoGravity`), from the game's one lid
     /// push: the stand's own `shove` by `delta`. Against a shulker the stand
-    /// ticks in join order (`tick_armor_stands_if`'s cutoff in `tick_world`):
-    /// one that joined after the shulker has not travelled yet when the push
-    /// lands, and one that joined before has, as vanilla's `Entity.move` runs
-    /// either way. A shulker box's lid moves it after every entity's tick.
+    /// ticks in join order (`late_armor_stand_joins` in `tick_world`): one an
+    /// earlier shulker can reach has not travelled yet when the push lands,
+    /// and one joined before its shulker (or out of its reach) has, as
+    /// vanilla's `Entity.move` runs either way. A shulker box's lid moves it
+    /// after every entity's tick.
     /// `grid` holds the stands' obstacles, built once per lid at its first stand.
     pub(super) fn lid_shoves_armor_stand(
         &mut self,
@@ -4357,6 +4385,193 @@ mod stand_shulker_join_order_tests {
             a.velocity.y < 0.0,
             "gravity's speed after its travel: {}",
             a.velocity.y
+        );
+    }
+
+    /// Regression: a stand summoned before its shulker ticks before it, even
+    /// when an unrelated shulker joined earlier somewhere else in the world.
+    /// A ceiling shulker opens downward onto a stand resting on the floor
+    /// under it, the stand having joined before the shulker (and after an
+    /// unrelated floor shulker across the chunk). Vanilla ticks the stand
+    /// first: its travel ends, then the lid's push — stopped by the floor —
+    /// is its last move, leaving it grounded with no vertical speed. Deferring
+    /// the stand behind every mob instead (the world's first shulker is
+    /// earlier still) would travel it after the push, ending with gravity's
+    /// speed.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stand_joined_before_its_shulker_ticks_ahead_of_the_push_despite_an_earlier_shulker() {
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.player = Some(
+            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
+        );
+        game.block_ticks
+            .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
+            .unwrap();
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("fill 0 199 0 15 199 15 stone"));
+        assert!(game.run_command("setblock 8 203 8 stone"));
+        // An unrelated shulker joins first, far from the stand to come.
+        assert!(game
+            .run_command("summon minecraft:shulker 2.5 200.0 2.5 {AttachFace:0b,NoAI:1b}"));
+        // The stand joins next, resting on the floor under a ceiling block.
+        assert!(game
+            .run_command("summon minecraft:armor_stand 8.5 200.0 8.5 {Health:20f}"));
+        // Its shulker joins last, hanging lid-down over it.
+        assert!(game
+            .run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
+        assert_eq!(game.armor_stands.len(), 1);
+        let stand_join = game.armor_stands[0].join;
+        let paired = game
+            .mobs
+            .iter()
+            .position(|m| {
+                m.species() == horizon_client::mobs::Species::Shulker && m.extra.variant3 == 1
+            })
+            .expect("the paired ceiling shulker");
+        assert!(
+            game.mobs.iter().filter(|m| m.species() == horizon_client::mobs::Species::Shulker)
+                .all(|m| m.extra.variant3 == 1 || m.join < stand_join),
+            "an unrelated shulker joined before the stand, its paired one after"
+        );
+        assert!(
+            !game.late_armor_stand_joins().contains(&stand_join),
+            "the stand ticks before the mobs, not behind the unrelated shulker"
+        );
+        // Open the lid: once its sweep reaches the stand's head, the push
+        // down is stopped by the floor the stand rests on.
+        game.mobs[paired].extra.counter = 100;
+        for _ in 0..4 {
+            game.tick_world(true).unwrap();
+        }
+        let a = &game.armor_stands[0];
+        assert_eq!(a.position.y, 200.0, "still resting on the floor top");
+        assert_eq!(a.position.x, 8.5);
+        assert_eq!(a.position.z, 8.5);
+        assert!(
+            a.on_ground,
+            "grounded by the floor-stopped push: vel.y {}",
+            a.velocity.y
+        );
+        assert_eq!(
+            a.velocity.y, 0.0,
+            "the push was the stand's last move this tick, so no gravity followed it"
+        );
+    }
+
+    /// Regression: a shulker riding a stand that ticks after the mobs (an
+    /// earlier shulker beside it can reach it) sits on the stand's head the
+    /// same tick, not where the stand stood when the mobs seated it. The
+    /// stand rises under its rider's seat (1.975 up) in its late tick.
+    #[test]
+    #[ignore = "daily"]
+    fn a_rider_sits_on_its_stand_the_same_tick_the_stand_ticks_after_an_earlier_shulker() {
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.player = Some(
+            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
+        );
+        game.block_ticks
+            .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
+            .unwrap();
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("fill 0 199 0 15 199 15 stone"));
+        assert!(game.run_command("setblock 6 200 8 stone"));
+        // A west wall shulker joins first; its lid opens east, over where
+        // the stand will stand.
+        assert!(game
+            .run_command("summon minecraft:shulker 7.5 200.0 8.5 {AttachFace:4b,NoAI:1b}"));
+        assert!(game.run_command(
+            "summon minecraft:armor_stand 8.5 200.0 8.5 {Health:20f,Motion:[0.0d,0.6d,0.0d]}"
+        ));
+        assert!(game.run_command(
+            "summon minecraft:shulker 8.5 201.975 8.5 {NoAI:1b,PersistenceRequired:1b}"
+        ));
+        assert_eq!(game.armor_stands.len(), 1);
+        assert_eq!(game.mobs.len(), 2);
+        // Mount the later shulker on the stand (`/ride`'s startRiding, as
+        // the passenger tests set it up; selectors need residency a bare
+        // test game has not registered yet).
+        let rider = game
+            .mobs
+            .iter()
+            .position(|m| m.position.x == 8.5)
+            .expect("the riding shulker");
+        let stand_id = game.armor_stands[0].id;
+        game.mobs[rider].extra.mount = Some(stand_id);
+        assert!(
+            game.late_armor_stand_joins()
+                .contains(&game.armor_stands[0].join),
+            "the earlier wall shulker reaches the stand, so it ticks after the mobs"
+        );
+        game.tick_world(true).unwrap();
+        let stand = &game.armor_stands[0];
+        assert!(
+            stand.position.y > 200.3,
+            "the stand rose this tick: y {}",
+            stand.position.y
+        );
+        let rider = game
+            .mobs
+            .iter()
+            .find(|m| m.extra.mount == Some(stand.id))
+            .expect("the riding shulker");
+        assert_eq!(rider.position.x, 8.5);
+        assert_eq!(rider.position.z, 8.5);
+        assert_eq!(
+            rider.position.y,
+            stand.position.y + f64::from(1.975_f32),
+            "the rider sits on the stand's head after its late move, not a tick behind"
+        );
+    }
+
+    /// Regression: re-seating a late stand's passengers must not re-run the
+    /// boat seats. `seat_boat_mobs` turns a boat rider's head by the boat's
+    /// rotation delta on every call, so a second full seating pass in the
+    /// same tick would apply that delta twice to a rider whose boat turned.
+    #[test]
+    #[ignore = "daily"]
+    fn reseating_a_moved_stand_leaves_a_turning_boats_rider_head_alone() {
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.player = Some(
+            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
+        );
+        game.block_ticks
+            .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
+            .unwrap();
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("summon minecraft:oak_boat 2.5 200.0 2.5"));
+        assert!(game.run_command("summon minecraft:cow 2.5 201.0 2.5"));
+        assert!(game.run_command("summon minecraft:armor_stand 8.5 200.0 8.5"));
+        assert_eq!(game.boats.len(), 1);
+        let boat_id = game.boats[0].id;
+        let stand_id = game.armor_stands[0].id;
+        let cow = game
+            .mobs
+            .iter()
+            .position(|m| m.species() == horizon_client::mobs::Species::Cow)
+            .expect("the cow");
+        game.mobs[cow].extra.mount = Some(boat_id);
+        game.mobs[cow].head_yaw = 0.0;
+        let boat_i = game.boats.locate(game.boats[0].join).expect("the boat");
+        game.boats.update(boat_i, |b| b.delta_rotation = 7.0);
+        // The tick's seating: the boat turned 7 degrees under its rider.
+        game.position_riders();
+        assert_eq!(game.mobs[cow].head_yaw, 7.0, "the delta applied once");
+        // A stand elsewhere moved in the late pass: its passengers alone are
+        // re-seated, so the boat rider's head is not turned again.
+        game.position_stand_riders(&[stand_id]);
+        assert_eq!(
+            game.mobs[cow].head_yaw, 7.0,
+            "the late stand's re-seat must not re-apply the boat's delta"
         );
     }
 }

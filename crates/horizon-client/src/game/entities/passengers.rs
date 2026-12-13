@@ -406,6 +406,143 @@ impl Game<'_> {
         }
     }
 
+    /// `Entity.positionRider` for the passengers rooted on the armor stands
+    /// in `moved`, the stands `tick_world`'s late pass travelled after this
+    /// tick's seating: their riders would otherwise sit where the stand
+    /// stood. Only passengers of those stands (and of passengers seated
+    /// here, outward) are re-seated, with the same static-seat and
+    /// mob-seat steps `position_riders` uses for them. The boat, cart, TNT
+    /// and cushion seats are not run again: `seat_boat_mobs` turns a boat
+    /// rider's head by the boat's rotation delta on every call, so a second
+    /// full seating pass would apply that delta twice.
+    pub(super) fn position_stand_riders(&mut self, moved: &[u32]) {
+        if moved.is_empty() {
+            return;
+        }
+        let blocked = self.mobs_below_off_level();
+        let index: HashMap<u32, usize> = self
+            .mobs
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id, i))
+            .collect();
+        let me = self.remote.as_ref().map(|r| r.entity_id as u32);
+        let own_seat = self.player.as_ref().map(|p| {
+            p.position
+                .add_vector(Vec3::new(0.0, f64::from(p.dimensions.height), 0.0))
+        });
+        // The vehicles whose passengers are still to seat, starting from the
+        // moved stands; each round seats one frontier of passengers and
+        // roots the next on them.
+        let mut rooted: std::collections::HashSet<u32> = moved.iter().copied().collect();
+        let mut seated: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        loop {
+            let mut frontier: Vec<u32> = Vec::new();
+            // Mob riders of rooted vehicles, seated as in `position_riders`.
+            let mut riding = Riders::default();
+            for (j, m) in self.mobs.iter().enumerate() {
+                if let Some(v) = m.extra.mount
+                    && rooted.contains(&v)
+                    && !blocked.contains(&m.id)
+                    && seated.insert(m.id)
+                {
+                    riding.entry(v).or_default().push(j);
+                    frontier.push(m.id);
+                }
+            }
+            if !riding.is_empty() {
+                self.seat_static_mobs(&riding);
+                for &j in riding.values().flatten() {
+                    self.position_mob_rider(j, &index);
+                }
+            }
+            // The seats of the rooted vehicles the displays, interactions
+            // and stands below ride, gathered before borrowing them mutably.
+            let mut wanted: std::collections::HashSet<u32> = std::collections::HashSet::new();
+            for d in self.text_displays.values() {
+                if let Some(v) = d.vehicle
+                    && rooted.contains(&v)
+                {
+                    wanted.insert(v);
+                }
+            }
+            for i in self.interactions.values() {
+                if let Some(v) = i.vehicle
+                    && rooted.contains(&v)
+                {
+                    wanted.insert(v);
+                }
+            }
+            for a in &self.armor_stands {
+                if let Some(v) = a.vehicle
+                    && rooted.contains(&v)
+                {
+                    wanted.insert(v);
+                }
+            }
+            let seats: HashMap<u32, glam::DVec3> = wanted
+                .into_iter()
+                .filter_map(|v| {
+                    self.passenger_riding_position(v, me, own_seat, &index)
+                        .map(|at| (v, at))
+                })
+                .collect();
+            for (&id, display) in self.text_displays.iter_mut() {
+                if let Some(v) = display.vehicle
+                    && rooted.contains(&v)
+                    && seated.insert(id as u32)
+                    && let Some(at) = seats.get(&v)
+                {
+                    display.ride(*at);
+                    frontier.push(id as u32);
+                }
+            }
+            for (&id, interaction) in self.interactions.iter_mut() {
+                if let Some(v) = interaction.vehicle
+                    && rooted.contains(&v)
+                    && seated.insert(id as u32)
+                    && let Some(at) = seats.get(&v)
+                {
+                    interaction.ride_to(*at);
+                    frontier.push(id as u32);
+                }
+            }
+            for i in 0..self.armor_stands.len() {
+                let Some(v) = self.armor_stands[i].vehicle else {
+                    continue;
+                };
+                if !rooted.contains(&v)
+                    || !seated.insert(self.armor_stands[i].id)
+                    || !seats.contains_key(&v)
+                {
+                    continue;
+                }
+                let before = index
+                    .get(&v)
+                    .map(|&j| {
+                        let veh = &self.mobs[j];
+                        riders::seat(
+                            riders::passenger_attachment(veh),
+                            0.0,
+                            veh.previous,
+                            veh.previous_yaw,
+                        )
+                    })
+                    .unwrap_or(self.armor_stands[i].previous);
+                let at = seats[&v];
+                let stand = &mut self.armor_stands[i];
+                stand.position = Vec3::new(at.x, at.y, at.z);
+                stand.previous = before;
+                stand.velocity = Vec3::ZERO;
+                frontier.push(stand.id);
+            }
+            if frontier.is_empty() {
+                break;
+            }
+            rooted.extend(frontier);
+        }
+    }
+
     /// Armor stands riding the local player, on the top of its box. Vanilla
     /// ticks the player (`tickNonPassenger`) before its passengers
     /// (`tickPassenger` -> `positionRider`), so a rider's `xo` and `x` are the
