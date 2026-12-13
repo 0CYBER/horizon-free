@@ -2059,13 +2059,27 @@ pub(super) fn in_rain(m: &Mob, w: &MobWorld) -> bool {
     let top = (m.position.y + f64::from(m.height())).floor_i32();
     w.raining_at(x, y, z) || w.raining_at(x, top, z)
 }
+/// `LivingEntity.baseTick`'s refill (`increaseAirSupply`) for a mob whose
+/// own air handler a NoAI tick skips: four air a tick, up to the maximum,
+/// and only while the air is below it. Air loaded above the maximum (a
+/// saved value) is left alone, never clamped down to the cap.
+/// `LivingEntity.baseTick` runs this only for a living entity, so a
+/// dead NoAI mob is not refilled (callers guard on `alive`).
+fn noai_refill_air(air: i32, max: i32) -> i32 {
+    if air < max { (air + 4).min(max) } else { air }
+}
 /// `LivingEntity.baseTick` refills a breather's air by 4, then
 /// `Axolotl.handleAirSupply` (unless the mob has no AI): water or rain fills
 /// it, anywhere else it runs down from the pre-tick value, and at -20 the
 /// axolotl dries out.
 fn axolotl_air_supply(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>) {
+    // NoAI scope: a dead NoAI axolotl keeps its air (`base_tick` only
+    // reaches the AI handler below while alive).
+    if !m.alive() {
+        return;
+    }
     if m.no_ai {
-        m.air = (m.air + 4).min(super::axolotl::MAX_AIR);
+        m.air = noai_refill_air(m.air, super::axolotl::MAX_AIR);
         return;
     }
     let breathes = m.fluids.in_water || in_rain(m, w);
@@ -2079,14 +2093,13 @@ fn axolotl_air_supply(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>) {
 /// takes it back out of water, where the nautilus dries out.
 fn nautilus_air_supply(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>) {
     const MAX_AIR: i32 = 300;
-    if m.no_ai {
-        if m.alive() {
-            m.air = (m.air + 4).min(MAX_AIR);
-        }
+    // NoAI scope: a dead NoAI nautilus keeps its air (`base_tick` only
+    // reaches the AI handler below while alive).
+    if !m.alive() {
         return;
     }
-    if !m.alive() {
-        m.air = MAX_AIR;
+    if m.no_ai {
+        m.air = noai_refill_air(m.air, MAX_AIR);
         return;
     }
     let (cx, wet) = (w.loop_context, m.fluids.in_water);
@@ -2094,6 +2107,25 @@ fn nautilus_air_supply(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>) {
         m.damage(level, damage, Damage::of(DamageKind::DryOut));
     }
 }
+#[cfg(test)]
+mod noai_refill_air_tests {
+    use super::noai_refill_air;
+    #[test]
+    fn noai_refill_keeps_air_loaded_above_the_maximum() {
+        assert_eq!(noai_refill_air(301, 300), 301);
+        assert_eq!(noai_refill_air(6001, 6000), 6001);
+        assert_eq!(noai_refill_air(7000, 6000), 7000);
+    }
+    #[test]
+    fn noai_refill_adds_four_up_to_the_maximum_only() {
+        assert_eq!(noai_refill_air(100, 300), 104);
+        assert_eq!(noai_refill_air(299, 300), 300);
+        assert_eq!(noai_refill_air(300, 300), 300);
+        assert_eq!(noai_refill_air(5999, 6000), 6000);
+        assert_eq!(noai_refill_air(-19, 300), -15);
+    }
+}
+
 /// `Entity.isInWall` (minus the noPhysics early-out, which the caller applies):
 /// visit every cell covered by the thin eye box and ask whether a suffocating
 /// collision shape actually intersects it. Width multiplication is a float.
@@ -8000,13 +8032,67 @@ mod nautilus_noai_air_tests {
     }
 
     /// `Nautilus.baseTick`: NoAI skips only handleAirSupply; super.baseTick
-    /// still refills a breathing mob by four, capped at300.
+    /// still refills a breathing mob by four, capped at 300. Air loaded
+    /// above 300 is not refilled at all in vanilla
+    /// (`getAirSupply() < getMaxAirSupply()`), so it is kept, not clamped.
     #[test]
     #[ignore = "daily"]
     fn noai_nautilus_keeps_superclass_refill_in_both_media() {
         for water in [false, true] {
             check(water, true, 300, [300, 300]);
+            check(water, true, 299, [300, 300]);
             check(water, true, 100, [104, 108]);
+            check(water, true, 301, [301, 301]);
+        }
+    }
+
+    fn check_dead(water: bool, no_ai: bool, initial: i32) {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world
+                .chunks
+                .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+            if water {
+                let state = registry.default_state("minecraft:water").unwrap();
+                for x in 0..=4 {
+                    for z in 0..=4 {
+                        for y in 0..=8 {
+                            world.set(x, y, z, state).unwrap();
+                        }
+                    }
+                }
+            }
+        };
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let kind = Arc::new(types.types["minecraft:nautilus"].clone());
+            let mut mob = Mob::new(1, kind, Vec3::new(2.5, 3.0, 2.5), 0.0);
+            mob.no_ai = no_ai;
+            mob.no_gravity = true;
+            mob.persistent = true;
+            mob.attrs.speed = 0.0;
+            mob.health = 0.0;
+            mob.air = initial;
+            let mut events = Vec::new();
+            let mut test_level = crate::health::TestLevel::new(0);
+            base_tick(&mut mob, w, &mut test_level.level(), &mut events);
+            assert_eq!(mob.air, initial, "water={water}, NoAI={no_ai}");
+            assert_eq!(mob.health, 0.0);
+        });
+        if !ran {
+            eprintln!("Prepared mob data unavailable; dead Nautilus coverage did not run");
+        }
+    }
+
+    /// NoAI only: `Nautilus.baseTick` skips `handleAirSupply` without
+    /// AI (with AI, its else branch resets a dead nautilus to 300), and
+    /// `LivingEntity.baseTick`'s refill is alive-only, so a dead NoAI
+    /// nautilus keeps whatever air it died with.
+    #[test]
+    #[ignore = "daily"]
+    fn dead_nautilus_does_not_refill_air() {
+        for water in [false, true] {
+            check_dead(water, true, 100);
+            check_dead(water, true, 301);
         }
     }
 
@@ -8019,6 +8105,145 @@ mod nautilus_noai_air_tests {
         check(false, false, 100, [99, 98]);
         check(true, false, 300, [300, 300]);
         check(true, false, 100, [300, 300]);
+    }
+}
+
+#[cfg(test)]
+mod axolotl_noai_air_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn check(water: bool, no_ai: bool, initial: i32, expected: [i32; 2]) {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world
+                .chunks
+                .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+            if water {
+                let state = registry.default_state("minecraft:water").unwrap();
+                for x in 0..=4 {
+                    for z in 0..=4 {
+                        for y in 0..=8 {
+                            world.set(x, y, z, state).unwrap();
+                        }
+                    }
+                }
+            }
+        };
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let kind = Arc::new(types.types["minecraft:axolotl"].clone());
+            let mut mob = Mob::new(1, kind, Vec3::new(2.5, 3.0, 2.5), 0.0);
+            mob.no_ai = no_ai;
+            mob.no_gravity = true;
+            mob.persistent = true;
+            mob.attrs.speed = 0.0;
+            mob.air = initial;
+            let health = mob.health;
+            let mut test_level = crate::health::TestLevel::new(0);
+            let mut events = Vec::new();
+            for (index, expected) in expected.into_iter().enumerate() {
+                assert!(tick(&mut mob, w, &mut test_level.level(), &mut events));
+                assert_eq!(mob.age, (index + 1) as u32);
+                assert_eq!(mob.fluids.eye_in_water, water);
+                assert_eq!(mob.health, health);
+                assert_eq!(mob.no_ai, no_ai);
+                assert_eq!(
+                    mob.air,
+                    expected,
+                    "water={water}, NoAI={no_ai}, initial={initial}, tick={}",
+                    index + 1
+                );
+            }
+        });
+        if !ran {
+            eprintln!("Prepared mob data unavailable; Axolotl full-tick coverage did not run");
+        }
+    }
+
+    /// NoAI skips `Axolotl.handleAirSupply`; `LivingEntity.baseTick`
+    /// refills only below the maximum, so loaded air above 6000 is kept
+    /// on the first tick instead of being clamped down to it.
+    #[test]
+    #[ignore = "daily"]
+    fn noai_axolotl_keeps_air_above_its_maximum() {
+        for water in [false, true] {
+            check(water, true, 6001, [6001, 6001]);
+            check(water, true, 7000, [7000, 7000]);
+        }
+    }
+
+    /// Alive and below the maximum, a NoAI axolotl still refills by
+    /// four a tick, never past 6000.
+    #[test]
+    #[ignore = "daily"]
+    fn noai_axolotl_refills_by_four_up_to_its_maximum() {
+        for water in [false, true] {
+            check(water, true, 6000, [6000, 6000]);
+            check(water, true, 5999, [6000, 6000]);
+            check(water, true, 100, [104, 108]);
+        }
+    }
+
+    /// With AI, handleAirSupply still uses the pre-super air on land and
+    /// writes the axolotl maximum in water. The NoAI exception must not
+    /// alter that policy.
+    #[test]
+    #[ignore = "daily"]
+    fn normal_axolotl_keeps_its_custom_handler() {
+        check(false, false, 6000, [5999, 5998]);
+        check(false, false, 100, [99, 98]);
+        check(true, false, 6000, [6000, 6000]);
+        check(true, false, 100, [6000, 6000]);
+    }
+
+    fn check_dead(water: bool, no_ai: bool, initial: i32) {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world
+                .chunks
+                .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+            if water {
+                let state = registry.default_state("minecraft:water").unwrap();
+                for x in 0..=4 {
+                    for z in 0..=4 {
+                        for y in 0..=8 {
+                            world.set(x, y, z, state).unwrap();
+                        }
+                    }
+                }
+            }
+        };
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let kind = Arc::new(types.types["minecraft:axolotl"].clone());
+            let mut mob = Mob::new(1, kind, Vec3::new(2.5, 3.0, 2.5), 0.0);
+            mob.no_ai = no_ai;
+            mob.no_gravity = true;
+            mob.persistent = true;
+            mob.attrs.speed = 0.0;
+            mob.health = 0.0;
+            mob.air = initial;
+            let mut events = Vec::new();
+            let mut test_level = crate::health::TestLevel::new(0);
+            base_tick(&mut mob, w, &mut test_level.level(), &mut events);
+            assert_eq!(mob.air, initial, "water={water}, NoAI={no_ai}");
+            assert_eq!(mob.health, 0.0);
+        });
+        if !ran {
+            eprintln!("Prepared mob data unavailable; dead Axolotl coverage did not run");
+        }
+    }
+
+    /// NoAI only: `Axolotl.baseTick` skips `handleAirSupply` without
+    /// AI (with AI, its else branch resets a dead axolotl to 6000), and
+    /// `LivingEntity.baseTick`'s refill is alive-only, so a dead NoAI
+    /// axolotl keeps whatever air it died with.
+    #[test]
+    #[ignore = "daily"]
+    fn dead_axolotl_does_not_refill_air() {
+        for water in [false, true] {
+            check_dead(water, true, 100);
+            check_dead(water, true, 6001);
+        }
     }
 }
 

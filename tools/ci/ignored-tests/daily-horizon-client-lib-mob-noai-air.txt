@@ -1,0 +1,6 @@
+# NoAI axolotl/nautilus air refill: loaded air above the maximum is kept, refill is alive-and-below-max only.
+horizon-client-lib mobs::ai::axolotl_noai_air_tests::dead_axolotl_does_not_refill_air lib daily resources
+horizon-client-lib mobs::ai::axolotl_noai_air_tests::noai_axolotl_keeps_air_above_its_maximum lib daily resources
+horizon-client-lib mobs::ai::axolotl_noai_air_tests::noai_axolotl_refills_by_four_up_to_its_maximum lib daily resources
+horizon-client-lib mobs::ai::axolotl_noai_air_tests::normal_axolotl_keeps_its_custom_handler lib daily resources
+horizon-client-lib mobs::ai::nautilus_noai_air_tests::dead_nautilus_does_not_refill_air lib daily resources
