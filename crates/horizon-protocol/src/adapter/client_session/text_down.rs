@@ -13,18 +13,47 @@ use horizon_core::nbt::{JavaString, Tag};
 /// Rewrites the events of `tag` (a text component in NBT form) and of its `extra`, `with` and `separator`
 /// components, and of the `show_text` and `show_entity` components of its hover events.
 ///
-/// A tag the rewrite leaves too deep for the writer (it would go out as "no tag") is kept as it was.
+/// A tag the rewrite leaves too deep for the writer (it would go out as "no tag") falls
+/// back per event: only its click events (which gain no depth) are converted, its hovers
+/// stay as they were; a tag still unwritable then is kept as it was.
 pub(super) fn component_down(tag: &mut Tag) {
+    let writable = |tag: &Tag| {
+        horizon_core::nbt::write_network_into(
+            tag,
+            horizon_core::nbt::Limits::default(),
+            &mut Vec::new(),
+        )
+        .is_ok()
+    };
     let original = tag.clone();
     events_down(tag);
-    if horizon_core::nbt::write_network_into(
-        tag,
-        horizon_core::nbt::Limits::default(),
-        &mut Vec::new(),
-    )
-    .is_err()
-    {
+    if writable(tag) {
+        return;
+    }
+    *tag = original.clone();
+    clicks_down(tag);
+    if !writable(tag) {
         *tag = original;
+    }
+}
+
+/// Click events only, in place (the depth-neutral half of `events_down`).
+fn clicks_down(tag: &mut Tag) {
+    match tag {
+        Tag::List(items) => items.iter_mut().for_each(clicks_down),
+        Tag::Compound(c) => {
+            if let Some(click) = c.remove(&JavaString::from("click_event"))
+                && let Some(click) = click_down(&click)
+            {
+                c.insert(JavaString::from("clickEvent"), click);
+            }
+            for key in ["extra", "with", "separator", ""] {
+                if let Some(child) = c.get_mut(&JavaString::from(key)) {
+                    clicks_down(child);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -157,6 +186,55 @@ mod tests {
             kept |= tag == original;
         }
         assert!(kept);
+    }
+
+    /// Past the writer's depth limit a hover that no longer fits stays unconverted, but
+    /// the depth-neutral click conversion still lands.
+    #[test]
+    fn a_too_deep_hover_keeps_its_click_converted() {
+        use horizon_core::nbt::{Limits, write_network_into};
+        let writable =
+            |tag: &Tag| write_network_into(tag, Limits::default(), &mut Vec::new()).is_ok();
+        let leaf = Tag::compound([
+            ("text", string("x")),
+            ("click_event", click("run_command", "command", string("/a"))),
+            (
+                "hover_event",
+                Tag::compound([
+                    ("action", string("show_item")),
+                    ("id", string("minecraft:stone")),
+                ]),
+            ),
+        ]);
+        let mut found = false;
+        for levels in 0..Limits::default().max_depth + 2 {
+            let mut tag = leaf.clone();
+            for _ in 0..levels {
+                tag = Tag::compound([("extra", tag)]);
+            }
+            if !writable(&tag) {
+                break;
+            }
+            component_down(&mut tag);
+            assert!(writable(&tag), "{levels} levels");
+            fn has_key(tag: &Tag, key: &str) -> bool {
+                match tag {
+                    Tag::List(items) => items.iter().any(|item| has_key(item, key)),
+                    Tag::Compound(c) => {
+                        c.keys().any(|k| k.to_string_lossy() == key)
+                            || c.values().any(|v| has_key(v, key))
+                    }
+                    _ => false,
+                }
+            }
+            if has_key(&tag, "clickEvent") && has_key(&tag, "hover_event") {
+                found = true;
+            }
+        }
+        assert!(
+            found,
+            "some level keeps the click converted with its hover original"
+        );
     }
 
     #[test]

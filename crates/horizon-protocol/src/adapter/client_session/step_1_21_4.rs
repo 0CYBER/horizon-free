@@ -91,6 +91,15 @@ pub(super) fn clientbound(state: State, id: i32, payload: &[u8]) -> Result<Optio
     }))
 }
 
+/// An inline chat type's decoration styles in 1.21.4's event spelling (a registry holder
+/// carries no inline styles).
+fn chat_type_styles_down(holder: &mut play::ChatTypeHolder) {
+    if let play::ChatTypeHolder::Direct(inline) = holder {
+        text::component_down(&mut inline.chat.style);
+        text::component_down(&mut inline.narration.style);
+    }
+}
+
 /// A packet that carries text components, with their click and hover events in 1.21.4's form: `None` for any
 /// other packet. Not converted yet: books, server links and the item components of a `show_item` hover.
 fn text_packet_down(id: i32, payload: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -103,11 +112,13 @@ fn text_packet_down(id: i32, payload: &[u8]) -> Result<Option<Vec<u8>>> {
             down(&mut c.message);
             down(&mut c.chat_type.name);
             c.chat_type.target.as_mut().map(down);
+            chat_type_styles_down(&mut c.chat_type.chat_type);
         }
         P::PlayerChat(c) => {
             c.unsigned_content.as_mut().map(down);
             down(&mut c.chat_type.name);
             c.chat_type.target.as_mut().map(down);
+            chat_type_styles_down(&mut c.chat_type.chat_type);
         }
         P::TabList(t) => {
             down(&mut t.header);
@@ -955,6 +966,40 @@ mod tests {
         };
         assert_eq!(p.prompt, Some(click_old()));
         assert!(p.required);
+    }
+
+    #[test]
+    fn an_inline_chat_type_style_takes_the_old_event_spelling() {
+        let decoration = |key: &str| play::ChatTypeDecoration {
+            translation_key: key.into(),
+            parameters: Vec::new(),
+            style: click_new(),
+        };
+        let packet = play::Clientbound::DisguisedChat(play::DisguisedChat {
+            message: click_new(),
+            chat_type: play::ChatTypeBound {
+                chat_type: play::ChatTypeHolder::Direct(play::InlineChatType {
+                    chat: decoration("chat.type.text"),
+                    narration: decoration("chat.type.narration"),
+                }),
+                name: click_new(),
+                target: None,
+            },
+        })
+        .encode();
+        let mut r = Reader::new(&packet);
+        let id = r.varint().unwrap();
+        let down = clientbound(State::Play, id, r.rest()).unwrap().unwrap();
+        let Ok(play::Clientbound::DisguisedChat(c)) = play::Clientbound::decode(id, &down) else {
+            panic!("disguised chat");
+        };
+        assert_eq!(c.message, click_old());
+        assert_eq!(c.chat_type.name, click_old());
+        let play::ChatTypeHolder::Direct(inline) = &c.chat_type.chat_type else {
+            panic!("inline holder");
+        };
+        assert_eq!(inline.chat.style, click_old());
+        assert_eq!(inline.narration.style, click_old());
     }
 
     #[test]
