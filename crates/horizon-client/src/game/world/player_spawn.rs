@@ -82,6 +82,7 @@ impl Game<'_> {
         player.yaw = self.yaw;
         let entering = self.restore_player_state;
         player.load_saved_state_once(&mut self.restore_player_state, &self.level)?;
+        restore_loaded_enchantment_seed(entering, &mut self.level, &mut player.random);
         let spectator = self.mode == horizon_client::command::args::GameMode::Spectator;
         player.may_fly = self.creative || spectator;
         player.invulnerable = self.creative || spectator;
@@ -124,5 +125,112 @@ impl Game<'_> {
         self.clock.reset();
         self.capture_loaded_world();
         Ok(())
+    }
+
+    /// `Player.enchantmentSeed` redraw: draw from the player's own `Entity.random`.
+    pub(super) fn next_enchantment_seed(&mut self) -> i32 {
+        draw_enchantment_seed(self.player.as_mut().map(|p| &mut p.random))
+    }
+}
+
+/// `Player.readAdditionalSaveData`: a saved player loaded with a zero `XpSeed`
+/// draws its enchanting seed from its own `Entity.random`.
+fn restore_loaded_enchantment_seed(
+    entering: bool,
+    level: &mut horizon_client::save::Level,
+    random: &mut horizon_core::random::EntityRandom,
+) {
+    if entering && level.player_extra.is_some() && level.xp_seed == 0 {
+        level.xp_seed = random.next_int();
+    }
+}
+
+/// `Player.onEnchantmentPerformed`: redraw `enchantmentSeed` from the player's
+/// own `Entity.random`.
+fn draw_enchantment_seed(random: Option<&mut horizon_core::random::EntityRandom>) -> i32 {
+    random.map_or_else(
+        || random_source::entity().next_int(),
+        horizon_core::random::RandomSource::next_int,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{draw_enchantment_seed, restore_loaded_enchantment_seed};
+    use horizon_client::save::Level;
+    use horizon_core::{
+        nbt::Tag,
+        random::{EntityRandom, LegacyRandom, RandomSource},
+    };
+
+    #[test]
+    fn saved_zero_xp_seed_draws_from_players_random_at_load() {
+        let mut player_rng = EntityRandom::own(LegacyRandom::new(12345));
+        let mut expected_rng = player_rng.clone();
+        let expected_seed = expected_rng.next_int();
+        let mut level = Level {
+            xp_seed: 0,
+            player_extra: Some(Tag::compound([("XpSeed", Tag::Int(0))])),
+            ..Default::default()
+        };
+
+        restore_loaded_enchantment_seed(true, &mut level, &mut player_rng);
+
+        assert_eq!(level.xp_seed, expected_seed);
+        assert_eq!(player_rng.next_int(), expected_rng.next_int());
+    }
+
+    #[test]
+    fn nonzero_unsaved_or_respawn_load_does_not_redraw_xp_seed() {
+        // Non-zero saved seed is preserved without advancing player random.
+        let mut player_rng = EntityRandom::own(LegacyRandom::new(12345));
+        let mut untouched = player_rng.clone();
+        let mut level = Level {
+            xp_seed: 42,
+            player_extra: Some(Tag::compound([("XpSeed", Tag::Int(42))])),
+            ..Default::default()
+        };
+        restore_loaded_enchantment_seed(true, &mut level, &mut player_rng);
+        assert_eq!(level.xp_seed, 42);
+        assert_eq!(player_rng.next_int(), untouched.next_int());
+
+        // Fresh player with no saved data keeps 0 without advancing player random.
+        let mut player_rng = EntityRandom::own(LegacyRandom::new(12345));
+        let mut untouched = player_rng.clone();
+        let mut level = Level {
+            xp_seed: 0,
+            player_extra: None,
+            ..Default::default()
+        };
+        restore_loaded_enchantment_seed(true, &mut level, &mut player_rng);
+        assert_eq!(level.xp_seed, 0);
+        assert_eq!(player_rng.next_int(), untouched.next_int());
+
+        // Respawn (entering == false) does not redraw even if seed is 0.
+        let mut player_rng = EntityRandom::own(LegacyRandom::new(12345));
+        let mut untouched = player_rng.clone();
+        let mut level = Level {
+            xp_seed: 0,
+            player_extra: Some(Tag::compound([("XpSeed", Tag::Int(0))])),
+            ..Default::default()
+        };
+        restore_loaded_enchantment_seed(false, &mut level, &mut player_rng);
+        assert_eq!(level.xp_seed, 0);
+        assert_eq!(player_rng.next_int(), untouched.next_int());
+    }
+
+    #[test]
+    fn post_enchant_seed_draws_from_players_random() {
+        let mut player_rng = EntityRandom::own(LegacyRandom::new(98765));
+        let mut expected_rng = player_rng.clone();
+        let first_expected = expected_rng.next_int();
+        let second_expected = expected_rng.next_int();
+
+        assert_eq!(draw_enchantment_seed(Some(&mut player_rng)), first_expected);
+        assert_eq!(
+            draw_enchantment_seed(Some(&mut player_rng)),
+            second_expected
+        );
+        assert_eq!(player_rng.next_int(), expected_rng.next_int());
     }
 }

@@ -562,9 +562,6 @@ impl Game<'_> {
         let Some(kind) = Kind::from_block(name) else {
             return false;
         };
-        if self.level.xp_seed == 0 {
-            self.level.xp_seed = random_source::entity().next_int();
-        }
         self.station = Some(Station::new(kind, pos));
         self.station_changed();
         self.beacon_opened();
@@ -1109,7 +1106,7 @@ impl Game<'_> {
         let pos = s.pos;
         let enchanted_item = enchanted.clone();
         self.enchantment_performed(lapis_needed as i32);
-        self.level.xp_seed = random_source::entity().next_int();
+        self.level.xp_seed = self.next_enchantment_seed();
         if let Some(s) = self.station.as_mut() {
             s.inputs[0] = Some(enchanted);
             if !self.creative
