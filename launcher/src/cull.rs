@@ -1,9 +1,11 @@
 //! Variable-height lists in the page's scroll area. Only nearby rows build elements;
 //! unseen rows use estimated heights and consecutive hidden rows share one spacer.
 use gpui::{
-    div, point, px, size, Bounds, Div, IntoElement, ParentElement, Pixels, ScrollHandle, Styled,
+    div, point, px, size, AnyElement, App, Bounds, Div, Element, ElementId, FocusHandle,
+    GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement,
+    Pixels, ScrollHandle, Styled, Window,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 const ESTIMATED_HEIGHT: f32 = 96.;
 /// Until the enclosing scroll area completes its first layout.
@@ -20,6 +22,13 @@ struct Drawn {
     width: Pixels,
     /// An unmeasured row's height without its gap; `ESTIMATED_HEIGHT` when unset.
     estimate: Option<f32>,
+    /// Key describing the current list items; a change drops cached row heights.
+    items: Option<u64>,
+    /// The row that currently contains keyboard focus, if any.
+    focused: Option<usize>,
+    /// Persistent non-tab-stop focus handles for currently rendered rows so
+    /// `FocusHandle::contains_focused` can detect keyboard focus inside a row.
+    row_handles: HashMap<usize, FocusHandle>,
 }
 
 #[derive(Debug)]
@@ -48,8 +57,23 @@ impl Cull {
         };
     }
 
-    /// Render nearby rows plus those retained by `keep` (such as active confirmations).
-    /// `gap` is the bottom margin already supplied by each row.
+    /// Invalidate cached row heights when the list's items change (for example, when an archive
+    /// is swapped at the same row index).
+    pub fn items(&self, key: u64) {
+        let mut drawn = self.0.borrow_mut();
+        if drawn.items != Some(key) {
+            let estimate = drawn.estimate;
+            *drawn = Drawn {
+                estimate,
+                items: Some(key),
+                ..Drawn::default()
+            };
+        }
+    }
+
+    /// Render nearby rows plus those retained by `keep` (such as active confirmations) and the
+    /// keyboard-focused row with its nearby neighbors. `gap` is the bottom margin already supplied
+    /// by each row.
     pub fn column<E: IntoElement>(
         &self,
         handle: &ScrollHandle,
@@ -71,34 +95,141 @@ impl Cull {
             .0
             .borrow_mut()
             .plan(handle.bounds(), handle.offset().y, rows, gap, keep);
+        let state = self.0.clone();
         let children = spans
             .iter()
             .map(|span| match span {
-                // The wrapper supplies the row's gap as bottom padding.
+                // The wrapper supplies the row's gap as bottom padding and tracks whether
+                // keyboard focus sits inside this row.
                 Span::Row(index) => {
                     let mut d = div().flex().flex_col().flex_none();
                     if gap > 0. {
                         d = d.pb(px(gap));
                     }
-                    d.child(row(*index))
+                    RowFocus::new(*index, d.child(row(*index)), state.clone()).into_any_element()
                 }
-                Span::Space(height) => div().flex_none().h(*height),
+                Span::Space(height) => div().flex_none().h(*height).into_any_element(),
             })
             .collect::<Vec<_>>();
-        let state = self.0.clone();
         let scroll = handle.clone();
         div()
             .flex()
             .flex_col()
             .children(children)
-            .on_children_prepainted(move |bounds, window, _| {
-                if state
-                    .borrow_mut()
-                    .record(&spans, &bounds, scroll.bounds(), scroll.offset().y)
-                {
+            .on_children_prepainted(move |bounds, window, cx| {
+                let mut drawn = state.borrow_mut();
+                let focused = spans.iter().find_map(|span| match span {
+                    Span::Row(index) => drawn
+                        .row_handles
+                        .get(index)
+                        .is_some_and(|handle| handle.contains_focused(window, cx))
+                        .then_some(*index),
+                    Span::Space(_) => None,
+                });
+                drawn.row_handles.retain(|index, _| {
+                    spans
+                        .iter()
+                        .any(|span| matches!(span, Span::Row(i) if i == index))
+                });
+                if drawn.record(&spans, &bounds, scroll.bounds(), scroll.offset().y, focused) {
                     window.refresh();
                 }
             })
+    }
+}
+
+/// Wraps a rendered row's `Div` with a persistent non-tab-stop `FocusHandle` so `Cull` can tell
+/// which row currently holds keyboard focus without adding extra tab stops.
+struct RowFocus {
+    index: usize,
+    div: Option<Div>,
+    child: Option<AnyElement>,
+    state: Rc<RefCell<Drawn>>,
+}
+
+impl RowFocus {
+    fn new(index: usize, div: Div, state: Rc<RefCell<Drawn>>) -> Self {
+        Self {
+            index,
+            div: Some(div),
+            child: None,
+            state,
+        }
+    }
+}
+
+impl IntoElement for RowFocus {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for RowFocus {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let handle = self
+            .state
+            .borrow_mut()
+            .row_handles
+            .entry(self.index)
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let mut child = self
+            .div
+            .take()
+            .expect("RowFocus::request_layout called once")
+            .track_focus(&handle)
+            .into_any_element();
+        let layout_id = child.request_layout(window, cx);
+        self.child = Some(child);
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = &mut self.child {
+            child.prepaint(window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = &mut self.child {
+            child.paint(window, cx);
+        }
     }
 }
 
@@ -124,7 +255,7 @@ impl Drawn {
         let mut spans = Vec::new();
         for (index, height) in self.heights.iter().copied().enumerate() {
             let bounds = Bounds::new(point(view.left(), top), size(view.size.width, height));
-            if !away(bounds, view) || keep(index) {
+            if !away(bounds, view) || retain_for_focus(index, self.focused) || keep(index) {
                 spans.push(Span::Row(index));
             } else if let Some(Span::Space(total)) = spans.last_mut() {
                 *total += height;
@@ -137,15 +268,17 @@ impl Drawn {
     }
 
     /// A moved header or scrollbar jump can expose a spacer: request another frame when
-    /// measurements or the estimated visible range need correcting.
+    /// measurements, focus retention, or the estimated visible range need correcting.
     fn record(
         &mut self,
         spans: &[Span],
         bounds: &[Bounds<Pixels>],
         view: Bounds<Pixels>,
         offset: Pixels,
+        focused: Option<usize>,
     ) -> bool {
-        let mut changed = false;
+        let mut changed = self.focused != focused;
+        self.focused = focused;
         for (span, bounds) in spans.iter().zip(bounds) {
             match span {
                 Span::Row(index) => {
@@ -161,6 +294,13 @@ impl Drawn {
         self.width = view.size.width;
         changed
     }
+}
+
+/// Keep the keyboard-focused row and its neighbors within 2 indices built so `Tab` and
+/// `Shift+Tab` can step to adjacent rows (including across a 1-row heading or gap) after a
+/// scroll jump instead of skipping over an off-screen spacer.
+fn retain_for_focus(index: usize, focused: Option<usize>) -> bool {
+    focused.is_some_and(|focused| index.abs_diff(focused) <= 2)
 }
 
 /// One viewport of overdraw above and below the visible area.
@@ -273,7 +413,8 @@ mod tests {
             &spans,
             &[at(0., 240., 600.), at(240., 10_296., 600.)],
             view,
-            px(0.)
+            px(0.),
+            None,
         ));
         assert_eq!(state.heights[0], px(240.));
         assert!(rendered(&state.plan(view, px(0.), 100, 8., |_| false)).contains(&1));
@@ -281,6 +422,149 @@ mod tests {
         list.0.borrow_mut().heights = vec![px(400.); 100];
         list.reset();
         assert!(list.0.borrow().heights.is_empty());
+    }
+
+    #[test]
+    fn focused_row_keeps_adjacent_rows_built_across_spacers_after_scroll_jump() {
+        let mut state = Drawn::default();
+        let view = at(0., 500., 600.);
+        state.plan(view, px(0.), 10_000, 8., |_| false);
+        state.width = view.size.width;
+        state.focused = Some(9_000);
+
+        let spans = state.plan(view, px(0.), 10_000, 8., |_| false);
+        let built = rendered(&spans);
+        for index in 8_998..=9_002 {
+            assert!(
+                built.contains(&index),
+                "expected focused row or neighbor {index} to stay built: {built:?}"
+            );
+        }
+        assert!(!built.contains(&8_997));
+        assert!(!built.contains(&9_003));
+        assert!(spans.len() < 30, "unexpectedly many spans: {}", spans.len());
+    }
+
+    #[test]
+    fn items_key_change_drops_stale_row_heights_and_same_key_keeps_them() {
+        let list = Cull::default();
+        let view = at(0., 500., 600.);
+        list.items(1);
+        list.0.borrow_mut().plan(view, px(0.), 10, 8., |_| false);
+        list.0.borrow_mut().heights[0] = px(240.);
+
+        // Same key preserves measured row heights.
+        list.items(1);
+        assert_eq!(list.0.borrow().heights[0], px(240.));
+
+        // A different key (e.g., archive swapped at the same index) drops stale heights.
+        list.items(2);
+        assert!(list.0.borrow().heights.is_empty());
+        list.0.borrow_mut().plan(view, px(0.), 10, 8., |_| false);
+        assert_eq!(list.0.borrow().heights[0], px(ESTIMATED_HEIGHT + 8.));
+    }
+
+    #[gpui::test]
+    fn gpui_focused_row_and_neighbors_stay_built_after_scroll_jump(cx: &mut gpui::TestAppContext) {
+        use gpui::{prelude::*, Context, Render};
+
+        struct TestList {
+            list: Cull,
+            scroll: ScrollHandle,
+            row_focus: HashMap<usize, FocusHandle>,
+            rendered: Vec<usize>,
+        }
+
+        impl Render for TestList {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.rendered.clear();
+                let rows = self.list.column(
+                    &self.scroll,
+                    500,
+                    8.,
+                    |_| false,
+                    |index| {
+                        self.rendered.push(index);
+                        let focus = self
+                            .row_focus
+                            .entry(index)
+                            .or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true))
+                            .clone();
+                        div()
+                            .id(gpui::SharedString::from(format!("row-{index}")))
+                            .track_focus(&focus)
+                            .h(px(96.))
+                    },
+                );
+                div()
+                    .id("viewport")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(rows)
+            }
+        }
+
+        let (view, visual) = cx.add_window_view(|_, _| TestList {
+            list: Cull::default(),
+            scroll: ScrollHandle::new(),
+            row_focus: HashMap::new(),
+            rendered: Vec::new(),
+        });
+
+        // Initial draw so row 2 is built and gets a FocusHandle.
+        visual.update_entity(&view, |_, cx| cx.notify());
+        visual.run_until_parked();
+
+        // Focus row 2 and draw so Cull records focused == Some(2).
+        visual.update(|window, cx| {
+            let handle = view
+                .read(cx)
+                .row_focus
+                .get(&2)
+                .expect("row 2 built")
+                .clone();
+            window.focus(&handle, cx);
+            view.update(cx, |_, cx| cx.notify());
+        });
+        visual.run_until_parked();
+
+        // Jump the scroll viewport far away from row 2.
+        visual.update_entity(&view, |view, cx| {
+            view.scroll.set_offset(point(px(0.), px(-40_000.)));
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        visual.read_entity(&view, |view, _| {
+            assert_eq!(view.list.0.borrow().focused, Some(2));
+            for index in 0..=4 {
+                assert!(
+                    view.rendered.contains(&index),
+                    "expected row {index} to stay built after scroll jump: {:?}",
+                    view.rendered
+                );
+            }
+        });
+
+        // Tab and Shift+Tab step to the adjacent rows rather than skipping across spacers.
+        visual.update(|window, cx| {
+            window.focus_next(cx);
+            let row3 = view.read(cx).row_focus.get(&3).expect("row 3 built");
+            assert!(row3.is_focused(window), "Tab should move focus to row 3");
+            window.focus_prev(cx);
+            let row2 = view.read(cx).row_focus.get(&2).expect("row 2 built");
+            assert!(
+                row2.is_focused(window),
+                "Shift+Tab should move focus back to row 2"
+            );
+            window.focus_prev(cx);
+            let row1 = view.read(cx).row_focus.get(&1).expect("row 1 built");
+            assert!(
+                row1.is_focused(window),
+                "Shift+Tab should move focus to row 1"
+            );
+        });
     }
 }
 
