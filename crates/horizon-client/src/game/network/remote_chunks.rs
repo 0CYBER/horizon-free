@@ -14,7 +14,7 @@ use horizon_core::paletted::{PalettedContainer, Strategy, storage_len};
 use horizon_mod_runtime::attachments::Holder;
 use horizon_protocol::{
     buf::{Reader, bit},
-    chunk::{LightData, Paletted, SectionLight},
+    chunk::{LightData, Paletted, SectionLight, storage_get},
     packets::play::{self, Clientbound as C},
     registry::DimensionType,
 };
@@ -513,6 +513,28 @@ impl ChunkFormat {
         self.column_with_scratch(p, &mut scratch)
     }
 
+    /// One packet heightmap of `kind` (1 `WORLD_SURFACE`, 4 `MOTION_BLOCKING` -- the two
+    /// this client column keeps) as absolute heights, from its `SimpleBitStorage` longs
+    /// (`Heightmap.setRawData`: bits for the dimension's height, values offset from its
+    /// minimum Y). A map of the wrong length is ignored, so the column primes it from its
+    /// sections as vanilla does.
+    fn packet_heightmap(&self, heightmaps: &[(i32, Vec<i64>)], kind: i32) -> Option<[i16; 256]> {
+        let raw = &heightmaps.iter().find(|(t, _)| *t == kind)?.1;
+        let height = self.sections as i32 * 16;
+        let mut bits = 0u8;
+        while (1i64 << bits) < i64::from(height) + 1 {
+            bits += 1;
+        }
+        if bits == 0 || raw.len() != storage_len(bits, 256) {
+            return None;
+        }
+        let mut heights = [0i16; 256];
+        for (i, height) in heights.iter_mut().enumerate() {
+            *height = (self.min_y + storage_get(raw, bits, i) as i32) as i16;
+        }
+        Some(heights)
+    }
+
     fn column_with_scratch(
         &self,
         p: &play::LevelChunkWithLight,
@@ -591,6 +613,14 @@ impl ChunkFormat {
             self.column,
             &mut scratch.sections,
             generation,
+        );
+        // LevelChunk.replaceWithPacketData: the packet's heightmaps are installed
+        // (`ChunkAccess.setHeightmap`) on a new column and a resent one alike -- both
+        // reach `remote_chunk` as this decoded column.
+        chunk.install_packet_heightmaps(
+            self.packet_heightmap(&p.chunk.heightmaps, 1),
+            self.packet_heightmap(&p.chunk.heightmaps, 4),
+            self.min_y,
         );
         chunk.lit = true;
         chunk.light_loaded = true;
@@ -1225,6 +1255,50 @@ mod tests {
             },
             light: none,
         }))
+    }
+
+    /// `SimpleBitStorage` longs for one heightmap of the Overworld dimension (384 high,
+    /// 9 bits, 7 values a long) holding `height` in every column, values offset from -64.
+    fn packed_heightmap(height: i32) -> Vec<i64> {
+        let mut longs = vec![0i64; 37];
+        for i in 0..256 {
+            longs[i / 7] |= i64::from(height + 64) << ((i % 7) * 9);
+        }
+        longs
+    }
+
+    /// `LevelChunk.replaceWithPacketData`: the packet's heightmaps stand on the adopted
+    /// column over the sections' own heights (its sections are state 1 throughout, so the
+    /// derived surface would be 320), a write above them moves them by `Heightmap.update`,
+    /// and a heightmap of the wrong length is dropped for a primed one.
+    #[test]
+    fn packet_heightmaps_are_installed_on_adoption() {
+        let overworld = DimensionType::vanilla("minecraft:overworld");
+        let format = ChunkFormat::new(&overworld, vec![0, 7, 9], 2);
+        let mut boxed = packet(0, 1);
+        let C::LevelChunkWithLight(p) = &mut *boxed else {
+            panic!("not a chunk packet");
+        };
+        p.chunk.heightmaps = vec![(1, packed_heightmap(100)), (4, packed_heightmap(90))];
+        let mut chunk = format.column(p).unwrap();
+        assert_eq!(chunk.world_surface(5, 5, |v| v == 0), 100);
+        assert_eq!(chunk.motion_blocking(5, 5, |v| v != 0), 90);
+
+        // Air above both heights moves neither; a counting block there raises both to 151.
+        chunk.set(5, 150, 5, 0);
+        assert_eq!(chunk.world_surface(5, 5, |v| v == 0), 100);
+        assert_eq!(chunk.motion_blocking(5, 5, |v| v != 0), 90);
+        chunk.set(5, 150, 5, 1);
+        assert_eq!(chunk.world_surface(5, 5, |v| v == 0), 151);
+        assert_eq!(chunk.motion_blocking(5, 5, |v| v != 0), 151);
+
+        let mut boxed = packet(0, 1);
+        let C::LevelChunkWithLight(p) = &mut *boxed else {
+            panic!("not a chunk packet");
+        };
+        p.chunk.heightmaps = vec![(1, vec![7])];
+        let chunk = format.column(p).unwrap();
+        assert_eq!(chunk.world_surface(5, 5, |v| v == 0), 320);
     }
 
     /// Columns come back one per packet, in the order the packets went in,

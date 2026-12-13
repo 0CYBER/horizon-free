@@ -2113,7 +2113,20 @@ impl Game<'_> {
             C::OpenBook(p) => self.remote_open_book(p.hand),
             // handleSetSpawn: ClientLevel.setRespawnData, which spawn compasses point at.
             C::SetDefaultSpawnPosition(p) => {
-                let [x, y, z] = p.pos.pos;
+                let [x, y, z] = border_adjusted_spawn(
+                    self.border.geometry(),
+                    p.pos.pos,
+                    |x, z| {
+                        self.world.motion_blocking(x, z, |s| {
+                            horizon_world::heightmap::HeightmapType::MotionBlocking.is_opaque(
+                                horizon_world::worldgen::terrain::TerrainBlockStates::heightmap_state(
+                                    &self.pack.assets.properties,
+                                    s,
+                                ),
+                            )
+                        })
+                    },
+                );
                 self.spawn = (p.pos.dimension == "minecraft:overworld")
                     .then(|| Vec3::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5));
                 // 1.20.2 handleSetSpawn notified ReceivingLevelScreen here; the later
@@ -2193,5 +2206,62 @@ impl Game<'_> {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// `Level.getWorldBorderAdjustedRespawnData` for a block position: inside the border it
+/// stands; outside, it becomes the border-centre column --
+/// `BlockPos.containing(centerX, 0, centerZ)`, each centre floored -- at its
+/// MOTION_BLOCKING height (`motion_blocking` is `Level.getHeight` there: the loaded
+/// column's heightmap height, or the dimension minimum Y where that column is not loaded).
+fn border_adjusted_spawn(
+    border: &horizon_core::geometry::border::BorderGeometry,
+    pos: [i32; 3],
+    motion_blocking: impl Fn(i32, i32) -> i32,
+) -> [i32; 3] {
+    if border.is_within_bounds(f64::from(pos[0]), f64::from(pos[2]), 0.0) {
+        return pos;
+    }
+    let center = border.center();
+    let x = center[0].floor() as i32;
+    let z = center[1].floor() as i32;
+    [x, motion_blocking(x, z), z]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::border_adjusted_spawn;
+    use horizon_client::worldborder::WorldBorder;
+
+    /// `ClientLevel.setRespawnData`: a default spawn inside the border is stored as sent;
+    /// outside it, the border-centre column at its MOTION_BLOCKING height -- the loaded
+    /// centre's height, or the dimension minimum Y (-64) where that column is not loaded.
+    /// The centre (-10.5, 20.9) floors to (-11, 20), not the truncated (-10, 20).
+    #[test]
+    fn a_default_spawn_outside_the_border_moves_to_the_centre() {
+        let mut border = WorldBorder::default();
+        border.set_center([-10.5, 20.9]);
+        border.set_size(100.0);
+        let border = border.geometry();
+
+        assert_eq!(
+            border_adjusted_spawn(border, [0, 64, 0], |_, _| panic!("inside: no lookup")),
+            [0, 64, 0]
+        );
+        assert_eq!(
+            border_adjusted_spawn(border, [39, 64, 0], |_, _| panic!("inside: no lookup")),
+            [39, 64, 0]
+        );
+        assert_eq!(
+            border_adjusted_spawn(border, [1000, 64, 1000], |x, z| {
+                assert_eq!((x, z), (-11, 20));
+                77
+            }),
+            [-11, 77, 20]
+        );
+        assert_eq!(
+            border_adjusted_spawn(border, [40, 64, 0], |_, _| -64),
+            [-11, -64, 20]
+        );
     }
 }

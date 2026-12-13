@@ -5,7 +5,7 @@ use horizon_core::nbt::{Compound, Tag};
 use horizon_core::paletted::{PalettedContainer, Strategy};
 use horizon_world::registry::BlockStateId;
 use std::sync::atomic::{AtomicI16, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub mod block_entity;
 
@@ -708,30 +708,75 @@ impl Light {
 /// One of a chunk's heightmaps (`Chunk::surface`): the heights, built whole on the first read,
 /// and the columns a write may have moved since, each found again on its next read. Reads share
 /// the chunk (helper threads read the world): a stale column is found the same by any of them.
+///
+/// A map installed from a chunk packet (`Heightmap.setRawData`) keeps the packet's heights
+/// instead of the sections': found again whole would lose them, so its writes are applied by
+/// `Heightmap.update` on the next read.
 #[derive(Default)]
 struct Heights {
     heights: OnceLock<Box<[AtomicI16; 256]>>,
     stale: [AtomicU64; 4],
+    /// The heights came from a chunk packet rather than the sections.
+    packet: bool,
+    /// The dimension minimum Y a packet map's heights are offset from: its clearing-write
+    /// rescan stops there and falls back to it, even where this column's storage pads
+    /// below the dimension (a Nether/End packet map at 0 in a `-64` column), matching
+    /// vanilla, whose chunk minimum Y is the dimension's.
+    dimension_min_y: i32,
+    /// Writes to a packet map since its last read, in order (column, y, new state). Only a
+    /// write at or above its column's height minus one can move the height, so deeper writes
+    /// are not kept; a write clearing the top rescans below itself in the sections then
+    /// current, as `Heightmap.update` does.
+    pending: Mutex<Vec<(u16, i32, u32)>>,
 }
 impl Heights {
     /// `Heightmap.update`: a write two or more below column `i`'s height can't move it; any
-    /// other marks the column.
-    fn write(&mut self, i: usize, y: i32) {
+    /// other marks the column (and, for a packet map, is kept for the next read).
+    fn write(&mut self, i: usize, y: i32, state: u32) {
         let Some(heights) = self.heights.get_mut() else {
             return;
         };
-        let stale = self.stale[i >> 6].get_mut();
-        if *stale & 1 << (i & 63) == 0 && y >= i32::from(*heights[i].get_mut()) - 1 {
-            *stale |= 1 << (i & 63);
+        if y < i32::from(*heights[i].get_mut()) - 1 {
+            return;
         }
+        *self.stale[i >> 6].get_mut() |= 1 << (i & 63);
+        if self.packet {
+            self.pending_mut().push((i as u16, y, state));
+        }
+    }
+    /// `ChunkAccess.setHeightmap` with the packet's heights: they stand until a write moves
+    /// them by `Heightmap.update`.
+    fn install(&mut self, heights: [i16; 256], dimension_min_y: i32) {
+        self.heights = OnceLock::new();
+        let _ = self.heights.set(Box::new(heights.map(AtomicI16::new)));
+        for stale in &mut self.stale {
+            *stale.get_mut() = 0;
+        }
+        self.packet = true;
+        self.dimension_min_y = dimension_min_y;
+        self.pending_mut().clear();
+    }
+    fn pending_mut(&mut self) -> &mut Vec<(u16, i32, u32)> {
+        self.pending.get_mut().unwrap_or_else(|e| e.into_inner())
+    }
+    fn pending_lock(&self) -> MutexGuard<'_, Vec<(u16, i32, u32)>> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 impl Clone for Heights {
     fn clone(&self) -> Self {
-        let copy = Self::default();
+        let mut copy = Self {
+            packet: self.packet,
+            dimension_min_y: self.dimension_min_y,
+            ..Self::default()
+        };
         // A reader can refresh a height and then clear its stale bit while we clone. Copy the
         // bits first: a stale snapshot will rescan; a clean one acquires the refreshed height.
-        // Copying heights first could keep an old height with a newly cleared bit.
+        // Copying heights first could keep an old height with a newly cleared bit. A packet
+        // map's writes are applied under its lock together with the height store, so copy
+        // heights and writes under the same lock: a snapshot never reapplies a write a reader
+        // has already applied, nor loses one it has not.
+        let pending = self.packet.then(|| self.pending_lock());
         for (to, from) in copy.stale.iter().zip(&self.stale) {
             to.store(from.load(Ordering::Acquire), Ordering::Relaxed);
         }
@@ -739,6 +784,9 @@ impl Clone for Heights {
             let _ = copy.heights.set(Box::new(std::array::from_fn(|i| {
                 AtomicI16::new(heights[i].load(Ordering::Relaxed))
             })));
+        }
+        if let Some(pending) = pending {
+            *copy.pending_mut() = pending.clone();
         }
         copy
     }
@@ -864,6 +912,8 @@ pub struct Chunk {
     /// `Heightmap.Types.WORLD_SURFACE` per column (`z << 4 | x`): one above
     /// the highest non-air block, or the column's minimum Y. Built on the first read; a
     /// `set` that can move a column's surface marks that column, found again on its next read.
+    /// A packet's map (see [`Self::install_packet_heightmaps`]) stands instead until a write
+    /// moves it by `Heightmap.update`.
     surface: Heights,
     /// `Heightmap.Types.MOTION_BLOCKING` per column, kept like `surface`.
     motion_blocking: Heights,
@@ -1150,8 +1200,8 @@ impl Chunk {
                 self.dynamic_emission.remove(&((s as u32) << 12 | i as u32));
             }
             let col = column(x, z);
-            self.surface.write(col, y);
-            self.motion_blocking.write(col, y);
+            self.surface.write(col, y, v);
+            self.motion_blocking.write(col, y, v);
         }
         previous
     }
@@ -1169,6 +1219,25 @@ impl Chunk {
         section.compact();
         self.surface = Heights::default();
         self.motion_blocking = Heights::default();
+    }
+    /// `LevelChunk.replaceWithPacketData`'s heightmaps (`ChunkAccess.setHeightmap`): the
+    /// packet's `WORLD_SURFACE` and `MOTION_BLOCKING` heights (absolute Ys, `z << 4 | x`)
+    /// replace this column's maps, standing until a `set` moves them by `Heightmap.update`.
+    /// `dimension_min_y` is the dimension's minimum Y (the packet heights' offset, not
+    /// this column's storage minimum, which may pad below it). A map the packet did not
+    /// send keeps deriving from the sections.
+    pub fn install_packet_heightmaps(
+        &mut self,
+        surface: Option<[i16; 256]>,
+        motion_blocking: Option<[i16; 256]>,
+        dimension_min_y: i32,
+    ) {
+        if let Some(heights) = surface {
+            self.surface.install(heights, dimension_min_y);
+        }
+        if let Some(heights) = motion_blocking {
+            self.motion_blocking.install(heights, dimension_min_y);
+        }
     }
     /// `getHeight(Heightmap.Types.WORLD_SURFACE, x, z)` (`x`, `z` within the
     /// chunk): one above the highest block that isn't `air`, or the column's
@@ -1191,6 +1260,9 @@ impl Chunk {
         let i = column(x, z);
         let (word, bit) = (i >> 6, 1u64 << (i & 63));
         if map.stale[word].load(Ordering::Acquire) & bit != 0 {
+            if map.packet {
+                return self.packet_height(map, heights, i, word, bit, &counts);
+            }
             let height = self.column_height(i, &counts);
             heights[i].store(height, Ordering::Relaxed);
             map.stale[word].fetch_and(!bit, Ordering::Release);
@@ -1198,21 +1270,98 @@ impl Chunk {
         }
         i32::from(heights[i].load(Ordering::Relaxed))
     }
+    /// A packet map's height after the writes since its last read, each applied by
+    /// `Heightmap.update` in order. The writes are taken and the height stored under the
+    /// pending lock, which a cloning snapshot takes too, so a concurrent read applies them
+    /// once and a snapshot holds either both or neither.
+    fn packet_height(
+        &self,
+        map: &Heights,
+        heights: &[AtomicI16; 256],
+        i: usize,
+        word: usize,
+        bit: u64,
+        counts: &impl Fn(u32) -> bool,
+    ) -> i32 {
+        let mut pending = map.pending_lock();
+        let mut mine = Vec::new();
+        let mut rest = Vec::with_capacity(pending.len());
+        for write in pending.drain(..) {
+            if write.0 as usize == i {
+                mine.push(write);
+            } else {
+                rest.push(write);
+            }
+        }
+        *pending = rest;
+        if mine.is_empty() {
+            map.stale[word].fetch_and(!bit, Ordering::Release);
+            return i32::from(heights[i].load(Ordering::Relaxed));
+        }
+        let mut height = i32::from(heights[i].load(Ordering::Relaxed));
+        for (_, y, state) in mine {
+            height = self.packet_height_update(i, height, y, state, counts, map.dimension_min_y);
+        }
+        heights[i].store(height as i16, Ordering::Relaxed);
+        map.stale[word].fetch_and(!bit, Ordering::Release);
+        height
+    }
+    /// `Heightmap.update(localX, localY, localZ, state)` applied to `height` (the map's
+    /// first available Y in column `i`): a counting write at or above it raises it to one
+    /// above the write; a non-counting write at the top block lowers it to the highest
+    /// counting block below; anything else leaves it.
+    fn packet_height_update(
+        &self,
+        i: usize,
+        height: i32,
+        y: i32,
+        state: u32,
+        counts: &impl Fn(u32) -> bool,
+        floor: i32,
+    ) -> i32 {
+        if y <= height - 2 {
+            return height;
+        }
+        if counts(state) {
+            return if y >= height { y + 1 } else { height };
+        }
+        if y == height - 1 {
+            return self.column_height_below(i, y, counts, floor);
+        }
+        height
+    }
     /// [`Self::prime`] for column `i` alone.
     fn column_height(&self, i: usize, counts: impl Fn(u32) -> bool) -> i16 {
+        self.column_height_below(i, self.max_y(), &counts, self.min_y) as i16
+    }
+    /// One above the highest counting block in column `i` at or above `floor` and below
+    /// `below`, or `floor` itself: a derived map's floor is this column's minimum Y, a
+    /// packet map's its dimension's (see [`Heights::dimension_min_y`]).
+    fn column_height_below(
+        &self,
+        i: usize,
+        below: i32,
+        counts: &impl Fn(u32) -> bool,
+        floor: i32,
+    ) -> i32 {
         for (s, section) in self.sections.iter().enumerate().rev() {
+            let base = self.min_y + s as i32 * 16;
+            if base >= below {
+                continue;
+            }
             if section.blocks.uniform().is_some_and(|v| !counts(v)) {
                 continue;
             }
-            let base = self.min_y + s as i32 * 16;
-            if let Some(dy) = (0..16)
+            let lo = (floor - base).max(0);
+            let top = (below - 1 - base).min(15);
+            if let Some(dy) = (lo..=top)
                 .rev()
-                .find(|&dy| counts(section.blocks.get(dy << 8 | i)))
+                .find(|&dy| counts(section.blocks.get((dy as usize) << 8 | i)))
             {
-                return (base + dy as i32 + 1) as i16;
+                return base + dy + 1;
             }
         }
-        self.min_y as i16
+        floor
     }
     /// `Heightmap.primeHeightmaps`: each section from the top, skipping
     /// those of one state that doesn't count, until every column is found.
@@ -1651,6 +1800,58 @@ mod tests {
         chunk.set(x, top, z, 0);
         assert_eq!(surface(&chunk, column), top);
         assert!(seen.borrow().iter().all(|&v| v == 0 || v == state(column)));
+    }
+    /// A packet's heightmaps stand over the sections' own heights
+    /// (`Heightmap.setRawData`), and a write moves them by `Heightmap.update`: below them
+    /// nothing moves, a counting block above raises them to one above it, and clearing the
+    /// top block drops them to the highest counting block below.
+    #[test]
+    fn packet_heightmaps_stand_and_follow_writes() {
+        let mut chunk = Chunk::empty(0, 0);
+        // The sections' own surface at (3, 3) is 11, far from the packet's 50 / 40 below.
+        chunk.set(3, 10, 3, 1);
+        chunk.install_packet_heightmaps(Some([50; 256]), Some([40; 256]), MIN_Y);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 50);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 40);
+        assert_eq!(chunk.world_surface(0, 0, |v| v == 0), 50);
+
+        // Two or more below both heights: neither moves, though the sections gain a block.
+        chunk.set(3, 30, 3, 1);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 50);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 40);
+
+        // Above both: both rise to one above the write.
+        chunk.set(3, 60, 3, 1);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 61);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 61);
+
+        // The top block cleared: both fall to the block at 30.
+        chunk.set(3, 60, 3, 0);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 31);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 31);
+
+        // Placed and cleared again with no read between: the pair still lands on 31.
+        chunk.set(3, 70, 3, 1);
+        chunk.set(3, 70, 3, 0);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 31);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 31);
+    }
+    /// A Nether/End packet map (dimension minimum Y 0) on a column whose storage pads
+    /// down to -64: clearing the block at Y 0 drops the height back to the dimension
+    /// minimum, not to a padded block below it or the storage minimum.
+    #[test]
+    fn packet_heightmaps_stop_at_the_dimension_minimum() {
+        let mut chunk = Chunk::empty(0, 0);
+        chunk.set(3, -10, 3, 1);
+        chunk.install_packet_heightmaps(Some([0; 256]), Some([0; 256]), 0);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 0);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 0);
+        chunk.set(3, 0, 3, 1);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 1);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 1);
+        chunk.set(3, 0, 3, 0);
+        assert_eq!(chunk.world_surface(3, 3, |v| v == 0), 0);
+        assert_eq!(chunk.motion_blocking(3, 3, |v| v != 0), 0);
     }
     /// Chunk snapshots can be cloned while helper threads refresh a stale height. No snapshot
     /// may retain the old height with its stale bit cleared, for either map.
