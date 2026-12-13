@@ -11,7 +11,7 @@ no edit to SUMMARY.md, and check every page's links.
 - A page the book doesn't render, or one titled as a design, a plan or a work list, fails the build.
 """
 import argparse
-from collections import Counter
+from collections import Counter, namedtuple
 from html.parser import HTMLParser
 from itertools import chain
 import json
@@ -22,9 +22,14 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "docs/modding/src"
-LINK = re.compile(r"(\!?\[[^\n]*?\]\()([^\s)]+)(\))")
+LINK = re.compile(r"""(\!?\[[^\n]*?\]\()([^\s)]+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\))""")
 REFERENCE = re.compile(r"^( {0,3}\[[^\]\n]+\]:[ \t]*<?)([^\s>]+)(>?)", re.MULTILINE)
 INCLUDE = re.compile(r"(\{\{#(?:rustdoc_)?include )([^ }]+)(\s*\}\})")
+ATX_HEADING = re.compile(r"^#{1,6}(?:[ \t]|$)")
+THEMATIC_BREAK = re.compile(r"^([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+ORDERED_LIST = re.compile(r"^(\d{1,9})([.)])")
+FENCE_OPEN = re.compile(r"^(`{3,}|~{3,})(.*)$")
+Fence = namedtuple("Fence", "start info body")
 # Each page directly in one of these folders is a chapter of the part: the pages SUMMARY.md lists keep
 # their place, the rest follow in title order.
 FOLDERS = {"Concepts": "concepts", "How-to": "how-to"}
@@ -34,14 +39,237 @@ SECTION_PAGES = "<!-- section-pages -->"
 NOT_A_MANUAL = re.compile(r"\b(design|designs|proposal|proposed|draft|roadmap|tracker|status|plan)\b", re.IGNORECASE)
 
 
-def headings(text):
+def _leading_columns(text, col):
+    """Return `(columns, index)` of leading spaces/tabs in `text` starting at visual column `col`."""
+    spaces, i = 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch == " ":
+            spaces += 1
+            col += 1
+        elif ch == "\t":
+            step = 4 - (col % 4)
+            spaces += step
+            col += step
+        else:
+            break
+        i += 1
+    return spaces, i
+
+
+def _consume_columns(text, col, count):
+    """Consume up to `count` visual columns of leading whitespace from `text`, expanding partial tabs."""
+    i = 0
+    while i < len(text) and count > 0:
+        ch = text[i]
+        if ch == " ":
+            col += 1
+            count -= 1
+            i += 1
+        elif ch == "\t":
+            step = 4 - (col % 4)
+            if step <= count:
+                col += step
+                count -= step
+                i += 1
+            else:
+                return " " * (step - count) + text[i + 1:], col + count
+        else:
+            break
+    return text[i:], col
+
+
+def _match_blockquote(text, col):
+    indent, _ = _leading_columns(text, col)
+    if indent > 3:
+        return None
+    rest, next_col = _consume_columns(text, col, indent)
+    if not rest.startswith(">"):
+        return None
+    rest, next_col = rest[1:], next_col + 1
+    if rest.startswith((" ", "\t")):
+        rest, next_col = _consume_columns(rest, next_col, 1)
+    return rest, next_col
+
+
+def _match_list_item(text, col, in_paragraph):
+    indent, _ = _leading_columns(text, col)
+    if indent > 3:
+        return None
+    rest, marker_col = _consume_columns(text, col, indent)
+    if THEMATIC_BREAK.match(rest):
+        return None
+    if rest.startswith(("-", "+", "*")):
+        marker_len, ordered_non_one = 1, False
+    else:
+        match = ORDERED_LIST.match(rest)
+        if not match:
+            return None
+        marker_len = len(match[1]) + 1
+        ordered_non_one = int(match[1]) != 1
+    after = rest[marker_len:]
+    after_col = marker_col + marker_len
+    if after and not after.startswith((" ", "\t")):
+        return None
+    if not after.strip(" \t"):
+        if in_paragraph:
+            return None
+        return indent + marker_len + 1, "", after_col + 1
+    if in_paragraph and ordered_non_one:
+        return None
+    ws_cols, _ = _leading_columns(after, after_col)
+    padding = ws_cols if ws_cols <= 4 else 1
+    remaining, next_col = _consume_columns(after, after_col, padding)
+    return indent + marker_len + padding, remaining, next_col
+
+
+def _match_fence_open(text, col):
+    indent, _ = _leading_columns(text, col)
+    if indent > 3:
+        return None
+    rest, _ = _consume_columns(text, col, indent)
+    match = FENCE_OPEN.match(rest)
+    if not match:
+        return None
+    marker, info = match[1], match[2]
+    if marker[0] == "`" and "`" in info:
+        return None
+    return marker[0], len(marker), indent, info.strip()
+
+
+def _is_fence_close(text, col, char, length):
+    indent, _ = _leading_columns(text, col)
+    if indent > 3:
+        return False
+    rest, _ = _consume_columns(text, col, indent)
+    stripped = rest.rstrip(" \t")
+    return len(stripped) >= length and set(stripped) == {char}
+
+
+def scan_fences(text):
+    """Scan CommonMark fenced code blocks across block quotes and list items.
+
+    Returns `(fences, fenced)` where `fences` is a list of `Fence(start, info, body)` records
+    (1-based opening line number, info string, body with container prefixes and fence indentation
+    stripped) and `fenced` is a per-line boolean mask covering opening, body and closing lines.
+    """
+    lines = text.splitlines()
+    fences, fenced = [], [False] * len(lines)
+    containers = []  # list of ("quote", 0) or ("list", content_indent)
+    open_fence = None  # dict: start, char, length, indent, info, depth, body
+    in_paragraph = False
+
+    def close_fence():
+        nonlocal open_fence
+        if open_fence is not None:
+            fences.append(Fence(open_fence["start"], open_fence["info"], "\n".join(open_fence["body"])))
+            open_fence = None
+
+    for idx, line in enumerate(lines):
+        rest, col, matched = line, 0, 0
+        for kind, req in containers:
+            if kind == "quote":
+                hit = _match_blockquote(rest, col)
+                if hit is None:
+                    break
+                rest, col = hit
+                matched += 1
+            else:
+                if not rest.strip(" \t"):
+                    rest = ""
+                    matched += 1
+                    continue
+                ws_cols, _ = _leading_columns(rest, col)
+                if ws_cols < req:
+                    break
+                rest, col = _consume_columns(rest, col, req)
+                matched += 1
+
+        if open_fence is not None:
+            if matched >= open_fence["depth"]:
+                fenced[idx] = True
+                if _is_fence_close(rest, col, open_fence["char"], open_fence["length"]):
+                    close_fence()
+                else:
+                    body_line, _ = _consume_columns(rest, col, open_fence["indent"])
+                    open_fence["body"].append(body_line)
+                continue
+            del containers[matched:]
+            close_fence()
+            in_paragraph = False
+
+        unmatched = matched < len(containers)
+        if unmatched:
+            # A plain non-blank line with no block opener may be a lazy paragraph continuation.
+            if in_paragraph and rest.strip(" \t"):
+                indent, _ = _leading_columns(rest, col)
+                peek, _ = _consume_columns(rest, col, indent) if indent <= 3 else (rest, col)
+                is_block_opener = (
+                    _match_blockquote(rest, col) is not None
+                    or _match_list_item(rest, col, True) is not None
+                    or _match_fence_open(rest, col) is not None
+                    or (indent <= 3 and (ATX_HEADING.match(peek) is not None or THEMATIC_BREAK.match(peek) is not None))
+                )
+                if not is_block_opener:
+                    continue
+            del containers[matched:]
+            in_paragraph = False
+
+        # Peel any newly opened containers on this line.
+        opened_container = False
+        while True:
+            hit = _match_blockquote(rest, col)
+            if hit is not None:
+                containers.append(("quote", 0))
+                rest, col = hit
+                in_paragraph = False
+                opened_container = True
+                continue
+            item = _match_list_item(rest, col, in_paragraph and not opened_container)
+            if item is not None:
+                req, rest, col = item
+                containers.append(("list", req))
+                in_paragraph = False
+                opened_container = True
+                continue
+            break
+
+        fence = _match_fence_open(rest, col)
+        if fence is not None:
+            char, length, f_indent, info = fence
+            open_fence = dict(start=idx + 1, char=char, length=length, indent=f_indent,
+                              info=info, depth=len(containers), body=[])
+            fenced[idx] = True
+            in_paragraph = False
+            continue
+
+        if not rest.strip(" \t"):
+            in_paragraph = False
+            continue
+
+        indent, _ = _leading_columns(rest, col)
+        if indent <= 3:
+            peek, _ = _consume_columns(rest, col, indent)
+            if ATX_HEADING.match(peek) or THEMATIC_BREAK.match(peek):
+                in_paragraph = False
+                continue
+        elif not in_paragraph:
+            # Indented code block outside a paragraph does not start a paragraph.
+            continue
+
+        in_paragraph = True
+
+    close_fence()
+    return fences, fenced
+
+
+def headings(text, *, fenced=None):
     """Yield ATX headings outside fenced examples, using mdBook's heading IDs."""
-    fenced = False
+    if fenced is None:
+        _, fenced = scan_fences(text)
     counts = Counter()
-    for line in text.splitlines():
-        if line.startswith(("```", "~~~")):
-            fenced = not fenced
-        if not fenced and re.match(r"^#{1,6} ", line):
+    for line, in_fence in zip(text.splitlines(), fenced):
+        if not in_fence and re.match(r"^#{1,6} ", line):
             title = line.split(" ", 1)[1]
             explicit = re.fullmatch(r"(.*?)\s*\{#([\w-]+)\}\s*", title)
             if explicit:
@@ -58,20 +286,20 @@ def page_title(text, path):
     return next((title for title, _ in headings(text)), path.stem.replace("-", " ").capitalize())
 
 
-def prose(text):
+def prose(text, *, fenced=None):
     """`text` without fenced code blocks and inline code spans, whose brackets are not links."""
-    out, fenced = [], False
-    for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-            continue
-        if not fenced:
-            out.append(re.sub(r"(`+)(?:(?!\1).)+?\1", "", line))
-    return "\n".join(out)
+    if fenced is None:
+        _, fenced = scan_fences(text)
+    return "\n".join(
+        re.sub(r"(`+)(?:(?!\1).)+?\1", "", line)
+        for line, in_fence in zip(text.splitlines(), fenced)
+        if not in_fence
+    )
 
 
 def validate(text, path, src, contents):
-    body = prose(text)
+    _, fenced = scan_fences(text)
+    body = prose(text, fenced=fenced)
     for match in chain(LINK.finditer(body), REFERENCE.finditer(body)):
         url = urlsplit(match[2])
         if url.scheme or url.netloc:
@@ -81,8 +309,8 @@ def validate(text, path, src, contents):
         target = target.resolve()
         assert target in contents or target.is_file(), f"{path}: missing link target {match[2]}"
         if url.fragment and target.suffix == ".md":
-            body = contents[target] if target in contents else target.read_text()
-            assert unquote(url.fragment) in {a for _, a in headings(body)}, f"{path}: missing anchor {match[2]}"
+            target_text = contents[target] if target in contents else target.read_text()
+            assert unquote(url.fragment) in {a for _, a in headings(target_text)}, f"{path}: missing anchor {match[2]}"
     for match in INCLUDE.finditer(text):
         name, _, anchor = match[2].partition(":")
         target = (src / path).parent / name

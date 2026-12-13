@@ -125,6 +125,104 @@ class ConceptPages(unittest.TestCase):
         text = "```markdown\n[example](missing.md)\n```\n\nInline `[x](gone.md)` code.\n"
         pages.validate(text, "concepts/parts/a-item.md", self.src, {})
 
+    def test_list_indented_fences_hide_code_and_expose_following_prose(self):
+        text = (
+            "# Real title\n\n"
+            "- Item with fence:\n\n"
+            "  ```markdown\n"
+            "  # Not a heading\n"
+            "  [not a link](missing.md)\n"
+            "  ```\n\n"
+            "- ```toml\n"
+            "  # Still not a heading\n"
+            "  [also not a link](missing.md)\n"
+            "  ```\n\n"
+            "1. ```markdown\n"
+            "   # Ordered list fake heading\n"
+            "   [ordered fake](missing.md)\n"
+            "   ```\n\n"
+            "## After list\n\n"
+            "Inline `[ignored](missing.md)` still ignored.\n"
+        )
+        self.assertEqual(list(pages.headings(text)), [("Real title", "real-title"), ("After list", "after-list")])
+        pages.validate(text, "concepts/parts/a-item.md", self.src, {})
+        with self.assertRaisesRegex(AssertionError, "missing link target"):
+            pages.validate(text + "\n[broken](missing.md)\n", "concepts/parts/a-item.md", self.src, {})
+
+    def test_list_fence_closes_when_list_container_ends(self):
+        text = (
+            "- item\n"
+            "  ```markdown\n"
+            "  [in fence](missing.md)\n"
+            "# Real heading after list\n"
+        )
+        self.assertEqual(list(pages.headings(text)), [("Real heading after list", "real-heading-after-list")])
+        pages.validate(text, "concepts/parts/a-item.md", self.src, {})
+        with self.assertRaisesRegex(AssertionError, "missing link target"):
+            pages.validate(text + "[broken](missing.md)\n", "concepts/parts/a-item.md", self.src, {})
+
+    def test_blockquoted_fences_and_quote_boundaries(self):
+        text = (
+            "> ```markdown\n"
+            "> # Not a heading\n"
+            "> [not a link](missing.md)\n"
+            ">```\n\n"
+            "> - ```markdown\n"
+            ">   # Nested fake heading\n"
+            ">   [nested fake](missing.md)\n"
+            ">   ```\n\n"
+            "> ```text\n"
+            "> [ends at quote boundary](missing.md)\n"
+            "# After quote\n"
+        )
+        self.assertEqual(list(pages.headings(text)), [("After quote", "after-quote")])
+        pages.validate(text, "concepts/parts/a-item.md", self.src, {})
+        with self.assertRaisesRegex(AssertionError, "missing link target"):
+            pages.validate(text + "\n[broken](missing.md)\n", "concepts/parts/a-item.md", self.src, {})
+
+    def test_nested_and_longer_fences_require_matching_closer(self):
+        text = (
+            "# Outer\n\n"
+            "````markdown\n"
+            "```\n"
+            "# Inside inner backticks\n"
+            "[inside inner](missing.md)\n"
+            "```\n"
+            "~~~~\n"
+            "# After tildes still inside\n"
+            "[after tildes](missing.md)\n"
+            "````\n\n"
+            "~~~markdown\n"
+            "```\n"
+            "# Inside tilde fence\n"
+            "[inside tilde](missing.md)\n"
+            "```rust\n"
+            "~~~\n\n"
+            "```markdown\n"
+            "```rust\n"
+            "# Closing fence with info string does not close\n"
+            "[still fenced](missing.md)\n"
+            "```\n\n"
+            "## After nested\n"
+        )
+        self.assertEqual(list(pages.headings(text)), [("Outer", "outer"), ("After nested", "after-nested")])
+        pages.validate(text, "concepts/parts/a-item.md", self.src, {})
+        with self.assertRaisesRegex(AssertionError, "missing link target"):
+            pages.validate(text + "\n[broken](missing.md)\n", "concepts/parts/a-item.md", self.src, {})
+
+    def test_indented_code_and_backtick_info_string_do_not_open_fences(self):
+        text = "    ```\n# After indented code\n\n```foo`bar\n## After inline backticks\n"
+        self.assertEqual(list(pages.headings(text)),
+                         [("After indented code", "after-indented-code"),
+                          ("After inline backticks", "after-inline-backticks")])
+        with self.assertRaisesRegex(AssertionError, "missing link target"):
+            pages.validate(text + "\n[broken](missing.md)\n", "concepts/parts/a-item.md", self.src, {})
+
+    def test_titled_inline_links_are_checked(self):
+        pages.validate('[x](b-block.md#landing "Landing")', "concepts/parts/a-item.md", self.src, {})
+        with self.assertRaisesRegex(AssertionError, "missing link target"):
+            pages.validate('[x](missing.md "Gone")', "concepts/parts/a-item.md", self.src, {})
+
     def test_heading_slugs_keep_unicode_letters_like_mdbook(self):
         text = "# Café guide\n\n## Rüstung\n\n# Straße\n\n# 東京\n\n# Plain heading\n"
         found = list(pages.headings(text))
