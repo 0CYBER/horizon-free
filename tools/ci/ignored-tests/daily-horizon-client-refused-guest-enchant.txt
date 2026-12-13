@@ -1,0 +1,2 @@
+# A guest enchant whose turn cannot start leaves the seed, lapis, item, and offers unchanged; needs prepared resources for a server Game with guests.
+horizon-client game::lan_stations::refused_enchant_tests::a_refused_guest_turn_rolls_back_the_whole_enchant lib daily resources

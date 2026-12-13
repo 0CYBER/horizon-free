@@ -733,15 +733,24 @@ impl Game<'_> {
             )
         });
         // Player.onEnchantmentPerformed, and EnchantmentMenu's awardStat(ENCHANT_ITEM).
-        self.as_guest(conn, |game| {
-            game.enchantment_performed(need);
-            game.award_custom_stat("enchant_item", 1);
-            if let Some(given) = &given {
-                game.native_player_enchant_item(uuid, entity_id, &enchanted, given);
-            }
-            // CriteriaTriggers.ENCHANTED_ITEM, with the levels it cost.
-            game.trigger_enchanted_item(&enchanted, need);
-        });
+        // A refused turn (the guest is gone, or already active in a nested one)
+        // rolls the enchant back entirely: nothing above has mutated the menu,
+        // the guest's seed, or the items, so return before the seed draw, the
+        // lapis debit, the item replacement, and the offer refresh below.
+        if self
+            .as_guest(conn, |game| {
+                game.enchantment_performed(need);
+                game.award_custom_stat("enchant_item", 1);
+                if let Some(given) = &given {
+                    game.native_player_enchant_item(uuid, entity_id, &enchanted, given);
+                }
+                // CriteriaTriggers.ENCHANTED_ITEM, with the levels it cost.
+                game.trigger_enchanted_item(&enchanted, need);
+            })
+            .is_none()
+        {
+            return;
+        }
         let new_seed = self.world.random.next_int();
         if let Some(host) = self.lan.as_mut() {
             {
@@ -1590,6 +1599,9 @@ mod quarantine_tests {
 #[cfg(test)]
 #[path = "lan_stations/portable_anvil_tests.rs"]
 mod portable_anvil_tests;
+#[cfg(test)]
+#[path = "lan_stations/refused_enchant_tests.rs"]
+mod refused_enchant_tests;
 #[cfg(test)]
 #[path = "lan_stations/stonecutter_stand_in_tests.rs"]
 mod stonecutter_stand_in_tests;
