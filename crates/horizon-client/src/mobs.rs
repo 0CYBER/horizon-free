@@ -2794,10 +2794,12 @@ pub enum MobEvent {
         pos: [i32; 3],
         block: [i32; 3],
     },
-    /// `Warden.applyDarknessAround`: darkness for survival players nearby.
+    /// `Warden.applyDarknessAround`: darkness for survival players nearby;
+    /// `source` is the warden (null for a shrieker), whose allies are spared.
     Darkness {
         at: [f64; 3],
         radius: f64,
+        source: Option<u32>,
     },
     /// A creaking bound to the heart at `home` was hurt (`creakingHurt` when a player did it).
     CreakingHurt {

@@ -1,0 +1,9 @@
+# Prepared-resource tests for the ender-chest container clamp, registered world
+# clocks, the intentional-game-design bracket link, the touching-water fall
+# location and warden-team darkness.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::chat::end_clock_tests::a_registered_clock_ticks_from_the_first_tick_before_it_is_met lib daily resources
+horizon-client game::combat::death_message_tests::a_fall_into_water_reads_the_touching_water_flag lib daily resources
+horizon-client game::commands::items::ender_mint_tests::a_command_mint_for_an_over_max_ender_write_records_the_stored_count lib daily resources
+horizon-client game::native_player_ender_chest_tests::an_over_max_stack_written_to_an_ender_slot_is_limited_to_the_container_max lib daily resources
+horizon-client game::sculk::tests::a_warden_spares_its_allies_the_darkness lib daily resources

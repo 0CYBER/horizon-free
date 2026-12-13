@@ -28,6 +28,27 @@ fn run(game: &mut Game<'_>, line: &str) -> String {
     lines.last().expect("feedback").plain()
 }
 
+/// `ServerClockManager.init` makes an instance for every registered world clock and
+/// `tick` ticks them all: a clock the world has not met yet still advances from the
+/// first tick, instead of staying at 0 until something asks for it.
+#[test]
+#[ignore = "daily"]
+fn a_registered_clock_ticks_from_the_first_tick_before_it_is_met() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    game.ui
+        .registries
+        .by_registry
+        .entry("minecraft:world_clock".into())
+        .or_default()
+        .ids
+        .push("minecraft:test_clock".into());
+    assert_eq!(game.command_clock_time("minecraft:test_clock"), 0);
+    game.advance_clock();
+    game.advance_clock();
+    assert_eq!(game.command_clock_time("minecraft:test_clock"), 2);
+}
+
 #[test]
 #[ignore = "daily"]
 fn time_moves_the_clock_the_end_runs_on() {

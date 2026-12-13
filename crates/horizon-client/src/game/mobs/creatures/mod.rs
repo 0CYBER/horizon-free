@@ -3854,7 +3854,11 @@ impl Game<'_> {
                     let state = self.world.block(block[0], block[1], block[2]);
                     self.level_event_at(2001, pos, state.0 as i32);
                 }
-                MobEvent::Darkness { at, radius } => self.apply_darkness(at, radius),
+                MobEvent::Darkness {
+                    at,
+                    radius,
+                    source,
+                } => self.apply_darkness(at, radius, source),
                 MobEvent::CreakingHurt {
                     home,
                     by_player,

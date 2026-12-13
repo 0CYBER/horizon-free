@@ -484,8 +484,23 @@ pub struct Hub {
     /// The Overworld clock's total while `World.day_time` follows another clock (the level in
     /// place has its own); None while it follows the Overworld's.
     pub overworld_day: Option<i64>,
-    /// The clock `World.day_time` follows when it is not the Overworld's, with its rate.
-    pub level_clock: Option<(String, f32)>,
+    /// The clock `World.day_time` follows when it is not the Overworld's, with its rate
+    /// and partial tick (`ServerClockInstance.packNetworkState`).
+    pub level_clock: Option<(String, f32, f32)>,
+    /// The Overworld clock instance's partial tick, as told to guests.
+    pub overworld_partial: f32,
+    /// The End clock instance's partial tick, told for the other clocks.
+    pub end_partial: f32,
+    /// Bumped by every `/time` command mutation (`ServerClockManager.modifyClock`):
+    /// the next publication for an audience tells that audience the full clock
+    /// state at once, even when the change is inside `sync_world`'s jump threshold
+    /// (a partial reset on a paused clock). Each level keeps the revision it last
+    /// published (`clock_revision_told`, swapped by `set_dimension`) and each
+    /// viewed level keeps its own in its `Clock`, so a mutation is retained until
+    /// every level's pass has published it, later dimension passes included.
+    pub clock_revision: u64,
+    /// The `clock_revision` last published to the level in place's players.
+    clock_revision_told: u64,
     ticking: (f32, bool),
     /// The `tick_steps` count last broadcast.
     stepping: u32,
@@ -840,6 +855,7 @@ struct LevelSync {
     last_clock: i64,
     last_rate: f32,
     last_level_clock: (i64, f32),
+    clock_revision_told: u64,
     weather: (bool, f32, f32),
 }
 
@@ -849,6 +865,7 @@ impl Default for LevelSync {
             last_clock: i64::MIN,
             last_rate: 0.0,
             last_level_clock: (i64::MIN, 0.0),
+            clock_revision_told: 0,
             weather: (false, 0.0, 0.0),
         }
     }
@@ -906,6 +923,10 @@ impl Hub {
             last_level_clock: (i64::MIN, 0.0),
             overworld_day: None,
             level_clock: None,
+            overworld_partial: 0.0,
+            end_partial: 0.0,
+            clock_revision: 0,
+            clock_revision_told: 0,
             ticking: (20.0, false),
             stepping: 0,
             ops: Default::default(),
@@ -2653,10 +2674,13 @@ impl Hub {
             .sync
             .id("minecraft:world_clock", "minecraft:overworld")
             .unwrap_or(0);
-        let level_clock = self
-            .level_clock
-            .as_ref()
-            .and_then(|(name, rate)| Some((self.sync.id("minecraft:world_clock", name)?, *rate)));
+        let level_clock = self.level_clock.as_ref().and_then(|(name, rate, partial)| {
+            Some((
+                self.sync.id("minecraft:world_clock", name)?,
+                *rate,
+                *partial,
+            ))
+        });
         let mut clocks: Vec<_> = self
             .clock_ids
             .iter()
@@ -2665,22 +2689,23 @@ impl Hub {
                     play::ClockState {
                         clock: id,
                         total_ticks: self.overworld_day.unwrap_or(world.day_time),
-                        partial_tick: 0.0,
+                        partial_tick: self.overworld_partial,
                         rate,
                     }
-                } else if let Some((_, level_rate)) = level_clock.filter(|(clock, _)| *clock == id)
+                } else if let Some((_, level_rate, level_partial)) =
+                    level_clock.filter(|(clock, _, _)| *clock == id)
                 {
                     play::ClockState {
                         clock: id,
                         total_ticks: world.day_time,
-                        partial_tick: 0.0,
+                        partial_tick: level_partial,
                         rate: level_rate,
                     }
                 } else {
                     play::ClockState {
                         clock: id,
                         total_ticks: world.end_clock,
-                        partial_tick: 0.0,
+                        partial_tick: self.end_partial,
                         rate: if rate > 0.0 { 1.0 } else { 0.0 },
                     }
                 }
@@ -2688,7 +2713,7 @@ impl Hub {
             .collect();
         // `Player#setPlayerTime`: the clock this player's level follows is the mod's.
         if let Some((ticks, relative)) = time {
-            let visible = level_clock.map_or(overworld, |(clock, _)| clock);
+            let visible = level_clock.map_or(overworld, |(clock, _, _)| clock);
             if let Some(clock) = clocks.iter_mut().find(|c| c.clock == visible) {
                 if relative {
                     clock.total_ticks = clock.total_ticks.wrapping_add(ticks);
@@ -3256,10 +3281,17 @@ impl Hub {
             }));
         }
         // ServerClockManager.modifyClock: a day that jumped (`time set`, `time
-        // add`) or a new rate updates the overworld clock.
+        // add`) or a new rate updates the overworld clock. A command mutation
+        // (a new `clock_revision` this level has not published) is told whole
+        // at once, partial reset included, even inside the step; the threshold
+        // blocks below then stand down.
         let (day, rate) = (self.overworld_day.unwrap_or(world.day_time), ctx.clock_rate);
         let step = i64::from(rate.ceil() as i32).max(1);
-        if self.last_clock != i64::MIN
+        let revision = self.clock_revision;
+        let dirty = revision != self.clock_revision_told;
+        if dirty {
+            self.broadcast_clock(world, rate, &self.time_packet(world, rate));
+        } else if self.last_clock != i64::MIN
             && ((day - self.last_clock).abs() > step || rate != self.last_rate)
         {
             let overworld = self
@@ -3274,7 +3306,7 @@ impl Hub {
                     clocks: vec![play::ClockState {
                         clock: overworld,
                         total_ticks: day,
-                        partial_tick: 0.0,
+                        partial_tick: self.overworld_partial,
                         rate,
                     }],
                 }),
@@ -3285,11 +3317,12 @@ impl Hub {
         // The same for the clock the level follows when it is not the Overworld's: a jump
         // (`time set` in the level) or a new rate reaches its players at once.
         match self.level_clock.clone() {
-            Some((name, level_rate)) => {
+            Some((name, level_rate, level_partial)) => {
                 let total = world.day_time;
                 let (last_total, last_rate) = self.last_level_clock;
                 let step = i64::from(level_rate.ceil() as i32).max(1);
-                if last_total != i64::MIN
+                if !dirty
+                    && last_total != i64::MIN
                     && ((total - last_total).abs() > step || level_rate != last_rate)
                     && let Some(clock) = self.sync.id("minecraft:world_clock", &name)
                 {
@@ -3301,7 +3334,7 @@ impl Hub {
                             clocks: vec![play::ClockState {
                                 clock,
                                 total_ticks: total,
-                                partial_tick: 0.0,
+                                partial_tick: level_partial,
                                 rate: level_rate,
                             }],
                         }),
@@ -3311,6 +3344,7 @@ impl Hub {
             }
             None => self.last_level_clock = (i64::MIN, 0.0),
         }
+        self.clock_revision_told = revision;
         self.sync_ticking(ctx.tick_rate, ctx.tick_frozen, ctx.tick_steps);
         let w = &world.weather;
         let (raining, rain, thunder) = self.weather;
@@ -6082,6 +6116,7 @@ impl Hub {
             last_clock: self.last_clock,
             last_rate: self.last_rate,
             last_level_clock: self.last_level_clock,
+            clock_revision_told: self.clock_revision_told,
             weather: self.weather,
         };
         let entering = self.level_sync.remove(dimension).unwrap_or_default();
@@ -6091,11 +6126,13 @@ impl Hub {
             self.last_clock,
             self.last_rate,
             self.last_level_clock,
+            self.clock_revision_told,
             self.weather,
         ) = (
             entering.last_clock,
             entering.last_rate,
             entering.last_level_clock,
+            entering.clock_revision_told,
             entering.weather,
         );
         self.config.dimension = dimension.to_owned();
@@ -6982,6 +7019,204 @@ mod guest_lookup_and_sync_hidden_tests {
                 horizon_world::native_load_context::LoopSide::Server,
             ),
         )
+    }
+
+    /// A hub whose sync knows three world clocks: overworld (0), the end (1)
+    /// and a test clock (2).
+    fn hub_with_clock_ids() -> Hub {
+        let mut sync = data::SyncData::empty();
+        sync.dynamic.registries.insert(
+            "minecraft:world_clock".to_string(),
+            vec![
+                ("minecraft:overworld".to_string(), None),
+                ("minecraft:the_end".to_string(), None),
+                ("minecraft:test_clock".to_string(), None),
+            ],
+        );
+        let sync = Arc::new(sync);
+        let net = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "PartialTest".into(), 4)
+        };
+        let lan = Lan::start_with(sync.clone(), net).unwrap();
+        let encoder = ChunkEncoder::new(
+            [] as [(Arc<str>, bool); 0],
+            &horizon_protocol::registry::Builtin::default(),
+            &[],
+            &[],
+        );
+        let config = HubConfig {
+            default_game_mode: 0,
+            guest_commands: false,
+            force_game_mode: false,
+            hardcore: false,
+            view_distance: 4,
+            simulation_distance: 4,
+            dimension: "minecraft:overworld".into(),
+            allow_flight: false,
+            seed: 0,
+            max_players: 600,
+            integrated: false,
+            levels: Default::default(),
+            level_seeds: Default::default(),
+        };
+        Hub::new(
+            lan,
+            sync,
+            encoder,
+            config,
+            crate::test_resources::loop_context(
+                horizon_world::native_load_context::LoopSide::Server,
+            ),
+        )
+    }
+
+    /// `ServerClockInstance.packNetworkState`: the full sync packet carries each
+    /// clock instance's partial tick (and rate), not a 0 partial.
+    #[test]
+    fn time_packet_carries_each_clocks_partial_tick() {
+        let mut hub = hub_with_clock_ids();
+        hub.overworld_partial = 0.37;
+        hub.end_partial = 0.61;
+        hub.level_clock = Some(("minecraft:test_clock".to_string(), 2.0, 0.53));
+        let world = World::new(horizon_world::registry::BlockStateId(0), 0);
+        let C::SetTime(packet) = hub.time_packet(&world, 1.0) else {
+            panic!("a SetTime packet");
+        };
+        let by_id: std::collections::HashMap<i32, (f32, f32)> = packet
+            .clocks
+            .iter()
+            .map(|c| (c.clock, (c.partial_tick, c.rate)))
+            .collect();
+        assert_eq!(by_id[&0], (0.37, 1.0), "the overworld clock");
+        assert_eq!(by_id[&1], (0.61, 1.0), "the end clock");
+        assert_eq!(by_id[&2], (0.53, 2.0), "the level clock");
+    }
+
+    /// `modifyClock`: a partial reset whose total moved within the tick's
+    /// step (a paused clock set +1) is still published at once, not
+    /// swallowed by the jump threshold in `sync_world`.
+    #[test]
+    fn a_clock_mutation_publishes_even_inside_the_jump_step() {
+        let mut hub = hub_with_clock_ids();
+        let (mut guest, rx) = make_guest(1, 42, "Paused");
+        guest.placed = true;
+        hub.guests.push(guest);
+        let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+        world.day_time = 100;
+        let mut next_entity = 2;
+        let border = crate::worldborder::WorldBorder::default();
+        let mut ctx = TickCtx {
+            sea_level: 63,
+            world: &mut world,
+            entities: &[],
+            next_entity: &mut next_entity,
+            spawn: [0.5, 64.0, 0.5],
+            spawn_angle: [0.0; 2],
+            spawn_dimension: "minecraft:overworld",
+            difficulty: 2,
+            difficulty_locked: false,
+            clock_rate: 0.0,
+            tick_rate: 20.0,
+            tick_frozen: false,
+            tick_steps: Default::default(),
+            collision: None,
+            border: &border,
+            streaming: None,
+        };
+        hub.overworld_partial = 0.5;
+        hub.sync_world(&ctx);
+        drain_packet_ids(&rx);
+        hub.ticks = 1;
+        // Paused: total +1 is inside the step (1) and the rate is unchanged,
+        // so without a mutation nothing is told.
+        ctx.world.day_time = 101;
+        hub.sync_world(&ctx);
+        assert!(drain_packet_ids(&rx).is_empty(), "inside the step, silence");
+        // The mutation (the partial reset to 0) is told whole at once; the
+        // revision this level has now published is recorded with its clocks.
+        hub.overworld_partial = 0.0;
+        hub.clock_revision = hub.clock_revision.wrapping_add(1);
+        hub.tick(&mut ctx);
+        assert_eq!(
+            drain_packet_ids(&rx)
+                .into_iter()
+                .filter(|packet| *packet == id::SET_TIME)
+                .count(),
+            1,
+            "the mutation is told once"
+        );
+        hub.sync_world(&ctx);
+        assert!(drain_packet_ids(&rx).is_empty(), "not told twice");
+    }
+
+    /// `modifyClock` across levels: a mutation is retained until each level's
+    /// pass has published it. The first level's publication and the dimension
+    /// switch must not swallow it for the next level (or tell it twice there).
+    #[test]
+    fn a_clock_mutation_is_retained_for_the_next_dimension_pass() {
+        let mut hub = hub_with_clock_ids();
+        let (mut usual, usual_rx) = make_guest(1, 42, "Usual");
+        usual.placed = true;
+        let (mut far, far_rx) = make_guest(2, 43, "Far");
+        far.placed = true;
+        far.dimension = "minecraft:the_nether".into();
+        hub.guests.push(usual);
+        hub.guests.push(far);
+        let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+        world.day_time = 100;
+        let mut next_entity = 2;
+        let border = crate::worldborder::WorldBorder::default();
+        let ctx = TickCtx {
+            sea_level: 63,
+            world: &mut world,
+            entities: &[],
+            next_entity: &mut next_entity,
+            spawn: [0.5, 64.0, 0.5],
+            spawn_angle: [0.0; 2],
+            spawn_dimension: "minecraft:overworld",
+            difficulty: 2,
+            difficulty_locked: false,
+            clock_rate: 0.0,
+            tick_rate: 20.0,
+            tick_frozen: false,
+            tick_steps: Default::default(),
+            collision: None,
+            border: &border,
+            streaming: None,
+        };
+        let set_times = |rx: &Receiver<Out>| {
+            drain_packet_ids(rx)
+                .into_iter()
+                .filter(|packet| *packet == id::SET_TIME)
+                .count()
+        };
+        hub.ticks = 1;
+        hub.last_clock = 100;
+        hub.last_rate = 0.0;
+        hub.sync_world(&ctx);
+        assert_eq!(set_times(&usual_rx), 0, "settled");
+        assert_eq!(set_times(&far_rx), 0, "settled");
+        // Paused +1 inside the step, with the partial reset: the mutation.
+        ctx.world.day_time = 101;
+        hub.clock_revision = hub.clock_revision.wrapping_add(1);
+        hub.sync_world(&ctx);
+        assert_eq!(set_times(&usual_rx), 1, "the level in place is told");
+        assert_eq!(set_times(&far_rx), 0, "the other level is not watching");
+        hub.set_dimension("minecraft:the_nether");
+        hub.sync_world(&ctx);
+        assert_eq!(
+            set_times(&far_rx),
+            1,
+            "the next dimension's pass is told as well"
+        );
+        assert_eq!(set_times(&usual_rx), 0);
+        hub.sync_world(&ctx);
+        assert_eq!(set_times(&far_rx), 0, "and only once there");
+        hub.set_dimension("minecraft:overworld");
+        hub.sync_world(&ctx);
+        assert_eq!(set_times(&usual_rx), 0, "back in the first, already told");
     }
 
     fn make_guest(conn: u32, uuid: u128, name: &str) -> (Guest, Receiver<Out>) {

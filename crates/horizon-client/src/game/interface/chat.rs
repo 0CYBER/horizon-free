@@ -2005,7 +2005,8 @@ impl Game<'_> {
         self.ui.registries.random_sequences = self.rand_sequences.ids();
         &mut self.ui.registries
     }
-    /// Advance every clock the world has met (ServerClockManager.tick) when `advance_time` allows
+    /// Advance every registered clock (ServerClockManager.init makes one per
+    /// WORLD_CLOCK element and tick ticks them all) when `advance_time` allows
     /// it: each at its own rate, unless paused. The active clock's total is World.day_time.
     pub(super) fn advance_clock(&mut self) {
         if !self
@@ -2018,6 +2019,11 @@ impl Game<'_> {
             return;
         }
         let mut names: Vec<String> = self.ui.command_clocks.keys().cloned().collect();
+        for name in self.ui.registries.ids("minecraft:world_clock").to_vec() {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
         let active = self.active_clock().to_owned();
         for name in [
             OVERWORLD_CLOCK.to_owned(),
@@ -2106,7 +2112,8 @@ impl Game<'_> {
             .unwrap_or_else(|| OVERWORLD_CLOCK.to_owned())
     }
     /// What the LAN hub's time packets need: the Overworld's total while `World.day_time` follows
-    /// another clock, and that clock with its rate.
+    /// another clock, and that clock with its rate; each instance's partial tick
+    /// (`ServerClockInstance.packNetworkState`).
     pub(in crate::game) fn sync_hub_clocks(&mut self) {
         let active = self.active_clock().to_owned();
         let overworld = self.command_clock_time(OVERWORLD_CLOCK);
@@ -2122,13 +2129,25 @@ impl Game<'_> {
             0.0
         };
         if let Some(host) = self.lan.as_mut() {
+            host.hub.overworld_partial = self.ui.clock.partial;
+            host.hub.end_partial = self.ui.end_clock.partial;
             if active == OVERWORLD_CLOCK {
                 host.hub.overworld_day = None;
                 host.hub.level_clock = None;
             } else {
                 host.hub.overworld_day = Some(overworld);
-                host.hub.level_clock = Some((active, rate));
+                host.hub.level_clock = Some((active, rate, state.partial));
             }
+        }
+    }
+    /// A `/time` mutation of a clock instance (`ServerClockManager.modifyClock`):
+    /// refresh what the hub would tell and bump its clock revision for the next
+    /// publication to each audience, partial resets included — the jump threshold
+    /// in `sync_world` alone would swallow a reset whose total barely moved.
+    pub(in crate::game) fn note_clock_mutation(&mut self) {
+        self.sync_hub_clocks();
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.clock_revision = host.hub.clock_revision.wrapping_add(1);
         }
     }
     /// Makes `to` the clock `World.day_time` follows, as the level entered has it as its default
@@ -2279,6 +2298,14 @@ impl Game<'_> {
         self.world.day_time = self.switch_clock(&clock);
         self.ui.chat.clear();
         self.build_registries();
+        // `ServerClockManager.init`: one instance per registered world clock,
+        // loaded above where the save had it; the rest start at 0 here and
+        // tick from the first tick, never-met clocks included.
+        for name in self.ui.registries.ids("minecraft:world_clock").to_vec() {
+            if name != OVERWORLD_CLOCK && name != "minecraft:the_end" {
+                self.ui.command_clocks.entry(name).or_default();
+            }
+        }
         // The world opens with its test instances (`Registries.TEST_INSTANCE`).
         self.snapshot_test_defs();
         self.sync_rules();

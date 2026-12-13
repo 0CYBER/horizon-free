@@ -1903,7 +1903,8 @@ impl Game<'_> {
         if !self.try_summon_warden(key, warning) {
             self.warden_reply_sound(key, warning);
         }
-        self.apply_darkness(center(key), 40.0);
+        // `SculkShriekerBlockEntity.shriek`: the source is null.
+        self.apply_darkness(center(key), 40.0, None);
     }
     /// A `shrieker_respond` block event.
     pub(super) fn shrieker_block_event(&mut self, pos: BlockPos, state: BlockStateId) {
@@ -2081,9 +2082,17 @@ impl Game<'_> {
         0.0
     }
 
-    /// `Warden.applyDarknessAround` / `MobEffectUtil.addEffectToPlayersAround`.
-    pub(super) fn apply_darkness(&mut self, at: [f64; 3], radius: f64) {
-        self.for_each_player(|g| g.darkness_on_player(at, radius));
+    /// `Warden.applyDarknessAround` / `MobEffectUtil.addEffectToPlayersAround`:
+    /// a player allied to `source` (the warden; none for a shrieker) is spared.
+    pub(super) fn apply_darkness(&mut self, at: [f64; 3], radius: f64, source: Option<u32>) {
+        self.for_each_player(|g| {
+            let allied = source.is_some_and(|id| {
+                horizon_client::scoreboard::teams_allied(g.mob_team(id), g.player_team())
+            });
+            if !allied {
+                g.darkness_on_player(at, radius);
+            }
+        });
     }
     fn darkness_on_player(&mut self, at: [f64; 3], radius: f64) {
         if self.creative || self.spectator() {
@@ -3376,6 +3385,49 @@ mod tests {
                 .unwrap();
             assert_eq!(info.source, Some(EventSource::Entity(123)));
             assert_eq!(info.owner, Some(Who::Player));
+        });
+    }
+
+    /// `MobEffectUtil.addEffectToPlayersAround` spares a player allied to the
+    /// source: a warden's darkness does not land on its own team, while a
+    /// shrieker's sourceless darkness (source null) lands on everyone.
+    #[test]
+    #[ignore = "daily"]
+    fn a_warden_spares_its_allies_the_darkness() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use horizon_client::motion::PlayerMotion;
+
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            let warden_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:warden")
+                .unwrap()
+                .clone();
+            game.mobs
+                .push(Mob::new(77, warden_kind, Vec3::new(0.5, 64.0, 0.5), 0.0));
+            let words = [0, 0, 0, 77];
+            game.persist.uuids.insert(77, words);
+            game.score.board.add_team("red");
+            let player_name = game.acting_player_name().to_owned();
+            assert!(game.score.board.add_to_team(&player_name, "red"));
+            assert!(game
+                .score
+                .board
+                .add_to_team(&crate::save::uuid_text(words), "red"));
+            let at = [0.5, 64.0, 0.5];
+            game.apply_darkness(at, 20.0, Some(77));
+            assert!(
+                game.potions.effects.get("darkness").is_none(),
+                "a player on the warden's team is spared"
+            );
+            game.apply_darkness(at, 20.0, None);
+            assert!(
+                game.potions.effects.get("darkness").is_some(),
+                "a sourceless shrieker darkness still lands"
+            );
         });
     }
 

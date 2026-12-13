@@ -652,15 +652,38 @@ impl Game<'_> {
         let stack = stack.filter(|s| s.count > 0 && &*s.item != "minecraft:air");
         self.equipment_slot_accepts(slot, &stack) && self.slot_set(slot, stack)
     }
+    /// `SimpleContainer.setItem`'s limit for an ender chest slot: capped at
+    /// `min(99, stack.getMaxStackSize())` (`Container.getMaxStackSize`), the
+    /// stack's own effective max in any numeric `max_stack_size` form. Applied
+    /// before a command mint is prepared so the recorded count is the stored
+    /// count, and by the slot writer itself for every other write.
+    fn ender_limited(&self, slot: &Slot, stack: Option<ItemStack>) -> Option<ItemStack> {
+        fn ender(slot: &Slot) -> bool {
+            match slot {
+                Slot::Ender(_) => true,
+                Slot::Guest(_, inner) => ender(inner),
+                _ => false,
+            }
+        }
+        if !ender(slot) {
+            return stack;
+        }
+        stack.map(|mut s| {
+            s.count = s.count.min(99).min(self.stack_max_size(&s));
+            s
+        })
+    }
+
     pub(super) fn slot_set_minted_by_command(
         &mut self,
         slot: &Slot,
-        mut stack: Option<ItemStack>,
+        stack: Option<ItemStack>,
         original: Option<&ItemStack>,
     ) -> bool {
         if !self.provenance_on() || !self.equipment_slot_accepts(slot, &stack) {
             return self.slot_set_by_command(slot, stack);
         }
+        let mut stack = self.ender_limited(slot, stack);
         let event = stack
             .as_mut()
             .and_then(|stack| self.prepare_command_slot_mint(slot, stack, original));
@@ -799,22 +822,27 @@ impl Game<'_> {
                 );
                 true
             }
-            Slot::Ender(i) => match self.ender_items.get_mut(*i) {
-                Some(slot) => {
-                    *slot = stack.clone();
-                    // An open ender chest menu shows a copy, which closing copies back
-                    // over `ender_items`: the write goes into the copy as well.
-                    if let Some(key) = self.ender_open
-                        && let Some(BlockEntity::Chest(items)) =
-                            self.world.block_entities.get_mut(&key)
-                        && let Some(open) = items.get_mut(*i)
-                    {
-                        *open = stack;
+            Slot::Ender(i) => {
+                // `SimpleContainer.setItem`: the stack is limited to the
+                // container's max, as the menu's put does.
+                let stack = self.ender_limited(s, stack);
+                match self.ender_items.get_mut(*i) {
+                    Some(slot) => {
+                        *slot = stack.clone();
+                        // An open ender chest menu shows a copy, which closing copies back
+                        // over `ender_items`: the write goes into the copy as well.
+                        if let Some(key) = self.ender_open
+                            && let Some(BlockEntity::Chest(items)) =
+                                self.world.block_entities.get_mut(&key)
+                            && let Some(open) = items.get_mut(*i)
+                        {
+                            *open = stack;
+                        }
+                        true
                     }
-                    true
+                    None => false,
                 }
-                None => false,
-            },
+            }
             Slot::Mob(id, key) => {
                 let Some(index) = self.mobs.iter().position(|m| m.id == *id) else {
                     return false;
@@ -1953,6 +1981,72 @@ mod list_operation_tests {
             list_operation(&m, ints(0..3), ints(7..9)),
             [7, 8].map(Tag::Int)
         );
+    }
+}
+
+#[cfg(test)]
+mod ender_mint_tests {
+    use super::*;
+    use crate::game::native_guest_turn_tests::with_guests;
+    use horizon_core::provenance::{
+        Alert, Census, Flush, Minted, Policy, Sink, Transaction, Verdict,
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Mints(Arc<Mutex<Vec<(String, u32)>>>);
+    impl Sink for Mints {
+        fn policy(&self) -> Policy {
+            // Dirt mints are recorded (as the antidupe ledger's policy does
+            // for its mint items); untracked stackables prepare no event.
+            let mut policy = Policy::default();
+            policy.mint_items = ["minecraft:dirt".into()].into();
+            policy
+        }
+        fn reserve(&self, count: u32) -> std::ops::Range<u64> {
+            1..1 + u64::from(count)
+        }
+        fn transaction(&self, _: &Transaction<'_>) -> Verdict {
+            Verdict::Allow
+        }
+        fn census(&self, _: &Census<'_>) {}
+        fn alerts(&self, _: &mut Vec<Alert>) {}
+        fn flush(&self, _: Flush) {}
+        fn minted(&self, m: &Minted) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((m.item.to_string(), m.count));
+        }
+    }
+
+    /// The mint a command write records is the count the container accepted:
+    /// 100 dirt written to an empty ender slot store 64 and record 64, never
+    /// the requested 100 (`slot_set_minted_by_command` limits before it
+    /// prepares the mint).
+    #[test]
+    #[ignore = "daily"]
+    fn a_command_mint_for_an_over_max_ender_write_records_the_stored_count() {
+        with_guests(|game| {
+            let mints = Arc::new(Mutex::new(Vec::new()));
+            let sink: Arc<Mints> = Arc::new(Mints(mints.clone()));
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink));
+            game.ender_items = vec![None; 27];
+            assert!(game.slot_set_minted_by_command(
+                &Slot::Ender(0),
+                Some(ItemStack::new("minecraft:dirt", 100)),
+                None,
+            ));
+            assert_eq!(game.ender_items[0].as_ref().map(|s| s.count), Some(64));
+            assert_eq!(
+                *mints.lock().unwrap(),
+                vec![("minecraft:dirt".to_string(), 64)]
+            );
+        });
     }
 }
 
