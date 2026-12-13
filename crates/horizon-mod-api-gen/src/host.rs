@@ -21,6 +21,7 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "entity_distance_to_sqr",
     "entity_on_ground",
     "entity_kind",
+    "entity_known_uuid",
     "living_health",
     "living_max_health",
     "living_alive",

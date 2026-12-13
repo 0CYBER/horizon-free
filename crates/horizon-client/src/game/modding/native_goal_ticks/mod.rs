@@ -612,6 +612,10 @@ impl mobs::part_goals::GoalHost for Game<'_> {
         Some(self.tags_of(super::commands::Target::Mob(mob.id)))
     }
 
+    fn mob_known_uuid(&self, id: u32) -> Option<u128> {
+        self.known_mob_uuid(id)
+    }
+
     fn mob_name(&self, mob: &Mob, actor: &Mob, world: &MobWorld<'_>) -> String {
         let name = match self.mob_team_scoped(mob, actor, world) {
             Some(team) => team.formatted_name(mob.command_name()),

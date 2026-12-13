@@ -84,13 +84,104 @@ fn scoped_host_known_uuid_reads_none_for_goal_mobs_without_minting() {
         // A fresh mob has no UUID: neither mob has been given one.
         assert!(!game.persist.uuids.contains_key(&9001));
         assert!(!game.persist.uuids.contains_key(&9002));
-        // Inside a goal a mob reads no known UUID (#21548), the ticking mob
-        // and a disjoint live mob alike.
+        // Inside a goal a mob with no saved or minted UUID reads None, the
+        // ticking mob and a disjoint live mob alike.
         assert_eq!(own.known_uuid(&context), None);
         assert_eq!(live_other.known_uuid(&context), None);
         // The read must not mint one.
         assert!(!game.persist.uuids.contains_key(&9001));
         assert!(!game.persist.uuids.contains_key(&9002));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn scoped_host_known_uuid_answers_saved_uuids_for_goal_mobs() {
+    with_game(|game| {
+        let kind = game
+            .res
+            .mob_types()
+            .get("minecraft:zombie")
+            .unwrap()
+            .clone();
+        let mut actor = Mob::new(9001, kind.clone(), Vec3::ZERO, 0.0);
+        let other = Mob::new(9002, kind, Vec3::ZERO, 0.0);
+        // Both mobs already have a UUID in the game's table, as a saved or
+        // already minted one would be.
+        game.persist.uuids.insert(9001, [1, 2, 3, 4]);
+        game.persist.uuids.insert(9002, [5, 6, 7, 8]);
+        let snapshot = [crate::game::creatures::seen(
+            &other,
+            game.level.player_uuid,
+            game.items(),
+        )];
+        let live = OneMob(&other);
+        let mut world = game.mob_world_base(&snapshot);
+        world.goal_host = Some(game);
+        world.live_mobs = Some(&live);
+        let epoch = game.native_lifecycle.epoch().unwrap();
+        let own = EntityRef::new(epoch, actor.id);
+        let live_other = EntityRef::new(epoch, other.id);
+        let context = GoalCx {
+            m: &mut actor,
+            w: &world,
+            host: game,
+        };
+        // Inside a goal the ticking mob and a disjoint live mob answer the
+        // UUID the game already knows them by (#21548).
+        assert_eq!(
+            own.known_uuid(&context),
+            Some((1u128 << 96) | (2u128 << 64) | (3u128 << 32) | 4)
+        );
+        assert_eq!(
+            live_other.known_uuid(&context),
+            Some((5u128 << 96) | (6u128 << 64) | (7u128 << 32) | 8)
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn scoped_host_known_uuid_answers_snapshot_mobs_and_none_without_one() {
+    with_game(|game| {
+        let kind = game
+            .res
+            .mob_types()
+            .get("minecraft:zombie")
+            .unwrap()
+            .clone();
+        let mut actor = Mob::new(9001, kind.clone(), Vec3::ZERO, 0.0);
+        let other = Mob::new(9002, kind.clone(), Vec3::ZERO, 0.0);
+        let fresh = Mob::new(9003, kind, Vec3::ZERO, 0.0);
+        game.persist.uuids.insert(9001, [9, 10, 11, 12]);
+        game.persist.uuids.insert(9002, [13, 14, 15, 16]);
+        let snapshot = [
+            crate::game::creatures::seen(&other, game.level.player_uuid, game.items()),
+            crate::game::creatures::seen(&fresh, game.level.player_uuid, game.items()),
+        ];
+        // No live loan: the other mobs resolve through the tick's snapshot.
+        let mut world = game.mob_world_base(&snapshot);
+        world.goal_host = Some(game);
+        let epoch = game.native_lifecycle.epoch().unwrap();
+        let own = EntityRef::new(epoch, actor.id);
+        let seen_other = EntityRef::new(epoch, other.id);
+        let seen_fresh = EntityRef::new(epoch, fresh.id);
+        let context = GoalCx {
+            m: &mut actor,
+            w: &world,
+            host: game,
+        };
+        assert_eq!(
+            own.known_uuid(&context),
+            Some((9u128 << 96) | (10u128 << 64) | (11u128 << 32) | 12)
+        );
+        assert_eq!(
+            seen_other.known_uuid(&context),
+            Some((13u128 << 96) | (14u128 << 64) | (15u128 << 32) | 16)
+        );
+        // A snapshot mob with no known UUID still reads None, unminted.
+        assert_eq!(seen_fresh.known_uuid(&context), None);
+        assert!(!game.persist.uuids.contains_key(&9003));
     });
 }
 

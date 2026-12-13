@@ -12,6 +12,25 @@ use crate::mobs::Mob;
 use mod_api::{EntityRef, MobCategory};
 
 impl GoalCx<'_, '_> {
+    /// The entity's known UUID inside a goal: a mob of the tick (the ticking
+    /// mob, a live loan, a snapshot row, the dragon) answers from the game's
+    /// own UUID table by entity id, since the taken mob list cannot resolve
+    /// through the game host; the player the tick sees answers its captured
+    /// identity. A mob with no saved or minted UUID reads None, and the read
+    /// never mints one.
+    pub(super) fn r_entity_known_uuid(&self, entity: EntityRef) -> Option<u128> {
+        match self.resolve(entity)? {
+            Resolved::Own | Resolved::Live(_) | Resolved::Seen(_) | Resolved::Dragon(_) => {
+                self.w.goal_host?.mob_known_uuid(entity.id())
+            }
+            Resolved::Player => self
+                .w
+                .selected_player_identity()
+                .map(|(words, _)| horizon_client::lan::playerdata::ints_uuid(words)),
+            Resolved::Unavailable => None,
+        }
+    }
+
     pub(super) fn r_entity_tags(&self, entity: EntityRef) -> Option<Vec<String>> {
         self.w.goal_host?.mob_tags(self.entity_mob(entity)?)
     }

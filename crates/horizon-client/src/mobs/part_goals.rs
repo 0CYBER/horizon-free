@@ -61,6 +61,10 @@ pub trait GoalHost {
     ) -> Option<mod_api::LivingRef>;
     /// Tags of a mob currently lent to the tick.
     fn mob_tags(&self, mob: &Mob) -> Option<Vec<String>>;
+    /// The UUID a mob is already known by, from the game's own UUID table
+    /// by entity id: the one it is saved with, else the one already minted
+    /// for it. None where it has none yet; never mints one.
+    fn mob_known_uuid(&self, id: u32) -> Option<u128>;
     /// Display name of a mob currently lent to the tick.
     fn mob_name(&self, mob: &Mob, actor: &Mob, world: &MobWorld<'_>) -> String;
     /// Whether a mob currently lent to the tick has joined its level.
