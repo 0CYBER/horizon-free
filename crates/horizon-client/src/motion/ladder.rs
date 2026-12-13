@@ -179,7 +179,9 @@ impl LivingAirWorld for MotionWorld<'_, '_, '_> {
         Ok(self.player.client_side)
     }
     fn has_chunk_at(&mut self, p: BlockPos) -> Result<bool> {
-        Ok(self.scene.chunks.contains_key(&(p.x >> 4, p.z >> 4)))
+        // `ClientLevel.hasChunk` always returns `true`, so client physics falls
+        // under gravity even over unloaded chunks rather than at -0.1 a tick.
+        Ok(self.player.client_side || self.scene.chunks.contains_key(&(p.x >> 4, p.z >> 4)))
     }
     fn effective_gravity(&mut self) -> Result<f64> {
         living_motion::effective_gravity(self)

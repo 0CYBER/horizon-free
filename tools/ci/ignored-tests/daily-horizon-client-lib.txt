@@ -410,7 +410,7 @@ horizon-client-lib mod_content::tests::registered_conditions_tests::registered_c
 horizon-client-lib mod_content::tests::worldgen_tests::content_root_inherits_simple_block_template_placement lib daily resources
 horizon-client-lib motion::exclusions::tests::an_excluded_block_has_no_inside_effect_and_its_neighbour_still_does lib daily resources
 horizon-client-lib motion::tests::a_burning_player_melts_powder_snow lib daily resources
-horizon-client-lib motion::tests::a_client_over_an_unloaded_chunk_falls_at_a_tenth lib daily resources
+horizon-client-lib motion::tests::a_player_over_an_unloaded_chunk_falls_under_gravity lib daily resources
 horizon-client-lib motion::tests::a_clients_own_fall_does_not_hurt_it lib daily resources
 horizon-client-lib motion::tests::a_clients_own_glide_into_a_wall_plays_the_fall_sound_and_does_not_hurt_it lib daily resources
 horizon-client-lib motion::tests::a_copied_player_moves_on_its_own lib daily resources

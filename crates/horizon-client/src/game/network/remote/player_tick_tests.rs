@@ -293,8 +293,8 @@ fn client_player_ticks_on_the_death_screen_too() {
             ));
             game.cooldowns.add("minecraft:ender_pearl".into(), 3);
             game.sleep_timer = 4;
-            // LocalPlayer.tick waits for the client load and its chunk: only
-            // the other player's pair runs, and the level pass still ticks.
+            // LocalPlayer.tick waits for the client load: only the other
+            // player's pair runs, and the level pass still ticks.
             game.tick_remote().unwrap();
             // Player.tick owns both counters, so they wait with it.
             assert_eq!(game.cooldowns.remaining().next().unwrap().1, 3);
@@ -307,12 +307,18 @@ fn client_player_ticks_on_the_death_screen_too() {
             };
             assert_eq!(phases(), [("pre", "client", 789), ("post", "client", 789)]);
             game.remote.as_mut().unwrap().loaded_sent = true;
-            game.streaming
-                .insert_remote(&mut game.world, horizon_client::chunk::Chunk::empty(0, 0));
+            // Once loaded, LocalPlayer.tick runs even where no chunk has come yet,
+            // and the player falls under gravity rather than standing still or
+            // falling at 0.1/tick.
+            assert!(!game.streaming.is_lit(0, 0));
+            game.player.as_mut().unwrap().ground.on_ground = true;
             // The other player's tick ends before the local player's starts.
             game.tick_remote().unwrap();
             assert_eq!(game.cooldowns.remaining().next().unwrap().1, 2);
             assert_eq!(game.sleep_timer, 5);
+            let local = game.player.as_ref().unwrap();
+            assert!(!local.ground.on_ground);
+            assert_eq!(local.velocity.y, -0.08 * f64::from(0.98_f32));
             game.screen = super::super::Screen::Dead;
             game.player
                 .as_mut()
