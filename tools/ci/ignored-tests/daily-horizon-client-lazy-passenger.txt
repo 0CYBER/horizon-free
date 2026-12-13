@@ -1,3 +1,6 @@
 # #18069: a passenger of a lazy vehicle keeps its displaced place and does not tick.
 horizon-client game::piston_push::h255_mob_piston_ground_tests::displaced_pig_stays_linked_to_a_lazy_minecart lib daily resources
 horizon-client game::piston_push::h255_mob_piston_ground_tests::displaced_rider_stays_linked_to_a_lazy_mob_vehicle lib daily resources
+# #23340: no mounted mob freezes nobody; a mounted chain freezes at its lazy root.
+horizon-client game::passengers::lazy_passenger_tests::no_mounted_mobs_yield_no_lazy_passengers lib daily resources
+horizon-client game::passengers::lazy_passenger_tests::lazy_chain_walks_mob_riders_to_their_root_vehicle lib daily resources

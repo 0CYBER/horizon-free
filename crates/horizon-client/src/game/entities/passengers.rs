@@ -314,48 +314,154 @@ impl Game<'_> {
         if self.remote.is_some() {
             return Default::default();
         }
-        let ticking = self.entity_ticking_area();
-        // Resident mob vehicles by id: (position, mount, removed).
-        let mobs: HashMap<u32, (Vec3, Option<u32>, bool)> = self
+        // The set only ever holds resident mounted mobs, so with none
+        // mounted (the common case: thousands of entities, no riders)
+        // there is nothing to freeze. Skip both maps entirely. Callers
+        // probing the set with non-mob or off-level parent ids from saved
+        // passenger trees never matched those either way.
+        let mounted = self
             .mobs
             .iter()
-            .map(|m| (m.id, (m.position, m.extra.mount, m.removed)))
-            .collect();
-        // Resident non-mob vehicles by id: (position, ticked this tick).
-        let mut vehicles: HashMap<u32, (Vec3, bool)> = HashMap::new();
-        for c in &self.carts {
-            vehicles.insert(c.id, (c.position, c.last_tick == Some(self.ticks)));
+            .filter(|m| m.extra.mount.is_some())
+            .count();
+        if mounted == 0 {
+            return Default::default();
         }
-        for b in &self.boats {
-            vehicles.insert(b.id, (b.position, b.last_tick == Some(self.ticks)));
-        }
-        for t in &self.tnts {
-            vehicles.entry(t.id).or_insert((t.position, false));
-        }
-        for c in &self.cushions {
-            vehicles.entry(c.id).or_insert((c.position, false));
-        }
-        for a in &self.armor_stands {
-            vehicles.entry(a.id).or_insert((a.position, false));
-        }
-        for o in &self.others {
-            vehicles.entry(o.id).or_insert((o.position, false));
-        }
-        for (&id, d) in &self.text_displays {
-            let p = d.position();
-            vehicles
-                .entry(id as u32)
-                .or_insert((Vec3::new(p.x, p.y, p.z), false));
-        }
-        for (&id, i) in &self.interactions {
-            vehicles.entry(id as u32).or_insert((i.position, false));
-        }
+        let ticking = self.entity_ticking_area();
         let mut lazy = std::collections::HashSet::new();
-        for m in &self.mobs {
-            if m.extra.mount.is_some()
-                && !self.passenger_chain_ticks(m.id, &mobs, &vehicles, &ticking, just_ticked)
-            {
-                lazy.insert(m.id);
+        // Resolving each chain on demand scans the resident vecs, once per
+        // distinct vehicle on it, instead of hashing every entity. That
+        // wins while mounts are few; crowded vehicles keep the maps.
+        if mounted <= 32 {
+            let mut mob_cache: HashMap<u32, Option<(Vec3, Option<u32>, bool)>> = HashMap::new();
+            let mut vehicle_cache: HashMap<u32, Option<(Vec3, bool)>> = HashMap::new();
+            // The full maps below keep, per id, the last mob, cart and boat
+            // and the first of every other carrier kind (boats over carts);
+            // these scans keep that precedence while touching only the
+            // carrier ids a mount actually references.
+            let mut mob_lookup = |id: u32| {
+                if let Some(entry) = mob_cache.get(&id) {
+                    return *entry;
+                }
+                let entry = self
+                    .mobs
+                    .iter()
+                    .rev()
+                    .find(|m| m.id == id)
+                    .map(|m| (m.position, m.extra.mount, m.removed));
+                mob_cache.insert(id, entry);
+                entry
+            };
+            let mut vehicle_lookup = |id: u32| {
+                if let Some(entry) = vehicle_cache.get(&id) {
+                    return *entry;
+                }
+                let entry = self
+                    .boats
+                    .iter()
+                    .rev()
+                    .find(|b| b.id == id)
+                    .map(|b| (b.position, b.last_tick == Some(self.ticks)))
+                    .or_else(|| {
+                        self.carts
+                            .iter()
+                            .rev()
+                            .find(|c| c.id == id)
+                            .map(|c| (c.position, c.last_tick == Some(self.ticks)))
+                    })
+                    .or_else(|| {
+                        self.tnts
+                            .iter()
+                            .find(|t| t.id == id)
+                            .map(|t| (t.position, false))
+                    })
+                    .or_else(|| {
+                        self.cushions
+                            .iter()
+                            .find(|c| c.id == id)
+                            .map(|c| (c.position, false))
+                    })
+                    .or_else(|| {
+                        self.armor_stands
+                            .iter()
+                            .find(|a| a.id == id)
+                            .map(|a| (a.position, false))
+                    })
+                    .or_else(|| {
+                        self.others
+                            .iter()
+                            .find(|o| o.id == id)
+                            .map(|o| (o.position, false))
+                    })
+                    .or_else(|| {
+                        self.text_displays.get(&(id as i32)).map(|d| {
+                            let p = d.position();
+                            (Vec3::new(p.x, p.y, p.z), false)
+                        })
+                    })
+                    .or_else(|| {
+                        self.interactions
+                            .get(&(id as i32))
+                            .map(|i| (i.position, false))
+                    });
+                vehicle_cache.insert(id, entry);
+                entry
+            };
+            for m in &self.mobs {
+                if m.extra.mount.is_some()
+                    && !self.passenger_chain_ticks_with(
+                        m.id,
+                        &mut mob_lookup,
+                        &mut vehicle_lookup,
+                        &ticking,
+                        just_ticked,
+                    )
+                {
+                    lazy.insert(m.id);
+                }
+            }
+        } else {
+            // Resident mob vehicles by id: (position, mount, removed).
+            let mobs: HashMap<u32, (Vec3, Option<u32>, bool)> = self
+                .mobs
+                .iter()
+                .map(|m| (m.id, (m.position, m.extra.mount, m.removed)))
+                .collect();
+            // Resident non-mob vehicles by id: (position, ticked this tick).
+            let mut vehicles: HashMap<u32, (Vec3, bool)> = HashMap::new();
+            for c in &self.carts {
+                vehicles.insert(c.id, (c.position, c.last_tick == Some(self.ticks)));
+            }
+            for b in &self.boats {
+                vehicles.insert(b.id, (b.position, b.last_tick == Some(self.ticks)));
+            }
+            for t in &self.tnts {
+                vehicles.entry(t.id).or_insert((t.position, false));
+            }
+            for c in &self.cushions {
+                vehicles.entry(c.id).or_insert((c.position, false));
+            }
+            for a in &self.armor_stands {
+                vehicles.entry(a.id).or_insert((a.position, false));
+            }
+            for o in &self.others {
+                vehicles.entry(o.id).or_insert((o.position, false));
+            }
+            for (&id, d) in &self.text_displays {
+                let p = d.position();
+                vehicles
+                    .entry(id as u32)
+                    .or_insert((Vec3::new(p.x, p.y, p.z), false));
+            }
+            for (&id, i) in &self.interactions {
+                vehicles.entry(id as u32).or_insert((i.position, false));
+            }
+            for m in &self.mobs {
+                if m.extra.mount.is_some()
+                    && !self.passenger_chain_ticks(m.id, &mobs, &vehicles, &ticking, just_ticked)
+                {
+                    lazy.insert(m.id);
+                }
             }
         }
         lazy
@@ -373,8 +479,28 @@ impl Game<'_> {
         ticking: &impl Fn(i32, i32) -> bool,
         just_ticked: &horizon_client::fast_hash::FxHashSet<u32>,
     ) -> bool {
+        let mut mob_lookup = |id: u32| mobs.get(&id).copied();
+        let mut vehicle_lookup = |id: u32| vehicles.get(&id).copied();
+        self.passenger_chain_ticks_with(
+            start,
+            &mut mob_lookup,
+            &mut vehicle_lookup,
+            ticking,
+            just_ticked,
+        )
+    }
+
+    /// `passenger_chain_ticks` over on-demand lookups instead of full maps.
+    fn passenger_chain_ticks_with(
+        &self,
+        start: u32,
+        mob_lookup: &mut impl FnMut(u32) -> Option<(Vec3, Option<u32>, bool)>,
+        vehicle_lookup: &mut impl FnMut(u32) -> Option<(Vec3, bool)>,
+        ticking: &impl Fn(i32, i32) -> bool,
+        just_ticked: &horizon_client::fast_hash::FxHashSet<u32>,
+    ) -> bool {
         let ticking_at = |p: Vec3| ticking(p.x.floor() as i32, p.z.floor() as i32);
-        let Some(&(start_at, _, _)) = mobs.get(&start) else {
+        let Some((start_at, _, _)) = mob_lookup(start) else {
             return true;
         };
         if !ticking_at(start_at) {
@@ -390,13 +516,13 @@ impl Game<'_> {
         let mut seen = std::collections::HashSet::from([start]);
         loop {
             let vehicle = match &node {
-                Node::Mob(id) => mobs.get(id).and_then(|m| m.1),
+                Node::Mob(id) => mob_lookup(*id).and_then(|m| m.1),
                 Node::Vehicle(id) => self.passenger_object_vehicle(*id),
             };
             let Some(vehicle) = vehicle else {
                 return true;
             };
-            if let Some(&(pos, _, removed)) = mobs.get(&vehicle) {
+            if let Some((pos, _, removed)) = mob_lookup(vehicle) {
                 if removed || just_ticked.contains(&vehicle) {
                     return true;
                 }
@@ -409,7 +535,7 @@ impl Game<'_> {
                 node = Node::Mob(vehicle);
                 continue;
             }
-            let Some(&(pos, ticked)) = vehicles.get(&vehicle) else {
+            let Some((pos, ticked)) = vehicle_lookup(vehicle) else {
                 // A player (always ticking), a removed or retained vehicle:
                 // their own paths decide, never this freeze.
                 return true;
@@ -2989,5 +3115,100 @@ mod trap_scatter_tests {
         game.world.random = seeded();
         game.enchant_item(id, horizon_client::mobs::finalize::MAINHAND, 0.5);
         assert_eq!(game.world.random.next_long(), seeded().next_long());
+    }
+}
+
+#[cfg(test)]
+mod lazy_passenger_tests {
+    use super::*;
+    use horizon_client::mobs::Mob;
+
+    fn ticking_neighborhood(game: &mut Game<'_>) {
+        game.settings.simulation_distance = 4;
+        game.settings.render_distance = 12;
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(8.5, 200.0, 8.5))
+                .unwrap(),
+        );
+        super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+            game,
+            horizon_core::position::ChunkPos::new(0, 0),
+        );
+        game.update_chunk_tickets();
+        assert!(game.entity_ticking_area()(8, 8));
+        assert!(!game.entity_ticking_area()(136, 8));
+    }
+
+    fn pig(game: &Game<'_>, id: u32, at: Vec3, mount: Option<u32>) -> Mob {
+        let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        let mut mob = Mob::new(id, kind, at, 0.0);
+        mob.extra.mount = mount;
+        mob
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn no_mounted_mobs_yield_no_lazy_passengers() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            ticking_neighborhood(game);
+            let ticking = Vec3::new(8.5, 64.0, 8.5);
+            let lazy_at = Vec3::new(136.5, 64.0, 8.5);
+            game.mobs.push(pig(game, 301, ticking, None));
+            game.mobs.push(pig(game, 302, lazy_at, None));
+            // Carriers in lazy chunks alone freeze nobody: only a mounted
+            // mob's chain is ever consulted.
+            game.boats
+                .push(super::super::boats::Boat::new(311, "oak".into(), lazy_at, 0.0));
+            game.carts.push(super::super::minecarts::Minecart::new(
+                312,
+                super::super::minecarts::CartKind::Rideable,
+                lazy_at,
+            ));
+            let none_ticked: horizon_client::fast_hash::FxHashSet<u32> = Default::default();
+            assert!(game.lazy_vehicle_passengers(&none_ticked).is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn lazy_chain_walks_mob_riders_to_their_root_vehicle() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            ticking_neighborhood(game);
+            let ticking = Vec3::new(8.5, 64.0, 8.5);
+            let lazy_at = Vec3::new(136.5, 64.0, 8.5);
+            // Mob riding a mob riding a boat in a lazy chunk: both freeze.
+            game.boats
+                .push(super::super::boats::Boat::new(201, "oak".into(), lazy_at, 0.0));
+            game.mobs.push(pig(game, 202, ticking, Some(201)));
+            game.mobs.push(pig(game, 203, ticking, Some(202)));
+            // The same chain rooted on a ticking boat: neither freezes.
+            game.boats
+                .push(super::super::boats::Boat::new(211, "oak".into(), ticking, 0.0));
+            game.mobs.push(pig(game, 212, ticking, Some(211)));
+            game.mobs.push(pig(game, 213, ticking, Some(212)));
+            // A boat that ticked this tick seats its rider from the lazy side.
+            let mut ticked_boat = super::super::boats::Boat::new(221, "oak".into(), lazy_at, 0.0);
+            ticked_boat.last_tick = Some(game.ticks);
+            game.boats.push(ticked_boat);
+            game.mobs.push(pig(game, 222, ticking, Some(221)));
+            // A mob vehicle in a lazy chunk freezes its rider, unless it
+            // ticked this tick.
+            game.mobs.push(pig(game, 232, lazy_at, None));
+            game.mobs.push(pig(game, 233, ticking, Some(232)));
+            // A rider in a lazy chunk freezes even under a ticking vehicle.
+            game.mobs.push(pig(game, 243, lazy_at, Some(212)));
+
+            let mut just_ticked: horizon_client::fast_hash::FxHashSet<u32> = Default::default();
+            just_ticked.insert(232);
+            assert_eq!(
+                game.lazy_vehicle_passengers(&just_ticked),
+                std::collections::HashSet::from([202, 203, 243])
+            );
+            let none_ticked: horizon_client::fast_hash::FxHashSet<u32> = Default::default();
+            assert_eq!(
+                game.lazy_vehicle_passengers(&none_ticked),
+                std::collections::HashSet::from([202, 203, 233, 243])
+            );
+        });
     }
 }
