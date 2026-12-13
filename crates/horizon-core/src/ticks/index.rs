@@ -6,6 +6,10 @@ pub(super) struct DeadlineIndex {
     values: Vec<i64>,
     zero: bool,
     size: usize,
+    /// Conservative lower bound on all stored deadlines (`i64::MAX` when empty).
+    /// Lowered on every `put`, reset to `i64::MAX` when `remove` empties the map,
+    /// and tightened to the exact minimum on every `visit`.
+    min_deadline: i64,
 }
 fn mix(key: i64) -> usize {
     let mut value = (key as u64).wrapping_mul(0x9e3779b97f4a7c15);
@@ -19,6 +23,7 @@ impl Default for DeadlineIndex {
             values: vec![0; 33],
             zero: false,
             size: 0,
+            min_deadline: i64::MAX,
         }
     }
 }
@@ -45,6 +50,7 @@ impl DeadlineIndex {
             self.keys[slot] != 0
         };
         self.values[slot] = value;
+        self.min_deadline = self.min_deadline.min(value);
         if exists {
             return;
         }
@@ -71,7 +77,7 @@ impl DeadlineIndex {
         }
         self.values[capacity] = *old_values.last().unwrap();
     }
-    fn shift_keys(&mut self, mut hole: usize, wrapped: &mut Vec<i64>) {
+    fn shift_keys(&mut self, mut hole: usize, mut wrapped: Option<&mut Vec<i64>>) {
         let mask = self.capacity() - 1;
         loop {
             let mut slot = (hole + 1) & mask;
@@ -92,7 +98,9 @@ impl DeadlineIndex {
                 }
                 slot = (slot + 1) & mask;
             }
-            if slot < hole {
+            if slot < hole
+                && let Some(wrapped) = wrapped.as_deref_mut()
+            {
                 wrapped.push(self.keys[slot]);
             }
             self.keys[hole] = self.keys[slot];
@@ -111,12 +119,18 @@ impl DeadlineIndex {
             if self.keys[slot] == 0 {
                 return;
             }
-            self.shift_keys(slot, &mut Vec::new());
+            self.shift_keys(slot, None);
         }
         self.size -= 1;
+        if self.size == 0 {
+            self.min_deadline = i64::MAX;
+        }
         if self.capacity() > 32 && self.size < self.capacity() * 3 / 16 {
             self.rehash(self.capacity() / 2);
         }
+    }
+    pub(super) fn has_due(&self, game_time: i64) -> bool {
+        self.size > 0 && self.min_deadline <= game_time
     }
     /// Visit in vanilla iterator order. The callback updates the deadline and
     /// returns true to remove the entry. Regular iterator removal does not shrink.
@@ -125,6 +139,7 @@ impl DeadlineIndex {
         let mut position = self.capacity() as isize;
         let mut wrapped = Vec::new();
         let mut zero = self.zero;
+        let mut next_min = i64::MAX;
         while remaining > 0 {
             remaining -= 1;
             let slot = if zero {
@@ -143,17 +158,19 @@ impl DeadlineIndex {
             };
             let key = self.keys[slot];
             if !action(key, &mut self.values[slot]) {
+                next_min = next_min.min(self.values[slot]);
                 continue;
             }
             if slot == self.capacity() {
                 self.zero = false;
                 self.size -= 1;
             } else if position >= 0 {
-                self.shift_keys(slot, &mut wrapped);
+                self.shift_keys(slot, Some(&mut wrapped));
                 self.size -= 1;
             } else {
                 self.remove(key);
             }
         }
+        self.min_deadline = next_min;
     }
 }

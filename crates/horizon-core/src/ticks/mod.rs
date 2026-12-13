@@ -549,6 +549,298 @@ mod tests {
         level.finish_tick().unwrap();
     }
     #[test]
+    fn skipped_begin_tick_matches_unskipped_across_mixed_and_unloaded_ticks() {
+        for seed in 1..=8u32 {
+            let mut state = seed.wrapping_mul(0x9e37_79b9);
+            let mut next = |n: u32| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state % n
+            };
+            let mut actual = LevelTicks::default();
+            for x in -12..=12 {
+                let pos = ChunkPos::new(x, 0);
+                actual.add_chunk(pos, ChunkTicks::default()).unwrap();
+                for slot in 0..next(5) as i32 {
+                    // Spread deadlines across overdue, due, and far-future gaps.
+                    let trigger = match next(4) {
+                        0 => -5 + i64::from(next(3)),
+                        1 => 10 + i64::from(next(3)),
+                        2 => 30 + i64::from(next(3)),
+                        _ => 60 + i64::from(next(3)),
+                    };
+                    let scheduled = tick(
+                        next(2),
+                        x * 16 + slot,
+                        trigger,
+                        next(7) as i32 - 3,
+                        i64::from(x * 16 + slot),
+                    );
+                    assert_eq!(actual.schedule(scheduled), ScheduleResult::Added);
+                }
+            }
+            let mut reference = LevelTicks {
+                chunks: actual.chunks.clone(),
+                deadlines: actual.deadlines.clone(),
+                ..LevelTicks::default()
+            };
+
+            // Step through time including empty future-only gaps and flipping
+            // can_tick from false to true on overdue ticks.
+            for (step, time) in (-10..=70).enumerate() {
+                let allow_all = step % 5 == 4 || time >= 65;
+                let blocked_mod = (step as i32) % 4;
+                let can_tick = |pos: ChunkPos| allow_all || pos.x.rem_euclid(4) != blocked_mod;
+                let mut ref_can_tick_calls = 0usize;
+                let expected = collect_with_live_heads(&mut reference, time, 12, |pos| {
+                    ref_can_tick_calls += 1;
+                    can_tick(pos)
+                });
+                let mut act_can_tick_calls = 0usize;
+                let mut ran = Vec::new();
+                actual
+                    .tick(
+                        time,
+                        12,
+                        |pos| {
+                            act_can_tick_calls += 1;
+                            can_tick(pos)
+                        },
+                        |_, tick| ran.push(tick),
+                    )
+                    .unwrap();
+                assert_eq!(ran, expected, "seed {seed}, step {step}, time {time}");
+                assert_eq!(
+                    act_can_tick_calls, ref_can_tick_calls,
+                    "can_tick call count mismatch at seed {seed}, time {time}"
+                );
+            }
+            assert_eq!(actual.count(), 0);
+            assert!(!actual.deadlines.has_due(i64::MAX));
+        }
+    }
+    #[test]
+    fn deadline_bound_tracks_mutations_and_resets_when_emptied() {
+        let mut level = level();
+        assert!(!level.deadlines.has_due(i64::MAX));
+
+        // Fast-skip still enforces collecting state machine.
+        level
+            .begin_tick(0, 10, |_| panic!("can_tick called on empty"))
+            .unwrap();
+        assert_eq!(
+            level.begin_tick(0, 10, |_| true),
+            Err(TickError::AlreadyCollecting)
+        );
+        assert_eq!(level.next_tick().unwrap(), None);
+        level.finish_tick().unwrap();
+
+        // Scheduling an earlier tick lowers the due threshold (including chunk (0,0) whose key is 0).
+        assert_eq!(
+            level.schedule(tick(0, 16, 100, 0, 0)),
+            ScheduleResult::Added
+        );
+        assert!(!level.deadlines.has_due(99));
+        assert!(level.deadlines.has_due(100));
+
+        assert_eq!(level.schedule(tick(0, 0, 50, 0, 1)), ScheduleResult::Added);
+        assert!(!level.deadlines.has_due(49));
+        assert!(level.deadlines.has_due(50));
+
+        // Unpacking a chunk with an even earlier saved tick lowers the due threshold.
+        let saved = SavedTick {
+            kind: TickTypeId(1),
+            pos: BlockPos::new(-16, 64, 0),
+            delay: 20,
+            priority: TickPriority::Normal,
+        };
+        level.remove_chunk(ChunkPos::new(-1, 0));
+        level
+            .add_chunk(ChunkPos::new(-1, 0), ChunkTicks::from_saved(vec![saved]))
+            .unwrap();
+        // Still packed, so future ticks before 50 remain skippable.
+        assert!(!level.deadlines.has_due(49));
+        level.unpack_chunk(ChunkPos::new(-1, 0), 10);
+        assert!(!level.deadlines.has_due(29));
+        assert!(level.deadlines.has_due(30));
+
+        // Clearing all ticks empties the deadline index so even i64::MAX is skipped.
+        level.clear_area(TickArea::new(
+            BlockPos::new(-32, 64, 0),
+            BlockPos::new(32, 64, 0),
+        ));
+        assert!(!level.deadlines.has_due(i64::MAX));
+    }
+    #[test]
+    fn remove_recovers_fast_skip_within_at_most_one_scan() {
+        let mut level = level();
+        // Chunk (0, 0) (key 0) holds the earliest deadline at t=10; chunk (1, 0) at t=100.
+        assert_eq!(level.schedule(tick(0, 0, 10, 0, 0)), ScheduleResult::Added);
+        assert_eq!(
+            level.schedule(tick(0, 16, 100, 0, 1)),
+            ScheduleResult::Added
+        );
+        assert!(level.deadlines.has_due(10));
+
+        // Removing the minimum-deadline chunk must never trigger future ticks or can_tick,
+        // and after at most one future tick pass all remaining future ticks up to t=99 skip.
+        level.remove_chunk(ChunkPos::new(0, 0)).unwrap();
+        let mut ran = 0;
+        level
+            .tick(50, 10, |_| panic!("future chunk checked"), |_, _| ran += 1)
+            .unwrap();
+        assert_eq!(ran, 0);
+        assert!(!level.deadlines.has_due(50));
+        assert!(!level.deadlines.has_due(99));
+        assert!(level.deadlines.has_due(100));
+
+        // Same observable bound directly on DeadlineIndex, including removing a non-zero min key.
+        let mut index = DeadlineIndex::default();
+        index.put(1, 20);
+        index.put(2, 200);
+        index.put(3, 150);
+        index.remove(1);
+        let mut scans = 0usize;
+        if index.has_due(50) {
+            scans += 1;
+            let mut visited = 0usize;
+            index.visit(|_, deadline| {
+                visited += 1;
+                *deadline <= 50
+            });
+            assert_eq!(visited, 2);
+        }
+        assert!(scans <= 1);
+        assert!(!index.has_due(149));
+        assert!(index.has_due(150));
+    }
+    #[test]
+    fn signed_i64_deadline_boundaries() {
+        let mut level = level();
+        assert!(!level.deadlines.has_due(i64::MIN));
+        assert!(!level.deadlines.has_due(i64::MAX));
+
+        // i64::MAX deadline is only due at i64::MAX.
+        assert_eq!(
+            level.schedule(tick(0, 0, i64::MAX, 0, 0)),
+            ScheduleResult::Added
+        );
+        assert!(!level.deadlines.has_due(i64::MAX - 1));
+        assert!(level.deadlines.has_due(i64::MAX));
+
+        // Negative deadline and negative game_time.
+        assert_eq!(
+            level.schedule(tick(1, 16, -100, 0, 1)),
+            ScheduleResult::Added
+        );
+        assert!(!level.deadlines.has_due(-101));
+        assert!(level.deadlines.has_due(-100));
+
+        // i64::MIN deadline is due at i64::MIN.
+        assert_eq!(
+            level.schedule(tick(2, 32, i64::MIN, 0, 2)),
+            ScheduleResult::Added
+        );
+        assert!(level.deadlines.has_due(i64::MIN));
+
+        let mut ran = Vec::new();
+        level
+            .tick(i64::MIN, 10, |_| true, |_, t| ran.push(t.kind.0))
+            .unwrap();
+        assert_eq!(ran, [2]);
+        assert!(!level.deadlines.has_due(-101));
+        assert!(level.deadlines.has_due(-100));
+
+        ran.clear();
+        level
+            .tick(-100, 10, |_| true, |_, t| ran.push(t.kind.0))
+            .unwrap();
+        assert_eq!(ran, [1]);
+        assert!(!level.deadlines.has_due(i64::MAX - 1));
+        assert!(level.deadlines.has_due(i64::MAX));
+
+        ran.clear();
+        level
+            .tick(i64::MAX, 10, |_| true, |_, t| ran.push(t.kind.0))
+            .unwrap();
+        assert_eq!(ran, [0]);
+        assert!(!level.deadlines.has_due(i64::MAX));
+    }
+    #[test]
+    #[ignore]
+    fn benchmark_future_only_deadline_scans() {
+        const WIDTH: i32 = 100;
+        const CHUNKS: i32 = WIDTH * WIDTH;
+        const GAME_TIME: i64 = 100;
+        const STEPS_PER_SAMPLE: usize = 16_384;
+        const REPEATS: usize = 7;
+
+        let mut level = LevelTicks::default();
+        for index in 0..CHUNKS {
+            let pos = ChunkPos::new(index % WIDTH - WIDTH / 2, index / WIDTH - WIDTH / 2);
+            level.add_chunk(pos, ChunkTicks::default()).unwrap();
+            let future = ScheduledTick {
+                kind: TickTypeId(0),
+                pos: BlockPos::new(pos.x * 16, 64, pos.z * 16),
+                trigger_tick: GAME_TIME + 100 + i64::from(index % 20),
+                priority: TickPriority::Normal,
+                sub_tick_order: i64::from(index),
+            };
+            assert_eq!(level.schedule(future), ScheduleResult::Added);
+        }
+
+        // Warmup
+        for _ in 0..64 {
+            level
+                .tick(
+                    GAME_TIME,
+                    65_536,
+                    |_| true,
+                    |_, _| panic!("future tick ran"),
+                )
+                .unwrap();
+        }
+
+        let mut samples = Vec::with_capacity(REPEATS);
+        for _ in 0..REPEATS {
+            let mut can_tick_calls = 0usize;
+            let start = std::time::Instant::now();
+            for _ in 0..STEPS_PER_SAMPLE {
+                level
+                    .tick(
+                        GAME_TIME,
+                        65_536,
+                        |_| {
+                            can_tick_calls += 1;
+                            true
+                        },
+                        |_, _| panic!("future tick ran"),
+                    )
+                    .unwrap();
+            }
+            let elapsed_ns = start.elapsed().as_secs_f64() * 1e9;
+            assert_eq!(can_tick_calls, 0);
+            assert_eq!(level.count(), CHUNKS as usize);
+            samples.push(elapsed_ns / STEPS_PER_SAMPLE as f64);
+        }
+
+        let mut sorted = samples.clone();
+        sorted.sort_unstable_by(f64::total_cmp);
+        let median = sorted[REPEATS / 2];
+        let mut deviations: Vec<f64> = samples.iter().map(|s| (s - median).abs()).collect();
+        deviations.sort_unstable_by(f64::total_cmp);
+        let mad = deviations[REPEATS / 2];
+        let mad_pct = if median > 0.0 {
+            (mad / median) * 100.0
+        } else {
+            0.0
+        };
+        println!(
+            "future_only ({CHUNKS} chunks, {STEPS_PER_SAMPLE} steps/sample, {REPEATS} samples): median {median:.2} ns/step, MAD {mad:.2} ns/step, MAD/median {mad_pct:.2}%, samples={samples:?}"
+        );
+    }
+    #[test]
     fn defer_marks_dequeue_dirty_removes_from_already_run_and_skips_due_budget() {
         let mut level = level();
         let mut t = tick(0, 0, 5, 0, 1);
@@ -773,6 +1065,9 @@ impl LevelTicks {
             return Err(TickError::AlreadyCollecting);
         }
         self.collecting = true;
+        if !self.deadlines.has_due(game_time) {
+            return Ok(());
+        }
         let mut containers = std::mem::take(&mut self.containers_to_tick);
         let chunks = &mut self.chunks;
         let compare = |a: DueChunk, b: DueChunk| a.order.cmp(&b.order);
