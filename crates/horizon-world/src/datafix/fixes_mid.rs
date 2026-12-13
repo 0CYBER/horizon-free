@@ -7,7 +7,7 @@ use super::dynamic::{
 use super::fixes_a::attributes_rename_legacy;
 use super::fixes_b::advancements_rename;
 use super::schema::{Key, Ty, key};
-use super::{Cx, FixFn, id_is, renamer};
+use super::{Cx, FixFn, id_is, renamer, uuid_from_string};
 use horizon_core::nbt::{Compound, JavaString, Tag};
 
 pub(super) fn register(out: &mut Vec<(Key, FixFn)>) {
@@ -527,30 +527,9 @@ fn replace_ml(tag: &mut Tag, old: &str, new: &str) {
     }
 }
 
-/// `UUID.fromString`, which takes five hexadecimal groups of any length.
-fn parse_uuid(s: &str) -> Option<(i64, i64)> {
-    if s.len() > 36 {
-        return None;
-    }
-    let mut parts = [0i64; 5];
-    let mut count = 0;
-    for part in s.split('-') {
-        if count == 5 || part.is_empty() || !part.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        parts[count] = i64::from_str_radix(part, 16).ok()?;
-        count += 1;
-    }
-    (count == 5).then(|| {
-        let most = (parts[0] & 0xffff_ffff) << 32 | (parts[1] & 0xffff) << 16 | (parts[2] & 0xffff);
-        let least = (parts[3] & 0xffff) << 48 | (parts[4] & 0xffff_ffff_ffff);
-        (most, least)
-    })
-}
-
 /// `AbstractUUIDFix.replaceUUIDString`.
-fn replace_uuid_string(tag: &mut Tag, old: &str, new: &str) -> bool {
-    let Some((m, l)) = as_str(tag.get(old)).as_deref().and_then(parse_uuid) else {
+pub(super) fn replace_uuid_string(tag: &mut Tag, old: &str, new: &str) -> bool {
+    let Some((m, l)) = as_str(tag.get(old)).as_deref().and_then(uuid_from_string) else {
         return false;
     };
     remove(tag, old);

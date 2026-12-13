@@ -61,6 +61,14 @@ pub fn identifier(id: &str) -> Option<(String, String)> {
     (ns_ok && path_ok).then(|| (ns.to_owned(), path.to_owned()))
 }
 
+/// `UUID.fromString` as `(getMostSignificantBits, getLeastSignificantBits)`: the
+/// conversion `AbstractUUIDFix.createUUIDFromString` and `EntityStringUuidFix`
+/// share, so both fixes split a UUID string identically.
+fn uuid_from_string(s: &str) -> Option<(i64, i64)> {
+    let uuid = horizon_core::text::parse_java_uuid(s)?;
+    Some(((uuid >> 64) as u64 as i64, uuid as u64 as i64))
+}
+
 /// What a fix works on: the root value, its type and the fix's key.
 pub struct Cx<'a> {
     root: Ty,

@@ -342,3 +342,115 @@ fn large_data_is_not_refused() {
     assert!(upgraded.get("VillagerData").is_some());
     assert_eq!(dynamic::stream(upgraded.get("Tags")).len(), 200_000);
 }
+
+#[test]
+fn uuid_strings_follow_java_from_string_on_both_datafix_paths() {
+    // `UUID.fromString` parses each group with `Long.parseLong(group, 16)`: a
+    // leading `+` and non-ASCII BMP hex digits are accepted, each group must fit
+    // a signed long, the whole string is at most 36 UTF-16 units, and each group
+    // is masked to its field width. A `-` sign can never sit inside a group: it
+    // is the separator, so a signed group reads as an empty group or as a fifth
+    // separator and is rejected. Both the 2514 `AbstractUUIDFix` path (to an int
+    // array) and the 108 `EntityStringUuidFix` path (to UUIDMost/UUIDLeast) must
+    // agree on every row.
+    let cases: &[(&str, Option<(i64, i64)>)] = &[
+        (
+            "123e4567-e89b-12d3-a456-426614174000",
+            Some((
+                0x123e_4567_e89b_12d3_u64 as i64,
+                0xa456_4266_1417_4000_u64 as i64,
+            )),
+        ),
+        (
+            "1-2-3-4-5",
+            Some((0x0000_0001_0002_0003, 0x0004_0000_0000_0005)),
+        ),
+        (
+            "0001-0002-0003-0004-0005",
+            Some((0x0000_0001_0002_0003, 0x0004_0000_0000_0005)),
+        ),
+        (
+            "+1-+2-+3-+4-+5",
+            Some((0x0000_0001_0002_0003, 0x0004_0000_0000_0005)),
+        ),
+        // Arabic-Indic 1, fullwidth 2/A/f: BMP hex digits count as their values.
+        (
+            "\u{0661}-\u{ff12}-\u{ff21}-4-\u{ff46}",
+            Some((0x0000_0001_0002_000a, 0x0004_0000_0000_000f)),
+        ),
+        ("ffffffff-ffff-ffff-ffff-ffffffffffff", Some((-1, -1))),
+        // Above the first field's width: masked, not rejected, while it fits a long.
+        (
+            "1ffffffff-1-1-1-1",
+            Some((0xffff_ffff_0001_0001_u64 as i64, 0x0001_0000_0000_0001)),
+        ),
+        (
+            "7fffffffffffffff-0-0-0-0",
+            Some((0xffff_ffff_0000_0000_u64 as i64, 0)),
+        ),
+        // Past `Long.MAX_VALUE` a group is rejected even though masking would fit.
+        ("ffffffffffffffff-0-0-0-0", None),
+        ("8000000000000000-0-0-0-0", None),
+        // 37 UTF-16 units: rejected however the groups would parse.
+        ("0123e4567-e89b-12d3-a456-426614174000", None),
+        ("-1-1-1-1-1", None),
+        ("1-1-1-1--1", None),
+        ("+-1-1-1-1", None),
+        // A supplementary digit is two UTF-16 units, neither a hex digit.
+        ("\u{1d7cf}-1-1-1-1", None),
+        ("1-2-3-4", None),
+        ("1-2-3-4-5-6", None),
+    ];
+    let check = |input: &str, expected: Option<(i64, i64)>| {
+        assert_eq!(uuid_from_string(input), expected, "helper: {input}");
+        let mut mid = Tag::compound([("OwnerUUID", dynamic::string(input))]);
+        let replaced = fixes_mid::replace_uuid_string(&mut mid, "OwnerUUID", "Owner");
+        assert_eq!(replaced, expected.is_some(), "mid: {input}");
+        let mut legacy = Tag::compound([("UUID", dynamic::string(input))]);
+        fixes_legacy::entity_string_uuid_tag(&mut legacy);
+        if let Some((most, least)) = expected {
+            assert_eq!(
+                mid.get("Owner"),
+                Some(&Tag::IntArray(vec![
+                    (most >> 32) as i32,
+                    most as i32,
+                    (least >> 32) as i32,
+                    least as i32,
+                ])),
+                "mid: {input}"
+            );
+            assert_eq!(mid.get("OwnerUUID"), None, "mid: {input}");
+            assert_eq!(
+                legacy.get("UUIDMost"),
+                Some(&Tag::Long(most)),
+                "legacy: {input}"
+            );
+            assert_eq!(
+                legacy.get("UUIDLeast"),
+                Some(&Tag::Long(least)),
+                "legacy: {input}"
+            );
+            assert_eq!(legacy.get("UUID"), None, "legacy: {input}");
+        } else {
+            assert_eq!(
+                mid.get("OwnerUUID"),
+                Some(&dynamic::string(input)),
+                "mid: {input}"
+            );
+            assert_eq!(
+                legacy.get("UUID"),
+                Some(&dynamic::string(input)),
+                "legacy: {input}"
+            );
+        }
+    };
+    for (input, expected) in cases {
+        check(input, *expected);
+    }
+    // 20 Arabic-Indic zeroes pad the first group: 29 UTF-16 units but 49 UTF-8
+    // bytes, so the 36 limit is on UTF-16 units, not bytes.
+    check(
+        &format!("{}1-1-1-1-1", "\u{0660}".repeat(20)),
+        Some((0x0000_0001_0001_0001, 0x0001_0000_0000_0001)),
+    );
+}
