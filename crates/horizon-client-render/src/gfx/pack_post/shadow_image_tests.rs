@@ -308,6 +308,19 @@ fn early_shadow_image_writes_survive_clear_order_and_cache_hits() {
         eprintln!("Shadow early-write/cache control SKIPPED: no GPU adapter");
         return;
     };
+    let required = wgpu::TextureUsages::RENDER_ATTACHMENT;
+    let missing = required.difference(
+        gpu.adapter
+            .get_texture_format_features(wgpu::TextureFormat::R32Float)
+            .allowed_usages,
+    );
+    if !missing.is_empty() {
+        eprintln!(
+            "Shadow early-write/cache control SKIPPED: adapter {:?} lacks R32Float {missing:?}",
+            gpu.adapter.get_info()
+        );
+        return;
+    }
     for clear in [true, false] {
         let files = vec![
             ("begin.csh".into(), "#version 430\nlayout(local_size_x=1) in;\nconst ivec3 workGroups=ivec3(1);\nlayout(r32f) uniform image2D shadowcolorimg1;\nvoid main() { vec4 before=imageLoad(shadowcolorimg1,ivec2(0)); imageStore(shadowcolorimg1,ivec2(0),before+vec4(0.25,0,0,0)); }".into()),
