@@ -2965,6 +2965,7 @@ mod hub_tests {
                 invulnerable: false,
                 invulnerable_time: 0,
                 impulse: Default::default(),
+                spawn_extra_particles_on_fall: false,
             });
             let mut extra = Tag::Compound(Default::default());
             if let Tag::Compound(map) = &mut extra {
@@ -3024,6 +3025,7 @@ mod hub_tests {
             invulnerable: false,
             invulnerable_time: 0,
             impulse: Default::default(),
+            spawn_extra_particles_on_fall: false,
         };
         {
             let value = Some(mine);
@@ -3073,6 +3075,7 @@ mod hub_tests {
                     invulnerable: false,
                     invulnerable_time: 0,
                     impulse: Default::default(),
+                    spawn_extra_particles_on_fall: false,
                 });
             }),
         ];

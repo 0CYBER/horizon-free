@@ -300,9 +300,10 @@ fn nested_nonmob_tree_dismount_remove_and_root_vehicle() {
         g.remove_vehicle_tree(root);
         assert!(id(g, 700).is_none() && id(g, 701).is_none() && id(g, 702).is_none());
         let saved_player = Tag::compound([("RootVehicle", wrapper)]);
-        stand = g
-            .restore_saved_vehicle([161, 26, 3, 701], Some(&saved_player))
-            .unwrap();
+        stand = match g.restore_saved_vehicle([161, 26, 3, 701], Some(&saved_player)) {
+            crate::game::persist::SavedVehicle::Restored(id) => id,
+            other => panic!("the saved vehicle restores onto its attach: {other:?}"),
+        };
         root = id(g, 700).unwrap();
         item = id(g, 702).unwrap();
         assert_eq!(g.passenger_vehicle(stand), Some(root));
@@ -316,6 +317,101 @@ fn nested_nonmob_tree_dismount_remove_and_root_vehicle() {
         g.remove_vehicle_tree(root);
         assert!(!g.passenger_present(root));
         assert!(g.passenger_present(item));
+    });
+}
+
+/// `ServerPlayer.loadAndSpawnParentVehicle`: the saved tree spawns, its
+/// Attach UUID is in neither the root nor the tree, so the vehicle and
+/// its indirect passengers are discarded instead of left in the world.
+#[test]
+#[ignore = "daily"]
+fn a_saved_vehicle_without_its_attach_discards_the_spawned_tree() {
+    with_game(|g| {
+        assert!(g.run_command(r#"summon pig 4.5 200 4.5 {UUID:[I;161,26,3,700],NoAI:1b,NoGravity:1b,Passengers:[{id:"minecraft:armor_stand",UUID:[I;161,26,3,701],NoGravity:1b,Passengers:[{id:"minecraft:item",UUID:[I;161,26,3,702],Item:{id:"minecraft:stone",count:2}}]},{id:"missing:entity"},{id:"minecraft:pig",UUID:[I;161,26,3,703],NoAI:1b}]}"#));
+        let root = id(g, 700).unwrap();
+        let body = g.vehicle_tree_nbt(root).unwrap();
+        // Scores and a team on the root and an indirect passenger: unloading
+        // the tree for the setup below retains them (logout semantics), and
+        // the discard on restore must clear both, as vanilla's `discard()`
+        // destruction does.
+        let root_holder = uuid_text([161, 26, 3, 700]);
+        let item_holder = uuid_text([161, 26, 3, 702]);
+        assert!(g.run_command("scoreboard objectives add discard_tree dummy"));
+        assert!(g.run_command(&format!(
+            "scoreboard players set {root_holder} discard_tree 7"
+        )));
+        assert!(g.run_command(&format!(
+            "scoreboard players set {item_holder} discard_tree 3"
+        )));
+        assert!(g.run_command("team add discard_tree"));
+        assert!(g.run_command(&format!("team join discard_tree {root_holder}")));
+        assert!(g.run_command(&format!("team join discard_tree {item_holder}")));
+        g.remove_vehicle_tree(root);
+        assert!(id(g, 700).is_none() && id(g, 701).is_none());
+        assert_eq!(
+            g.score
+                .board
+                .score(&root_holder, "discard_tree")
+                .map(|score| score.value),
+            Some(7),
+            "unloading retains the root's score"
+        );
+        assert!(g.score.board.players_team(&root_holder).is_some());
+        // Attach 699 is in neither the root (700) nor its passengers.
+        let saved_player = Tag::compound([(
+            "RootVehicle",
+            root_vehicle_tag([161, 26, 3, 699], body),
+        )]);
+        match g.restore_saved_vehicle([161, 26, 3, 699], Some(&saved_player)) {
+            crate::game::persist::SavedVehicle::Discarded => {}
+            other => panic!("the attachless tree is discarded: {other:?}"),
+        }
+        for n in [700, 701, 702, 703] {
+            assert!(
+                id(g, n).is_none() && g.vehicle_by_uuid([161, 26, 3, n]).is_none(),
+                "passenger {n} of the discarded tree is gone"
+            );
+        }
+        for holder in [&root_holder, &item_holder] {
+            assert!(
+                g.score.board.score(holder, "discard_tree").is_none(),
+                "the discard clears {holder}'s score"
+            );
+            assert!(
+                g.score.board.players_team(holder).is_none(),
+                "the discard clears {holder}'s team"
+            );
+        }
+    });
+}
+
+/// The other half of `loadAndSpawnParentVehicle`'s attach search: a tree
+/// that was already in the world (not spawned by this restore) cannot be
+/// discarded — its Attach may still load with its passengers, so the
+/// restore stays retryable and the tree is left untouched.
+#[test]
+#[ignore = "daily"]
+fn a_saved_vehicle_already_in_the_world_without_its_attach_is_retried_not_discarded() {
+    with_game(|g| {
+        assert!(g.run_command(r#"summon pig 4.5 200 4.5 {UUID:[I;161,26,3,710],NoAI:1b,NoGravity:1b,Passengers:[{id:"minecraft:armor_stand",UUID:[I;161,26,3,711],NoGravity:1b}]}"#));
+        let root = id(g, 710).unwrap();
+        let body = g.vehicle_tree_nbt(root).unwrap();
+        // Attach 709 is in neither the root (710) nor its passenger, and
+        // the tree stays in the world: this restore spawned nothing.
+        let saved_player = Tag::compound([(
+            "RootVehicle",
+            root_vehicle_tag([161, 26, 3, 709], body),
+        )]);
+        match g.restore_saved_vehicle([161, 26, 3, 709], Some(&saved_player)) {
+            crate::game::persist::SavedVehicle::Retry => {}
+            other => panic!("the pre-existing attachless tree is retried: {other:?}"),
+        }
+        for n in [710, 711] {
+            assert!(
+                id(g, n).is_some() && g.vehicle_by_uuid([161, 26, 3, n]).is_some(),
+                "passenger {n} of the pre-existing tree is left in the world"
+            );
+        }
     });
 }
 

@@ -1,0 +1,4 @@
+horizon-client game::lan::guest_recipe_retain_tests::a_joining_guests_book_drops_recipes_the_world_does_not_have lib daily resources
+horizon-client game::persist::completion_tests::a_saved_vehicle_without_its_attach_discards_the_spawned_tree lib daily resources
+horizon-client game::persist::completion_tests::a_saved_vehicle_already_in_the_world_without_its_attach_is_retried_not_discarded lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::a_silent_players_shoulder_parrot_does_not_imitate lib daily resources

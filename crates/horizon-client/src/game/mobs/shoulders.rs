@@ -134,6 +134,7 @@ impl Game<'_> {
             .filter(|m| m.alive() && !m.removed && m.bounds().intersects(area))
             .map(|m| (m.kind.id.as_str(), m.silent))
             .collect();
+        let player_silent = self.player_silent();
         let peaceful = self.ui.difficulty == 0;
         let maps = self.world_tables.as_ref().map_or_else(
             || horizon_client::neoforge_mob_maps::NeoForgeMobMaps::vanilla().as_ref(),
@@ -143,7 +144,7 @@ impl Game<'_> {
             maps,
             &mut self.world.random,
             alive,
-            false,
+            player_silent,
             peaceful,
             &nearby,
         ) {
@@ -283,6 +284,49 @@ mod mod_parrot_tests {
                 }
                 game.level.player_extra = None;
                 game.mobs.clear();
+            }
+        });
+    }
+
+    /// `Parrot.imitateNearbyMobs` reads the player's own `Silent` flag: a
+    /// Silent-flagged owner hears only the ambient chirp, never an imitation,
+    /// from the parrot on their shoulder.
+    #[test]
+    #[ignore = "daily"]
+    fn a_silent_players_shoulder_parrot_does_not_imitate() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 100.0, 0.5)).unwrap());
+            game.ui.difficulty = 0;
+            // A seed whose one-in-200 gate and imitation coin both win.
+            let seed = (0..100_000_i64)
+                .find(|&seed| {
+                    let mut probe = horizon_core::random::LegacyRandom::new(seed);
+                    probe.next_int_bound(200) == Ok(0) && probe.next_int_bound(2) == Ok(0)
+                })
+                .expect("a winning seed");
+            let zombie = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .cloned()
+                .expect("the zombie type");
+            game.mobs.push(Mob::new(41, zombie, Vec3::new(0.5, 100.0, 0.5), 0.0));
+            let parrot = Tag::compound([("id", Tag::String("minecraft:parrot".into()))]);
+            for (silent, expected) in [
+                (false, "minecraft:entity.parrot.imitate.zombie"),
+                (true, "minecraft:entity.parrot.ambient"),
+            ] {
+                let mut extra = Tag::compound([("ShoulderEntityLeft", parrot.clone())]);
+                if silent && let Tag::Compound(map) = &mut extra {
+                    map.insert("Silent".into(), Tag::Byte(1));
+                }
+                game.level.player_extra = Some(extra);
+                game.world.random.set_seed(seed);
+                game.audio.capture = Some(Vec::new());
+                game.handle_shoulder_entities();
+                let captured = game.audio.capture.take().unwrap();
+                assert_eq!(captured.len(), 1, "silent={silent}: {captured:?}");
+                assert_eq!(captured[0].event, expected, "silent={silent}");
             }
         });
     }

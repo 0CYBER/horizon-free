@@ -493,6 +493,7 @@ impl Kept {
                     imported.fall_distance = mine.fall_distance;
                     imported.velocity = mine.velocity;
                     imported.impulse = mine.impulse;
+                    imported.spawn_extra_particles_on_fall = mine.spawn_extra_particles_on_fall;
                 }
                 if !has("health") {
                     imported.fire_ticks = mine.fire_ticks;

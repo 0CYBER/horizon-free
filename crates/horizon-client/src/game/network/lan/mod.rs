@@ -1777,9 +1777,23 @@ impl Game<'_> {
             let guest = &host.hub.guests[i];
             let raw = guest.saved.clone();
             let entity = guest.entity_id as u32;
-            let Some(id) = self.restore_saved_vehicle_from(uuid, raw.as_ref(), Some(guest.uuid))
-            else {
-                continue;
+            let id = match self.restore_saved_vehicle_from(uuid, raw.as_ref(), Some(guest.uuid)) {
+                crate::game::persist::SavedVehicle::Restored(id) => id,
+                // The spawned tree was discarded for want of its Attach: the
+                // guest's saved ride is gone, not pending a respawning retry.
+                crate::game::persist::SavedVehicle::Discarded => {
+                    let Some(host) = self.lan.as_mut() else {
+                        return;
+                    };
+                    host.hub.guests.update(i, |g| {
+                        if let Some(horizon_core::nbt::Tag::Compound(p)) = &mut g.saved {
+                            p.remove(&"RootVehicle".into());
+                        }
+                        g.saved_vehicle = None;
+                    });
+                    continue;
+                }
+                crate::game::persist::SavedVehicle::Retry => continue,
             };
             let order = self.boarding_order(id, entity, true);
             let Some(host) = self.lan.as_mut() else {
@@ -3272,6 +3286,7 @@ impl Game<'_> {
     ) {
         // The player's stacks are built against this world's item prototypes.
         let prototypes = self.items().component_defaults.clone();
+        let recipe_index = world_stations!(self).recipe_index.clone();
         let max_stack = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
         let Some(host) = self.lan.as_mut() else {
             return;
@@ -3291,6 +3306,11 @@ impl Game<'_> {
                 Some(o) => playerdata::load_owner(g, &root, o.saved.take().as_deref(), &prototypes),
                 None => playerdata::load_disk(g, &root, &prototypes, provenance.is_some()),
             };
+            // ServerRecipeBook.loadUntrusted: recipes the manager does not have are dropped.
+            g.recipe_book.recipes.retain(|r| recipe_index.contains(r));
+            g.recipe_book
+                .to_be_displayed
+                .retain(|r| recipe_index.contains(r));
             if let Some(provenance) = provenance {
                 use horizon_core::provenance::{Pass, Place};
                 let mut view = provenance.census_view(&max_stack);
@@ -6641,6 +6661,64 @@ mod provenance_vehicle_tests {
             let mut alerts = Vec::new();
             sink.alerts(&mut alerts);
             assert!(alerts.is_empty(), "{alerts:?}");
+        });
+    }
+}
+
+#[cfg(test)]
+mod guest_recipe_retain_tests {
+    use super::*;
+
+    /// `ServerRecipeBook.loadUntrusted` on the guest join path, as on the
+    /// host's world open: recipe ids this world's manager does not have
+    /// are dropped from a joining guest's book, and so never written back.
+    #[test]
+    #[ignore = "daily"]
+    fn a_joining_guests_book_drops_recipes_the_world_does_not_have() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.world_root = game.save.root.clone();
+            game.options.dedicated = Some(Vec::new());
+            game.native_level_opened(super::super::Dim::Overworld);
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            game.block_ticks
+                .add_empty_chunk(horizon_core::position::BlockPos::new(0, 0, 0).chunk())
+                .unwrap();
+            let known = "minecraft:oak_planks";
+            let unknown = "minecraft:no_such_recipe_anywhere";
+            assert!(
+                world_stations!(game).recipe_index.contains(known),
+                "{known} is in this world's recipes"
+            );
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |guest| {
+                    guest.recipe_book.recipes = [known.into(), unknown.into()].into_iter().collect();
+                    guest.recipe_book.to_be_displayed =
+                        [known.into(), unknown.into()].into_iter().collect();
+                    playerdata::save_now_disk(guest, &game.world_root, true).unwrap();
+                    guest.recipe_book = Default::default();
+                    guest.placed = false;
+                })
+                .unwrap();
+            game.lan_guest_joined(12, &[], [3.0, 64.0, 5.0]);
+            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            assert!(
+                guest.recipe_book.recipes.contains(known),
+                "the known recipe stays: {:?}",
+                guest.recipe_book.recipes
+            );
+            assert!(
+                !guest.recipe_book.recipes.contains(unknown)
+                    && !guest.recipe_book.to_be_displayed.contains(unknown),
+                "the unknown recipe is dropped, not written back: {:?} / {:?}",
+                guest.recipe_book.recipes,
+                guest.recipe_book.to_be_displayed
+            );
         });
     }
 }
