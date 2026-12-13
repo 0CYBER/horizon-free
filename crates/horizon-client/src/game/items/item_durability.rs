@@ -228,11 +228,11 @@ impl Game<'_> {
             }
         }
     }
+    /// `ItemStack.hurtAndBreak(amount, player, hand.asEquipmentSlot())` of the
+    /// acting hand, whose stack `damage_held_in_slot` wears.
     pub(super) fn damage_held(&mut self, amount: u32) {
-        self.damage_held_in_slot(
-            amount,
-            horizon_core::equipment_slot::EquipmentSlot::MainHand,
-        );
+        let slot = self.acting_hand_slot();
+        self.damage_held_in_slot(amount, slot);
     }
     /// `InteractionHand.asEquipmentSlot`: the slot of the hand that acts, whose
     /// break (`LivingEntity.onEquippedItemBroken`) the caller reports.

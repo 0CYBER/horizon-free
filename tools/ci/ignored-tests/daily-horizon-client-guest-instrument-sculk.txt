@@ -1,0 +1,2 @@
+# A guest's goat horn posts `INSTRUMENT_PLAY` on the host world, where a sculk sensor hears it (prepared resources).
+horizon-client game::native_guest_turn_tests::a_guests_goat_horn_reaches_a_host_sculk_sensor lib daily resources
