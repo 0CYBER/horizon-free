@@ -457,7 +457,26 @@ impl Game<'_> {
                 return true;
             }
             if reacts {
+                // BeehiveBlock.useItemOn's glass-bottle branch runs on this
+                // client too: the bottle shrinks (unconditionally, creative
+                // included) and a honey bottle takes its place at once (the
+                // server's copy confirms it by inventory sync). Asked before
+                // `predict_use` applies the predicted honey reset. The shears
+                // branch is server-only and swaps nothing here. Overflow is
+                // not dropped locally: the server drops the honey bottle
+                // with its own entity id, and a local drop would stand
+                // beside it as a phantom second item.
+                let beehive_bottle = vanilla_block
+                    && held
+                        .as_ref()
+                        .is_some_and(|s| &*s.item == "minecraft:glass_bottle")
+                    && self
+                        .hive_state(hit.pos)
+                        .is_some_and(|(honey, _)| honey == Some(5));
                 self.predict_use(&changes, seq);
+                if beehive_bottle {
+                    self.with_hand(hand, Game::beehive_bottle_result);
+                }
                 // LeverBlock.useWithoutItem on the client: the predicted pull puffs.
                 if vanilla_block || block_answer == Some(Answer::TryWithEmptyHand) {
                     if &*self.block_name(hit.pos) == "minecraft:lever" {

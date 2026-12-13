@@ -1,0 +1,4 @@
+# A remote client's glass bottle on a full hive already holds the honey bottle in hand, using prepared vanilla resources.
+horizon-client game::remote::interaction_event_tests::a_glass_bottle_on_a_full_hive_swaps_to_a_honey_bottle_in_hand lib daily resources
+# In creative the bottle branch still shrinks the stack and adds the honey bottle, using prepared vanilla resources.
+horizon-client game::remote::interaction_event_tests::a_creative_glass_bottle_on_a_full_hive_shrinks_and_gains_a_honey_bottle lib daily resources

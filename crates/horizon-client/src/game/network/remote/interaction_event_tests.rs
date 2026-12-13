@@ -1859,6 +1859,114 @@ fn resource_gated_unknown_held_item_forced_use_predicts_pass_without_a_swing() {
     });
 }
 
+/// `BeehiveBlock.useItemOn`'s glass-bottle branch on this client: the
+/// bottle becomes a honey bottle in the acting hand at once, not when the
+/// server's inventory sync arrives. The shears branch is server-only and
+/// swaps nothing here.
+#[test]
+#[ignore = "daily"]
+fn a_glass_bottle_on_a_full_hive_swaps_to_a_honey_bottle_in_hand() {
+    with_interaction_game(true, |game| {
+        game.set_mode_id(0);
+        let registry = &game.pack.assets.registry;
+        let mut hive = registry
+            .state(registry.default_state("minecraft:beehive").unwrap())
+            .unwrap()
+            .clone();
+        hive.properties.insert("honey_level".into(), "5".into());
+        let full = registry.id(&hive).unwrap();
+        let place_full = |game: &mut Game<'_>| {
+            game.world.set(0, 64, 0, full).unwrap();
+            game.forced_hit = Some(hit());
+        };
+        // One bottle: the hand itself becomes the honey bottle.
+        place_full(game);
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:glass_bottle", 1));
+        assert!(game.remote_use_item_on(Hand::Main), "the hive takes the click");
+        assert_eq!(
+            game.held().map(|s| (&*s.item, s.count)),
+            Some(("minecraft:honey_bottle", 1)),
+            "the predicting client already holds the honey bottle"
+        );
+        // Two bottles and a full inventory: the hand loses one bottle and
+        // the honey bottle fits nowhere, but no local item entity is
+        // spawned for it — the server's drop, with its own entity id, is
+        // the only one, so no phantom second honey bottle stands beside it.
+        place_full(game);
+        for slot in game.inventory.iter_mut() {
+            *slot = Some(ItemStack::new("minecraft:stone", 64));
+        }
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:glass_bottle", 2));
+        game.dropped.clear();
+        assert!(game.remote_use_item_on(Hand::Main), "the hive takes the click");
+        assert_eq!(
+            game.held().map(|s| (&*s.item, s.count)),
+            Some(("minecraft:glass_bottle", 1)),
+            "one bottle is spent even when the honey bottle fits nowhere"
+        );
+        assert!(
+            !game
+                .inventory
+                .iter()
+                .flatten()
+                .any(|s| &*s.item == "minecraft:honey_bottle"),
+            "no honey bottle was predicted into the full inventory"
+        );
+        assert!(
+            !game
+                .dropped
+                .iter()
+                .any(|e| &*e.stack.item == "minecraft:honey_bottle"),
+            "no local honey-bottle entity was spawned for the overflow"
+        );
+        // Shears on a full hive: SUCCESS, and the hand is untouched here.
+        place_full(game);
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:shears", 1));
+        assert!(game.remote_use_item_on(Hand::Main), "the hive takes the click");
+        assert_eq!(
+            game.held().map(|s| (&*s.item, s.count)),
+            Some(("minecraft:shears", 1)),
+            "shears stay the server's harvest"
+        );
+    });
+}
+
+/// The bottle branch shrinks unconditionally, creative included (vanilla
+/// inlines `shrink(1)`; there is no `createFilledResult` creative keep):
+/// a creative stack of two bottles leaves one in hand and puts the honey
+/// bottle in the inventory, exactly as the server copy's sequence does.
+#[test]
+#[ignore = "daily"]
+fn a_creative_glass_bottle_on_a_full_hive_shrinks_and_gains_a_honey_bottle() {
+    with_interaction_game(true, |game| {
+        game.set_mode_id(1);
+        let registry = &game.pack.assets.registry;
+        let mut hive = registry
+            .state(registry.default_state("minecraft:beehive").unwrap())
+            .unwrap()
+            .clone();
+        hive.properties.insert("honey_level".into(), "5".into());
+        let full = registry.id(&hive).unwrap();
+        game.world.set(0, 64, 0, full).unwrap();
+        game.forced_hit = Some(hit());
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:glass_bottle", 2));
+        assert!(game.remote_use_item_on(Hand::Main), "the hive takes the click");
+        assert_eq!(
+            game.held().map(|s| (&*s.item, s.count)),
+            Some(("minecraft:glass_bottle", 1)),
+            "creative shrinks the stack too"
+        );
+        assert!(
+            game.inventory
+                .iter()
+                .flatten()
+                .any(|s| &*s.item == "minecraft:honey_bottle" && s.count == 1),
+            "the honey bottle is added beside the shrunk stack: {:?}",
+            game.inventory
+        );
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_server_client_keeps_a_bundle_use_until_the_server_completes_it() {

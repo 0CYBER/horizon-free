@@ -102,6 +102,31 @@ impl Game<'_> {
         };
         cauldron::create_filled_result(&mut held, filled, true);
     }
+    /// `BeehiveBlock.useItemOn`'s glass-bottle branch, as the server copy
+    /// runs it (`use_beehive`): the bottle shrinks unconditionally — vanilla
+    /// inlines `itemStack.shrink(1)` with no creative branch — then the honey
+    /// bottle takes the emptied hand or the inventory. Not `filled_result`:
+    /// `createFilledResult`'s creative keep would leave the bottle in a
+    /// creative hand and swallow the honey bottle. Overflow is not dropped
+    /// locally: the server's copy drops it
+    /// with its own entity id, and a local drop would stand beside it as a
+    /// phantom second item.
+    pub(super) fn beehive_bottle_result(&mut self) {
+        self.edit_block_use_stack(|cell| {
+            if let Some(s) = cell.as_mut() {
+                s.count -= 1;
+                if s.count == 0 {
+                    *cell = None;
+                }
+            }
+        });
+        let bottle = ItemStack::new("minecraft:honey_bottle", 1);
+        if self.held().is_none() {
+            *self.held_mut() = Some(bottle);
+        } else {
+            let _ = self.add_stack_to_inventory(bottle);
+        }
+    }
 }
 
 /// `Inventory.add`'s answer once `give`, its passes until one adds nothing, left `rest` of
