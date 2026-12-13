@@ -104,6 +104,53 @@ fn a_summoned_orb_keeps_the_position_it_was_asked_for() {
     });
 }
 
+/// `ItemEntity.getName` in command feedback: a dropped item with no authored
+/// name is named by its description translation (`block.minecraft.stone`),
+/// with no literal fallback baked in for one language; an authored
+/// `minecraft:item_name` keeps its component, and the entity's `CustomName`
+/// wins over it, as vanilla's `getName` chooses.
+#[test]
+#[ignore = "daily"]
+fn a_dropped_items_name_keeps_its_translation_key_and_authored_components() {
+    with_game(|game| {
+        let cases = [
+            (
+                r#"summon minecraft:item 4.5 200 4.5 {Item:{id:"minecraft:stone",count:1}}"#,
+                serde_json::json!({"translate": "block.minecraft.stone"}),
+            ),
+            (
+                r#"summon minecraft:item 4.5 200 4.5 {Item:{id:"minecraft:stone",count:1,components:{"minecraft:item_name":{translate:"item.minecraft.diamond",fallback:"Gem"}}}}"#,
+                serde_json::json!({"translate": "item.minecraft.diamond", "fallback": "Gem"}),
+            ),
+            (
+                r#"summon minecraft:item 4.5 200 4.5 {CustomName:{translate:"entity.minecraft.pig",fallback:"Pig"},Item:{id:"minecraft:stone",count:1,components:{"minecraft:item_name":{translate:"item.minecraft.diamond",fallback:"Gem"}}}}"#,
+                serde_json::json!({"translate": "entity.minecraft.pig", "fallback": "Pig"}),
+            ),
+        ];
+        for (command, expected) in cases {
+            assert!(
+                game.run_command(command),
+                "{command}: {:?}",
+                game.ui.chat.recent_lines(3)
+            );
+            let id = game.dropped.last().expect("a dropped item").id;
+            assert_eq!(
+                game.target_name(Target::Item(id)).component(),
+                expected,
+                "{command}"
+            );
+            assert_eq!(
+                game.ui.chat.recent_components(1),
+                vec![serde_json::json!({
+                    "translate": "commands.summon.success",
+                    "with": [expected],
+                })],
+                "{command}"
+            );
+        }
+    });
+}
+
 /// `Entity.getDisplayName` of an ominous item spawner: its CustomName from the
 /// compound it keeps (`OminousItemSpawner.raw`), else the entity type's name.
 #[test]

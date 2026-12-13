@@ -1,0 +1,1 @@
+horizon-client game::commands::summon_item_orb_tests::a_dropped_items_name_keeps_its_translation_key_and_authored_components lib daily resources
