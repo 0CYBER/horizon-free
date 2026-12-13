@@ -38,7 +38,7 @@ ServerEntityGetter.getNearbyEntities	inline	crates/horizon-client/src/mobs/world
 ServerLevel.<init>	inline	crates/horizon-client/src/game/world/world_loading.rs::WorldRequest::prepare
 ServerLevel.getNextEntityId	inline	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_assign_ids	one counter, Game::next_entity, bumped wherever an entity is created; ids for guests' tracking are given here
 ServerLevel.tickCustomSpawners	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::tick_creatures	wandering trader, patrol, cat and siege spawners; the phantom spawner runs from stats.rs
-ServerLevel.tickThunder	port	crates/horizon-client/src/game/entities/lightning.rs::Game::tick_thunder
+ServerLevel.tickThunder	port	crates/horizon-client/src/game/entities/lightning.rs::Game::thunder_pass
 ServerLevel.findLightningTargetAround	port	crates/horizon-client/src/game/entities/lightning.rs::Game::lightning_target
 ServerLevel.announceSleepStatus	port	crates/horizon-client/src/game/network/lan_actions/sleep.rs::Game::announce_sleep_status
 ServerLevel.getMoonBrightness	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::local_difficulty	MOON_BRIGHTNESS table indexed by day / 24000 mod 8
