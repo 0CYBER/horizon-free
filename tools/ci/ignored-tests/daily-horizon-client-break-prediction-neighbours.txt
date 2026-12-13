@@ -1,0 +1,2 @@
+# Predicted breaks update neighbour shapes and reconcile every resulting write under the same sequence (#22765): boots a client Game on the prepared data.
+horizon-client game::remote::tests::predicted_block_notice_tests::predicted_break_updates_neighbour_shapes_and_reconciles_with_sequence lib daily game-boot

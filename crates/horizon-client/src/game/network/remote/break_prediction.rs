@@ -15,18 +15,6 @@ impl Game<'_> {
             return;
         }
         self.player_broke_block(state);
-        // BlockStatePredictionHandler.retainKnownServerState.
-        let here = self.player_position();
-        if let Some(r) = self.remote.as_mut() {
-            r.predictions
-                .entry(pos)
-                .and_modify(|p| p.sequence = sequence)
-                .or_insert(Prediction {
-                    sequence,
-                    state: state.0 as i32,
-                    player_pos: here,
-                });
-        }
         // Block.playerWillDestroy's destroy event (particles and the break
         // sound), which BaseFireBlock skips: the server's extinguish sound
         // is all a player hears.
@@ -35,14 +23,25 @@ impl Game<'_> {
             self.destroy_particles(pos, state);
         }
         // `level.setBlock(pos, fluidState.createLegacyBlock(), 11)`: a waterlogged block,
-        // kelp or seagrass leaves its water, the state the server's update will carry.
-        let behaviours = self.res.behaviours();
-        let left = behaviours.legacy_block(behaviours.fluid(state));
-        let wrote =
-            self.with_player_block_edit(|g| g.world.set(pos[0], pos[1], pos[2], left).is_ok());
-        if wrote {
-            self.world.block_entities.remove(&(pos[0], pos[1], pos[2]));
-            self.client_block_written(pos, state, left, true);
+        // kelp or seagrass leaves its water, the state the server's update will carry,
+        // and updates neighbour shapes locally while reconciling every resulting write
+        // under the same sequence.
+        let at = horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
+        let changes = self.with_level(|b, level, _| {
+            let mut preview = DryLevel::new(level);
+            if b.remove_block(
+                &mut preview,
+                &mut horizon_world::level::Ticks::default(),
+                at,
+                false,
+            ) {
+                preview.into_changes()
+            } else {
+                Vec::new()
+            }
+        });
+        if !changes.is_empty() {
+            self.with_player_block_edit(|g| g.predict_blocks(&changes, sequence));
         }
         self.mining = None;
     }
