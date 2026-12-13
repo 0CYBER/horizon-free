@@ -1077,3 +1077,53 @@ fn a_damaged_cached_port_cannot_replace_a_working_mod() {
     assert_eq!(fs::read(path).unwrap(), before);
     assert_eq!(Installed::load(home).unwrap().entries, entries);
 }
+
+#[test]
+fn tampered_or_oversized_journal_is_refused_without_touching_outside_files() {
+    let outer = tempfile::tempdir().unwrap();
+    let home = outer.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let outside = outer.path().join("escape.txt");
+    fs::write(&outside, b"keep").unwrap();
+
+    let pending = home.join(transaction::PENDING);
+    fs::create_dir_all(&pending).unwrap();
+    fs::write(pending.join(MANIFEST), r#"{"entries":[]}"#).unwrap();
+
+    // Oversized journal is rejected before parsing.
+    let huge = vec![b' '; 70 * 1024];
+    fs::write(pending.join("moves.json"), &huge).unwrap();
+    assert!(Installed::load(&home).is_err());
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
+
+    // Path-escaping journal entry is rejected before any move runs, even when paired
+    // with an otherwise valid entry.
+    fs::create_dir_all(home.join("resourcepacks")).unwrap();
+    fs::write(home.join("resourcepacks/pack-1.zip"), b"existing").unwrap();
+    fs::write(pending.join("old-0"), b"tampered").unwrap();
+    fs::write(
+        pending.join("moves.json"),
+        serde_json::json!([
+            {
+                "old": "../escape.txt",
+                "new": null,
+                "digest": null,
+                "old_digest": null
+            },
+            {
+                "old": null,
+                "new": "resourcepacks/pack-1.zip",
+                "digest": format!("{:x}", sha2::Sha256::digest(b"existing")),
+                "old_digest": null
+            }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    assert!(Installed::load(&home).is_err());
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
+    assert_eq!(
+        fs::read(home.join("resourcepacks/pack-1.zip")).unwrap(),
+        b"existing"
+    );
+}

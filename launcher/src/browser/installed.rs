@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 mod transaction;
-pub(super) use transaction::{checked, move_new, staging};
+pub(super) use transaction::{checked, move_new, staging, write_atomic};
 
 pub(crate) const MANIFEST: &str = "mod-browser.json";
 /// The folders the browser installs into: an entry's `file` is always inside one of them.
@@ -163,15 +163,7 @@ impl Installed {
         Self::load(home)?;
         let path = home.join(MANIFEST);
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        let mut part = tempfile::Builder::new()
-            .prefix(&format!(".{MANIFEST}."))
-            .suffix(".part")
-            .tempfile_in(home)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        std::io::Write::write_all(&mut part, &bytes)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        part.persist(&path)
-            .map(|_| ())
+        write_atomic(home, &format!(".{MANIFEST}."), ".part", &path, &bytes)
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 

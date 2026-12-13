@@ -179,10 +179,14 @@ pub fn set_all_enabled(home: &Path, ids: &[&str], on: bool) -> Result<(), String
             out.push_str(&format!("mod.{id}:true\n"));
         }
     }
-    let part = tempfile::NamedTempFile::new_in(home).map_err(|e| e.to_string())?;
-    fs::write(part.path(), out).map_err(|e| format!("{}: {e}", path.display()))?;
-    part.persist(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    super::installed::write_atomic(
+        home,
+        &format!(".{MODS_LIST}."),
+        ".part",
+        &path,
+        out.as_bytes(),
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(())
 }
 
@@ -449,6 +453,24 @@ mod tests {
             .is_symlink());
         assert_eq!(fs::read_to_string(&target).unwrap(), "mod.ruby:true\n");
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_on_list_write_leaves_previous_list_intact() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        fs::write(home.join(MODS_LIST), "mod.coords_hud:true\n").unwrap();
+        // Establish the lock file before making the folder read-only so the failure
+        // happens at temporary-file staging rather than lock creation.
+        set_enabled(home, "ruby", true).unwrap();
+        let before = fs::read_to_string(home.join(MODS_LIST)).unwrap();
+        fs::set_permissions(home, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = set_enabled(home, "ruby", false);
+        fs::set_permissions(home, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(home.join(MODS_LIST)).unwrap(), before);
     }
 
     #[test]
