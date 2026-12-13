@@ -442,7 +442,9 @@ pub fn stored_component_equal(id: &str, a: &ItemStack, b: &ItemStack) -> bool {
         "minecraft:dyed_color" => a.dyed_color == b.dyed_color,
         "minecraft:ominous_bottle_amplifier" => a.ominous_amplifier == b.ominous_amplifier,
         "minecraft:map_post_processing" => a.map_post_processing == b.map_post_processing,
-        "minecraft:writable_book_content" => a.writable_pages == b.writable_pages,
+        "minecraft:writable_book_content" => {
+            a.writable_pages == b.writable_pages && a.writable_filtered_matches(b)
+        }
         "minecraft:written_book_content" => a.written == b.written,
         "minecraft:suspicious_stew_effects" => a.stew_effects == b.stew_effects,
         "minecraft:pot_decorations" => match (&a.pot_decorations, &b.pot_decorations) {

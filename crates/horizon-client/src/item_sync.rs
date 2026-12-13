@@ -797,12 +797,21 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
             Component::Text(t) | Component::Nbt(t) => t.clone(),
             Component::Ident(v) => Tag::String(v.as_str().into()),
             Component::Lore(lines) => Tag::List(lines.clone()),
-            Component::WritableBook { pages, .. } => Tag::compound([(
+            // `Filterable.codec`'s record form, as `WritableBookContent`
+            // saves: `{raw: ..}`, with `filtered` when the page has one.
+            Component::WritableBook { pages, filtered } => Tag::compound([(
                 "pages",
                 Tag::List(
                     pages
                         .iter()
-                        .map(|p| Tag::String(p.as_str().into()))
+                        .enumerate()
+                        .map(|(i, p)| match filtered.get(i).and_then(Option::as_ref) {
+                            Some(f) => Tag::compound([
+                                ("raw", Tag::String(p.as_str().into())),
+                                ("filtered", Tag::String(f.as_str().into())),
+                            ]),
+                            None => Tag::compound([("raw", Tag::String(p.as_str().into()))]),
+                        })
                         .collect(),
                 ),
             )]),
@@ -3783,5 +3792,60 @@ mod tests {
         }));
         assert!(allows(&zombies, "minecraft:zombie", Some(&builtin)));
         assert!(!allows(&zombies, "minecraft:player", Some(&builtin)));
+    }
+
+    /// A server's writable book keeps each page's filtered text through the
+    /// wire conversion and the saved components: a `Filterable` page saves
+    /// as `{raw: ..}`, with `filtered` when the page has one.
+    #[test]
+    fn a_servers_writable_book_keeps_its_filtered_pages() {
+        let mut components = vec![String::new(); component::WRITABLE_BOOK_CONTENT as usize + 1];
+        components[component::WRITABLE_BOOK_CONTENT as usize] =
+            "minecraft:writable_book_content".into();
+        let builtin = Builtin {
+            registries: [
+                (
+                    "minecraft:item".into(),
+                    Ids::from_names(vec![
+                        "minecraft:air".into(),
+                        "minecraft:writable_book".into(),
+                    ]),
+                ),
+                (
+                    "minecraft:data_component_type".into(),
+                    Ids::from_names(components),
+                ),
+            ]
+            .into(),
+        };
+        let mut wire = Stack::new(1, 1);
+        wire.added.push((
+            component::WRITABLE_BOOK_CONTENT,
+            Component::WritableBook {
+                pages: vec!["hi".into(), "plain".into()],
+                filtered: vec![Some("**".into()), None],
+            },
+        ));
+        let book = from_network(&wire, &builtin, &Dynamic::default());
+        let data = book.data().expect("writable content");
+        assert_eq!(data.writable_pages, ["hi", "plain"]);
+        assert_eq!(
+            data.writable_filtered(),
+            [Some("**".to_string()), None].as_slice()
+        );
+        let saved = crate::item_data::components_tag(0, Some(data)).expect("saved components");
+        assert_eq!(
+            saved.get("minecraft:writable_book_content"),
+            Some(&Tag::compound([(
+                "pages",
+                Tag::List(vec![
+                    Tag::compound([
+                        ("raw", Tag::String("hi".into())),
+                        ("filtered", Tag::String("**".into())),
+                    ]),
+                    Tag::compound([("raw", Tag::String("plain".into()))]),
+                ]),
+            )])),
+        );
     }
 }

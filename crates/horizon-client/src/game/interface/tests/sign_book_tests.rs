@@ -15,12 +15,22 @@ fn signing_a_book_keeps_its_other_components() {
             "minecraft:custom_data":{signed_by:"player"},
             "minecraft:repair_cost":3,
             "minecraft:tooltip_display":{hide_tooltip:false},
-            "minecraft:writable_book_content":{pages:[{raw:"a page"}]}
+            "minecraft:writable_book_content":{pages:[{raw:"a page",filtered:"**"}]}
         }}"#,
     )
     .unwrap()
     .unwrap();
     game.inventory[0] = Some(book);
+
+    // Editing sets fresh pages: the filtered wording they replace is gone.
+    game.write_book(0, vec!["a page".into()], None);
+    let edited = game.inventory[0].as_ref().expect("the edited book");
+    let edited = edited.data().expect("the edited pages");
+    assert_eq!(edited.writable_pages, ["a page"]);
+    assert!(
+        edited.writable_filtered().is_empty(),
+        "editing clears the filtered text"
+    );
 
     game.write_book(0, vec!["a page".into()], Some("Notes".into()));
 
@@ -44,6 +54,10 @@ fn signing_a_book_keeps_its_other_components() {
     );
     // Only the content components changed.
     assert!(data.writable_pages.is_empty(), "writable content removed");
+    assert!(
+        data.writable_filtered().is_empty(),
+        "signing clears the filtered text with the writable content"
+    );
     let written = data.written.as_ref().expect("written content");
     assert_eq!(written.title, "Notes");
     assert_eq!(written.pages, ["a page"]);

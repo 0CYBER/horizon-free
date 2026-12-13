@@ -90,6 +90,32 @@ fn same_levels(a: &Levels, b: &Levels) -> bool {
     a.len() == b.len() && a.iter().all(|entry| b.contains(entry))
 }
 
+/// A writable page's filtered text in a filtered list: an empty or short
+/// list (or a `None` entry) has none for that page.
+fn writable_filtered_at(filtered: &[Option<String>], i: usize) -> Option<&str> {
+    filtered.get(i).and_then(Option::as_deref)
+}
+/// `Filterable` equality for writable pages: the raw pages are compared by
+/// the caller, and their filtered halves page by page, so two books whose
+/// pages differ only in filtered text are not equal (vanilla's record
+/// `Filterable` equality), while an empty filtered list equals an all-`None`
+/// one of the same length.
+fn same_writable_filtered(a: &[Option<String>], b: &[Option<String>], pages: usize) -> bool {
+    (0..pages).all(|i| writable_filtered_at(a, i) == writable_filtered_at(b, i))
+}
+/// The stored form of a decoded filtered list: empty when no page has
+/// filtered text, otherwise one entry per page.
+fn normalized_writable_filtered(
+    mut filtered: Vec<Option<String>>,
+    pages: usize,
+) -> Vec<Option<String>> {
+    filtered.truncate(pages);
+    if filtered.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    filtered.resize_with(pages, || None);
+    filtered
+}
 /// A hash agreeing with [`same_levels`]: in no particular order for a list of distinct ids,
 /// as the list is for one repeating an id.
 fn hash_levels<H: Hasher>(levels: &Levels, state: &mut H) {
@@ -146,8 +172,14 @@ pub struct StackData {
     pub fireworks: Option<(u8, Vec<crate::firework::FireworkExplosion>)>,
     /// `minecraft:map_id` (filled maps).
     pub map_id: Option<i32>,
-    /// `minecraft:writable_book_content` pages.
+    /// `minecraft:writable_book_content` pages: each page's raw text (the
+    /// `Filterable<String>` half a writable book shows when editing).
     pub writable_pages: Vec<String>,
+    /// Each writable page's filtered text (`Filterable::filtered`), one per
+    /// page, or empty when no page has one. Kept apart from the raw pages so
+    /// a server's filtered wording survives a round trip, as in vanilla's
+    /// `WritableBookContent(List<Filterable<String>>)`.
+    writable_filtered: Vec<Option<String>>,
     /// `minecraft:written_book_content`.
     pub written: Option<WrittenBook>,
     /// `minecraft:banner_patterns` (banners and shields).
@@ -200,6 +232,7 @@ impl PartialEq for StackData {
             fireworks,
             map_id,
             writable_pages,
+            writable_filtered,
             written,
             banner_patterns,
             base_color,
@@ -232,6 +265,11 @@ impl PartialEq for StackData {
             && *fireworks == rhs.fireworks
             && *map_id == rhs.map_id
             && *writable_pages == rhs.writable_pages
+            && same_writable_filtered(
+                writable_filtered,
+                &rhs.writable_filtered,
+                writable_pages.len(),
+            )
             && *written == rhs.written
             && *banner_patterns == rhs.banner_patterns
             && *base_color == rhs.base_color
@@ -268,6 +306,7 @@ impl Hash for StackData {
             fireworks,
             map_id,
             writable_pages,
+            writable_filtered,
             written,
             banner_patterns,
             base_color,
@@ -305,6 +344,14 @@ impl Hash for StackData {
         fireworks.hash(state);
         map_id.hash(state);
         writable_pages.hash(state);
+        // The filtered half, per page, so the hash agrees with the equality
+        // above whatever form (empty, short, padded) the list is in.
+        for i in 0..writable_pages.len() {
+            writable_filtered
+                .get(i)
+                .and_then(Option::as_deref)
+                .hash(state);
+        }
         written.hash(state);
         banner_patterns.hash(state);
         base_color.hash(state);
@@ -413,6 +460,27 @@ impl StackData {
     /// The saved kinetic component and its decoded rendering timing.
     pub fn kinetic_weapon(&self) -> Option<&crate::kinetic_weapon::KineticComponent> {
         self.kinetic_weapon.as_ref()
+    }
+    /// Each writable page's filtered text, one per page of
+    /// [`Self::writable_pages`], or empty when no page has one.
+    pub fn writable_filtered(&self) -> &[Option<String>] {
+        &self.writable_filtered
+    }
+    /// Replace the writable pages with fresh, unfiltered ones: editing a
+    /// book (or signing it away) sets new pages, so no filtered wording from
+    /// the pages they replace survives (`ServerGamePacketListenerImpl`'s
+    /// `updateBookContents`/`signBook` build new `Filterable` values).
+    pub fn set_writable_pages(&mut self, pages: Vec<String>) {
+        self.writable_pages = pages;
+        self.writable_filtered = Vec::new();
+    }
+    /// Whether two stacks' writable pages carry the same filtered text.
+    pub(crate) fn writable_filtered_matches(&self, other: &Self) -> bool {
+        same_writable_filtered(
+            &self.writable_filtered,
+            &other.writable_filtered,
+            self.writable_pages.len(),
+        )
     }
     /// A preserved component's saved value.
     pub fn other(&self, id: &str) -> Option<&Tag> {
@@ -1375,6 +1443,28 @@ fn filterable_text(t: &Tag) -> Option<String> {
         None => read_text(t),
     }
 }
+/// `WritableBookContent`'s pages from its component: every `Filterable`
+/// page's raw text and its filtered variant when it has one (a plain string
+/// page, or `{raw: ..}` with no `filtered`, has none). Pages with no raw
+/// text are dropped, with their filtered half.
+fn writable_pages_from_tag(b: &Tag) -> (Vec<String>, Vec<Option<String>>) {
+    let Some(Tag::List(pages)) = b.get("pages") else {
+        return (Vec::new(), Vec::new());
+    };
+    let pairs: Vec<(String, Option<String>)> = pages
+        .iter()
+        .filter_map(|p| {
+            let raw = filterable_text(p)?;
+            let filtered = p.get("filtered").and_then(read_text);
+            Some((raw, filtered))
+        })
+        .collect();
+    let filtered = normalized_writable_filtered(
+        pairs.iter().map(|(_, filtered)| filtered.clone()).collect(),
+        pairs.len(),
+    );
+    (pairs.into_iter().map(|(raw, _)| raw).collect(), filtered)
+}
 fn read_text(t: &Tag) -> Option<String> {
     match t {
         Tag::String(s) => Some(s.to_string_lossy()),
@@ -1752,6 +1842,11 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
         }
     }
     data.potion_extra.sort_by(|a, b| a.0.cmp(&b.0));
+    // A caller that set the raw pages directly may have left a filtered list
+    // for other pages: keep one entry per page, none when all are unfiltered.
+    let writable_pages = data.writable_pages.len();
+    data.writable_filtered =
+        normalized_writable_filtered(std::mem::take(&mut data.writable_filtered), writable_pages);
     if let Some(book) = &mut data.written {
         if book.page_tags.is_empty() {
             book.page_tags = book
@@ -1904,13 +1999,24 @@ fn components_tag_inner(
         if let Some(color) = &d.base_color {
             entries.push(("minecraft:base_color", Tag::String((&**color).into())));
         }
-        // Filterable values are saved as {raw: ..}.
+        // Filterable values are saved as {raw: ..}, with the filtered half
+        // alongside when a page has one (`Filterable.codec`'s record form).
         let raw = |t: Tag| Tag::compound([("raw", t)]);
         if !d.writable_pages.is_empty() {
             let pages = d
                 .writable_pages
                 .iter()
-                .map(|p| raw(Tag::String(p.as_str().into())))
+                .enumerate()
+                .map(|(i, p)| {
+                    let raw = raw(Tag::String(p.as_str().into()));
+                    match writable_filtered_at(&d.writable_filtered, i) {
+                        Some(filtered) => Tag::compound([
+                            ("raw", Tag::String(p.as_str().into())),
+                            ("filtered", Tag::String(filtered.into())),
+                        ]),
+                        None => raw,
+                    }
+                })
                 .collect();
             entries.push((
                 "minecraft:writable_book_content",
@@ -2150,6 +2256,9 @@ fn decode_component_patch(
             .collect(),
         _ => Vec::new(),
     };
+    let (writable_pages, writable_filtered) = seen
+        .writable_book_content
+        .map_or_else(|| (Vec::new(), Vec::new()), writable_pages_from_tag);
     let mut data = StackData {
         damage_set: damage == 0 && c.get("minecraft:damage").is_some(),
         enchantments: read_levels(c.get("minecraft:enchantments")),
@@ -2190,10 +2299,8 @@ fn decode_component_patch(
             .get("minecraft:base_color")
             .and_then(string)
             .map(|s| Arc::from(s.as_str())),
-        writable_pages: match seen.writable_book_content.and_then(|b| b.get("pages")) {
-            Some(Tag::List(pages)) => pages.iter().filter_map(filterable_text).collect(),
-            _ => Vec::new(),
-        },
+        writable_pages,
+        writable_filtered,
         written: seen.written_book_content.map(written_book_from_tag),
         fireworks: seen.fireworks.map(|f| {
             let flight = f
@@ -4298,6 +4405,9 @@ mod tests {
                 .collect(),
             _ => Vec::new(),
         };
+        let (writable_pages, writable_filtered) = c
+            .get("minecraft:writable_book_content")
+            .map_or_else(|| (Vec::new(), Vec::new()), writable_pages_from_tag);
         let mut data = StackData {
             damage_set: damage == 0 && c.get("minecraft:damage").is_some(),
             death_protection: c
@@ -4341,13 +4451,8 @@ mod tests {
                 .get("minecraft:base_color")
                 .and_then(string)
                 .map(|s| Arc::from(s.as_str())),
-            writable_pages: match c
-                .get("minecraft:writable_book_content")
-                .and_then(|b| b.get("pages"))
-            {
-                Some(Tag::List(pages)) => pages.iter().filter_map(filterable_text).collect(),
-                _ => Vec::new(),
-            },
+            writable_pages,
+            writable_filtered,
             written: c
                 .get("minecraft:written_book_content")
                 .map(written_book_from_tag),
@@ -4476,7 +4581,7 @@ mod tests {
                         "minecraft:map_id": 12,
                         "minecraft:banner_patterns": [{pattern:"minecraft:border",color:"blue"}],
                         "minecraft:base_color": "red",
-                        "minecraft:writable_book_content": {pages:[{raw:"one"},{raw:"two"}]},
+                        "minecraft:writable_book_content": {pages:[{raw:"one"},{raw:"two",filtered:"2"}]},
                         "minecraft:written_book_content": {title:{raw:"T"},author:"A",generation:1,pages:[{raw:"p"}]},
                         "minecraft:fireworks": {flight_duration:2,explosions:[{shape:"large_ball",colors:[I;16711680],has_twinkle:true}]},
                         "minecraft:firework_explosion": {shape:"star",colors:[I;255]},
@@ -4972,5 +5077,78 @@ mod written_book_tests {
         assert!(ItemStack::new("minecraft:air", 1).is_empty());
         assert!(ItemStack::new("minecraft:stone", 0).is_empty());
         assert!(!ItemStack::new("minecraft:stone", 1).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod writable_book_tests {
+    use super::*;
+
+    fn data_with_pages(pages: &str) -> Arc<StackData> {
+        let patch = Tag::compound([(
+            "minecraft:writable_book_content",
+            horizon_core::nbt::parse_snbt(&format!("{{pages:[{pages}]}}"))
+                .unwrap()
+                .0,
+        )]);
+        decode_components(Some(&patch)).1.expect("a writable book")
+    }
+
+    /// `Filterable.codec` reads a plain string, `{raw: ..}` and
+    /// `{raw: .., filtered: ..}` as the same page shape, and encodes always
+    /// in the record form, `filtered` added only when a page has one.
+    #[test]
+    fn writable_pages_round_trip_their_filtered_text() {
+        let data = data_with_pages(r#""plain",{raw:"raw"},{raw:"hi",filtered:"**"}"#);
+        assert_eq!(data.writable_pages, ["plain", "raw", "hi"]);
+        assert_eq!(
+            data.writable_filtered(),
+            [None, None, Some("**".to_string())].as_slice()
+        );
+        let saved = components_tag(0, Some(&data)).expect("saved components");
+        let pages = saved
+            .get("minecraft:writable_book_content")
+            .and_then(|b| b.get("pages"))
+            .cloned();
+        assert_eq!(
+            pages,
+            Some(Tag::List(vec![
+                Tag::compound([("raw", Tag::String("plain".into()))]),
+                Tag::compound([("raw", Tag::String("raw".into()))]),
+                Tag::compound([
+                    ("raw", Tag::String("hi".into())),
+                    ("filtered", Tag::String("**".into())),
+                ]),
+            ]))
+        );
+        // And the saved form loads back to the same data.
+        assert_eq!(decode_components(Some(&saved)).1, Some(data));
+    }
+
+    /// `Filterable` is a record: pages differing only in filtered text are
+    /// different books, so they do not compare (or stack) equal.
+    #[test]
+    fn writable_books_differing_only_in_filtered_text_are_not_equal() {
+        let filtered = data_with_pages(r#"{raw:"hi",filtered:"**"}"#);
+        let plain = data_with_pages(r#""hi""#);
+        assert_eq!(plain.writable_pages, filtered.writable_pages);
+        assert_ne!(plain, filtered);
+        // The same book in the other two page shapes still compares equal.
+        assert_eq!(plain, data_with_pages(r#"{raw:"hi"}"#));
+        assert_eq!(filtered, data_with_pages(r#"{raw:"hi",filtered:"**"}"#));
+    }
+
+    /// Editing a writable book sets fresh pages: the filtered wording of the
+    /// pages they replace does not survive.
+    #[test]
+    fn setting_new_writable_pages_clears_the_filtered_text() {
+        let mut data = Arc::unwrap_or_clone(data_with_pages(r#"{raw:"hi",filtered:"**"}"#));
+        data.set_writable_pages(vec!["hi".into(), "again".into()]);
+        assert_eq!(data.writable_pages, ["hi", "again"]);
+        assert!(data.writable_filtered().is_empty(), "no filtered text");
+        assert_eq!(
+            data,
+            Arc::unwrap_or_clone(data_with_pages(r#""hi","again""#))
+        );
     }
 }

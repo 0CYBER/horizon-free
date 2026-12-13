@@ -2701,7 +2701,7 @@ pub(super) fn network_stack(
                 horizon_protocol::item::component::WRITABLE_BOOK_CONTENT,
                 horizon_protocol::item::Component::WritableBook {
                     pages: d.writable_pages.clone(),
-                    filtered: Vec::new(),
+                    filtered: d.writable_filtered().to_vec(),
                 },
             ));
         }
