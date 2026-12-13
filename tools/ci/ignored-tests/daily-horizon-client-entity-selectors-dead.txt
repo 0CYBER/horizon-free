@@ -1,0 +1,1 @@
+horizon-client game::native_entity_selectors::tests::default_selectors_skip_dead_entities_while_registered_tokens_and_self_keep_them lib daily game-boot

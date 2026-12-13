@@ -188,4 +188,97 @@ mod tests {
             });
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn default_selectors_skip_dead_entities_while_registered_tokens_and_self_keep_them() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "selector_fixture",
+            Box::new(TeamMod(calls.clone())),
+        )]
+        .into();
+        crate::game::api_values::install_parts(&mods).unwrap();
+        mod_platform::testing::with_mods(mods, || {
+            crate::game::native_guest_turn_tests::with_guests(|game| {
+                game.build_registries();
+                game.as_guest(12, |game| {
+                    let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+                    // Nearest pig (112) is dead without being removed (still in its
+                    // death-animation window); pig 115 is alive further away.
+                    let mut dead_pig = horizon_client::mobs::Mob::new(
+                        112,
+                        kind.clone(),
+                        Vec3::new(1.0, 0.0, 0.0),
+                        0.0,
+                    );
+                    dead_pig.health = 0.0;
+                    let live_pig =
+                        horizon_client::mobs::Mob::new(115, kind, Vec3::new(3.0, 0.0, 0.0), 0.0);
+                    game.mobs.push(dead_pig);
+                    game.mobs.push(live_pig);
+
+                    // A dead-but-not-removed armor stand closer than the living pig.
+                    let mut dead_stand = horizon_client::entities::ArmorStand::new(
+                        116,
+                        Vec3::new(1.5, 0.0, 0.0),
+                        0.0,
+                    );
+                    dead_stand.health = 0.0;
+                    game.armor_stands.push(dead_stand);
+
+                    // Built-in `@e[type=minecraft:pig]` skips the dead pig.
+                    let all_pigs = Selector {
+                        kind: 'e',
+                        include_entities: true,
+                        limit: usize::MAX,
+                        types: vec![("minecraft:pig".into(), false)],
+                        pos: [Some(0.0); 3],
+                        ..Default::default()
+                    };
+                    assert_eq!(game.select(&all_pigs), [Target::Mob(115)]);
+
+                    // Built-in `@n[type=!minecraft:player]` skips both the dead pig
+                    // and the dead armor stand in favour of the next living entity.
+                    let nearest = Selector {
+                        kind: 'n',
+                        include_entities: true,
+                        limit: 1,
+                        sort: horizon_client::command::args::Sort::Nearest,
+                        types: vec![("minecraft:player".into(), true)],
+                        pos: [Some(0.0); 3],
+                        ..Default::default()
+                    };
+                    assert_eq!(game.select(&nearest), [Target::Mob(115)]);
+
+                    // Registered mod token selector (`@allies`) decides for itself
+                    // and still sees the nearest dead-but-not-removed pig (112).
+                    let token_selector = Selector {
+                        kind: 'e',
+                        include_entities: true,
+                        token: Some("allies".into()),
+                        limit: 1,
+                        sort: horizon_client::command::args::Sort::Nearest,
+                        pos: [Some(0.0); 3],
+                        ..Default::default()
+                    };
+                    assert_eq!(game.select(&token_selector), [Target::Mob(112)]);
+
+                    // `@s` still sees a dead executing entity.
+                    let prev_source = game.command_source;
+                    game.command_source = Some(crate::game::commands::execute::Source {
+                        entity: Some(Target::Mob(112)),
+                        ..game.player_source()
+                    });
+                    let self_selector = Selector {
+                        kind: 's',
+                        limit: 1,
+                        ..Default::default()
+                    };
+                    assert_eq!(game.select(&self_selector), [Target::Mob(112)]);
+                    game.command_source = prev_source;
+                });
+            });
+        });
+    }
 }

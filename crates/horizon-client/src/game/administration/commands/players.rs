@@ -192,7 +192,7 @@ impl Game<'_> {
         let limited = s.distance.is_some()
             || s.pos.iter().any(Option::is_some)
             || s.delta.iter().any(Option::is_some);
-        let alive = matches!(s.kind, 'e' | 'n');
+        let alive = matches!(s.kind, 'e' | 'n') && s.token.is_none();
         let here = self.dim.id();
         let in_place = self.lan_acting.filter(|_| self.player.is_some());
         self.lan

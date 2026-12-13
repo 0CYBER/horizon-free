@@ -761,6 +761,7 @@ impl Game<'_> {
         if candidates.len() >= 4 && candidates.iter().any(|t| matches!(t, Target::Mob(_))) {
             self.mob_index.rebuild(&self.mobs);
         }
+        let candidates = self.filter_alive_candidates(s, candidates);
         // EntitySelector tests the type before any predicate. With no scores=
         // or team= (whose holders may be made as they are read), the rest of
         // the extra filter is a pure test of each candidate, so the ones of
