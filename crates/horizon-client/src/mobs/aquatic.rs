@@ -311,6 +311,31 @@ fn grow_up(m: &mut Mob, events: &mut Vec<MobEvent>) {
         }
     }
 }
+/// `AbstractFish.aiStep`: flops out-of-water fish and tadpoles before
+/// `super.aiStep()` (so before `travel()`), including when `NoAI` skips
+/// `serverAiStep` and `travel`.
+pub(super) fn pre_ai_step(m: &mut Mob, events: &mut Vec<MobEvent>) {
+    use Species as S;
+    let flop = match m.species() {
+        S::Cod => "entity.cod.flop",
+        S::Salmon => "entity.salmon.flop",
+        S::TropicalFish => "entity.tropical_fish.flop",
+        S::Pufferfish => "entity.puffer_fish.flop",
+        S::Tadpole => "entity.tadpole.flop",
+        _ => return,
+    };
+    if !m.fluids.in_water && m.on_ground && m.vertical_collision_below {
+        let (a, b) = (m.random.next_float(), m.random.next_float());
+        m.velocity = Vec3::new(
+            m.velocity.x + f64::from((a * 2.0 - 1.0) * 0.05),
+            m.velocity.y + f64::from(0.4_f32),
+            m.velocity.z + f64::from((b * 2.0 - 1.0) * 0.05),
+        );
+        m.on_ground = false;
+        m.needs_sync = true;
+        m.voice(flop, events);
+    }
+}
 /// Species aiStep additions.
 pub fn ai_step(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &mut Vec<MobEvent>) {
     use Species as S;
@@ -322,40 +347,11 @@ pub fn ai_step(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &
         }
         S::Tadpole => {
             grow_up(m, events);
-            if !m.fluids.in_water && m.on_ground && m.vertical_collision_below {
-                let (a, b) = (m.random.next_float(), m.random.next_float());
-                m.velocity = Vec3::new(
-                    m.velocity.x + f64::from((a * 2.0 - 1.0) * 0.05),
-                    m.velocity.y + 0.4,
-                    m.velocity.z + f64::from((b * 2.0 - 1.0) * 0.05),
-                );
-                m.on_ground = false;
-                m.voice("entity.tadpole.flop", events);
-            }
             // Tadpole.aiStep: the age lock's particles, after the age.
             super::ai::make_age_locked_particle(m, events);
         }
-        S::Cod | S::Salmon | S::TropicalFish | S::Pufferfish => {
-            // AbstractFish.aiStep flops on land (applied before travel next tick).
-            if !m.fluids.in_water && m.on_ground && m.vertical_collision_below {
-                let (a, b) = (m.random.next_float(), m.random.next_float());
-                m.velocity = Vec3::new(
-                    m.velocity.x + f64::from((a * 2.0 - 1.0) * 0.05),
-                    m.velocity.y + 0.4,
-                    m.velocity.z + f64::from((b * 2.0 - 1.0) * 0.05),
-                );
-                m.on_ground = false;
-                let flop = match m.species() {
-                    S::Cod => "entity.cod.flop",
-                    S::Salmon => "entity.salmon.flop",
-                    S::TropicalFish => "entity.tropical_fish.flop",
-                    _ => "entity.puffer_fish.flop",
-                };
-                m.voice(flop, events);
-            }
-            if m.species() == S::Pufferfish {
-                sting_touching_mobs(m, w, events);
-            }
+        S::Pufferfish => {
+            sting_touching_mobs(m, w, events);
         }
         S::Dolphin => {
             // Dolphin.tick: moisture out of water, hop on land.

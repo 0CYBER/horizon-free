@@ -2,3 +2,5 @@ horizon-client-lib mobs::ai::no_ai_species_tests::a_no_ai_bee_runs_down_its_stay
 horizon-client-lib mobs::ai::no_ai_species_tests::a_no_ai_wandering_trader_is_discarded_when_its_despawn_delay_runs_out lib daily resources
 horizon-client-lib mobs::ai::no_ai_species_tests::a_no_ai_camel_runs_down_its_dash_clock lib daily resources
 horizon-client-lib mobs::ai::no_ai_species_tests::a_no_ai_guardian_flops_on_land lib daily resources
+horizon-client-lib mobs::ai::no_ai_species_tests::a_fish_on_land_flops_and_moves_upward_in_the_same_tick lib daily resources
+horizon-client-lib mobs::ai::no_ai_species_tests::a_no_ai_fish_flops_on_land lib daily resources
