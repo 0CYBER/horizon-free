@@ -233,6 +233,7 @@ fn goal_name(m: &Mob, name: &str) -> String {
         "FollowParent" => "FollowParentGoal",
         "MeleeAttack" => match m.species() {
             Species::Zombie | Species::Husk | Species::ZombieVillager => "ZombieAttackGoal",
+            Species::PolarBear => "PolarBearMeleeAttackGoal",
             _ => "MeleeAttackGoal",
         },
         "MoveThroughVillage" => "MoveThroughVillageGoal",

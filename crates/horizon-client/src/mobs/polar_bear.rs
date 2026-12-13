@@ -165,10 +165,11 @@ pub fn stand_box_scale(m: &Mob) -> f32 {
     }
 }
 
-/// `PolarBear.tick`: the stand animation, the warning sound's delay and
-/// `NeutralMob.updatePersistentAnger`.
+/// `PolarBear.tick`'s server half: the warning sound's delay and
+/// `NeutralMob.updatePersistentAnger`. The stand animation (`client_tick`)
+/// runs only where `level().isClientSide()`: a server's bear keeps its resting
+/// box and eye height while it rears up, so it looks at its target from there.
 pub fn ai_step(m: &mut Mob, w: &MobWorld) {
-    client_tick(m);
     if m.extra.counter > 0 {
         m.extra.counter -= 1;
     }
