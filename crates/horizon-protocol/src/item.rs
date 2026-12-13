@@ -717,8 +717,9 @@ impl Component {
                 kept().for_each(|h| w.varint(h));
             }
             Self::Stacks(stacks) => {
-                w.varint(stacks.len() as i32);
-                stacks.iter().for_each(|s| Template::write(s, w));
+                let sent: Vec<_> = stacks.iter().filter(|s| sendable_template(s)).collect();
+                w.varint(sent.len() as i32);
+                sent.into_iter().for_each(|s| Template::write(s, w));
             }
             Self::Fireworks { flight, explosions } => {
                 w.varint(*flight);
@@ -1246,9 +1247,16 @@ fn value_down(kind: i32, quirks: ids::Quirks, pinned: &[u8]) -> Result<Vec<u8>> 
             w.varint(n as i32);
             for _ in 0..n {
                 let slot = r.bool()?;
-                w.bool(slot);
-                if slot {
-                    Template::write(&read_pinned(&mut r)?, &mut w);
+                let stack = if slot {
+                    Some(read_pinned(&mut r)?)
+                } else {
+                    None
+                };
+                // A stack the older side lacks leaves its slot empty.
+                let stack = stack.filter(sendable_template);
+                w.bool(stack.is_some());
+                if let Some(s) = &stack {
+                    Template::write(s, &mut w);
                 }
             }
         }
@@ -1436,6 +1444,16 @@ impl Codec<Stack> for Template {
         w.varint(ids::item(s.item));
         w.varint(s.count);
         write_patch(s, w);
+    }
+}
+
+/// Whether a template is written for the side it is written for: an item that side lacks has no empty
+/// form (a slot has one), so the list or slot holding it leaves the stack out. Where a count comes first
+/// (`write_slot`) the empty stack is written as before.
+fn sendable_template(s: &Stack) -> bool {
+    match ids::active() {
+        Some((old, ids::Way::Down)) => old.quirks.count_first_templates || ids::item(s.item) >= 0,
+        _ => true,
     }
 }
 
@@ -1823,6 +1841,18 @@ mod tests {
         let mut w = Writer::new();
         HashedSlot::write(&hashed, &mut w);
         assert_eq!(w.data, [0]);
+    }
+
+    #[test]
+    fn stacks_the_older_side_lacks_are_left_out_of_a_bundle() {
+        use crate::adapter::{ServerVersion, ids::Way};
+        let _down = ids::renumbering(ServerVersion::V26_1.ids().unwrap(), Way::Down);
+        // Pinned 26 is sulfur, which 26.1 has no id for; pinned 1 is stone, which it has as 1.
+        let stacks = Component::Stacks(vec![Stack::new(26, 1), Stack::new(1, 2)]);
+        let mut w = Writer::new();
+        stacks.write(component::BUNDLE_CONTENTS, &mut w);
+        // The count of the stacks left, then stone as an ItemStackTemplate: item, count, no components.
+        assert_eq!(w.data, [1, 1, 2, 0, 0]);
     }
     use crate::text::literal;
 
