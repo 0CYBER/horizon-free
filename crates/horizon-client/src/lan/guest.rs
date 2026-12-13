@@ -460,6 +460,10 @@ pub struct Guest {
     pub far_cursor: usize,
     /// First far column waiting for a read slot or its result.
     pub far_retry: Option<usize>,
+    /// A far column was turned away at encode time by the shared body budget: the next far
+    /// scan starts at the cursor and leaves `far_retry` for the scan after, so a rejected
+    /// column cannot starve the columns behind it.
+    pub far_retry_deferred: bool,
     /// PlayerChunkSender: batches sent but not yet acknowledged, how many
     /// may be (1 until the client's first acknowledgement, then 10), the
     /// rate the client asks for and the chunks the next batch may hold.
@@ -969,6 +973,7 @@ impl Guest {
             far_queue: Vec::new(),
             far_cursor: 0,
             far_retry: None,
+            far_retry_deferred: false,
             unacknowledged: 0,
             max_unacknowledged: 1,
             chunks_per_tick: 9.0,

@@ -3458,6 +3458,15 @@ impl Hub {
                                 &protos,
                                 true,
                             ) else {
+                                // The shared per-pass body budget filled after selection (it
+                                // caps every body that is not a static shared one). Keep the
+                                // nearest waiting column as the retry, but let the next scan
+                                // advance past it first so a rejected column cannot starve
+                                // the columns behind it.
+                                self.guests.update(i, |g| {
+                                    g.far_retry = Some(g.far_retry.map_or(idx, |old| old.min(idx)));
+                                    g.far_retry_deferred = true;
+                                });
                                 continue;
                             };
                             body
@@ -3644,6 +3653,7 @@ impl Hub {
             }
             g.far_cursor = 0;
             g.far_retry = None;
+            g.far_retry_deferred = false;
             requeue(&mut g.chunk_queue, &g.sent_chunks, (cx, cz), r);
             if reach > r {
                 requeue_ring(&mut g.far_queue, &g.sent_chunks, (cx, cz), r, reach);
@@ -3703,6 +3713,16 @@ impl Hub {
             include_far: self.far.is_some(),
         };
         let mut terrain = self.terrain.as_mut();
+        let mut terrain_ready = |c: &Chunk| {
+            rules.as_ref().is_none_or(|rules| {
+                terrain
+                    .as_deref_mut()
+                    .unwrap()
+                    .resident
+                    .get(&encode, rules, (c.x, c.z))
+                    .is_some()
+            })
+        };
         let near: Vec<_> = g
             .chunk_queue
             .iter()
@@ -3714,16 +3734,7 @@ impl Hub {
             } else {
                 usize::MAX
             })
-            .filter(|(_, c)| {
-                rules.as_ref().is_none_or(|rules| {
-                    terrain
-                        .as_deref_mut()
-                        .unwrap()
-                        .resident
-                        .get(&encode, rules, (c.x, c.z))
-                        .is_some()
-                })
-            })
+            .filter(|(_, c)| terrain_ready(c))
             .take(near_take)
             .collect();
         let mut far = Vec::new();
@@ -3738,7 +3749,15 @@ impl Hub {
             // Offsets from the retry point keep both ranges disjoint across a wrap.
             let start = g.far_retry.unwrap_or(g.far_cursor) % len.max(1);
             let forward = (g.far_cursor + len - start) % len.max(1);
-            let revisit = forward.min(super::far::LOOKS / 2);
+            // A column turned away at encode time sits behind the cursor; scanning from the
+            // cursor this pass (and retrying it next pass) keeps one slot from selecting it
+            // ahead of every later column on every pass. The skipped offsets below keep it
+            // as the retry.
+            let revisit = if g.far_retry_deferred {
+                0
+            } else {
+                forward.min(super::far::LOOKS / 2)
+            };
             let mut next = 0;
             for offset in (0..revisit).chain(forward..len).take(super::far::LOOKS) {
                 if left == 0 {
@@ -3756,8 +3775,15 @@ impl Hub {
                 let column = match world.chunks.get(&(x, z)) {
                     // Far columns carry all their own saved light layers. They need no
                     // neighbour views, including at the edge of the level's loading buffer.
-                    Some(c) if c.lit => Column::Level(c),
-                    Some(_) if rules.is_some() => continue,
+                    Some(c) if c.lit && terrain_ready(c) => Column::Level(c),
+                    // A protected resident column may still need light or a worker's
+                    // filtered body. Keep its place just like a pending disk read.
+                    Some(_) if rules.is_some() => {
+                        if len > super::far::LOOKS {
+                            retry.get_or_insert(idx);
+                        }
+                        continue;
+                    }
                     _ => match if let Some(rules) = &rules {
                         ring.saved_for_view(x, z, rules, world)
                     } else {
@@ -3788,6 +3814,9 @@ impl Hub {
         self.guests.update(i, |g| {
             g.far_cursor = cursor;
             g.far_retry = retry;
+            // This scan took the deferred turn, if any; an encode rejection in
+            // `update_chunks` sets it again for the next one.
+            g.far_retry_deferred = false;
             if burst {
                 g.batch_quota = g.batch_quota.max(near.len() as f32);
             }
@@ -6023,6 +6052,7 @@ impl Hub {
             g.chunk_queue.clear();
             g.far_queue.clear();
             g.far_retry = None;
+            g.far_retry_deferred = false;
             g.viewed.forget_views();
             g.entity_id
         });
@@ -6061,6 +6091,7 @@ impl Hub {
             g.chunk_queue.clear();
             g.far_queue.clear();
             g.far_retry = None;
+            g.far_retry_deferred = false;
             g.tracker.clear();
         });
         self.resend_teleport(i, None);
