@@ -1641,6 +1641,7 @@ fn saved_far_surface_reads_builds_and_water_without_gameplay_chunks() {
         approximate: false,
         generated: Arc::new(crate::lod::cache::DiskCache::new(dir.join("far"), 1)),
         bake: None,
+        seen: 0,
     };
     use crate::streaming::LodSampler;
     sampler.request_detail(&[(-2, 3)], [-32, 48]);

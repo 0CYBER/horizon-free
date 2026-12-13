@@ -438,8 +438,9 @@ with it: players looking at the same land cost one sample, even when they ask wh
 `horizon-lod-memory-mb` under `[properties]` sets the 32. A full pass of one player's 256 chunks is about 3,500
 tiles and 46 MB, so a player who joins after another has finished finds the memory holding only the far end of it;
 a server that wants the next player served from memory raises it past that (64 holds a pass: the CPU it
-saves is about a second a player, since a tile the memory has dropped is cheap, below). A tile in memory shows the
-saved chunks as they were when it was sampled, until the memory pushes it out.
+saves is about a second a player, since a tile the memory has dropped is cheap, below). A chunk saved again drops the tiles made from it, so a build shows in far terrain once its chunk is saved: a
+changed chunk that stays loaded is saved about 10 seconds after its last save (vanilla's eager chunk saving), so
+far terrain lags the world by about that much; it reads saves, not the live chunks the ticks are changing.
 Most of what a tile costs is the world generator, whose samples the server keeps on disk in each level's
 folder (`dimensions/<namespace>/<level>/horizon_lod/`, the folder single player keeps its far terrain in too): a
 restarted server answers from there, and so does a tile the memory has dropped, at a seventh of the CPU of a new

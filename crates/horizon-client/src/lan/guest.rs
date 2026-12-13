@@ -3140,7 +3140,7 @@ mod tests {
             .encode()
         };
         let now = std::time::Instant::now();
-        seat.settle([0.0; 3], "minecraft:overworld", None);
+        seat.settle([0.0; 3], "minecraft:overworld", None, None);
         seat.request(&far_off(1), now);
         assert_eq!(tap.0.lock().unwrap().len(), 1);
         guest.send(&play::Clientbound::Respawn(play::Respawn {
@@ -3164,7 +3164,7 @@ mod tests {
             1,
             "judged against the old level"
         );
-        seat.settle([0.0; 3], "minecraft:the_nether", None);
+        seat.settle([0.0; 3], "minecraft:the_nether", None, None);
         assert_eq!(tap.0.lock().unwrap().len(), 2);
         // Any other packet leaves it settled.
         guest.send(&play::Clientbound::SetTime(play::SetTime {

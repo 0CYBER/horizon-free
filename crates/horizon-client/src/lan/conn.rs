@@ -5625,7 +5625,7 @@ mod tests {
         let tap = Arc::new(Tap::default());
         let seat = service.front().seat(1, tap.clone());
         // A level with no far terrain, so that a request is refused on the spot.
-        seat.settle([0.0; 3], "minecraft:overworld", None);
+        seat.settle([0.0; 3], "minecraft:overworld", None, None);
         let mut c = PlayConn {
             payload_sender: PlayerSender::disabled(),
             payload_transport: Transport::empty(),

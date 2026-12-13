@@ -18,6 +18,8 @@ pub(super) struct Outstanding {
     done: Condvar,
     /// What the folder's writes make stale: the portal blocks a search read from saved chunks.
     portals: saved_portals::SavedPortals,
+    /// And far terrain made from saved chunks (`far_lod`).
+    pub(super) far: super::far_changes::FarChanges,
     /// Whether the drain of the writes queued so far already had its final
     /// save-palette-stats line, so polling [`SaveDir::writes_finished`] at no
     /// outstanding writes prints it once, not on every poll. Starts set:
@@ -33,6 +35,7 @@ impl Default for Outstanding {
             error: Mutex::new(None),
             done: Condvar::new(),
             portals: saved_portals::SavedPortals::default(),
+            far: Default::default(),
             final_reported: std::sync::atomic::AtomicBool::new(true),
         }
     }
@@ -85,6 +88,9 @@ impl SaveDir {
         self.outstanding
             .portals
             .written(folder, batch.iter().map(|(key, _, _)| *key));
+        if folder == Folder::Region {
+            self.far_saved(batch.iter().map(|(key, _, _)| *key));
+        }
         Ok((folder, batch))
     }
     pub(super) fn submit(&self, (folder, batch): WriteBatch) -> Result<()> {
