@@ -414,3 +414,57 @@ impl EntityRules for Boat {
 }
 horizon_client::impl_joined!(Boat);
 horizon_mod_runtime::impl_attachment_lifetime!(Boat);
+
+/// `AbstractBoat.clampRotation` for a non-mob passenger (the player): wraps
+/// the yaw offset with `Mth.wrapDegrees`, clamps to `[-105, 105]`, updates
+/// `yaw` in vanilla's left-associative `(yRot + targetDelta) - delta` order,
+/// and returns `targetDelta - delta` for `yRotO`.
+pub fn clamp_rider_yaw(yaw: &mut f32, boat_yaw: f32) -> f32 {
+    let delta = horizon_client::camera::wrap_degrees(*yaw - boat_yaw);
+    let target_delta = delta.clamp(-105.0, 105.0);
+    *yaw = (*yaw + target_delta) - delta;
+    target_delta - delta
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_rider_yaw;
+
+    #[test]
+    fn clamp_rider_yaw_matches_vanilla_f32_rounding() {
+        // Expected f32 bit patterns from vanilla AbstractBoat.clampRotation:
+        //   delta = Mth.wrapDegrees(yRot - boatYRot)
+        //   targetDelta = Mth.clamp(delta, -105.0F, 105.0F)
+        //   yRot = (yRot + targetDelta) - delta
+        //   return targetDelta - delta
+        let cases: &[(f32, f32, u32, u32)] = &[
+            // Just past +105°: (yaw + g) - f rounds in [128, 256) to 0x42d1ffff,
+            // whereas yaw + (g - f) gives 105.0 (0x42d20000) and rem_euclid gives 0x42d20001.
+            (105.0001_f32, 0.0_f32, 0x42d1_ffff, 0xb8d0_0000),
+            // Mth.wrapDegrees avoids the +180/-180 precision loss of rem_euclid.
+            (120.3_f32, 0.1_f32, 0x42d2_3333, 0xc173_3338),
+            // Inside [-105°, 105°] with |yaw| << |delta|: g - f == 0, yet
+            // (yaw + g) - f still drops low mantissa bits of yaw as vanilla does.
+            (0.0001_f32, -100.0_f32, 0x38d0_0000, 0x0000_0000),
+            // Exact +180° wraps to -180° in Mth.wrapDegrees, clamping toward -105°.
+            (180.0_f32, 0.0_f32, 0x437f_0000, 0x4296_0000),
+        ];
+
+        for &(initial_yaw, boat_yaw, expected_yaw_bits, expected_delta_bits) in cases {
+            let mut yaw = initial_yaw;
+            let y_delta = clamp_rider_yaw(&mut yaw, boat_yaw);
+            assert_eq!(
+                yaw.to_bits(),
+                expected_yaw_bits,
+                "yaw mismatch for initial={initial_yaw} boat={boat_yaw}: got {yaw} (0x{:08x})",
+                yaw.to_bits()
+            );
+            assert_eq!(
+                y_delta.to_bits(),
+                expected_delta_bits,
+                "y_delta mismatch for initial={initial_yaw} boat={boat_yaw}: got {y_delta} (0x{:08x})",
+                y_delta.to_bits()
+            );
+        }
+    }
+}
