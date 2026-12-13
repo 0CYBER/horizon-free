@@ -194,6 +194,40 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A record the NBT writer refuses (nested past its depth bound) is
+    /// reported, and the valid chunks of its batch are still written.
+    #[test]
+    fn a_record_that_cannot_be_encoded_does_not_drop_its_batch() {
+        let (dir, save) = save_dir("unencodable");
+        let (good, bad, other) = ((3, 5), (4, 5), (5, 5));
+        let mut deep = Tag::compound([("bottom", Tag::Int(1))]);
+        for _ in 0..Limits::saved().max_depth {
+            deep = Tag::compound([("nested", deep)]);
+        }
+        let bad_record = Record::Tag(Arc::new(NamedTag {
+            name: "".into(),
+            tag: Tag::compound([
+                ("DataVersion", Tag::Int(DATA_VERSION)),
+                ("xPos", Tag::Int(bad.0)),
+                ("zPos", Tag::Int(bad.1)),
+                ("version", Tag::Int(1)),
+                ("block_entities", Tag::List(vec![deep])),
+            ]),
+        }));
+        let batch = [
+            (good, &record(good, 1)),
+            (bad, &bad_record),
+            (other, &record(other, 1)),
+        ];
+        let result = write_region_records(&save.root, &save.regions, "region", None, &batch);
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("4,5"), "{message}");
+        assert_eq!(far(&save, good), Some((3, 5, 1)));
+        assert_eq!(far(&save, other), Some((5, 5, 1)));
+        assert_eq!(far(&save, bad), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// #6386: each far read opened the region file, and so read its 8 KiB
     /// header again, for a record that is about as long.
     #[cfg(target_os = "linux")]

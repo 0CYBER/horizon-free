@@ -5034,6 +5034,82 @@ fn write_old_record(save: &SaveDir, folder: &str, tag: Tag) {
     super::write_region_records(&save.root, cache, folder, None, &[((0, 0), &record)]).unwrap();
 }
 
+/// A batch of the synchronous save holding a record the NBT writer refuses: the chunks that
+/// were written get their points of interest saved too, the one that was not does not, and the
+/// original encoding error is returned.
+#[test]
+fn a_failed_record_leaves_the_written_chunks_with_their_poi() {
+    let dir = std::env::temp_dir().join(format!("horizon-poi-batch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
+    let chunk_tag = |(x, z): (i32, i32), extra: Option<Tag>| {
+        let mut fields = vec![
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("xPos", Tag::Int(x)),
+            ("zPos", Tag::Int(z)),
+            ("yPos", Tag::Int(0)),
+            ("Status", string("minecraft:full")),
+            ("sections", Tag::List(Vec::new())),
+        ];
+        fields.extend(extra.map(|deep| ("block_entities", Tag::List(vec![deep]))));
+        NamedTag {
+            name: "".into(),
+            tag: Tag::compound(fields),
+        }
+    };
+    let mut deep = Tag::compound([("bottom", Tag::Int(1))]);
+    for _ in 0..Limits::saved().max_depth {
+        deep = Tag::compound([("nested", deep)]);
+    }
+    let (good, bad, other) = ((3, 5), (4, 5), (5, 5));
+    let records = vec![
+        (good, Some(chunk_tag(good, None))),
+        (bad, Some(chunk_tag(bad, Some(deep)))),
+        (other, Some(chunk_tag(other, None))),
+    ];
+    let mut poi_for = Vec::new();
+    let error = save
+        .write_chunks_and_poi(records, |keys| {
+            poi_for = keys.to_vec();
+            let poi = keys
+                .iter()
+                .map(|&(x, z)| {
+                    let tag = Tag::compound([
+                        ("DataVersion", Tag::Int(DATA_VERSION)),
+                        ("Sections", Tag::Compound(Default::default())),
+                    ]);
+                    (
+                        (x, z),
+                        Some(NamedTag {
+                            name: "".into(),
+                            tag,
+                        }),
+                    )
+                })
+                .collect();
+            save.write_records("poi", poi, true)
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("4,5"), "{error}");
+    assert_eq!(poi_for, [good, other]);
+    // The writer keeps only the snapshot of the chunk it could not write.
+    let pending: Vec<_> = save.pending.lock().unwrap().keys().copied().collect();
+    assert_eq!(pending, [(Folder::Region, bad.0, bad.1)]);
+    // A fresh folder reads the disk only: the failed chunk's snapshot stays
+    // readable in `save`.
+    let on_disk = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
+    for (key, written) in [(good, true), (bad, false), (other, true)] {
+        assert_eq!(
+            on_disk.read_record("region", key.0, key.1).is_some(),
+            written
+        );
+        assert_eq!(on_disk.read_record("poi", key.0, key.1).is_some(), written);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn older_records_of_a_current_world_upgrade_as_they_are_read() {
     let world = std::env::temp_dir().join(format!("horizon-lazy-dv-{}", std::process::id()));
