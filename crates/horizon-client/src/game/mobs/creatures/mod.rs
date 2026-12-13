@@ -4008,6 +4008,29 @@ impl Game<'_> {
         }
     }
     fn apply_setup(&mut self, id: u32, setup: &SpawnSetup) {
+        // `EvokerSummonSpellGoal.performSpellCasting` (Evoker.java:256,269-271):
+        // each summoned vex joins its summoner's scoreboard team, when the
+        // summoner has one, before the vex enters the level. `owner_mob` is
+        // that summoner; like a conversion's team transfer
+        // (`transfer_conversion_identity`), the team is read here, where the
+        // scoreboard lives, because the mob tick that emitted the spawn has
+        // no scoreboard of its own.
+        let summon_team = setup.owner_mob.and_then(|owner| {
+            if !self.mobs.iter().any(|m| m.id == owner && m.id != id)
+                || !self.mobs.iter().any(|m| m.id == id)
+            {
+                return None;
+            }
+            self.load_scoreboard();
+            let owner_name = horizon_client::save::uuid_text(self.uuid_for(owner));
+            let team = self
+                .score
+                .board
+                .players_team(&owner_name)
+                .map(|t| t.name.clone())?;
+            let vex_name = horizon_client::save::uuid_text(self.uuid_for(id));
+            Some((vex_name, team))
+        });
         let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) else {
             return;
         };
@@ -4038,6 +4061,9 @@ impl Game<'_> {
         }
         if let Some(life) = setup.life {
             m.extra.egg_time = life;
+        }
+        if let Some((vex_name, team)) = &summon_team {
+            self.score.board.add_to_team(vex_name, team);
         }
     }
     /// `Animal.finalizeSpawnChildFromBreeding`'s single experience orb, drawn
@@ -9857,6 +9883,64 @@ mod tests {
                 "the dead parent leaves the team"
             );
         });
+    }
+
+    /// `EvokerSummonSpellGoal.performSpellCasting`: a summoned vex joins its
+    /// summoner's scoreboard team (`addPlayerToTeam` when the summoner's
+    /// team is non-null), and a teamless summoner's vex joins none.
+    #[test]
+    #[ignore = "daily"]
+    fn a_summoned_vex_joins_its_summoners_team() {
+        use horizon_client::{
+            mobs::{Mob, MobEvent, SpawnSetup, Species},
+            save::uuid_text,
+        };
+        use horizon_core::geometry::Vec3;
+
+        for teamed in [true, false] {
+            super::super::native_entity_refs::tests::with_game(|game| {
+                let kind = game
+                    .res
+                    .mob_types()
+                    .get("minecraft:evoker")
+                    .unwrap()
+                    .clone();
+                game.mobs.push(Mob::new(100, kind, Vec3::new(0.5, 64.0, 0.5), 0.0));
+                game.next_entity = 100;
+                game.load_scoreboard();
+                if teamed {
+                    game.score.board.add_team("red");
+                    let evoker_name = uuid_text(game.uuid_for(100));
+                    game.score.board.add_to_team(&evoker_name, "red");
+                }
+                game.handle_mob_events(vec![MobEvent::SpawnKind {
+                    kind: "minecraft:vex".into(),
+                    at: [0.5, 65.0, 0.5],
+                    setup: SpawnSetup {
+                        owner_mob: Some(100),
+                        home: Some([0, 65, 0]),
+                        life: Some(600),
+                        ..Default::default()
+                    },
+                }])
+                .unwrap();
+                let vex = game
+                    .mobs
+                    .iter()
+                    .find(|m| m.species() == Species::Vex)
+                    .expect("the summon spawned a vex");
+                assert_eq!(vex.extra.counter2, 100, "the summoner owns the vex");
+                let vex_name = uuid_text(game.uuid_for(vex.id));
+                assert_eq!(
+                    game.score
+                        .board
+                        .players_team(&vex_name)
+                        .map(|t| t.name.as_str()),
+                    teamed.then_some("red"),
+                    "a teamed summoner's vex shares its team; a teamless one's has none"
+                );
+            });
+        }
     }
 
     #[test]

@@ -1,0 +1,2 @@
+# A summoned vex joins its summoner's scoreboard team; the summon needs the prepared vanilla resources.
+horizon-client game::creatures::tests::a_summoned_vex_joins_its_summoners_team lib daily resources
