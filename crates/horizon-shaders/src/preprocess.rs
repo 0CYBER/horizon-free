@@ -59,6 +59,24 @@ pub struct Preprocessed {
 }
 
 impl Preprocessed {
+    /// Why the code/origin lines disagree, if they do: `code` lines and `lines` origins are
+    /// parallel, one per line, and a stage whose counts drift would map its errors onto the
+    /// wrong authored lines. An empty stage (no code and no origins, as for a file that could
+    /// not be read) has no lines to disagree about.
+    pub(crate) fn line_error(&self) -> Option<String> {
+        let code_lines = if self.code.is_empty() && self.lines.is_empty() {
+            0
+        } else {
+            self.code.split('\n').count()
+        };
+        (self.lines.len() != code_lines).then(|| {
+            format!(
+                "its code has {code_lines} lines but {} line origins",
+                self.lines.len()
+            )
+        })
+    }
+
     /// `file:line` of an output line (from 0), for messages.
     pub fn locate(&self, line: usize) -> String {
         let o = self.lines.get(line).copied().unwrap_or_default();
@@ -89,6 +107,14 @@ pub fn preprocess(pack: &Pack, path: &str, macros: &Macros) -> Preprocessed {
         });
     }
     run.out.code = run.code.join("\n");
+    // `emit` pushes a code line and its origin together, so the counts agree by construction;
+    // say so loudly if a future edit breaks that, rather than mapping errors to wrong lines.
+    if let Some(message) = run.out.line_error() {
+        run.out.diagnostics.push(Diagnostic {
+            origin: Origin::default(),
+            message: format!("internal error: the preprocessed stage {message}"),
+        });
+    }
     run.out
 }
 
@@ -490,6 +516,29 @@ mod tests {
         assert_eq!(file_slot(0), Some(0));
         assert_eq!(file_slot(usize::from(u16::MAX)), Some(u16::MAX));
         assert_eq!(file_slot(usize::from(u16::MAX) + 1), None);
+    }
+
+    /// Code and origins are parallel: drift either way is named, never silently absorbed.
+    #[test]
+    fn mismatched_code_and_origin_counts_are_named() {
+        let stage = |code: &str, origins: usize| Preprocessed {
+            code: code.to_owned(),
+            lines: vec![Origin::default(); origins],
+            ..Default::default()
+        };
+        assert_eq!(stage("float a;\nfloat b;", 2).line_error(), None);
+        assert_eq!(stage("", 0).line_error(), None);
+        for (code, origins, shown) in [
+            ("float a;\nfloat b;", 1, "has 2 lines but 1 line origins"),
+            ("float a;\nfloat b;", 3, "has 2 lines but 3 line origins"),
+            ("float a;", 0, "has 1 lines but 0 line origins"),
+        ] {
+            let message = stage(code, origins).line_error().expect("drift named");
+            assert!(message.contains(shown), "{message}");
+        }
+        // The preprocessor's own output always agrees.
+        let p = run(&[("program/final.fsh", "float a;\nfloat b;\n")]);
+        assert_eq!(p.line_error(), None, "{:?}", p.diagnostics);
     }
 
     #[test]

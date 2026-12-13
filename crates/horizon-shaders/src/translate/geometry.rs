@@ -236,6 +236,18 @@ fn combine(
             message,
         }]
     };
+    // Combining extends each stage's origins line by line: a stage whose code and origins
+    // already disagree would shift every later line's authored place. Refuse it where it
+    // stands instead of padding or truncating the origins to fit.
+    for (stage, name) in [(vertex, "vertex"), (geometry, "geometry")] {
+        if let Some(message) = stage.line_error() {
+            return Err(vec![Error {
+                file: stage.files.first().cloned().unwrap_or_default(),
+                line: stage.lines.first().map_or(1, |o| o.line),
+                message: format!("the {name} stage {message}"),
+            }]);
+        }
+    }
     // Interface blocks first become plain varyings (`interface_blocks`), the vertex stage's
     // `out` block and the geometry stage's `in` array alike: what follows reads declarations
     // of one type each. The geometry stage's input blocks read as `hz_in_<block>_<member>`,
@@ -254,8 +266,13 @@ fn combine(
     let mut max_vertices = None;
     let mut gs_text: Vec<String> = gs_tokens.iter().map(|t| t.to_string()).collect();
     for s in &gs {
+        // An interface block flattening could not take apart (its instance is used whole, or
+        // a member is itself a block) still has braces: leave it exactly as authored, so the
+        // compiler's error for it points at the pack's lines, not at a declaration we made up
+        // from its misread members at line 0.
+        let block = contains_brace(&gs_tokens, s.range.clone());
         match &s.kind {
-            Kind::Interface("in", vars) => {
+            Kind::Interface("in", vars) if !block => {
                 // The input primitive is a triangle: `in vec3 v[]` has three elements.
                 let vars: Vec<(String, String)> = vars
                     .iter()
@@ -273,7 +290,7 @@ fn combine(
                 blank(&mut gs_text, s.range.clone());
                 gs_text[s.range.start] = decls + &gs_text[s.range.start];
             }
-            Kind::Interface("out", vars) => gs_outs.extend(vars.iter().cloned()),
+            Kind::Interface("out", vars) if !block => gs_outs.extend(vars.iter().cloned()),
             Kind::Layout(storage) => {
                 if *storage == "out" {
                     let words: Vec<&str> = gs_tokens[s.range.clone()]
@@ -315,14 +332,16 @@ fn combine(
     let mut vs_attributes: Vec<(String, String)> = Vec::new();
     let mut vs_text: Vec<String> = vs_tokens.iter().map(|t| t.to_string()).collect();
     for s in &vs {
+        // As in the geometry stage: an unflattened block with braces stays as authored.
+        let block = contains_brace(&vs_tokens, s.range.clone());
         match &s.kind {
             Kind::Defines(names) => defined.extend(names.iter().cloned()),
-            Kind::Interface("out" | "varying", vars) => {
+            Kind::Interface("out" | "varying", vars) if !block => {
                 // Declared again, renamed, in our head.
                 vs_outs.extend(vars.iter().cloned());
                 blank(&mut vs_text, s.range.clone());
             }
-            Kind::Interface("in" | "attribute", vars) => {
+            Kind::Interface("in" | "attribute", vars) if !block => {
                 vs_attributes.extend(vars.iter().cloned());
                 strip_storage(&mut vs_text, &vs_tokens, s.range.clone());
             }
@@ -488,7 +507,14 @@ fn combine(
     }));
     ours(&mut code, &mut out.lines, &main);
     out.code = code.trim_end_matches('\n').to_owned();
-    out.lines.truncate(out.code.split('\n').count());
+    // The segments above are built to keep every line: ours adds one origin per line it
+    // writes, and each stage segment keeps its lines. A disagreement is a bug in this
+    // folding, not a cue to trim or pad the origins until they fit.
+    if let Some(message) = out.line_error() {
+        return Err(error(format!(
+            "combining the stages failed internally: {message}"
+        )));
+    }
     // A strip of n vertices is n - 2 triangles: at most `max_vertices - 2`, whichever of the
     // stage's paths runs, and no more than its loops when each draws one strip of three
     // (`emission_loops`). An instance past the triangles the stage emits would draw nothing and
@@ -678,13 +704,16 @@ fn once(text: &mut [String], tokens: &[&str]) {
             }
         }
         let Some(close) = close else { continue };
+        // The arguments stay where they were written, new lines and all; the copy made here
+        // must not add lines of its own, or every later line's origin shifts.
         let read = if t.starts_with("imageAtomic") && args.len() >= 2 {
             format!("imageLoad({}, {}).x", args[0], args[1])
         } else if t.starts_with("atomic") && !args.is_empty() {
             format!("({})", args[0])
         } else {
             continue;
-        };
+        }
+        .replace('\n', " ");
         text[i] = format!("(hz_primary ? {t}");
         text[close] = format!(") : {read})");
     }
@@ -696,6 +725,11 @@ fn split_type(ty: &str) -> (&str, &str) {
         Some(at) => (&ty[..at], &ty[at..]),
         None => (ty, ""),
     }
+}
+
+/// Whether a statement's tokens contain a `{`: an interface block, not a plain varying.
+fn contains_brace(tokens: &[&str], range: std::ops::Range<usize>) -> bool {
+    tokens[range].contains(&"{")
 }
 
 /// Blanks a statement, keeping its new lines.
@@ -731,11 +765,9 @@ fn strip_storage(text: &mut [String], tokens: &[&str], range: std::ops::Range<us
                     | "invariant"
             )
         {
-            text[i] = if tokens[i].contains('\n') {
-                "\n".into()
-            } else {
-                " ".into()
-            };
+            // Every line break of the removed text stays, however many a layout spanned.
+            let kept: String = tokens[i].chars().filter(|&c| c == '\n').collect();
+            text[i] = if kept.is_empty() { " ".into() } else { kept };
         }
     }
 }
@@ -746,19 +778,8 @@ mod tests {
     use crate::pack::tests::zip;
     use crate::{Macros, Pack, preprocess};
 
-    /// `vsh`, `gsh` and `fsh` (a pack's shadow program) folded and translated.
-    fn fold(vsh: &str, gsh: &str, fsh: &str) -> Result<(Program, u32), Vec<Error>> {
-        let pack = Pack::from_zip_bytes(
-            "P.zip",
-            zip(&[
-                ("shaders/shadow.vsh", vsh),
-                ("shaders/shadow.gsh", gsh),
-                ("shaders/shadow.fsh", fsh),
-            ]),
-        )
-        .unwrap();
-        let pp = |file: &str| preprocess(&pack, file, &Macros::standard());
-        let inputs = GeometryInputs {
+    fn inputs() -> GeometryInputs {
+        GeometryInputs {
             inputs: GbuffersInputs {
                 declarations: "layout(set = 3, binding = 1) readonly buffer HzVertices { uint hz_vertices[]; };\n\
                                layout(location = 0) in vec3 hz_v_pos;"
@@ -770,13 +791,134 @@ mod tests {
                    hz_vertices[hz_vertex_index * 3u + 1u], hz_vertices[hz_vertex_index * 3u + 2u]));\n"
                 .into(),
             index: "uint(@)".into(),
-        };
-        translate_geometry(
-            &pp("shadow.vsh"),
-            &pp("shadow.gsh"),
-            &pp("shadow.fsh"),
-            &inputs,
+        }
+    }
+
+    /// The preprocessed `vsh`, `gsh` and `fsh` of one pack.
+    fn stages(vsh: &str, gsh: &str, fsh: &str) -> (Preprocessed, Preprocessed, Preprocessed) {
+        let pack = Pack::from_zip_bytes(
+            "P.zip",
+            zip(&[
+                ("shaders/shadow.vsh", vsh),
+                ("shaders/shadow.gsh", gsh),
+                ("shaders/shadow.fsh", fsh),
+            ]),
         )
+        .unwrap();
+        let pp = |file: &str| preprocess(&pack, file, &Macros::standard());
+        (pp("shadow.vsh"), pp("shadow.gsh"), pp("shadow.fsh"))
+    }
+
+    /// `vsh`, `gsh` and `fsh` (a pack's shadow program) folded and translated.
+    fn fold(vsh: &str, gsh: &str, fsh: &str) -> Result<(Program, u32), Vec<Error>> {
+        let (vertex, geometry, fragment) = stages(vsh, gsh, fsh);
+        translate_geometry(&vertex, &geometry, &fragment, &inputs())
+    }
+
+    /// A stage whose origins do not count its code lines is refused at the combining
+    /// boundary, in either direction, instead of being padded or truncated to fit.
+    #[test]
+    fn mismatched_stage_origins_are_rejected_not_fitted() {
+        let (vertex, geometry, fragment) = stages(
+            "#version 430\nout vec3 vPos;\n\
+             void main() { vPos = gl_Vertex.xyz; gl_Position = ftransform(); }\n",
+            "#version 430\nlayout(triangles) in;\nlayout(triangle_strip, max_vertices = 3) out;\n\
+             in vec3 vPos[];\nout vec4 gColor;\n\
+             void main() { for (int i = 0; i < 3; i++) { gColor = vec4(vPos[i], 1.0); \\\n                 gl_Position = gl_in[i].gl_Position; EmitVertex(); } EndPrimitive(); }\n",
+            "#version 430\nin vec4 gColor;\nvoid main() { gl_FragData[0] = gColor; }\n",
+        );
+        let mut short = geometry.clone();
+        short.lines.pop();
+        let errors = translate_geometry(&vertex, &short, &fragment, &inputs())
+            .err()
+            .expect("a missing geometry origin is refused");
+        assert!(
+            errors.iter().any(|e| e.file == "shadow.gsh"
+                && e.line != 0
+                && e.message.contains("geometry stage")
+                && e.message.contains("lines")),
+            "{errors:?}"
+        );
+        let mut long = vertex.clone();
+        long.lines.push(crate::Origin::default());
+        let errors = translate_geometry(&long, &geometry, &fragment, &inputs())
+            .err()
+            .expect("an extra vertex origin is refused");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("vertex stage") && e.message.contains("lines")),
+            "{errors:?}"
+        );
+    }
+
+    /// Valid folding keeps code and origins in lockstep, including where a rewrite copies
+    /// an argument that spans lines or strips a layout that spans a blank line, and each
+    /// stage's lines still locate to their authored files and lines.
+    #[test]
+    fn combined_origins_match_code_lines() {
+        let (vertex, geometry, _fragment) = stages(
+            "#version 430\nlayout(location =\n\n    0) in vec3 vPos;\nout vec3 vCol;\n\
+             void main() { vCol = vPos; gl_Position = ftransform(); }\n",
+            "#version 430\nlayout(triangles) in;\nlayout(triangle_strip, max_vertices = 3) out;\n\
+             in vec3 vCol[];\nout vec4 gColor;\nuniform int counter;\nvoid main() {\n\
+             int n = atomicAdd(\n    counter, 1);\n\
+             for (int i = 0; i < 3; i++) { gColor = vec4(vCol[i], float(n)); \\\n                 gl_Position = gl_in[i].gl_Position; EmitVertex(); } EndPrimitive(); }\n",
+            "#version 430\nin vec4 gColor;\nvoid main() { gl_FragData[0] = gColor; }\n",
+        );
+        let (combined, _) = combine(&vertex, &geometry, &inputs()).unwrap();
+        assert_eq!(combined.line_error(), None, "drifted combined stage");
+        let located = |needle: &str| {
+            let at = combined
+                .code
+                .lines()
+                .position(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("`{needle}` in:\n{}", combined.code));
+            combined.locate(at)
+        };
+        assert_eq!(located("atomicAdd"), "shadow.gsh:8");
+        assert_eq!(located("vec3 vPos;"), "shadow.vsh:4");
+    }
+
+    /// An interface block that flattening cannot take apart (here its instance is passed
+    /// whole to a function) stays in the combined stage exactly as authored, at its
+    /// authored lines, instead of being blanked and re-emitted as broken declarations.
+    #[test]
+    fn unflattened_interface_blocks_stay_as_authored() {
+        let (vertex, geometry, fragment) = stages(
+            "#version 430\nout VertexData {\n    vec4 color;\n} vOut;\n\
+             void main() { vOut.color = gl_Color; gl_Position = ftransform(); }\n",
+            "#version 430\nlayout(triangles) in;\nlayout(triangle_strip, max_vertices = 3) out;\n\
+             in VertexData {\n    vec4 color;\n} vIn[];\nout vec4 gColor;\n\
+             float take_color(VertexData v) { return v.color.x; }\n\
+             void main() { for (int i = 0; i < 3; i++) { gColor = vec4(take_color(vIn[i])); \\\n                 gl_Position = gl_in[i].gl_Position; EmitVertex(); } EndPrimitive(); }\n",
+            "#version 430\nin vec4 gColor;\nvoid main() { gl_FragData[0] = gColor; }\n",
+        );
+        let (combined, _) = combine(&vertex, &geometry, &inputs()).unwrap();
+        assert!(
+            combined.code.contains("in VertexData {"),
+            "the block as authored:\n{}",
+            combined.code
+        );
+        assert!(combined.code.contains("} vIn[];"), "{}", combined.code);
+        let at = combined
+            .code
+            .lines()
+            .position(|l| l.contains("in VertexData"))
+            .expect("the block line");
+        assert_eq!(combined.locate(at), "shadow.gsh:4");
+        assert_eq!(combined.line_error(), None);
+        // And downstream, the failure is diagnosed at the authored block, never at line 0.
+        let errors = translate_geometry(&vertex, &geometry, &fragment, &inputs())
+            .err()
+            .expect("the untouched block is diagnosed downstream");
+        // The block's type is named again in `take_color`'s parameter, at authored line 8:
+        // that is where the compiler's complaint lands.
+        assert!(
+            errors.iter().any(|e| e.file == "shadow.gsh" && e.line == 8),
+            "{errors:?}"
+        );
+        assert!(!errors.iter().any(|e| e.line == 0), "{errors:?}");
     }
 
     #[test]

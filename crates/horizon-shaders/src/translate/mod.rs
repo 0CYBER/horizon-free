@@ -288,6 +288,8 @@ const GBUFFERS_MATRICES: &str = "    hz_ModelViewMatrix = gbufferModelView;\n   
      hz_TextureMatrix = mat4[8](mat4(1.0), hz_light, hz_light, mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n";
 
 /// `pp` with `declaration` after its leading directives (`#version`, `#extension`...).
+/// The declaration's own lines get default origins at the insertion point, so the code
+/// and origin lines stay parallel and later lines keep their authored places.
 fn with_declaration(pp: &Preprocessed, declaration: &str) -> Preprocessed {
     let mut at = 0;
     for line in pp.code.split_inclusive('\n') {
@@ -298,7 +300,17 @@ fn with_declaration(pp: &Preprocessed, declaration: &str) -> Preprocessed {
         at += line.len();
     }
     let code = format!("{}{declaration}\n{}", &pp.code[..at], &pp.code[at..]);
-    Preprocessed { code, ..pp.clone() }
+    let mut lines = pp.lines.clone();
+    let at_line = pp.code[..at].matches('\n').count().min(lines.len());
+    lines.splice(
+        at_line..at_line,
+        std::iter::repeat_n(crate::Origin::default(), declaration.split('\n').count()),
+    );
+    Preprocessed {
+        code,
+        lines,
+        ..pp.clone()
+    }
 }
 
 /// Whether `code` names `name` (a whole identifier).
@@ -1711,6 +1723,24 @@ mod tests {
         let p = item_program("gbuffers_hand", longer, "currentRenderedItemId2", &hand)
             .unwrap_or_else(|e| panic!("{e:?}"));
         assert!(!p.interface.draw);
+    }
+
+    /// A declaration inserted into a stage brings its own (default) origins with it, so
+    /// the pack's lines after it keep pointing at their authored lines.
+    #[test]
+    fn declarations_inserted_into_a_stage_keep_origin_parity() {
+        let pp = Preprocessed {
+            code: "#version 430\n\nfloat a;\nfloat b;".into(),
+            lines: (1..=4)
+                .map(|line| crate::Origin { file: 0, line })
+                .collect(),
+            files: vec!["stage.fsh".into()],
+            ..Default::default()
+        };
+        let out = with_declaration(&pp, "uniform float x;\nuniform float y;");
+        assert_eq!(out.line_error(), None, "{:?}", out.code);
+        assert_eq!(out.locate(4), "stage.fsh:3");
+        assert_eq!(out.locate(5), "stage.fsh:4");
     }
 
     #[test]
