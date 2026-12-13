@@ -77,12 +77,27 @@ fn virtual_interface(name: &str) -> bool {
 /// LAN), shared IPv4 (Tailscale's 100.64/10, CGNAT), other IPv4, one global
 /// IPv6. No link-local or unique-local; loopback on request.
 pub fn interface_addresses(loopback: bool) -> Vec<IpAddr> {
+    select_interface_addresses(
+        if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|i| {
+                let ip = i.ip();
+                (i.name, ip)
+            }),
+        loopback,
+    )
+}
+
+fn select_interface_addresses<I: IntoIterator<Item = (String, IpAddr)>>(
+    addrs: I,
+    loopback: bool,
+) -> Vec<IpAddr> {
     let mut found: Vec<(u8, IpAddr)> = Vec::new();
-    for i in if_addrs::get_if_addrs().unwrap_or_default() {
-        if virtual_interface(&i.name) {
+    for (name, ip) in addrs {
+        if virtual_interface(&name) {
             continue;
         }
-        let ip = i.ip();
         let rank = match ip {
             IpAddr::V4(v4) if v4.is_loopback() => {
                 if loopback {
@@ -105,6 +120,15 @@ pub fn interface_addresses(loopback: bool) -> Vec<IpAddr> {
         if !found.iter().any(|(_, a)| *a == ip) {
             found.push((rank, ip));
         }
+    }
+    // Loopback was asked for but enumeration found none (e.g. sandboxed
+    // without AF_NETLINK): 127.0.0.1 exists regardless, at lo's rank.
+    if loopback
+        && !found
+            .iter()
+            .any(|(_, a)| matches!(a, IpAddr::V4(v4) if v4.is_loopback()))
+    {
+        found.push((6, IpAddr::V4(Ipv4Addr::LOCALHOST)));
     }
     found.sort_by_key(|(r, _)| *r);
     // One global IPv6 address is enough (temporary addresses multiply
@@ -411,5 +435,59 @@ mod tests {
     fn interface_addresses_skip_loopback_unless_asked() {
         assert!(interface_addresses(false).iter().all(|a| !a.is_loopback()));
         assert!(interface_addresses(true).contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)));
+    }
+
+    #[test]
+    fn select_interface_addresses_guarantees_loopback_when_asked() {
+        let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        assert_eq!(
+            select_interface_addresses(std::iter::empty(), true),
+            [localhost]
+        );
+        assert!(select_interface_addresses(std::iter::empty(), false).is_empty());
+
+        let addrs = |list: &[(&str, &str)]| {
+            list.iter()
+                .map(|(n, a)| ((*n).to_string(), a.parse().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        // Rank order (private, shared, IPv6, loopback), one per /24 and one
+        // IPv6, virtual interfaces skipped--with or without loopback.
+        let real = addrs(&[
+            ("lo", "127.0.0.1"),
+            ("en0", "192.168.1.20"),
+            ("docker0", "192.168.2.5"),
+            ("en0", "192.168.1.21"),
+            ("tailscale0", "100.72.51.8"),
+            ("en0", "2001:4860:4860::8888"),
+            ("en0", "2001:4860:4860::8844"),
+            ("lo", "127.0.0.1"),
+        ]);
+        let lan: Vec<IpAddr> = ["192.168.1.20", "100.72.51.8", "2001:4860:4860::8888"]
+            .iter()
+            .map(|a| a.parse().unwrap())
+            .collect();
+        assert_eq!(
+            select_interface_addresses(real.clone(), true),
+            [lan.clone(), vec![localhost]].concat()
+        );
+        assert_eq!(select_interface_addresses(real, false), lan);
+        // No lo enumerated: loopback is still offered, last, when asked.
+        let no_lo = addrs(&[("en0", "192.168.1.20"), ("tailscale0", "100.72.51.8")]);
+        assert_eq!(
+            select_interface_addresses(no_lo.clone(), true),
+            [
+                "192.168.1.20".parse().unwrap(),
+                "100.72.51.8".parse().unwrap(),
+                localhost
+            ]
+        );
+        assert_eq!(
+            select_interface_addresses(no_lo, false),
+            [
+                "192.168.1.20".parse::<IpAddr>().unwrap(),
+                "100.72.51.8".parse::<IpAddr>().unwrap()
+            ]
+        );
     }
 }
