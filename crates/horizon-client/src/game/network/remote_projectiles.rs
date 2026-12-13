@@ -648,10 +648,7 @@ impl Game<'_> {
         }
         for (index, _, value) in values {
             if let Some(t) = self.tnts.iter_mut().find(|t| t.id == id) {
-                // PrimedTnt.DATA_FUSE_ID.
-                if let (8, Value::Int(fuse)) = (index, value) {
-                    t.fuse = *fuse;
-                }
+                super::tnt_sync::apply_tnt_data(t, *index, value, self.pack.assets.registry);
             } else if let Some(i) = self.falling.iter().position(|f| f.id == id) {
                 // FallingBlockEntity.DATA_START_POS (the model's seed).
                 if let (8, Value::Pos(p)) = (index, value) {
@@ -1362,7 +1359,9 @@ mod tests {
         assert_eq!(drawn(&list[3]), None);
         assert_eq!(list[3].item_sprite(), Some("item/ender_pearl"));
         assert_eq!(
-            list[3].thrown_stack().map(|s| (s.item.to_string(), s.count)),
+            list[3]
+                .thrown_stack()
+                .map(|s| (s.item.to_string(), s.count)),
             Some(("minecraft:ender_pearl".into(), 1))
         );
     }
