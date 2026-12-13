@@ -1,12 +1,14 @@
 //! The performance overlay (Horizon's Overlay setting): frames per second,
 //! frame, CPU, GPU and wait times, and a graph of recent frame times.
 use crate::{
+    gfx::NotDrawn,
     graphics::Overlay,
     hud::{HudAtlas, HudBatch, HudGlyphScratch, rgba},
 };
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 const HISTORY: usize = 160;
 const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
@@ -44,6 +46,61 @@ impl<const N: usize> std::fmt::Write for StackStr<N> {
     }
 }
 
+/// When the last frame reached the screen, for timing the counters that describe
+/// presented frames. A redraw pass that draws nothing (the swapchain gave it no
+/// image) must not advance this clock, so short refusals fold into the next
+/// presented frame's interval instead of timing that frame from the last empty
+/// pass. A `Suspended`/`Occluded` refusal (a minimized or covered window, for
+/// arbitrarily long) instead makes the first restored frame report `None`: the
+/// clock advances past the gap without recording it as a frame time. Simulation
+/// keeps its own per-pass delta; this clock is only for the frame-time/FPS
+/// counters.
+#[derive(Clone, Copy, Debug)]
+pub struct PresentedClock {
+    last_presented: Instant,
+    /// A `Suspended`/`Occluded` pass was refused since the last presented frame.
+    suspended: bool,
+}
+impl PresentedClock {
+    pub fn new(start: Instant) -> Self {
+        Self {
+            last_presented: start,
+            suspended: false,
+        }
+    }
+    fn elapsed_at(&self, now: Instant) -> Duration {
+        now.duration_since(self.last_presented)
+    }
+    /// A pass presented nothing: remember a `Suspended`/`Occluded` refusal (any
+    /// other reason, or none where the renderer could not say, folds into the
+    /// next presented frame's interval).
+    pub fn on_skipped(&mut self, why: Option<NotDrawn>) {
+        if matches!(why, Some(NotDrawn::Suspended | NotDrawn::Occluded)) {
+            self.suspended = true;
+        }
+    }
+    /// A pass presented a frame at `now`: advances the clock and returns the
+    /// interval since the last presented frame to record for it — `None` when
+    /// that interval spans a `Suspended`/`Occluded` refusal, so the gap is not
+    /// recorded as a frame time. `export_step` is the synthetic frame step
+    /// while exporting, reported instead of the wall interval.
+    pub fn on_presented(
+        &mut self,
+        now: Instant,
+        export_step: Option<Duration>,
+    ) -> Option<Duration> {
+        let elapsed = self.elapsed_at(now);
+        self.last_presented = now;
+        let suspended = self.suspended;
+        self.suspended = false;
+        match export_step {
+            Some(step) => Some(step),
+            None if suspended => None,
+            None => Some(elapsed),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct FrameGraph {
     /// Frame, CPU, GPU and wait milliseconds of recent frames, oldest first.
@@ -53,9 +110,13 @@ pub struct FrameGraph {
     pub dynamic_scale: Option<u32>,
 }
 impl FrameGraph {
-    /// One frame's times. `wait_ms`: the render thread blocked on the GPU or the display
-    /// (acquiring, presenting, the submit thread), in the frame but in neither the CPU's time
-    /// nor the GPU's.
+    /// One presented frame's times. `wait_ms`: the render thread blocked on the GPU or the
+    /// display (acquiring, presenting, the submit thread), in the frame but in neither the
+    /// CPU's time nor the GPU's. GPU timestamps arrive asynchronously, a frame or more
+    /// behind the frame that submits them, so a pass with no fresh sample (`gpu_ms: None`)
+    /// repeats the last known GPU time instead of reporting 0; `frame_ms` is the interval
+    /// since the last presented frame, so the held value is never paired with the tiny
+    /// interval of an empty pass.
     pub fn record(&mut self, frame_ms: f32, cpu_ms: f32, gpu_ms: Option<f32>, wait_ms: f32) {
         let gpu = gpu_ms.unwrap_or_else(|| self.frames.back().map_or(0.0, |f| f.2));
         if self.frames.len() == HISTORY {
@@ -208,5 +269,54 @@ impl FrameGraph {
                 rgba(255, 255, 255, 90),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(start: Instant, ms: u64) -> Instant {
+        start + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn short_refusals_fold_into_the_next_presented_frame() {
+        let start = Instant::now();
+        let mut clock = PresentedClock::new(start);
+        let shown = |clock: &mut PresentedClock, ms: u64| clock.on_presented(at(start, ms), None);
+        assert_eq!(shown(&mut clock, 16), Some(Duration::from_millis(16)));
+        // Swapchain refusals present nothing and leave the clock where it was.
+        clock.on_skipped(Some(NotDrawn::Outdated));
+        clock.on_skipped(Some(NotDrawn::AcquireTimeout));
+        clock.on_skipped(None);
+        // The next shown frame is timed from the last shown one (32 ms to 48 ms),
+        // not from a refused pass in between.
+        assert_eq!(shown(&mut clock, 48), Some(Duration::from_millis(32)));
+        // While exporting, the synthetic step is reported instead of the interval.
+        clock.on_skipped(Some(NotDrawn::Lost));
+        assert_eq!(
+            clock.on_presented(at(start, 64), Some(Duration::from_millis(33))),
+            Some(Duration::from_millis(33))
+        );
+        assert_eq!(shown(&mut clock, 80), Some(Duration::from_millis(16)));
+    }
+
+    #[test]
+    fn a_suspended_or_occluded_gap_is_not_recorded_as_a_frame_time() {
+        let start = Instant::now();
+        let mut clock = PresentedClock::new(start);
+        let shown = |clock: &mut PresentedClock, ms: u64| clock.on_presented(at(start, ms), None);
+        assert_eq!(shown(&mut clock, 16), Some(Duration::from_millis(16)));
+        // Minimized for a minute: the first restored frame records nothing …
+        clock.on_skipped(Some(NotDrawn::Suspended));
+        assert_eq!(shown(&mut clock, 60_016), None);
+        // … the clock still advanced, so the next frame measures cleanly.
+        assert_eq!(shown(&mut clock, 60_032), Some(Duration::from_millis(16)));
+        // An occluded window in between behaves the same way.
+        clock.on_skipped(Some(NotDrawn::Occluded));
+        clock.on_skipped(Some(NotDrawn::AcquireTimeout));
+        assert_eq!(shown(&mut clock, 120_032), None);
+        assert_eq!(shown(&mut clock, 120_048), Some(Duration::from_millis(16)));
     }
 }

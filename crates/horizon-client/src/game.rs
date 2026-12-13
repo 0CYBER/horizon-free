@@ -1238,6 +1238,10 @@ struct Game<'a> {
     /// `SpectatorGui`: the menu a spectator opens with the hotbar keys.
     spectator_gui: horizon_client::spectator_menu::SpectatorGui,
     previous: Instant,
+    /// Start of the last presented frame: the frame-time/FPS counters time from
+    /// it, so redraw passes that draw nothing fold into the next shown frame.
+    /// `previous` above stays per-pass for the simulation delta.
+    last_presented: horizon_client::perf_overlay::PresentedClock,
     /// FramerateLimitTracker.latestInputTime.
     last_input: Instant,
     /// Controllers (Horizon's own).
@@ -11278,6 +11282,10 @@ impl Game<'_> {
                     self.sync_ime();
                     let now = Instant::now();
                     horizon_threads::work::tick_start();
+                    // The simulation delta: every pass advances `previous`, so ticking,
+                    // camera and animations see the whole wall time even when a pass
+                    // draws nothing. The counters below time presented frames instead
+                    // (`last_presented`, advanced only where a frame was drawn).
                     let wall = now.duration_since(self.previous);
                     self.previous = now;
                     if self.export_held() {
@@ -11373,6 +11381,22 @@ impl Game<'_> {
                     if !exporting || rendered {
                         self.native_frame_end()?;
                     }
+                    // Time since the last presented frame, for the counters timed below:
+                    // a pass that presented nothing (`rendered == false`) leaves the
+                    // clock alone, so short swapchain refusals fold into the next shown
+                    // frame instead of resetting its interval. After a `Suspended` or
+                    // `Occluded` refusal (minimized or covered window), `on_presented`
+                    // reports `None` for the first restored frame, so the whole gap is
+                    // never recorded as one huge frame time; exported frames keep their
+                    // synthetic step.
+                    let presented_elapsed = if rendered {
+                        self.last_presented
+                            .on_presented(now, exporting.then_some(elapsed))
+                    } else {
+                        let refused = self.renderer.as_ref().and_then(|r| r.not_drawn());
+                        self.last_presented.on_skipped(refused);
+                        None
+                    };
                     // The frame's spans, taken every frame they are recorded so they never
                     // pile up: the slow-frame line's.
                     let frame_spans = if horizon_client::spans::recording_here() {
@@ -11387,38 +11411,45 @@ impl Game<'_> {
                         if rendered {
                             let ms = |d: Duration| d.as_secs_f32() * 1000.0;
                             perf_times = Some((ms(cpu), r.gpu_times.last().copied()));
-                            self.frame_graph.record(
-                                ms(elapsed),
-                                ms(cpu),
-                                r.gpu_times.last().copied(),
-                                ms(r.last_wait),
-                            );
+                            if let Some(presented) = presented_elapsed {
+                                self.frame_graph.record(
+                                    ms(presented),
+                                    ms(cpu),
+                                    r.gpu_times.last().copied(),
+                                    ms(r.last_wait),
+                                );
+                            }
                             if let Some(&gpu) = r.gpu_times.last() {
                                 self.gpu_utilization =
                                     f64::from(gpu) * 100.0 / f64::from(ms(cpu).max(0.001));
                             }
                             let settled =
                                 self.screen == Screen::Playing && !self.streaming.terrain_loading();
-                            if !exporting {
+                            if !exporting && let Some(presented) = presented_elapsed {
                                 frame_autotune::observe(
                                     &self.settings.horizon,
                                     settled,
                                     (&mut self.gpu_culling_auto, &mut self.dynamic_resolution),
                                     &mut self.frame_graph,
                                     r,
-                                    (ms(cpu), ms(elapsed)),
+                                    (ms(cpu), ms(presented)),
                                 );
                             }
-                            self.frame_stats.record_cpu(ms(cpu));
-                            let render = r.last_encode;
-                            self.frame_stats.record_phases([
-                                ms(updated - now),
-                                ms(ticked - updated),
-                                ms(ticked.elapsed().saturating_sub(r.last_wait + render)),
-                                ms(render),
-                            ]);
-                            self.frame_stats
-                                .record_block_entities(r.static_block_entity_frame_stats());
+                            // The frame's CPU, phase and block-entity series align with its
+                            // frame time below, so they are recorded with it — all skipped
+                            // together for the first frame after a Suspended/Occluded gap.
+                            if presented_elapsed.is_some() {
+                                self.frame_stats.record_cpu(ms(cpu));
+                                let render = r.last_encode;
+                                self.frame_stats.record_phases([
+                                    ms(updated - now),
+                                    ms(ticked - updated),
+                                    ms(ticked.elapsed().saturating_sub(r.last_wait + render)),
+                                    ms(render),
+                                ]);
+                                self.frame_stats
+                                    .record_block_entities(r.static_block_entity_frame_stats());
+                            }
                         }
                         self.frame_stats.record_gpu(&r.gpu_times);
                         r.gpu_times.clear();
@@ -11488,19 +11519,25 @@ impl Game<'_> {
                         log::warn!("Horizon: couldn't save the world icon: {error}");
                     }
                     if rendered {
-                        self.frame_stats.record(elapsed.as_secs_f32() * 1000.0);
-                        if let Some((cpu, gpu)) = perf_times {
-                            self.record_perf_frame(
-                                elapsed.as_secs_f32() * 1000.0,
-                                cpu,
-                                gpu,
-                                &frame_spans,
-                            );
+                        if let Some(presented) = presented_elapsed {
+                            self.frame_stats.record(presented.as_secs_f32() * 1000.0);
+                            if let Some((cpu, gpu)) = perf_times {
+                                self.record_perf_frame(
+                                    presented.as_secs_f32() * 1000.0,
+                                    cpu,
+                                    gpu,
+                                    &frame_spans,
+                                );
+                            }
                         }
                         if horizon_threads::alloc_count::ON {
                             self.record_frame_allocs();
                         }
-                        self.debug_charts.frame_times.log(elapsed.as_nanos() as i64);
+                        if let Some(presented) = presented_elapsed {
+                            self.debug_charts
+                                .frame_times
+                                .log(presented.as_nanos() as i64);
+                        }
                         if self.frames == 0 {
                             // The launcher times Play to this line (launcher/src/perf.rs).
                             log::info!(
@@ -11515,8 +11552,10 @@ impl Game<'_> {
                             && self.screen == Screen::Playing
                             && self.player.is_some()
                         {
-                            self.perf
-                                .frame(elapsed.as_secs_f32() * 1000.0, &frame_spans);
+                            if let Some(presented) = presented_elapsed {
+                                self.perf
+                                    .frame(presented.as_secs_f32() * 1000.0, &frame_spans);
+                            }
                             if startup::filling() {
                                 let mut fill: Vec<(&'static str, usize)> =
                                     self.streaming.stages().to_vec();
@@ -11825,6 +11864,7 @@ impl<'a> Game<'a> {
             started: now,
             spectator_gui: Default::default(),
             previous: now,
+            last_presented: horizon_client::perf_overlay::PresentedClock::new(now),
             last_input: now,
             pad: Default::default(),
             input_source: play_input::input_source(role),
