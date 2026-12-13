@@ -155,7 +155,7 @@ impl Game<'_> {
             // features do not enable (`ItemStack.isItemEnabled`) is neither
             // dropped nor cleared — the item stays cooking in its slot, as
             // in the no-result case above.
-            if !self.campfire_result_enabled(&result) {
+            if !self.item_enabled(&result) {
                 if let Some(BlockEntity::Campfire(c)) = self.world.block_entities.get_mut(&pos)
                     && c.items[slot].is_none()
                 {
@@ -177,22 +177,6 @@ impl Game<'_> {
         }
         self.sleep_idle_campfire(pos, true);
         Ok(())
-    }
-
-    /// `ItemStack.isItemEnabled(level.enabledFeatures())`: the item's
-    /// required features (vanilla's default set when it declares none) are
-    /// a subset of the level's enabled features, whose own empty list is
-    /// that same default set.
-    fn campfire_result_enabled(&self, stack: &ItemStack) -> bool {
-        let enabled = mod_api::FeatureFlags::new(self.enabled_feature_ids().clone());
-        let required: &[String] = match self.items().items.get(&stack.item) {
-            Some(info) => &info.required_features,
-            None => &[],
-        };
-        if required.is_empty() {
-            return enabled.contains("minecraft:vanilla");
-        }
-        required.iter().all(|feature| enabled.contains(feature))
     }
 
     fn sleep_idle_campfire(&mut self, pos: Pos, lit: bool) {

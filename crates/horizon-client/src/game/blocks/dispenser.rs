@@ -603,8 +603,9 @@ impl Game<'_> {
     /// `ItemStack.isItemEnabled(level.enabledFeatures())`: the item's
     /// required features (vanilla's default set when it declares none) are
     /// a subset of the level's enabled features, whose own empty list is
-    /// that same default set.
-    fn item_enabled(&self, stack: &ItemStack) -> bool {
+    /// that same default set. Shared by this dispenser's gate and the
+    /// campfire's `cookTick`.
+    pub(super) fn item_enabled(&self, stack: &ItemStack) -> bool {
         let enabled = mod_api::FeatureFlags::new(self.enabled_feature_ids().clone());
         let required: &[String] = match self.items().items.get(&stack.item) {
             Some(info) => &info.required_features,
