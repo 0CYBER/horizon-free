@@ -224,37 +224,42 @@ impl Value {
 
     /// Writes the value as the type the pack declared, at `offset` of a std140 block.
     pub fn write(&self, ty: &str, out: &mut [u8], offset: usize) {
-        let ints = matches!(ty, "int" | "bool" | "uint") || ty.starts_with(['i', 'u']);
-        let (floats, integers): ([f32; 16], [i32; 16]) = match *self {
-            Value::F(f) => (f, f.map(|v| v as i32)),
-            Value::I(i) => {
-                let mut f = [0.0; 16];
-                let mut v = [0; 16];
-                for k in 0..3 {
-                    f[k] = i[k] as f32;
-                    v[k] = i[k];
-                }
-                (f, v)
-            }
+        let count = match ty.as_bytes().last() {
+            Some(n @ b'2'..=b'4') if ty.contains("vec") => (n - b'0') as usize,
+            _ => 1,
         };
-        let count = match ty {
-            "mat4" => 16,
-            "mat3" => {
-                // std140: three columns, each padded to a vec4, from the mat4's upper left.
-                for c in 0..3 {
-                    let column: [f32; 3] = std::array::from_fn(|r| floats[c * 4 + r]);
-                    put(out, offset + c * 16, bytemuck::cast_slice(&column));
+        // Most values already have the requested representation. In particular, a float
+        // or matrix write need not convert all 16 components to integers.
+        if ty == "bool" || ty.starts_with(['i', 'u']) {
+            let mut integers = [0; 4];
+            match self {
+                Value::I(i) => integers[..3].copy_from_slice(i),
+                Value::F(f) => {
+                    for (dst, src) in integers[..count].iter_mut().zip(f) {
+                        *dst = *src as i32;
+                    }
                 }
-                return;
             }
-            t => match t.as_bytes().last() {
-                Some(n @ b'2'..=b'4') if t.contains("vec") => (n - b'0') as usize,
-                _ => 1,
-            },
-        };
-        if ints {
             put(out, offset, bytemuck::cast_slice(&integers[..count]));
+            return;
+        }
+
+        let mut converted = [0.0; 16];
+        let floats = match self {
+            Value::F(f) => f,
+            Value::I(i) => {
+                converted[..3].copy_from_slice(&i.map(|v| v as f32));
+                &converted
+            }
+        };
+        if ty == "mat3" {
+            // std140: three columns, each padded to a vec4, from the mat4's upper left.
+            for c in 0..3 {
+                let column = &floats[c * 4..c * 4 + 3];
+                put(out, offset + c * 16, bytemuck::cast_slice(column));
+            }
         } else {
+            let count = if ty == "mat4" { 16 } else { count };
             put(out, offset, bytemuck::cast_slice(&floats[..count]));
         }
     }
