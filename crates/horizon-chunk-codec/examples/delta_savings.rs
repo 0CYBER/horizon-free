@@ -57,8 +57,8 @@ fn main() -> Result<()> {
         tables: Some(&tables),
         shape,
     };
-    let full = ChunkCodec::new(context(), Codec::default())?;
-    let mut tracker = DeltaCodec::new(context(), Codec::default())?;
+    let full = ChunkCodec::new(Codec::default());
+    let mut tracker = DeltaCodec::new(Codec::default());
     let export = |chunk: &Chunk| {
         nbt::write_named(
             &save::encode_with(chunk, registry, &biomes, Some(&tables), shape),
@@ -94,7 +94,7 @@ fn main() -> Result<()> {
             if (chunk.x, chunk.z) != (pos.x, pos.z) {
                 return Err("chunk coordinates do not match region slot".into());
             }
-            let base = tracker.encode(&chunk, None)?;
+            let base = tracker.encode(&chunk, None, &context())?;
             let SaveRecord::Full(base_bytes) = &base.record else {
                 return Err("expected an initial full record".into());
             };
@@ -103,20 +103,24 @@ fn main() -> Result<()> {
             edit(&mut chunk, &assets, shape, &mut random, stone, cobble);
 
             let start = Instant::now();
-            let full_record = full.encode_chunk(&chunk, None)?;
+            let full_record = full.encode_chunk(&chunk, None, &context())?;
             let full_ns = start.elapsed().as_nanos();
             let start = Instant::now();
-            let saved = tracker.encode(&chunk, None)?;
+            let saved = tracker.encode(&chunk, None, &context())?;
             let tracked_ns = start.elapsed().as_nanos();
             let (record, kind, actual) = match &saved.record {
                 SaveRecord::Full(bytes) => {
                     fallbacks += 1;
-                    (bytes, "full", full.decode_with_delta(bytes, None)?)
+                    (
+                        bytes,
+                        "full",
+                        full.decode_with_delta(bytes, None, &context())?,
+                    )
                 }
                 SaveRecord::Delta(bytes) => (
                     bytes,
                     "delta",
-                    full.decode_with_delta(&base_bytes, Some(bytes))?,
+                    full.decode_with_delta(&base_bytes, Some(bytes), &context())?,
                 ),
             };
             if export(&chunk)? != export(&actual)? {

@@ -655,7 +655,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
-  # The cache uses Windows file handles and ACLs. Run its native tests on relevant pull requests.
+  # Exercise Windows file handles and ACLs in the cache and directory flushes in the chunk store.
   verify-windows-wasm-cache:
     name: verify (Windows Wasm cache)
     needs: verify-scope
@@ -678,6 +678,10 @@ jobs:
           toolchain: ${{ steps.rust.outputs.version }}-x86_64-pc-windows-msvc
       - name: Test the Windows Wasm module cache
         run: cargo test --locked --target x86_64-pc-windows-msvc -p horizon-mod-wasm --lib module_cache
+      - name: Test the Windows chunk store
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: "2"
+        run: cargo test --locked --target x86_64-pc-windows-msvc -p horizon-chunk-store --features test-support
   verify:
     needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-launcher, verify-test, verify-mod-api, verify-windows-wasm-cache, native-clippy]
     if: always()
@@ -710,7 +714,7 @@ jobs:
         # launcher), the merge queue. The Windows cache part is only for pull requests. Anywhere else the part was
         # never decided for (verify-scope failed, or the run was cancelled first), which fails.
         run: |
-          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, Windows Wasm cache: $WINDOWS_WASM_CACHE"
+          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE"
           [ "$SCOPE" = success ] || exit 1
           [ "$TREE" = success ] || [ "$TREE" = skipped ] || exit 1
           left_out() { [ "$EVENT" = merge_group ] || [ "$1" = false ]; }

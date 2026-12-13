@@ -21,6 +21,14 @@ const NBT_NONE: u8 = 0x23;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_ZSTD_LEVEL: i32 = 1;
 
+/// Whether a record uses the native chunk frame rather than the NBT frame.
+pub fn is_native_record(record: &[u8]) -> bool {
+    matches!(
+        record.first(),
+        Some(&NATIVE_NONE | &NATIVE_LZ4 | &NATIVE_ZSTD)
+    )
+}
+
 thread_local! {
     static ZSTD_ENCODER: RefCell<CompressContext> = RefCell::new(
         CompressContext::new(DEFAULT_ZSTD_LEVEL).expect("valid default zstd level")

@@ -2,9 +2,28 @@
 //!
 //! Stores use [`vfs::Vfs`] for all file access so tests can run the same code on
 //! the real filesystem and a simulated drive.
+//!
+//! On Windows, durable modes open directories for writing and flush the handles.
+//! A standard user may lack write access to an ancestor such as `C:\Users`.
+//! If opening an existing ancestor's parent returns `ERROR_ACCESS_DENIED` and
+//! no names in that parent are tracked as pending or unresolved, the store assumes
+//! the ancestor is already durable. This cannot establish a name left in cache by
+//! another process or an earlier run. Newly created names and the store directory's
+//! own contents must be flushed; a failure from the flush itself is always an error.
+//! As on Unix, the process tracks creations until a successful directory flush so
+//! a failed flush cannot be silently retried as if the names were already durable.
 use std::io;
 
+pub mod sector;
 pub mod vfs;
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "tests/faultkit.rs"]
+pub mod faultkit;
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "tests/testkit.rs"]
+pub mod testkit;
 
 /// Simulated filesystem for store tests. Enable `test-support` to use it from another crate.
 #[cfg(any(test, feature = "test-support"))]

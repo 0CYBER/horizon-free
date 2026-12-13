@@ -51,15 +51,13 @@ fn assets(extra: &str) -> Assets {
 }
 
 fn load_biomes(other: &str) -> Biomes {
-    let dir = std::env::temp_dir().join(format!("horizon-codec-{}-{other}", std::process::id()));
-    let path = dir.join("data/minecraft/worldgen/biome");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data/minecraft/worldgen/biome");
     fs::create_dir_all(&path).unwrap();
     for name in ["plains", other] {
         fs::write(path.join(format!("{name}.json")), "{}").unwrap();
     }
-    let biomes = Biomes::load_for_server(&ResourceRoot::directory(dir.clone())).unwrap();
-    fs::remove_dir_all(dir).unwrap();
-    biomes
+    Biomes::load_for_server(&ResourceRoot::directory(dir.path().to_path_buf())).unwrap()
 }
 
 fn context() -> BackendContext<'static> {
@@ -88,8 +86,8 @@ fn nbt_bytes(tag: &NamedTag) -> Vec<u8> {
     nbt::write_named(tag, Limits::saved()).unwrap()
 }
 
-fn full(codec: &ChunkCodec<'_>, record: &[u8]) -> Chunk {
-    match codec.decode_chunk(record).unwrap() {
+fn full(codec: &ChunkCodec, record: &[u8]) -> Chunk {
+    match codec.decode_chunk(record, &context()).unwrap() {
         BackendChunk::Chunk(chunk) => *chunk,
         BackendChunk::Tag(_) => panic!("expected a native chunk"),
     }
@@ -138,7 +136,7 @@ fn chest_chunk() -> Chunk {
 
 #[test]
 fn native_round_trip_keeps_vanilla_export() {
-    let reader = ChunkCodec::new(context(), Codec::None).unwrap();
+    let reader = ChunkCodec::new(Codec::None);
     assert_eq!(Codec::default(), Codec::Zstd { level: 1 });
     for (compressor, format) in [
         (Codec::None, 0x40),
@@ -146,7 +144,7 @@ fn native_round_trip_keeps_vanilla_export() {
         (Codec::default(), 0x42),
         (Codec::Zstd { level: 3 }, 0x42),
     ] {
-        let writer = ChunkCodec::new(context(), compressor).unwrap();
+        let writer = ChunkCodec::new(compressor);
         for lit in [false, true] {
             let mut chunk = chest_chunk();
             chunk.lit = lit;
@@ -164,7 +162,7 @@ fn native_round_trip_keeps_vanilla_export() {
             Arc::make_mut(&mut chunk.sections[2]).light = Light::Block(Box::new([0xb4; 2048]), 8);
             Arc::make_mut(&mut chunk.sections[top]).light =
                 Light::Full(Box::new(std::array::from_fn(|index| index as u8)));
-            let encoded = writer.encode_chunk(&chunk, None).unwrap();
+            let encoded = writer.encode_chunk(&chunk, None, &context()).unwrap();
             assert_eq!(encoded[0], format);
             let rest = read_tag(&encoded).unwrap();
             assert_eq!(rest.tag.get("sections"), Some(&Tag::List(Vec::new())));
@@ -211,10 +209,10 @@ fn repeated_saves_keep_revised_block_entity_nbt() {
     let original = save::chunks_with_revised_block_entities([&chunk], &store, &names)
         .pop()
         .unwrap();
-    let writer = ChunkCodec::new(context(), Codec::None).unwrap();
+    let writer = ChunkCodec::new(Codec::None);
     let expected = nbt_bytes(&export(&original));
     for _ in 0..3 {
-        let record = writer.encode_chunk(&original, None).unwrap();
+        let record = writer.encode_chunk(&original, None, &context()).unwrap();
         assert_eq!(nbt_bytes(&export(&full(&writer, &record))), expected);
     }
     let BlockEntity::Chest(items) = store.get_mut(&pos).unwrap() else {
@@ -232,7 +230,7 @@ fn repeated_saves_keep_revised_block_entity_nbt() {
         .unwrap();
     let changed = nbt_bytes(&export(&updated));
     assert_ne!(changed, expected);
-    let record = writer.encode_chunk(&updated, None).unwrap();
+    let record = writer.encode_chunk(&updated, None, &context()).unwrap();
     assert_eq!(nbt_bytes(&export(&full(&writer, &record))), changed);
 }
 
@@ -251,7 +249,7 @@ fn proto_nbt_round_trips() {
         ctx.tables,
         ctx.shape,
     );
-    let codec = ChunkCodec::new(context(), Codec::Lz4).unwrap();
+    let codec = ChunkCodec::new(Codec::Lz4);
     let expected = nbt_bytes(&tag);
     let records =
         [Codec::None, Codec::Lz4, Codec::default()].map(|codec| encode_tag(&tag, codec).unwrap());
@@ -260,7 +258,7 @@ fn proto_nbt_round_trips() {
         [0x23, 0x22, 0x20]
     );
     for record in records {
-        let BackendChunk::Tag(decoded) = codec.decode_chunk(&record).unwrap() else {
+        let BackendChunk::Tag(decoded) = codec.decode_chunk(&record, &context()).unwrap() else {
             panic!("proto chunk was returned as a full chunk");
         };
         assert_eq!(nbt_bytes(&decoded), expected);
@@ -333,8 +331,8 @@ fn truncated_compressed_frames_are_rejected() {
         (Codec::default(), NATIVE_ZSTD, NBT_ZSTD, 1),
         (Codec::Lz4, NATIVE_LZ4, NBT_LZ4, 5),
     ] {
-        let codec = ChunkCodec::new(context(), compressor).unwrap();
-        let native = codec.encode_chunk(&empty(), None).unwrap();
+        let codec = ChunkCodec::new(compressor);
+        let native = codec.encode_chunk(&empty(), None, &context()).unwrap();
         let nbt = encode_tag(&tag, compressor).unwrap();
         for (format, record) in [(native_format, native), (nbt_format, nbt)] {
             let frame_end = record.len() - size_of::<u64>();
@@ -344,7 +342,7 @@ fn truncated_compressed_frames_are_rejected() {
                 let frame_len = end - frame_start;
                 let truncated = with_checksum(record[..end].to_vec());
                 assert_eq!(checked_frame(&truncated).unwrap(), &record[..end]);
-                let Err(err) = codec.decode_chunk(&truncated) else {
+                let Err(err) = codec.decode_chunk(&truncated, &context()) else {
                     panic!("format {format:#04x} accepted frame prefix of length {frame_len}");
                 };
                 if matches!(compressor, Codec::Zstd { .. }) && frame_len >= size_of::<u32>() {
@@ -381,21 +379,26 @@ fn malformed_zstd_frames_are_rejected() {
 #[test]
 fn native_sections_keep_padding_outside_the_nether_build_height() {
     let shape = LevelShape::NETHER;
-    let codec = ChunkCodec::new(BackendContext { shape, ..context() }, Codec::None).unwrap();
+    let codec = ChunkCodec::new(Codec::None);
+    let ctx = BackendContext { shape, ..context() };
     let column = shape.column();
     let mut chunk = Chunk::with_layout(-1, 2, column);
     let top = column.sections() - 1;
     Arc::make_mut(&mut chunk.sections[0]).blocks.set(0, 1);
     Arc::make_mut(&mut chunk.sections[top]).blocks.set(4095, 3);
-    let record = codec.encode_chunk(&chunk, None).unwrap();
-    let decoded = full(&codec, &record);
+    let record = codec.encode_chunk(&chunk, None, &ctx).unwrap();
+    let decoded = codec.decode_with_delta(&record, None, &ctx).unwrap();
     assert_eq!(decoded.min_y(), column.min_y());
     assert_eq!(decoded.sections[0].blocks.get(0), 1);
     assert_eq!(decoded.sections[top].blocks.get(4095), 3);
 }
 
-fn assert_error(codec: &ChunkCodec<'_>, record: &[u8], wanted: &str) {
-    let Err(err) = codec.decode_chunk(record) else {
+fn assert_error(codec: &ChunkCodec, record: &[u8], wanted: &str) {
+    assert_context_error(codec, record, &context(), wanted);
+}
+
+fn assert_context_error(codec: &ChunkCodec, record: &[u8], ctx: &BackendContext<'_>, wanted: &str) {
+    let Err(err) = codec.decode_chunk(record, ctx) else {
         panic!("accepted {wanted}")
     };
     assert!(
@@ -411,66 +414,58 @@ fn signed(record: &mut Vec<u8>) {
 
 #[test]
 fn different_block_state_table_rejected() {
-    let codec = ChunkCodec::new(context(), Codec::None).unwrap();
-    let record = codec.encode_chunk(&empty(), None).unwrap();
+    let codec = ChunkCodec::new(Codec::None);
+    let record = codec.encode_chunk(&empty(), None, &context()).unwrap();
     let alternate = assets("minecraft:oak_log");
-    let different = ChunkCodec::new(
-        BackendContext {
-            registry: alternate.registry,
-            ..context()
-        },
-        Codec::None,
-    )
-    .unwrap();
-    assert_error(&different, &record, "block state table mismatch");
+    let different = BackendContext {
+        registry: alternate.registry,
+        tables: None,
+        ..context()
+    };
+    assert_context_error(&codec, &record, &different, "block state table mismatch");
+    let no_tables = BackendContext {
+        tables: None,
+        ..context()
+    };
+    assert!(codec.decode_chunk(&record, &no_tables).is_ok());
 }
 
 #[test]
 fn different_biome_table_rejected() {
-    let codec = ChunkCodec::new(context(), Codec::None).unwrap();
-    let record = codec.encode_chunk(&empty(), None).unwrap();
+    let codec = ChunkCodec::new(Codec::None);
+    let record = codec.encode_chunk(&empty(), None, &context()).unwrap();
     let other = load_biomes("swamp");
-    let different = ChunkCodec::new(
-        BackendContext {
-            biomes: &other,
-            ..context()
-        },
-        Codec::None,
-    )
-    .unwrap();
-    assert_error(&different, &record, "biome table mismatch");
+    let different = BackendContext {
+        biomes: &other,
+        ..context()
+    };
+    assert_context_error(&codec, &record, &different, "biome table mismatch");
 }
 
 #[test]
 fn biome_placeholder_is_not_written_with_an_unrelated_id_table() {
     let biomes = load_biomes("jungle");
-    let codec = ChunkCodec::new(
-        BackendContext {
-            biomes: &biomes,
-            ..context()
-        },
-        Codec::None,
-    )
-    .unwrap();
+    let codec = ChunkCodec::new(Codec::None);
+    let ctx = BackendContext {
+        biomes: &biomes,
+        ..context()
+    };
     let mut chunk = empty();
     let missing = biomes.saved_id("test:missing_biome");
     Arc::make_mut(&mut chunk.sections[0])
         .biomes
         .set(0, u32::from(missing));
-    assert!(codec.encode_chunk(&chunk, None).is_err());
+    assert!(codec.encode_chunk(&chunk, None, &ctx).is_err());
 }
 
 #[test]
 fn native_save_recovers_after_replacing_the_last_missing_biome() {
     let biomes = load_biomes("savanna");
-    let codec = ChunkCodec::new(
-        BackendContext {
-            biomes: &biomes,
-            ..context()
-        },
-        Codec::None,
-    )
-    .unwrap();
+    let ctx = BackendContext {
+        biomes: &biomes,
+        ..context()
+    };
+    let codec = ChunkCodec::new(Codec::None);
     let plains = u32::from(biomes.id("minecraft:plains"));
     let savanna = u32::from(biomes.id("minecraft:savanna"));
     let missing = u32::from(biomes.saved_id("test:missing_biome"));
@@ -481,8 +476,10 @@ fn native_save_recovers_after_replacing_the_last_missing_biome() {
     section.biomes.set(1, savanna);
     section.biomes.set(0, plains);
 
-    let record = codec.encode_chunk(&chunk, None).unwrap();
-    let loaded = full(&codec, &record);
+    let record = codec.encode_chunk(&chunk, None, &ctx).unwrap();
+    let BackendChunk::Chunk(loaded) = codec.decode_chunk(&record, &ctx).unwrap() else {
+        panic!("expected a native chunk");
+    };
     for cell in 0..BIOME_STRATEGY.entries() {
         let expected = if cell == 1 { savanna } else { plains };
         assert_eq!(loaded.sections[0].biomes.get(cell), expected);
@@ -510,8 +507,8 @@ fn block_hash_covers_the_prototype_registry_body() {
 
 #[test]
 fn different_fluid_table_rejected() {
-    let codec = ChunkCodec::new(context(), Codec::None).unwrap();
-    let mut record = codec.encode_chunk(&empty(), None).unwrap();
+    let codec = ChunkCodec::new(Codec::None);
+    let mut record = codec.encode_chunk(&empty(), None, &context()).unwrap();
     let names = FluidKind::ALL.map(FluidKind::name);
     let mut body = vec![names.len() as u8];
     for name in names.into_iter().rev() {
@@ -526,11 +523,11 @@ fn different_fluid_table_rejected() {
 #[test]
 fn truncated_and_bit_flipped_native_records_rejected() {
     for compressor in [Codec::None, Codec::Lz4, Codec::default()] {
-        let codec = ChunkCodec::new(context(), compressor).unwrap();
-        let record = codec.encode_chunk(&empty(), None).unwrap();
+        let codec = ChunkCodec::new(compressor);
+        let record = codec.encode_chunk(&empty(), None, &context()).unwrap();
         for end in 0..record.len() {
             assert!(
-                codec.decode_chunk(&record[..end]).is_err(),
+                codec.decode_chunk(&record[..end], &context()).is_err(),
                 "accepted prefix of length {end}"
             );
         }
@@ -539,7 +536,7 @@ fn truncated_and_bit_flipped_native_records_rejected() {
             for bit in 0..8 {
                 damaged[at] ^= 1 << bit;
                 assert!(
-                    codec.decode_chunk(&damaged).is_err(),
+                    codec.decode_chunk(&damaged, &context()).is_err(),
                     "accepted bad bit {bit} at {at}"
                 );
                 damaged[at] = record[at];
@@ -550,8 +547,8 @@ fn truncated_and_bit_flipped_native_records_rejected() {
 
 #[test]
 fn malformed_payloads_with_valid_checksum_rejected() {
-    let codec = ChunkCodec::new(context(), Codec::None).unwrap();
-    let record = codec.encode_chunk(&empty(), None).unwrap();
+    let codec = ChunkCodec::new(Codec::None);
+    let record = codec.encode_chunk(&empty(), None, &context()).unwrap();
     let tail = u32::from_le_bytes(record[23..27].try_into().unwrap()) as usize + 1;
     for (at, value, wanted) in [
         (1, 0xff, "unsupported native chunk version"),
@@ -584,9 +581,9 @@ fn saved_nbt_past_the_default_caps_round_trips() {
             ("deep".into(), deep),
         ])),
     };
-    let codec = ChunkCodec::new(context(), Codec::None).unwrap();
+    let codec = ChunkCodec::new(Codec::None);
     let record = encode_tag(&tag, Codec::None).unwrap();
-    let BackendChunk::Tag(decoded) = codec.decode_chunk(&record).unwrap() else {
+    let BackendChunk::Tag(decoded) = codec.decode_chunk(&record, &context()).unwrap() else {
         panic!("NBT record was returned as a full chunk");
     };
     assert_eq!(nbt_bytes(&decoded), nbt_bytes(&tag));
@@ -610,15 +607,15 @@ fn ticks_outside_the_chunk_are_dropped() {
         delay: 2,
         priority: TickPriority::Normal,
     });
-    let codec = ChunkCodec::new(context(), Codec::None).unwrap();
-    let record = codec.encode_chunk(&chunk, None).unwrap();
+    let codec = ChunkCodec::new(Codec::None);
+    let record = codec.encode_chunk(&chunk, None, &context()).unwrap();
     assert_eq!(nbt_bytes(&export(&full(&codec, &record))), expected);
 }
 
 #[test]
 fn rest_nbt_that_is_not_a_full_chunk_rejected() {
-    let codec = ChunkCodec::new(context(), Codec::None).unwrap();
-    let record = codec.encode_chunk(&empty(), None).unwrap();
+    let codec = ChunkCodec::new(Codec::None);
+    let record = codec.encode_chunk(&empty(), None, &context()).unwrap();
     let mut rest = read_tag(&record).unwrap();
     let old = nbt_bytes(&rest);
     let start = record.len() - 8 - old.len();

@@ -72,14 +72,16 @@ per part, side by side, each on a size that fits it:
 | `verify (launcher)` (`verify-launcher`), when `verify-scope` (`rust_changes.py --launcher`) says the change reaches it | 8 vCPU | no |
 | `verify (Rust tests)` (`verify-test`), when `verify-scope` finds a Rust change | 16 vCPU: a cold build folder compiles the workspace | yes |
 | `verify (mod API)` (`verify-mod-api`), when `verify-scope` says the change can reach the mod API: the comparison and the surface report run on pull requests only; elsewhere it builds the generator to warm its disk | 4 vCPU: the generator and the comparison use one core; only its compiles use more (8 vCPU ran at ~13%) | yes |
-| `verify (Windows Wasm cache)` (`verify-windows-wasm-cache`), on pull requests changing `crates/horizon-mod-wasm/`, workspace Cargo configuration, the Rust toolchain pin, the workflow, or the selector | GitHub's `windows-latest`, x64 MSVC | no |
+| `verify (Windows Wasm cache)` (`verify-windows-wasm-cache`), also runs chunk-store tests; on pull requests changing `crates/horizon-mod-wasm/`, `crates/horizon-chunk-store/`, workspace Cargo configuration, the Rust toolchain pin, the workflow, or the selector | GitHub's `windows-latest`, x64 MSVC | no |
 
 Only `verify` is required, and it waits for all the parts. `SELF_HOSTED_CI=all` sends the Linux parts to our checks
-runners. The Windows part runs just the `horizon-mod-wasm` `module_cache` tests on a fresh GitHub runner without a
-build cache. `verify` accepts a skipped part when `verify-scope` answers exactly `false` or the event excludes that
-part. A failed or cancelled `verify-scope` fails `verify`. The Linux build parts end with a `load probe:` line
-(`tools/ci/load_probe.sh`: cores, load, CPU and memory use, seconds) for choosing runner sizes; its `peak` is the job's
-cgroup peak, file cache included, so it reads higher than the memory the processes held.
+runners. The Windows part runs the `horizon-mod-wasm` `module_cache` tests and the `horizon-chunk-store` tests on a
+fresh GitHub runner without a build cache. The chunk-store step runs its non-ignored tests, the `power_cut_windows` checker
+tests included, with `CARGO_PROFILE_TEST_OPT_LEVEL=2` so the crash and fault campaigns fit the job's budget. `verify`
+accepts a skipped part when `verify-scope` answers exactly `false`
+or the event excludes that part. A failed or cancelled `verify-scope` fails `verify`. The Linux build parts end with a
+`load probe:` line (`tools/ci/load_probe.sh`: cores, load, CPU and memory use, seconds) for choosing runner sizes; its
+`peak` is the job's cgroup peak, file cache included, so it reads higher than the memory the processes held.
 
 The sizes came from those lines and the step times of 39 pull requests' runs on 2026-11-20. A size halved halves a
 minute's price (Blacksmith bills by vCPU, 2 vCPU and 8 GB at a time; 4 vCPU has 16 GB, 8 vCPU 32 GB), and only the

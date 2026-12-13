@@ -67,11 +67,7 @@ fn main() -> Result<()> {
         shape,
     };
     let codecs = codecs();
-    let engines = [
-        ChunkCodec::new(context(), codecs[0])?,
-        ChunkCodec::new(context(), codecs[1])?,
-        ChunkCodec::new(context(), codecs[2])?,
-    ];
+    let engines = codecs.map(ChunkCodec::new);
     let mut counts = codecs.map(|_| Counts::default());
     let mut regions = fs::read_dir(dimension.join("region"))?
         .map(|entry| entry.map(|entry| entry.path()))
@@ -106,15 +102,28 @@ fn compare_region(
     region: &mut RegionFile,
     saves: &SaveDir,
     context: &BackendContext<'_>,
-    engines: &[ChunkCodec<'_>; 3],
+    engines: &[ChunkCodec; 3],
     counts: &mut [Counts; 3],
 ) -> Result<()> {
     let positions: Vec<_> = region.chunks().map(|(pos, _)| pos).collect();
     for pos in positions {
         let source = region.read(pos)?.ok_or("listed chunk is absent")?;
-        let chunk = saves.decode_anvil_record(&source, context.registry, context.biomes)?;
+        let anvil_bytes = 1 + source.compressed.len() as u64;
+        let chunk = match saves.decode_anvil_record(&source, context.registry, context.biomes) {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                for (codec, stats) in codecs().into_iter().zip(counts.iter_mut()) {
+                    stats.anvil_bytes += anvil_bytes;
+                    stats.differences += 1;
+                    if stats.differences <= 8 {
+                        eprintln!("{codec:?} at {}, {}: {error}", pos.x, pos.z);
+                    }
+                }
+                continue;
+            }
+        };
         for ((codec, engine), stats) in codecs().into_iter().zip(engines).zip(counts.iter_mut()) {
-            stats.anvil_bytes += 1 + source.compressed.len() as u64;
+            stats.anvil_bytes += anvil_bytes;
             if chunk.is_some() {
                 stats.full += 1;
             } else {
@@ -165,7 +174,7 @@ fn resolve_dimension(
 }
 
 fn compare(
-    codec: &ChunkCodec<'_>,
+    codec: &ChunkCodec,
     compressor: Codec,
     context: &BackendContext<'_>,
     source: &ChunkRecord,
@@ -183,7 +192,7 @@ fn compare(
     };
     let (record, expected) = match original {
         Some(chunk) if (chunk.x, chunk.z) == (pos.x, pos.z) => {
-            (codec.encode_chunk(chunk, None)?, export(chunk))
+            (codec.encode_chunk(chunk, None, context)?, export(chunk))
         }
         Some(_) => return Err("chunk coordinates do not match region slot".into()),
         None => {
@@ -195,7 +204,7 @@ fn compare(
             (encode_tag(&tag, compressor)?, tag)
         }
     };
-    let actual = match codec.decode_chunk(&record)? {
+    let actual = match codec.decode_chunk(&record, context)? {
         BackendChunk::Chunk(chunk) if original.is_some() => export(&chunk),
         BackendChunk::Tag(tag) if original.is_none() => tag,
         _ => return Err("record type changed".into()),
@@ -210,39 +219,38 @@ fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use horizon_world::{DATA_VERSION, compression::Compression, registry::BlockRegistry};
 
     #[cfg(unix)]
     #[test]
     fn a_symlink_uses_its_target_dimension() {
-        let root = std::env::temp_dir().join(format!("native-roundtrip-{}", std::process::id()));
-        let dimension = root.join("DIM-1");
-        let alias = root.join("nether-copy");
+        let root = tempfile::tempdir().unwrap();
+        let dimension = root.path().join("DIM-1");
+        let alias = root.path().join("nether-copy");
         fs::create_dir_all(&dimension).unwrap();
         std::os::unix::fs::symlink(&dimension, &alias).unwrap();
-        let resolved = resolve_dimension(&alias, None);
-        fs::remove_dir_all(root).unwrap();
-        assert_eq!(resolved.unwrap().1, LevelShape::NETHER);
+        assert_eq!(
+            resolve_dimension(&alias, None).unwrap().1,
+            LevelShape::NETHER
+        );
     }
 
     #[test]
     fn an_explicit_type_overrides_the_folder_name() {
-        let root = std::env::temp_dir().join(format!("roundtrip-copy-{}", std::process::id()));
-        fs::create_dir(&root).unwrap();
-        let resolved = resolve_dimension(&root, Some(OsStr::new("the_end")));
-        fs::remove_dir(root).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let resolved = resolve_dimension(root.path(), Some(OsStr::new("the_end")));
         assert_eq!(resolved.unwrap().1, LevelShape::END);
     }
 
     #[cfg(unix)]
-    #[test]
-    fn a_full_chunk_roundtrips_without_reopening_the_region() {
-        use horizon_world::{DATA_VERSION, compression::Compression, registry::BlockRegistry};
-
-        let root = std::env::temp_dir().join(format!("roundtrip-record-{}", std::process::id()));
-        let biome_dir = root.join("data/minecraft/worldgen/biome");
+    fn scan_records(records: &[(ChunkPos, ChunkRecord)]) -> [(u64, u64); 3] {
+        let root = tempfile::tempdir().unwrap();
+        let biome_dir = root.path().join("data/minecraft/worldgen/biome");
         fs::create_dir_all(&biome_dir).unwrap();
         fs::write(biome_dir.join("plains.json"), "{}").unwrap();
-        let biomes = Biomes::load_for_server(&ResourceRoot::directory(root.clone())).unwrap();
+        let biomes =
+            Biomes::load_for_server(&ResourceRoot::directory(root.path().to_path_buf())).unwrap();
         let (registry, _) = BlockRegistry::from_facts_json_bytes(
             br#"{"states":[["minecraft:air",true,false,"",{"id":"minecraft:air"}]],"defaults":{"minecraft:air":0}}"#,
         )
@@ -255,8 +263,25 @@ mod tests {
             tables: None,
             shape,
         };
-        let saves = SaveDir::new(root.clone(), shape);
-        let path = root.join("region/r.0.0.mca");
+        let saves = SaveDir::new(root.path().to_path_buf(), shape);
+        let path = root.path().join("region/r.0.0.mca");
+        let mut writable = RegionFile::open_writable(&path, true).unwrap();
+        for (pos, record) in records {
+            writable.write(*pos, record).unwrap();
+        }
+        writable.flush().unwrap();
+        drop(writable);
+        let mut region = RegionFile::open(&path).unwrap();
+        root.close().unwrap();
+
+        let engines = codecs().map(ChunkCodec::new);
+        let mut counts = codecs().map(|_| Counts::default());
+        compare_region(&mut region, &saves, &context(), &engines, &mut counts).unwrap();
+        counts.map(|stats| (stats.full, stats.differences))
+    }
+
+    #[cfg(unix)]
+    fn full_record() -> (ChunkPos, ChunkRecord) {
         let tag = nbt::NamedTag {
             name: "".into(),
             tag: Tag::compound([
@@ -267,19 +292,24 @@ mod tests {
             ]),
         };
         let record = ChunkRecord::from_nbt(&tag, Compression::None, 0, Limits::saved()).unwrap();
-        let mut writable = RegionFile::open_writable(&path, true).unwrap();
-        writable.write(ChunkPos::new(1, 2), &record).unwrap();
-        writable.flush().unwrap();
-        drop(writable);
-        let mut region = RegionFile::open(&path).unwrap();
-        fs::remove_dir_all(root).unwrap();
+        (ChunkPos::new(1, 2), record)
+    }
 
-        let engines = codecs().map(|codec| ChunkCodec::new(context(), codec).unwrap());
-        let mut counts = codecs().map(|_| Counts::default());
-        compare_region(&mut region, &saves, &context(), &engines, &mut counts).unwrap();
-        assert_eq!(
-            counts.map(|stats| (stats.full, stats.differences)),
-            [(1, 0); 3]
-        );
+    #[cfg(unix)]
+    #[test]
+    fn a_full_chunk_roundtrips_without_reopening_the_region() {
+        assert_eq!(scan_records(&[full_record()]), [(1, 0); 3]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_undecodable_record_does_not_stop_the_scan() {
+        let bad = ChunkRecord {
+            compression: Compression::None,
+            compressed: vec![0xff],
+            timestamp: 0,
+        };
+        let records = [(ChunkPos::new(0, 0), bad), full_record()];
+        assert_eq!(scan_records(&records), [(1, 1); 3]);
     }
 }

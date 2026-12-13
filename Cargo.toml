@@ -45,6 +45,7 @@ members = [
     "crates/horizon-antidupe",
     "crates/horizon-chat-filter",
     "crates/horizon-chunk-codec",
+    "crates/horizon-chunk-native",
     # The Model Context Protocol, shared by horizon-ctl, horizon-server and the launcher.
     "crates/horizon-mcp",
     "crates/horizon-server",

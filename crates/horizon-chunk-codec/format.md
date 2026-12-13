@@ -76,6 +76,11 @@ placeholders for missing datapacks have load-order-dependent IDs and cannot be s
 a backend must retain such a chunk as NBT or refuse the save rather than drop the unknown names.
 Any table mismatch is an error. There is no implicit remap.
 
+Encode and decode calls supply the current dimension context, even before the optional save
+tables are ready. The codec caches ID-table hashes, and a tracker can reuse a durable base
+only with the same ID tables. Block entity revisions are unique across stores in one process;
+the codec's tag cache can survive a level reopening without reusing a tag from another store.
+
 ## Cumulative deltas and durability
 
 Read one full base and at most one delta. A delta cannot stand alone. After validation of

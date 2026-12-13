@@ -1,3 +1,8 @@
+mod crash_controls;
+mod fault_controls;
+
+pub(crate) use fault_controls::{Defect, reference_factory};
+
 use std::{
     io,
     path::{Path, PathBuf},
@@ -37,11 +42,14 @@ fn concurrent_durable_mkdir_waits_for_parent_sync() -> io::Result<()> {
         fn create_dir_all(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
             self.vfs.create_dir_all(dir)
         }
-        fn sync_dir(&self, dir: &Path) -> io::Result<()> {
-            if dir == self.pause_dir {
+        fn sync_dir_entry(&self, name: &Path, created: bool) -> io::Result<()> {
+            if name.parent() == Some(self.pause_dir.as_path()) {
                 self.entered.send(()).unwrap();
                 self.release.lock().unwrap().recv().unwrap();
             }
+            self.vfs.sync_dir_entry(name, created)
+        }
+        fn sync_dir(&self, dir: &Path) -> io::Result<()> {
             self.vfs.sync_dir(dir)
         }
     }
@@ -145,7 +153,7 @@ fn real_vfs_sync_checks_the_directory() -> io::Result<()> {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn review_real_vfs_rejects_directory_sync_on_a_regular_file() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("file");

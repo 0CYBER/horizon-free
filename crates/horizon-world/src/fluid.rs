@@ -107,6 +107,12 @@ pub fn mod_fluids() -> Vec<(ModFluid, &'static ModFluidType)> {
         .collect()
 }
 
+/// Inspect the registered fluid types in registration order without copying the table.
+/// The callback runs under a read lock and must not access the registry again.
+pub fn with_mod_fluid_types<T>(read: impl FnOnce(&[&'static ModFluidType]) -> T) -> T {
+    read(&mod_fluid_table())
+}
+
 /// The mod fluid whose block or source fluid is `id`.
 pub fn mod_fluid_named(id: &str) -> Option<ModFluid> {
     mod_fluid_table()

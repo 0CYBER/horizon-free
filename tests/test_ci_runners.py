@@ -910,18 +910,20 @@ class VerifyGateTests(unittest.TestCase):
                                                "MOD_API": "${{ steps.rust.outputs.mod_api }}",
                                                "WINDOWS_WASM_CACHE": "${{ steps.rust.outputs.windows_wasm_cache }}"})
 
-    def test_windows_cache_tests_run_natively_only_on_selected_pull_requests(self):
+    def test_windows_cache_and_store_tests_run_natively_only_on_selected_pull_requests(self):
         job = self.jobs[WINDOWS_WASM_JOB]
         self.assertEqual(job["needs"], "verify-scope")
         self.assertEqual(job["if"],
                          "github.event_name == 'pull_request' && needs.verify-scope.outputs.windows_wasm_cache != 'false'")
         self.assertEqual(job["runs-on"], "windows-latest")
         self.assertEqual(job["permissions"], {"contents": "read"})
-        checkout, version, toolchain, test = job["steps"]
+        checkout, version, toolchain, test, store_test = job["steps"]
         self.assertIs(checkout["with"]["persist-credentials"], False)
         self.assertIn("tools/ci/rust-version", version["run"])
         self.assertEqual(toolchain["with"]["toolchain"], "${{ steps.rust.outputs.version }}-x86_64-pc-windows-msvc")
         self.assertEqual(test["run"], "cargo test --locked --target x86_64-pc-windows-msvc -p horizon-mod-wasm --lib module_cache")
+        self.assertEqual(store_test["env"]["CARGO_PROFILE_TEST_OPT_LEVEL"], "2")
+        self.assertEqual(store_test["run"], "cargo test --locked --target x86_64-pc-windows-msvc -p horizon-chunk-store --features test-support")
 
     def test_verify_requires_the_windows_cache_result_only_on_selected_pull_requests(self):
         for event in ("push", "merge_group", "workflow_dispatch"):

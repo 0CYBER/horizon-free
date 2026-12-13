@@ -69,7 +69,7 @@ class RustChangesTests(unittest.TestCase):
         for path in [
             "crates/horizon-mod-wasm/src/module_cache_windows.rs",
             "crates/horizon-mod-wasm/src/module_cache_windows_tests.rs",
-            "crates/horizon-mod-wasm/Cargo.toml", "Cargo.toml", "Cargo.lock",
+            "crates/horizon-mod-wasm/Cargo.toml", "crates/horizon-chunk-store/src/vfs.rs", "Cargo.toml", "Cargo.lock",
             ".cargo/config.toml", "rust-toolchain.toml", "tools/ci/rust-version",
             ".github/workflows/ci.yml", "tools/ci/rust_changes.py",
         ]:

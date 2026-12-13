@@ -1,6 +1,7 @@
 use crate::{
-    Codec, NATIVE_LZ4, NATIVE_NONE, NATIVE_ZSTD, bounded, invalid, native_payload, nbt_limits,
-    parse_nbt, read_nbt_record, tables,
+    Codec, NATIVE_LZ4, NATIVE_NONE, NATIVE_ZSTD, bounded, invalid, is_native_record,
+    native_payload, nbt_limits, parse_nbt, read_nbt_record,
+    tables::{TableCache, TableHashes},
 };
 use horizon_client_lib::{
     chunk::{BIOME_STRATEGY, Chunk, Light, Section, block_strategy},
@@ -10,10 +11,14 @@ use horizon_core::{
     nbt::{self, NamedTag, Tag},
     paletted::{PalettedContainer, Strategy},
     position::BlockPos,
+    provenance,
     ticks::{SavedTick, TickPriority, TickTypeId},
 };
 use horizon_world::{DATA_VERSION, chunk::legacy_entities, worldgen::blending::BlendingData};
-use std::{io, sync::Arc};
+use std::{
+    io,
+    sync::{Arc, RwLock},
+};
 
 const VERSION: u8 = 1;
 const FLAG_LIT: u8 = 1;
@@ -22,29 +27,33 @@ const TAIL_FIELD: usize = 22;
 const MIN_TICK_BYTES: usize = 18;
 const MAX_TICKS: usize = 1 << 20;
 
-/// A codec bound to one dimension's block and biome tables and shape.
-/// Reuse it within that context; create another when any of those change.
+/// A codec for one dimension. Each call supplies its current save context.
 /// Share one codec per dimension: `encode_chunk` takes `&self`, and its block entity cache
 /// (up to 64 MiB) only saves work across saves made through the same codec.
-pub struct ChunkCodec<'a> {
-    context: BackendContext<'a>,
+pub struct ChunkCodec {
     codec: Codec,
-    blocks: (usize, u64),
-    biomes: (usize, u64),
+    tables: RwLock<TableCache>,
     block_entities: BlockEntityCache,
 }
 
-impl<'a> ChunkCodec<'a> {
-    pub fn new(context: BackendContext<'a>, codec: Codec) -> io::Result<Self> {
-        let blocks = tables::blocks(context.registry);
-        let biomes = tables::biomes(context.biomes)?;
-        Ok(Self {
-            context,
+pub(crate) struct Decoded {
+    pub chunk: Box<Chunk>,
+    pub stamp: u64,
+    pub mask: Vec<u8>,
+    pub tables: TableHashes,
+}
+
+impl ChunkCodec {
+    pub fn new(codec: Codec) -> Self {
+        Self {
             codec,
-            blocks,
-            biomes,
+            tables: RwLock::default(),
             block_entities: BlockEntityCache::default(),
-        })
+        }
+    }
+
+    pub(crate) fn tables(&self, context: &BackendContext<'_>) -> io::Result<TableHashes> {
+        TableCache::get(&self.tables, context.registry, context.biomes)
     }
 
     /// Encode a full chunk. `blending` comes from `BackendRecord::Chunk`.
@@ -52,8 +61,16 @@ impl<'a> ChunkCodec<'a> {
         &self,
         chunk: &Chunk,
         blending: Option<&BlendingData>,
+        context: &BackendContext<'_>,
     ) -> io::Result<Vec<u8>> {
-        self.encode_native(chunk, blending, fresh_stamp()?, None)
+        self.encode_native(
+            chunk,
+            blending,
+            fresh_stamp()?,
+            None,
+            context,
+            self.tables(context)?,
+        )
     }
 
     pub(crate) fn encode_native(
@@ -62,20 +79,20 @@ impl<'a> ChunkCodec<'a> {
         blending: Option<&BlendingData>,
         stamp: u64,
         mask: Option<&[u8]>,
+        context: &BackendContext<'_>,
+        tables: TableHashes,
     ) -> io::Result<Vec<u8>> {
-        let context = &self.context;
         context
             .biomes
             .ensure_saveable()
             .map_err(|err| invalid(err.to_string()))?;
-        self.check_layout(chunk.min_y() >> 4, chunk.sections.len())?;
+        check_layout(context, chunk.min_y() >> 4, chunk.sections.len())?;
         check_coords(chunk.x, chunk.z)?;
         let first =
             i16::try_from(chunk.min_y() >> 4).map_err(|_| invalid("section Y out of range"))?;
         let count = u8::try_from(chunk.sections.len()).map_err(|_| invalid("too many sections"))?;
         let states =
             u32::try_from(context.registry.len()).map_err(|_| invalid("too many block states"))?;
-        let fluids = tables::fluids();
         let flags = (u8::from(chunk.lit) * FLAG_LIT) | (u8::from(mask.is_some()) * FLAG_DELTA);
         let mut payload = vec![VERSION, flags];
         payload.extend(chunk.x.to_le_bytes());
@@ -85,7 +102,7 @@ impl<'a> ChunkCodec<'a> {
         payload.extend(0u32.to_le_bytes());
         payload.extend(first.to_le_bytes());
         payload.push(count);
-        for hash in [self.blocks.1, self.biomes.1, fluids.1] {
+        for hash in [tables.blocks.1, tables.biomes.1, tables.fluids.1] {
             payload.extend(hash.to_le_bytes());
         }
         if let Some(mask) = mask {
@@ -101,7 +118,12 @@ impl<'a> ChunkCodec<'a> {
                 block_strategy(),
                 context.registry.len(),
             )?;
-            put_container(&mut payload, &section.biomes, BIOME_STRATEGY, self.biomes.0)?;
+            put_container(
+                &mut payload,
+                &section.biomes,
+                BIOME_STRATEGY,
+                tables.biomes.0,
+            )?;
             if chunk.lit {
                 put_light(&mut payload, &section.light)?;
             }
@@ -112,18 +134,28 @@ impl<'a> ChunkCodec<'a> {
         put_ticks(
             &mut payload,
             extras.map_or(&[], |extras| &extras.block_ticks),
-            self.blocks.0,
+            tables.blocks.0,
             false,
         )?;
         put_ticks(
             &mut payload,
             extras.map_or(&[], |extras| &extras.fluid_ticks),
-            fluids.0,
+            tables.fluids.0,
             true,
         )?;
-        let tag = self
-            .block_entities
-            .encode_rest_saved(chunk, context, blending);
+        let tag = if provenance::in_disk_codec() {
+            save::encode_rest_saved(
+                chunk,
+                context.registry,
+                context.biomes,
+                context.tables,
+                context.shape,
+                blending,
+            )
+        } else {
+            self.block_entities
+                .encode_rest_saved(chunk, context, blending)
+        };
         let bytes = nbt::write_named(&tag, nbt_limits()).map_err(|err| invalid(err.to_string()))?;
         payload.extend((bytes.len() as u32).to_le_bytes());
         payload.extend(bytes);
@@ -138,53 +170,61 @@ impl<'a> ChunkCodec<'a> {
 
     /// Reads every compressor regardless of the codec selected for writing.
     /// NBT records are returned as tags for SaveDir to upgrade and dispatch.
-    pub fn decode_chunk(&self, record: &[u8]) -> io::Result<BackendChunk> {
-        if !matches!(
-            record.first(),
-            Some(&NATIVE_NONE | &NATIVE_LZ4 | &NATIVE_ZSTD)
-        ) {
+    pub fn decode_chunk(
+        &self,
+        record: &[u8],
+        context: &BackendContext<'_>,
+    ) -> io::Result<BackendChunk> {
+        if !is_native_record(record) {
             return Ok(BackendChunk::Tag(read_nbt_record(record)?));
         }
-        self.decode_with_delta(record, None)
+        self.decode_with_delta(record, None, context)
             .map(BackendChunk::Chunk)
     }
 
     /// Read a native base and its optional cumulative delta without tracking the load.
-    pub fn decode_with_delta(&self, base: &[u8], delta: Option<&[u8]>) -> io::Result<Box<Chunk>> {
-        self.decode_native(base, delta).map(|(chunk, _, _)| chunk)
+    pub fn decode_with_delta(
+        &self,
+        base: &[u8],
+        delta: Option<&[u8]>,
+        context: &BackendContext<'_>,
+    ) -> io::Result<Box<Chunk>> {
+        self.decode_native(base, delta, context)
+            .map(|decoded| decoded.chunk)
     }
 
     pub(crate) fn decode_native(
         &self,
         base: &[u8],
         delta: Option<&[u8]>,
-    ) -> io::Result<(Box<Chunk>, u64, Vec<u8>)> {
+        context: &BackendContext<'_>,
+    ) -> io::Result<Decoded> {
         let base = native_payload(base)?;
         let (header, sections, tail) = Header::split(&base)?;
         header.require_base()?;
-        self.check_layout(header.first, header.count)?;
-        let fluids = tables::fluids();
-        if header.states != self.context.registry.len() || header.hashes[0] != self.blocks.1 {
+        check_layout(context, header.first, header.count)?;
+        let tables = self.tables(context)?;
+        if header.states != context.registry.len() || header.hashes[0] != tables.blocks.1 {
             return Err(invalid("native record block state table mismatch"));
         }
-        if header.hashes[1] != self.biomes.1 {
+        if header.hashes[1] != tables.biomes.1 {
             return Err(invalid("native record biome table mismatch"));
         }
-        if header.hashes[2] != fluids.1 {
+        if header.hashes[2] != tables.fluids.1 {
             return Err(invalid("native record fluid table mismatch"));
         }
         let mut chunk = Box::new(Chunk::with_layout(
             header.x,
             header.z,
-            self.context.shape.column(),
+            context.shape.column(),
         ));
-        self.read_sections(&header, sections, &mut chunk)?;
+        read_sections(&header, sections, &mut chunk, tables.biomes.0)?;
         let delta = delta.map(native_payload).transpose()?;
         let mut mask = vec![0; header.count.div_ceil(8)];
         let mut tail = if let Some(payload) = delta.as_deref() {
             let (overlay, sections, delta_tail) = Header::split(payload)?;
             if let Some(bits) = overlay.mask_for(&header)? {
-                self.read_sections(&overlay, sections, &mut chunk)?;
+                read_sections(&overlay, sections, &mut chunk, tables.biomes.0)?;
                 mask.copy_from_slice(bits);
                 delta_tail
             } else {
@@ -196,9 +236,9 @@ impl<'a> ChunkCodec<'a> {
         // SavedTick.filterTickListForChunk drops ticks outside the chunk.
         let in_chunk =
             |tick: &SavedTick| (tick.pos.x >> 4, tick.pos.z >> 4) == (header.x, header.z);
-        let mut block_ticks = tail.ticks(self.blocks.0, false)?;
+        let mut block_ticks = tail.ticks(tables.blocks.0, false)?;
         block_ticks.retain(in_chunk);
-        let mut fluid_ticks = tail.ticks(fluids.0, true)?;
+        let mut fluid_ticks = tail.ticks(tables.fluids.0, true)?;
         fluid_ticks.retain(in_chunk);
         let rest = tail.nbt()?;
         if rest.tag.get("DataVersion") != Some(&Tag::Int(DATA_VERSION)) {
@@ -206,7 +246,7 @@ impl<'a> ChunkCodec<'a> {
         }
         if rest.tag.get("xPos") != Some(&Tag::Int(header.x))
             || rest.tag.get("zPos") != Some(&Tag::Int(header.z))
-            || rest.tag.get("yPos") != Some(&Tag::Int(self.context.shape.min_section()))
+            || rest.tag.get("yPos") != Some(&Tag::Int(context.shape.min_section()))
         {
             return Err(invalid("native rest NBT disagrees with the chunk position"));
         }
@@ -214,12 +254,7 @@ impl<'a> ChunkCodec<'a> {
         {
             return Err(invalid("native rest NBT is not a full chunk"));
         }
-        save::decode_rest(
-            &rest,
-            &mut chunk,
-            self.context.registry,
-            self.context.tables,
-        );
+        save::decode_rest(&rest, &mut chunk, context.registry, context.tables);
         if let Some(extras) = chunk.saved.as_mut().and_then(Arc::get_mut) {
             extras.block_ticks = block_ticks;
             extras.fluid_ticks = fluid_ticks;
@@ -227,49 +262,53 @@ impl<'a> ChunkCodec<'a> {
         chunk.entities = legacy_entities(&rest.tag);
         chunk.lit = header.lit;
         chunk.light_loaded = header.lit;
-        Ok((chunk, header.stamp, mask))
-    }
-
-    fn read_sections(
-        &self,
-        header: &Header<'_>,
-        mut reader: Reader<'_>,
-        chunk: &mut Chunk,
-    ) -> io::Result<()> {
-        for (index, section) in chunk.sections.iter_mut().enumerate() {
-            if header.mask.is_some_and(|mask| !section_bit(mask, index)) {
-                continue;
-            }
-            let blocks = reader.container(block_strategy(), header.states)?;
-            let biomes = reader.container(BIOME_STRATEGY, self.biomes.0)?;
-            let light = if header.lit {
-                reader.light()?
-            } else {
-                section.light.clone()
-            };
-            *section = Arc::new(Section {
-                blocks,
-                biomes,
-                light,
-            });
-        }
-        if !reader.0.is_empty() {
-            return Err(invalid("trailing bytes after native sections"));
-        }
-        Ok(())
-    }
-
-    fn check_layout(&self, first: i32, count: usize) -> io::Result<()> {
-        let column = self.context.shape.column();
-        if count == 0 || first != column.min_y() >> 4 || count != column.sections() {
-            return Err(invalid(
-                "native record does not match dimension section layout",
-            ));
-        }
-        Ok(())
+        Ok(Decoded {
+            chunk,
+            stamp: header.stamp,
+            mask,
+            tables,
+        })
     }
 }
 
+fn read_sections(
+    header: &Header<'_>,
+    mut reader: Reader<'_>,
+    chunk: &mut Chunk,
+    biome_count: usize,
+) -> io::Result<()> {
+    for (index, section) in chunk.sections.iter_mut().enumerate() {
+        if header.mask.is_some_and(|mask| !section_bit(mask, index)) {
+            continue;
+        }
+        let blocks = reader.container(block_strategy(), header.states)?;
+        let biomes = reader.container(BIOME_STRATEGY, biome_count)?;
+        let light = if header.lit {
+            reader.light()?
+        } else {
+            section.light.clone()
+        };
+        *section = Arc::new(Section {
+            blocks,
+            biomes,
+            light,
+        });
+    }
+    if !reader.0.is_empty() {
+        return Err(invalid("trailing bytes after native sections"));
+    }
+    Ok(())
+}
+
+fn check_layout(context: &BackendContext<'_>, first: i32, count: usize) -> io::Result<()> {
+    let column = context.shape.column();
+    if count == 0 || first != column.min_y() >> 4 || count != column.sections() {
+        return Err(invalid(
+            "native record does not match dimension section layout",
+        ));
+    }
+    Ok(())
+}
 pub(crate) fn fresh_stamp() -> io::Result<u64> {
     let mut random = [0; 8];
     loop {

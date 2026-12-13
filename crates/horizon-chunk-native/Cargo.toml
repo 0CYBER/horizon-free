@@ -1,0 +1,25 @@
+[package]
+name = "horizon-chunk-native"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Opt-in native SaveDir backend for Horizon dimensions"
+
+[dependencies]
+horizon-chunk-codec = { path = "../horizon-chunk-codec" }
+horizon-chunk-store = { path = "../horizon-chunk-store" }
+horizon-client-lib = { path = "../horizon-client-lib", default-features = false }
+horizon-core = { path = "../horizon-core" }
+horizon-threads = { path = "../horizon-threads" }
+rayon = "1.10"
+
+[dev-dependencies]
+horizon-assets = { path = "../horizon-assets" }
+horizon-chunk-store = { path = "../horizon-chunk-store", features = ["test-support"] }
+horizon-client-render = { path = "../horizon-client-render", features = ["test-support"] }
+horizon-world = { path = "../horizon-world" }
+tempfile = "3"
+
+[lints]
+workspace = true

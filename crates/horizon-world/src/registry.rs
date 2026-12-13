@@ -242,6 +242,11 @@ impl BlockRegistry {
             saved_states: RwLock::new(FxHashMap::default()),
         })
     }
+    /// An identity for caching derived data from this immutable numeric state table.
+    pub fn state_table_identity(&self) -> std::sync::Weak<dyn Send + Sync> {
+        std::sync::Arc::downgrade(&self.data) as std::sync::Weak<dyn Send + Sync>
+    }
+
     pub fn len(&self) -> usize {
         self.data.states.len()
     }

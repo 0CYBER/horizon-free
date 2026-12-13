@@ -1,4 +1,4 @@
-use crate::{ChunkCodec, Codec, NATIVE_LZ4, NATIVE_NONE, NATIVE_ZSTD, native, read_tag};
+use crate::{ChunkCodec, Codec, is_native_record, native, read_tag, tables::TableHashes};
 use horizon_client_lib::{
     chunk::{Chunk, Section},
     save::{BackendChunk, BackendContext},
@@ -34,6 +34,7 @@ struct Base {
     stamp: u64,
     bytes: usize,
     mask: Vec<u8>,
+    tables: TableHashes,
 }
 
 struct Pending {
@@ -50,8 +51,10 @@ struct Baseline {
 
 /// A reserved write that can be encoded without holding the tracker lock.
 #[must_use]
-pub struct SavePlan<'codec, 'chunk> {
-    codec: Arc<ChunkCodec<'codec>>,
+pub struct SavePlan<'chunk> {
+    codec: Arc<ChunkCodec>,
+    context: BackendContext<'chunk>,
+    tables: TableHashes,
     chunk: &'chunk Chunk,
     blending: Option<&'chunk BlendingData>,
     delta: Option<Base>,
@@ -59,7 +62,7 @@ pub struct SavePlan<'codec, 'chunk> {
     issuer: Arc<()>,
 }
 
-impl SavePlan<'_, '_> {
+impl SavePlan<'_> {
     /// Encode this write. On error, the backend must forget the failed position.
     pub fn encode(mut self) -> io::Result<PreparedSave> {
         let (record, base) = self.encode_record()?;
@@ -79,19 +82,27 @@ impl SavePlan<'_, '_> {
                 self.blending,
                 base.stamp,
                 Some(&base.mask),
+                &self.context,
+                self.tables,
             )?;
             if record.len() as u64 * 100 <= base.bytes as u64 * MAX_DELTA_PERCENT {
                 return Ok((SaveRecord::Delta(record), base));
             }
         }
         let stamp = native::fresh_stamp()?;
-        let record = self
-            .codec
-            .encode_native(self.chunk, self.blending, stamp, None)?;
+        let record = self.codec.encode_native(
+            self.chunk,
+            self.blending,
+            stamp,
+            None,
+            &self.context,
+            self.tables,
+        )?;
         let base = Base {
             stamp,
             bytes: record.len(),
             mask: vec![0; self.chunk.sections.len().div_ceil(8)],
+            tables: self.tables,
         };
         Ok((SaveRecord::Full(record), base))
     }
@@ -108,46 +119,64 @@ pub struct DurableLoad {
 
 impl DurableLoad {
     /// Decode the pair stored at `position`, known to be durable, with the tracker's
-    /// [`DeltaCodec::codec`]. Serialize the pair read, decode and any subsequent installation
-    /// with writes to the position.
+    /// [`DeltaCodec::codec`] and the current save context. Serialize the pair read, decode
+    /// and any subsequent installation with writes to the position.
     pub fn decode(
-        codec: &ChunkCodec<'_>,
+        codec: &ChunkCodec,
         position: (i32, i32),
         base: &[u8],
         delta: Option<&[u8]>,
+        context: &BackendContext<'_>,
     ) -> io::Result<Self> {
-        if !matches!(
-            base.first(),
-            Some(&NATIVE_NONE | &NATIVE_LZ4 | &NATIVE_ZSTD)
-        ) {
+        if !is_native_record(base) {
             return Ok(Self {
                 chunk: BackendChunk::Tag(read_tag(base)?),
                 baseline: None,
                 position,
             });
         }
-        let (chunk, stamp, mask) = codec.decode_native(base, delta)?;
+        let native::Decoded {
+            chunk,
+            stamp,
+            mask,
+            tables,
+        } = codec.decode_native(base, delta, context)?;
         if (chunk.x, chunk.z) != position {
             return Err(crate::invalid(
                 "native chunk does not match its store position",
             ));
         }
-        let baseline = Baseline::new(&chunk, stamp, base.len(), mask);
+        let baseline = Baseline::new(&chunk, stamp, base.len(), mask, tables);
         Ok(Self {
             chunk: BackendChunk::Chunk(chunk),
             baseline: Some(baseline),
             position,
         })
     }
+
+    /// Coordinates from the native header, if this is a native chunk.
+    pub fn native_position(&self) -> Option<(i32, i32)> {
+        match &self.chunk {
+            BackendChunk::Chunk(chunk) => Some((chunk.x, chunk.z)),
+            BackendChunk::Tag(_) => None,
+        }
+    }
 }
 
 impl Baseline {
-    fn new(chunk: &Chunk, stamp: u64, base_bytes: usize, mask: Vec<u8>) -> Self {
+    fn new(
+        chunk: &Chunk,
+        stamp: u64,
+        base_bytes: usize,
+        mask: Vec<u8>,
+        tables: TableHashes,
+    ) -> Self {
         Self {
             base: Base {
                 stamp,
                 bytes: base_bytes,
                 mask,
+                tables,
             },
             lit: chunk.lit,
             sections: chunk.sections.iter().map(Arc::downgrade).collect(),
@@ -166,29 +195,29 @@ impl Baseline {
     }
 }
 
-/// Tracks saves for one dimension and set of ID tables. See the storage ordering in the format docs.
-pub struct DeltaCodec<'a> {
-    codec: Arc<ChunkCodec<'a>>,
+/// Tracks saves for one dimension. See the storage ordering in the format docs.
+pub struct DeltaCodec {
+    codec: Arc<ChunkCodec>,
     entries: HashMap<(i32, i32), Baseline>,
     ticket: u64,
     issuer: Arc<()>,
     evicted_pending: bool,
 }
 
-impl<'a> DeltaCodec<'a> {
-    pub fn new(context: BackendContext<'a>, codec: Codec) -> io::Result<Self> {
-        Ok(Self {
-            codec: Arc::new(ChunkCodec::new(context, codec)?),
+impl DeltaCodec {
+    pub fn new(codec: Codec) -> Self {
+        Self {
+            codec: Arc::new(ChunkCodec::new(codec)),
             entries: HashMap::new(),
             ticket: 0,
             issuer: Arc::new(()),
             evicted_pending: false,
-        })
+        }
     }
 
     /// Share the codec with readers that decode before acquiring the tracker lock.
     /// Decode every [`DurableLoad`] for this tracker with it.
-    pub fn codec(&self) -> Arc<ChunkCodec<'a>> {
+    pub fn codec(&self) -> Arc<ChunkCodec> {
         Arc::clone(&self.codec)
     }
 
@@ -198,8 +227,11 @@ impl<'a> DeltaCodec<'a> {
         &mut self,
         chunk: &Chunk,
         blending: Option<&BlendingData>,
+        context: &BackendContext<'_>,
     ) -> io::Result<PreparedSave> {
-        let result = self.plan(chunk, blending).encode();
+        let result = self
+            .plan(chunk, blending, context)
+            .and_then(SavePlan::encode);
         if result.is_err() {
             self.forget((chunk.x, chunk.z));
         }
@@ -214,11 +246,14 @@ impl<'a> DeltaCodec<'a> {
         &mut self,
         chunk: &'chunk Chunk,
         blending: Option<&'chunk BlendingData>,
-    ) -> SavePlan<'a, 'chunk> {
+        context: &BackendContext<'chunk>,
+    ) -> io::Result<SavePlan<'chunk>> {
+        let tables = self.codec.tables(context)?;
         let position = (chunk.x, chunk.z);
         let delta = self.entries.get(&position).and_then(|old| {
             if old.pending.is_some()
                 || old.base.stamp == 0
+                || old.base.tables != tables
                 || old.lit != chunk.lit
                 || old.sections.len() != chunk.sections.len()
             {
@@ -230,23 +265,26 @@ impl<'a> DeltaCodec<'a> {
                     stamp: old.base.stamp,
                     bytes: old.base.bytes,
                     mask,
+                    tables,
                 })
         });
         self.ticket += 1;
-        let mut next = Baseline::new(chunk, 0, 0, Vec::new());
+        let mut next = Baseline::new(chunk, 0, 0, Vec::new(), tables);
         next.pending = Some(Pending {
             ticket: self.ticket,
             invalidated: false,
         });
         self.track(position, next);
-        SavePlan {
+        Ok(SavePlan {
             codec: Arc::clone(&self.codec),
+            context: BackendContext { ..*context },
+            tables,
             chunk,
             blending,
             delta,
             ticket: self.ticket,
             issuer: Arc::clone(&self.issuer),
-        }
+        })
     }
 
     fn track(&mut self, position: (i32, i32), next: Baseline) {
@@ -288,9 +326,21 @@ impl<'a> DeltaCodec<'a> {
     /// Decode a pair known to be durable and track the returned sections for the next save.
     /// A load while a write is outstanding invalidates the baseline without confirming it.
     /// For reads that might include an unsynced base, use `ChunkCodec::decode_with_delta` instead.
-    pub fn decode_durable(&mut self, base: &[u8], delta: Option<&[u8]>) -> io::Result<Box<Chunk>> {
-        let (chunk, stamp, mask) = self.codec.decode_native(base, delta)?;
-        let baseline = Baseline::new(&chunk, stamp, base.len(), mask);
+    /// This method takes no store position. Callers must check the decoded coordinates against
+    /// the key they read, or use [`DurableLoad::decode`] to check before tracking the load.
+    pub fn decode_durable(
+        &mut self,
+        base: &[u8],
+        delta: Option<&[u8]>,
+        context: &BackendContext<'_>,
+    ) -> io::Result<Box<Chunk>> {
+        let native::Decoded {
+            chunk,
+            stamp,
+            mask,
+            tables,
+        } = self.codec.decode_native(base, delta, context)?;
+        let baseline = Baseline::new(&chunk, stamp, base.len(), mask, tables);
         self.install_baseline((chunk.x, chunk.z), baseline);
         Ok(chunk)
     }
@@ -328,6 +378,12 @@ impl<'a> DeltaCodec<'a> {
     /// Drop tracking on unload or after a failed write or sync.
     pub fn forget(&mut self, position: (i32, i32)) {
         self.entries.remove(&position);
+    }
+
+    /// Drop all tracked positions after a permanent backend failure.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.evicted_pending = false;
     }
 
     /// Drop confirmed entries with no surviving section. Shared sections can outlive the chunk.

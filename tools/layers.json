@@ -49,6 +49,7 @@
     "horizon-antidupe": "platform",
     "horizon-chat-filter": "platform",
     "horizon-chunk-codec": "platform",
+    "horizon-chunk-native": "platform",
     "horizon-chunk-store": "platform",
     "horizon-dualsense": "platform",
     "horizon-hdr": "platform",

@@ -590,6 +590,10 @@ impl SimVfs {
     pub fn lose_power_after(&self, operations: u64) {
         *self.power.0.lock().unwrap() = Some(operations);
     }
+    pub(crate) fn restore_power(&self) {
+        debug_assert!(!self.power_lost());
+        *self.power.0.lock().unwrap() = None;
+    }
     /// Whether the machine has stopped.
     pub fn power_lost(&self) -> bool {
         *self.power.0.lock().unwrap() == Some(0)
@@ -716,6 +720,15 @@ impl SimVfs {
     /// The paths of every file.
     pub fn paths(&self) -> Vec<PathBuf> {
         self.names.lock().unwrap().current.keys().cloned().collect()
+    }
+
+    pub(crate) fn has_unresolved_names(&self, root: &Path) -> bool {
+        self.names
+            .lock()
+            .unwrap()
+            .unresolved
+            .iter()
+            .any(|name| name.starts_with(root))
     }
 }
 
@@ -925,6 +938,21 @@ mod tests {
         let vfs = SimVfs::new();
         vfs.create_dir_all_durable(Path::new("/w")).unwrap();
         vfs
+    }
+
+    #[test]
+    fn padding_longer_than_a_classified_write_is_refused() {
+        use crate::vfs::WriteClass;
+
+        let vfs = with_world();
+        let file = vfs.open(Path::new("/w/file"), true).unwrap();
+        assert_eq!(
+            file.write_classified(b"ab", 0, WriteClass::SectorPayload, 3)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(file.len().unwrap(), 0);
     }
 
     #[test]

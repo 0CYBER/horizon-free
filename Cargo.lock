@@ -2393,8 +2393,25 @@ dependencies = [
  "horizon-core",
  "horizon-world",
  "lz4_flex",
+ "tempfile",
  "xxhash-rust",
  "zrip",
+]
+
+[[package]]
+name = "horizon-chunk-native"
+version = "0.1.0"
+dependencies = [
+ "horizon-assets",
+ "horizon-chunk-codec",
+ "horizon-chunk-store",
+ "horizon-client-lib",
+ "horizon-client-render",
+ "horizon-core",
+ "horizon-threads",
+ "horizon-world",
+ "rayon",
+ "tempfile",
 ]
 
 [[package]]
@@ -2403,6 +2420,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "tempfile",
+ "xxhash-rust",
 ]
 
 [[package]]
