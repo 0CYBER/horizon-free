@@ -795,9 +795,10 @@ fn refusals_have_messages() {
         .unwrap_err()
         .contains("no Xbox profile"));
     let (_, ep) = mock(|m| m.xerr = Some(2148916238));
-    assert!(finish_sign_in(&ep, tokens())
-        .unwrap_err()
-        .contains("child account"));
+    let refused = finish_sign_in(&ep, tokens()).unwrap_err();
+    assert!(refused.contains("child account"), "{refused}");
+    assert!(refused.contains("2148916238"), "{refused}");
+    assert!(refused.contains("Microsoft family settings"), "{refused}");
     let (_, ep) = mock(|m| m.owns_game = false);
     assert_eq!(finish_sign_in(&ep, tokens()).unwrap_err(), DOES_NOT_OWN);
     let (_, ep) = mock(|m| m.no_profile = true);

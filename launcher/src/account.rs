@@ -627,7 +627,10 @@ fn xsts_error(code: u64) -> String {
         2148916233 => "This Microsoft account has no Xbox profile yet. Sign in once at xbox.com to create one, then try again.".into(),
         2148916235 => "Xbox Live is not available in your country or region.".into(),
         2148916236 | 2148916237 => "This account needs adult verification on xbox.com before it can play.".into(),
-        2148916238 => "This is a child account: an adult has to add it to a Microsoft family first.".into(),
+        2148916238 => crate::i18n::trf(
+            "This is a child account (error {code}): an adult needs to add this account to a Microsoft family in Microsoft family settings.",
+            &[("code", &code.to_string())],
+        ),
         other => format!("Xbox Live refused the sign-in (error {other})."),
     }
 }

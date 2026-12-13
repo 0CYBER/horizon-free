@@ -1037,6 +1037,7 @@
   "This computer has no ssh program. It comes with Windows 10 and later (Settings › Optional features › OpenSSH Client), macOS and Linux.": "这台计算机没有 ssh 程序。Windows 10 及更高版本（设置 › 可选功能 › OpenSSH 客户端）、macOS 和 Linux 都自带它。",
   "This game source has no native inventory entry template. Update Horizon and rebuild the mods against this game.": "此游戏源码缺少原生清单条目模板。请更新 Horizon 并针对此游戏重新构建模组。",
   "This instance's build waits until it finishes.": "此实例的构建会等待它完成。",
+  "This is a child account (error {code}): an adult needs to add this account to a Microsoft family in Microsoft family settings.": "这是儿童账户（错误 {code}）：成年人需要在 Microsoft 家庭设置中将此账户添加到 Microsoft 家庭。",
   "This native build needs its base version {base}; reinstall it.": "此原生构建需要其基础版本 {base}；请重新安装该版本。",
   "This server's Horizon": "此服务器的 Horizon",
   "This server's Horizon is too old to list its backups here: they're in its backups folder. Update it below.": "此服务器的 Horizon 版本过旧，无法在此列出其备份：备份存放在其备份文件夹中。请在下方更新。",
