@@ -444,3 +444,60 @@ fn an_explicit_none_ignores_the_registered_type_for_its_kind() {
     );
     assert!(!menu.asks_still_valid, "a stock menu never asks its parts");
 }
+
+/// `handleContainerClick` acts on the player's current menu only: with the
+/// ender chest open (window 3), a click naming the inventory (window 0)
+/// changes nothing; with no menu open, the same click picks the stack up.
+#[test]
+fn an_inventory_click_behind_an_open_container_changes_nothing() {
+    struct NoCatalog(crate::items::Items);
+    impl crate::lan::menu::Rules for NoCatalog {
+        fn items(&self) -> &crate::items::Items {
+            &self.0
+        }
+        fn enchantments(&self) -> &crate::enchant::Enchantments {
+            static ENCHANTMENTS: std::sync::LazyLock<crate::enchant::Enchantments> =
+                std::sync::LazyLock::new(crate::enchant::tests::sample);
+            &ENCHANTMENTS
+        }
+        fn max_stack(&self, _: &str) -> u32 {
+            64
+        }
+    }
+    let rules = NoCatalog(crate::items::Items::empty());
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let stone = ItemStack::new("minecraft:stone", 5);
+    // Every slot the click could land on holds a stack, so any pickup shows.
+    hub.guests.update(0, |g| {
+        g.inventory
+            .iter_mut()
+            .for_each(|s| *s = Some(stone.clone()));
+        g.ender_items
+            .iter_mut()
+            .for_each(|s| *s = Some(ItemStack::new("minecraft:dirt", 3)));
+        g.menu = Some(ender_menu(3));
+    });
+    let (inventory, ender) = (
+        hub.guests[0].inventory.clone(),
+        hub.guests[0].ender_items.clone(),
+    );
+    // A pickup of the first hotbar slot (inventory menu slot 36).
+    let click = play::ContainerClick {
+        container: 0,
+        state: 0,
+        slot: 36,
+        button: 0,
+        input: 0,
+        changed: Vec::new(),
+        carried: None,
+    };
+    hub.container_click(1, &click, &mut world, &rules);
+    assert_eq!(hub.guests[0].carried, None);
+    assert_eq!(hub.guests[0].inventory, inventory);
+    assert_eq!(hub.guests[0].ender_items, ender);
+    hub.guests.update(0, |g| g.menu = None);
+    hub.container_click(1, &click, &mut world, &rules);
+    assert_eq!(hub.guests[0].inventory[0], None);
+    assert_eq!(hub.guests[0].carried, Some(stone));
+}

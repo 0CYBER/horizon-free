@@ -1083,6 +1083,363 @@ mod tests {
         });
     }
 
+    /// handleContainerClick acts on the current menu only: behind an open
+    /// crafting table (a window the hub's `menu` does not hold), a click
+    /// naming the inventory (window 0) changes nothing; once the table is
+    /// closed, the same click picks the stack up.
+    #[test]
+    #[ignore = "daily"]
+    fn an_inventory_click_behind_an_open_table_changes_nothing() {
+        use horizon_client::chunk::Chunk;
+        use horizon_client::items::ItemStack;
+        use horizon_protocol::packets::play::{ContainerClick, Serverbound};
+        use std::sync::Arc;
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let table = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:crafting_table")
+                .unwrap();
+            game.world.set(1, 64, 1, table).unwrap();
+            let stone = ItemStack::new("minecraft:stone", 8);
+            game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                guest.inventory[0] = Some(stone.clone());
+            });
+            game.lan_open_crafting(12, [1, 64, 1]);
+            assert!(game.guest_menu_still_valid(12), "the table is in reach");
+            let table_open = |game: &crate::game::Game<'_>| {
+                game.lan
+                    .as_ref()
+                    .unwrap()
+                    .menus
+                    .get(&12)
+                    .is_some_and(|m| m.crafting.table.is_some())
+            };
+            assert!(table_open(game));
+            // A pickup of the first hotbar slot (inventory menu slot 36).
+            let click = |game: &mut crate::game::Game<'_>| {
+                game.lan_guest_packet(
+                    12,
+                    Serverbound::ContainerClick(ContainerClick {
+                        container: 0,
+                        state: 0,
+                        slot: 36,
+                        button: 0,
+                        input: 0,
+                        changed: Vec::new(),
+                        carried: None,
+                    }),
+                );
+            };
+            click(game);
+            let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert_eq!(guest.inventory[0], Some(stone.clone()));
+            assert_eq!(guest.carried, None);
+            assert!(table_open(game), "the table stays open");
+            game.guest_close_all(12);
+            click(game);
+            let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert_eq!(guest.inventory[0], None);
+            assert_eq!(guest.carried, Some(stone));
+        });
+    }
+
+    /// handlePlaceRecipe compares the window id with the current menu: a
+    /// placement into the 2x2 grid (window 0) sent while a table is open is
+    /// ignored; once the table is closed, the same placement fills the grid.
+    #[test]
+    #[ignore = "daily"]
+    fn a_place_recipe_behind_an_open_table_moves_nothing() {
+        use horizon_client::chunk::Chunk;
+        use horizon_client::items::ItemStack;
+        use horizon_protocol::packets::{play::Serverbound, recipes::PlaceRecipe};
+        use std::sync::Arc;
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let table = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:crafting_table")
+                .unwrap();
+            game.world.set(1, 64, 1, table).unwrap();
+            let planks = ItemStack::new("minecraft:oak_planks", 2);
+            let index = &world_stations!(game).recipe_index;
+            let display = index.first_display("minecraft:stick").unwrap();
+            game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                guest.inventory[0] = Some(planks.clone());
+                guest.recipe_book.add_recipes(index, &["minecraft:stick".to_owned()]);
+            });
+            game.lan_open_crafting(12, [1, 64, 1]);
+            let place = |game: &mut crate::game::Game<'_>| {
+                game.lan_guest_packet(
+                    12,
+                    Serverbound::PlaceRecipe(PlaceRecipe {
+                        container: 0,
+                        recipe: display,
+                        use_max: false,
+                    }),
+                );
+            };
+            place(game);
+            let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert_eq!(guest.inventory[0], Some(planks.clone()));
+            assert!(
+                guest.craft_grid.iter().all(Option::is_none),
+                "the 2x2 grid stays empty behind the table"
+            );
+            game.guest_close_all(12);
+            place(game);
+            let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert_eq!(
+                guest.craft_grid.iter().flatten().map(|s| s.count).sum::<u32>(),
+                2,
+                "both planks are in the grid once no window is open"
+            );
+        });
+    }
+
+    /// A viewer transfer (`horizon:recipe_transfer`) asks `stillValid` first,
+    /// as the menu packets do: the table's block is gone, so the table closes
+    /// and the transfer moves nothing out of the inventory. The client is told
+    /// to close the table first, as `ServerPlayer.tick`'s close tells a vanilla
+    /// client; the reply that follows names that closed window and says nothing
+    /// fits (`NotIntoMenu`), so the viewer, whose window is the inventory by
+    /// then, drops it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_recipe_transfer_into_a_broken_table_moves_nothing() {
+        use horizon_client::chunk::Chunk;
+        use horizon_client::items::ItemStack;
+        use horizon_client::lan::{Out, PlayerSender, recipes};
+        use horizon_protocol::packets::play::Clientbound;
+        use std::sync::{Arc, mpsc};
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = &game.pack.assets.registry;
+            let (table, air) = (
+                registry.default_state("minecraft:crafting_table").unwrap(),
+                registry.default_state("minecraft:air").unwrap(),
+            );
+            game.world.set(1, 64, 1, table).unwrap();
+            let planks = ItemStack::new("minecraft:oak_planks", 2);
+            game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                guest.brand = "horizon".into();
+                guest.inventory[0] = Some(planks.clone());
+            });
+            game.lan_open_crafting(12, [1, 64, 1]);
+            assert!(game.guest_menu_still_valid(12), "the table is in reach");
+            let window = game.lan.as_ref().unwrap().menus[&12]
+                .crafting
+                .table
+                .as_ref()
+                .unwrap()
+                .0;
+            game.world.set(1, 64, 1, air).unwrap();
+            let (tx, rx) = mpsc::channel();
+            game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                guest.sender = PlayerSender::new(tx, Arc::default());
+            });
+            game.guest_recipe_transfer(12, &{
+                let mut w = horizon_protocol::buf::Writer::new();
+                w.varint(window);
+                w.string("minecraft:stick");
+                w.data
+            });
+            let host = game.lan.as_ref().unwrap();
+            assert!(
+                host.menus
+                    .get(&12)
+                    .is_none_or(|m| m.crafting.table.is_none()),
+                "the table closed"
+            );
+            assert_eq!(host.hub.guests[0].inventory[0], Some(planks));
+            let sent: Vec<Clientbound> = rx
+                .try_iter()
+                .flat_map(|out| match out {
+                    Out::Packet(body) => vec![body],
+                    Out::Packets(more) => more,
+                    Out::Disconnect(_) => panic!("unexpected disconnect"),
+                })
+                .map(|body| {
+                    let mut r = horizon_protocol::buf::Reader::new(&body);
+                    let id = r.varint().unwrap();
+                    Clientbound::decode(id, r.rest()).unwrap()
+                })
+                .collect();
+            let close = sent.iter().position(
+                |p| matches!(p, Clientbound::ContainerClose(c) if c.container == window),
+            );
+            let reply = sent.iter().position(
+                |p| matches!(p, Clientbound::CustomPayload(c) if c.channel == recipes::TRANSFER_CHANNEL),
+            );
+            let (Some(close), Some(reply)) = (close, reply) else {
+                panic!("expected the table's close and the reply, got {sent:?}");
+            };
+            assert!(close < reply, "the close comes first: {sent:?}");
+            let Clientbound::CustomPayload(reply) = &sent[reply] else {
+                unreachable!()
+            };
+            assert_eq!(
+                recipes::decode_transfer_reply(&reply.data).unwrap(),
+                Some((window, 3)),
+                "the closed window, not into this menu"
+            );
+        });
+    }
+
+    /// A viewer transfer into a table that is still valid fills its grid, as
+    /// it did before the `stillValid` check: the planks leave the inventory
+    /// for the table's slots.
+    #[test]
+    #[ignore = "daily"]
+    fn a_recipe_transfer_into_a_valid_table_moves_the_ingredients() {
+        use horizon_client::chunk::Chunk;
+        use horizon_client::items::ItemStack;
+        use std::sync::Arc;
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let table = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:crafting_table")
+                .unwrap();
+            game.world.set(1, 64, 1, table).unwrap();
+            game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                guest.brand = "horizon".into();
+                guest.inventory[0] = Some(ItemStack::new("minecraft:oak_planks", 2));
+            });
+            game.lan_open_crafting(12, [1, 64, 1]);
+            assert!(game.guest_menu_still_valid(12), "the table is in reach");
+            let window = game.lan.as_ref().unwrap().menus[&12]
+                .crafting
+                .table
+                .as_ref()
+                .unwrap()
+                .0;
+            game.guest_recipe_transfer(12, &{
+                let mut w = horizon_protocol::buf::Writer::new();
+                w.varint(window);
+                w.string("minecraft:stick");
+                w.data
+            });
+            let host = game.lan.as_ref().unwrap();
+            assert_eq!(host.hub.guests[0].inventory[0], None, "the planks left");
+            let (_, _, menu, _) = host.menus[&12].crafting.table.as_ref().unwrap();
+            let in_grid: u32 = (1..10)
+                .filter_map(|slot| menu.slot(slot))
+                .filter(|stack| &*stack.item == "minecraft:oak_planks")
+                .map(|stack| stack.count)
+                .sum();
+            assert_eq!(in_grid, 2, "both planks are in the table's grid");
+        });
+    }
+
+    /// handlePlaceRecipe compares the window id before `stillValid`: a
+    /// transfer into the 2x2 grid (window 0) sent while a table is open is
+    /// refused, even when the table is broken and validation closes it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_grid_transfer_behind_a_broken_table_moves_nothing() {
+        use horizon_client::chunk::Chunk;
+        use horizon_client::items::ItemStack;
+        use std::sync::Arc;
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = &game.pack.assets.registry;
+            let (table, air) = (
+                registry.default_state("minecraft:crafting_table").unwrap(),
+                registry.default_state("minecraft:air").unwrap(),
+            );
+            game.world.set(1, 64, 1, table).unwrap();
+            let planks = ItemStack::new("minecraft:oak_planks", 2);
+            game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                guest.brand = "horizon".into();
+                guest.inventory[0] = Some(planks.clone());
+            });
+            game.lan_open_crafting(12, [1, 64, 1]);
+            game.world.set(1, 64, 1, air).unwrap();
+            game.guest_recipe_transfer(12, &{
+                let mut w = horizon_protocol::buf::Writer::new();
+                w.varint(0);
+                w.string("minecraft:stick");
+                w.data
+            });
+            assert_eq!(
+                game.lan.as_ref().unwrap().hub.guests[0].inventory[0],
+                Some(planks)
+            );
+        });
+    }
+
+    /// Vanilla compares the window id with the current menu before
+    /// `stillValid`: a window-0 click sent behind a table that validation
+    /// closes (its block is gone) still changes nothing, even though window 0
+    /// is the current menu by the time the click would run.
+    #[test]
+    #[ignore = "daily"]
+    fn an_inventory_click_behind_a_broken_table_changes_nothing() {
+        use horizon_client::chunk::Chunk;
+        use horizon_client::items::ItemStack;
+        use horizon_protocol::packets::play::{ContainerClick, Serverbound};
+        use std::sync::Arc;
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = &game.pack.assets.registry;
+            let (table, air) = (
+                registry.default_state("minecraft:crafting_table").unwrap(),
+                registry.default_state("minecraft:air").unwrap(),
+            );
+            game.world.set(1, 64, 1, table).unwrap();
+            let stone = ItemStack::new("minecraft:stone", 8);
+            game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                guest.inventory[0] = Some(stone.clone());
+            });
+            game.lan_open_crafting(12, [1, 64, 1]);
+            assert!(game.guest_menu_still_valid(12), "the table is in reach");
+            game.world.set(1, 64, 1, air).unwrap();
+            // A pickup of the first hotbar slot (inventory menu slot 36).
+            game.lan_guest_packet(
+                12,
+                Serverbound::ContainerClick(ContainerClick {
+                    container: 0,
+                    state: 0,
+                    slot: 36,
+                    button: 0,
+                    input: 0,
+                    changed: Vec::new(),
+                    carried: None,
+                }),
+            );
+            let host = game.lan.as_ref().unwrap();
+            assert!(
+                host.menus
+                    .get(&12)
+                    .is_none_or(|m| m.crafting.table.is_none()),
+                "validation closed the broken table"
+            );
+            let guest = &host.hub.guests[0];
+            assert_eq!(guest.inventory[0], Some(stone));
+            assert_eq!(guest.carried, None);
+            assert!(guest.craft_grid.iter().all(Option::is_none));
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn block_menu_handle_and_use_each_count_the_guest_once() {

@@ -23,6 +23,20 @@ pub(super) struct GuestMount {
     sent: Option<(Vec<Option<ItemStack>>, Option<ItemStack>)>,
 }
 
+#[cfg(test)]
+impl GuestMount {
+    /// Mount `mob`'s inventory open in `window`, for tests that only ask which windows are open.
+    pub(super) fn open_for_test(window: i32, mob: u32) -> Self {
+        Self {
+            window,
+            mob,
+            columns: 0,
+            state: 0,
+            sent: None,
+        }
+    }
+}
+
 impl GuestMount {
     pub(super) fn own_slots(&self) -> usize {
         2 + 3 * self.columns

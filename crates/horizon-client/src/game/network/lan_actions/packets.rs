@@ -179,7 +179,18 @@ impl Game<'_> {
                 | S::SelectBundleItem(_)
                 | S::PlaceRecipe(_)
         ) {
+            // Vanilla compares the window id with the current menu before
+            // `stillValid`: a window-0 click or placement sent behind another
+            // window is ignored, even when that window is the stale one the
+            // validation below closes (after which window 0 would look
+            // current). Capture that before validating, and drop the packet.
+            let behind = (matches!(&packet, S::ContainerClick(p) if p.container == 0)
+                || matches!(&packet, S::PlaceRecipe(p) if p.container == 0))
+                && self.guest_window_open(conn);
             self.guest_validate_menu(conn);
+            if behind {
+                return;
+            }
         }
         let Some(host) = self.lan.as_ref() else {
             return;

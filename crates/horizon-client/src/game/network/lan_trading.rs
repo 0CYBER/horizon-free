@@ -26,6 +26,29 @@ pub(super) struct GuestMerchant {
     sent_xp: i32,
 }
 
+#[cfg(test)]
+impl GuestMerchant {
+    /// A trade with no offers open in `window`, for tests that only ask which windows are open.
+    pub(super) fn open_for_test(window: i32) -> Self {
+        Self {
+            window,
+            state: 0,
+            slots: [None, None, None],
+            merchant: Box::new(MerchantState {
+                session: Box::new(merchant::Session::new(Vec::new(), true)),
+                scroll: 0,
+                dragging: false,
+                focused: None,
+                mob: None,
+                name: None,
+            }),
+            sent: Vec::new(),
+            sent_level: 0,
+            sent_xp: 0,
+        }
+    }
+}
+
 /// A guest's UUID as gossip targets it.
 fn uuid_words(uuid: u128) -> [i32; 4] {
     [
