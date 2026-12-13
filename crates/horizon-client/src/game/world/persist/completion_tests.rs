@@ -354,7 +354,14 @@ fn registered_nosave_riders_are_live_but_not_serialized_or_vehicles() {
             assert_eq!(g.passenger_vehicle(child), Some(parent));
             assert!(child_uuids(&g.vehicle_tree_nbt(parent).unwrap()).is_empty());
             assert!(g.run_command(&format!("summon {kind} 7 200 7 {{UUID:[I;161,26,3,{}],Passengers:[{{id:\"minecraft:pig\",UUID:[I;161,26,3,{}]}}]}}",n+2,n+3)));
-            assert!(id(g, n + 2).is_some());
+            if *kind == "lightning_bolt" {
+                // `SummonCommand` with NBT spawns the transient bolt its
+                // factory makes, not a loaded entity: live under its UUID
+                // for its flashes, with no command target standing for it.
+                assert!(g.bolts.iter().any(|b| b.uuid == Some([161, 26, 3, n + 2])));
+            } else {
+                assert!(id(g, n + 2).is_some());
+            }
             assert!(id(g, n + 3).is_none());
         }
         let chunks = g.entity_chunks(&HashSet::from([(0, 0)]), true);
@@ -443,23 +450,32 @@ fn nosave_riders_transfer_live_without_becoming_saved() {
                 "summon {kind} 6.5 200 6.5 {{UUID:[I;161,26,3,{}]}}",
                 n + 2
             )));
-            let root = id(g, n + 2).unwrap();
-            let target = g.level_entity(root as i32).unwrap();
-            assert!(
-                g.teleport_vehicle_across(
-                    target,
-                    crate::game::Dim::Nether,
-                    [9.5, 200.0, 9.5],
-                    None,
-                    false,
-                    crate::game::vehicle_teleport::TeleportMotion::Stop,
-                )
-                .unwrap()
-            );
-            g.enter_level(crate::game::Dim::Nether).unwrap();
-            assert!(id(g, n + 2).is_some());
-            g.enter_level(crate::game::Dim::Overworld).unwrap();
-            assert!(id(g, n + 2).is_none());
+            if *kind == "lightning_bolt" {
+                // A summoned bolt is the transient entity vanilla spawns:
+                // no command target stands for it, so there is no tree to
+                // transfer. It is live under its UUID until its flashes
+                // expire it, and never saved (the save side is
+                // `registered_nosave_riders_are_live_but_not_serialized_or_vehicles`).
+                assert!(g.bolts.iter().any(|b| b.uuid == Some([161, 26, 3, n + 2])));
+            } else {
+                let root = id(g, n + 2).unwrap();
+                let target = g.level_entity(root as i32).unwrap();
+                assert!(
+                    g.teleport_vehicle_across(
+                        target,
+                        crate::game::Dim::Nether,
+                        [9.5, 200.0, 9.5],
+                        None,
+                        false,
+                        crate::game::vehicle_teleport::TeleportMotion::Stop,
+                    )
+                    .unwrap()
+                );
+                g.enter_level(crate::game::Dim::Nether).unwrap();
+                assert!(id(g, n + 2).is_some());
+                g.enter_level(crate::game::Dim::Overworld).unwrap();
+                assert!(id(g, n + 2).is_none());
+            }
         }
     });
 }

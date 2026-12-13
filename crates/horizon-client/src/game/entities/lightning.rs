@@ -26,6 +26,10 @@ use horizon_world::level::Ticks;
 pub(super) struct Bolt {
     /// The entity id a server's players know it by (0 until it has one).
     pub id: u32,
+    /// The UUID an NBT summon gave it (`Entity.load`'s `UUID`): while the
+    /// bolt lives another summon carrying it is refused as a duplicate.
+    /// None for a bolt no compound named (weather, trident, channelled).
+    pub(super) uuid: Option<[i32; 4]>,
     pub at: [f64; 3],
     life: i32,
     flashes: i32,
@@ -105,6 +109,7 @@ impl Bolt {
     pub(in crate::game) fn struck_at(id: u32, at: [f64; 3]) -> Self {
         Self {
             id,
+            uuid: None,
             at,
             life: 0,
             flashes: 0,
@@ -307,6 +312,7 @@ impl Game<'_> {
         let id = self.take_entity_id();
         self.bolts.push(Bolt {
             id,
+            uuid: None,
             at,
             life: 2,
             flashes,
@@ -342,6 +348,7 @@ impl Game<'_> {
         self.lightning_seen[0] += 1;
         self.bolts.push(Bolt {
             id,
+            uuid: None,
             at,
             life: 2,
             flashes,
@@ -1228,6 +1235,7 @@ mod tests {
             game.ui.difficulty = 2;
             let mut bolt = Bolt {
                 id: 0,
+                uuid: None,
                 at: [0.0, 64.0, 0.0],
                 life: 0,
                 flashes: 0,
@@ -1469,6 +1477,7 @@ mod tests {
                 }
                 let mut bolt = Bolt {
                     id: 77,
+                    uuid: None,
                     at: [0.5, 64.0, 0.5],
                     life: 0,
                     flashes: 0,

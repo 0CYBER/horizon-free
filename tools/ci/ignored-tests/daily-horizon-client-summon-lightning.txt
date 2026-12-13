@@ -1,0 +1,2 @@
+horizon-client game::commands::summon_lightning_tests::a_lightning_bolt_summoned_with_a_taken_uuid_is_refused lib daily resources
+horizon-client game::commands::summon_lightning_tests::a_lightning_bolt_summoned_with_nbt_strikes_expires_and_reports_its_custom_name lib daily resources
