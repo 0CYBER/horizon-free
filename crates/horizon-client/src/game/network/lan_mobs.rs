@@ -500,23 +500,17 @@ impl Game<'_> {
     }
 
     /// The guests' boxes for the blocks entities trigger (pressure plates,
-    /// tripwires, detector rails): `Entity.checkInsideBlocks` and
-    /// `Level.getEntities` see every player in the level, but not spectators
-    /// (`Entity.isIgnoringBlockTriggers`).
+    /// tripwires, detector rails) and block-placement obstruction:
+    /// `Entity.checkInsideBlocks`, `Level.getEntities`, and
+    /// `EntityGetter.isUnobstructed` see every non-removed player in the level
+    /// except spectators (`Entity.isIgnoringBlockTriggers`,
+    /// `EntitySelector.NO_SPECTATORS`), including dead players during their 20
+    /// death ticks until `LivingEntity.tickDeath` removes their body.
     pub(super) fn lan_block_trigger_boxes(&self) -> Vec<([f64; 3], [f64; 3])> {
         let Some(host) = self.lan.as_ref() else {
             return Vec::new();
         };
-        host.hub
-            .guests
-            .simulation_iter()
-            .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.spectator())
-            .map(|g| {
-                let b = g.bounds();
-                let (lo, hi) = (b.min_position(), b.max_position());
-                ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z])
-            })
-            .collect()
+        guest_block_trigger_boxes(&host.hub.guests, &host.hub.config.dimension)
     }
     /// The same guests' cast fishing hooks, for `GameLevel::trigger_projectiles`.
     pub(super) fn lan_hook_triggers(&self, out: &mut Vec<(Aabb, bool)>) {
@@ -755,6 +749,21 @@ pub(super) fn guest_bounds(g: &horizon_client::lan::guest::Guest) -> Aabb {
     g.bounds()
 }
 
+fn guest_block_trigger_boxes(
+    guests: &horizon_client::lan::guest_list::GuestList,
+    dimension: &str,
+) -> Vec<([f64; 3], [f64; 3])> {
+    guests
+        .simulation_iter()
+        .filter(|g| g.placed_in(dimension) && g.loaded && g.body_present() && !g.spectator())
+        .map(|g| {
+            let b = g.bounds();
+            let (lo, hi) = (b.min_position(), b.max_position());
+            ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z])
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -978,6 +987,81 @@ mod tests {
         golem.extra.anger = 0;
         golem.extra.angry_at = None;
         assert_eq!(player_for(&golem, None, &guests, Some(7)), Some(8));
+    }
+
+    #[test]
+    fn dead_lan_guests_remain_block_triggers_until_body_removal() {
+        use horizon_client::lan::{
+            Joined, PlayerSender,
+            guest::{Guest, SPECTATOR},
+            guest_list::GuestList,
+        };
+        use horizon_protocol::packets::configuration::ClientInformation;
+        use std::sync::{Arc, atomic::AtomicI32, mpsc};
+
+        let make_guest = |conn: u32, x: f64| {
+            let (tx, _rx) = mpsc::channel();
+            let mut guest = Guest::new(
+                Joined {
+                    conn,
+                    uuid: conn as u128,
+                    name: format!("Guest{conn}"),
+                    properties: Vec::new(),
+                    info: ClientInformation::new(2),
+                    brand: "test".into(),
+                    sender: PlayerSender::new(tx, Arc::default()),
+                    latency: Arc::new(AtomicI32::new(0)),
+                    address: "127.0.0.1:25565".parse().unwrap(),
+                    expected: false,
+                },
+                conn as i32,
+                [x, 64.0, 0.5],
+                0,
+            );
+            guest.placed = true;
+            guest.loaded = true;
+            guest
+        };
+
+        let mut guests = GuestList::default();
+        // Alive non-spectator guest.
+        guests.push(make_guest(1, 1.5));
+        // Dead non-spectator guest at death tick 0 (body still present).
+        let mut dying_start = make_guest(2, 10.5);
+        dying_start.health = 0.0;
+        dying_start.dead = true;
+        dying_start.death_time = 0;
+        guests.push(dying_start);
+        // Dead non-spectator guest at death tick 19 (last tick before removal).
+        let mut dying_last = make_guest(3, 20.5);
+        dying_last.health = 0.0;
+        dying_last.dead = true;
+        dying_last.death_time = 19;
+        guests.push(dying_last);
+        // Dead non-spectator guest at death tick 20 (body removed).
+        let mut removed = make_guest(4, 30.5);
+        removed.health = 0.0;
+        removed.dead = true;
+        removed.death_time = 20;
+        guests.push(removed);
+        // Dead spectator guest at death tick 0 (spectators ignore block triggers).
+        let mut dead_spectator = make_guest(5, 40.5);
+        dead_spectator.health = 0.0;
+        dead_spectator.dead = true;
+        dead_spectator.death_time = 0;
+        dead_spectator.game_mode = SPECTATOR;
+        guests.push(dead_spectator);
+        // Alive spectator guest.
+        let mut alive_spectator = make_guest(6, 50.5);
+        alive_spectator.game_mode = SPECTATOR;
+        guests.push(alive_spectator);
+
+        let boxes = guest_block_trigger_boxes(&guests, "minecraft:overworld");
+        let centers: Vec<i32> = boxes
+            .iter()
+            .map(|(lo, hi)| ((lo[0] + hi[0]) * 0.5).floor() as i32)
+            .collect();
+        assert_eq!(centers, vec![1, 10, 20]);
     }
 }
 
