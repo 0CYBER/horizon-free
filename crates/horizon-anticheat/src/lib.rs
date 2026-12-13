@@ -106,10 +106,11 @@ macro_rules! checks {
             /// The players' kicks by check ([`Strikes`]), relative to the server's folder; empty: kept
             /// only while the server runs.
             pub strikes: String,
-            /// Spare more players vanilla's floating kick, as the Season 3 server did: one standing on a
-            /// happy ghast, a shulker, a boat or a raft, one riding a flying or levitating mount, and one
-            /// whose vehicle rests on a happy ghast or a shulker. The reach it allows is wider than
-            /// vanilla's collision, so it is off by default: the floating kick is then vanilla's.
+            /// Spare more players than vanilla's floating kick, as the Season 3 server did: one standing
+            /// within wider reach of a happy ghast, a shulker, a boat or a raft, one riding a flying or
+            /// levitating mount, and one whose vehicle rests on a happy ghast or a shulker. Standing
+            /// exactly on a vanilla-collidable entity is vanilla's own support and is always spared;
+            /// the wider reach allowed here is off by default.
             pub lenient_floating: bool,
             $(pub $field: $Config,)*
             /// `[anticheat.recorder]`: windows of play around each flag, written to files.

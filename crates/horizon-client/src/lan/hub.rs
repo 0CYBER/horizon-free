@@ -5480,12 +5480,10 @@ impl Hub {
         // levitation, gliding, riptide). A move whose ground claim the anticheat dropped never counts:
         // a false claim ends in the anticheat's own kick, logged and told to the operators, or not at all.
         // One it dropped again without a flag (standing still where one was dropped) counts.
-        // `[anticheat] lenient_floating` (off by default): the Season 3 server's wider supports.
-        let on_solid_entity = self
-            .anticheat
-            .as_ref()
-            .is_some_and(|ac| ac.config.lenient_floating)
-            && Self::stands_on_solid_entity(to, self.guests[i].dimensions().width, ctx.entities);
+        // Standing on a vanilla-collidable entity is support, not hovering (see
+        // `stands_on_solid_entity`), and `[anticheat] lenient_floating` (off by default)
+        // additionally spares the Season 3 server's wider supports. Both are asked last,
+        // after the blocks: a player the blocks already hold pays no entity scan.
         let hovers = !corrected && ctx.collision.is_some() && {
             let g = &self.guests[i];
             to[1] - g.position[1] >= -0.03125
@@ -5500,8 +5498,8 @@ impl Hub {
                     .motion
                     .as_ref()
                     .is_some_and(|m| m.auto_spin_attack_ticks > 0)
-                && !on_solid_entity
                 && self.no_blocks_around(i, to, ctx.world)
+                && !self.stands_on_solid_entity(i, to, ctx)
         };
         // Nor does one made where the client can't fall yet (`hover_excused`): it hovers until its
         // level loads or the chunk comes, and floats once the server's deadline passes.
@@ -5558,15 +5556,31 @@ impl Hub {
         no_blocks_in(world, lo, hi, &self.encoder)
     }
 
-    /// Whether any solid stand-on entity (`canBeCollidedWith`: adult happy ghast, shulker,
-    /// boat or raft) supports a player whose feet are at `at`, for `[anticheat] lenient_floating`.
-    /// Vanilla's `Entity.move` collides with `getEntityCollisions` before `clientIsFloating` is
-    /// evaluated; `Hub::collide` checks blocks only. The reach here is wider than those boxes,
-    /// which is why the option is off by default.
-    fn stands_on_solid_entity(at: [f64; 3], player_width: f32, entities: &[EntityState]) -> bool {
-        entities
-            .iter()
-            .any(|e| solid_entity_supports_feet(&e.kind, e.position, at, player_width))
+    /// Whether a solid stand-on entity supports a player whose feet are at `at`: vanilla's
+    /// own supports always (below), and `[anticheat] lenient_floating`'s wider reach too
+    /// when that option is on. Asked only for a move that would otherwise hover over air
+    /// (`position_change`), so the common case pays nothing.
+    ///
+    /// Vanilla's `Entity.move` collides with `getEntityCollisions` before `clientIsFloating`
+    /// is evaluated, and its server tick drops a standing player onto the entity again
+    /// (`verticalCollisionBelow` before the next move), so standing still on one never
+    /// floats. `Hub::collide`'s `stands` sees only a downward step of this move, which a
+    /// still player does not send; support at the destination is the same fact.
+    fn stands_on_solid_entity(&self, i: usize, at: [f64; 3], ctx: &TickCtx) -> bool {
+        let width = self.guests[i].dimensions().width;
+        !ctx.entities.is_empty()
+            && (ctx
+                .entities
+                .iter()
+                .any(|e| vanilla_solid_entity_supports_feet(e, at, width))
+                || (self
+                    .anticheat
+                    .as_ref()
+                    .is_some_and(|ac| ac.config.lenient_floating)
+                    && ctx
+                        .entities
+                        .iter()
+                        .any(|e| solid_entity_supports_feet(&e.kind, e.position, at, width))))
     }
 
     /// `ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks`: the blocks just under the
@@ -6519,6 +6533,59 @@ pub(crate) fn stonecutter_table(
 #[cfg(test)]
 mod tests;
 
+/// `AgeableMob.DATA_BABY_ID` in an entity state's meta (absent: grown up).
+fn entity_is_baby(e: &EntityState) -> bool {
+    e.meta
+        .iter()
+        .any(|(index, _, v)| *index == 16 && matches!(v, Value::Bool(true)))
+}
+
+/// `LivingEntity.isAlive` in an entity state's meta: `DATA_HEALTH_ID` (9) is
+/// absent at its default of 1, and a living entity at no health is not alive.
+fn living_entity_alive(e: &EntityState) -> bool {
+    !e.meta
+        .iter()
+        .any(|(index, _, v)| *index == 9 && matches!(v, Value::Float(h) if *h <= 0.0))
+}
+
+/// `HappyGhast.canBeCollidedWith` / `Shulker.canBeCollidedWith` /
+/// `AbstractBoat.canBeCollidedWith` — the only three overrides in vanilla 26.3
+/// (`Entity.canBeCollidedWith` is false) — as support for feet at `at`: the
+/// player's box overlaps the entity's box and its feet rest on the box's top.
+///
+/// A happy ghast's server-side answer for a player is its still timeout, which
+/// `HappyGhast.tick` renews whenever `scanPlayerAboveGhast` sees a
+/// non-spectator player in the box above its top; feet resting on the top and
+/// overlapping is inside that box, so this player is the one holding it still
+/// in vanilla. (Horizons mob tick renews the flag from its one selected
+/// player; the hub does not borrow that narrower answer.)
+fn vanilla_solid_entity_supports_feet(e: &EntityState, at: [f64; 3], player_width: f32) -> bool {
+    let (half, top_lo, top_hi) = match e.kind.as_str() {
+        "minecraft:happy_ghast" => {
+            if entity_is_baby(e) || !living_entity_alive(e) {
+                return false;
+            }
+            (2.0, 4.0, 4.0)
+        }
+        "minecraft:shulker" => {
+            if !living_entity_alive(e) {
+                return false;
+            }
+            // The lid's lift as it peeks: the state carries only the peek
+            // target, not the eased amount, so the top keeps the range of
+            // `solid_entity_supports_feet`.
+            (0.5, 1.0, 1.5)
+        }
+        kind if kind.ends_with("boat") || kind.ends_with("raft") => (0.6875, 0.5625, 0.5625),
+        _ => return false,
+    };
+    let reach = f64::from(player_width) / 2.0 + half;
+    (at[0] - e.position[0]).abs() <= reach
+        && (at[2] - e.position[2]).abs() <= reach
+        && at[1] >= e.position[1] + top_lo - 0.0625
+        && at[1] <= e.position[1] + top_hi + 0.0625
+}
+
 fn solid_entity_supports_feet(
     kind: &str,
     entity_pos: [f64; 3],
@@ -6544,7 +6611,114 @@ fn solid_entity_supports_feet(
 
 #[cfg(test)]
 mod solid_entity_floating_tests {
-    use super::solid_entity_supports_feet;
+    use super::{EntityState, solid_entity_supports_feet, vanilla_solid_entity_supports_feet};
+    use horizon_protocol::entity_data::Value;
+
+    fn state(kind: &str, position: [f64; 3], meta: Vec<(u8, i32, Value)>) -> EntityState {
+        EntityState {
+            kind: kind.into(),
+            position,
+            meta,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn vanilla_solid_entity_supports_feet_matches_can_be_collided_with() {
+        let ghast = state("minecraft:happy_ghast", [10.0, 100.0, 20.0], vec![]);
+        // Feet on the four-block top, overlapping the box (half 2.0 + player half 0.3).
+        assert!(vanilla_solid_entity_supports_feet(
+            &ghast,
+            [10.0, 104.0, 20.0],
+            0.6
+        ));
+        assert!(vanilla_solid_entity_supports_feet(
+            &ghast,
+            [12.2, 104.0, 22.2],
+            0.6
+        ));
+        // Hovering above the top, sunk below it, or clear of the box is no support.
+        assert!(!vanilla_solid_entity_supports_feet(
+            &ghast,
+            [10.0, 104.2, 20.0],
+            0.6
+        ));
+        assert!(!vanilla_solid_entity_supports_feet(
+            &ghast,
+            [10.0, 103.8, 20.0],
+            0.6
+        ));
+        assert!(!vanilla_solid_entity_supports_feet(
+            &ghast,
+            [12.4, 104.0, 20.0],
+            0.6
+        ));
+        // A baby happy ghast is never collidable, and a dead one neither
+        // (`HappyGhast.canBeCollidedWith`: `!isBaby() && isAlive()`).
+        let baby = state(
+            "minecraft:happy_ghast",
+            [10.0, 100.0, 20.0],
+            vec![(16, 0, Value::Bool(true))],
+        );
+        assert!(!vanilla_solid_entity_supports_feet(
+            &baby,
+            [10.0, 104.0, 20.0],
+            0.6
+        ));
+        let dead_ghast = state(
+            "minecraft:happy_ghast",
+            [10.0, 100.0, 20.0],
+            vec![(9, 0, Value::Float(0.0))],
+        );
+        assert!(!vanilla_solid_entity_supports_feet(
+            &dead_ghast,
+            [10.0, 104.0, 20.0],
+            0.6
+        ));
+
+        let shulker = state("minecraft:shulker", [0.0, 80.0, 0.0], vec![]);
+        assert!(vanilla_solid_entity_supports_feet(
+            &shulker,
+            [0.0, 81.0, 0.0],
+            0.6
+        ));
+        assert!(vanilla_solid_entity_supports_feet(
+            &shulker,
+            [0.0, 81.5, 0.0],
+            0.6
+        ));
+        let dead_shulker = state(
+            "minecraft:shulker",
+            [0.0, 80.0, 0.0],
+            vec![(9, 0, Value::Float(0.0))],
+        );
+        assert!(!vanilla_solid_entity_supports_feet(
+            &dead_shulker,
+            [0.0, 81.0, 0.0],
+            0.6
+        ));
+
+        // A boat is collidable as it stands (`AbstractBoat.canBeCollidedWith`).
+        let boat = state("minecraft:oak_boat", [5.0, 70.0, 5.0], vec![]);
+        assert!(vanilla_solid_entity_supports_feet(
+            &boat,
+            [5.0, 70.5625, 5.0],
+            0.6
+        ));
+        assert!(!vanilla_solid_entity_supports_feet(
+            &boat,
+            [5.0, 70.7625, 5.0],
+            0.6
+        ));
+
+        // No other entity overrides `canBeCollidedWith`.
+        let zombie = state("minecraft:zombie", [0.0, 70.0, 0.0], vec![]);
+        assert!(!vanilla_solid_entity_supports_feet(
+            &zombie,
+            [0.0, 71.95, 0.0],
+            0.6
+        ));
+    }
 
     #[test]
     fn solid_entity_supports_feet_covers_happy_ghast_shulker_boat_and_raft() {
