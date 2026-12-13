@@ -4,10 +4,10 @@ TrimMaterialProperty.get	port	crates/horizon-assets/src/item_model.rs::Resolve::
 OitPipelineSet.getPipeline	port	crates/horizon-client-render/src/gfx/oit.rs::Oit::terrain	the terrain's pipeline for a stage; flat draws take Oit::flat and each feature kind its stage entry in oit_features::Features
 OitPipelineSet.Builder.composeModifiers	inline	crates/horizon-client-render/src/gfx/oit_features.rs::Features::new	a kind's modifier is a field of its Kind (cull face, depth bias) applied when its three stage pipelines are made, not a chain of consumers
 OitPipelineSet.Builder.build	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::new	the three stage pipelines for the terrain, the flat draws and the clouds, plus the cull and composite and the feature kinds
-OitRenderPassProvider.createRenderPass	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::run	one pass per stage, over the world's depth read only, with that stage's targets and bind group
-OitRenderPassProvider.createDepthBoundsPass	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::run	DepthBounds arm: the bounds target cleared to -MAX as the colour, the world depth read only
-OitRenderPassProvider.createTransmittancePass	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::run	Transmittance arm: the two coefficient targets cleared, the bounds texture bound as the sampler
-OitRenderPassProvider.createAccumulatePass	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::run	Accumulate arm: the accumulation target cleared to transparent, the world depth read only
+OitRenderPassProvider.createRenderPass	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::run_stages	one pass per stage, over the world's depth read only, with that stage's targets and bind group
+OitRenderPassProvider.createDepthBoundsPass	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::run_stages	DepthBounds arm: the bounds target cleared to -MAX as the colour, the world depth read only
+OitRenderPassProvider.createTransmittancePass	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::run_stages	Transmittance arm: the two coefficient targets cleared, the bounds texture bound as the sampler
+OitRenderPassProvider.createAccumulatePass	inline	crates/horizon-client-render/src/gfx/oit.rs::Oit::run_stages	Accumulate arm: the accumulation target cleared to transparent, the world depth read only
 PreparedRenderType.drawFromBufferOit	inline	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	the draw closure runs once per stage: flat draws take oit.flat, the rest oit.terrain
 PreparedRenderType.draw	inline	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	gap: minor: the indexed draw runs in the gfx/ pass modules that draw_frame calls; RenderSetup scissor not seen
 RenderSetup.toString	skip:debug

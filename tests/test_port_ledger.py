@@ -306,5 +306,92 @@ class PortLedgerFixTests(unittest.TestCase):
         self.assertEqual(result["newly found"], [])
 
 
+class PortLedgerMapRustCheckTests(unittest.TestCase):
+    """Standalone `map-check --rust-only`: moved fns fail, repointed pass, baseline warns and only shrinks."""
+
+    @staticmethod
+    def run_rust_check(root, *args):
+        env = dict(os.environ, PORT_LEDGER_ROOT=str(root), PORT_LEDGER_OUT=str(root / "no-ledger"))
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "map-check", "--rust-only", *args],
+            cwd=root, env=env, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_moved_function_fails_and_repointed_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_rs = root / "crates/demo/src/old.rs"
+            new_rs = root / "crates/demo/src/new.rs"
+            old_rs.parent.mkdir(parents=True)
+            old_rs.write_text("pub fn still_here() {}\n", encoding="utf-8")
+            new_rs.write_text(
+                "pub struct Widget;\n"
+                "#[allow(dead_code)]\n"
+                "impl Widget {\n"
+                "    pub fn moved_fn(&self) {}\n"
+                "}\n"
+                "pub trait WidgetExt {\n"
+                "    fn ext_fn(&self);\n"
+                "}\n"
+                "impl WidgetExt for Widget {\n"
+                "    fn ext_fn(&self) {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            tsv = root / "tools/port_map/batch.tsv"
+            tsv.parent.mkdir(parents=True)
+            tsv.write_text("Foo.bar\tport\tcrates/demo/src/old.rs::Widget::moved_fn\tredirect\n", encoding="utf-8")
+
+            failed = self.run_rust_check(root)
+            self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+            self.assertIn("no fn moved_fn in crates/demo/src/old.rs", failed.stderr)
+
+            # Wrong owner on the new file also fails.
+            tsv.write_text("Foo.bar\tport\tcrates/demo/src/new.rs::Wrong::moved_fn\tredirect\n", encoding="utf-8")
+            wrong_owner = self.run_rust_check(root)
+            self.assertEqual(wrong_owner.returncode, 1, wrong_owner.stdout + wrong_owner.stderr)
+            self.assertIn("no fn Wrong::moved_fn", wrong_owner.stderr)
+
+            # Repointed to the defining file (with impl type, trait name, or omitted owner) passes.
+            tsv.write_text(
+                "Foo.bar\tport\tcrates/demo/src/new.rs::Widget::moved_fn\timpl type\n"
+                "Foo.baz\tinline\tcrates/demo/src/new.rs::moved_fn\tomitted owner\n"
+                "Foo.ext\tport\tcrates/demo/src/new.rs::WidgetExt::ext_fn\ttrait owner\n"
+                "Foo\thome\tcrates/demo/src/new.rs\thome file\n",
+                encoding="utf-8",
+            )
+            passed = self.run_rust_check(root)
+            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+            self.assertIn("0 errors", passed.stdout)
+
+    def test_baseline_row_warns_and_stale_baseline_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rs = root / "crates/demo/src/lib.rs"
+            rs.parent.mkdir(parents=True)
+            rs.write_text("pub fn real_fn() {}\n", encoding="utf-8")
+            tsv = root / "tools/port_map/batch.tsv"
+            tsv.parent.mkdir(parents=True)
+            tsv.write_text("Foo.moved\tport\tcrates/demo/src/lib.rs::gone_fn\tstale\n", encoding="utf-8")
+            baseline = root / "tools/port_map/known-stale.txt"
+            baseline.write_text("tools/port_map/batch.tsv\tFoo.moved\tcrates/demo/src/lib.rs::gone_fn\n", encoding="utf-8")
+
+            warned = self.run_rust_check(root)
+            self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
+            self.assertIn("warning:", warned.stderr)
+            self.assertIn("1 known-stale warnings", warned.stdout)
+
+            # Once the row is fixed, the baseline entry is stale and fails so the list only shrinks.
+            rs.write_text("pub fn real_fn() {}\npub fn gone_fn() {}\n", encoding="utf-8")
+            stale = self.run_rust_check(root)
+            self.assertEqual(stale.returncode, 1, stale.stdout + stale.stderr)
+            self.assertIn("stale baseline entry", stale.stderr)
+
+    def test_repo_port_map_passes_rust_only_check(self):
+        repo_root = Path(port_ledger.__file__).resolve().parents[1]
+        done = self.run_rust_check(repo_root)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
