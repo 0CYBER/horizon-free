@@ -365,7 +365,7 @@ fn rotate3(m: &Mat3, q: [f32; 4]) -> Mat3 {
     })
 }
 /// `Quaternionf.mul`: `a * b`.
-fn quaternion_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub(crate) fn quaternion_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let ([x, y, z, w], [qx, qy, qz, qw]) = (a, b);
     [
         fma(w, qx, fma(x, qw, fma(y, qz, -z * qy))),

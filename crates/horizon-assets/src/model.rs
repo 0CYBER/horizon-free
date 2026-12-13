@@ -69,6 +69,9 @@ pub struct CuboidModel {
     pub render_type: Option<String>,
     /// A model's `visibility`: an obj object or composite child name to shown; absent is shown.
     pub visibility: BTreeMap<String, bool>,
+    /// NeoForge's root `transform`; absent is the identity. A model that sets one
+    /// replaces, rather than merges with, its parent's.
+    pub transform: Option<ModelTransform>,
 }
 /// A custom model loader's payload; a model inherits its parent's loader unless it names its own.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +82,9 @@ pub enum Loader {
         /// Child name to shown; a child absent from the map is shown.
         visibility: BTreeMap<String, bool>,
     },
+    /// `neoforge:empty` (also spelled `forge:empty`): builds no geometry at all.
+    /// The model's texture slots still resolve, so a `particle` slot is kept.
+    Empty,
     /// `neoforge:obj`: `model` and `mtl_override` are asset locations.
     Obj {
         model: String,
@@ -220,6 +226,91 @@ pub struct ItemTransforms {
     pub contexts: [DisplayTransform; 9],
 }
 
+/// NeoForge's root model `transform`, as an affine map of model-space positions
+/// (block units, corner at the origin) before any blockstate transform.
+/// The object form's `origin` is the pivot the rotation and scale act about,
+/// so its translation already folds that pivot in by decode time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelTransform {
+    /// `[linear 3x3 | translation]` rows.
+    pub rows: [[f32; 4]; 3],
+    identity: bool,
+}
+impl ModelTransform {
+    pub const IDENTITY: Self = Self {
+        rows: [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+        identity: true,
+    };
+    fn from_rows(rows: [[f32; 4]; 3]) -> Self {
+        Self {
+            identity: rows == Self::IDENTITY.rows,
+            rows,
+        }
+    }
+    /// Whether applying this transform is a no-op, bit for bit.
+    pub fn is_identity(self) -> bool {
+        self.identity
+    }
+    pub fn position(self, value: [f32; 3]) -> [f32; 3] {
+        if self.identity {
+            return value;
+        }
+        self.rows
+            .map(|r| r[0] * value[0] + (r[1] * value[1] + (r[2] * value[2] + r[3])))
+    }
+    /// The cardinal direction nearest to `direction` turned by the linear part.
+    pub fn direction(self, direction: Direction) -> Direction {
+        if self.identity {
+            return direction;
+        }
+        let vector = match direction {
+            Direction::Down => [0.0, -1.0, 0.0],
+            Direction::Up => [0.0, 1.0, 0.0],
+            Direction::North => [0.0, 0.0, -1.0],
+            Direction::South => [0.0, 0.0, 1.0],
+            Direction::West => [-1.0, 0.0, 0.0],
+            Direction::East => [1.0, 0.0, 0.0],
+        };
+        nearest_direction(self.linear(vector))
+    }
+    fn linear(self, value: [f32; 3]) -> [f32; 3] {
+        self.rows
+            .map(|r| r[0] * value[0] + (r[1] * value[1] + r[2] * value[2]))
+    }
+    /// `self` after `inner`: the transform that applies `inner` first.
+    pub fn compose(self, inner: Self) -> Self {
+        if self.identity {
+            return inner;
+        }
+        if inner.identity {
+            return self;
+        }
+        let rows = std::array::from_fn(|r| {
+            std::array::from_fn(|c| {
+                self.rows[r][0] * inner.rows[0][c]
+                    + (self.rows[r][1] * inner.rows[1][c] + self.rows[r][2] * inner.rows[2][c])
+                    + if c == 3 { self.rows[r][3] } else { 0.0 }
+            })
+        });
+        Self::from_rows(rows)
+    }
+}
+fn nearest_direction([x, y, z]: [f32; 3]) -> Direction {
+    let mut best = f32::MIN_POSITIVE;
+    let mut direction = Direction::North;
+    for (candidate, dot) in Direction::ALL.into_iter().zip([-y, y, -z, z, -x, x]) {
+        if dot > best {
+            best = dot;
+            direction = candidate;
+        }
+    }
+    direction
+}
+
 impl CuboidModel {
     /// Decode strict JSON, preserving the native parser's primitive coercions,
     /// optional inheritance fields, nullable children and f32 conversion.
@@ -297,6 +388,11 @@ impl CuboidModel {
             display,
             render_type,
             visibility: visibility(&obj)?,
+            transform: obj
+                .get("transform")
+                .filter(|raw| raw.get() != "null")
+                .map(|raw| ModelTransform::decode(raw))
+                .transpose()?,
         })
     }
     /// The models this one needs besides itself: its parent and its composite children's parents.
@@ -335,6 +431,7 @@ impl Loader {
                     visibility: visibility(obj)?,
                 })
             }
+            "neoforge:empty" | "forge:empty" => Ok(Self::Empty),
             "neoforge:obj" => {
                 let optional = |key: &str| {
                     obj.get(key)
@@ -580,4 +677,271 @@ impl ItemTransforms {
         }
         Ok(Self { contexts })
     }
+}
+const IDENTITY_QUATERNION: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+impl ModelTransform {
+    /// The root `transform` forms: `"identity"`, a nested affine matrix (three
+    /// rows of four, or a 4x4 whose last row is `[0, 0, 0, 1]`), or an object of
+    /// `translation`, rotations, `scale` and `origin`.
+    fn decode(raw: &RawValue) -> Result<Self> {
+        let text = raw.get();
+        if text.starts_with('"') {
+            return match string(raw)?.as_str() {
+                "identity" => Ok(Self::IDENTITY),
+                _ => Err(error("unknown root transform")),
+            };
+        }
+        if text.starts_with('[') {
+            return Self::decode_matrix(raw);
+        }
+        if text.starts_with('{') {
+            return Self::decode_object(&object(raw)?);
+        }
+        Err(error("invalid root transform"))
+    }
+    fn decode_matrix(raw: &RawValue) -> Result<Self> {
+        let rows = array(raw)?;
+        if rows.len() != 3 && rows.len() != 4 {
+            return Err(error("root transform matrix must have 3 or 4 rows"));
+        }
+        let mut affine = [[0.0; 4]; 3];
+        for (target, row) in affine.iter_mut().zip(rows.iter()) {
+            *target = vector(row)?;
+            finite(*target)?;
+        }
+        if rows.len() == 4 && vector::<4>(rows[3])? != [0.0, 0.0, 0.0, 1.0] {
+            return Err(error("root transform matrix must be affine"));
+        }
+        Ok(Self::from_rows(affine))
+    }
+    fn decode_object(obj: &Object<'_>) -> Result<Self> {
+        if let Some(matrix) = obj.get("matrix") {
+            if obj.len() > 1 {
+                return Err(error(
+                    "root transform matrix cannot combine with other keys",
+                ));
+            }
+            return Self::decode_matrix(matrix);
+        }
+        for key in obj.keys() {
+            match key.as_str() {
+                "translation" | "rotation" | "left_rotation" | "scale" | "right_rotation"
+                | "post_rotation" | "post-rotation" | "origin" => {}
+                _ => return Err(error("unknown root transform key")),
+            }
+        }
+        if obj.contains_key("rotation") && obj.contains_key("left_rotation") {
+            return Err(error("root transform has two left rotations"));
+        }
+        let right_keys = ["right_rotation", "post_rotation", "post-rotation"]
+            .into_iter()
+            .filter(|key| obj.contains_key(*key))
+            .count();
+        if right_keys > 1 {
+            return Err(error("root transform has two right rotations"));
+        }
+        let translation = match obj.get("translation") {
+            Some(raw) => finite(vector(raw)?)?,
+            None => [0.0; 3],
+        };
+        let left = match obj.get("rotation").or_else(|| obj.get("left_rotation")) {
+            Some(raw) => rotation_quaternion(raw)?,
+            None => IDENTITY_QUATERNION,
+        };
+        let right = match obj
+            .get("right_rotation")
+            .or_else(|| obj.get("post_rotation"))
+            .or_else(|| obj.get("post-rotation"))
+        {
+            Some(raw) => rotation_quaternion(raw)?,
+            None => IDENTITY_QUATERNION,
+        };
+        let scale = match obj.get("scale") {
+            None => [1.0; 3],
+            Some(raw) if raw.get().starts_with('[') => finite(vector(raw)?)?,
+            Some(raw) => {
+                let value = float(raw)?;
+                finite([value])?;
+                [value; 3]
+            }
+        };
+        let origin = match obj.get("origin") {
+            // Upstream's default pivot is the opposing corner.
+            None => [1.0; 3],
+            Some(raw) if raw.get().starts_with('[') => finite(vector(raw)?)?,
+            Some(raw) if raw.get().starts_with('"') => match string(raw)?.as_str() {
+                "center" => [0.5; 3],
+                "corner" => [0.0; 3],
+                "opposing-corner" => [1.0; 3],
+                _ => Err(error("unknown root transform origin"))?,
+            },
+            Some(_) => return Err(error("invalid root transform origin")),
+        };
+        let linear = mul3(
+            mul3(
+                quaternion_matrix(left),
+                [
+                    [scale[0], 0.0, 0.0],
+                    [0.0, scale[1], 0.0],
+                    [0.0, 0.0, scale[2]],
+                ],
+            ),
+            quaternion_matrix(right),
+        );
+        // Rotating about the pivot: `origin + linear * (p - origin) + translation`.
+        let turned_origin =
+            linear.map(|r| r[0] * origin[0] + (r[1] * origin[1] + r[2] * origin[2]));
+        let mut rows = [[0.0; 4]; 3];
+        for axis in 0..3 {
+            rows[axis] = [
+                linear[axis][0],
+                linear[axis][1],
+                linear[axis][2],
+                translation[axis] + origin[axis] - turned_origin[axis],
+            ];
+        }
+        Ok(Self::from_rows(rows))
+    }
+}
+fn finite<const N: usize>(values: [f32; N]) -> Result<[f32; N]> {
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err(error("root transform value is not finite"));
+    }
+    Ok(values)
+}
+fn degrees(angle: f32) -> f32 {
+    angle * (std::f32::consts::PI / 180.0)
+}
+fn mul3(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    std::array::from_fn(|r| {
+        std::array::from_fn(|c| a[r][0] * b[0][c] + (a[r][1] * b[1][c] + a[r][2] * b[2][c]))
+    })
+}
+fn quaternion_matrix([x, y, z, w]: [f32; 4]) -> [[f32; 3]; 3] {
+    [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y - w * z),
+            2.0 * (x * z + w * y),
+        ],
+        [
+            2.0 * (x * y + w * z),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z - w * x),
+        ],
+        [
+            2.0 * (x * z - w * y),
+            2.0 * (y * z + w * x),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ]
+}
+fn normalized_quaternion(q: [f32; 4]) -> Result<[f32; 4]> {
+    if q.iter().any(|v| !v.is_finite()) {
+        return Err(error("root transform rotation is not finite"));
+    }
+    let length = q.iter().map(|v| v * v).sum::<f32>();
+    if !(length > 0.0 && length.is_finite()) {
+        return Err(error("root transform rotation is zero-length"));
+    }
+    Ok(crate::math::normalize_quaternion(q))
+}
+/// One rotation value: a quaternion `[x, y, z, w]`, Euler degrees, an
+/// axis-angle object, an Euler object, or a list of single-axis objects.
+fn rotation_quaternion(raw: &RawValue) -> Result<[f32; 4]> {
+    use crate::math::{quaternion_from_axis_angle, quaternion_mul, quaternion_xyz};
+    let text = raw.get();
+    if text.starts_with('[') {
+        let values = array(raw)?;
+        let Some(first) = values.first() else {
+            return Err(error("empty root transform rotation"));
+        };
+        if first.get().starts_with('{') {
+            let mut rotation = IDENTITY_QUATERNION;
+            for value in values {
+                rotation = quaternion_mul(rotation, axis_object_quaternion(value)?);
+            }
+            return normalized_quaternion(rotation);
+        }
+        if values.len() == 3 {
+            let angles: [f32; 3] = finite(vector(raw)?)?;
+            return Ok(quaternion_xyz(
+                degrees(angles[0]),
+                degrees(angles[1]),
+                degrees(angles[2]),
+            ));
+        }
+        if values.len() == 4 {
+            return normalized_quaternion(finite(vector(raw)?)?);
+        }
+        return Err(error("root transform rotation must have 3 or 4 values"));
+    }
+    if text.starts_with('{') {
+        let obj = object(raw)?;
+        if obj.contains_key("axis") || obj.contains_key("angle") {
+            if obj.len() != 2 {
+                return Err(error("root transform axis-angle needs axis and angle"));
+            }
+            let angle = float(required(&obj, "angle")?)?;
+            finite([angle])?;
+            let axis_raw = required(&obj, "axis")?;
+            let (axis, radians) = if axis_raw.get().starts_with('[') {
+                (finite(vector(axis_raw)?)?, angle)
+            } else if axis_raw.get().starts_with('"') {
+                let unit = match string(axis_raw)?.as_str() {
+                    "x" => [1.0, 0.0, 0.0],
+                    "y" => [0.0, 1.0, 0.0],
+                    "z" => [0.0, 0.0, 1.0],
+                    _ => return Err(error("invalid root transform axis")),
+                };
+                (unit, degrees(angle))
+            } else {
+                return Err(error("invalid root transform axis"));
+            };
+            let length = axis.iter().map(|v| v * v).sum::<f32>();
+            if !(length > 0.0 && length.is_finite()) {
+                return Err(error("root transform axis is zero-length"));
+            }
+            let inverse = 1.0 / length.sqrt();
+            let unit = axis.map(|v| v * inverse);
+            return normalized_quaternion(quaternion_from_axis_angle(radians, unit));
+        }
+        if obj.is_empty()
+            || obj
+                .keys()
+                .any(|key| !["x", "y", "z"].contains(&key.as_str()))
+        {
+            return Err(error("invalid root transform rotation object"));
+        }
+        let mut angles = [0.0; 3];
+        for (angle, key) in angles.iter_mut().zip(["x", "y", "z"]) {
+            if let Some(raw) = obj.get(key) {
+                *angle = finite([float(raw)?])?[0];
+            }
+        }
+        return Ok(quaternion_xyz(
+            degrees(angles[0]),
+            degrees(angles[1]),
+            degrees(angles[2]),
+        ));
+    }
+    Err(error("invalid root transform rotation"))
+}
+fn axis_object_quaternion(raw: &RawValue) -> Result<[f32; 4]> {
+    let obj = object(raw)?;
+    if obj.len() != 1 {
+        return Err(error("root transform axis rotation needs one axis"));
+    }
+    let (key, value) = obj.iter().next().unwrap();
+    let axis = match key.as_str() {
+        "x" => [1.0, 0.0, 0.0],
+        "y" => [0.0, 1.0, 0.0],
+        "z" => [0.0, 0.0, 1.0],
+        _ => return Err(error("invalid root transform axis")),
+    };
+    let angle = finite([float(value)?])?[0];
+    Ok(crate::math::quaternion_from_axis_angle(
+        degrees(angle),
+        axis,
+    ))
 }

@@ -88,6 +88,8 @@ pub enum ResolvedLoader {
         /// Objects the model chain's `visibility` hides.
         hidden: BTreeSet<String>,
     },
+    /// `neoforge:empty`: no geometry, though the model's texture slots resolve.
+    Empty,
     /// The quads a registered loader's mod answered.
     Registered(Arc<[LoaderQuad]>),
 }
@@ -101,6 +103,8 @@ pub struct ResolvedCuboidModel {
     pub unresolved_textures: BTreeSet<String>,
     /// NeoForge's `render_type`; the leaf-most model that sets one wins.
     pub render_type: Option<String>,
+    /// NeoForge's root `transform`; the leaf-most model that sets one wins.
+    pub transform: Option<ModelTransform>,
     geometry: Option<Arc<CuboidModel>>,
     generated: bool,
     loader: Option<ResolvedLoader>,
@@ -161,6 +165,7 @@ impl ModelLibrary {
             display: None,
             render_type: None,
             visibility: BTreeMap::new(),
+            transform: None,
         }
     }
     pub fn new(models: BTreeMap<String, CuboidModel>) -> Result<Self> {
@@ -335,6 +340,7 @@ impl ModelLibrary {
             }
             None => None,
         };
+        let transform = chain.iter().find_map(|m| m.transform);
         let geometry = chain.iter().find(|m| m.elements.is_some()).map(Arc::clone);
         let generated = chain
             .iter()
@@ -419,6 +425,7 @@ impl ModelLibrary {
                         .collect(),
                 })
             }
+            Some(Loader::Empty) => Some(ResolvedLoader::Empty),
             Some(Loader::Registered { kind, config }) => Some(ResolvedLoader::Registered(
                 self.loader_quads(&names[0], kind, config),
             )),
@@ -498,6 +505,7 @@ impl ModelLibrary {
             textures,
             unresolved_textures,
             render_type,
+            transform,
             geometry,
             generated,
             loader,
@@ -626,6 +634,7 @@ pub fn missing_model() -> CuboidModel {
             ),
         ]),
         visibility: BTreeMap::new(),
+        transform: None,
     }
 }
 
