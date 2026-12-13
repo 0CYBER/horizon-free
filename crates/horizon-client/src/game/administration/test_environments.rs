@@ -2,7 +2,7 @@
 //! while it runs (game rules, weather, the day time, difficulty, functions,
 //! all of them), set up when the batch starts and torn down after it. The
 //! definitions are the data pack's `test_environment` entries, or inline.
-use super::Game;
+use super::{Dim, Game};
 use horizon_client::gamerules::{GameRules, Value};
 use serde_json::Value as Json;
 
@@ -65,11 +65,13 @@ pub(super) enum Saved {
     Weather(WeatherType),
 }
 
-/// `TestEnvironmentDefinition.Activation`.
+/// `TestEnvironmentDefinition.Activation`: the definition, what it
+/// replaced, and the batch's level its functions run in.
 #[derive(Clone, Debug)]
 pub(super) struct Activation {
     environment: Environment,
     saved: Saved,
+    dim: Dim,
 }
 
 /// Reads a definition from its JSON (`DIRECT_CODEC`); a string is the id of
@@ -158,22 +160,33 @@ impl Game<'_> {
         )
     }
 
-    /// `TestEnvironmentDefinition.activate`.
-    pub(super) fn activate_test_environment(&mut self, environment: Environment) -> Activation {
-        let saved = self.set_up_environment(&environment);
-        Activation { environment, saved }
+    /// `TestEnvironmentDefinition.activate(server, level)`: `level` is the
+    /// batch's dimension, the one its functions run in.
+    pub(super) fn activate_test_environment(
+        &mut self,
+        environment: Environment,
+        dim: Dim,
+    ) -> Activation {
+        let saved = self.set_up_environment(&environment, dim);
+        Activation {
+            environment,
+            saved,
+            dim,
+        }
     }
 
-    /// `Activation.teardown`.
+    /// `Activation.teardown`: the teardown functions run in the level the
+    /// batch activated in.
     pub(super) fn tear_down_test_environment(&mut self, activation: Activation) {
-        self.tear_down_environment(&activation.environment, activation.saved);
+        let dim = activation.dim;
+        self.tear_down_environment(&activation.environment, activation.saved, dim);
     }
 
-    fn set_up_environment(&mut self, environment: &Environment) -> Saved {
+    fn set_up_environment(&mut self, environment: &Environment, dim: Dim) -> Saved {
         match environment {
             Environment::AllOf(all) => Saved::AllOf(
                 all.iter()
-                    .map(|e| (e.clone(), self.set_up_environment(e)))
+                    .map(|e| (e.clone(), self.set_up_environment(e, dim)))
                     .collect(),
             ),
             Environment::ClockTime { clock, time } => {
@@ -192,7 +205,7 @@ impl Game<'_> {
             }
             Environment::Functions { setup, .. } => {
                 if let Some(id) = setup {
-                    self.run_environment_function(id);
+                    self.run_environment_function(id, dim);
                 }
                 Saved::Unit
             }
@@ -226,11 +239,11 @@ impl Game<'_> {
         }
     }
 
-    fn tear_down_environment(&mut self, environment: &Environment, saved: Saved) {
+    fn tear_down_environment(&mut self, environment: &Environment, saved: Saved, dim: Dim) {
         match (environment, saved) {
             (Environment::AllOf(_), Saved::AllOf(all)) => {
                 for (e, s) in all.into_iter().rev() {
-                    self.tear_down_environment(&e, s);
+                    self.tear_down_environment(&e, s, dim);
                 }
             }
             (Environment::ClockTime { clock, .. }, Saved::Clock(previous)) => {
@@ -245,7 +258,7 @@ impl Game<'_> {
                     teardown: Some(id), ..
                 },
                 Saved::Unit,
-            ) => self.run_environment_function(id),
+            ) => self.run_environment_function(id, dim),
             (_, Saved::GameRules(original)) => self.set_environment_rules(&original),
             (_, Saved::Weather(previous)) => {
                 // resetWeatherCycle, then the saved type.
@@ -283,9 +296,12 @@ impl Game<'_> {
         w.thundering = thundering;
     }
 
-    /// `Functions.run`: the function with game master permission and
-    /// suppressed output; a missing one is logged.
-    fn run_environment_function(&mut self, id: &str) {
+    /// `Functions.run`: `server.createCommandSourceStack()` with game
+    /// master permission and suppressed output, `withLevel(level)` for the
+    /// batch's dimension — which also scales the source position by the
+    /// teleportation scale, as `execute in` does. A missing function is
+    /// logged.
+    fn run_environment_function(&mut self, id: &str, dim: Dim) {
         let id = if id.contains(':') {
             id.to_owned()
         } else {
@@ -297,9 +313,17 @@ impl Game<'_> {
             .and_then(|f| f.into_iter().next());
         match found {
             Some(function) => {
+                let base = self.server_source();
+                let scale = horizon_world::dimension_type::DimensionFacts::teleportation_scale(
+                    self.dimension_type_of(Dim::Overworld),
+                    self.dimension_type_of(dim),
+                );
                 let source = crate::game::commands::execute::Source {
                     silent: true,
-                    ..self.server_source()
+                    pos: [base.pos[0] * scale, base.pos[1], base.pos[2] * scale],
+                    dimension: dim,
+                    level: Some(dim),
+                    ..base
                 };
                 self.exec.commands = 0;
                 let _ = self.run_function(&function, None, source);
@@ -387,5 +411,56 @@ mod tests {
     fn weather_types_set_vanillas_timers() {
         assert_eq!(WeatherType::Clear.parameters(), (100_000, 0, false, false));
         assert_eq!(WeatherType::Thunder.parameters(), (0, 100_000, true, true));
+    }
+
+    /// `Functions.run` builds its source `withLevel(level)` for the batch's
+    /// dimension: activation from the Overworld with a Nether batch runs
+    /// the setup (and, at teardown, the teardown) function in the Nether,
+    /// and the level in place is restored afterwards.
+    #[test]
+    #[ignore = "daily"]
+    fn environment_functions_run_in_the_batch_dimension() {
+        use horizon_client::datapack::{Function, FunctionLine};
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        assert!(game.run_command("scoreboard objectives add envdim dummy"));
+        let add = |game: &mut Game<'_>, id: &str, holder: &str| {
+            game.fns.store.functions.insert(
+                id.into(),
+                Function {
+                    id: id.into(),
+                    lines: vec![FunctionLine::Command(format!(
+                        "execute if dimension minecraft:the_nether run \
+                         scoreboard players set {holder} envdim 1"
+                    ))],
+                    parameters: Vec::new(),
+                },
+            );
+        };
+        add(&mut game, "test:env_setup", "setup");
+        add(&mut game, "test:env_teardown", "teardown");
+        assert_eq!(game.dim, Dim::Overworld);
+        let activation = game.activate_test_environment(
+            Environment::Functions {
+                setup: Some("test:env_setup".into()),
+                teardown: Some("test:env_teardown".into()),
+            },
+            Dim::Nether,
+        );
+        assert_eq!(
+            game.score.board.score("setup", "envdim").unwrap().value,
+            1,
+            "setup ran in the batch dimension"
+        );
+        assert_eq!(game.dim, Dim::Overworld, "the level in place is restored");
+        game.tear_down_test_environment(activation);
+        assert_eq!(
+            game.score.board.score("teardown", "envdim").unwrap().value,
+            1,
+            "teardown ran in the batch dimension"
+        );
+        assert_eq!(game.dim, Dim::Overworld);
     }
 }

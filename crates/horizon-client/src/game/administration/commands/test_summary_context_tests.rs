@@ -226,11 +226,25 @@ fn added_issuer_actor_missing_guest_and_restoration_controls() {
         game.score.board.score("success", "context").unwrap().value,
         1
     );
-    // Added GUI/verify path-selection controls: no retained command context.
+    // Added GUI/verify path-selection controls: `/test verify` is a command,
+    // so its runner's summary source is the command's own (retained above in
+    // `command_source`); the GUI/test-block path retains no command context.
+    let info = Info::new(
+        998,
+        "minecraft:always_pass".into(),
+        game.test_def("minecraft:always_pass").unwrap(),
+        Some((8, 200, 11)),
+        Dim::Overworld,
+        Rotation::None,
+    );
+    game.track_and_start_verify(batch_infos(vec![info], 100), Grid::new((8, 8), 10));
     assert!(
-        RunnerOptions::verify(Grid::new((8, 8), 10))
+        game.game_tests
+            .runner
+            .as_ref()
+            .unwrap()
             .summary_source
-            .is_none()
+            .is_some()
     );
     let info = Info::new(
         999,

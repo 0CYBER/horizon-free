@@ -7,7 +7,7 @@
 use super::{Arg, Context, Game, R, err};
 use crate::game::{
     Dim,
-    game_tests::{Grid, Info, Retry, RunnerOptions, verify_batches},
+    game_tests::{Grid, Info, Retry, verify_batches},
     test_instances::TestDef,
 };
 use horizon_client::text::{self, Text};
@@ -302,7 +302,7 @@ impl Game<'_> {
         self.game_tests.failed.clear();
         let batches = verify_batches(&infos, || self.game_tests.next_id());
         let grid = Grid::new(self.test_around(), 10).clearing();
-        self.track_and_start_batches(batches, RunnerOptions::verify(grid));
+        self.track_and_start_verify(batches, grid);
         Ok(1)
     }
 

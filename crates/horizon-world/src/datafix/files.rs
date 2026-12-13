@@ -147,10 +147,17 @@ fn write_via_temporary(path: &Path, bytes: &[u8]) -> io::Result<()> {
     crate::fs_sync::sync_dir(path.parent().unwrap_or(Path::new(".")))
 }
 
-/// `NbtUtils.getDataVersion`.
+/// `NbtUtils.getDataVersion`: `CompoundTag.getIntOr("DataVersion", default)`,
+/// which takes any numeric tag through `NumericTag.intValue` (float tags
+/// floor, long tags keep the low bits).
 pub fn data_version(tag: &Tag, default: i32) -> i32 {
     match tag.get("DataVersion") {
+        Some(Tag::Byte(v)) => i32::from(*v),
+        Some(Tag::Short(v)) => i32::from(*v),
         Some(Tag::Int(v)) => *v,
+        Some(Tag::Long(v)) => *v as i32,
+        Some(Tag::Float(v)) => f32::from_bits(*v).floor() as i32,
+        Some(Tag::Double(v)) => f64::from_bits(*v).floor() as i32,
         _ => default,
     }
 }
@@ -1600,6 +1607,24 @@ mod upgrade_tests {
     fn level_version(base: &Path) -> i32 {
         let root = read_dat(&base.join("level.dat")).unwrap().unwrap();
         data_version(root.get("Data").unwrap(), -1)
+    }
+
+    #[test]
+    fn data_version_reads_any_numeric_tag() {
+        // `getIntOr`: every numeric tag through `intValue`, the default
+        // only for a missing or non-numeric one.
+        let version = |tag: Tag| data_version(&Tag::compound([("DataVersion", tag)]), -1);
+        assert_eq!(version(Tag::Byte(7)), 7);
+        assert_eq!(version(Tag::Short(300)), 300);
+        assert_eq!(version(Tag::Int(4899)), 4899);
+        assert_eq!(version(Tag::Long(8_589_934_692)), 100);
+        assert_eq!(version(Tag::Float(4752.9f32.to_bits())), 4752);
+        assert_eq!(version(Tag::Double((-1.5f64).to_bits())), -2);
+        assert_eq!(version(string("4899")), -1);
+        assert_eq!(
+            data_version(&Tag::compound(Vec::<(&str, Tag)>::new()), 1343),
+            1343
+        );
     }
 
     #[test]

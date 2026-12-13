@@ -275,10 +275,11 @@ impl Info {
     }
 }
 
-/// One `GameTestBatch`.
+/// One `GameTestBatch`: vanilla's `BatchKey(environment, dimension)`.
 pub(super) struct Batch {
     pub(super) index: i32,
     pub(super) environment: String,
+    pub(super) dim: Dim,
     pub(super) infos: Vec<Info>,
 }
 
@@ -309,7 +310,9 @@ impl RunnerOptions {
     }
 
     /// `/test verify`: `batcher(fromGameTestInfo(100))`, the grid for
-    /// existing tests too, `haltOnError`, `clearBetweenBatches`.
+    /// existing tests too, `haltOnError`, `clearBetweenBatches`. The caller
+    /// binds `summary_source` to the command source (see
+    /// `track_and_start_verify`).
     pub(super) fn verify(grid: Grid) -> Self {
         Self {
             halt_on_error: true,
@@ -331,33 +334,37 @@ struct Tracked {
     failed: bool,
 }
 
-/// `GameTestBatchFactory.fromGameTestInfo(size)`: one batch per environment
-/// (and dimension), `size` to a batch.
+/// `GameTestBatchFactory.fromGameTestInfo(size)`: batches keyed by
+/// `BatchKey(environment, dimension)`, `size` to a batch, so one batch
+/// never mixes dimensions (the environment activates in the batch's
+/// level).
 fn batch_infos(infos: Vec<Info>, size: usize) -> Vec<Batch> {
     let mut batches: Vec<Batch> = Vec::new();
-    let mut counts: Vec<(String, i32)> = Vec::new();
+    let mut counts: Vec<((String, Dim), i32)> = Vec::new();
     for info in infos {
         let env = info.def.environment.clone();
+        let dim = info.dim;
         let open = batches
             .iter_mut()
-            .find(|b| b.environment == env && b.infos.len() < size);
+            .find(|b| b.environment == env && b.dim == dim && b.infos.len() < size);
         if let Some(batch) = open {
             batch.infos.push(info);
             continue;
         }
-        let index = match counts.iter_mut().find(|(e, _)| *e == env) {
+        let index = match counts.iter_mut().find(|(k, _)| *k == (env.clone(), dim)) {
             Some((_, n)) => {
                 *n += 1;
                 *n
             }
             None => {
-                counts.push((env.clone(), 0));
+                counts.push(((env.clone(), dim), 0));
                 0
             }
         };
         batches.push(Batch {
             index,
             environment: env,
+            dim,
             infos: vec![info],
         });
     }
@@ -388,6 +395,7 @@ pub(super) fn verify_batches(infos: &[Info], mut next_id: impl FnMut() -> u32) -
             batches.push(Batch {
                 index: ordinal as i32,
                 environment: info.def.environment.clone(),
+                dim: info.dim,
                 infos: copies,
             });
         }
@@ -589,9 +597,12 @@ impl GameTests {
 }
 
 impl Game<'_> {
-    /// `TestCommand.trackAndStartRunner`: command summaries retain their
-    /// original source. Test-block actions and verify keep their existing path.
-    pub(super) fn track_and_start_command_runner(&mut self, infos: Vec<Info>, grid: Grid) {
+    /// The source `trackAndStartRunner` binds its batch and summary
+    /// displayers to: the command's own source (the issuer, not an `execute
+    /// as` actor), with the player or guest who issued it as the recipient.
+    /// A block or cart source is no command-response recipient, so it
+    /// keeps the console path.
+    fn command_summary_source(&self) -> Option<SummarySource> {
         let mut source = self.command_source.unwrap_or_else(|| self.player_source());
         let recipient = if self.console_broadcast.is_some() {
             None
@@ -605,12 +616,24 @@ impl Game<'_> {
         {
             source.entity = Some(Target::Guest(conn));
         }
+        (source.block.is_none() && source.cart.is_none())
+            .then_some(SummarySource { source, recipient })
+    }
+
+    /// `TestCommand.trackAndStartRunner`: command summaries retain their
+    /// original source. Test-block actions keep their existing path.
+    pub(super) fn track_and_start_command_runner(&mut self, infos: Vec<Info>, grid: Grid) {
         let mut options = RunnerOptions::new(false, Some(grid), true);
-        // Block/cart output destinations retain the previous path; they are
-        // not player/console command-response recipients in this slice.
-        options.summary_source = (source.block.is_none() && source.cart.is_none())
-            .then_some(SummarySource { source, recipient });
+        options.summary_source = self.command_summary_source();
         self.track_and_start_batches(batch_infos(infos, 50), options);
+    }
+
+    /// `TestCommand.verify`'s `trackAndStartRunner`: as a command runner's,
+    /// its summary displayers go to the command source.
+    pub(super) fn track_and_start_verify(&mut self, batches: Vec<Batch>, grid: Grid) {
+        let mut options = RunnerOptions::verify(grid);
+        options.summary_source = self.command_summary_source();
+        self.track_and_start_batches(batches, options);
     }
     // ---- GameTestRunner / GameTestTicker ----
 
@@ -733,7 +756,12 @@ impl Game<'_> {
             return;
         };
         let mut infos = std::mem::take(&mut batch.infos);
-        let (environment, batch_number) = (batch.environment.clone(), batch.index);
+        let (environment, batch_number, batch_dim) =
+            (batch.environment.clone(), batch.index, batch.dim);
+        // The batch's level: its dimension (`BatchKey`), for the
+        // environment's `withLevel` functions. Batches never mix
+        // dimensions (`batch_infos` keys by (environment, dimension);
+        // verify batches are copies of one test).
         // createStructuresForBatch: `StructureSpawner.IN_PLACE`.
         let mut spawned = Vec::new();
         for mut info in infos.drain(..) {
@@ -749,7 +777,7 @@ impl Game<'_> {
         self.end_test_environment();
         match self.test_environment(&environment) {
             Some(definition) => {
-                let activation = self.activate_test_environment(definition);
+                let activation = self.activate_test_environment(definition, batch_dim);
                 self.game_tests.environment = Some(activation);
             }
             None => log::error!("Missing test environment {environment}"),

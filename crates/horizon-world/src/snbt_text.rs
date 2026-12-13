@@ -5,14 +5,16 @@ use horizon_core::nbt::Tag;
 
 use horizon_core::java_number::{double_to_string, float_to_string};
 
-/// `SnbtGrammar.escapeControlCharacters`.
-fn escape_control(c: char) -> Option<&'static str> {
+/// `SnbtGrammar.escapeControlCharacters`: the named escapes, and for any
+/// other character below a space, `x` plus two uppercase hex digits.
+fn escape_control(c: char) -> Option<String> {
     Some(match c {
-        '\u{8}' => "b",
-        '\u{c}' => "f",
-        '\n' => "n",
-        '\r' => "r",
-        '\t' => "t",
+        '\u{8}' => "b".to_owned(),
+        '\u{c}' => "f".to_owned(),
+        '\n' => "n".to_owned(),
+        '\r' => "r".to_owned(),
+        '\t' => "t".to_owned(),
+        c if c < ' ' => format!("x{:02X}", c as u32),
         _ => return None,
     })
 }
@@ -27,7 +29,7 @@ pub fn quote_and_escape(input: &str) -> String {
             match escape_control(c) {
                 Some(e) => {
                     out.push('\\');
-                    out.push_str(e);
+                    out.push_str(&e);
                 }
                 None => out.push(c),
             }
@@ -145,6 +147,18 @@ fn visit(tag: &Tag, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_characters_escape_named_or_as_hex() {
+        // `SnbtGrammar.escapeControlCharacters`: b/t/n/f/r by name, any
+        // other character below a space as `\x` plus two uppercase hex
+        // digits (`HexFormat.of().withUpperCase()`).
+        assert_eq!(
+            quote_and_escape("\u{8}\t\n\u{c}\r\u{1}\u{b}\u{1f}"),
+            "\"\\b\\t\\n\\f\\r\\x01\\x0B\\x1F\""
+        );
+        assert_eq!(to_snbt(&Tag::String("\u{0}end".into())), "\"\\x00end\"");
+    }
 
     #[test]
     fn scientific_text_selects_the_closest_two_digit_decimal() {

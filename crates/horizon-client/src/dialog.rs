@@ -323,7 +323,7 @@ fn escape(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\u{c}' => out.push_str("\\f"),
             '\r' => out.push_str("\\r"),
-            c if c < ' ' => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if c < ' ' => out.push_str(&format!("\\x{:02X}", c as u32)),
             c => out.push(c),
         }
     }
