@@ -7,7 +7,7 @@ use super::Game;
 use horizon_client::mobs::render::VILLAGER_TYPES;
 use horizon_client::mobs::{
     Mob, Species, Who, armadillo, bat, bee, camel, creaking, equine, finalize, illusioner, panda,
-    phantom, raider, sniffer, species::can_be_a_baby, sync, tame, zombie_villager,
+    phantom, raider, sniffer, species::can_be_a_baby, sync, tame, witch, zombie_villager,
 };
 use horizon_client::particles::{ParticleOptions, ParticleType};
 use horizon_protocol::entity_data::{
@@ -368,6 +368,12 @@ pub(super) fn apply(
             // Raider.IS_CELEBRATING: shared by all six raider types.
             (species, 16, Value::Bool(celebrating)) if raider::is_raider(species) => {
                 raider::state_mut(m).celebrating = *celebrating;
+            }
+            // Witch.DATA_USING_ITEM (after Raider's IS_CELEBRATING): her
+            // drink, on her drinking flag alone. It never starts or stops a
+            // generic item use, which only the living flags at 8 do.
+            (Species::Witch, 17, Value::Bool(drinking)) => {
+                witch::set_drinking(m, *drinking);
             }
             // Pillager.IS_CHARGING_CROSSBOW: the charge pose (Raider's
             // IS_CELEBRATING takes 16).
@@ -980,6 +986,75 @@ mod tests {
                 "joining mid-celebration: {kind}"
             );
         }
+    }
+
+    /// `Witch.DATA_USING_ITEM` (17, after `Raider.IS_CELEBRATING` at 16):
+    /// a drinking witch (her `using_item` countdown running, as
+    /// `witch::drink` leaves it) sends no `LivingEntity` item use at 8, her
+    /// own entry carries the drink, and the client applies it to her
+    /// drinking flag alone -- `using_item` stays 0 there. Ending the drink
+    /// lists the entry's false default, which clears her again.
+    #[test]
+    fn a_drinking_witch_sends_her_own_slot_and_no_living_item_use() {
+        use horizon_client::{lan::data::SyncData, mobs::witch};
+        let sync = SyncData::empty();
+        let meta_of = |server: &Mob| {
+            let (mut meta, mut defaults) = (Vec::new(), Vec::new());
+            super::super::lan::mob_meta_sync(
+                server,
+                &sync,
+                Vec::new(),
+                None,
+                0,
+                &mut meta,
+                &mut defaults,
+            );
+            (meta, defaults)
+        };
+        let mut server = fixture_mob("minecraft:witch");
+        let mut client = fixture_mob("minecraft:witch");
+
+        server.extra.flag = true;
+        server.extra.using_item = 32;
+        let (meta, defaults) = meta_of(&server);
+        assert!(
+            meta.iter().all(|(index, _, value)| *index != 8
+                || *value == Value::Byte(0)),
+            "no living item use for a drinking witch: {meta:?}"
+        );
+        assert!(
+            meta.contains(&(17, s::BOOLEAN, Value::Bool(true))),
+            "{meta:?}"
+        );
+        assert!(defaults.contains(&(8, s::BYTE, Value::Byte(0))));
+        assert!(defaults.contains(&(17, s::BOOLEAN, Value::Bool(false))));
+        let _ = super::apply(&mut client, &meta, &Builtin::default(), 99);
+        assert!(witch::is_drinking(&client), "the drink reached the client");
+        assert_eq!(
+            client.extra.using_item, 0,
+            "her drink never starts a generic item use"
+        );
+
+        server.extra.flag = false;
+        server.extra.using_item = 0;
+        let (meta, defaults) = meta_of(&server);
+        assert!(
+            meta.iter().all(|(index, _, value)| {
+                (*index != 8 || *value == Value::Byte(0))
+                    && (*index != 17 || *value == Value::Bool(false))
+            }),
+            "nothing drinking is sent once she stops: {meta:?}"
+        );
+        // Tracking sends the listed default when the entry reverts.
+        let clear: Vec<_> = defaults
+            .iter()
+            .filter(|(index, _, _)| *index == 17)
+            .cloned()
+            .collect();
+        assert_eq!(clear, vec![(17, s::BOOLEAN, Value::Bool(false))]);
+        let _ = super::apply(&mut client, &clear, &Builtin::default(), 99);
+        assert!(!witch::is_drinking(&client), "the drink ended on the client");
+        assert_eq!(client.extra.using_item, 0);
     }
 
     #[test]

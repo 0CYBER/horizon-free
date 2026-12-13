@@ -239,10 +239,26 @@ fn witch_attack(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     // when the witch is not silent.
     witch_sound(m, cx.events, "entity.witch.throw");
 }
+/// `Witch.isDrinkingPotion`: `DATA_USING_ITEM`, her own synched entry after
+/// `Raider.IS_CELEBRATING`. The drink's countdown lives in `using_item`
+/// (`Witch.usingTime`), but a drink is never a `LivingEntity` item use, so
+/// the entry above -- not the living flags -- carries it to clients.
+pub fn is_drinking(m: &Mob) -> bool {
+    m.species() == Species::Witch && m.extra.flag
+}
+
+/// `Witch.setUsingItem`: a client's drinking flag from `DATA_USING_ITEM`.
+/// It never starts a generic item use: `using_item` stays as it was.
+pub fn set_drinking(m: &mut Mob, drinking: bool) {
+    if m.species() == Species::Witch {
+        m.extra.flag = drinking;
+    }
+}
+
 /// The movement speed of a witch with `SPEED_MODIFIER_DRINKING` (-0.25,
 /// `ADD_VALUE`) while it drinks: it stands still for the 32 ticks.
 pub fn speed(m: &Mob, base: f64) -> f64 {
-    if m.species() == Species::Witch && m.extra.flag {
+    if is_drinking(m) {
         (base - 0.25).max(0.0)
     } else {
         base

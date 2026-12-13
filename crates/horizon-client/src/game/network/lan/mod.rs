@@ -422,8 +422,14 @@ pub(super) fn mob_meta_sync(
     defaults.push((2, serializer::OPTIONAL_COMPONENT, Value::OptText(None)));
     defaults.push((3, serializer::BOOLEAN, Value::Bool(false)));
     // LivingEntity.DATA_LIVING_ENTITY_FLAGS: using an item 1, in the off
-    // hand 2 (a skeleton draws its bow, a witch raises her potion).
-    let using = i8::from(m.extra.using_item > 0) | i8::from(m.extra.using_off_hand) << 1;
+    // hand 2 (a skeleton draws its bow). A drinking witch is the exception:
+    // vanilla never sets these for her drink (her `usingTime` ends her own
+    // drink), so she sends `Witch.DATA_USING_ITEM` instead (`mob_raider_meta`).
+    let using = if horizon_client::mobs::witch::is_drinking(m) {
+        0
+    } else {
+        i8::from(m.extra.using_item > 0) | i8::from(m.extra.using_off_hand) << 1
+    };
     if using != 0 {
         meta.push((8, serializer::BYTE, Value::Byte(using)));
     }
@@ -1060,7 +1066,9 @@ fn mob_effects(m: &Mob) -> impl Iterator<Item = ShownEffect> + '_ {
     })
 }
 
-/// Raider.IS_CELEBRATING: also list false so tracking sends the end of a celebration.
+/// Raider.IS_CELEBRATING (16) and, for a witch, Witch.DATA_USING_ITEM (17,
+/// the entry after it): also list false so tracking sends the end of a
+/// celebration or a drink.
 pub(super) fn mob_raider_meta(
     m: &Mob,
     meta: &mut Vec<(u8, i32, Value)>,
@@ -1072,6 +1080,14 @@ pub(super) fn mob_raider_meta(
             meta.push((16, serializer::BOOLEAN, Value::Bool(true)));
         }
         defaults.push((16, serializer::BOOLEAN, Value::Bool(false)));
+        // A drinking witch raises her potion on this entry alone: her drink
+        // is never a `LivingEntity` item use (the flags at 8 stay 0).
+        if horizon_client::mobs::witch::is_drinking(m) {
+            meta.push((17, serializer::BOOLEAN, Value::Bool(true)));
+        }
+        if m.species() == Species::Witch {
+            defaults.push((17, serializer::BOOLEAN, Value::Bool(false)));
+        }
     }
 }
 
