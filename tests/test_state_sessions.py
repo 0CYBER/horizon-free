@@ -133,6 +133,61 @@ class MatrixVerdictTest(unittest.TestCase):
         self.assertIn('OSError: no java', report)
         self.assertIn('ValueError: bad dump line', report)
 
+    def test_diff_report_window_excludes_startup_and_requires_complete_ticks(self):
+        a = self.write([self.row(6), self.row(7), self.row(8)])
+        b = self.write([self.row(16), self.row(17), self.row(18), self.row(19)])
+        # rebased to 7 and 17: the scene window is ticks 0..1, startup rows before it excluded
+        code, _report = state_sessions.diff_report(a, b, 7, 17, ticks=1)
+        self.assertEqual(code, 0)
+        incomplete = self.write([self.row(16), self.row(17)])
+        code, report = state_sessions.diff_report(a, incomplete, 7, 17, ticks=1)
+        self.assertEqual(code, 2)
+        self.assertIn('incomplete capture', report)
+
+    def test_rejected_session_command_fails_before_stepping(self):
+        class FakeServer:
+            def __init__(self):
+                self.time = 0
+                self.stepped = []
+
+            def game_time(self):
+                return self.time
+
+            def run(self, commands):
+                if 'setblok' in commands[0]:
+                    return ['Unknown command. Type /help for help']
+                return ['ok']
+
+            def step(self, ticks):
+                self.stepped.append(ticks)
+                self.time += ticks
+
+        bad = state_sessions.validate_session(session(
+            steps=[{'commands': ['setblok 0 -60 4 minecraft:chest'], 'ticks': 1}]))
+        server = FakeServer()
+        with self.assertRaises(SystemExit) as caught:
+            state_sessions.apply_steps(server, bad, [], 'vanilla')
+        self.assertIn('setblok 0 -60 4 minecraft:chest', str(caught.exception))
+        self.assertEqual(server.stepped, [])
+        good = state_sessions.validate_session(session(
+            steps=[{'commands': ['time set noon'], 'ticks': 2}]))
+        server = FakeServer()
+        self.assertEqual(state_sessions.apply_steps(server, good, [], 'vanilla'), 0)
+        self.assertEqual(server.stepped, [2])
+
+    def test_shared_setup_failure_is_status_2_with_a_report(self):
+        import subprocess
+        import sys
+        out = Path(tempfile.mkdtemp()) / 'out'
+        argv = ['state_sessions.py', 'run', '--binary', 'b', '--resources', 'r', '--out', str(out)]
+        with mock.patch.object(sys, 'argv', argv), \
+                mock.patch.object(state_sessions, 'run_matrix',
+                                  side_effect=subprocess.CalledProcessError(1, ['javac'])):
+            self.assertEqual(state_sessions.main(), 2)
+        report = (out / 'report.txt').read_text(encoding='utf-8')
+        self.assertIn('setup error', report)
+        self.assertIn('javac', report)
+
     def test_no_capture_verdict(self):
         code, report = state_sessions.diff_report(self.write([]), self.write([]), 0, 0)
         self.assertEqual(code, 2)

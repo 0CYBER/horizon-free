@@ -2873,6 +2873,14 @@ impl Game<'_> {
             }
             return;
         }
+        #[cfg(feature = "state-digest")]
+        if command == "rng-tape-load" {
+            match self.as_console_in_overworld(|g| g.state_digest_tape_load()) {
+                Ok(()) => log("INFO", "rng-tape done"),
+                Err(e) => log("WARN", &format!("rng-tape: {e}")),
+            }
+            return;
+        }
         match command {
             // Horizon's own, unlike its tree entry also here without the supervisor, to say why it does nothing.
             "restart" => {

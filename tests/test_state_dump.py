@@ -103,6 +103,42 @@ class StateDumpDiffTest(unittest.TestCase):
         self.assertEqual(state_dump.path_text(found[0][2]),
                          'entities[minecraft:pig/00000000-0000-0000-0000-000000000002]')
 
+    def test_uuid_matches_reserved_before_position_fallback(self):
+        # B lists a uuid-less pig at A's position before A's uuid twin, which has moved: the uuid
+        # match wins (its movement is the diff), and the anonymous pig is the extra, not A
+        pig = entity(pos=[0.5, -59.0, 0.5])
+        moved = entity(pos=[1.5, -59.0, 0.5])
+        anonymous = entity(uuid=None, pos=[0.5, -59.0, 0.5])
+        found = diffs([tick(0, [pig])], [tick(0, [anonymous, moved])])
+        paths = [state_dump.path_text(p) for _, _, p, _, _ in found]
+        self.assertTrue(any(p.endswith('.pos[0]') and '/00000000-0000-0000-0000-000000000001' in p
+                            for p in paths), paths)
+        self.assertIn('entities[minecraft:pig/?]', paths)
+
+    def test_load_dump_keeps_line_separators_inside_strings(self):
+        # A literal U+2028 in an NBT string is valid JSON on one physical line; reading must not
+        # split the record there (str.splitlines would)
+        found = tick(0)
+        found['block_entities'][0]['data'] = {'$c': {'Note': {'$str': 'a\u2028b'}}}
+        folder = Path(tempfile.mkdtemp())
+        path = folder / 'dump.jsonl'
+        path.write_text(json.dumps(found, ensure_ascii=False) + '\n', encoding='utf-8')
+        loaded = state_dump.load_dump(path)
+        row = loaded[('minecraft:overworld', 0)]
+        self.assertEqual(row['block_entities'][0]['data']['$c']['Note']['$str'], 'a\u2028b')
+
+    def test_run_diff_window_excludes_startup_and_requires_the_whole_window(self):
+        a = self.write([tick(9), tick(10), tick(11), tick(12)])
+        b = self.write([tick(18), tick(19), tick(20), tick(21), tick(22)])
+        # rebased window 0..2 identical on both sides; the differing startup rows before tick 0
+        # are outside a generated capture's comparison
+        self.assertEqual(state_dump.run_diff(a, b, [], False, 10, 20, window=2), 0)
+        # a dump missing a window tick is an incomplete capture (2), not a difference --
+        # and the standalone diff (no window) still compares every supplied row, startup included
+        incomplete = self.write([tick(19), tick(20), tick(21)])
+        self.assertEqual(state_dump.run_diff(a, incomplete, [], False, 10, 20, window=2), 2)
+        self.assertEqual(state_dump.run_diff(a, incomplete, [], False, 10, 20), 1)
+
     def test_missing_uuid_matches_by_pos_without_a_uuid_diff(self):
         # same position, so the type+pos fallback pairs them; only the motion change is reported
         moved = entity(uuid=None)

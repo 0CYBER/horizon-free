@@ -37,7 +37,9 @@ identity is `uuid` + `type` (a registry id); `id` is the numeric entity id;
 `health` is a living entity's health, else `null`; `random` is the entity's
 own `RandomSource` state where the engine keeps one, else `null` (in Horizon,
 for example, an armor stand, a falling block and primed TNT keep no own
-random, while vanilla dumps their `Entity.random` object).
+random, while vanilla dumps their `Entity.random` object). These per-tick states are also what
+the [RNG tape](rng-tape.md) is derived from: consecutive states of one source give its primitive
+draw count for the tick.
 
 A block entity is `{type, pos, data}`: `type` is its registry id and `data`
 its saved NBT payload without the `id`/`x`/`y`/`z` bookkeeping (vanilla's

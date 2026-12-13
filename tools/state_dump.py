@@ -45,8 +45,12 @@ def load_dump(path, base=0):
     With a base (the game time at which the scene's setup ended on that side), ticks are rebased to it:
     both the line tick and the scheduled ticks' absolute trigger ticks, which are boundary-relative state."""
     lines = {}
-    for line in Path(path).read_text(encoding='utf-8').splitlines():
-        if line.strip():
+    # Iterate the file itself, not splitlines(): a literal U+2028 inside an NBT string is valid
+    # JSON and the Java writer can emit it unescaped, but splitlines() would cut the record there.
+    with Path(path).open(encoding='utf-8') as rows:
+        for line in rows:
+            if not line.strip():
+                continue
             row = json.loads(line)
             if base:
                 row['tick'] -= base
@@ -98,18 +102,25 @@ def diff_tick(a, b, strict):
     matched_a = set()
     pairs = []
     leftover_b = []
+    # Exact uuid+type matches first, one-to-one: a uuid match already taken is not reused, and a
+    # present but unmatched uuid is left unmatched rather than paired by position. Position
+    # fallback runs only on what is left, so a uuid-less entity listed before its uuid twin on
+    # the other side cannot steal that twin's only match.
     for entity in b_entities:
-        match = None
-        if entity.get('uuid'):
-            # one-to-one: a uuid match already taken is not reused, and a present but
-            # unmatched uuid is left unmatched rather than paired by position
-            candidate = by_key.get(entity_key(entity))
-            if candidate is not None and id(candidate) not in matched_a:
-                match = candidate
+        if not entity.get('uuid'):
+            continue
+        candidate = by_key.get(entity_key(entity))
+        if candidate is not None and id(candidate) not in matched_a:
+            matched_a.add(id(candidate))
+            pairs.append((candidate, entity))
         else:
-            match = next((e for e in a_entities
-                          if id(e) not in matched_a and e.get('type') == entity.get('type')
-                          and e.get('pos') == entity.get('pos')), None)
+            leftover_b.append(entity)
+    for entity in b_entities:
+        if entity.get('uuid'):
+            continue
+        match = next((e for e in a_entities
+                      if id(e) not in matched_a and e.get('type') == entity.get('type')
+                      and e.get('pos') == entity.get('pos')), None)
         if match is None:
             leftover_b.append(entity)
         else:
@@ -198,7 +209,12 @@ def format_value(value):
     return text if len(text) <= 200 else text[:200] + '...'
 
 
-def run_diff(path_a, path_b, dimensions, strict, base_a=0, base_b=0):
+def run_diff(path_a, path_b, dimensions, strict, base_a=0, base_b=0, window=None):
+    """Diff two dump files. `window` (the generated scenes' tick count) bounds the comparison to
+    rebased ticks 0..window and requires both dumps to contain every tick in it: startup rows
+    precede the scene, and a dump that ends early (a writer that died mid-scene) is a failed
+    capture (exit 2), not a difference. The standalone `diff` passes no window and compares
+    every supplied row."""
     a_lines, b_lines = load_dump(path_a, base_a), load_dump(path_b, base_b)
     if not dimensions:
         # the documented overworld default, independently of either side's contents: an
@@ -211,6 +227,18 @@ def run_diff(path_a, path_b, dimensions, strict, base_a=0, base_b=0):
         print(f'no captured ticks for dimensions {", ".join(dimensions) or "(none)"} in either dump '
               f'({path_a}: {len(a_lines)} lines, {path_b}: {len(b_lines)} lines)', file=sys.stderr)
         return 2
+    if window is not None:
+        for dim in dimensions:
+            for loaded, path in ((a_lines, path_a), (b_lines, path_b)):
+                missing = [t for t in range(window + 1) if (dim, t) not in loaded]
+                if missing:
+                    print(f'incomplete capture: {path} is missing {dim} tick(s) '
+                          f'{missing[0]}..{missing[-1]} within the scene window 0..{window} '
+                          f'({len(missing)} of {window + 1} missing)', file=sys.stderr)
+                    return 2
+        keep = lambda lines: {key: row for key, row in lines.items()
+                              if key[0] not in dimensions or 0 <= key[1] <= window}
+        a_lines, b_lines = keep(a_lines), keep(b_lines)
     diffs = diff_dumps(a_lines, b_lines, dimensions, strict)
     span = f"{len(a_lines)} lines vs {len(b_lines)} lines"
     if not diffs:
@@ -452,7 +480,8 @@ def main():
         args.binary, args.resources, args.out, args.ticks)
     print(f'vanilla dump: {vanilla_dump} (base tick {vanilla_base})')
     print(f'horizon dump: {horizon_dump} (base tick {horizon_base})')
-    return run_diff(vanilla_dump, horizon_dump, [], args.strict, vanilla_base, horizon_base)
+    return run_diff(vanilla_dump, horizon_dump, [], args.strict, vanilla_base, horizon_base,
+                    window=args.ticks)
 
 
 if __name__ == '__main__':

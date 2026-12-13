@@ -176,6 +176,15 @@ impl LegacyRandom {
         self.gaussian
     }
 
+    /// Restore a dumped generator (state masked to 48 bits, plus the cached gaussian): the
+    /// counterpart of [`state`](Self::state)/[`cached_gaussian`](Self::cached_gaussian), for
+    /// replaying another engine's recorded stream (the RNG tape). A gated lane keeps its gate,
+    /// whose first draw then takes the shared state over this one.
+    pub fn restore(&mut self, state: u64, gaussian: Option<f64>) {
+        self.state = state & Self::MASK;
+        self.gaussian = gaussian;
+    }
+
     /// A gated lane's first draw of an item waits for its turn and takes the shared state.
     #[inline]
     fn sync(&mut self) {
@@ -425,6 +434,23 @@ mod tests {
                 );
                 assert_eq!(rng.next_long(), fresh.next_long());
             }
+        }
+    }
+
+    #[test]
+    fn restore_replays_the_dumped_stream() {
+        let mut source = LegacyRandom::new(4242);
+        source.next_gaussian();
+        source.next_long();
+        let mut replayed = LegacyRandom::new(0);
+        replayed.restore(source.state() | (7 << 48), source.cached_gaussian());
+        assert_eq!(replayed.state(), source.state());
+        for _ in 0..4 {
+            assert_eq!(
+                replayed.next_gaussian().to_bits(),
+                source.next_gaussian().to_bits()
+            );
+            assert_eq!(replayed.next_long(), source.next_long());
         }
     }
 

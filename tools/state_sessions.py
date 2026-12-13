@@ -22,6 +22,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -178,13 +179,14 @@ def resolve_sessions(requested, file_sessions):
 BUILTIN_SESSIONS_VALIDATED = [validate_session(s, 'built-in session') for s in BUILTIN_SESSIONS]
 
 
-def diff_report(path_a, path_b, base_a, base_b, strict=False):
+def diff_report(path_a, path_b, base_a, base_b, strict=False, ticks=None):
     """state_dump.run_diff's verdict as text: (exit code, report). run_diff prints and returns
     0 (identical), 1 (differs) or 2 (no captured ticks); capturing its stdout keeps the matrix
-    report in one place without forking the diff's wording."""
+    report in one place without forking the diff's wording. `ticks` is the session's window:
+    only rebased ticks 0..ticks compare, and a dump missing one is a failed capture."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        code = state_dump.run_diff(path_a, path_b, [], strict, base_a, base_b)
+        code = state_dump.run_diff(path_a, path_b, [], strict, base_a, base_b, window=ticks)
     return code, out.getvalue().strip()
 
 
@@ -194,6 +196,24 @@ def session_verdict(name, code, report):
         return f'{name}: IDENTICAL'
     first = report.splitlines()[0] if report else 'no captured ticks'
     return f'{name}: DIFFERS ({first})' if code == 1 else f'{name}: NO CAPTURE ({first})'
+
+
+# Words a rejected console command's reply carries on either engine (the sniff
+# state_digest_scene.py counts as command problems). A reply marker alone only proves a line was
+# processed: without this check a rejected command (a typo'd `setblok`) steps a scene that never
+# ran as defined, and both sides rejecting it would read IDENTICAL.
+COMMAND_ERROR_WORDS = ('Unknown', 'Expected', 'Incorrect', 'Invalid', 'Unable', 'Could not',
+                       'Only one entity', 'rror')
+
+
+def run_commands_checked(server, commands, label):
+    """Run each command on its own so a rejection names it; an error reply fails the capture
+    (SystemExit, which run_matrix reports as NO CAPTURE and moves to the next session)."""
+    for command in commands:
+        replies = server.run([command])
+        bad = [line for line in replies if any(word in line for word in COMMAND_ERROR_WORDS)]
+        if bad:
+            raise SystemExit(f'{label}: session command rejected: {command!r}: {bad[0]}')
 
 
 def apply_steps(server, session, first_prefix, label):
@@ -206,7 +226,7 @@ def apply_steps(server, session, first_prefix, label):
     for i, one in enumerate(session['steps']):
         commands = (first_prefix if i == 0 else []) + one['commands']
         if commands:
-            server.run(commands)
+            run_commands_checked(server, commands, label)
             time.sleep(0.3)
         if one['ticks']:
             server.step(one['ticks'])
@@ -280,7 +300,8 @@ def run_matrix(sessions, binary, resources, out, strict=False):
             for label, dump in (('vanilla', vanilla_dump), ('horizon', horizon_dump)):
                 if not dump.exists() or dump.stat().st_size == 0:
                     raise SystemExit(f'{label} wrote no dump at {dump}')
-            code, report = diff_report(vanilla_dump, horizon_dump, vanilla_base, horizon_base, strict)
+            code, report = diff_report(vanilla_dump, horizon_dump, vanilla_base, horizon_base, strict,
+                                       ticks=total_ticks(session))
         except SystemExit as failure:
             code, report = 2, str(failure.code)
         except (OSError, ValueError, KeyError, TypeError) as failure:
@@ -321,9 +342,20 @@ def main():
     except (OSError, ValueError, json.JSONDecodeError) as error:
         print(f'session definition error: {error}', file=sys.stderr)
         return 2
-    code, report = run_matrix(sessions, args.binary, args.resources, args.out, args.strict)
+    try:
+        code, report = run_matrix(sessions, args.binary, args.resources, args.out, args.strict)
+    except (OSError, subprocess.SubprocessError, subprocess.CalledProcessError,
+            KeyError, ValueError, TypeError, SystemExit) as error:
+        # Shared setup (artifacts, the agent build) failed before any session ran: a capture
+        # failure (2), never 1 (reserved for completed captures that differ), and the setup
+        # error goes in the report instead of a bare traceback.
+        detail = error.code if isinstance(error, SystemExit) else f'{type(error).__name__}: {error}'
+        code, report = 2, f'setup error: {detail}\nmatrix: CAPTURE FAILED\n'
     print(report, end='')
-    (Path(args.out).resolve() / 'report.txt').write_text(report, encoding='utf-8')
+    out = Path(args.out).resolve()
+    with contextlib.suppress(OSError):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'report.txt').write_text(report, encoding='utf-8')
     return code
 
 

@@ -4,7 +4,7 @@
 //! (docs/shared-state-dump.md), so the two engines' ticks can be diffed field by field.
 use super::{
     Dim, FallingBlock, Game, boats,
-    entity::{Entity as _, EntityHandle, entity_lists_of, with_entity},
+    entity::{Entity as _, EntityHandle, entity_lists_of, with_entity, with_entity_mut},
     fireworks, general, minecarts, tnt, trident,
 };
 use horizon_client::join_seq::JoinSeq;
@@ -105,6 +105,9 @@ trait DigestParts {
     fn own_random(&self) -> Option<&LegacyRandom> {
         None
     }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        None
+    }
     fn extra(&self) -> i64 {
         0
     }
@@ -117,6 +120,9 @@ impl DigestParts for horizon_client::mobs::Mob {
     fn own_random(&self) -> Option<&LegacyRandom> {
         Some(&self.random)
     }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        Some(&mut self.random)
+    }
 }
 impl DigestParts for horizon_client::entities::ItemEntity {
     fn health_bits(&self) -> Option<u64> {
@@ -124,6 +130,9 @@ impl DigestParts for horizon_client::entities::ItemEntity {
     }
     fn own_random(&self) -> Option<&LegacyRandom> {
         Some(&self.random)
+    }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        Some(&mut self.random)
     }
     fn extra(&self) -> i64 {
         (i64::from(self.stack.count) << 32) | i64::from(self.age as u32)
@@ -133,6 +142,9 @@ impl DigestParts for boats::Boat {
     fn own_random(&self) -> Option<&LegacyRandom> {
         Some(&self.random)
     }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        Some(&mut self.random)
+    }
 }
 impl DigestParts for minecarts::Minecart {
     fn health_bits(&self) -> Option<u64> {
@@ -140,6 +152,9 @@ impl DigestParts for minecarts::Minecart {
     }
     fn own_random(&self) -> Option<&LegacyRandom> {
         Some(&self.random)
+    }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        Some(&mut self.random)
     }
 }
 impl DigestParts for horizon_client::entities::ArmorStand {
@@ -165,12 +180,18 @@ impl DigestParts for horizon_client::projectiles::Projectile {
     fn own_random(&self) -> Option<&LegacyRandom> {
         self.arrow.as_ref().map(|_| &*self.random.0)
     }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        self.arrow.as_mut().map(|_| &mut *self.random.0)
+    }
 }
 impl DigestParts for fireworks::Rocket {}
 impl DigestParts for general::GeneralRow {}
 impl DigestParts for trident::ThrownTrident {
     fn own_random(&self) -> Option<&LegacyRandom> {
         Some(&self.random)
+    }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        Some(&mut self.random)
     }
 }
 
@@ -179,23 +200,42 @@ impl Game<'_> {
     pub(super) fn state_digest_tick(&mut self, dim: Dim, running: Option<bool>) {
         // The digest and the dump are independent sinks: either env var alone turns its half on.
         let dumping = dump_sink().is_some();
+        let tape_on = tape_active();
         let mut sink = sink().map(|sink| sink.lock().unwrap());
-        if sink.is_none() && !dumping {
+        if sink.is_none() && !dumping && !tape_on {
             return;
         }
         let start = Instant::now();
         let detail = sink.as_ref().is_some_and(|sink| sink.detail);
-        let mut details = String::new();
-        let mut dump_entities: Vec<serde_json::Value> = Vec::new();
-        let (mut entities, mut randoms) = (hasher(), hasher());
-        let (mut count, mut with_random) = (0u64, 0u64);
-        let mut visit = |handle: EntityHandle, seq: JoinSeq| {
+        // The walk's accumulators in one bundle, passed to `visit` explicitly so the
+        // join-order fallback below can drop a partial walk and replay it (a closure
+        // capturing them mutably could not be reset while still callable).
+        struct Walk {
+            entities: DefaultHasher,
+            randoms: DefaultHasher,
+            count: u64,
+            with_random: u64,
+            dump_entities: Vec<serde_json::Value>,
+            details: String,
+            // (handle, uuid) per visited entity, for the tape replay's resync pass after the dump.
+            tape_handles: Vec<(EntityHandle, Option<String>)>,
+        }
+        let mut walk_state = Walk {
+            entities: hasher(),
+            randoms: hasher(),
+            count: 0,
+            with_random: 0,
+            dump_entities: Vec::new(),
+            details: String::new(),
+            tape_handles: Vec::new(),
+        };
+        let visit = |state: &mut Walk, handle: EntityHandle, seq: JoinSeq| {
             with_entity!(self, handle, e => {
                 let mut one = hasher();
                 std::mem::discriminant(&handle).hash(&mut one);
                 e.native_type().hash(&mut one);
                 e.id().hash(&mut one);
-                join_key(seq.get(), count).hash(&mut one);
+                join_key(seq.get(), state.count).hash(&mut one);
                 vec3(&mut one, e.position());
                 vec3(&mut one, e.velocity());
                 let [yaw, pitch] = e.rotation();
@@ -205,9 +245,14 @@ impl Game<'_> {
                 e.is_removed().hash(&mut one);
                 e.extra().hash(&mut one);
                 let one = one.finish();
-                one.hash(&mut entities);
-                count += 1;
+                one.hash(&mut state.entities);
+                state.count += 1;
                 let random = e.own_random().map(random_words);
+                if tape_on {
+                    state
+                        .tape_handles
+                        .push((handle, self.persist.uuid_of(e.id()).map(uuid_string)));
+                }
                 if dumping {
                     let (p, v) = (e.position(), e.velocity());
                     let health = if e.is_living() {
@@ -215,7 +260,7 @@ impl Game<'_> {
                     } else {
                         None
                     };
-                    dump_entities.push(serde_json::json!({
+                    state.dump_entities.push(serde_json::json!({
                         "health": health.unwrap_or(serde_json::Value::Null),
                         "id": e.id(),
                         "motion": [num(v.x), num(v.y), num(v.z)],
@@ -227,18 +272,18 @@ impl Game<'_> {
                     }));
                 }
                 if let Some(words) = random {
-                    e.id().hash(&mut randoms);
-                    words.hash(&mut randoms);
-                    with_random += 1;
+                    e.id().hash(&mut state.randoms);
+                    words.hash(&mut state.randoms);
+                    state.with_random += 1;
                 }
                 if detail {
                     let (p, v) = (e.position(), e.velocity());
-                    details.push_str(&format!(
+                    state.details.push_str(&format!(
                         "  e {} {} id={} join={} pos={:?} vel={:?} rot={:?} health={:?} removed={} extra={} random={:?}\n",
-                        count - 1,
+                        state.count - 1,
                         e.native_type(),
                         e.id(),
-                        join_key(seq.get(), count - 1),
+                        join_key(seq.get(), state.count - 1),
                         [p.x, p.y, p.z],
                         [v.x, v.y, v.z],
                         e.rotation(),
@@ -250,14 +295,33 @@ impl Game<'_> {
                 }
             })
         };
-        let walk = entity_lists_of!(self).walk_in_join_order(&mut visit);
+        let walk =
+            entity_lists_of!(self).walk_in_join_order(|handle, seq| visit(&mut walk_state, handle, seq));
         let walk_error = walk.err().map(|e| format!("{e:?}"));
         if walk_error.is_some() {
-            // The join-order walk refused the lists; hash them list by list instead.
+            // The join-order walk refused the lists after visiting some entities; hash them list
+            // by list instead. Drop the partial walk first, or every entity it reached would be
+            // counted, hashed and dumped twice in the fallback.
+            walk_state.dump_entities.clear();
+            walk_state.details.clear();
+            walk_state.tape_handles.clear();
+            walk_state.entities = hasher();
+            walk_state.randoms = hasher();
+            walk_state.count = 0;
+            walk_state.with_random = 0;
             for handle in self.entity_handles() {
-                visit(handle, JoinSeq::UNJOINED);
+                visit(&mut walk_state, handle, JoinSeq::UNJOINED);
             }
         }
+        let Walk {
+            entities,
+            randoms,
+            count,
+            with_random,
+            dump_entities,
+            mut details,
+            tape_handles,
+        } = walk_state;
 
         let mut block_entities = hasher();
         let tickers = self.world.block_entities.ticker_slots();
@@ -450,6 +514,11 @@ impl Game<'_> {
                 }
             }
         }
+        // After the dump: the replay checks this tick's draws against the tape, then resyncs
+        // every taped source to its taped end state so the next tick starts on vanilla's stream.
+        if tape_on {
+            self.tape_replay_tick(dim, &tape_handles);
+        }
     }
 
     /// The integrated server's `digest-sync` calls this: see `RANKED_JOINS`.
@@ -469,6 +538,554 @@ impl Game<'_> {
         horizon_core::random::RandomSource::set_seed(&mut self.world.random, s);
         JOIN_BASE.store(JoinSeq::upcoming().get(), Ordering::Relaxed);
         Ok(())
+    }
+
+    /// `rng-tape-load`: load the tape at `HORIZON_RNG_TAPE` (derived by `tools/rng_tape.py` from a
+    /// vanilla state dump), take the current game time as tick 0, and resync the level and the
+    /// entities already present to their taped states at tick 0. Issue it after the scene's setup
+    /// while frozen, before stepping, so the summoned entities exist to resync.
+    pub(super) fn state_digest_tape_load(&mut self) -> Result<(), String> {
+        // Checked before any resync: a second load must not move any random before failing.
+        if tape_cell().lock().unwrap().is_some() {
+            return Err("an RNG tape is already loaded".into());
+        }
+        let path = std::env::var_os("HORIZON_RNG_TAPE")
+            .ok_or_else(|| "HORIZON_RNG_TAPE is not set".to_string())?;
+        let text = std::fs::read_to_string(&path).map_err(|err| {
+            format!(
+                "cannot read {}: {err}",
+                std::path::Path::new(&path).display()
+            )
+        })?;
+        let mut tape = parse_tape(&text)?;
+        // Load in the tape's recorded dimension: the console wrapper put the overworld in place,
+        // and a nether tape's tick 0 is that level's random and entities, not the overworld's.
+        let dim = Dim::from_id(&tape.dimension);
+        if dim.id() != tape.dimension {
+            return Err(format!(
+                "tape dimension {} is not a known dimension",
+                tape.dimension
+            ));
+        }
+        let back = if dim != self.dim {
+            match self.enter_command_level(dim) {
+                Some(back) => Some(back),
+                None if self.dim == dim => None,
+                None => {
+                    return Err(format!(
+                        "cannot open the tape's dimension {}",
+                        tape.dimension
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        tape.base = self.world.game_time;
+        let mut restored: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut no_random: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Some(initial) = tape.segments.get(&(0, "level".to_string())).cloned() {
+            restore_random(&mut self.world.random, initial.to);
+            restored.insert("level".to_string());
+        }
+        for handle in self.entity_handles() {
+            let uuid =
+                with_entity!(self, handle, e => self.persist.uuid_of(e.id()).map(uuid_string));
+            let Some(uuid) = uuid else { continue };
+            let source = format!("entity:{uuid}");
+            let Some(initial) = tape.segments.get(&(0, source.clone())).cloned() else {
+                continue;
+            };
+            let has_random = with_entity!(self, handle, e => e.own_random().is_some());
+            if has_random {
+                with_entity_mut!(self, handle, e => {
+                    if let Some(random) = e.own_random_mut() {
+                        restore_random(random, initial.to);
+                    }
+                });
+                restored.insert(source);
+            } else {
+                no_random.insert(source);
+            }
+        }
+        for (source, line) in tick0_unserved(&tape, &restored, &no_random) {
+            tape.unavailable_recorded.insert(format!("absent:{source}"));
+            tape.unavailable.push(line);
+        }
+        let mut cell = tape_cell().lock().unwrap();
+        tape_write_report(&tape);
+        *cell = Some(tape);
+        drop(cell);
+        if let Some(back) = back {
+            self.enter_command_level(back);
+        }
+        Ok(())
+    }
+
+    /// The end of one tick under a loaded tape: check each taped source's state against its
+    /// segment for this tick (naming the first divergent draw on a mismatch), then resync it to
+    /// the taped end state. Frozen repeats of tick 0 and of an already-processed tick do nothing.
+    fn tape_replay_tick(&mut self, dim: Dim, handles: &[(EntityHandle, Option<String>)]) {
+        // Phase A: read every visited entity's own random (shared) before mutating any.
+        let mut entity_words: Vec<(String, Option<(u64, Option<u64>)>)> = Vec::new();
+        let mut missing_uuid = false;
+        for &(handle, ref uuid) in handles {
+            let Some(uuid) = uuid else {
+                missing_uuid = true;
+                continue;
+            };
+            let words = with_entity!(self, handle, e => e.own_random().map(random_words));
+            entity_words.push((format!("entity:{uuid}"), words));
+        }
+        entity_words.sort();
+        entity_words.dedup_by(|a, b| a.0 == b.0);
+
+        let mut cell = tape_cell().lock().unwrap();
+        let Some(tape) = cell.as_mut() else { return };
+        if tape.dimension != dim.id() {
+            return;
+        }
+        let rel_tick = self.world.game_time - tape.base;
+        if rel_tick <= 0 || rel_tick <= tape.last_processed {
+            return;
+        }
+        tape.last_processed = rel_tick;
+        let mut present: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut resync: Vec<(String, (u64, Option<u64>))> = Vec::new();
+        if rel_tick > tape.max_tick {
+            if !tape.exhausted_recorded {
+                tape.exhausted_recorded = true;
+                tape.unavailable.push(format!(
+                    "tick={rel_tick} source=- tape exhausted: the tape ends at tick {} but horizon kept ticking",
+                    tape.max_tick
+                ));
+            }
+        } else {
+            let level_actual = random_words(&self.world.random);
+            present.insert("level".to_string());
+            tape_check_source(tape, rel_tick, "level", Some(level_actual), &mut resync);
+            for (source, words) in &entity_words {
+                present.insert(source.clone());
+                tape_check_source(tape, rel_tick, source, *words, &mut resync);
+            }
+            if missing_uuid && !tape.missing_uuid_recorded {
+                tape.missing_uuid_recorded = true;
+                tape.unavailable.push(format!(
+                    "tick={rel_tick} source=- an entity with no UUID has no tape source to serve it"
+                ));
+            }
+            // Taped sources with a segment this tick that horizon does not hold cannot be served.
+            let mut seg_sources: Vec<String> = tape
+                .segments
+                .keys()
+                .filter(|(tick, _)| *tick == rel_tick)
+                .map(|(_, source)| source.clone())
+                .collect();
+            seg_sources.sort();
+            for source in seg_sources {
+                if !present.contains(&source)
+                    && tape.unavailable_recorded.insert(format!("absent:{source}"))
+                {
+                    tape.unavailable.push(format!(
+                        "tick={rel_tick} source={source} taped segment cannot be served: horizon holds no such source this tick"
+                    ));
+                }
+            }
+            // Horizon sources the tape never records draw untaped.
+            for source in &present {
+                if !tape.sources.contains(source)
+                    && tape
+                        .unavailable_recorded
+                        .insert(format!("untaped:{source}"))
+                {
+                    tape.unavailable.push(format!(
+                        "tick={rel_tick} source={source} horizon source has no tape segment: its draws are untaped"
+                    ));
+                }
+            }
+        }
+        tape_write_report(tape);
+        drop(cell);
+
+        // Phase C: resync. The level first, then each entity by its collected handle.
+        if let Some((_, to)) = resync.iter().find(|(source, _)| source == "level") {
+            let to = *to;
+            restore_random(&mut self.world.random, to);
+        }
+        let by_source: std::collections::HashMap<&str, (u64, Option<u64>)> =
+            resync.iter().map(|(s, to)| (s.as_str(), *to)).collect();
+        for &(handle, ref uuid) in handles {
+            let Some(uuid) = uuid else { continue };
+            let source = format!("entity:{uuid}");
+            let Some(&to) = by_source.get(source.as_str()) else {
+                continue;
+            };
+            with_entity_mut!(self, handle, e => {
+                if let Some(random) = e.own_random_mut() {
+                    restore_random(random, to);
+                }
+            });
+        }
+    }
+}
+
+// ---- RNG tape replay: the tape is derived from a vanilla state dump by tools/rng_tape.py
+// (docs/rng-tape.md); this half parses it, checks each tick's draws against it, resyncs the
+// taped sources to their taped end states, and writes the report horizon was asked for.
+
+/// Most primitive LCG steps searched when naming a divergent draw index. Past this the stream
+/// is reported unreachable (a reseed, or draws the tape does not cover) instead of a wrong index.
+const TAPE_MAX_STEPS: u64 = 1_000_000;
+/// Set once a report write has failed, so the loss is reported once, not per tick.
+static TAPE_REPORT_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// One taped tick of one source: the generator at the previous tick's end (`from`, `None` on the
+/// source's first appearance), at this tick's end (`to`), and the primitive draw steps between.
+#[derive(Clone, Debug)]
+struct TapeSegment {
+    from: Option<(u64, Option<u64>)>,
+    to: (u64, Option<u64>),
+    steps: Option<u64>,
+    cum_before: Option<u64>,
+}
+
+#[derive(Debug)]
+struct TapeReplay {
+    dimension: String,
+    base: i64,
+    segments: std::collections::HashMap<(i64, String), TapeSegment>,
+    sources: std::collections::HashSet<String>,
+    max_tick: i64,
+    last_processed: i64,
+    exhausted_recorded: bool,
+    missing_uuid_recorded: bool,
+    mismatches: Vec<String>,
+    unavailable: Vec<String>,
+    /// Sources already reported unavailable, so a source missing for many ticks is named once,
+    /// at its first tick, not once per tick.
+    unavailable_recorded: std::collections::HashSet<String>,
+}
+
+fn tape_cell() -> &'static Mutex<Option<TapeReplay>> {
+    static CELL: OnceLock<Mutex<Option<TapeReplay>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(None))
+}
+
+fn tape_active() -> bool {
+    tape_cell().lock().unwrap().is_some()
+}
+
+fn tape_state_json(value: &serde_json::Value, what: &str) -> Result<(u64, Option<u64>), String> {
+    let state = value
+        .get("state")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| format!("tape {what} has no numeric state"))?;
+    if state > (1u64 << 48) - 1 {
+        return Err(format!(
+            "tape {what} state {state} is above the 48-bit maximum {}",
+            (1u64 << 48) - 1
+        ));
+    }
+    let gaussian = match value.get("cached_gaussian_bits") {
+        Some(serde_json::Value::Null) | None => None,
+        Some(other) => Some(
+            other
+                .as_u64()
+                .ok_or_else(|| format!("tape {what} has a non-numeric cached_gaussian_bits"))?,
+        ),
+    };
+    Ok((state, gaussian))
+}
+
+/// Parse a tape (docs/rng-tape.md): one dimension only, segments keyed by (relative tick, source).
+fn parse_tape(text: &str) -> Result<TapeReplay, String> {
+    let mut dimension: Option<String> = None;
+    let mut segments: std::collections::HashMap<(i64, String), TapeSegment> =
+        std::collections::HashMap::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let where_ = || format!("tape line {}", index + 1);
+        let row: serde_json::Value =
+            serde_json::from_str(line).map_err(|err| format!("{}: {err}", where_()))?;
+        if row.get("version").and_then(serde_json::Value::as_i64) != Some(1) {
+            return Err(format!("{}: version is not 1", where_()));
+        }
+        let dim = row
+            .get("dimension")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| format!("{}: no dimension", where_()))?
+            .to_string();
+        if let Some(known) = &dimension
+            && known.as_str() != dim.as_str()
+        {
+            return Err(format!(
+                "{}: dimension {dim} differs from the tape's {known} (one dimension per tape)",
+                where_()
+            ));
+        }
+        dimension = Some(dim);
+        match row.get("type").and_then(serde_json::Value::as_str) {
+            Some("header") => {}
+            Some("segment") => {
+                let tick = row
+                    .get("tick")
+                    .and_then(serde_json::Value::as_i64)
+                    .ok_or_else(|| format!("{}: no tick", where_()))?;
+                let source = row
+                    .get("source")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| format!("{}: no source", where_()))?
+                    .to_string();
+                let from = match row.get("from") {
+                    Some(serde_json::Value::Null) | None => None,
+                    Some(other) => Some(tape_state_json(other, "segment from")?),
+                };
+                let to = tape_state_json(
+                    row.get("to")
+                        .ok_or_else(|| format!("{}: no to", where_()))?,
+                    "segment to",
+                )?;
+                let steps = match row.get("steps") {
+                    Some(serde_json::Value::Null) | None => None,
+                    Some(other) => Some(
+                        other
+                            .as_u64()
+                            .ok_or_else(|| format!("{}: steps is not a number", where_()))?,
+                    ),
+                };
+                let segment = TapeSegment {
+                    from,
+                    to,
+                    steps,
+                    cum_before: None,
+                };
+                if segments.insert((tick, source), segment).is_some() {
+                    return Err(format!("{}: duplicate segment", where_()));
+                }
+            }
+            other => return Err(format!("{}: unknown type {other:?}", where_())),
+        }
+    }
+    let dimension = dimension.ok_or_else(|| "tape has no header or segments".to_string())?;
+    let mut sources: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut max_tick = i64::MIN;
+    let mut by_source: std::collections::HashMap<String, Vec<i64>> =
+        std::collections::HashMap::new();
+    for ((tick, source), _) in &segments {
+        sources.insert(source.clone());
+        max_tick = max_tick.max(*tick);
+        by_source.entry(source.clone()).or_default().push(*tick);
+    }
+    for (source, ticks) in &mut by_source {
+        ticks.sort_unstable();
+        // Draw indices count from the source's first taped state; a segment whose step count is
+        // unknown (a reseed) makes later cumulative indices unknown until the source reappears.
+        let mut cum: Option<u64> = None;
+        for tick in ticks {
+            let segment = segments.get_mut(&(*tick, source.clone())).unwrap();
+            if segment.from.is_none() {
+                segment.cum_before = Some(0);
+                cum = Some(0);
+            } else {
+                segment.cum_before = cum;
+                cum = match (cum, segment.steps) {
+                    (Some(done), Some(steps)) => Some(done + steps),
+                    _ => None,
+                };
+            }
+        }
+    }
+    Ok(TapeReplay {
+        dimension,
+        base: 0,
+        segments,
+        sources,
+        max_tick,
+        last_processed: 0,
+        exhausted_recorded: false,
+        missing_uuid_recorded: false,
+        mismatches: Vec::new(),
+        unavailable: Vec::new(),
+        unavailable_recorded: std::collections::HashSet::new(),
+    })
+}
+
+/// Primitive LCG steps from `from` to `to` (each `bits()` call is one step), searching at most
+/// `cap` steps. `None` when `to` is not reached within the cap.
+fn lcg_steps(from: u64, to: u64, cap: u64) -> Option<u64> {
+    use horizon_core::random::RandomSource as _;
+    let mut random = LegacyRandom::from_state(from);
+    for steps in 0..=cap {
+        if random.state() == to {
+            return Some(steps);
+        }
+        random.next_int();
+    }
+    None
+}
+
+fn tape_index_text(cum_before: Option<u64>, within: u64) -> String {
+    match cum_before {
+        Some(cum) => format!("draw index {}", cum + within),
+        None => format!(
+            "draw index unknown (cumulative steps unknown before this tick), within-tick draw {within}"
+        ),
+    }
+}
+
+/// Name where a source's stream first diverges from its segment: the draw index within the
+/// source's whole taped session when it can be computed, else why it cannot.
+fn tape_divergence(segment: &TapeSegment, actual: (u64, Option<u64>)) -> String {
+    let Some((from_state, _)) = segment.from else {
+        return "draw index unknown (the source first appears this tick, so there is no segment start to count from)"
+            .to_string();
+    };
+    let actual_steps = lcg_steps(from_state, actual.0, TAPE_MAX_STEPS);
+    let reseeded_note = if segment.steps.is_none() {
+        "; this segment is reseeded, so its taped step count is unknown"
+    } else {
+        ""
+    };
+    match (actual_steps, segment.steps) {
+        (Some(actual), Some(expected)) if actual < expected => format!(
+            "first divergent {}: horizon drew {actual} of the {expected} primitive steps taped for this tick",
+            tape_index_text(segment.cum_before, actual)
+        ),
+        (Some(actual), Some(expected)) if actual > expected => format!(
+            "first divergent {}: the tape has {expected} primitive steps this tick, horizon drew {actual}",
+            tape_index_text(segment.cum_before, expected)
+        ),
+        (Some(steps), _) if actual.0 == segment.to.0 => format!(
+            "the LCG state matches after {steps} steps; the cached gaussian differs (taped {:?}, horizon {:?})",
+            segment.to.1, actual.1
+        ),
+        (Some(steps), _) => format!(
+            "first divergent {}: horizon state after {steps} primitive steps differs from the taped end state (taped {}, horizon {}){reseeded_note}",
+            tape_index_text(segment.cum_before, steps),
+            tape_state_text(segment.to),
+            tape_state_text(actual),
+        ),
+        (None, _) => format!(
+            "draw index unknown: horizon state {:012x} is unreachable from the segment start {:012x} within {TAPE_MAX_STEPS} LCG steps (a reseed, or a stream the tape does not cover)",
+            actual.0, from_state
+        ),
+    }
+}
+
+fn restore_random(random: &mut LegacyRandom, dumped: (u64, Option<u64>)) {
+    random.restore(dumped.0, dumped.1.map(f64::from_bits));
+}
+
+fn tape_state_text(state: (u64, Option<u64>)) -> String {
+    format!(
+        "{:012x}/{}",
+        state.0,
+        state
+            .1
+            .map_or_else(|| "-".to_string(), |bits| bits.to_string())
+    )
+}
+
+/// Check one source at `rel_tick` against the tape and queue its resync to the taped end state.
+/// `actual` is `None` when horizon keeps no own random for the source (it cannot be served).
+fn tape_check_source(
+    tape: &mut TapeReplay,
+    rel_tick: i64,
+    source: &str,
+    actual: Option<(u64, Option<u64>)>,
+    resync: &mut Vec<(String, (u64, Option<u64>))>,
+) {
+    let Some(segment) = tape.segments.get(&(rel_tick, source.to_string())).cloned() else {
+        return;
+    };
+    let Some(actual) = actual else {
+        if tape
+            .unavailable_recorded
+            .insert(format!("no-random:{source}"))
+        {
+            tape.unavailable.push(format!(
+                "tick={rel_tick} source={source} taped segment cannot be served: horizon keeps no own random for it"
+            ));
+        }
+        return;
+    };
+    if actual != segment.to {
+        let divergence = tape_divergence(&segment, actual);
+        let line = format!(
+            "tick={rel_tick} source={source} expected_steps={} expected_state={} actual_state={} {divergence}",
+            segment
+                .steps
+                .map_or_else(|| "unknown".to_string(), |steps| steps.to_string()),
+            tape_state_text(segment.to),
+            tape_state_text(actual),
+        );
+        eprintln!("RNG-TAPE-MISMATCH {line}");
+        tape.mismatches.push(line);
+    }
+    resync.push((source.to_string(), segment.to));
+}
+
+/// Tick-0 entity sources the load did not restore (Horizon holds none, or it keeps no mutable
+/// random of its own), as (source, report line). Replay only checks segments at later ticks, so
+/// a source taped only at tick 0 would otherwise vanish from the report unserved.
+fn tick0_unserved(
+    tape: &TapeReplay,
+    restored: &std::collections::HashSet<String>,
+    no_random: &std::collections::HashSet<String>,
+) -> Vec<(String, String)> {
+    let mut unserved: Vec<(String, String)> = tape
+        .segments
+        .keys()
+        .filter(|(tick, source)| *tick == 0 && source != "level" && !restored.contains(source))
+        .map(|(_, source)| {
+            let reason = if no_random.contains(source) {
+                "horizon keeps no own random for it"
+            } else {
+                "horizon holds no such source at load"
+            };
+            (
+                source.clone(),
+                format!("tick=0 source={source} taped segment cannot be served: {reason}"),
+            )
+        })
+        .collect();
+    unserved.sort();
+    unserved
+}
+
+/// Rewrite the report at `HORIZON_RNG_TAPE_REPORT` (when set) from the tape's current state.
+fn tape_write_report(tape: &TapeReplay) {
+    let Some(path) = std::env::var_os("HORIZON_RNG_TAPE_REPORT") else {
+        return;
+    };
+    let mut text = String::from("# RNG tape replay report (docs/rng-tape.md)\n");
+    text.push_str(&format!(
+        "dimension={} base_tick={} segments={} sources={} processed_through_tick={}\n",
+        tape.dimension,
+        tape.base,
+        tape.segments.len(),
+        tape.sources.len(),
+        tape.last_processed,
+    ));
+    for line in &tape.mismatches {
+        text.push_str(&format!("mismatch {line}\n"));
+    }
+    for line in &tape.unavailable {
+        text.push_str(&format!("unavailable {line}\n"));
+    }
+    text.push_str(
+        if tape.mismatches.is_empty() && tape.unavailable.is_empty() {
+            "result=clean\n"
+        } else {
+            "result=diverged\n"
+        },
+    );
+    if let Err(err) = std::fs::write(&path, text)
+        && !TAPE_REPORT_FAILED.swap(true, Ordering::Relaxed)
+    {
+        eprintln!("HORIZON_RNG_TAPE_REPORT: writing the report failed: {err}");
     }
 }
 
@@ -598,8 +1215,150 @@ fn sorted_ticks(ticks: &horizon_core::ticks::LevelTicks) -> Vec<(i64, u32, [i32;
 
 #[cfg(test)]
 mod tests {
-    use super::{be_bookkeeping, tag_json};
+    use super::{
+        TapeReplay, TapeSegment, be_bookkeeping, lcg_steps, parse_tape, tag_json, tape_divergence,
+        tick0_unserved,
+    };
     use horizon_core::nbt::{Compound, Tag};
+    use horizon_core::random::{LegacyRandom, RandomSource as _};
+
+    fn advanced(seed: i64, steps: usize) -> u64 {
+        let mut random = LegacyRandom::new(seed);
+        for _ in 0..steps {
+            random.next_int();
+        }
+        random.state()
+    }
+
+    fn segment(from: u64, to: u64, steps: u64, cum_before: u64) -> TapeSegment {
+        TapeSegment {
+            from: Some((from, None)),
+            to: (to, None),
+            steps: Some(steps),
+            cum_before: Some(cum_before),
+        }
+    }
+
+    #[test]
+    fn lcg_steps_counts_primitive_draws() {
+        let start = LegacyRandom::new(42).state();
+        assert_eq!(lcg_steps(start, start, 10), Some(0));
+        assert_eq!(lcg_steps(start, advanced(42, 3), 10), Some(3));
+        assert_eq!(lcg_steps(start, advanced(42, 3), 2), None);
+        assert_eq!(lcg_steps(start, LegacyRandom::new(43).state(), 5), None);
+    }
+
+    #[test]
+    fn tape_divergence_names_the_first_divergent_draw() {
+        let start = LegacyRandom::new(42).state();
+        let seg = segment(start, advanced(42, 5), 5, 100);
+        // Horizon stopped two draws early: the first missing draw is index 100 + 3.
+        assert!(tape_divergence(&seg, (advanced(42, 3), None)).contains("draw index 103"));
+        // Horizon drew one extra: the first extra draw is index 100 + 5.
+        assert!(tape_divergence(&seg, (advanced(42, 6), None)).contains("draw index 105"));
+        // Same LCG walk, only the cached gaussian differs.
+        let mut seg = seg;
+        seg.to = (seg.to.0, Some(7));
+        assert!(tape_divergence(&seg, (seg.to.0, None)).contains("cached gaussian differs"));
+    }
+
+    #[test]
+    fn reseeded_segment_names_state_divergence_not_gaussian() {
+        let start = LegacyRandom::new(42).state();
+        // A reseeded segment: taped end state is 5 steps on, but its step count is unknown.
+        let mut seg = segment(start, advanced(42, 5), 5, 100);
+        seg.steps = None;
+        // Horizon reached a different state in 3 steps: a state divergence, not a gaussian one.
+        let text = tape_divergence(&seg, (advanced(42, 3), None));
+        assert!(
+            text.contains("horizon state after 3 primitive steps differs"),
+            "{text}"
+        );
+        assert!(text.contains("reseeded"), "{text}");
+        assert!(!text.contains("cached gaussian differs"), "{text}");
+        // Same end state, only the cached gaussian differs: that is the gaussian divergence.
+        let mut seg = seg;
+        seg.to = (seg.to.0, Some(7));
+        let text = tape_divergence(&seg, (seg.to.0, None));
+        assert!(text.contains("cached gaussian differs"), "{text}");
+        assert!(!text.contains("differs from the taped end state"), "{text}");
+    }
+
+    #[test]
+    fn parse_tape_keys_segments_and_cumulates_steps() {
+        let start = LegacyRandom::new(42).state();
+        let mid = advanced(42, 2);
+        let end = advanced(42, 5);
+        let text = format!(
+            "{{\"base_tick\":9,\"dimension\":\"minecraft:overworld\",\"type\":\"header\",\"version\":1}}\n\
+             {{\"dimension\":\"minecraft:overworld\",\"from\":null,\"source\":\"level\",\"steps\":null,\"tick\":0,\"to\":{{\"cached_gaussian_bits\":null,\"state\":{start}}},\"type\":\"segment\",\"version\":1}}\n\
+             {{\"dimension\":\"minecraft:overworld\",\"from\":{{\"cached_gaussian_bits\":null,\"state\":{start}}},\"source\":\"level\",\"steps\":2,\"tick\":1,\"to\":{{\"cached_gaussian_bits\":null,\"state\":{mid}}},\"type\":\"segment\",\"version\":1}}\n\
+             {{\"dimension\":\"minecraft:overworld\",\"from\":{{\"cached_gaussian_bits\":null,\"state\":{mid}}},\"source\":\"level\",\"steps\":3,\"tick\":2,\"to\":{{\"cached_gaussian_bits\":9,\"state\":{end}}},\"type\":\"segment\",\"version\":1}}\n"
+        );
+        let tape = parse_tape(&text).unwrap();
+        assert_eq!(tape.dimension, "minecraft:overworld");
+        assert_eq!(tape.max_tick, 2);
+        assert_eq!(tape.segments[&(1, "level".to_string())].steps, Some(2));
+        assert_eq!(tape.segments[&(2, "level".to_string())].cum_before, Some(2));
+        assert_eq!(tape.segments[&(2, "level".to_string())].to, (end, Some(9)));
+        assert!(parse_tape("{\"version\":2}\n").is_err());
+        let two_dims = format!(
+            "{text}{{\"dimension\":\"minecraft:the_nether\",\"from\":null,\"source\":\"level\",\"steps\":null,\"tick\":0,\"to\":{{\"cached_gaussian_bits\":null,\"state\":{start}}},\"type\":\"segment\",\"version\":1}}\n"
+        );
+        assert!(
+            parse_tape(&two_dims)
+                .unwrap_err()
+                .contains("one dimension per tape")
+        );
+        // A state above the 48-bit maximum is rejected, not masked by restore.
+        let too_big = format!(
+            "{{\"dimension\":\"minecraft:overworld\",\"from\":null,\"source\":\"level\",\"steps\":null,\"tick\":0,\"to\":{{\"cached_gaussian_bits\":null,\"state\":{}}},\"type\":\"segment\",\"version\":1}}\n",
+            1u64 << 48
+        );
+        assert!(
+            parse_tape(&too_big).unwrap_err().contains("48-bit"),
+            "{}",
+            parse_tape(&too_big).unwrap_err()
+        );
+    }
+
+    #[test]
+    fn tick0_unserved_names_sources_the_load_did_not_restore() {
+        let start = LegacyRandom::new(42).state();
+        let mut tape = TapeReplay {
+            dimension: "minecraft:overworld".to_string(),
+            base: 0,
+            segments: [
+                ((0, "level".to_string()), segment(start, start, 0, 0)),
+                ((0, "entity:a".to_string()), segment(start, start, 0, 0)),
+                ((0, "entity:b".to_string()), segment(start, start, 0, 0)),
+                ((0, "entity:c".to_string()), segment(start, start, 0, 0)),
+                ((1, "entity:d".to_string()), segment(start, start, 0, 0)),
+            ]
+            .into_iter()
+            .collect(),
+            sources: Default::default(),
+            max_tick: 1,
+            last_processed: 0,
+            exhausted_recorded: false,
+            missing_uuid_recorded: false,
+            mismatches: Vec::new(),
+            unavailable: Vec::new(),
+            unavailable_recorded: Default::default(),
+        };
+        tape.sources = tape.segments.keys().map(|(_, s)| s.clone()).collect();
+        let restored: std::collections::HashSet<String> =
+            ["level".to_string(), "entity:a".to_string()].into_iter().collect();
+        let no_random: std::collections::HashSet<String> =
+            ["entity:b".to_string()].into_iter().collect();
+        let unserved = tick0_unserved(&tape, &restored, &no_random);
+        // entity:b keeps no own random and entity:c is not held; the tick-1 source is not tick 0's.
+        assert_eq!(unserved.len(), 2, "{unserved:?}");
+        assert!(unserved[0].1.contains("source=entity:b"), "{unserved:?}");
+        assert!(unserved[0].1.contains("no own random"), "{unserved:?}");
+        assert!(unserved[1].1.contains("source=entity:c"), "{unserved:?}");
+        assert!(unserved[1].1.contains("holds no such source"), "{unserved:?}");
+    }
 
     #[test]
     fn tag_json_keeps_each_numeric_type() {
