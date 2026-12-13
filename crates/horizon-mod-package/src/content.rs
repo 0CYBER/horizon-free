@@ -993,6 +993,9 @@ pub struct Content {
     /// Every content file (`assets/...`, `data/...`), sorted.
     pub files: Vec<String>,
     pub blocks: Vec<Block>,
+    /// Package-relative declaration file path (`data/<ns>/horizon/block/<path>.json`)
+    /// for each file-declared block, keyed by block id. Code-declared blocks have none.
+    pub block_files: BTreeMap<String, String>,
     pub items: Vec<Item>,
     pub effects: Vec<MobEffect>,
     /// Its creative inventory tabs, by id.
@@ -1128,6 +1131,7 @@ impl Content {
             source,
             files,
             blocks: Vec::new(),
+            block_files: BTreeMap::new(),
             items: Vec::new(),
             effects: Vec::new(),
             creative_tabs: Vec::new(),
@@ -1149,6 +1153,7 @@ impl Content {
             source: Source::Code,
             files: Vec::new(),
             blocks: Vec::new(),
+            block_files: BTreeMap::new(),
             items: Vec::new(),
             effects: Vec::new(),
             creative_tabs: Vec::new(),
@@ -1286,6 +1291,11 @@ impl Content {
         ))
     }
 
+    /// Package-relative declaration file path for a file-declared block, if any.
+    pub fn block_file(&self, id: &str) -> Option<&str> {
+        self.block_files.get(id).map(String::as_str)
+    }
+
     /// One content file's bytes.
     pub fn file(&self, name: &str) -> Result<Vec<u8>, String> {
         self.reader()?.read(name)
@@ -1417,6 +1427,7 @@ impl Content {
             if block.item {
                 ids.insert(block.id.clone());
             }
+            self.block_files.insert(block.id.clone(), name);
             self.blocks.push(block);
         }
         check_growing_plant_pairs(&self.blocks.iter().collect::<Vec<_>>(), &self.namespaces)?;

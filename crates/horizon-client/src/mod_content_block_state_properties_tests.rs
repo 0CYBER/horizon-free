@@ -222,7 +222,58 @@ fn content_block_state_properties_are_validated() {
         Err(e) => e.to_string(),
         Ok(_) => panic!("a shadowed template property was accepted"),
     };
-    assert!(error.contains("axis is already on"), "{error}");
+    assert_eq!(
+        error,
+        "data/testmod/horizon/block/test.json: testmod:test: state property axis is already on minecraft:test"
+    );
+    fs::remove_dir_all(&base).unwrap();
+    fs::remove_dir_all(base.parent().unwrap().join("mod0")).ok();
+
+    // Declaring `waterlogged` on a template that already has it prefixes the
+    // package-relative declaration file path, while the same block declared in
+    // code keeps the plain refusal without a file prefix.
+    let waterlogged_facts = r#"{"states":[
+      ["minecraft:test",false,false,"",{"id":"minecraft:test","properties":{"waterlogged":"false"}}],
+      ["minecraft:test",false,true,"",{"id":"minecraft:test","properties":{"waterlogged":"true"}}]],
+      "defaults":{"minecraft:test":0}}"#;
+    let (base, mods) = block_base_of(
+        "block-waterlogged-shadow",
+        &[r#"{"template":"minecraft:test","state_properties":{"waterlogged":{"type":"boolean"}}}"#],
+        waterlogged_facts,
+    );
+    let file_error = match Plan::new(&base, &mods) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("duplicate waterlogged property in file was accepted"),
+    };
+    assert_eq!(
+        file_error,
+        "data/testmod/horizon/block/test.json: testmod:test: state property waterlogged is already on minecraft:test"
+    );
+    let mut code_content = Content::declared("testmod");
+    code_content
+        .declare(
+            &[Block {
+                id: "testmod:test".into(),
+                template: "minecraft:test".into(),
+                state_properties: BTreeMap::from([("waterlogged".into(), StateProperty::Boolean)]),
+                ..Default::default()
+            }],
+            &[],
+        )
+        .unwrap();
+    let code_mods = vec![ContentMod {
+        id: "testmod".into(),
+        content: code_content,
+        jars: Vec::new(),
+    }];
+    let code_error = match Plan::new(&base, &code_mods) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("duplicate waterlogged property in code was accepted"),
+    };
+    assert_eq!(
+        code_error,
+        "testmod:test: state property waterlogged is already on minecraft:test"
+    );
     fs::remove_dir_all(&base).unwrap();
     fs::remove_dir_all(base.parent().unwrap().join("mod0")).ok();
 
