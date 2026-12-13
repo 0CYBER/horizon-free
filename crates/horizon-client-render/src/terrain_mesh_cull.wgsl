@@ -30,12 +30,20 @@ struct MeshCullParams {
 // [16..19]: hiz_test compute indirect dispatch (wg_x, wg_y, 1)
 // [19]:     reserved
 // [20..25]: band_counts[0..5] (bands 0..3 opaque front-to-back, band 4 cutout)
+//           (in indirect_args: [20..23] = cutout scan-blocks compute dispatch)
 // [25..30]: band_bases[0..5]
+//           (in indirect_args: [24..27] = cutout scan-block-sums compute dispatch)
 // [30..32]: reserved
 @group(0) @binding(3) var<storage, read_write> indirect_state: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> occl_candidates: array<u32>;
 @group(0) @binding(5) var<storage, read_write> seen_bits: array<atomic<u32>>;
 @group(0) @binding(6) var<uniform> mesh_cull: MeshCullParams;
+// Per-resident cutout slice counts during Phase 1/2 cull, then deterministic block-local
+// exclusive prefix offsets after cs_scan_cutout_blocks (ordered strictly by resident_idx).
+@group(0) @binding(7) var<storage, read_write> cutout_offsets: array<u32>;
+// Per-256-resident block totals written by cs_scan_cutout_blocks, then scanned in-place by
+// cs_scan_cutout_block_sums into global exclusive block offsets folded in cs_scatter_slices.
+@group(0) @binding(8) var<storage, read_write> cutout_block_sums: array<u32>;
 
 @group(1) @binding(0) var<storage, read> block_slots: array<u32>;
 @group(1) @binding(1) var<storage, read> slot_origins: array<vec4<f32>>;
@@ -66,6 +74,7 @@ var<workgroup> wg_band_counts: array<atomic<u32>, 5>;
 var<workgroup> wg_band_bases: array<u32, 5>;
 var<workgroup> wg_occl_count: atomic<u32>;
 var<workgroup> wg_occl_base: u32;
+var<workgroup> wg_cutout_scan: array<u32, 256>;
 
 fn meshlet_facing(
     bucket: u32,
@@ -139,8 +148,7 @@ fn write_2d_mesh_dispatch(base_slot: u32, stride_slot: u32, total_slices: u32) {
     atomicStore(&indirect_state[stride_slot], wg_x);
 }
 
-fn write_2d_compute_dispatch(base_slot: u32, count: u32) {
-    let wg = (count + 63u) >> 6u;
+fn write_2d_compute_dispatch_wgs(base_slot: u32, wg: u32) {
     if wg == 0u {
         indirect_args[base_slot] = 0u;
         indirect_args[base_slot + 1u] = 1u;
@@ -153,6 +161,10 @@ fn write_2d_compute_dispatch(base_slot: u32, count: u32) {
     indirect_args[base_slot] = wg_x;
     indirect_args[base_slot + 1u] = wg_y;
     indirect_args[base_slot + 2u] = 1u;
+}
+
+fn write_2d_compute_dispatch(base_slot: u32, count: u32) {
+    write_2d_compute_dispatch_wgs(base_slot, (count + 63u) >> 6u);
 }
 
 // Phase 1: frustum + facing + origin.w culling, temporal seen-history split,
@@ -257,6 +269,9 @@ fn cs_cull_meshlets_phase1(
                                 my_band = band_for(is_cutout, dist_sq);
                                 my_slices = slice_count_for(quad_count);
                                 my_band_local = atomicAdd(&wg_band_counts[my_band], my_slices);
+                                if my_band == 4u && my_slices > 0u {
+                                    cutout_offsets[idx] = my_slices;
+                                }
                             }
                             if queue_occl {
                                 my_occl_local = atomicAdd(&wg_occl_count, 1u);
@@ -323,11 +338,16 @@ fn cs_cull_meshlets_phase1(
             if dst < cap {
                 let s_quads = min(quad_count - s * SLICE_QUADS, SLICE_QUADS);
                 let s_vbase = vertex_base + s * SLICE_QUADS * 4u;
+                // Band 4 (cutout) packs (resident_idx, sub_slice) so cs_scatter_slices resolves
+                // a deterministic exclusive-prefix slot independent of workgroup scheduling;
+                // opaque bands 0..3 keep the direct atomic band offset.
+                let packed_off = select(band_base + s, idx, my_band == 4u);
+                let sub_slice_bits = select(0u, s << 19u, my_band == 4u);
                 temp_slices[dst] = vec4<u32>(
                     s_vbase,
-                    s_quads | ((band_base + s) << 8u),
+                    s_quads | (packed_off << 8u),
                     origin_idx,
-                    (flags & 0xffu) | page_bits | (my_band << 16u),
+                    (flags & 0xffu) | page_bits | (my_band << 16u) | sub_slice_bits,
                 );
             }
         }
@@ -368,9 +388,132 @@ fn cs_finalize_meshlets() {
 
     let occl_count = min(atomicLoad(&indirect_state[15]), arrayLength(&occl_candidates));
     write_2d_compute_dispatch(16u, occl_count);
+
+    // Deterministic band-4 (cutout) 2-level exclusive prefix scan indirect dispatches.
+    // Both dispatch 0 workgroups when cutout_total == 0.
+    let cutout_blocks = select(0u, (mesh_cull.counts.x + 255u) >> 8u, cutout_total > 0u);
+    write_2d_compute_dispatch_wgs(20u, cutout_blocks);
+    indirect_args[24u] = select(0u, 1u, cutout_total > 0u);
+    indirect_args[25u] = 1u;
+    indirect_args[26u] = 1u;
+}
+
+// Pass 1 of deterministic band-4 exclusive prefix scan: scans each 256-resident block of
+// cutout_offsets in workgroup shared memory, writing local exclusive offsets back to
+// cutout_offsets and each block's total slice count to cutout_block_sums[block_idx].
+@compute @workgroup_size(256)
+fn cs_scan_cutout_blocks(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let compute_stride = max(mesh_cull.limits.y, 1u);
+    let block_idx = wg.y * compute_stride + wg.x;
+    let resident_count = mesh_cull.counts.x;
+    let num_blocks = (resident_count + 255u) >> 8u;
+    let idx = block_idx * 256u + lid;
+    var val = 0u;
+    if idx < resident_count {
+        val = cutout_offsets[idx];
+    }
+    wg_cutout_scan[lid] = val;
+
+    var offset = 1u;
+    for (var d = 128u; d > 0u; d >>= 1u) {
+        workgroupBarrier();
+        if lid < d {
+            let ai = offset * (2u * lid + 1u) - 1u;
+            let bi = offset * (2u * lid + 2u) - 1u;
+            wg_cutout_scan[bi] += wg_cutout_scan[ai];
+        }
+        offset <<= 1u;
+    }
+    workgroupBarrier();
+    if lid == 0u {
+        if block_idx < num_blocks {
+            cutout_block_sums[block_idx] = wg_cutout_scan[255u];
+        }
+        wg_cutout_scan[255u] = 0u;
+    }
+    for (var d = 1u; d < 256u; d <<= 1u) {
+        offset >>= 1u;
+        workgroupBarrier();
+        if lid < d {
+            let ai = offset * (2u * lid + 1u) - 1u;
+            let bi = offset * (2u * lid + 2u) - 1u;
+            let t = wg_cutout_scan[ai];
+            wg_cutout_scan[ai] = wg_cutout_scan[bi];
+            wg_cutout_scan[bi] += t;
+        }
+    }
+    workgroupBarrier();
+    if idx < resident_count {
+        cutout_offsets[idx] = wg_cutout_scan[lid];
+    }
+}
+
+// Pass 2 of deterministic band-4 exclusive prefix scan: scans cutout_block_sums in-place
+// across 256-block chunks with a running carry so arbitrarily large resident_count (>65,536)
+// is supported in a single workgroup.
+@compute @workgroup_size(256)
+fn cs_scan_cutout_block_sums(@builtin(local_invocation_index) lid: u32) {
+    let resident_count = mesh_cull.counts.x;
+    let num_blocks = (resident_count + 255u) >> 8u;
+    var carry = 0u;
+    var base = 0u;
+    loop {
+        if base >= num_blocks {
+            break;
+        }
+        let bi_global = base + lid;
+        var bval = 0u;
+        if bi_global < num_blocks {
+            bval = cutout_block_sums[bi_global];
+        }
+        wg_cutout_scan[lid] = bval;
+
+        var offset = 1u;
+        for (var d = 128u; d > 0u; d >>= 1u) {
+            workgroupBarrier();
+            if lid < d {
+                let ai = offset * (2u * lid + 1u) - 1u;
+                let bi = offset * (2u * lid + 2u) - 1u;
+                wg_cutout_scan[bi] += wg_cutout_scan[ai];
+            }
+            offset <<= 1u;
+        }
+        workgroupBarrier();
+        let chunk_total = wg_cutout_scan[255u];
+        workgroupBarrier();
+        if lid == 0u {
+            wg_cutout_scan[255u] = 0u;
+        }
+        for (var d = 1u; d < 256u; d <<= 1u) {
+            offset >>= 1u;
+            workgroupBarrier();
+            if lid < d {
+                let ai = offset * (2u * lid + 1u) - 1u;
+                let bi = offset * (2u * lid + 2u) - 1u;
+                let t = wg_cutout_scan[ai];
+                wg_cutout_scan[ai] = wg_cutout_scan[bi];
+                wg_cutout_scan[bi] += t;
+            }
+        }
+        workgroupBarrier();
+        if bi_global < num_blocks {
+            cutout_block_sums[bi_global] = carry + wg_cutout_scan[lid];
+        }
+        carry += chunk_total;
+        base += 256u;
+        workgroupBarrier();
+    }
 }
 
 // Scatters temp_slices into front-to-back band-ordered active_slices.
+// Band 4 (cutout) folds cutout_block_sums[res_idx >> 8] + cutout_offsets[res_idx] + sub_s
+// directly into the scatter destination, guaranteeing strict (resident_idx, sub_slice)
+// dispatch order. Vulkan VK_EXT_mesh_shader and D3D12 mesh shaders guarantee rasterization
+// order matches mesh workgroup dispatch order; coplanar ties between Phase 1 and Phase 2
+// meshlets still follow occlusion phase, so static-camera steady state is deterministic.
 @compute @workgroup_size(64)
 fn cs_scatter_slices(
     @builtin(workgroup_id) wg: vec3<u32>,
@@ -384,7 +527,16 @@ fn cs_scatter_slices(
     }
     let s = temp_slices[i];
     let band = (s.w >> 16u) & 7u;
-    let dst = atomicLoad(&indirect_state[25u + band]) + (s.y >> 8u);
+    var dst = 0u;
+    if band == 4u {
+        let res_idx = s.y >> 8u;
+        let sub_s = s.w >> 19u;
+        let local_off = cutout_offsets[res_idx];
+        let block_off = cutout_block_sums[res_idx >> 8u];
+        dst = atomicLoad(&indirect_state[29u]) + block_off + local_off + sub_s;
+    } else {
+        dst = atomicLoad(&indirect_state[25u + band]) + (s.y >> 8u);
+    }
     if dst < mesh_cull.counts.y {
         active_slices[dst] = vec4<u32>(s.x, s.y & 0xffu, s.z, s.w & 0xffffu);
     }
@@ -483,6 +635,7 @@ fn cs_hiz_test_meshlets(
     let t = (wg.y * compute_stride + wg.x) * 64u + lid;
     let occl_count = min(atomicLoad(&indirect_state[15]), arrayLength(&occl_candidates));
 
+    var res_idx = 0u;
     var vertex_base = 0u;
     var quad_count = 0u;
     var origin_idx = 0u;
@@ -495,6 +648,7 @@ fn cs_hiz_test_meshlets(
         let raw = occl_candidates[t];
         let retest_only = (raw & RETEST_BIT) != 0u;
         let idx = raw & ~RETEST_BIT;
+        res_idx = idx;
         if idx < mesh_cull.counts.x {
             let desc = resident_meshlets[idx];
             vertex_base = desc.x;
@@ -531,6 +685,9 @@ fn cs_hiz_test_meshlets(
                                 my_band = select(0u, 4u, is_cutout);
                                 my_slices = slice_count_for(quad_count);
                                 my_band_local = atomicAdd(&wg_band_counts[my_band], my_slices);
+                                if my_band == 4u && my_slices > 0u {
+                                    cutout_offsets[idx] = my_slices;
+                                }
                             }
                         } else {
                             atomicAnd(&seen_bits[word], ~bit);
@@ -589,11 +746,16 @@ fn cs_hiz_test_meshlets(
             if dst < cap {
                 let s_quads = min(quad_count - s * SLICE_QUADS, SLICE_QUADS);
                 let s_vbase = vertex_base + s * SLICE_QUADS * 4u;
+                // Band 4 (cutout) packs (resident_idx, sub_slice) so cs_scatter_slices resolves
+                // a deterministic exclusive-prefix slot independent of occl_candidates order;
+                // opaque bands 0..3 keep the direct atomic band offset.
+                let packed_off = select(band_base + s, res_idx, my_band == 4u);
+                let sub_slice_bits = select(0u, s << 19u, my_band == 4u);
                 temp_slices[dst] = vec4<u32>(
                     s_vbase,
-                    s_quads | ((band_base + s) << 8u),
+                    s_quads | (packed_off << 8u),
                     origin_idx,
-                    (flags & 0xffu) | page_bits | (my_band << 16u),
+                    (flags & 0xffu) | page_bits | (my_band << 16u) | sub_slice_bits,
                 );
             }
         }
