@@ -11,6 +11,8 @@ difference names its field), failures are shrunk while the same field still diff
 type and first differing field. docs/parity-workflow.md, "Fuzzing scenarios", says how to run it.
 """
 import argparse
+import glob
+import hashlib
 import json
 import os
 import random
@@ -230,6 +232,14 @@ def stack_command(step, pos):
 def sync_op(seed, slot):
     """Both engines' randoms from one state; entity ids are unique in a batch, the same modulo 4 in every slot."""
     return {'op': 'sync_randoms', 'uniquifier': seed, 'entity_id': 10_000_000 + 10_000 * slot, 'level_seed': seed}
+
+
+STEP_KINDS = frozenset({
+    'summon', 'block', 'stack', 'cmd', 'tick', 'dispense', 'sync', 'reload',
+    'read_entity', 'read_near', 'read_block',
+})
+SCENARIO_KEYS = frozenset({'family', 'seed', 'steps', 'player_at'})
+DEFAULT_CORPUS_DIR = ROOT / 'tools' / 'fuzz_corpus'
 
 
 def render(scenario, slot):
@@ -515,6 +525,182 @@ def shrink(runner, failing, rounds):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Input-only corpus: promote still-reproducing findings and replay corpus files report-only.
+
+def validate_scenario(scenario):
+    """Validate that `scenario` is an input-only scenario dict accepted by `render`."""
+    if not isinstance(scenario, dict):
+        raise ValueError('scenario must be a JSON object')
+    extra = sorted(set(scenario) - SCENARIO_KEYS)
+    if extra:
+        raise ValueError(f'unexpected non-input scenario keys: {", ".join(extra)}')
+    family = scenario.get('family')
+    if not isinstance(family, str) or not family:
+        raise ValueError('scenario family must be a non-empty string')
+    seed = scenario.get('seed')
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError('scenario seed must be an integer')
+    steps = scenario.get('steps')
+    if not isinstance(steps, list) or not steps:
+        raise ValueError('scenario steps must be a non-empty list')
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise ValueError(f'step {i} must be a JSON object')
+        kind = step.get('k')
+        if kind not in STEP_KINDS:
+            raise ValueError(f'step {i} has unknown kind: {kind!r}')
+    player_at = scenario.get('player_at')
+    if player_at is not None:
+        if (not isinstance(player_at, list) or len(player_at) != 3
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in player_at)):
+            raise ValueError('scenario player_at must be a 3-number list')
+    return scenario
+
+
+def strip_scenario(scenario):
+    """Return a copy of a scenario containing only its replayable input fields."""
+    if not isinstance(scenario, dict):
+        raise ValueError('scenario must be a JSON object')
+    clean = {k: scenario[k] for k in ('family', 'seed', 'steps') if k in scenario}
+    if 'player_at' in scenario and scenario['player_at'] is not None:
+        clean['player_at'] = scenario['player_at']
+    return validate_scenario(clean)
+
+
+def load_scenarios(path, strict=False):
+    """Load one scenario dict or a list of scenario dicts from JSON."""
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    items = [data] if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        raise ValueError(f'{path}: expected a scenario object or list of scenarios')
+    if strict:
+        return [validate_scenario(s) for s in items]
+    return items
+
+
+def collect_corpus_files(paths, default_dir=DEFAULT_CORPUS_DIR):
+    """Resolve corpus file paths, directories, or globs into a sorted, deduplicated list of JSON files."""
+    if not paths:
+        default = Path(default_dir)
+        return sorted(p for p in default.rglob('*.json') if p.is_file()) if default.is_dir() else []
+    found, seen = [], set()
+    for raw in paths:
+        text = str(raw)
+        if any(ch in text for ch in '*?['):
+            matches = [Path(m) for m in sorted(glob.glob(text, recursive=True))]
+            if not matches and not Path(text).is_absolute():
+                matches = [Path(m) for m in sorted(glob.glob(str(ROOT / text), recursive=True))]
+            candidates = [p for p in matches if p.is_file()]
+        else:
+            path = Path(text)
+            if path.is_dir():
+                candidates = sorted(p for p in path.rglob('*.json') if p.is_file())
+            elif path.is_file():
+                candidates = [path]
+            else:
+                raise FileNotFoundError(f'corpus path not found: {path}')
+        for p in candidates:
+            key = p.resolve()
+            if key not in seen:
+                seen.add(key)
+                found.append(p)
+    return found
+
+
+def corpus_filename(scenario):
+    """Deterministic, filesystem-safe filename for an input-only corpus case."""
+    family = re.sub(r'[^a-z0-9_-]+', '_', scenario['family'].lower()).strip('_') or 'case'
+    digest = hashlib.sha256(json.dumps(scenario, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+    return f'{family}_{scenario["seed"]}_{digest[:8]}.json'
+
+
+def load_promote_candidates(source_path):
+    """Extract (label, shrunk_scenario, original_scenario_or_None) from a report.json or scenario JSON."""
+    data = json.loads(Path(source_path).read_text(encoding='utf-8'))
+    if isinstance(data, dict) and 'groups' in data:
+        candidates = []
+        for group in data['groups']:
+            if 'scenario' not in group:
+                raise ValueError('report group missing "scenario"')
+            shrunk = strip_scenario(group['scenario'])
+            original = strip_scenario(group['original']) if group.get('original') is not None else None
+            label = group.get('signature') or f'{shrunk["family"]}:{shrunk["seed"]}'
+            candidates.append((label, shrunk, original))
+        return candidates
+    items = [data] if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        raise ValueError(f'{source_path}: expected a report.json or scenario JSON')
+    return [(f'{clean["family"]}:{clean["seed"]}', clean, None) for clean in (strip_scenario(s) for s in items)]
+
+
+def promote(runner, source_path, corpus_dir):
+    """Re-run candidate findings through `runner` and save still-reproducing cases as input-only JSON files."""
+    candidates = load_promote_candidates(source_path)
+    if not candidates:
+        print(f'0 candidates in {source_path}', flush=True)
+        return []
+    to_run, index = [], []
+    for label, shrunk, original in candidates:
+        shrunk_idx = len(to_run)
+        to_run.append(shrunk)
+        orig_idx = None
+        if original is not None and original != shrunk:
+            orig_idx = len(to_run)
+            to_run.append(original)
+        index.append((label, shrunk, shrunk_idx, orig_idx))
+    results = runner.run(to_run)
+    corpus_dir = Path(corpus_dir)
+    saved = []
+    for label, shrunk, shrunk_idx, orig_idx in index:
+        shrunk_sigs = signatures(results[shrunk_idx])
+        if not shrunk_sigs:
+            print(f'dropped  {label}  (shrunk scenario no longer reproduces)', flush=True)
+            continue
+        if orig_idx is not None and not signatures(results[orig_idx]):
+            print(f'dropped  {label}  (original scenario no longer reproduces)', flush=True)
+            continue
+        corpus_dir.mkdir(parents=True, exist_ok=True)
+        dest = corpus_dir / corpus_filename(shrunk)
+        dest.write_text(json.dumps([shrunk], indent=2) + '\n', encoding='utf-8')
+        saved.append(dest)
+        print(f'promoted {dest.name}  ({", ".join(shrunk_sigs)})', flush=True)
+    print(f'promoted {len(saved)}/{len(candidates)} cases to {corpus_dir}', flush=True)
+    return saved
+
+
+def replay_corpus(runner, paths, default_dir=DEFAULT_CORPUS_DIR):
+    """Run corpus files in one batch, print each scenario's signatures, and return diverging/invalid count.
+
+    Report-only: never shrinks and never writes found.json or report.json.
+    """
+    files = collect_corpus_files(paths, default_dir=default_dir)
+    if not files:
+        print('0 corpus files', flush=True)
+        return 0
+    entries = []
+    for path in files:
+        scenarios = load_scenarios(path, strict=True)
+        for i, scenario in enumerate(scenarios):
+            label = f'{path.name}[{i}]' if len(scenarios) > 1 else path.name
+            entries.append((label, scenario))
+    results = runner.run([scenario for _, scenario in entries])
+    diverging = invalid = matched = 0
+    for (label, _), result in zip(entries, results):
+        sigs = signatures(result)
+        if result.get('invalid'):
+            invalid += 1
+            print(f'invalid  {label}  {result["invalid"]}', flush=True)
+        elif sigs:
+            diverging += 1
+            print(f'diverge  {label}  {", ".join(sigs)}', flush=True)
+        else:
+            matched += 1
+            print(f'match    {label}', flush=True)
+    print(f'{len(entries)} corpus scenarios: {diverging} diverge, {invalid} invalid, {matched} match', flush=True)
+    return diverging + invalid
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Command line
 
 # Fixed scenarios that match today: a chest with items and a bare armor stand, read after an unload and reload.
@@ -524,7 +710,7 @@ SMOKE = [{'family': 'smoke', 'seed': 1, 'steps': [
     {'k': 'reload'}, {'k': 'read_block', 'at': [7, 0, 7]}, {'k': 'read_entity', 'n': 0}]}]
 
 
-def main():
+def main(argv=None, runner_factory=Runner):
     try:
         from . import parity_fuzz_scenarios as families
     except ImportError:
@@ -536,18 +722,32 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--replay', type=Path, help='run the scenarios of this JSON file instead of generating them')
     source.add_argument('--smoke', action='store_true', help='fixed scenarios that must match: the tool works')
+    source.add_argument('--promote', type=Path, metavar='REPORT',
+                        help='re-run findings from this report (or scenario JSON) and save still-reproducing '
+                             'input-only cases into --corpus-dir')
+    source.add_argument('--corpus', nargs='*', metavar='PATH',
+                        help='report-only replay of corpus JSON files (paths, dirs, or globs; defaults to --corpus-dir)')
+    parser.add_argument('--corpus-dir', type=Path, default=DEFAULT_CORPUS_DIR,
+                        help='directory for promoted input-only corpus files (default: tools/fuzz_corpus)')
     parser.add_argument('--batch', type=int, default=40, help='scenarios per harness run')
     parser.add_argument('--shrink-rounds', type=int, default=6)
     parser.add_argument('--ordinary', action='store_true',
                         help='items, blockdata, commands: only what a command or a played world gives')
     parser.add_argument('--binary', type=Path, help='an already built Horizon game')
     parser.add_argument('--work-dir', type=Path, default=lab.LOCAL / 'parity-fuzz')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     work = args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    runner = Runner(work, args.binary and args.binary.resolve(strict=True), args.batch)
+    runner = runner_factory(work, args.binary and args.binary.resolve(strict=True), args.batch)
+    if args.promote:
+        promote(runner, args.promote, args.corpus_dir)
+        return
+    if args.corpus is not None:
+        if replay_corpus(runner, args.corpus, default_dir=args.corpus_dir):
+            sys.exit(1)
+        return
     if args.smoke or args.replay:
-        scenarios = SMOKE if args.smoke else json.loads(args.replay.read_text(encoding='utf-8'))
+        scenarios = SMOKE if args.smoke else load_scenarios(args.replay)
     else:
         families.parity_fuzz_data.EDGES = not args.ordinary
         families.prepare(args.family, runner, work)
@@ -581,8 +781,9 @@ def main():
     for group in found:
         print(f'found {len(group["seeds"]):3d}  {group["signature"]}  seeds {group["seeds"][:8]}', flush=True)
     # One bug, one shrink: each new group's smallest scenario stands for it.
-    shrunk = shrink(runner, {sig: min(members, key=lambda m: len(json.dumps(m[0])))
-                             for sig, members in new_groups.items()}, args.shrink_rounds)
+    smallest = {sig: min(members, key=lambda m: len(json.dumps(m[0])))
+                for sig, members in new_groups.items()}
+    shrunk = shrink(runner, smallest, args.shrink_rounds)
     report = {'scenarios': len(scenarios), 'invalid': invalid, 'refused': refused, 'diverging': len(failing),
               'known': [{'issue': issue, 'signatures': signatures} for issue, signatures in sorted(known.items())],
               'not_observed': [{'issue': issue, 'pattern': pattern} for issue, pattern in not_observed],
@@ -592,6 +793,7 @@ def main():
         scenario, result = shrunk[sig]
         report['groups'].append({
             'signature': sig, 'seeds': [s['seed'] for s, _ in members], 'scenario': scenario,
+            'original': smallest[sig][0],
             'commands': [op['cmd'] if op['op'] == 'cmd' else json.dumps({k: v for k, v in op.items() if k != 'step'})
                          for op in render(scenario, 0)],
             'differences': result.get('crash') or [[cmd, d[:8]] for s, cmd, d in result['failures'] if s == sig][:3]})
