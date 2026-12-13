@@ -237,6 +237,59 @@ fn first_water_tick_moves_before_water_inertia_and_keeps_synced_flames() {
     }
 }
 
+/// `Entity.baseTick` sets the shared on-fire flag from the remaining fire
+/// ticks on every flying tick, and `AbstractArrow.tick`'s stuck branch does
+/// the same after its block effects (with no countdown there). A client
+/// never writes the flag: it rides the server's packets.
+#[test]
+fn a_server_arrow_syncs_its_fire_flag_in_flight_and_stuck() {
+    let rules = Rules {
+        mob_griefing: true,
+        owners: &(),
+        server: true,
+        border: None,
+        targets: &[],
+        skip_unread: false,
+    };
+    // Flying: 2 ticks of fire count down and sync, then the flag goes off
+    // with them, whatever it was loaded as.
+    let steps = run_in(&[], 3, true, rules, |p| {
+        let a = p.arrow.as_mut().unwrap();
+        a.fire_ticks = 2;
+        a.synced_fire = true;
+    });
+    let fires: Vec<(i32, bool)> = steps
+        .iter()
+        .map(|p| {
+            let a = p.arrow.as_ref().unwrap();
+            (a.fire_ticks, a.synced_fire)
+        })
+        .collect();
+    assert_eq!(fires, [(1, true), (0, false), (0, false)]);
+
+    // Stuck: no countdown, but the flag follows the remaining ticks.
+    let stuck = |p: &mut Projectile| {
+        let a = p.arrow.as_mut().unwrap();
+        a.in_ground = true;
+        a.last_state = Some(BlockStateId(0));
+        a.fire_ticks = 5;
+        a.synced_fire = false;
+    };
+    let steps = run_in(&[], 2, false, rules, stuck);
+    for p in &steps {
+        let a = p.arrow.as_ref().unwrap();
+        assert_eq!(
+            (a.fire_ticks, a.synced_fire),
+            (5, true),
+            "stuck arrows do not count down"
+        );
+    }
+    // On a client the stuck branch leaves the synced flag to the packets.
+    let steps = run_with(&[], 1, false, stuck);
+    let a = steps[0].arrow.as_ref().unwrap();
+    assert_eq!((a.fire_ticks, a.synced_fire), (5, false));
+}
+
 struct ArmorStand;
 impl OwnerLookup for ArmorStand {
     fn non_player_entity(&self, uuid: [i32; 4]) -> bool {

@@ -870,6 +870,11 @@ impl Ticker<'_, '_, '_, '_> {
                 let at = self.position();
                 self.apply_effects_from_blocks(at, at);
             }
+            if !self.client {
+                // `AbstractArrow.tick`'s stuck branch sets the shared fire
+                // flag from the remaining ticks (no base tick, no countdown).
+                self.st.synced_fire = self.st.fire_ticks > 0 || self.p.has_visual_fire;
+            }
             // Arrow.tick on the server: a tipped arrow stuck for 600 ticks sends
             // entity event 0 (the clients' burst of particles in its colour,
             // `handleEntityEvent`) and turns into a plain arrow. The flight
@@ -973,8 +978,13 @@ impl Ticker<'_, '_, '_, '_> {
         self.st.fluids = fluids;
         if self.client {
             self.st.clear_fire();
-        } else if self.st.fire_ticks > 0 {
-            self.st.fire_ticks -= 1;
+        } else {
+            // `Entity.baseTick`'s fire step: the countdown, then the shared
+            // flag (`setSharedFlagOnFire` also reads a visual fire).
+            if self.st.fire_ticks > 0 {
+                self.st.fire_ticks -= 1;
+            }
+            self.st.synced_fire = self.st.fire_ticks > 0 || self.p.has_visual_fire;
         }
         if !self.st.first_tick && self.st.fluids.is_in_fluid(&Tags, LAVA) {
             self.st.fall_distance *= 0.5;

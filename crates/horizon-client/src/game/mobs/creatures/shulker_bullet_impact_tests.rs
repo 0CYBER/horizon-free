@@ -104,3 +104,39 @@ fn a_bullet_knocked_down_by_a_blow_posts_entity_damage() {
         );
     });
 }
+
+/// A bullet loaded with `Fire:300` burns up on its first tick:
+/// `Entity.baseTick`'s on-fire damage reaches `ShulkerBullet.hurtServer`
+/// (the hurt sound, then `destroy`'s `entity_damage`) before it moves.
+#[test]
+#[ignore = "daily"]
+fn a_burning_bullet_burns_up_before_it_moves() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let mut b = bullet(Vec3::new(4.5, 200.0, 4.5));
+        b.fire_ticks = 300;
+        game.spawn_mob_projectile(b);
+        let id = game.creatures.projectiles.last().unwrap().id;
+        game.audio.capture = Some(Vec::new());
+
+        let posted = posted_by(|| game.tick_projectiles_now().unwrap());
+
+        assert!(
+            !game.creatures.projectiles.iter().any(|p| p.id == id),
+            "the burning bullet is gone"
+        );
+        assert!(
+            posted
+                .iter()
+                .any(|(name, at, _)| *name == "minecraft:entity_damage" && *at == [4.5, 200.0, 4.5]),
+            "{posted:?}"
+        );
+        let heard = game.audio.capture.take().unwrap_or_default();
+        assert!(
+            heard.iter().any(|s| s.event.contains("shulker_bullet.hurt")),
+            "{heard:?}"
+        );
+    });
+}

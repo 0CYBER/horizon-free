@@ -334,6 +334,14 @@ pub struct Projectile {
     /// Non-arrow Projectile.hasBeenShot, independent of entity age.
     pub has_been_shot: bool,
     shoot_event: Option<Vec3>,
+    /// This tick's fire hurt destroyed the projectile (`ShulkerBullet.hurtServer`
+    /// discards a bullet for any damage, the on-fire tick included): the caller
+    /// plays its hurt sound and particles. Reset at every tick's start.
+    fire_destroyed: bool,
+    /// The destroying hurt was lava's (`Entity.lavaHurt` after `LAVA_IGNITE`),
+    /// so the caller also plays its generic burn sound. Reset with
+    /// [`Self::fire_destroyed`]'s tick.
+    lava_destroyed: bool,
     /// The shooter's bow enchantments (Power, Punch, Flame, Piercing).
     pub bonus: crate::mobs::gear::ArrowBonus,
     /// Arrows' `AbstractArrow` state (ticked by `arrows::tick`).
@@ -445,6 +453,12 @@ pub trait ProjectileWorld {
     /// `Entity.isInWater` as `updateFluidInteraction` sets it: some water
     /// block's surface reaches the bottom of the box (deflated by 0.001).
     fn in_water(&self, bounds: Aabb) -> bool;
+    /// `Entity.isInLava` as `updateFluidInteraction` sets it, for the box:
+    /// `Entity.baseTick` holds its on-fire damage in lava, and lava ignites
+    /// (and hurts) what `applyEffectsFromBlocks` reaches.
+    fn in_lava(&self, _bounds: Aabb) -> bool {
+        false
+    }
     /// `velocity` after the currents of the water and the lava the box
     /// touches (`EntityFluidInteraction.applyCurrentTo`): a projectile is
     /// pushed by fluids like any entity (`Entity.isPushedByFluid`).
@@ -714,6 +728,8 @@ impl Projectile {
             left_owner: false,
             has_been_shot: false,
             shoot_event: None,
+            fire_destroyed: false,
+            lava_destroyed: false,
             bonus: Default::default(),
             acceleration,
             needs_sync: false,
@@ -866,10 +882,13 @@ impl Projectile {
                 | ProjectileKind::Thrown(_)
         )
     }
-    /// `Entity.isOnFire`. `WitherSkull.isOnFire` always returns false.
+    /// `Entity.isOnFire`. `WitherSkull.isOnFire` and `ShulkerBullet.isOnFire`
+    /// always return false.
     pub fn on_fire(&self) -> bool {
-        !matches!(self.kind, ProjectileKind::WitherSkull { .. })
-            && (self.fire_ticks > 0 || self.synced_fire)
+        !matches!(
+            self.kind,
+            ProjectileKind::WitherSkull { .. } | ProjectileKind::ShulkerBullet { .. }
+        ) && (self.fire_ticks > 0 || self.synced_fire)
     }
     /// `Entity.igniteForTicks`: the longer fire wins.
     pub fn ignite_for_ticks(&mut self, ticks: i32) {
@@ -889,10 +908,14 @@ impl Projectile {
             None => self.ignite_for_ticks((seconds * 20.0).floor() as i32),
         }
     }
-    /// `Entity.baseTick` counts down active fire after block effects. The two
-    /// item fireballs then renew their own flame in `AbstractHurtingProjectile.tick`.
+    /// `Entity.baseTick` counts down active fire after block effects, for the
+    /// kinds whose tick applies the blocks' effects before `Projectile.tick`
+    /// (`ThrowableProjectile`, `AbstractHurtingProjectile`). `LlamaSpit` and
+    /// `ShulkerBullet` run the base tick first instead ([`Self::fire_base_tick`]),
+    /// and llama spit never applies block effects. The two item fireballs then
+    /// renew their own flame in `AbstractHurtingProjectile.tick`.
     fn fire_tick(&mut self, w: &impl ProjectileWorld, client_side: bool) {
-        if !(self.is_thrown()
+        if !((self.is_thrown() && self.kind != ProjectileKind::LlamaSpit)
             || self.kind == ProjectileKind::ExperienceBottle
             || self.is_fireball()
             || matches!(
@@ -913,10 +936,16 @@ impl Projectile {
                 self.ignite_for_ticks(160);
             }
         }
+        if w.in_lava(self.bounds()) {
+            // LavaFluid.entityInside's LAVA_IGNITE (`Entity.lavaIgnite`, 15 s).
+            // Its lava hurt does nothing to these kinds (`Projectile.hurtServer`
+            // only marks them hurt, a hurting projectile's refuses it outright).
+            self.ignite_for_ticks(300);
+        }
         if w.in_water(self.bounds()) {
             self.clear_fire();
         }
-        let sync_fire = !client_side && self.kind != ProjectileKind::LlamaSpit;
+        let sync_fire = !client_side;
         let burning =
             self.fire_ticks > 0 && !matches!(self.kind, ProjectileKind::WitherSkull { .. });
         if sync_fire && !burning && self.fire_ticks <= previous_fire_ticks {
@@ -935,6 +964,87 @@ impl Projectile {
         if self.kind.is_item_fireball() {
             self.ignite_for_ticks(20);
         }
+    }
+    /// `Entity.baseTick`'s fire step for the kinds whose tick calls
+    /// `Projectile.tick` before moving (`LlamaSpit`, `ShulkerBullet`): on-fire
+    /// damage at every 20th remaining tick (held in lava), then the countdown,
+    /// then the shared on-fire flag. Returns true when the damage destroyed
+    /// the projectile: `ShulkerBullet.hurtServer` discards a bullet for any
+    /// damage (an `Invulnerable` bullet included, its hurt reads no immunity),
+    /// while llama spit's `Projectile.hurtServer` only marks it hurt. The lava
+    /// hold reads `Entity.isInLava` (`!firstTick && isInFluid(LAVA)`): a
+    /// projectile that has not ticked yet (`age` 0, as `tick_inner` has not
+    /// raised it) is never in lava for the hold, so a first-tick bullet in
+    /// lava burns up before it moves instead of after.
+    fn fire_base_tick(&mut self, w: &impl ProjectileWorld, client_side: bool) -> bool {
+        if client_side {
+            // `Entity.baseTick` off a server level only clears the fire; the
+            // synced flag rides the server's packets.
+            self.clear_fire();
+            return false;
+        }
+        let mut destroyed = false;
+        if self.fire_ticks > 0 {
+            if self.fire_ticks % 20 == 0
+                && (self.age == 0 || !w.in_lava(self.bounds()))
+                && matches!(self.kind, ProjectileKind::ShulkerBullet { .. })
+            {
+                destroyed = true;
+            }
+            self.fire_ticks -= 1;
+        }
+        self.synced_fire = self.fire_ticks > 0 || self.has_visual_fire;
+        if destroyed {
+            self.fire_destroyed = true;
+        }
+        destroyed
+    }
+    /// `Entity.applyEffectsFromBlocks` for a shulker bullet, after its move:
+    /// a fire block or lava ignites it and its hurt (`inFire`, `lavaHurt`)
+    /// destroys it, water extinguishes it, and otherwise its fire is reset —
+    /// a bullet always reports `isOnFire` false, so the reset runs unless a
+    /// block ignited it this tick. Returns true when a hurt destroyed it.
+    fn fire_bullet_effects(&mut self, w: &impl ProjectileWorld, client_side: bool) -> bool {
+        let previous_fire_ticks = self.fire_ticks;
+        if self.in_fire(w) {
+            // BaseFireBlock.fireIgnite, then its `runAfter` hurt.
+            if self.fire_ticks < 0 {
+                self.fire_ticks += 1;
+            }
+            if self.fire_ticks >= 0 {
+                self.ignite_for_ticks(160);
+            }
+            if !client_side {
+                self.fire_destroyed = true;
+                return true;
+            }
+        }
+        if w.in_lava(self.bounds()) {
+            // LavaFluid's LAVA_IGNITE, then `lavaHurt` in its `runAfter`.
+            self.ignite_for_ticks(300);
+            if !client_side {
+                self.fire_destroyed = true;
+                self.lava_destroyed = true;
+                return true;
+            }
+        }
+        if w.in_water(self.bounds()) {
+            self.clear_fire();
+        }
+        if !client_side && self.fire_ticks <= previous_fire_ticks {
+            self.fire_ticks = 0;
+        }
+        false
+    }
+    /// Drain this tick's fire destruction: the caller plays the bullet's
+    /// hurt sound and particles (`ShulkerBullet.hurtServer`).
+    pub fn take_fire_destroyed(&mut self) -> bool {
+        std::mem::take(&mut self.fire_destroyed)
+    }
+    /// Drain whether this tick's destroying hurt was lava's: the caller then
+    /// also plays `Entity.lavaHurt`'s generic burn sound.
+    pub fn take_lava_destroyed(&mut self) -> bool {
+        std::mem::take(&mut self.lava_destroyed)
     }
     /// `Entity.checkInsideBlocks`: the blocks under the box, deflated by 1e-7
     /// so a box sitting exactly on a block boundary is not inside it.
@@ -1757,6 +1867,8 @@ impl Projectile {
         impact: bool,
         client_side: bool,
     ) -> (bool, Hit) {
+        self.fire_destroyed = false;
+        self.lava_destroyed = false;
         // LlamaSpit and ShulkerBullet call Projectile.tick before moving;
         // ThrowableProjectile and AbstractHurtingProjectile call it afterwards.
         let base_first = matches!(
@@ -1765,6 +1877,13 @@ impl Projectile {
         );
         if base_first {
             self.tick_shoot_event();
+            // `Projectile.tick`'s base tick, fire step included, before the
+            // move: a bullet on-fire damage destroys (before it can move or
+            // hit, as vanilla's discarded bullet still goes through the
+            // motions but lands on nothing).
+            if self.fire_base_tick(w, client_side) {
+                return (false, Hit::None);
+            }
         }
         self.bubble_surfaces.clear();
         // `ThrowableProjectile.tick` begins with `handleFirstTickBubbleColumn`,
@@ -1774,14 +1893,24 @@ impl Projectile {
             self.first_tick_bubble_column(w);
         }
         let from = self.position;
-        let result = self.tick_inner(w, impact);
+        let mut result = self.tick_inner(w, impact);
         if self.applies_block_effects() {
             self.bubble_columns_along(w, from);
         }
         // The block sweep runs at the batch that ticks the projectile
         // (Game::sweep_projectile_inside), where the level host for a part's
         // contact is: this tick's world view is read-only.
-        self.fire_tick(w, client_side);
+        if matches!(self.kind, ProjectileKind::ShulkerBullet { .. }) {
+            // `ShulkerBullet.tick` applies the blocks' effects after its move
+            // and before its hit lands: a fire or lava hurt discards the
+            // bullet, so the hit it computed never happens.
+            if self.fire_bullet_effects(w, client_side) {
+                result = (false, Hit::None);
+            }
+        } else if !base_first {
+            self.fire_tick(w, client_side);
+        }
+        // LlamaSpit applies no block effects: its base tick already ran.
         self.stuck_tick(w, from);
         if !base_first {
             self.tick_shoot_event();
@@ -2396,6 +2525,7 @@ mod tests {
     struct Fire {
         targets: Vec<(Who, Aabb)>,
         water: bool,
+        lava: bool,
     }
     impl ProjectileWorld for Fire {
         fn clip(&self, _: Vec3, _: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])> {
@@ -2403,6 +2533,9 @@ mod tests {
         }
         fn in_water(&self, _: Aabb) -> bool {
             self.water
+        }
+        fn in_lava(&self, _: Aabb) -> bool {
+            self.lava
         }
         fn targets(&self) -> &[(Who, Aabb)] {
             &self.targets
@@ -2424,6 +2557,7 @@ mod tests {
         let w = Fire {
             targets: vec![],
             water: false,
+            lava: false,
         };
         assert!(!p.on_fire());
         p.tick(&w);
@@ -2448,6 +2582,7 @@ mod tests {
         wet.tick(&Fire {
             targets: vec![],
             water: true,
+            lava: false,
         });
         assert_eq!(wet.fire_ticks, 0, "water puts the snowball out");
     }
@@ -2473,6 +2608,7 @@ mod tests {
         p.tick(&Fire {
             targets: vec![],
             water: false,
+            lava: false,
         });
         assert_eq!(p.fire_ticks, 159);
         p.tick(&air);
@@ -2505,6 +2641,219 @@ mod tests {
             assert_eq!(p.fire_ticks, 19, "{:?}", p.kind);
             assert!(p.synced_fire, "{:?}", p.kind);
         }
+    }
+
+    /// `ShulkerBullet.tick` runs `Entity.baseTick` first: at 300 remaining
+    /// ticks the on-fire damage (`300 % 20 == 0`) reaches `hurtServer`, which
+    /// discards a bullet for any damage, before it moves. A bullet always
+    /// reports `isOnFire` false, fire or not.
+    #[test]
+    fn a_burning_shulker_bullet_burns_up_on_the_on_fire_tick() {
+        let mut p = Projectile::new(
+            ProjectileKind::ShulkerBullet {
+                target: None,
+                dir: None,
+                steps: 0,
+                delta: [0.0; 3],
+                seed: 0,
+            },
+            Vec3::new(0.5, 120.0, 0.5),
+            None,
+        );
+        p.fire_ticks = 300;
+        assert!(!p.on_fire(), "ShulkerBullet.isOnFire is always false");
+        let (keep, hit) = p.tick(&Empty(vec![]));
+        assert!(!keep, "the on-fire hurt discards the bullet");
+        assert_eq!(hit, Hit::None);
+        assert!(p.take_fire_destroyed());
+        assert!(!p.take_fire_destroyed(), "the hurt event drains once");
+    }
+    /// Off a damage tick the bullet survives its first burning tick only:
+    /// the base tick counts 99 down and sets the shared flag, then
+    /// `applyEffectsFromBlocks` resets the fire (a bullet is never
+    /// `isOnFire`, and no block ignited it), so the next tick's flag is off.
+    #[test]
+    fn a_shulker_bullet_off_the_damage_ticks_loses_its_fire() {
+        let mut p = Projectile::new(
+            ProjectileKind::ShulkerBullet {
+                target: None,
+                dir: None,
+                steps: 0,
+                delta: [0.0; 3],
+                seed: 0,
+            },
+            Vec3::new(0.5, 120.0, 0.5),
+            None,
+        );
+        p.fire_ticks = 99;
+        let w = Empty(vec![]);
+        let (keep, _) = p.tick(&w);
+        assert!(keep);
+        assert!(!p.take_fire_destroyed());
+        assert_eq!(p.fire_ticks, 0, "applyEffectsFromBlocks resets it");
+        assert!(p.synced_fire, "the base tick already set the shared flag");
+        assert!(!p.on_fire());
+        let (keep, _) = p.tick(&w);
+        assert!(keep);
+        assert!(!p.synced_fire);
+    }
+    /// A bullet that moves into a fire block or lava is ignited by
+    /// `applyEffectsFromBlocks` and hurt by the same step, which discards it
+    /// before its hit lands; in water it is simply extinguished.
+    #[test]
+    fn a_shulker_bullet_in_fire_or_lava_burns_up_but_water_puts_it_out() {
+        let bullet = |at: Vec3| {
+            Projectile::new(
+                ProjectileKind::ShulkerBullet {
+                    target: None,
+                    dir: None,
+                    steps: 0,
+                    delta: [0.0; 3],
+                    seed: 0,
+                },
+                at,
+                None,
+            )
+        };
+        let mut in_fire = bullet(Vec3::new(0.5, 99.5, 0.5));
+        let (keep, hit) = in_fire.tick(&Fire {
+            targets: vec![],
+            water: false,
+            lava: false,
+        });
+        assert!(!keep);
+        assert_eq!(hit, Hit::None);
+        assert!(in_fire.take_fire_destroyed());
+        assert!(!in_fire.take_lava_destroyed());
+        assert_eq!(in_fire.fire_ticks, 160, "BaseFireBlock.fireIgnite");
+
+        let mut in_lava = bullet(Vec3::new(0.5, 120.0, 0.5));
+        let (keep, hit) = in_lava.tick(&Fire {
+            targets: vec![],
+            water: false,
+            lava: true,
+        });
+        assert!(!keep);
+        assert_eq!(hit, Hit::None);
+        assert!(in_lava.take_fire_destroyed());
+        assert!(in_lava.take_lava_destroyed(), "lavaHurt took it");
+        assert_eq!(in_lava.fire_ticks, 300, "Entity.lavaIgnite");
+
+        let mut in_water = bullet(Vec3::new(0.5, 120.0, 0.5));
+        in_water.fire_ticks = 99;
+        let (keep, _) = in_water.tick(&Fire {
+            targets: vec![],
+            water: true,
+            lava: false,
+        });
+        assert!(keep);
+        assert!(!in_water.take_fire_destroyed());
+        assert_eq!(in_water.fire_ticks, 0, "water extinguishes it");
+    }
+    /// `Entity.isInLava` is `!firstTick && isInFluid(LAVA)`: on its first
+    /// tick (`age` still 0 in the base step) a bullet in lava is not held
+    /// from the on-fire damage, so `Fire:300` burns it up before it moves;
+    /// from its second tick the hold applies, it moves, and lava's own hurt
+    /// destroys it after the move.
+    #[test]
+    fn a_shulker_bullet_in_lava_on_its_first_tick_burns_up_before_moving() {
+        let bullet = |age: u32| {
+            let mut p = Projectile::new(
+                ProjectileKind::ShulkerBullet {
+                    target: None,
+                    dir: None,
+                    steps: 0,
+                    delta: [0.0; 3],
+                    seed: 0,
+                },
+                Vec3::new(0.5, 120.0, 0.5),
+                None,
+            );
+            p.velocity = Vec3::new(0.3, 0.0, 0.0);
+            p.fire_ticks = 300;
+            p.age = age;
+            p
+        };
+        let lava = Fire {
+            targets: vec![],
+            water: false,
+            lava: true,
+        };
+
+        let mut first = bullet(0);
+        let (keep, hit) = first.tick(&lava);
+        assert!(!keep);
+        assert_eq!(hit, Hit::None);
+        assert_eq!(
+            first.position,
+            Vec3::new(0.5, 120.0, 0.5),
+            "destroyed before the move"
+        );
+        assert_eq!(first.fire_ticks, 299);
+        assert!(first.take_fire_destroyed());
+        assert!(
+            !first.take_lava_destroyed(),
+            "the on-fire hurt, not lavaHurt"
+        );
+
+        let mut second = bullet(1);
+        let (keep, hit) = second.tick(&lava);
+        assert!(!keep);
+        assert_eq!(hit, Hit::None);
+        assert!(
+            second.position.x > 0.5,
+            "moved before lavaHurt: {}",
+            second.position.x
+        );
+        assert_eq!(
+            second.fire_ticks, 300,
+            "lava ignites after the held countdown"
+        );
+        assert!(second.take_fire_destroyed());
+        assert!(second.take_lava_destroyed());
+    }
+    /// `LlamaSpit.tick` also runs the base tick first, but never applies
+    /// block effects: its fire counts down and syncs, and a fire block
+    /// cannot ignite it.
+    #[test]
+    fn a_llama_spit_counts_down_and_syncs_without_igniting() {
+        let mut burning =
+            Projectile::new(ProjectileKind::LlamaSpit, Vec3::new(0.5, 120.0, 0.5), None);
+        burning.fire_ticks = 100;
+        burning.tick(&Empty(vec![]));
+        assert_eq!(burning.fire_ticks, 99);
+        assert!(burning.synced_fire);
+        assert!(burning.on_fire());
+
+        let mut in_fire =
+            Projectile::new(ProjectileKind::LlamaSpit, Vec3::new(0.5, 99.5, 0.5), None);
+        in_fire.tick(&Fire {
+            targets: vec![],
+            water: false,
+            lava: false,
+        });
+        assert_eq!(
+            in_fire.fire_ticks, 0,
+            "no applyEffectsFromBlocks, no ignite"
+        );
+        assert!(!in_fire.on_fire());
+    }
+    /// `LavaFluid.entityInside` ignites a throwable for 300 ticks (its lava
+    /// hurt does nothing to one), counted down by the same tick's base tick.
+    #[test]
+    fn a_snowball_in_lava_burns_for_300_ticks() {
+        let mut p = Projectile::new(ProjectileKind::Snowball, Vec3::new(0.5, 120.0, 0.5), None);
+        p.velocity = Vec3::ZERO;
+        let (keep, _) = p.tick(&Fire {
+            targets: vec![],
+            water: false,
+            lava: true,
+        });
+        assert!(keep);
+        assert!(!p.take_fire_destroyed());
+        assert_eq!(p.fire_ticks, 299);
+        assert!(p.on_fire());
+        assert!(p.synced_fire);
     }
 
     #[test]
