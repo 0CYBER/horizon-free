@@ -556,7 +556,9 @@ impl Game<'_> {
         matches!(self.container_kind(), Some(BlockEntity::Brewing(_)))
     }
     /// Opens a workstation menu for the block; false when it is not one.
-    pub(super) fn open_station(&mut self, pos: [i32; 3], name: &str) -> bool {
+    /// `award_stat` is false for a spectator's open, whose `useWithoutItem`
+    /// never ran (see `spectator_open_menu`).
+    pub(super) fn open_station(&mut self, pos: [i32; 3], name: &str, award_stat: bool) -> bool {
         let Some(kind) = Kind::from_block(name) else {
             return false;
         };
@@ -567,9 +569,7 @@ impl Game<'_> {
         self.station_changed();
         self.beacon_opened();
         // The block's interaction statistic.
-        if let Some(stat) = station_open_stat(name) {
-            self.award_custom_stat(stat, 1);
-        }
+        if award_stat && let Some(stat) = station_open_stat(name) { self.award_custom_stat(stat, 1); }
         true
     }
     /// `AbstractContainerMenu.clearContainer`: inputs go back to the player.

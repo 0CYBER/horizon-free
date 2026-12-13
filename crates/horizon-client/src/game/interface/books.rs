@@ -1206,8 +1206,8 @@ impl Game<'_> {
         }
         true
     }
-    /// `LecternBlock.openScreen`: reading the lectern's book.
-    pub(super) fn open_lectern(&mut self, pos: [i32; 3]) -> bool {
+    /// `LecternBlock.openScreen`: reading the lectern's book (`award_stat` false for a spectator).
+    pub(super) fn open_lectern(&mut self, pos: [i32; 3], award_stat: bool) -> bool {
         let key = (pos[0], pos[1], pos[2]);
         let (stored_page, mut book) = match self.world.block_entities.get_mut(&key) {
             Some(BlockEntity::Lectern(l)) => match l.book.take() {
@@ -1224,7 +1224,7 @@ impl Game<'_> {
         if let Some(BlockEntity::Lectern(l)) = self.world.block_entities.get_mut(&key) {
             l.book = Some(book);
         }
-        self.award_custom_stat("interact_with_lectern", 1);
+        if award_stat { self.award_custom_stat("interact_with_lectern", 1); }
         self.open_book(BookScreen::View {
             pages,
             page,
@@ -2383,7 +2383,7 @@ mod lectern_reach_tests {
                 page: 0,
             }),
         );
-        assert!(game.open_lectern([8, 64, 8]));
+        assert!(game.open_lectern([8, 64, 8], true));
         assert!(game.book.is_some(), "the lectern screen opened");
 
         game.tick_lecterns();
@@ -2569,7 +2569,7 @@ mod lectern_page_resolution_tests {
                 page: 0,
             }),
         );
-        assert!(game.open_lectern([10, 64, 8]));
+        assert!(game.open_lectern([10, 64, 8], true));
         let Some(BlockEntity::Lectern(l)) = game.world.block_entities.get(&saved) else {
             panic!("the saved lectern");
         };

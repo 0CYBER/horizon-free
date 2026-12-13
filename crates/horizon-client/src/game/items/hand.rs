@@ -933,7 +933,10 @@ impl Game<'_> {
     }
     /// A lectern with no book (`LecternBlock.useWithoutItem` consumes the click and does nothing).
     pub(super) fn block_is_empty_lectern(&self, hit: &super::Hit) -> bool {
-        let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
+        self.block_is_empty_lectern_at(hit.pos)
+    }
+    fn block_is_empty_lectern_at(&self, pos: [i32; 3]) -> bool {
+        let state = self.world.block(pos[0], pos[1], pos[2]);
         &*self.res.facts().get(state).name == "minecraft:lectern"
             && self
                 .pack
@@ -945,14 +948,15 @@ impl Game<'_> {
     }
     /// `BlockState.getMenuProvider`: the block's use opens a screen.
     pub(super) fn block_opens_menu(&self, hit: &super::Hit) -> bool {
-        if self.block_is_empty_lectern(hit) {
+        self.block_opens_menu_at(hit.pos)
+    }
+    /// `BlockState.getMenuProvider` at `pos`, for a caller that has the
+    /// block but no hit (a spectator's click names its block).
+    pub(super) fn block_opens_menu_at(&self, pos: [i32; 3]) -> bool {
+        if self.block_is_empty_lectern_at(pos) {
             return false;
         }
-        let id = &*self
-            .res
-            .facts()
-            .get(self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]))
-            .name;
+        let id = &*self.res.facts().get(self.world.block(pos[0], pos[1], pos[2])).name;
         let name = id.trim_start_matches("minecraft:");
         match name {
             // BlockBehaviour.getMenuProvider.
@@ -964,7 +968,7 @@ impl Game<'_> {
             // sits on top of either half (a sitting cat aside). Copper
             // chests are `ChestBlock`s too.
             _ if horizon_client::containers::is_chest_block(id) => {
-                let key = (hit.pos[0], hit.pos[1], hit.pos[2]);
+                let key = (pos[0], pos[1], pos[2]);
                 let blocked = |p: (i32, i32, i32)| {
                     let above = self.world.block(p.0, p.1 + 1, p.2);
                     self.res.behaviours().facts(above).flags

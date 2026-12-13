@@ -1,0 +1,2 @@
+# A spectator opens the non-container menu blocks (crafting table, workstations, a lectern holding a book) and no menu for an empty lectern or stone, using prepared vanilla resources.
+horizon-client game::storage::tests::spectator_opens_non_container_menu_blocks lib daily resources
