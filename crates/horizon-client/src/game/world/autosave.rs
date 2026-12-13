@@ -107,6 +107,12 @@ impl Game<'_> {
             // The vehicle tree goes into a player's file when they leave
             // (`take_parent_vehicle`); here it stays in the chunk saves.
             use horizon_core::provenance::{Pass, Place};
+            // The owner's live attachments, captured for this autosave alone as
+            // `store_owner` swaps them in for the pause save: the owner's guest
+            // record holds a stored map, and enqueuing it as-is would overwrite
+            // the file the level save just wrote with the live values.
+            let owner = host.owner.as_ref().map(|o| o.uuid);
+            let live = owner.map(|_| self.player_state.attachments.clone());
             let tick = host.hub.ticks;
             let max_stack = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
             let (guests, mut provenance) = host.hub.provenance_parts();
@@ -131,6 +137,9 @@ impl Game<'_> {
                         view.player(g, true, false);
                         view.saved_vehicle(g);
                         sealed.push((g.conn, view.finish()));
+                    } else if let (Some(owner), Some(live)) = (owner, live.as_ref()) {
+                        self.player_autosaves
+                            .enqueue_live(g, &self.world_root, Some((owner, live)));
                     } else {
                         self.player_autosaves.enqueue(g, &self.world_root);
                     }
@@ -139,11 +148,17 @@ impl Game<'_> {
             if let Some(provenance) = provenance {
                 let players: Vec<_> = (sealed.into_iter())
                     .filter_map(|(conn, held)| {
-                        guests.iter().find(|g| g.conn == conn).map(|g| (g, held))
+                        guests.iter().find(|g| g.conn == conn).map(|g| {
+                            let live = match (owner, &live) {
+                                (Some(owner), Some(live)) if owner == g.uuid => Some(live),
+                                _ => None,
+                            };
+                            (g, held, live)
+                        })
                     })
                     .collect();
                 self.player_autosaves
-                    .save_disk_sealed(players, &self.world_root, |player, held| {
+                    .save_disk_sealed_live(players, &self.world_root, |player, held| {
                         provenance.census(tick, Pass::Save, Place::Player(player.uuid), &held)
                     });
             }

@@ -1594,7 +1594,12 @@ impl Game<'_> {
                 .and_then(|host| host.owner.as_ref())
                 .is_some_and(|o| o.uuid == guest.uuid)
             {
-                playerdata::save_owner(guest, &mut self.level, &self.world_root)
+                playerdata::save_owner_live(
+                    guest,
+                    &mut self.level,
+                    &self.world_root,
+                    Some(&self.player_state.attachments),
+                )
             } else {
                 self.player_autosaves
                     .save_after_disk(guest, &self.world_root, census.is_some())
