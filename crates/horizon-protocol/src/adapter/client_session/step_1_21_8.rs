@@ -108,7 +108,12 @@ fn explode(payload: &[u8]) -> Result<Vec<u8>> {
     // The pinned read ends with a play-sound flag 1.21.10 does not have: a set one is appended to read it.
     let mut body = payload.to_vec();
     body.push(1);
-    let e = super::read_in_client_ids(|| play::Explode::read(&mut Reader::new(&body)))?;
+    let mut e = super::read_in_client_ids(|| play::Explode::read(&mut Reader::new(&body)))?;
+    // The particle and sound were read back as pinned ids; the client reads its own. Unmapped
+    // ids keep the pinned ones here: in production `world::explode` drops/silences those first.
+    if let Some(ids) = super::CLIENT_IDS.get() {
+        let _ = super::explode_renumber(ids, &mut e.particle, &mut e.sound);
+    }
     Ok(super::write_in_client_ids(|w| {
         Vec3d::write(&e.center, w);
         <Opt<Vec3d>>::write(&e.knockback, w);
@@ -219,6 +224,26 @@ mod tests {
         let rotation = w.data;
         let id = packet_ids::play::clientbound::PLAYER_ROTATION;
         assert_eq!(round_trip(&session, id, &rotation), rotation);
+    }
+
+    #[test]
+    fn explode_particle_and_sound_take_1_21_8_ids() {
+        let session = Session::new(ServerVersion::V1_21_8);
+        let _ids =
+            super::super::ClientIds(super::super::CLIENT_IDS.replace(ServerVersion::V1_21_8.ids()));
+        // 1.21.8's own bytes: the block-crack particle (28 there, 36 pinned) with its
+        // block state (901 there, 1000 pinned), and generic.explode (615 there, 703 pinned).
+        let mut w = Writer::new();
+        w.f64(10.0);
+        w.f64(64.0);
+        w.f64(-3.0);
+        w.bool(false); // no knockback
+        w.varint(28);
+        w.varint(901);
+        w.varint(616); // the sound, by id + 1
+        let body = w.data;
+        let id = packet_ids::play::clientbound::EXPLODE;
+        assert_eq!(round_trip(&session, id, &body), body);
     }
 
     #[test]

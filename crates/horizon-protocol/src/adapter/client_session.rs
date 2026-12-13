@@ -1655,6 +1655,23 @@ fn renumber(ids: &Ids, p: &mut play::Clientbound) -> Option<()> {
     }
 }
 
+/// An explode packet's particle and sound in the older client's ids: the
+/// particle through `world::particle_down` (its stand-ins included), the
+/// sound through its substitutes. `None` when the client has nothing to
+/// show for one of them. `world::explode` handles EXPLODE in `down()`
+/// before `renumber()` is reached; the step rewrites use this directly.
+pub(super) fn explode_renumber(
+    ids: &Ids,
+    particle: &mut crate::entity_data::Particle,
+    sound: &mut (i32, Option<(String, Option<f32>)>),
+) -> Option<()> {
+    *particle = world::particle_down(ids, particle)?;
+    if sound.1.is_none() {
+        sound.0 = down_or_substitute(ids.sound_event, ids.substitutes.sound_event, sound.0)?;
+    }
+    Some(())
+}
+
 /// The `SoundSource` the client has: `ui` (10) came with 1.21.6, so `FriendlyByteBuf.readEnum(SoundSource.class)`
 /// of an older client indexes past its last constant (`voice`, 9) and drops the connection. It hears `master`.
 fn sound_source_down(ids: &Ids, source: i32) -> i32 {
@@ -3908,6 +3925,79 @@ mod tests {
     /// count, dust colours are three floats, `entity_effect` is one ARGB int, and `effect`, `instant_effect`,
     /// `dragon_breath` and `flash` carry nothing. A particle they lack (`block_crumble`, `tinted_leaves`, `trail`)
     /// is not sent. Each tail is the count (1), the particle's id and its options.
+    #[test]
+    fn an_explode_for_a_1_21_11_client_takes_its_particle_and_sound_ids() {
+        use crate::adapter::ids::{self, Way};
+        use crate::entity_data::{Particle, ParticleData as D};
+        let packet = play::Clientbound::Explode(play::Explode {
+            center: [1.0, 2.0, 3.0],
+            radius: 3.0,
+            block_count: 0,
+            knockback: None,
+            particle: Particle {
+                id: 36,
+                data: Some(D::State(1000)),
+            },
+            sound: (703, None),
+            block_particles: Vec::new(),
+            play_sound: true,
+        })
+        .encode();
+        let s = ClientSession::new(ServerVersion::V1_21_11);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        let sent = s.clientbound(&packet).unwrap().unwrap();
+        let mut r = Reader::new(&sent);
+        r.varint().unwrap(); // the packet id
+        r.f64().unwrap();
+        r.f64().unwrap();
+        r.f64().unwrap();
+        r.f32().unwrap(); // the radius
+        r.i32().unwrap(); // the block count
+        assert!(!r.bool().unwrap()); // no knockback
+        // Back up through 1.21.11's numbering: the ids written must be its own.
+        let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Up);
+        let particle = Particle::read(&mut r).unwrap();
+        assert_eq!(particle.id, 36);
+        assert_eq!(particle.data, Some(D::State(1000)));
+        let sound = play::SoundHolder::read(&mut r).unwrap();
+        assert_eq!(sound, (703, None));
+    }
+
+    #[test]
+    fn an_explode_for_a_1_21_1_client_takes_its_particle_and_sound_ids() {
+        use crate::entity_data::Particle;
+        let packet = play::Clientbound::Explode(play::Explode {
+            center: [1.0, 2.0, 3.0],
+            radius: 2.0,
+            block_count: 0,
+            knockback: None,
+            particle: Particle { id: 30, data: None },
+            sound: (703, None),
+            block_particles: Vec::new(),
+            play_sound: true,
+        })
+        .encode();
+        let s = ClientSession::new(ServerVersion::V1_21_1);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        let sent = s.clientbound(&packet).unwrap().unwrap();
+        let mut r = Reader::new(&sent);
+        r.varint().unwrap(); // the packet id, in 1.21.1's numbering
+        r.f64().unwrap();
+        r.f64().unwrap();
+        r.f64().unwrap();
+        r.f32().unwrap(); // strength
+        assert_eq!(r.varint().unwrap(), 0); // no block records
+        r.f32().unwrap();
+        r.f32().unwrap();
+        r.f32().unwrap(); // no motion
+        assert_eq!(r.varint().unwrap(), 0); // block interaction
+        // 1.21.1 numbers: explosion 22 (30 pinned), generic.explode 576 (703 pinned).
+        assert_eq!((r.varint().unwrap(), r.varint().unwrap()), (22, 22));
+        assert_eq!(r.varint().unwrap(), 577); // the sound, by id + 1
+    }
+
     #[test]
     fn particles_with_options_are_written_as_1_20_6_and_1_21_1_read_them() {
         use crate::entity_data::{Particle, ParticleData as D};

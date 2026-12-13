@@ -336,7 +336,7 @@ pub(super) fn player_info(payload: &[u8], list_order: bool) -> Result<Vec<u8>> {
 fn explode(payload: &[u8]) -> Result<Vec<u8>> {
     let mut r = Reader::new(payload);
     // The knockback is three doubles, as it is in every release from 1.21.2 on.
-    let (center, knockback, particle, sound) = super::read_in_client_ids(|| {
+    let (center, knockback, mut particle, mut sound) = super::read_in_client_ids(|| {
         let center = Vec3d::read(&mut r)?;
         let knockback = if r.bool()? {
             Some([r.f64()?, r.f64()?, r.f64()?])
@@ -350,6 +350,11 @@ fn explode(payload: &[u8]) -> Result<Vec<u8>> {
             play::SoundHolder::read(&mut r)?,
         ))
     })?;
+    // The particle and sound were read back as pinned ids; the client reads its own. Unmapped
+    // ids keep the pinned ones here: in production `world::explode` drops/silences those first.
+    if let Some(ids) = super::CLIENT_IDS.get() {
+        let _ = super::explode_renumber(ids, &mut particle, &mut sound);
+    }
     Ok(super::write_in_client_ids(|w| {
         Vec3d::write(&center, w);
         w.f32(EXPLODE_STRENGTH);
