@@ -531,8 +531,8 @@ fn installed_incoming() -> PathBuf {
 
 /// Warns in the build log of each native mod in `home` in the format from before the SDK, which
 /// [`stage_installed`] left out of the build.
-fn warn_legacy(home: &Path) {
-    for path in installed_files(home) {
+fn warn_legacy(home: &Path) -> Result<(), String> {
+    for path in installed_files(home)? {
         if crate::native_status::legacy_format(&path) {
             log_warning(&crate::i18n::trf(
                 "{file} is a native mod in the old format and is left out of this build: it needs a version made for the new SDK.",
@@ -540,15 +540,27 @@ fn warn_legacy(home: &Path) {
             ));
         }
     }
+    Ok(())
 }
 
-fn installed_files(home: &Path) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = fs::read_dir(home.join(INSTALLED))
-        .map(|dir| dir.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
+/// The `.hmod` files installed in `home`. A missing installed-mods folder is the normal
+/// no-mods case and reads as an empty list; any other failure to read it or an entry in it
+/// is an error naming the folder, so a build never stages zero mods for a damaged folder.
+fn installed_files(home: &Path) -> Result<Vec<PathBuf>, String> {
+    let folder = home.join(INSTALLED);
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", folder.display())),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("{}: {e}", folder.display()))?;
+        paths.push(entry.path());
+    }
     paths.retain(|p| p.extension().is_some_and(|e| e == "hmod"));
     paths.sort();
-    paths
+    Ok(paths)
 }
 
 /// [`installed_mods`] into `out`, which it empties first. A `.hmod` in the format from before the
@@ -557,7 +569,7 @@ fn installed_files(home: &Path) -> Vec<PathBuf> {
 pub(crate) fn stage_installed(home: &Path, out: PathBuf) -> Result<Option<PathBuf>, String> {
     let _ = fs::remove_dir_all(&out);
     let mut count = 0;
-    for path in installed_files(home) {
+    for path in installed_files(home)? {
         let bundle = match horizon_platform::mod_package::index::native::Bundle::read(&path) {
             Ok(bundle) => bundle,
             Err(_) if crate::native_status::legacy_format(&path) => continue,
@@ -2919,7 +2931,7 @@ pub fn build_then<R>(
     let attempt = |cache: Result<&crate::native_cache::Cache, &str>| {
         // After `logged` empties the log: the player reads it to learn why a mod is missing.
         if installed {
-            warn_legacy(&instance.home);
+            warn_legacy(&instance.home)?;
         }
         let lease = cache.map_err(|error| Failed::Other(error.into()))?;
         let folder = stage()?;
@@ -4638,7 +4650,7 @@ mod tests {
             .collect();
         assert_eq!(enabled, ["veinminer"], "the old file asks for no build");
         clear_log().unwrap();
-        warn_legacy(&home);
+        warn_legacy(&home).unwrap();
         let log = fs::read_to_string(log_path()).unwrap();
         assert!(
             log.starts_with("warning: ") && log.contains("fps_counter.hmod"),
@@ -4667,6 +4679,46 @@ mod tests {
         let error = installed_mods(&home).unwrap_err();
         assert!(error.contains("No native mod is turned on"), "{error}");
         assert_eq!(fs::read(&legacy).unwrap(), bytes, "left as it was");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_missing_installed_mods_folder_reads_as_no_mods() {
+        let _guard = scratch_state();
+        let home = dir("no-installed-folder-home");
+        // No `INSTALLED` folder at all: the normal case of a game with no native mods.
+        assert_eq!(installed_files(&home).unwrap(), Vec::<PathBuf>::new());
+        let error = installed_mods(&home).unwrap_err();
+        assert!(
+            error.contains("No native mod is turned on"),
+            "a missing folder is no mods, not a read error: {error}"
+        );
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn an_unreadable_installed_mods_folder_stops_the_build_switch() {
+        let _guard = scratch_state();
+        let home = dir("installed-folder-is-a-file-home");
+        // A plain file where the installed-mods folder should be: the folder can't be read.
+        let folder = home.join(INSTALLED);
+        fs::write(&folder, b"not a folder").unwrap();
+        let error = installed_files(&home).unwrap_err();
+        assert!(
+            error.contains(&folder.display().to_string()),
+            "the error names the folder: {error}"
+        );
+        // Staging stops with that error, not with the no-mods message a damaged folder
+        // used to produce by reading as an empty list.
+        let error = installed_mods(&home).unwrap_err();
+        assert!(
+            error.contains(&folder.display().to_string()),
+            "the build stops on the read error: {error}"
+        );
+        assert!(
+            !error.contains("No native mod is turned on"),
+            "not mistaken for no mods: {error}"
+        );
         let _ = fs::remove_dir_all(home);
     }
 
