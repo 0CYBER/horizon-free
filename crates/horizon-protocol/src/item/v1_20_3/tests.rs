@@ -60,6 +60,201 @@ fn original_nbt_cache_obeys_entry_size_total_size_and_fifo_bounds() {
     assert_eq!(cache.original(&Stack::new(0, 1)), None);
     assert_eq!(cache.original(&Stack::new(63, 1)), Some(large));
 }
+
+#[test]
+fn original_nbt_cache_hit_ignores_order_count_and_wire_but_not_duplicates() {
+    let tag = Tag::compound([("HorizonFixture", Tag::Int(42))]);
+    let mut stack = Stack::new(1, 64);
+    stack.added = vec![
+        (
+            component::CUSTOM_NAME,
+            Component::Text(Tag::compound([("text", d::string("Fixture"))])),
+        ),
+        (component::DAMAGE, Component::Int(7)),
+        (component::UNBREAKABLE, Component::Unit),
+    ];
+    stack.removed = vec![component::TRIM, component::MAP_ID];
+    let mut cache = Cache::default();
+    cache.remember(&stack, tag.clone());
+    assert_eq!(cache.original(&stack), Some(tag.clone()));
+    let mut reordered = stack.clone();
+    reordered.count = 1;
+    reordered.wire = WirePatch(Some(Arc::from(vec![9u8, 9, 9])));
+    reordered.added.reverse();
+    reordered.removed.reverse();
+    assert_eq!(cache.original(&reordered), Some(tag.clone()));
+    let mut duplicated = stack.clone();
+    duplicated.added.push(stack.added[0].clone());
+    assert_eq!(cache.original(&duplicated), None);
+    let mut duplicated_removed = stack.clone();
+    duplicated_removed.removed.push(component::TRIM);
+    assert_eq!(cache.original(&duplicated_removed), None);
+    let mut changed = stack.clone();
+    changed.added[1].1 = Component::Int(8);
+    assert_eq!(cache.original(&changed), None);
+    // A negative item id is never cached, on either path.
+    let mut negative = Cache::default();
+    negative.remember(&Stack::new(-1, 1), tag.clone());
+    assert!(negative.entries.is_empty());
+    assert_eq!(negative.original(&Stack::new(-1, 1)), None);
+    // Accounting stays an exact sum over the entries, within budget.
+    assert_eq!(
+        cache.bytes,
+        cache
+            .entries
+            .values()
+            .map(|entry| entry.bytes)
+            .sum::<usize>()
+    );
+    assert_eq!(cache.order.len(), cache.entries.len());
+    assert!(cache.bytes <= CACHE_BYTES);
+    // Two encodings of one normalized stack still poison the entry, and the
+    // poisoned entry accounts only for its stored stack.
+    let before = cache.bytes;
+    cache.remember(&stack, Tag::compound([("HorizonFixture", Tag::Int(43))]));
+    assert_eq!(cache.original(&stack), None);
+    assert!(cache.bytes < before);
+    assert_eq!(
+        cache.bytes,
+        cache
+            .entries
+            .values()
+            .map(|entry| entry.bytes)
+            .sum::<usize>()
+    );
+}
+
+#[test]
+fn forced_signature_collision_never_returns_a_foreign_tag() {
+    let tag_a = Tag::compound([("HorizonFixture", Tag::Int(42))]);
+    let tag_b = Tag::compound([("HorizonFixture", Tag::Int(43))]);
+    let mut a = Stack::new(1, 1);
+    a.added.push((component::DAMAGE, Component::Int(1)));
+    let mut b = Stack::new(1, 1);
+    b.added.push((component::DAMAGE, Component::Int(2)));
+    let mut cache = Cache::default();
+    cache.remember(&a, tag_a.clone());
+    // Re-key a's entry under b's signature, as a signature collision presents.
+    let a_key = Cache::key(&a).unwrap();
+    let entry = cache.entries.remove(&a_key).unwrap();
+    let b_key = Cache::key(&b).unwrap();
+    assert_ne!(a_key, b_key);
+    cache.entries.insert(b_key, entry);
+    assert_eq!(cache.original(&b), None);
+    // Remembering b against the colliding entry neither poisons nor
+    // overwrites it: a's tag stays stored and b keeps missing.
+    cache.remember(&b, tag_b);
+    assert_eq!(cache.entries.len(), 1);
+    assert_eq!(cache.entries.get(&b_key).unwrap().tag, Some(tag_a));
+    assert_eq!(cache.original(&b), None);
+}
+
+#[test]
+fn original_nbt_cache_rejects_oversized_stacks_and_keeps_nested_counts() {
+    let mut cache = Cache::default();
+    let mut big = Stack::new(1, 1);
+    big.added.push((
+        component::CUSTOM_DATA,
+        Component::Raw(vec![0; CACHE_ENTRY_BYTES + 1]),
+    ));
+    cache.remember(&big, Tag::End);
+    assert!(cache.entries.is_empty());
+    assert_eq!(cache.original(&big), None);
+    let mut nested_big = Stack::new(1, 1);
+    nested_big.added.push((
+        component::BUNDLE_CONTENTS,
+        Component::Stacks(vec![big.clone()]),
+    ));
+    cache.remember(&nested_big, Tag::End);
+    assert!(cache.entries.is_empty());
+    // A nested stack's count is part of its written form; its component
+    // order is not.
+    let tag = Tag::compound([("HorizonFixture", Tag::Int(42))]);
+    let mut inner = Stack::new(1, 2);
+    inner.added.push((component::DAMAGE, Component::Int(1)));
+    inner.added.push((component::UNBREAKABLE, Component::Unit));
+    let mut outer = Stack::new(2, 1);
+    outer
+        .added
+        .push((component::BUNDLE_CONTENTS, Component::Stacks(vec![inner])));
+    cache.remember(&outer, tag.clone());
+    assert_eq!(cache.original(&outer), Some(tag.clone()));
+    let mut changed_count = outer.clone();
+    let Component::Stacks(stacks) = &mut changed_count.added[0].1 else {
+        panic!("bundle contents");
+    };
+    stacks[0].count = 3;
+    assert_eq!(cache.original(&changed_count), None);
+    let mut reordered_inner = outer.clone();
+    let Component::Stacks(stacks) = &mut reordered_inner.added[0].1 else {
+        panic!("bundle contents");
+    };
+    stacks[0].added.reverse();
+    assert_eq!(cache.original(&reordered_inner), Some(tag));
+    // Floats are part of the written form by bit pattern.
+    let mut floats = Cache::default();
+    let mut stack = Stack::new(3, 1);
+    stack.added.push((
+        component::CUSTOM_MODEL_DATA,
+        Component::CustomModelData {
+            floats: vec![0.0],
+            flags: Vec::new(),
+            strings: Vec::new(),
+            colors: Vec::new(),
+        },
+    ));
+    floats.remember(&stack, Tag::End);
+    assert_eq!(floats.original(&stack), Some(Tag::End));
+    let mut negative_zero = stack.clone();
+    let Component::CustomModelData { floats: values, .. } = &mut negative_zero.added[0].1 else {
+        panic!("custom model data");
+    };
+    values[0] = -0.0;
+    assert_eq!(floats.original(&negative_zero), None);
+    // Also force the stored entry under `-0.0`'s key so `components_equal`
+    // itself is exercised on bit-pattern float comparison.
+    let pos_key = Cache::key(&stack).expect("key");
+    let neg_key = Cache::key(&negative_zero).expect("key");
+    let entry = floats.entries.remove(&pos_key).expect("stored entry");
+    floats.entries.insert(neg_key, entry);
+    assert_eq!(floats.original(&negative_zero), None);
+}
+
+#[test]
+fn original_nbt_cache_rejects_stacks_whose_heap_exceeds_the_entry_budget() {
+    // Serialized, 10,000 `Tag::Byte`s are ~10 KiB; in heap each `Tag` element
+    // costs ~32 bytes, so the exact `OwnedHeap` size exceeds the per-entry
+    // budget and the stack must not be retained even though its wire form
+    // looks small.
+    let mut cache = Cache::default();
+    let mut stack = Stack::new(1, 1);
+    stack.added.push((
+        component::CUSTOM_DATA,
+        Component::Nbt(Tag::List(vec![Tag::Byte(0); 10_000])),
+    ));
+    assert!(crate::retained::OwnedHeap::owned_heap_bytes(&stack) > CACHE_ENTRY_BYTES);
+    cache.remember(&stack, Tag::End);
+    assert!(cache.entries.is_empty());
+    assert_eq!(cache.original(&stack), None);
+}
+
+#[test]
+fn original_nbt_cache_key_is_renumbering_independent() {
+    use crate::adapter::{ServerVersion, ids::Way};
+    let tag = Tag::compound([("HorizonFixture", Tag::Int(42))]);
+    let mut stack = Stack::new(1, 64);
+    stack.added.push((component::DAMAGE, Component::Int(7)));
+    let mut cache = Cache::default();
+    {
+        let _up = ids::renumbering(ServerVersion::V1_20_3.ids().unwrap(), Way::Up);
+        cache.remember(&stack, tag.clone());
+    }
+    {
+        let _down = ids::renumbering(ServerVersion::V1_20_3.ids().unwrap(), Way::Down);
+        assert_eq!(cache.original(&stack), Some(tag.clone()));
+    }
+    assert_eq!(cache.original(&stack), Some(tag));
+}
 fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
         .step_by(2)
