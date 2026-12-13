@@ -1,1 +1,5 @@
 horizon-client game::orb_data_tests::a_summoned_portal_cooldown_is_saved_for_an_orb_and_an_arrow lib daily resources
+horizon-client game::portal_cooldown_save_tests::a_mob_saves_the_live_portal_cooldown_it_ticks_down lib daily resources
+horizon-client game::portal_cooldown_save_tests::a_merged_portal_cooldown_reaches_the_live_mob lib daily resources
+horizon-client game::portal_cooldown_save_tests::merged_portal_cooldowns_reach_live_rockets_and_tridents lib daily resources
+horizon-client game::portal_cooldown_save_tests::a_merged_portal_cooldown_reaches_a_live_falling_block lib daily resources

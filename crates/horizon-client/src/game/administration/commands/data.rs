@@ -314,12 +314,20 @@ impl Game<'_> {
                     f.rotation,
                     uuid,
                 );
-                crate::game::persist::with_raw(tag, raw)
+                let mut tag = crate::game::persist::with_raw(tag, raw);
+                // `Entity.saveWithoutId`: the live `PortalCooldown` its own
+                // portal state ticks down, as the chunk save writes it.
+                if let Tag::Compound(fields) = &mut tag {
+                    fields.insert("PortalCooldown".into(), Tag::Int(f.portal.cooldown));
+                }
+                tag
             }
             Target::Rocket(id) => {
                 let uuid = self.uuid_for(id);
                 let r = self.rockets.iter().find(|r| r.id == id)?;
-                r.to_nbt(uuid, player_uuid, self.persist.raw.get(&id))
+                let mut tag = r.to_nbt(uuid, player_uuid, self.persist.raw.get(&id));
+                self.save_portal_cooldown(id, &mut tag);
+                tag
             }
             Target::Cloud(id) => {
                 let uuid = self.uuid_for(id);
@@ -391,7 +399,9 @@ impl Game<'_> {
             Target::Trident(id) => {
                 let uuid = self.uuid_for(id);
                 let t = self.tridents.iter().find(|t| t.id == id)?;
-                t.to_nbt(uuid, self.pack.assets.registry, self.persist.raw.get(&id))
+                let mut tag = t.to_nbt(uuid, self.pack.assets.registry, self.persist.raw.get(&id));
+                self.save_portal_cooldown(id, &mut tag);
+                tag
             }
             Target::Spawner(id) => {
                 let s = self.ominous_spawners.iter().find(|s| s.id == id)?;
@@ -756,7 +766,13 @@ impl Game<'_> {
                     falling.fall_distance = fall_distance;
                     falling.on_ground = entity_nbt::flag(&tag, "OnGround");
                     falling.damage = damage;
-                    // Keep id/join, start_pos, portal state and stuck multiplier.
+                    // `Entity.load`: the saved `PortalCooldown` is read into
+                    // the live counter; the unsaved portal process stays.
+                    falling.portal.cooldown = tag
+                        .get("PortalCooldown")
+                        .and_then(horizon_client::nbt_path::int_value)
+                        .unwrap_or(0);
+                    // Keep id/join, start_pos, portal process and stuck multiplier.
                     set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
                     set_key(
                         &mut tag,
@@ -945,7 +961,13 @@ impl Game<'_> {
             // counter, so an unrelated merge writes back what it just read.
             if matches!(
                 t,
-                Target::Item(_) | Target::Stand(_) | Target::Boat(_) | Target::Cart(_)
+                Target::Mob(_)
+                    | Target::Item(_)
+                    | Target::Stand(_)
+                    | Target::Boat(_)
+                    | Target::Cart(_)
+                    | Target::Rocket(_)
+                    | Target::Trident(_)
             ) {
                 self.restore_portal_cooldown(id, &tag);
             }
