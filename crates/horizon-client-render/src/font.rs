@@ -407,7 +407,7 @@ struct TrueType {
     shift: (f32, f32),
 }
 enum Provider {
-    Space(HashMap<char, f32>),
+    Space(Filter, HashMap<char, f32>),
     Bitmap(Filter, HashMap<char, BitmapGlyph>),
     /// The filter, cache key while unloaded (cleared once read), and the
     /// shared compact glyph table once read.
@@ -839,16 +839,6 @@ fn load_bitmap(
     } else {
         format!("{ns}:{name}")
     };
-    // Checked with the whole file (`font_file_error`): rows of one length, none empty.
-    let rows: Vec<Vec<char>> = p["chars"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| r.as_str().map(|s| s.chars().collect()))
-        .collect();
-    let Some(width) = rows.first().map(Vec::len).filter(|w| *w > 0) else {
-        return out;
-    };
     let in_atlas = sheets.get(&atlas_name).copied();
     // The sheet: its size, and its pixels when they are not in the atlas.
     let (sw, sh, sheet) = match in_atlas {
@@ -868,8 +858,25 @@ fn load_bitmap(
             }
         },
     };
+    // The grid against the sheet, before any row is copied into chars: a
+    // file naming more cells than the sheet has pixels costs the scan of
+    // its strings, not a char per cell. (Checked with the whole file
+    // (`font_file_error`): rows of one length, none empty.)
+    let row_strs: Vec<&str> = p["chars"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.as_str())
+        .collect();
+    let Some(width) = row_strs
+        .first()
+        .map(|r| r.chars().count())
+        .filter(|w| *w > 0)
+    else {
+        return out;
+    };
     let cell_w = sw / width as u32;
-    let cell_h = sh / rows.len() as u32;
+    let cell_h = sh / row_strs.len() as u32;
     // Checked with the whole file (`font_file_error`).
     let (height, ascent) = bitmap_height_ascent(p).unwrap_or((8, 7));
     let (height, ascent) = (height as f32, ascent as f32);
@@ -878,8 +885,12 @@ fn load_bitmap(
     // character is an empty glyph of advance 1, as vanilla's arithmetic ends
     // there, and still kept from later providers.
     if cell_w == 0 || cell_h == 0 {
-        for ch in rows.iter().flatten().filter(|c| **c != '\0') {
-            out.entry(*ch).or_insert(BitmapGlyph::Atlas(Glyph {
+        for ch in row_strs
+            .iter()
+            .flat_map(|r| r.chars())
+            .filter(|c| *c != '\0')
+        {
+            out.entry(ch).or_insert(BitmapGlyph::Atlas(Glyph {
                 rect: None,
                 left: 0.0,
                 top,
@@ -891,6 +902,7 @@ fn load_bitmap(
         }
         return out;
     }
+    let rows: Vec<Vec<char>> = row_strs.iter().map(|r| r.chars().collect()).collect();
     let scale = height / cell_h as f32;
     let origin = in_atlas.map_or((0, 0), |rect| {
         (
@@ -1522,6 +1534,7 @@ impl Font {
         all.iter()
             .filter_map(|p| match p["type"].as_str()? {
                 "space" => Some(Provider::Space(
+                    Filter::of(p),
                     p["advances"]
                         .as_object()
                         .into_iter()
@@ -1781,7 +1794,7 @@ impl Font {
         let (uniform, japanese) = (self.uniform, self.japanese);
         for provider in &mut set.providers {
             match provider {
-                Provider::Space(advances) => {
+                Provider::Space(filter, advances) if filter.passes(uniform, japanese) => {
                     if let Some(a) = advances.get(&c)
                         && !(non_fishy && fishy_advance(*a))
                     {
@@ -1941,7 +1954,9 @@ impl Font {
         let mut in_atlas = false;
         for provider in &set.providers {
             match provider {
-                Provider::Space(advances) => chars.extend(advances.keys().copied()),
+                Provider::Space(filter, advances) if filter.passes(uniform, japanese) => {
+                    chars.extend(advances.keys().copied())
+                }
                 Provider::Bitmap(filter, glyphs) if filter.passes(uniform, japanese) => {
                     for (c, g) in glyphs {
                         if matches!(g, BitmapGlyph::Atlas(_)) {
@@ -1976,7 +1991,7 @@ impl Font {
         let (uniform, japanese) = (self.uniform, self.japanese);
         for provider in &mut set.providers {
             match provider {
-                Provider::Space(advances) => {
+                Provider::Space(filter, advances) if filter.passes(uniform, japanese) => {
                     if let Some(a) = advances.get(&c) {
                         return Some(*a);
                     }

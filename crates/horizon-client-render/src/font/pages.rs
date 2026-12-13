@@ -346,7 +346,7 @@ impl PageSet {
         }
         for provider in &mut self.providers {
             match provider {
-                Provider::Space(advances) => {
+                Provider::Space(filter, advances) if filter.passes(font.uniform, font.japanese) => {
                     if let Some(&advance) = advances.get(&ch) {
                         return Glyph {
                             advance,
@@ -419,7 +419,7 @@ impl PageSet {
             let mut bitmap = None;
             let mut kind = PageKind::Color;
             let glyph = match provider {
-                Provider::Space(advances) => {
+                Provider::Space(filter, advances) if filter.passes(font.uniform, font.japanese) => {
                     let Some(&advance) = advances.get(&ch) else {
                         continue;
                     };

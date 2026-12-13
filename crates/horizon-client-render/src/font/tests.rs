@@ -938,7 +938,7 @@ fn a_rebuilt_atlas_gets_its_glyphs_again() {
 #[test]
 fn provider_filters_follow_the_font_options() {
     let sheet = png(8, 8, |x, _| x < 4);
-    let default = br#"{"providers":[{"type":"reference","id":"minecraft:include/sheet","filter":{"uniform":false}},{"type":"space","advances":{"a":2}}]}"#;
+    let default = br#"{"providers":[{"type":"reference","id":"minecraft:include/sheet","filter":{"uniform":false}},{"type":"space","advances":{"a":2}},{"type":"space","advances":{"b":3},"filter":{"uniform":false}}]}"#;
     let sheet_def = br#"{"providers":[{"type":"bitmap","file":"minecraft:font/s.png","ascent":7,"chars":["a"]}]}"#;
     let root = root(
         "filters",
@@ -951,9 +951,49 @@ fn provider_filters_follow_the_font_options() {
     let mut font = load(&root);
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(font.glyph('a').advance, 5.0);
+    assert_eq!(
+        font.glyph('b').advance,
+        3.0,
+        "the filtered space provider applies"
+    );
     font.uniform = true;
     font.reset_cache();
     assert_eq!(font.glyph('a').advance, 2.0);
+    assert_ne!(
+        font.glyph('b').advance,
+        3.0,
+        "a space provider's filter gates it like the other providers'"
+    );
+}
+
+/// A bitmap grid naming more cells than its sheet has pixels: every char
+/// is an empty glyph of advance 1 (vanilla's arithmetic), reached without
+/// copying the grid into char rows first (#18568).
+#[test]
+fn a_bitmap_grid_larger_than_its_sheet_yields_empty_glyphs() {
+    let sheet = png(8, 8, |x, _| x < 4);
+    let rows: Vec<serde_json::Value> = (0..100).map(|_| serde_json::json!("ab")).collect();
+    let def = serde_json::json!({
+        "providers": [{
+            "type": "bitmap",
+            "file": "minecraft:font/s.png",
+            "ascent": 7,
+            "chars": rows,
+        }]
+    })
+    .to_string();
+    let root = root(
+        "biggrid",
+        &[
+            ("assets/minecraft/font/default.json", def.as_bytes()),
+            ("assets/minecraft/textures/font/s.png", &sheet),
+        ],
+    );
+    let font = load(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    let a = font.glyph('a');
+    assert!(a.rect.is_none(), "an empty glyph, not a sheet cell");
+    assert_eq!(a.advance, 1.0);
 }
 
 #[test]
