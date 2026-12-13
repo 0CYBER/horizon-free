@@ -665,6 +665,7 @@ fn point(link: &Path, target: &Path) -> std::io::Result<()> {
 
 /// `horizon-server --dir <dir> <args>`.
 pub fn command(dir: &Path, args: &[&str]) -> Result<Command, String> {
+    crate::instances::refuse_server_path_structural(dir)?;
     let program = program().ok_or(
         "The server programs aren't set up yet: create a server, or press Prepare on its page.",
     )?;

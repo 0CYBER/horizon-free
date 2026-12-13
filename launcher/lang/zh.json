@@ -1300,6 +1300,7 @@
   "{path} already exists. Move it away, or build into another folder.": "{path} 已存在。移动它，或构建到另一个文件夹。",
   "{path} has an unfinished mod install: open that instance in Horizon once so it recovers, then import it again.": "{path} 有一个未完成的模组安装：请在 Horizon 中打开该实例一次以完成恢复，然后再重新导入。",
   "{path} is a link to another file: replace it with a regular file to change mod switches here.": "{path} 是指向另一个文件的链接：请将其替换为普通文件，以便在此处更改模组开关。",
+  "{path} is inside the {instance} instance folder, so a dedicated server cannot use it. Choose a path outside your Horizon instances.": "{path} 位于 {instance} 实例文件夹内，因此专用服务器无法使用它。请选择 Horizon 实例文件夹之外的路径。",
   "{path} is not a folder to build into.": "{path} 不是可供构建的文件夹。",
   "{path} is not a native mod project.": "{path} 不是原生模组项目。",
   "{program} is not installed here (or not on the PATH): copy the config instead.": "{program} 未在此处安装（或不在环境变量 PATH 中）：请改为复制配置。",

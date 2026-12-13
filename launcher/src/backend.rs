@@ -3403,7 +3403,13 @@ pub(crate) fn client_program(tag: &str) -> PathBuf {
 }
 
 pub fn server_command(tag: &str, folder: &Path) -> Result<Command, String> {
-    let mut cmd = Command::new(version_dir(tag).join(CLIENT));
+    let program = version_dir(tag).join(CLIENT);
+    let resources = resources(tag);
+    // The program, its resources and the working folder must not be an instance's game
+    // folder (or inside one, through a link): a server there mixes its files with the
+    // player's saves and options.
+    crate::instances::refuse_server_paths(&[folder, &program, &resources])?;
+    let mut cmd = Command::new(program);
     if crate::developer_install::uses_developer(tag) {
         cmd.env("HORIZON_TELEMETRY_URL", "off");
     }
@@ -3422,7 +3428,7 @@ pub fn server_command(tag: &str, folder: &Path) -> Result<Command, String> {
         cmd.env("HORIZON_HOME", &home);
     }
     cmd.arg("--resources")
-        .arg(resources(tag))
+        .arg(resources)
         .args(["--dedicated", "--nogui"]);
     Ok(cmd)
 }
@@ -3434,6 +3440,12 @@ pub fn eula_agreed(folder: &Path) -> bool {
 
 /// Writes eula.txt as vanilla's server expects it, once the player agreed in the launcher.
 pub fn agree_eula(folder: &Path) -> Result<(), String> {
+    agree_eula_in(folder, &game_home(), &data_dir())
+}
+
+fn agree_eula_in(folder: &Path, game_home: &Path, data: &Path) -> Result<(), String> {
+    // Before the folder is made or anything written in it.
+    crate::instances::refuse_server_path_in(folder, game_home, data)?;
     fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let text = "#By changing the setting below to TRUE you are indicating your agreement to our EULA (https://aka.ms/MinecraftEULA).\neula=true\n";
     fs::write(folder.join("eula.txt"), text).map_err(|e| e.to_string())
@@ -3708,6 +3720,8 @@ pub fn join_friend(cmd: &mut Command, code: &str) -> Result<(), String> {
 
 /// The dedicated server's command in `folder`, once prepared and the EULA is agreed to.
 pub fn server(tag: &str, folder: &Path, accept_eula: bool) -> Result<Command, String> {
+    // Before the folder is made, the EULA written, or anything else touched.
+    crate::instances::refuse_server_path_in(folder, &game_home(), &data_dir())?;
     if let Some(error) = game_architecture_launch_error(tag) {
         return Err(error);
     }
@@ -9335,6 +9349,57 @@ pub fn {f}("
             .is_ok());
         // Reaped above, so killing it signals nothing.
         logged.running.kill();
+    }
+
+    #[test]
+    fn agreeing_to_the_eula_never_writes_into_an_instance() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-eula-instance-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (game, data) = (root.join("horizon"), root.join("launcher"));
+        let alpha = game.join("instances/alpha");
+        fs::create_dir_all(&alpha).unwrap();
+        fs::write(alpha.join("options.txt"), "fov:90\n").unwrap();
+        let refused = agree_eula_in(&alpha, &game, &data).unwrap_err();
+        assert!(refused.contains("alpha"), "{refused}");
+        assert!(!alpha.join("eula.txt").exists());
+        assert_eq!(
+            fs::read_to_string(alpha.join("options.txt")).unwrap(),
+            "fov:90\n"
+        );
+        // The default instance's folder itself is refused the same way.
+        let refused = agree_eula_in(&game, &game, &data).unwrap_err();
+        assert!(refused.contains("Horizon"), "{refused}");
+        assert!(!game.join("eula.txt").exists());
+        #[cfg(unix)]
+        {
+            // `missing/../alias`: making `missing` would traverse `..` onto the link and
+            // write into alpha. Refused before anything is created.
+            let safe = root.join("safe");
+            fs::create_dir_all(&safe).unwrap();
+            std::os::unix::fs::symlink(&alpha, safe.join("alias")).unwrap();
+            let via = safe.join("missing/../alias");
+            let refused = agree_eula_in(&via, &game, &data).unwrap_err();
+            assert!(refused.contains("alpha"), "{refused}");
+            assert!(!safe.join("missing").exists());
+            assert!(!alpha.join("eula.txt").exists());
+        }
+        // An ordinary server folder outside the instances still agrees and writes.
+        let server = root.join("servers/mine");
+        agree_eula_in(&server, &game, &data).unwrap();
+        assert!(eula_agreed(&server));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_server_command_refuses_the_game_home_and_builds_elsewhere() {
+        let refused = server_command("nightly", &game_home()).unwrap_err();
+        assert!(refused.contains("Horizon"), "{refused}");
+        let folder =
+            std::env::temp_dir().join(format!("horizon-server-folder-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        assert!(server_command("nightly", &folder).is_ok());
+        let _ = fs::remove_dir_all(&folder);
     }
 }
 
