@@ -402,6 +402,7 @@ fn accepted_jar_inputs_distinguish_unreadable_invalid_and_non_file_cache_entries
         owners: vec!["alpha".into(), "beta".into()],
         jar: jar.clone(),
         side: Side::Both,
+        url: None,
     }];
     fixture.write(
         &format!("accepted/{JAR_INPUTS}"),

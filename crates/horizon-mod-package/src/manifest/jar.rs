@@ -12,12 +12,17 @@ pub use super::Side;
 /// `take` lists the path prefixes of the jar the mod layers, each `assets/<namespace>` or
 /// `data/<namespace>`, optionally deeper; without it the whole jar is layered. A jar whose
 /// `take` names no `data/` prefix is client-only ([`JarRef::side`]).
+///
+/// `url` is where the file is downloaded from when it is not on Modrinth's SHA-512 index,
+/// as a CurseForge file is not.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(try_from = "Fields")]
 pub struct JarRef {
     id: String,
     version: String,
     sha512: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     take: Option<Vec<String>>,
 }
@@ -29,6 +34,8 @@ struct Fields {
     version: String,
     sha512: String,
     #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
     take: Option<Vec<String>>,
 }
 
@@ -37,6 +44,10 @@ impl TryFrom<Fields> for JarRef {
 
     fn try_from(fields: Fields) -> Result<Self, Self::Error> {
         let jar = Self::new(fields.id, fields.version, fields.sha512)?;
+        let jar = match fields.url {
+            Some(url) => jar.with_url(url)?,
+            None => jar,
+        };
         match fields.take {
             Some(take) => jar.with_take(take),
             None => Ok(jar),
@@ -48,12 +59,16 @@ impl TryFrom<Fields> for JarRef {
 ///
 /// `side` is the widest of its owners' jar sides: [`Side::Client`] only when every owner's
 /// `take` leaves out `data/`. The jar is the exact file's identity, without any owner's `take`.
+/// `url` is the first owner's download address, when one named it; owners that name none of
+/// their own still download the file through it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(try_from = "RequirementFields")]
 pub struct JarRequirement {
     pub owners: Vec<String>,
     pub jar: JarRef,
     pub side: Side,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +78,8 @@ struct RequirementFields {
     jar: JarRef,
     #[serde(default = "both_sides")]
     side: Side,
+    #[serde(default)]
+    url: Option<String>,
 }
 
 fn both_sides() -> Side {
@@ -91,6 +108,9 @@ impl TryFrom<RequirementFields> for JarRequirement {
                 fields.jar.id
             ));
         }
+        if let Some(url) = &fields.url {
+            checked_download_url(&fields.jar.id, url)?;
+        }
         let unique: std::collections::BTreeSet<_> = fields.owners.iter().collect();
         if fields.owners.is_empty()
             || fields.owners.iter().any(|id| !super::valid_mod_id(id))
@@ -102,6 +122,7 @@ impl TryFrom<RequirementFields> for JarRequirement {
             owners: fields.owners,
             jar: fields.jar,
             side: fields.side,
+            url: fields.url,
         })
     }
 }
@@ -215,6 +236,9 @@ fn collect<'a, J: IntoIterator<Item = &'a JarRef>>(
                 if jar.side() == Side::Both {
                     first.side = Side::Both;
                 }
+                if first.url.is_none() {
+                    first.url = jar.url().map(str::to_owned);
+                }
                 if !first.owners.iter().any(|id| id == owner) {
                     first.owners.push(owner.to_owned());
                 }
@@ -225,6 +249,7 @@ fn collect<'a, J: IntoIterator<Item = &'a JarRef>>(
                         owners: vec![owner.to_owned()],
                         jar: jar.identity(),
                         side: jar.side(),
+                        url: jar.url().map(str::to_owned),
                     },
                 );
             }
@@ -281,6 +306,22 @@ pub fn missing_jars(
     Ok(missing)
 }
 
+/// A pinned download address: `https` with a host, no port and no user info.
+fn checked_download_url(id: &str, url: &str) -> Result<(), String> {
+    url.strip_prefix("https://")
+        .map(|rest| {
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            &rest[..end]
+        })
+        .filter(|authority| !authority.is_empty() && !authority.contains(['@', ':']))
+        .ok_or_else(|| {
+            format!(
+                "jar {id}: url {url:?} must be https://<host>/<path>, with no port or user info"
+            )
+        })?;
+    Ok(())
+}
+
 impl JarRef {
     /// The exact file's path in the supplied jar-cache directory.
     pub fn cache_path(&self, store: &Path) -> PathBuf {
@@ -310,8 +351,25 @@ impl JarRef {
             id,
             version,
             sha512,
+            url: None,
             take: None,
         })
+    }
+
+    /// The address the exact file is downloaded from, for a file Modrinth's SHA-512 index
+    /// does not carry (a CurseForge file, whose address a pack manifest states).
+    ///
+    /// `https` with no port and no user info; the SHA-512 still decides which bytes are kept,
+    /// so the address never decides what is loaded.
+    pub fn with_url(mut self, url: String) -> Result<Self, String> {
+        checked_download_url(&self.id, &url)?;
+        self.url = Some(url);
+        Ok(self)
+    }
+
+    /// The address this file is downloaded from, when the manifest pins one.
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
     }
 
     /// This jar layering only the files under `take`'s prefixes, validated as a manifest's
@@ -391,10 +449,12 @@ impl JarRef {
         side != Side::Server || self.side() == Side::Both
     }
 
-    /// The exact file's identity, without the `take` of the mod listing it.
+    /// The exact file's identity, without the `take` of the mod listing it or the address one
+    /// of its owners pinned: a file is the same file wherever it is downloaded from.
     pub fn identity(&self) -> Self {
         Self {
             take: None,
+            url: None,
             ..self.clone()
         }
     }
@@ -443,9 +503,81 @@ mod tests {
         let mut invalid = valid.clone();
         invalid["jar"]["sha512"] = serde_json::json!("A".repeat(128));
         assert!(serde_json::from_value::<JarRequirement>(invalid).is_err());
+        for url in [
+            "http://cdn.modrinth.com/x.jar",
+            "https://cdn.modrinth.com:8443/x.jar",
+            "https://user@cdn.modrinth.com/x.jar",
+        ] {
+            let mut invalid = valid.clone();
+            invalid["url"] = serde_json::json!(url);
+            assert!(
+                serde_json::from_value::<JarRequirement>(invalid).is_err(),
+                "{url}"
+            );
+        }
+        let mut pinned = valid.clone();
+        pinned["url"] = serde_json::json!("https://edge.forgecdn.net/files/1/2/x.jar");
+        let requirement: JarRequirement = serde_json::from_value(pinned).unwrap();
+        assert_eq!(
+            requirement.url.as_deref(),
+            Some("https://edge.forgecdn.net/files/1/2/x.jar")
+        );
         let mut invalid = valid;
         invalid["extra"] = serde_json::json!(true);
         assert!(serde_json::from_value::<JarRequirement>(invalid).is_err());
+    }
+
+    #[test]
+    fn a_jar_url_must_be_https_without_a_port_or_user_info() {
+        let jar = || JarRef::new("original".into(), "1".into(), "a".repeat(128)).unwrap();
+        for url in [
+            "https://cdn.modrinth.com/data/x/versions/1/x.jar",
+            "https://edge.forgecdn.net/files/1/2/x.jar",
+            "https://mediafilez.forgecdn.net/files/1/2/x.jar",
+        ] {
+            assert!(jar().with_url(url.into()).is_ok(), "{url}");
+        }
+        for url in [
+            "http://cdn.modrinth.com/x.jar",
+            "https://cdn.modrinth.com:8443/x.jar",
+            "https://user@cdn.modrinth.com/x.jar",
+            "cdn.modrinth.com/x.jar",
+        ] {
+            assert!(jar().with_url(url.into()).is_err(), "{url}");
+        }
+        // A file is the same file wherever one of its owners pinned it, so an owner that
+        // names a url never conflicts with one that leaves it out.
+        let pinned = jar()
+            .with_url("https://edge.forgecdn.net/files/1/2/x.jar".into())
+            .unwrap();
+        assert_eq!(pinned.identity(), jar());
+        let requirements = collect_jar_requirements([
+            ("alpha", std::slice::from_ref(&pinned)),
+            ("beta", std::slice::from_ref(&jar())),
+        ])
+        .unwrap();
+        assert_eq!(requirements.len(), 1);
+        assert_eq!(
+            requirements[0].url.as_deref(),
+            Some("https://edge.forgecdn.net/files/1/2/x.jar")
+        );
+    }
+
+    #[test]
+    fn a_manifest_jar_table_carries_the_address_it_is_fetched_from() {
+        use super::super::Manifest;
+        let base = "id = 'port'\nname = 'Port'\nversion = '1'\napi = '0.2'\ncapabilities = ['registries']\n";
+        let hash = "b".repeat(128);
+        let text = format!(
+            "{base}\n[[jar]]\nid = 'create'\nversion = '1.0'\nsha512 = '{hash}'\nurl = 'https://edge.forgecdn.net/files/1/2/create-1.0.jar'\n"
+        );
+        let manifest = Manifest::parse(&text).unwrap();
+        assert_eq!(
+            manifest.jar[0].url(),
+            Some("https://edge.forgecdn.net/files/1/2/create-1.0.jar")
+        );
+        let refused = text.replace("https://edge.forgecdn.net", "http://edge.forgecdn.net");
+        assert!(Manifest::parse(&refused).is_err());
     }
 
     #[test]

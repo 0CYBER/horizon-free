@@ -76,6 +76,37 @@ fn package(root: &Path, id: &str, jars: Vec<JarRef>, native: bool) -> PathBuf {
 }
 
 #[test]
+fn a_jar_that_pins_a_url_is_downloaded_from_it_after_consent() {
+    let home = Scratch::new();
+    let (jar, bytes) = source(b"pinned");
+    let url = "https://edge.forgecdn.net/files/1/2/example-1.jar";
+    let pinned = jar.clone().with_url(url.into()).unwrap();
+    let jars = requirements(std::slice::from_ref(&pinned));
+    let asked = Cell::new(0);
+    prepare_with(
+        &home.0,
+        &jars,
+        Permission::Ask(&|jars: &[&JarRef]| {
+            asked.set(jars.len());
+            true
+        }),
+        |_| panic!("a pinned url needs no metadata lookup"),
+        |fetched, host, jar, dest| {
+            assert_eq!(fetched, url);
+            assert_eq!(host, "edge.forgecdn.net");
+            assert_eq!(jar.sha512(), pinned.sha512());
+            fs::write(dest, &bytes).map_err(|error| error.to_string())
+        },
+    )
+    .unwrap();
+    assert_eq!(asked.get(), 1, "a pinned jar is still asked for");
+    assert_eq!(
+        fs::read(pinned.cache_path(&home.0.join("jars"))).unwrap(),
+        bytes
+    );
+}
+
+#[test]
 fn conflicting_metadata_for_one_exact_hash_is_refused_across_mods() {
     let (jar, _) = source(b"shared");
     for (id, version) in [("other", "1"), ("example", "2")] {
@@ -103,7 +134,7 @@ fn cache_hits_are_offline_and_corrupt_files_are_not_silently_replaced() {
         &requirements(std::slice::from_ref(&jar)),
         Permission::Refuse,
         |_| panic!("cache hit must not use the network"),
-        |_, _, _| panic!("download"),
+        |_, _, _, _| panic!("download"),
     )
     .unwrap();
     fs::write(&path, b"corrupt").unwrap();
@@ -112,7 +143,7 @@ fn cache_hits_are_offline_and_corrupt_files_are_not_silently_replaced() {
         &requirements(&[jar]),
         Permission::Allow,
         |_| panic!("corrupt cache must fail"),
-        |_, _, _| panic!("download"),
+        |_, _, _, _| panic!("download"),
     )
     .unwrap_err();
     assert!(matches!(error, PrepareError::HashMismatch { .. }));
@@ -154,8 +185,12 @@ fn all_missing_hashes_share_one_consent_and_each_download_once() {
                 .map(|jar| (jar.sha512().to_owned(), jar.sha512().to_owned()))
                 .collect())
         },
-        |url, jar, dest| {
+        |url, host, jar, dest| {
             assert_eq!(url, jar.sha512());
+            assert_eq!(
+                host, "cdn.modrinth.com",
+                "a looked-up jar keeps Modrinth's host"
+            );
             downloads += 1;
             fs::write(
                 dest,
@@ -179,7 +214,7 @@ fn all_missing_hashes_share_one_consent_and_each_download_once() {
         &jars,
         Permission::Refuse,
         |_| panic!("a shared missing jar must refuse before lookup"),
-        |_, _, _| panic!("a shared missing jar must refuse before downloads"),
+        |_, _, _, _| panic!("a shared missing jar must refuse before downloads"),
     )
     .unwrap_err();
     let PrepareError::Refused { missing } = &refusal else {
@@ -208,7 +243,7 @@ fn one_unresolved_hash_refuses_the_whole_batch_before_any_download() {
                 "exact.jar".into(),
             )]))
         },
-        |_, _, _| panic!("an incomplete lookup must not download any file"),
+        |_, _, _, _| panic!("an incomplete lookup must not download any file"),
     )
     .unwrap_err();
     let PrepareError::Download { jar, path, .. } = error else {
@@ -232,7 +267,7 @@ fn headless_refusal_is_actionable_and_never_contacts_modrinth() {
         &requirements(&[jar]),
         Permission::Refuse,
         |_| panic!("headless refusal must be offline"),
-        |_, _, _| panic!("download"),
+        |_, _, _, _| panic!("download"),
     )
     .unwrap_err();
     assert!(matches!(&error, PrepareError::Refused { missing } if missing.len() == 1));
@@ -251,7 +286,7 @@ fn declined_consent_and_missing_or_failed_lookup_never_download() {
         &requirements(std::slice::from_ref(&jar)),
         Permission::Ask(&ask),
         |_| panic!("declined consent must not contact Modrinth"),
-        |_, _, _| panic!("declined"),
+        |_, _, _, _| panic!("declined"),
     )
     .unwrap_err();
     assert!(matches!(error, PrepareError::Refused { .. }));
@@ -274,7 +309,7 @@ fn declined_consent_and_missing_or_failed_lookup_never_download() {
                 assert!(consented.get());
                 result.clone()
             },
-            |_, _, _| panic!("lookup failed"),
+            |_, _, _, _| panic!("lookup failed"),
         )
         .unwrap_err();
         let reason = match (&result, error) {
@@ -320,7 +355,7 @@ fn failed_metadata_lookup_names_every_missing_jar_but_not_cache_hits() {
                 lookups.set(lookups.get() + 1);
                 Err("transport failed".into())
             },
-            |_, _, _| panic!("failed metadata must not download any file"),
+            |_, _, _, _| panic!("failed metadata must not download any file"),
         )
         .unwrap_err();
         let display = error.to_string();

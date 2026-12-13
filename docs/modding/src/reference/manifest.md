@@ -265,6 +265,24 @@ client still refuses to load without it. A jar without `take`, or with any `data
 sides. A file shared by several mods is client-only only when every owner's `take` leaves out `data/`. There
 is no separate side key.
 
+**A file Modrinth does not carry.** The launcher looks a jar up on Modrinth by its SHA-512; a file Modrinth
+does not index (a CurseForge jar, whose lookup needs an API key but whose CDN address a pack manifest already
+states) names that address instead:
+
+```toml
+[[jar]]
+id = "original_mod"
+version = "6.0.10"
+sha512 = "…"
+url = "https://edge.forgecdn.net/files/1234/567/original_mod-6.0.10.jar"
+```
+
+The scheme must be `https`, with no port and no user info; the manifest is refused otherwise. This keeps the
+address a plain file on a web server, not a request into whatever runs on the player's machine — it does not
+restrict which host, so a manifest may name any host it likes; the SHA-512 is what decides which bytes are kept. The address is not part of the file's identity: two mods listing the
+same `sha512` need not agree on it, and the first owner that names one supplies it for every owner.
+`cargo horizon-mod use-jar --url <https://…>` records it.
+
 Original jars stay in `<game home>/jars/<sha512>.jar`; no bytes are copied into a
 mod. The launcher checks and supplies exact files, and the existing ZIP readers
 write only the decoded resource cache. The complete ordered reference list,
@@ -279,7 +297,16 @@ requirement fails as a whole; it never publishes code without the matching data.
 A missing input during `/reload` reports the typed failure to the command source
 and keeps the previous data and composed root. Content-only mods have no code to
 strand: each whole mod can instead be refused, with the reason in its Mods screen panel, including
-every owner of a shared missing file. The game never downloads jars.
+every owner of a shared missing file.
+
+**When the launcher fetches.** The launcher fetches every jar the cache does not hold: one whose table names a
+`url` from that address, the rest from Modrinth by SHA-512. The player is asked before the first download, so a
+fetch never happens behind their back. Each file is written beside its destination and renamed only once its
+SHA-512 matches, nothing larger than 512 MiB is kept, and a transfer that takes longer than 15 minutes is
+abandoned. A pinned address allows its own host and no other: a redirect to a different host, to plain `http`
+or to a port is refused before it is contacted. The game itself never downloads, so a jar
+that cannot be fetched stays missing: the refusal above names it, the content mod owning it is refused, and the
+game goes on without it with the reason in its Mods screen panel.
 
 ## Source paths
 

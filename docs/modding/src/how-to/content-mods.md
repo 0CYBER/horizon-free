@@ -155,6 +155,17 @@ file in it is refused. A jar that takes no `data/` is client-only: servers and h
 ([Taking part of a jar](../reference/manifest.md#original-java-jar-layers)). Listing a jar already listed with
 another `take` is an error; edit its entry instead.
 
+A file Modrinth does not carry (a CurseForge jar) is named by the address it is downloaded from:
+
+```sh
+cargo horizon-mod use-jar /path/to/original-mod.jar --url https://edge.forgecdn.net/files/1/2/original-mod-1.0.jar
+```
+
+The address must be `https`, with no port and no user info, and the bytes still have to hash to the `sha512`, so
+where a file comes from never decides what is loaded. The launcher fetches such a file when its cache lacks it,
+after asking the player, from that address and no other host; a jar with no `url` is looked up on Modrinth by its
+SHA-512. The game itself never downloads.
+
 Jar bytes stay outside the mod project and `.hmod`: `cargo horizon-mod use-jar` stages the verified jar into
 `<game home>/jars/<sha512>.jar` (`$HORIZON_HOME/jars` when set), and `cargo horizon-mod run` copies staged jars into
 any custom `--home` passed to the game. Its `assets/` and `data/` are passive pack layers below the Horizon mod's own
