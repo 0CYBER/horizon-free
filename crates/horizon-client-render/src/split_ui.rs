@@ -5,7 +5,7 @@ use crate::{
     hud::{HudAtlas, HudBatch, rgba},
     lang,
     split_layout::{Draft, Monitor, Placement, Spot, Warning, ordered},
-    split_map::{self, BOTTOM, uncovered},
+    split_map::{self, BOTTOM},
     text::Text,
     ui,
 };
@@ -42,6 +42,8 @@ pub struct SplitUi {
     pub live: Option<Draft>,
     pub monitors: Vec<Monitor>,
     pub main: String,
+    /// The system doesn't say where free windows are on the desktop (the game sets it).
+    pub unplaced: bool,
     pub names: Vec<String>,
     pub apply: Option<Draft>,
     /// Identify pressed: every view says which window it is in.
@@ -260,7 +262,7 @@ impl SplitUi {
     }
     /// `draft` on the map (the one shown, or one a drag would make).
     fn map_of(&self, draft: &Draft, w: f32, h: f32) -> split_map::Map {
-        split_map::project(draft, &self.monitors, &self.main, w, h)
+        split_map::project(draft, &self.monitors, &self.main, self.unplaced, w, h)
     }
     fn editing(&mut self) -> Option<&mut Draft> {
         if self.edit.is_none() {
@@ -409,8 +411,11 @@ impl SplitUi {
             return out;
         }
         let (_, windows, tiles) = self.map(w, h);
+        let visible = split_map::visible(&windows, &tiles, w, h);
         let mut order: Vec<usize> = (0..tiles.len()).collect();
-        order.sort_by_key(|&i| windows.iter().position(|(n, _)| *n == tiles[i].0));
+        // One raised over the windows that cover it comes after them all.
+        let window = |i: usize| windows.iter().position(|(n, _)| *n == tiles[i].0);
+        order.sort_by_key(|&i| (visible[i].1, window(i)));
         let mut out: Vec<Button> = order
             .into_iter()
             .map(|i| {
@@ -419,11 +424,8 @@ impl SplitUi {
                     .get(i)
                     .cloned()
                     .unwrap_or_else(|| tr("player", &[&(i + 1)]));
-                // The part no later window covers: what can be seen and pressed.
-                let at = windows.iter().position(|(n, _)| *n == tiles[i].0);
-                let covers = at.map_or(&[][..], |k| &windows[k + 1..]);
-                let rect = uncovered(tiles[i].1, covers.iter().map(|(_, r)| *r));
-                (rect, name, Target::Player(i), true)
+                // What can be seen and pressed of it.
+                (visible[i].0, name, Target::Player(i), true)
             })
             .collect();
         // The move row: one button for the windows, which cycles (the next window after the
@@ -607,6 +609,7 @@ impl SplitUi {
             );
         }
         let buttons = self.buttons(w, h);
+        let visible = split_map::visible(&windows, &tiles, w, h);
         let yellow = rgba(255, 255, 85, 255);
         // Each window, then its players: a window over another covers it.
         let draft = self.draft();
@@ -630,12 +633,18 @@ impl SplitUi {
                 wh - 2.0,
                 rgba(40, 40, 40, 230),
             );
-            for b in buttons
-                .iter()
-                .filter(|b| matches!(b.2, Target::Player(i) if tiles[i].0 == number))
-            {
+            for b in buttons.iter().filter(
+                |b| matches!(b.2, Target::Player(i) if tiles[i].0 == number && !visible[i].1),
+            ) {
                 self.draw_button(batch, atlas, cursor, b);
             }
+        }
+        // What is left of a covered tile, over the windows that cover it.
+        for b in buttons
+            .iter()
+            .filter(|b| matches!(b.2, Target::Player(i) if visible[i].1))
+        {
+            self.draw_button(batch, atlas, cursor, b);
         }
         // The windows' names over everything, so another window's tiles never hide them.
         for (number, [x, y, _, _]) in windows.iter().copied().filter(|w| !emptied(w.0)) {
@@ -906,8 +915,10 @@ impl SplitUi {
         let open = self.open_now();
         let inside = |[x, y, rw, rh]: [f32; 4]| ui::hovered(at, x, y, rw, rh);
         let (_, windows, tiles) = self.map_of(base, w, h);
-        // Where it is now: no move.
-        if tiles.get(i).is_some_and(|t| inside(t.1)) {
+        // Where it is now, its tile or the button shown for it (raised out of a covered tile):
+        // no move.
+        let shown = split_map::visible(&windows, &tiles, w, h);
+        if tiles.get(i).is_some_and(|t| inside(t.1)) || shown.get(i).is_some_and(|v| inside(v.0)) {
             return None;
         }
         let Some(&(n, _)) = windows.iter().rev().find(|(_, r)| inside(*r)) else {
@@ -1344,12 +1355,6 @@ mod tests {
 
     #[test]
     fn a_tile_under_a_window_is_pressed_where_it_shows() {
-        // The left half of a tile hidden: its right half is left.
-        let r = uncovered([0.0, 0.0, 10.0, 4.0], [[-5.0, -1.0, 10.0, 9.0]].into_iter());
-        assert_eq!(r, [5.0, 0.0, 5.0, 4.0]);
-        // All of it hidden: nothing to press.
-        let r = uncovered([0.0, 0.0, 10.0, 4.0], [[-1.0, -1.0, 20.0, 9.0]].into_iter());
-        assert_eq!(r[2] * r[3], 0.0);
         // P3 in a new window over the middle of Window 1: P2's tile, partly under it, still
         // answers at the middle of what shows of it.
         let mut ui = screen(3);
@@ -1360,6 +1365,74 @@ mod tests {
         let [x, y, w, h] = rect(&ui, "P2");
         ui.click((x + w / 2.0, y + h / 2.0), SIZE, false);
         assert_eq!(ui.selected, Some(1));
+    }
+
+    /// Wayland: Window 1's place is unknown, and P2's window is to fill the monitor the map shows
+    /// it on (`Fill Monitor 1`), before and after Apply.
+    #[test]
+    fn p1_is_still_picked_with_a_window_filling_the_first_monitor() {
+        let mut ui = screen(2);
+        ui.main = String::new();
+        ui.unplaced = true;
+        press(&mut ui, "P2");
+        press(&mut ui, "Fill Monitor 1");
+        press(&mut ui, "P1");
+        assert_eq!(ui.selected, Some(0));
+        press(&mut ui, "Apply");
+        ui.live = ui.apply.take();
+        press(&mut ui, "P2");
+        press(&mut ui, "P1");
+        assert_eq!(ui.selected, Some(0));
+        press(&mut ui, "Window 2");
+        assert_eq!(ui.draft().unwrap().players, [2, 2]);
+    }
+
+    /// Windows on one another, as a desktop that reports places can have them: each player's
+    /// button is its own, for a click and for a controller.
+    #[test]
+    fn players_in_windows_on_the_same_place_are_each_picked() {
+        for n in [2, 4, 16] {
+            let mut ui = screen(n);
+            let window = |number| crate::split_layout::Window {
+                number,
+                placement: Placement::Free(Some(([0, 0], [1000, 600]))),
+            };
+            let draft = ui.live.as_mut().unwrap();
+            draft.windows = (1..=n as u8).map(window).collect();
+            draft.players = (1..=n as u8).collect();
+            for i in 0..n {
+                let (x, y) = centre(&ui, &format!("P{}", i + 1));
+                ui.click((x, y), SIZE, false);
+                assert_eq!(ui.selected, Some(i), "{n} players");
+                ui.release();
+                assert!(ui.pad_pick_up((x, y)));
+                assert_eq!(ui.held.as_ref().map(|h| h.player), Some(i), "{n} players");
+                ui.held = None;
+            }
+        }
+    }
+
+    /// A covered player's button can stand outside its own tile: pressed, nudged within the
+    /// button and let go, the player stays where it is (no new window drafted).
+    #[test]
+    fn a_raised_button_nudged_and_let_go_moves_nobody() {
+        for n in [2, 3, 4, 16] {
+            let mut ui = screen(n);
+            let window = |number| crate::split_layout::Window {
+                number,
+                placement: Placement::Free(Some(([0, 0], [1000, 600]))),
+            };
+            let draft = ui.live.as_mut().unwrap();
+            draft.windows = (1..=n as u8).map(window).collect();
+            draft.players = (1..=n as u8).collect();
+            for i in 0..n {
+                let (x, y) = centre(&ui, &format!("P{}", i + 1));
+                ui.click((x, y), SIZE, false);
+                ui.click((x + 1.0, y), SIZE, true);
+                assert!(!ui.release(), "{n} players, P{}", i + 1);
+                assert!(!ui.changed(), "{n} players, P{}: {:?}", i + 1, ui.edit);
+            }
+        }
     }
 
     #[test]

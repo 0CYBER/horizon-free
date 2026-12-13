@@ -2,11 +2,21 @@
 use super::*;
 
 impl<'a> Split<'a> {
+    /// The system doesn't say where windows are: Wayland never does. The map shows the free ones
+    /// in rows (`split_map::project`).
+    fn unplaced(&self) -> bool {
+        self.surfaces
+            .first()
+            .is_some_and(|s| s.window.outer_position().is_err())
+    }
+
     /// The arrangement now, for the Setup screen: free windows where they are.
     pub(super) fn draft(&self) -> layout::Draft {
-        // Wayland never says where a window is: those are shown at their real size, side by side
-        // from the first monitor's corner, so the map never stacks them.
-        let mut shelf = self.monitors().first().map_or(0, |(_, m)| m.position().x);
+        // Where an unplaced window is, for its scale: the map places it itself.
+        let corner = self.monitors().first().map_or([0, 0], |(_, m)| {
+            let at = m.position();
+            [at.x, at.y]
+        });
         let windows = self
             .windows
             .iter()
@@ -22,12 +32,7 @@ impl<'a> Split<'a> {
                         };
                         let at = match s.window.outer_position() {
                             Ok(at) => [(f64::from(at.x) / k) as i32, (f64::from(at.y) / k) as i32],
-                            Err(_) => {
-                                let y = self.monitors().first().map_or(0, |(_, m)| m.position().y);
-                                let at = [shelf, y];
-                                shelf += (f64::from(s.size.width) / k) as i32 + 16;
-                                at
-                            }
+                            Err(_) => corner,
                         };
                         Placement::Free(Some((at, [s.size.width, s.size.height])))
                     }
@@ -129,6 +134,7 @@ impl<'a> Split<'a> {
         // Window/fullscreen changes during P1's turn can invalidate Windows monitor handles.
         self.refresh_monitors();
         let live = self.draft();
+        let unplaced = self.unplaced();
         let (monitors, main) = self.setup_monitors();
         // A player whose controller disconnected says so on its tile.
         let names = (0..self.players())
@@ -166,6 +172,7 @@ impl<'a> Split<'a> {
         setup.p1_pad = p1_pad;
         setup.idle = self.surfaces.is_empty();
         setup.live = Some(live);
+        setup.unplaced = unplaced;
         setup.monitors = monitors;
         setup.main = main;
         setup.names = names;
