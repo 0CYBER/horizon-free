@@ -38,6 +38,45 @@ impl PartRegistrar {
         for parts in self.parts.block_entities.values_mut() {
             parts.sort_by_key(|part| (part.mod_index, part.order));
         }
+        for warning in self.unticked_block_entity_parts() {
+            log::warn!("{warning}");
+        }
+    }
+
+    /// Blocks whose block entity parts implement `block_entity_tick` while no part attached
+    /// to the block answers `block_entity_ticks`: without a ticker such an entity never
+    /// ticks, and nothing else names the block. One warning per part, sorted.
+    fn unticked_block_entity_parts(&self) -> Vec<String> {
+        let mut warnings: Vec<String> = Vec::new();
+        for (block, parts) in &self.parts.block_entities {
+            let ticked = parts.iter().any(|part| {
+                part.part
+                    .block_entity_subscribed()
+                    .iter()
+                    .flatten()
+                    .any(|hook| matches!(hook, HookId::BlockEntityTicks))
+            });
+            if ticked {
+                continue;
+            }
+            for part in parts {
+                if part
+                    .part
+                    .block_entity_subscribed()
+                    .iter()
+                    .flatten()
+                    .any(|hook| matches!(hook, HookId::BlockEntityTick))
+                {
+                    warnings.push(format!(
+                        "mod {} part {} implements block_entity_tick for block {block}, but no part \
+                         provides block_entity_ticks for it, so its block entity will never tick",
+                        part.mod_id, part.type_name
+                    ));
+                }
+            }
+        }
+        warnings.sort();
+        warnings
     }
 }
 
@@ -373,6 +412,57 @@ pub mod tests {
         install("shutter", "test:other");
         assert!(!listens("test:casing"), "the reinstalled table no longer draws it");
         assert!(listens("test:other"), "the reinstalled table draws its block");
+    }
+
+    /// A part that ticks without any part answering `block_entity_ticks` for its block is
+    /// named at registration; a part pair with a ticker is not.
+    #[test]
+    pub(crate) fn a_tick_part_without_a_ticker_is_named_at_registration() {
+        struct Quiet;
+        #[mod_api::horizon_part]
+        impl BlockPart for Quiet {}
+        #[mod_api::horizon_part]
+        impl BlockEntityPart for Quiet {
+            fn block_entity_tick(&self, _: &mut dyn ServerHost, _: &mut BlockEntityTickEvent<'_>) {
+            }
+        }
+        struct Loud;
+        #[mod_api::horizon_part]
+        impl BlockPart for Loud {}
+        #[mod_api::horizon_part]
+        impl BlockEntityPart for Loud {
+            fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+                event.ticks = true;
+            }
+            fn block_entity_tick(&self, _: &mut dyn ServerHost, _: &mut BlockEntityTickEvent<'_>) {
+            }
+        }
+        let mut r = super::PartRegistrar::new("test");
+        let quiet = (&mut r as &mut dyn Registrar)
+            .block_entity_type("quiet")
+            .blocks(&["test:quiet"])
+            .build();
+        (&mut r as &mut dyn Registrar)
+            .block_entity_part(&quiet, Quiet)
+            .unwrap();
+        let loud = (&mut r as &mut dyn Registrar)
+            .block_entity_type("loud")
+            .blocks(&["test:loud"])
+            .build();
+        (&mut r as &mut dyn Registrar)
+            .block_entity_part(&loud, Loud)
+            .unwrap();
+        r.expand_block_entity_parts();
+        let warnings = r.unticked_block_entity_parts();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("test:quiet")
+                && warnings[0].contains("Quiet")
+                && warnings[0].contains("block_entity_ticks"),
+            "{}",
+            warnings[0]
+        );
+        assert!(!warnings[0].contains("test:loud"), "{}", warnings[0]);
     }
 }
 
