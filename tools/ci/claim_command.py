@@ -235,7 +235,13 @@ class Api:
             connection = json.loads(raw)["data"]["repository"]["issue"]["closedByPullRequestsReferences"]
 
     def react(self, comment_id: int) -> None:
-        gh("api", f"repos/{self.repo}/issues/comments/{comment_id}/reactions", "-f", "content=+1")
+        try:
+            gh("api", f"repos/{self.repo}/issues/comments/{comment_id}/reactions", "-f", "content=+1")
+        except RuntimeError as error:
+            if not str(error).endswith("(HTTP 404)"):
+                raise
+            print(f"Claim command completed. Comment {comment_id} was unavailable for confirmation (HTTP 404).",
+                  file=sys.stderr)
 
     def comment(self, n: int, text: str) -> None:
         gh("api", f"repos/{self.repo}/issues/{n}/comments", "-f", f"body={text}")
