@@ -301,3 +301,56 @@ fn a_spectator_holding_highlight_players_outlines_players() {
     game.physical_keys.clear();
     assert_eq!(game.mob_outline(&other), None);
 }
+
+/// `GameRenderer.shouldRenderBlockOutline`: a spectator's block outline shows only over a
+/// block that shows as interactable in spectator mode (a menu block or a portal), and
+/// never over a plain block; a survival player's outline is unchanged.
+#[test]
+#[ignore = "daily"]
+fn a_spectator_outlines_only_interactable_blocks() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    for (pos, name) in [
+        ([0, 64, 0], "minecraft:barrel"),
+        ([1, 64, 0], "minecraft:nether_portal"),
+        ([2, 64, 0], "minecraft:stone"),
+    ] {
+        let state = game
+            .pack
+            .assets
+            .registry
+            .default_state(name)
+            .unwrap();
+        game.world.set(pos[0], pos[1], pos[2], state).unwrap();
+    }
+    let hit = |pos: [i32; 3]| crate::game::Hit {
+        pos,
+        face: [0, 1, 0],
+        point: [
+            f64::from(pos[0]) + 0.5,
+            f64::from(pos[1]) + 1.0,
+            f64::from(pos[2]) + 0.5,
+        ],
+        inside: false,
+    };
+
+    game.set_mode(GameMode::Spectator);
+    assert!(
+        game.block_outline_allowed(&hit([0, 64, 0])),
+        "a spectator aiming at a menu block (barrel) renders its outline"
+    );
+    assert!(
+        game.block_outline_allowed(&hit([1, 64, 0])),
+        "a spectator aiming at a portal renders its outline"
+    );
+    assert!(
+        !game.block_outline_allowed(&hit([2, 64, 0])),
+        "a spectator aiming at a plain block renders no outline"
+    );
+
+    game.set_mode(GameMode::Survival);
+    assert!(
+        game.block_outline_allowed(&hit([2, 64, 0])),
+        "a survival player aiming at a plain block still renders its outline"
+    );
+}

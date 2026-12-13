@@ -1,0 +1,1 @@
+horizon-client game::creatures::spectator_view_tests::a_spectator_outlines_only_interactable_blocks lib daily resources

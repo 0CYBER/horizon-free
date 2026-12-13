@@ -9260,23 +9260,24 @@ impl Game<'_> {
         let mut outline_after_terrain = false;
         // GameRenderer.shouldRenderBlockOutline: not with the HUD hidden (F1), and only for a
         // player who may build. Adventure players only get one with a CAN_BREAK or
-        // CAN_PLACE_ON item matching the block, and spectators with a menu block; Horizon
-        // does not open menus for spectators, so those never show it. An open
-        // screen does not hide it: vanilla checks the HUD and the game mode, not the screen.
+        // CAN_PLACE_ON item matching the block, and spectators only over a block that
+        // shows as interactable in spectator mode (a menu block or a portal), whether
+        // or not Horizon opens its menu for them. An open screen does not hide it:
+        // vanilla checks the HUD and the game mode, not the screen.
         let adventure = self.mode == horizon_client::command::args::GameMode::Adventure;
-        let can_build = self.may_build() || adventure;
+        let spectator_hit = if self.spectator() { self.pick() } else { None };
+        let can_build = self.may_build()
+            || adventure
+            || spectator_hit.is_some_and(|h| self.block_outline_allowed(&h));
         let outline = if block_outline_drawn(
             self.ui.hide_gui,
             self.entity_targeted(),
             can_build,
             self.shows_panorama(),
         ) {
-            self.pick()
-                .filter(|h| {
-                    self.may_build()
-                        || !self.block_action_restricted(h.pos)
-                        || self.can_place_on_in_adventure(h.pos)
-                })
+            spectator_hit
+                .or_else(|| self.pick())
+                .filter(|h| self.block_outline_allowed(h))
                 .filter(|h| {
                     let state = self.world.block(h.pos[0], h.pos[1], h.pos[2]);
                     let mut canceled = false;

@@ -16,7 +16,24 @@ class BlockHighlightHookTests(unittest.TestCase):
         start = source.rindex(".filter(|h| {", 0, call)
         end = source.index(".map(|h| {", call)
         self.assertLess(source.index("let outline = if block_outline_drawn("), start)
-        self.assertLess(source.index("self.can_place_on_in_adventure(h.pos)"), start)
+        # The allowed filter (its predicate lives in hand.rs) runs before the cancel
+        # filter below, so the hook only ever sees outlines vanilla would draw.
+        self.assertLess(source.index(".filter(|h| self.block_outline_allowed(h))"), start)
+        self.assertLess(
+            source.index("spectator_hit.is_some_and(|h| self.block_outline_allowed(&h))"),
+            start,
+        )
+        hand = (
+            ROOT / "crates/horizon-client/src/game/items/hand.rs"
+        ).read_text()
+        predicate = hand.index("fn block_outline_allowed")
+        self.assertLess(predicate, hand.index("fn block_is_empty_lectern", predicate))
+        body = hand[predicate : hand.index("fn block_is_empty_lectern", predicate)]
+        self.assertIn("self.spectator()", body)
+        self.assertIn("self.block_interactable_for_spectator(hit)", body)
+        self.assertIn("self.may_build()", body)
+        self.assertIn("!self.block_action_restricted(hit.pos)", body)
+        self.assertIn("self.can_place_on_in_adventure(hit.pos)", body)
         fixture = r"""
 use std::cell::Cell;
 #[derive(Clone, Copy, Debug, PartialEq)]

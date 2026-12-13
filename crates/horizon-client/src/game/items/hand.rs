@@ -918,6 +918,19 @@ impl Game<'_> {
             "minecraft:nether_portal" | "minecraft:end_portal" | "minecraft:end_gateway"
         ) || self.block_opens_menu(hit)
     }
+    /// `GameRenderer.shouldRenderBlockOutline` for the aimed block: a spectator gets an
+    /// outline only over a block that shows as interactable in spectator mode (a menu
+    /// block or a portal); anyone else over a block they may build at, or act on with
+    /// the adventure `can_break`/`can_place_on` predicates.
+    pub(super) fn block_outline_allowed(&self, hit: &super::Hit) -> bool {
+        if self.spectator() {
+            self.block_interactable_for_spectator(hit)
+        } else {
+            self.may_build()
+                || !self.block_action_restricted(hit.pos)
+                || self.can_place_on_in_adventure(hit.pos)
+        }
+    }
     /// A lectern with no book (`LecternBlock.useWithoutItem` consumes the click and does nothing).
     pub(super) fn block_is_empty_lectern(&self, hit: &super::Hit) -> bool {
         let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
