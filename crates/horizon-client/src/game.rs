@@ -8641,6 +8641,9 @@ impl Game<'_> {
         let deadline = self
             .server_tick_deadline
             .unwrap_or_else(|| Instant::now() + self.clock.tick_duration());
+        // The records queued below capture this snapshot: install the live
+        // claims once for the batch, not the previous save's.
+        self.install_poi_claim_snapshot();
         let mut modified = std::mem::take(&mut self.world.modified);
         modified.save_eagerly(
             Instant::now(),

@@ -365,6 +365,7 @@ impl Game<'_> {
                     Ok(true)
                 }
                 Stage::Generation => {
+                    self.install_poi_claim_snapshot();
                     if save.started.elapsed() > Duration::from_secs(30) {
                         return Err("chunk generation did not finish before saving".into());
                     }
@@ -391,6 +392,7 @@ impl Game<'_> {
                     Ok(false)
                 }
                 Stage::Chunks(keys) => {
+                    self.install_poi_claim_snapshot();
                     let started = Instant::now();
                     for _ in 0..SNAPSHOTS_PER_FRAME {
                         let Some(&key) = keys.front() else { break };
@@ -619,6 +621,16 @@ impl Game<'_> {
         self.save_level_pass(true, false)
     }
 
+    /// Publish the tickets the living villagers hold, so the POI records a
+    /// chunk save queues write each record's live `free_tickets`
+    /// (`PoiSection.pack`) instead of its type's max. Called before every
+    /// chunk save queues its records, eager saves included.
+    pub(crate) fn install_poi_claim_snapshot(&self) {
+        self.save.install_poi_claim_snapshot(std::sync::Arc::new(
+            crate::mobs::villager_brain::taken_poi_tickets(&self.mobs),
+        ));
+    }
+
     /// With `drain`, the generation and the saves in flight are waited for, and their proto
     /// chunks are saved here rather than by a worker (a save job of the streamer's pool is not
     /// the writer's, and nothing else would wait for it before the level goes). With `durable`,
@@ -629,6 +641,10 @@ impl Game<'_> {
         self.save_border();
         self.save_chunk_tickets()?;
         let deadline = Instant::now() + Duration::from_secs(30);
+        // Fresh chunks this writes through `save_finished` save their POI
+        // records too, so the snapshot is installed before the loop as well
+        // as before the modified chunks below.
+        self.install_poi_claim_snapshot();
         loop {
             match self
                 .streaming
@@ -655,6 +671,7 @@ impl Game<'_> {
         }
         let chunks = self.with_entities(keys.iter().filter_map(|k| self.world.chunks.get(k)));
         self.native_full_chunk_snapshots(&chunks);
+        self.install_poi_claim_snapshot();
         self.save
             .save_later(&chunks, self.pack.assets.registry, world_biomes!(self))?;
         // Prepare entities while the chunk writer runs, then use one barrier.

@@ -93,7 +93,7 @@ PoiRecord.releaseTicket	inline	crates/horizon-client/src/mobs/villager_brain.rs:
 PoiRecord.isOccupied	inline	crates/horizon-client/src/mobs/villager_brain.rs::village_sections	a POI counts as occupied (village centre) when a villager memory holds it
 PoiRecord.equals	skip:java		position equality
 PoiRecord.Packed.unpack	skip:other		POI files are not loaded into records; keep_claims reads free_tickets only to carry claims across a save
-PoiSection.pack	port	crates/horizon-client/src/save/villager_poi.rs::encode_poi	Valid and Records per section, free_tickets written at the type's max; save.rs::keep_claims carries a claimed record's old free_tickets over on rewrite (moved from save.rs)
+PoiSection.pack	port	crates/horizon-client/src/save/villager_poi.rs::encode_poi	Valid and Records per section, free_tickets at the type's max minus the tickets taken in the snapshot the game installs before a save (villager_brain::taken_poi_tickets); with no snapshot save.rs::keep_claims carries a claimed record's old free_tickets over on rewrite
 PoiSection.getRecords	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	per-section POI list, type filter done by poi_matches
 PoiSection.add	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	list rebuilt from the blocks
 PoiSection.remove	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	list rebuilt from the blocks

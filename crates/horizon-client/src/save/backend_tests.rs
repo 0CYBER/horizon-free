@@ -337,6 +337,74 @@ fn save_dir_routes_chunks_entities_and_poi_through_the_backend() {
     assert!(!root.path().join("poi").exists());
 }
 
+/// With a claim snapshot installed, a rewrite writes the live counts: a
+/// meeting point three villagers now hold saves 29 free (not the file's 7),
+/// and one nobody holds saves its max (not the file's claimed 0).
+#[test]
+fn an_installed_claim_snapshot_overrides_the_saved_poi_counts() {
+    let root = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MemoryBackend::default());
+    let save = SaveDir::with_backend(
+        root.path().to_path_buf(),
+        LevelShape::OVERWORLD,
+        backend.clone(),
+    );
+    assert!(save.tables.set(Arc::new(tables())).is_ok());
+    let record = |pos: [i32; 3], tickets: Option<i32>| {
+        let mut r = vec![
+            ("pos", Tag::IntArray(pos.to_vec())),
+            ("type", string("minecraft:meeting")),
+        ];
+        if let Some(t) = tickets {
+            r.push(("free_tickets", Tag::Int(t)));
+        }
+        Tag::compound(r)
+    };
+    let old_poi = NamedTag {
+        name: "".into(),
+        tag: Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            (
+                "Sections",
+                Tag::compound([(
+                    "4",
+                    Tag::compound([(
+                        "Records",
+                        Tag::List(vec![record([1, 70, 2], Some(7)), record([2, 70, 2], None)]),
+                    )]),
+                )]),
+            ),
+        ]),
+    };
+    backend.seed_tag("poi", (0, 0), old_poi);
+    save.install_poi_claim_snapshot(Arc::new(HashMap::from([([1, 70, 2], 3)])));
+
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.set(1, 70, 2, 1);
+    chunk.set(2, 70, 2, 1);
+    save.save_later(&[Arc::new(chunk)], registry(), biomes())
+        .unwrap();
+    save.flush().unwrap();
+    let poi = save.read_record("poi", 0, 0).expect("POI saved");
+    let Some(Tag::List(records)) = poi
+        .tag
+        .get("Sections")
+        .and_then(|s| s.get("4"))
+        .and_then(|s| s.get("Records"))
+    else {
+        panic!("POI records are missing");
+    };
+    let tickets = |x| {
+        let record = records
+            .iter()
+            .find(|record| record.get("pos") == Some(&Tag::IntArray(vec![x, 70, 2])))
+            .unwrap();
+        number(record.get("free_tickets"))
+    };
+    assert_eq!(tickets(1), Some(29));
+    assert_eq!(tickets(2), Some(32));
+}
+
 #[test]
 fn queued_backend_write_overrides_the_stored_chunk() {
     let root = tempfile::tempdir().unwrap();

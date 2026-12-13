@@ -465,8 +465,13 @@ fn assert_engineer_acquisition(game: &mut Game<'_>) {
         .unwrap();
     let save_tables = horizon_client::save::SaveTables::new(&game.pack.assets);
     let poi =
-        horizon_client::save::encode_poi(&game.world.chunks[&(0, 0)], &save_tables, Some(&table))
-            .unwrap();
+        horizon_client::save::encode_poi(
+            &game.world.chunks[&(0, 0)],
+            &save_tables,
+            Some(&table),
+            None,
+        )
+        .unwrap();
     let records = poi
         .tag
         .get("Sections")

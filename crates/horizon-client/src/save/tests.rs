@@ -316,8 +316,8 @@ fn points_of_interest_save_as_poi_sections() {
     chunk.set(5, 71, 5, state("minecraft:bell", &[]));
     chunk.set(6, 71, 5, state("minecraft:stone", &[]));
     chunk.set(9, 70, 9, state("minecraft:straw_bed", &[("part", "head")]));
-    assert!(encode_poi(&Chunk::empty(0, 0), &tables, None).is_none());
-    let saved = encode_poi(&chunk, &tables, None).expect("records");
+    assert!(encode_poi(&Chunk::empty(0, 0), &tables, None, None).is_none());
+    let saved = encode_poi(&chunk, &tables, None, None).expect("records");
     let Some(Tag::Compound(sections)) = saved.tag.get("Sections") else {
         panic!("no sections");
     };
@@ -386,7 +386,7 @@ fn states_a_mod_added_to_a_poi_type_save_as_its_records() {
     let mut chunk = Chunk::empty(0, 0);
     chunk.set(3, 70, 3, hay.0);
     chunk.set(4, 70, 3, stone.0);
-    let saved = encode_poi(&chunk, &tables, None).expect("records");
+    let saved = encode_poi(&chunk, &tables, None, None).expect("records");
     let Some(Tag::Compound(sections)) = saved.tag.get("Sections") else {
         panic!("no sections");
     };
@@ -475,6 +475,50 @@ fn saved_poi_records_keep_their_claims() {
         record([9, 71, 9], "minecraft:home", Some(1)),
     ]);
     assert_eq!(saved.tag, expected.tag);
+}
+
+/// `PoiSection.pack` writes each record's own free tickets: its type's max
+/// minus the tickets taken on it. A claimed bed (max 1, one taken) omits
+/// `free_tickets`; a meeting point (max 32, two taken) writes 30; a record
+/// nobody holds stays at its max.
+#[test]
+fn poi_records_encode_their_taken_tickets() {
+    let Some(root) = std::env::var_os("HORIZON_TEST_RESOURCES") else {
+        return;
+    };
+    let assets = crate::assets::Assets::load(&PathBuf::from(root)).expect("assets");
+    let tables = SaveTables::new(&assets);
+    let state = |name: &str, props: &[(&str, &str)]| {
+        let mut s = assets
+            .registry
+            .state(assets.registry.default_state(name).unwrap())
+            .unwrap()
+            .clone();
+        for (k, v) in props {
+            s.properties.insert((*k).into(), (*v).into());
+        }
+        assets.registry.id(&s).unwrap().0
+    };
+    let mut chunk = Chunk::empty(2, -1);
+    chunk.set(1, 70, 1, state("minecraft:red_bed", &[("part", "head")]));
+    chunk.set(5, 71, 5, state("minecraft:bell", &[]));
+    let taken: HashMap<[i32; 3], i32> = HashMap::from([([33, 70, -15], 1), ([37, 71, -11], 2)]);
+    let saved = encode_poi(&chunk, &tables, None, Some(&taken)).expect("records");
+    let Some(Tag::Compound(sections)) = saved.tag.get("Sections") else {
+        panic!("no sections");
+    };
+    let Some(Tag::List(records)) = sections[&"4".into()].get("Records") else {
+        panic!("no records");
+    };
+    let free = |pos: &[i32; 3]| {
+        let record = records
+            .iter()
+            .find(|r| r.get("pos") == Some(&Tag::IntArray(pos.to_vec())))
+            .unwrap();
+        number(record.get("free_tickets"))
+    };
+    assert_eq!(free(&[33, 70, -15]), None);
+    assert_eq!(free(&[37, 71, -11]), Some(30));
 }
 
 #[test]

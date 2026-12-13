@@ -2890,6 +2890,7 @@ enum Record {
         Arc<Chunk>,
         Arc<SaveTables>,
         Option<Arc<crate::mobs::villager::ResolvedProfessions>>,
+        Option<Arc<HashMap<[i32; 3], i32>>>,
     ),
     Delete,
 }
@@ -2927,8 +2928,8 @@ impl Record {
                 e.tables.as_deref(),
                 e.shape,
             ))),
-            Record::Poi(c, t, professions) => {
-                encode_poi(c, t, professions.as_deref()).map(Arc::new)
+            Record::Poi(c, t, professions, taken) => {
+                encode_poi(c, t, professions.as_deref(), taken.as_deref()).map(Arc::new)
             }
             Record::Delete => None,
         }
@@ -3048,7 +3049,7 @@ fn resolve_poi(
     (x, z): (i32, i32),
     record: &Record,
 ) -> Option<Record> {
-    let Record::Poi(chunk, tables, professions) = record else {
+    let Record::Poi(chunk, tables, professions, taken) = record else {
         return Some(record.clone());
     };
     let old = read_region_record(root, cache, backend, "poi", x, z)
@@ -3063,12 +3064,17 @@ fn resolve_poi(
             log::warn!("Horizon: could not read the poi record of chunk {x} {z}: {e}");
             None
         });
-    let tag = match (encode_poi(chunk, tables, professions.as_deref()), old) {
-        (Some(mut tag), Some(old)) => {
+    let tag = match (
+        encode_poi(chunk, tables, professions.as_deref(), taken.as_deref()),
+        old,
+    ) {
+        // With no claim snapshot installed the rewrite keeps the saved file's
+        // counts; with one, the encoded counts are the live ones already.
+        (Some(mut tag), Some(old)) if taken.is_none() => {
             keep_claims(&mut tag, &old);
             tag
         }
-        (Some(tag), None) => tag,
+        (Some(tag), _) => tag,
         (None, Some(_)) => poi_root(Compound::new()),
         (None, None) => return None,
     };
@@ -3210,6 +3216,10 @@ pub struct SaveDir {
     /// Set by `Persistent` before the first load.
     pub tables: OnceLock<Arc<SaveTables>>,
     professions: std::sync::RwLock<Option<Arc<crate::mobs::villager::ResolvedProfessions>>>,
+    /// Tickets taken on each POI position (`PoiRecord.freeTickets`), installed
+    /// by the game before it queues a save; `None` until the first install, when
+    /// a rewrite keeps the saved file's counts instead.
+    poi_taken: std::sync::RwLock<Option<Arc<HashMap<[i32; 3], i32>>>>,
     trusted_fluid_load: bool,
     provenance: std::sync::atomic::AtomicBool,
     /// The dimension's skylight and height, from its folder name.
@@ -3401,6 +3411,7 @@ impl SaveDir {
             outstanding: Default::default(),
             tables: OnceLock::new(),
             professions: Default::default(),
+            poi_taken: Default::default(),
             trusted_fluid_load: false,
             provenance: std::sync::atomic::AtomicBool::new(false),
             shape,
@@ -3724,7 +3735,7 @@ impl SaveDir {
         }
     }
     /// A record brought to the current version (`upgrade_record`).
-    fn read_record(&self, folder: &str, x: i32, z: i32) -> Option<NamedTag> {
+    pub fn read_record(&self, folder: &str, x: i32, z: i32) -> Option<NamedTag> {
         self.try_read_record(folder, x, z).ok().flatten()
     }
     fn upgrade_record(&self, folder: Folder, record: &mut NamedTag) -> Result<()> {
@@ -4045,12 +4056,22 @@ impl SaveDir {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let taken = self
+            .poi_taken
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let records = chunks
             .iter()
             .map(|c| {
                 (
                     (c.x, c.z),
-                    Record::Poi(c.clone(), tables.clone(), professions.clone()),
+                    Record::Poi(
+                        c.clone(),
+                        tables.clone(),
+                        professions.clone(),
+                        taken.clone(),
+                    ),
                 )
             })
             .collect();

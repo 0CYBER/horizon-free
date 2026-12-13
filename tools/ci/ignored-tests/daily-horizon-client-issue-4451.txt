@@ -357,6 +357,7 @@ horizon-client game::core_tests::client_input_options_follow_settings lib daily 
 horizon-client game::core_tests::client_modifier_snapshot_tracks_focus_loss lib daily resources
 horizon-client game::core_tests::client_option_snapshots_follow_settings lib daily resources
 horizon-client game::core_tests::eager_saves_wait_for_an_open_world_and_for_light lib daily resources
+horizon-client game::remote_save_tests::eager_saves_write_a_claimed_pois_live_free_tickets lib daily resources
 horizon-client game::core_tests::fence_ties_without_a_lead_only_on_main_hand lib daily resources
 horizon-client game::core_tests::knot_command_view_tests::commands_see_the_knot_a_restored_fence_leash_ties lib daily resources
 horizon-client game::core_tests::pet_order_tests::the_collars_own_dye_leaves_a_wolf_as_it_was lib daily resources

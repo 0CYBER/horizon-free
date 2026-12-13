@@ -1009,6 +1009,7 @@ impl Game<'_> {
         if chunks.is_empty() {
             return Ok(());
         }
+        self.install_poi_claim_snapshot();
         self.save
             .save_later(&chunks, self.pack.assets.registry, world_biomes!(self))?;
         self.save.flush()
