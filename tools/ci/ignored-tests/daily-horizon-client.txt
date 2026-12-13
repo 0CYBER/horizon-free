@@ -7,11 +7,17 @@ horizon-client game::big_dripleaf_tests::a_leaf_stays_flat_under_an_entity_that_
 horizon-client game::big_dripleaf_tests::a_leaf_tilts_under_a_mob_an_item_a_boat_a_minecart_and_a_trident lib daily resources
 horizon-client game::boats::tests::a_boat_landing_on_a_pool_floor_scans_up_to_the_water_surface lib daily resources
 horizon-client game::chat::suggestion_completion_tests::plain_chat_suggestions_reach_mods_and_join_the_list lib daily resources
+horizon-client game::client_ambient::sprint_dust_tests::a_flying_player_leaves_no_sprint_dust lib daily game-boot
+horizon-client game::client_ambient::sprint_dust_tests::every_sprinting_client_entity_leaves_a_crumb lib daily game-boot
 horizon-client game::commands::modprofile::tests::modprofile_state_and_report_side_effects lib daily child-process
 horizon-client game::commands::profiles::save_all_command_tests::a_failed_save_fails_at_the_source_only lib daily resources
 horizon-client game::commands::profiles::save_all_command_tests::a_guests_save_all_reaches_the_other_operators lib daily resources
 horizon-client game::commands::profiles::save_all_command_tests::a_save_all_keeps_the_feedback_rule_of_its_command lib daily resources
 horizon-client game::commands::profiles::save_all_command_tests::every_source_of_a_guests_save_all_keeps_its_feedback lib daily resources
+horizon-client game::commands::ride_tests::a_brain_boarding_mob_drops_its_lead lib daily game-boot
+horizon-client game::commands::ride_tests::a_mounting_mob_drops_its_lead lib daily game-boot
+horizon-client game::commands::ride_tests::a_selector_matching_two_entities_mounts_nothing lib daily game-boot
+horizon-client game::commands::ride_tests::a_vehicle_in_another_level_is_the_wrong_dimension lib daily game-boot
 horizon-client game::commands::selector_bounds_tests::actual_selector_uses_body_overlap_but_distance_stays_at_the_origin lib daily game-boot
 horizon-client game::commands::tp_motion::tp_motion_tests::a_teleport_wakes_a_sleeping_player_before_it_moves_them lib daily game-boot
 horizon-client game::commands::tp_motion::tp_motion_tests::a_waking_teleport_tells_the_mods_where_it_put_the_player lib daily game-boot
@@ -75,6 +81,7 @@ horizon-client game::gui_clips::dispatch_tests::a_hook_call_clips_what_its_mod_d
 horizon-client game::gui_entity::tests::a_screen_draws_a_mob_by_type_once_and_refuses_what_it_cant_draw lib daily game-boot
 horizon-client game::horse_jump_sound_tests::a_guests_riding_jump_plays_the_jump_sound_once lib daily resources
 horizon-client game::initial_spawn_tests::a_spawn_search_follows_the_level_seed lib daily resources
+horizon-client game::item_actions::interaction_click_tests::a_click_on_a_server_interaction_records_it_and_ends_there lib daily game-boot
 horizon-client game::item_entities::give_fake_item_tests::give_that_fits_draws_from_the_players_random lib daily resources
 horizon-client game::item_entities::give_fake_item_tests::give_that_fits_spawns_a_fake_item_that_is_never_picked_up lib daily resources
 horizon-client game::item_entities::item_rain_fire_tests::rain_puts_a_burning_item_out_with_the_hiss lib daily resources
@@ -85,6 +92,8 @@ horizon-client game::lan_actions::admin_feedback::tests::a_level_zero_operator_h
 horizon-client game::lan_actions::admin_feedback::tests::a_level_zero_splitscreen_seat_hears_no_admin_line lib daily resources
 horizon-client game::lan_actions::admin_feedback::tests::an_integrated_server_without_commands_tells_no_one lib daily resources
 horizon-client game::lan_actions::admin_feedback::tests::only_the_owner_hears_an_integrated_servers_guest_command lib daily resources
+horizon-client game::lan_actions::interaction_target_box_tests::a_guests_click_reaches_the_levels_own_interaction lib daily game-boot
+horizon-client game::lan_actions::interaction_target_box_tests::a_guests_left_click_does_not_reach_the_mob_behind_the_interaction lib daily game-boot
 horizon-client game::lan_actions::pickup_xp_tests::a_guest_picks_an_orb_with_their_own_random lib daily resources
 horizon-client game::lan_entities::tests::glowing_display_metadata_reaches_the_model_silhouettes lib daily resources
 horizon-client game::last_hurt_by_player_tests::a_death_without_a_causing_entity_is_no_murder lib daily resources
@@ -178,6 +187,7 @@ horizon-client game::native_hooks::player_bed_leave::player_bed_leave_tests::gue
 horizon-client game::native_hooks::player_bed_leave::player_bed_leave_tests::guest_wake_counters_match_the_same_reasons_without_listeners lib daily game-boot
 horizon-client game::native_hooks::runtime_environment::server_data_version_tests::host_data_version_matches_a_freshly_saved_chunk lib daily resources
 horizon-client game::native_hooks::sky_environment::sky_environment_tests::a_client_mod_draws_its_own_time_and_weather lib daily game-boot
+horizon-client game::native_http::tests::a_refusal_logs_no_path_query_or_fragment lib daily game-boot
 horizon-client game::native_item_places::tests::editing_worn_equipment_updates_in_place_without_reequipping lib daily resources
 horizon-client game::native_menu_places::tests::a_backing_names_why_it_refuses lib daily resources
 horizon-client game::native_menu_places::tests::a_backpack_in_a_mod_place_backs_the_menu_never_goes_into_itself_and_closes_once_gone lib daily resources
@@ -225,6 +235,8 @@ horizon-client game::native_server::network_settings_tests::server_settings_foll
 horizon-client game::native_world_columns::tests::terrain_columns_are_the_generators_own_surface_and_load_no_chunk lib daily resources
 horizon-client game::native_world_read::tests::recipe_types_list_each_type_with_recipes_or_a_serializer lib daily resources
 horizon-client game::natural_spawning::tests::spawn_candidates_match_the_uncached_union_while_players_move lib daily slow
+horizon-client game::offhand_use_tests::the_prediction_runs_the_off_hands_block_use lib daily game-boot
+horizon-client game::offhand_use_tests::the_prediction_snuffs_the_off_hands_lit_candle lib daily game-boot
 horizon-client game::persist::completion_tests::admitted_families_load_merge_save_and_reload lib daily resources
 horizon-client game::persist::completion_tests::cold_registry_nonmob_uuid_collision_refuses_the_entire_tree lib daily resources
 horizon-client game::persist::completion_tests::generic_seating_tests::generic_root_moves_specialized_vehicle_before_its_mob lib daily resources

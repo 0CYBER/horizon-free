@@ -192,6 +192,7 @@ fn join_guest(game: &mut Game<'_>, at: [f64; 3]) -> mpsc::Receiver<Out> {
 /// right click reaches `Player.interactOn` instead of being refused as an
 /// invalid target, and the mods' `entity_interact_specific` hears it. #19010
 #[test]
+#[ignore = "daily"]
 fn a_guests_click_reaches_the_levels_own_interaction() {
     let mut resources = None;
     let Some(mut game) = server_game(&mut resources) else {
@@ -245,6 +246,7 @@ fn a_guests_click_reaches_the_levels_own_interaction() {
 /// `Interaction.skipAttackInteraction` keeps the blow on the interaction, so a
 /// left click on it hurts nobody (#19010).
 #[test]
+#[ignore = "daily"]
 fn a_guests_left_click_does_not_reach_the_mob_behind_the_interaction() {
     let mut resources = None;
     let Some(mut game) = server_game(&mut resources) else {

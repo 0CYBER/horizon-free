@@ -103,6 +103,7 @@ fn crumbs(game: &mut Game<'_>) -> Vec<([f64; 3], [f64; 3])> {
 /// the fly toggle on trails nothing, and the same player walking on it
 /// leaves its crumb, from its own `Entity.random`.
 #[test]
+#[ignore = "daily"]
 fn a_flying_player_leaves_no_sprint_dust() {
     let mut resources = None;
     let Some(mut game) = game(&mut resources) else {
@@ -142,6 +143,7 @@ fn a_flying_player_leaves_no_sprint_dust() {
 /// window's player each leave one, from their own random; a sprinting rabbit
 /// leaves none, and neither does a cat that is not sprinting nor a spectator.
 #[test]
+#[ignore = "daily"]
 fn every_sprinting_client_entity_leaves_a_crumb() {
     let mut resources = None;
     let Some(mut game) = game(&mut resources) else {

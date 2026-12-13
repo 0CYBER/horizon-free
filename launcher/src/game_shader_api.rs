@@ -475,6 +475,7 @@ pub mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn reads_the_lines_a_game_says_it_serves() {
         // The Nightly of 2026-11-13 (9f42064c11) and a game from main after #15886.
         let nightly =
@@ -540,6 +541,7 @@ pub mod tests {
     /// an operation off the window's thread, and anywhere once [`RETRY`] has passed; its later
     /// answer is kept and the window told. Meanwhile an operation on it installs no shader pack.
     #[test]
+    #[ignore = "daily"]
     fn a_game_that_gave_no_answer_is_asked_again() {
         // Not installed here: no other test asks this version.
         let tag = "nightly-2026-11-18-quiet";

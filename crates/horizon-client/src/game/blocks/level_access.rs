@@ -1236,11 +1236,7 @@ mod command_harness_tick_range_tests {
         }));
         let tickets = manager.levels();
 
-        assert!(scheduled_tick_in_range(
-            &tickets,
-            true,
-            ChunkPos::new(2, 0)
-        ));
+        assert!(scheduled_tick_in_range(&tickets, true, ChunkPos::new(2, 0)));
         assert!(!scheduled_tick_in_range(
             &tickets,
             true,

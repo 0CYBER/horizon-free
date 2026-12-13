@@ -186,16 +186,12 @@ fn a_cross_level_tp_keeps_only_the_motion_of_its_relative_axes() {
         velocity
     };
     // x and z are relative, y is absolute.
-    assert!(game.run_command(
-        "summon minecraft:arrow 1.5 2 0.5 {Motion:[0.3d,0.6d,-0.2d]}"
-    ));
+    assert!(game.run_command("summon minecraft:arrow 1.5 2 0.5 {Motion:[0.3d,0.6d,-0.2d]}"));
     let command = "execute in minecraft:the_nether run tp @e[type=minecraft:arrow,limit=1] ~ 64 ~";
     assert!(game.run_command(command), "{command}");
     assert_eq!(crossed(&mut game), Vec3::new(0.3, 0.0, -0.2));
     // An absolute destination carries no motion at all.
-    assert!(game.run_command(
-        "summon minecraft:arrow 1.5 2 0.5 {Motion:[0.3d,0.6d,-0.2d]}"
-    ));
+    assert!(game.run_command("summon minecraft:arrow 1.5 2 0.5 {Motion:[0.3d,0.6d,-0.2d]}"));
     let command =
         "execute in minecraft:the_nether run tp @e[type=minecraft:arrow,limit=1] 2.5 64 0.5";
     assert!(game.run_command(command), "{command}");

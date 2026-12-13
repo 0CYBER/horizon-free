@@ -278,6 +278,7 @@ mod interaction_click_tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn a_click_on_a_server_interaction_records_it_and_ends_there() {
         if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
             return;

@@ -472,8 +472,8 @@ impl Game<'_> {
                     (None, Some(id)) => Some(horizon_client::skins::NameOrId::Id(id)),
                     _ => None,
                 };
-                key.and_then(|key| {
-                    match self.skin_profiles.borrow_mut().state_for_game(&key) {
+                key.and_then(
+                    |key| match self.skin_profiles.borrow_mut().state_for_game(&key) {
                         horizon_client::skins::Resolve::Done(Some(resolved_profile)) => {
                             resolved_profile
                                 .textures(&property_keys)
@@ -482,8 +482,8 @@ impl Game<'_> {
                                 })
                         }
                         _ => None,
-                    }
-                })
+                    },
+                )
                 .unwrap_or_default()
             };
             let skin = {
@@ -495,9 +495,7 @@ impl Game<'_> {
                 })
                 .flatten()
             };
-            let slim = profile
-                .slim
-                .unwrap_or(skin.is_some() && textures.slim);
+            let slim = profile.slim.unwrap_or(skin.is_some() && textures.slim);
             resolved.push((i, skin, slim));
         }
         for (i, skin, slim) in resolved {

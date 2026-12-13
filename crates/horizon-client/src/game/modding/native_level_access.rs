@@ -4,7 +4,9 @@
 use super::Game;
 use super::native_level_refs::{calling_mod_owns, chunk_in_world};
 use horizon_client::mod_chunk_tickets::TransientTicket;
-use mod_api::{ChunkRef, ChunkRequestTicket, ChunkTicketState, Heightmap, LevelRef, TicketController};
+use mod_api::{
+    ChunkRef, ChunkRequestTicket, ChunkTicketState, Heightmap, LevelRef, TicketController,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -173,7 +175,10 @@ impl Game<'_> {
     }
 
     /// `chunk_request_ticket_state`.
-    pub(super) fn chunk_request_ticket_state(&self, ticket: ChunkRequestTicket) -> Option<ChunkTicketState> {
+    pub(super) fn chunk_request_ticket_state(
+        &self,
+        ticket: ChunkRequestTicket,
+    ) -> Option<ChunkTicketState> {
         let request = self.chunk_request_of(ticket)?;
         if !self.is_logical_server() {
             return None;

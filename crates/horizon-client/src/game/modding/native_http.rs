@@ -822,6 +822,7 @@ mod tests {
     /// A refusal's log line names the mod, the host, the port and the reason, never the URL's path, query or
     /// fragment, which may carry a token. Its own process: it installs the process's logger.
     #[test]
+    #[ignore = "daily"]
     fn a_refusal_logs_no_path_query_or_fragment() {
         crate::game::in_own_process(
             "game::native_http::tests::a_refusal_logs_no_path_query_or_fragment",
