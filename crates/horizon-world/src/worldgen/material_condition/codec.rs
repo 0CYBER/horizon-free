@@ -5,6 +5,7 @@ use crate::worldgen::{
 };
 use serde_json::{Value, value::RawValue};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
@@ -123,14 +124,16 @@ impl MaterialConditionRegistry {
             loader.resolve(&name, 0)?;
         }
         Ok(Self {
-            values: loader.values,
+            values: loader.values.into_owned(),
             biomes: loader.biomes,
         })
     }
     pub fn decode(&self, json: &str) -> Result<MaterialCondition, DecodeError> {
         let raw: Box<RawValue> = serde_json::from_str(json)?;
+        // Decoding only reads the accepted map, so borrow it instead of
+        // cloning every entry; the loading path above owns its map.
         Loader {
-            values: self.values.clone(),
+            values: Cow::Borrowed(&self.values),
             biomes: self.biomes.clone(),
             ..Loader::default()
         }
@@ -156,14 +159,14 @@ impl MaterialConditionRegistry {
     }
 }
 #[derive(Default)]
-struct Loader {
+struct Loader<'a> {
     definitions: BTreeMap<String, Box<RawValue>>,
-    values: BTreeMap<String, Arc<MaterialCondition>>,
+    values: Cow<'a, BTreeMap<String, Arc<MaterialCondition>>>,
     active: BTreeSet<String>,
     biomes: Option<Arc<BiomeCatalog>>,
     nodes: usize,
 }
-impl Loader {
+impl Loader<'_> {
     fn resolve(&mut self, name: &str, depth: usize) -> Result<Arc<MaterialCondition>, DecodeError> {
         if depth >= 256 {
             return Err(DecodeError::Field("material condition depth"));
@@ -184,7 +187,7 @@ impl Loader {
         }
         let value = Arc::new(self.node(&json, depth + 1)?);
         self.active.remove(name);
-        self.values.insert(name.to_owned(), value.clone());
+        self.values.to_mut().insert(name.to_owned(), value.clone());
         Ok(value)
     }
     fn node(&mut self, raw: &RawValue, depth: usize) -> Result<MaterialCondition, DecodeError> {
@@ -457,6 +460,66 @@ mod tests {
         duplicate.insert("minecraft:z".to_owned(), r#"{"type":"steep"}"#.to_owned());
         assert!(MaterialConditionRegistry::from_json(&duplicate).is_err());
         assert_eq!(reference.to_json().unwrap(), r#""minecraft:a""#);
+    }
+
+    #[test]
+    fn repeated_decode_is_stable_and_pins_unknown_and_cyclic_errors() {
+        let definitions = BTreeMap::from([
+            ("a".to_owned(), r#"{"type":"not","invert":"z"}"#.to_owned()),
+            ("b".to_owned(), r#"{"type":"steep"}"#.to_owned()),
+            ("z".to_owned(), r#"{"type":"hole"}"#.to_owned()),
+        ]);
+        let registry = MaterialConditionRegistry::from_json(&definitions).unwrap();
+        // Decoding borrows the accepted map: repeated direct, reference and
+        // nested-reference decodes give identical output and leave the
+        // registry untouched.
+        for _ in 0..2 {
+            assert_eq!(
+                registry.decode(r#""a""#).unwrap().to_json().unwrap(),
+                r#""minecraft:a""#
+            );
+            assert_eq!(
+                registry
+                    .decode(r#"{"type":"not","invert":"z"}"#)
+                    .unwrap()
+                    .to_json()
+                    .unwrap(),
+                r#"{"type":"minecraft:not","invert":"minecraft:z"}"#
+            );
+            assert_eq!(
+                registry
+                    .decode(r#"{"type":"hole"}"#)
+                    .unwrap()
+                    .to_json()
+                    .unwrap(),
+                r#"{"type":"minecraft:hole"}"#
+            );
+            assert_eq!(registry.entries().count(), 3);
+        }
+        for json in [r#""missing""#, r#"{"type":"not","invert":"missing"}"#] {
+            assert!(matches!(
+                registry.decode(json).unwrap_err(),
+                DecodeError::Field("missing material condition")
+            ));
+        }
+        assert_eq!(registry.entries().count(), 3);
+        assert_eq!(
+            registry.decode(r#""a""#).unwrap().to_json().unwrap(),
+            r#""minecraft:a""#
+        );
+        // Cycles are still rejected by the owning loading path.
+        for cyclic in [
+            BTreeMap::from([
+                ("a".to_owned(), r#"{"type":"not","invert":"b"}"#.to_owned()),
+                ("b".to_owned(), r#"{"type":"not","invert":"a"}"#.to_owned()),
+            ]),
+            BTreeMap::from([("a".to_owned(), r#"{"type":"not","invert":"a"}"#.to_owned())]),
+        ] {
+            assert!(matches!(
+                MaterialConditionRegistry::from_json(&cyclic).unwrap_err(),
+                DecodeError::Field("cyclic material condition")
+            ));
+        }
     }
 
     #[test]
