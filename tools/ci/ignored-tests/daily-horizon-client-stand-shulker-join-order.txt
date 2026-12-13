@@ -6,3 +6,5 @@ horizon-client game::armor_stands::stand_shulker_join_order_tests::a_stand_joine
 horizon-client game::armor_stands::stand_shulker_join_order_tests::a_rider_sits_on_its_stand_the_same_tick_the_stand_ticks_after_an_earlier_shulker lib daily resources
 # Re-seating a late stand's passengers must not re-run the boat seats (they turn a rider's head per call).
 horizon-client game::armor_stands::stand_shulker_join_order_tests::reseating_a_moved_stand_leaves_a_turning_boats_rider_head_alone lib daily resources
+# A stand travelling into an earlier shulker's lid reach ticks behind it, so the lid pushes nothing that tick.
+horizon-client game::armor_stands::stand_shulker_join_order_tests::a_stand_sliding_into_a_shulkers_lid_reach_ticks_behind_it lib daily resources

@@ -1300,6 +1300,18 @@ impl Game<'_> {
     /// the earlier shulkers reaches — ones joined after it, or a distant one
     /// that happened to join first — ticks before the mobs, ahead of a later
     /// shulker's push.
+    ///
+    /// The box tested is the stand's swept box for this tick's travel, not
+    /// only its start-of-tick box: `travel` moves it by its velocity
+    /// (`tick_move_looking`; gravity settles after the move, in
+    /// `tick_settle`, so it moves nothing this tick), and the fluid current
+    /// added before travel (`push_by_fluid`) is at most 0.014 a tick on an
+    /// axis, which the inflate covers. A marker or `NoGravity` stand does
+    /// not travel, so its box alone is tested. A stand starting outside the
+    /// reach but travelling into it must still tick late: ticked early, it
+    /// would move into the lid's way before the shulker ticks and take the
+    /// push that tick, where vanilla ticks the earlier shulker first,
+    /// seeing the start box, and pushes nothing.
     pub(super) fn late_armor_stand_joins(&self) -> HashSet<horizon_client::join_seq::JoinSeq> {
         let reaches: Vec<(horizon_client::join_seq::JoinSeq, Aabb)> = self
             .mobs
@@ -1313,10 +1325,18 @@ impl Game<'_> {
         self.armor_stands
             .iter()
             .filter(|a| {
-                let bounds = a.bounds();
+                let step = if a.marker || a.no_gravity {
+                    Vec3::ZERO
+                } else {
+                    a.velocity
+                };
+                let swept = a
+                    .bounds()
+                    .expand_towards(step)
+                    .inflate(Vec3::new(0.014, 0.014, 0.014));
                 reaches
                     .iter()
-                    .any(|&(join, reach)| join < a.join && reach.intersects(bounds))
+                    .any(|&(join, reach)| join < a.join && reach.intersects(swept))
             })
             .map(|a| a.join)
             .collect()
@@ -4620,6 +4640,93 @@ mod stand_shulker_join_order_tests {
         assert_eq!(
             game.mobs[cow].head_yaw, 7.0,
             "the late stand's re-seat must not re-apply the boat's delta"
+        );
+    }
+
+    /// Regression: a stand that joined after a shulker, starts just outside
+    /// its lid reach, and slides into the reach on its own travel this tick
+    /// ticks behind the shulker, as in vanilla's join order. There the
+    /// shulker ticks first, seeing the stand outside its reach, so its
+    /// opening lid pushes nothing that tick, and the stand travels after.
+    /// Ticking the stand first instead would carry it under the shell
+    /// before the shulker ticks, into the lid's first swept box, and the
+    /// push would land that tick.
+    ///
+    /// The ceiling shulker is pre-opened to a peek of 0.45, so its next
+    /// opening step (to 0.5) sweeps the slab its stand's head crosses: the
+    /// shell's bottom face moves from y 201.578 to y 201.5, and the swept
+    /// box is y 201.5..201.578, x/z 8..9. The stand's top (y 201.539) lies
+    /// in that slab but below the pre-tick shell, so travelling east into
+    /// the footprint is unblocked before the shulker ticks and blocked at
+    /// the shell's west face (x 8) after it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stand_sliding_into_a_shulkers_lid_reach_ticks_behind_it() {
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.player = Some(
+            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
+        );
+        game.block_ticks
+            .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
+            .unwrap();
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("fill 0 198 0 15 198 15 stone"));
+        assert!(game.run_command("setblock 8 203 8 stone"));
+        // The shulker joins first, hanging lid-down from the ceiling block,
+        // its lid already opening (a peek of 0.45 of its counter's 100).
+        assert!(game
+            .run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
+        // The stand joins after it, west of the lid's footprint (its box
+        // ends at x 7.85, the reach starts at x 8), its head in the slab
+        // the lid's next step sweeps, sliding east at 0.6 a tick.
+        assert!(game.run_command(
+            "summon minecraft:armor_stand 7.6 199.564 8.5 {Health:20f,Motion:[0.6d,0.0d,0.0d]}"
+        ));
+        assert_eq!(game.armor_stands.len(), 1);
+        let shulker = game
+            .mobs
+            .iter()
+            .position(|m| m.species() == horizon_client::mobs::Species::Shulker)
+            .expect("the shulker");
+        let stand_join = game.armor_stands[0].join;
+        assert!(
+            game.armor_stands[0].join > game.mobs[shulker].join,
+            "the stand joined after the shulker"
+        );
+        assert!(
+            !horizon_client::mobs::shulker::lid_reach(&game.mobs[shulker])
+                .intersects(game.armor_stands[0].bounds()),
+            "the stand starts outside the lid's reach"
+        );
+        game.mobs[shulker].extra.counter = 100;
+        game.mobs[shulker].anim.v[horizon_client::mobs::shulker::PEEK] = 0.45;
+        assert!(
+            game.late_armor_stand_joins().contains(&stand_join),
+            "the stand's travel this tick carries it into the reach, so it ticks behind the shulker"
+        );
+        game.tick_world(true).unwrap();
+        let a = &game.armor_stands[0];
+        // No push landed before its travel: the stand slid east until the
+        // opened shell's west face (x 8) stopped it, a quarter-width short,
+        // still at its travel height. Ticked first and pushed after, it
+        // would stand at x 8.2, shoved down to y 199.486.
+        assert!(
+            (a.position.x - 7.75).abs() < 1.0e-6,
+            "stopped at the opened shell's west face: x {}",
+            a.position.x
+        );
+        assert!(
+            (a.position.y - 199.564).abs() < 1.0e-9,
+            "no lid push moved it down: y {}",
+            a.position.y
+        );
+        assert!(
+            (a.velocity.y + 0.0784).abs() < 1.0e-6,
+            "gravity settled after its travel, as after any late tick: vel.y {}",
+            a.velocity.y
         );
     }
 }
