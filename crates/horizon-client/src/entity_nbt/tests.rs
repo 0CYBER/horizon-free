@@ -1180,6 +1180,75 @@ fn armor_stand_death_time_and_zero_health_round_trip() {
     assert_eq!(a.death_time, 4464, "70000 narrowed to a short");
 }
 
+/// `LivingEntity.readAdditionalSaveData`/`addAdditionalSaveData` and
+/// `Entity.load`/`saveWithoutId`: `HurtTime` narrows to a short,
+/// `AbsorptionAmount` loads unclamped and saves live, `Air` defaults
+/// to the max supply, and `FallFlying` carries the stand's live counter
+/// over whatever the loaded tag held. (`PortalCooldown` is the game
+/// layer's portal state, not this writer's.)
+#[test]
+fn armor_stand_living_counters_round_trip_live() {
+    let doubles = |v: [f64; 3]| Tag::List(v.map(|d| Tag::Double(d.to_bits())).to_vec());
+    let tag = Tag::compound([
+        ("id", string("minecraft:armor_stand")),
+        ("Pos", doubles([0.0, 64.0, 0.0])),
+        ("HurtTime", Tag::Int(70000)),
+        ("AbsorptionAmount", Tag::Float(6.5f32.to_bits())),
+        ("Air", Tag::Short(100)),
+        ("FallFlying", Tag::Byte(1)),
+    ]);
+    let mut a = armor_stand_from_nbt(&tag, 7).unwrap();
+    assert_eq!(a.hurt_time, 4464, "70000 narrowed to a short");
+    assert_eq!(
+        a.absorption_amount, 6.5,
+        "loaded unclamped, above the 0 max"
+    );
+    assert_eq!(a.air_supply, 100);
+    assert!(a.fall_flying);
+    assert_eq!(a.fall_fly_ticks, 0, "the glide count is not saved");
+    a.hurt_time = 3;
+    a.absorption_amount = 2.5;
+    a.air_supply = 288;
+    a.fall_flying = false;
+    let saved = armor_stand_to_nbt(&a, [0; 4], Some(&tag));
+    assert_eq!(saved.get("HurtTime"), Some(&Tag::Short(3)));
+    assert_eq!(
+        saved.get("AbsorptionAmount"),
+        Some(&Tag::Float(2.5f32.to_bits()))
+    );
+    assert_eq!(saved.get("Air"), Some(&Tag::Short(288)));
+    assert_eq!(saved.get("FallFlying"), Some(&Tag::Byte(0)));
+    let restored = armor_stand_from_nbt(&saved, 7).unwrap();
+    assert_eq!(
+        (
+            restored.hurt_time,
+            restored.absorption_amount,
+            restored.air_supply,
+            restored.fall_flying
+        ),
+        (3, 2.5, 288, false)
+    );
+    // A stand saved without the counters loads the defaults and saves them.
+    let bare = Tag::compound([
+        ("id", string("minecraft:armor_stand")),
+        ("Pos", doubles([0.0, 64.0, 0.0])),
+    ]);
+    let a = armor_stand_from_nbt(&bare, 7).unwrap();
+    assert_eq!(
+        (
+            a.hurt_time,
+            a.absorption_amount,
+            a.air_supply,
+            a.fall_flying
+        ),
+        (0, 0.0, 300, false)
+    );
+    let saved = armor_stand_to_nbt(&a, [0; 4], Some(&bare));
+    assert_eq!(saved.get("Air"), Some(&Tag::Short(300)));
+    assert_eq!(saved.get("PortalCooldown"), Some(&Tag::Int(0)));
+    assert_eq!(saved.get("HurtTime"), Some(&Tag::Short(0)));
+}
+
 /// `Entity.load`: a Motion component past 10 blocks a tick loads as 0,
 /// the others as saved.
 #[test]

@@ -1928,6 +1928,19 @@ pub struct ArmorStand {
     /// `LivingEntity.deathTime`: ticks since the health ran out, counted by
     /// `tickDeath` while the stand is dead but not yet removed.
     pub death_time: i32,
+    /// `LivingEntity.hurtTime`: counted down in `baseTick` while above 0.
+    pub hurt_time: i32,
+    /// `LivingEntity.absorptionAmount`: loaded unclamped
+    /// (`internalSetAbsorptionAmount`) and saved live; no stand tick changes it.
+    pub absorption_amount: f32,
+    /// `Entity`'s air supply (`Air`): refills by 4 a tick below the max (300).
+    pub air_supply: i32,
+    /// `LivingEntity` shared flag 7 (`FallFlying`): `updateFallFlying`
+    /// clears it in `aiStep` when the stand cannot glide.
+    pub fall_flying: bool,
+    /// `LivingEntity.fallFlyTicks`: ticks spent fall-flying, counted after
+    /// `aiStep`; not saved, so a loaded stand starts at 0.
+    pub fall_fly_ticks: i32,
     pub id: u32,
     pub position: Vec3,
     /// `Entity.xo`, `yo`, `zo`: the position at the start of the tick, which
@@ -2057,6 +2070,7 @@ impl StandMedium {
 struct StandClimbing<'a> {
     world: &'a World,
     position: BlockPos,
+    fall_flying: bool,
 }
 impl horizon_world::climbing::ClimbingWorld for StandClimbing<'_> {
     type Error = std::convert::Infallible;
@@ -2064,7 +2078,7 @@ impl horizon_world::climbing::ClimbingWorld for StandClimbing<'_> {
         Ok(false)
     }
     fn is_fall_flying(&mut self) -> Result<bool, Self::Error> {
-        Ok(false)
+        Ok(self.fall_flying)
     }
     fn block_position(&mut self) -> Result<BlockPos, Self::Error> {
         Ok(self.position)
@@ -2239,6 +2253,11 @@ impl ArmorStand {
             fire_ticks: 0,
             health: 20.0,
             death_time: 0,
+            hurt_time: 0,
+            absorption_amount: 0.0,
+            air_supply: 300,
+            fall_flying: false,
+            fall_fly_ticks: 0,
             id,
             position,
             previous: position,
@@ -2609,11 +2628,13 @@ impl ArmorStand {
         } else {
             1.0
         };
+        let fall_flying = self.fall_flying;
         let on_climbable = |position| {
             horizon_world::climbing::on_climbable(
                 &mut StandClimbing {
                     world: scene.world,
                     position: BlockPos::containing(position),
+                    fall_flying,
                 },
                 climbing,
             )

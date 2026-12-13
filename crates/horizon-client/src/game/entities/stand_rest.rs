@@ -8,7 +8,8 @@ impl Game<'_> {
     /// a key does not cover: a mod listening to entity moves, a cart or an obstacle entity about, a dynamic
     /// block shape in the world, worn equipment (a compass reads the world), a rider, a box of
     /// more than eight block sections, a burning stand (what `environment_tick_inner` asks the
-    /// damage hooks and the saved invulnerability state about is not in the key).
+    /// damage hooks and the saved invulnerability state about is not in the key), or a living
+    /// counter still counting (hurt time, air refilling, gliding).
     pub(super) fn stand_rest_key(
         &self,
         i: usize,
@@ -24,6 +25,11 @@ impl Game<'_> {
             // A stand at zero health counts its deathTime up every tick
             // (`LivingEntity.tickDeath`), so it never rests.
             || a.health <= 0.0
+            // A living counter still counting (hurt time, air refilling,
+            // gliding) changes every tick, so it never rests.
+            || a.hurt_time > 0
+            || a.air_supply < 300
+            || a.fall_flying
             || a.fire_ticks > 0
             || (0..horizon_items::equipment::SLOT_NAMES.len()).any(|s| a.equipment[s].is_some())
         {

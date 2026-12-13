@@ -1348,15 +1348,44 @@ impl Game<'_> {
         // (arismoko/horizon#916).
         self.tick_saved_invulnerable_time(self.armor_stands[i].id);
         self.armor_stand_location_effects(i, false);
-        // `LivingEntity.baseTick` -> `tickDeath`: a stand at zero health
-        // (loaded or merged so; damage breaks a stand at once instead)
-        // counts its deathTime up and is discarded at 20, dropping nothing.
-        // The removal waits for the pass end (`pass.expired`).
-        if self.armor_stands[i].health <= 0.0 {
-            self.armor_stands[i].death_time += 1;
-            if self.armor_stands[i].death_time >= 20 {
-                pass.expired.push(self.armor_stands[i].id);
-                return Ok(());
+        // The living counters, in vanilla's order (`LivingEntity.baseTick`
+        // over `Entity.baseTick`): air, then hurt time, then death.
+        // (PortalCooldown counts down in the portal pass, which owns it.)
+        // Each runs before the rest shortcut below, and `stand_rest_key`
+        // refuses a stand any of them is still counting. The `&mut` is
+        // taken only when a counter will change: an unconditional one
+        // touches the stand every tick, and a resting stand whose network
+        // state was already sent would be marked dirty again and again.
+        {
+            let a = &self.armor_stands[i];
+            if (a.health > 0.0 && a.air_supply < 300)
+                || a.hurt_time > 0
+                || a.health <= 0.0
+            {
+                let a = &mut self.armor_stands[i];
+                // Air below the max refills by 4 a tick (`increaseAirSupply`), in
+                // water too: a stand is in `#can_breathe_under_water`, so it never
+                // takes the drowning branch, and it holds no Breath of the Nautilus
+                // effect, so the water branch's refill check passes either way.
+                // Vanilla refills only while alive (`isAlive`); hurt and death
+                // counting below run regardless.
+                if a.health > 0.0 && a.air_supply < 300 {
+                    a.air_supply = (a.air_supply + 4).min(300);
+                }
+                if a.hurt_time > 0 {
+                    a.hurt_time -= 1;
+                }
+                // `LivingEntity.baseTick` -> `tickDeath`: a stand at zero health
+                // (loaded or merged so; damage breaks a stand at once instead)
+                // counts its deathTime up and is discarded at 20, dropping nothing.
+                // The removal waits for the pass end (`pass.expired`).
+                if a.health <= 0.0 {
+                    a.death_time += 1;
+                    if a.death_time >= 20 {
+                        pass.expired.push(a.id);
+                        return Ok(());
+                    }
+                }
             }
         }
         // ArmorStand.travel: a marker or a NoGravity stand does not move.
@@ -1368,19 +1397,6 @@ impl Game<'_> {
         let travels = !self.armor_stands[i].marker && !self.armor_stands[i].no_gravity;
         if travels && pass.obstacles.is_none() {
             pass.obstacles = Some(self.stand_entity_collisions());
-        }
-        // LivingEntity.baseTick: air below the max refills by 4 a tick
-        // (increaseAirSupply), in water too, as armor_stand is in the
-        // can_breathe_under_water tag. A stand's air is its loaded tag's.
-        let id = self.armor_stands[i].id;
-        if let Some(horizon_core::nbt::Tag::Compound(map)) = self.persist.raw.get_mut(&id)
-            && let Some(air) = map
-                .get(&"Air".into())
-                .and_then(horizon_client::nbt_path::int_value)
-            && air < 300
-        {
-            let air = (air + 4).min(300) as i16;
-            map.insert("Air".into(), horizon_core::nbt::Tag::Short(air));
         }
         // A stand whose last tick changed nothing, and whose surroundings are as they were,
         // changes nothing again: see `StandRestKey`.
@@ -1465,6 +1481,26 @@ impl Game<'_> {
                 entered = water > 0.0;
             }
         };
+        // `LivingEntity.aiStep` -> `updateFallFlying`, before travel: a
+        // fall-flying stand that cannot glide (on the ground, a passenger,
+        // or wearing no glider in the slot it equips to) stops this tick.
+        if a.fall_flying {
+            let items = self.res.items();
+            let glides = !a.on_ground
+                && a.vehicle.is_none()
+                && (0..horizon_items::equipment::SLOT_NAMES.len()).any(|s| {
+                    a.equipment[s].as_ref().is_some_and(|stack| {
+                        horizon_client::item_sync::can_glide_using(
+                            stack,
+                            horizon_items::equipment::SLOT_NAMES[s],
+                            items,
+                        )
+                    })
+                });
+            if !glides {
+                a.fall_flying = false;
+            }
+        }
         if let Some(step) = a.tick_move_looking(
             &mut scene,
             facts,
@@ -1568,6 +1604,15 @@ impl Game<'_> {
         // Thawing and powder snow act on the stand whatever its key: a stand they touched
         // is not at rest.
         loud |= self.armor_stand_powder_snow_tick(i);
+        // `LivingEntity.tick`, after `aiStep`: the glide count follows the flag.
+        {
+            let a = &mut self.armor_stands[i];
+            a.fall_fly_ticks = if a.fall_flying {
+                a.fall_fly_ticks + 1
+            } else {
+                0
+            };
+        }
         // This tick started from `rest_key` and, loud or not, may have left the stand at the
         // same key: then every phase above is a fixed point there.
         let after = if !loud && pass.dead.len() == dead_before {
@@ -3134,6 +3179,9 @@ mod swap_tests;
 #[cfg(test)]
 #[path = "armor_stands/death_time_tests.rs"]
 mod death_time_tests;
+#[cfg(test)]
+#[path = "armor_stands/living_counters_tests.rs"]
+mod living_counters_tests;
 #[cfg(test)]
 mod push_tests {
     use super::super::minecarts::{CartKind, Minecart};

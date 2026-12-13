@@ -664,11 +664,13 @@ impl Game<'_> {
                     .flatten()
                     .for_each(|stack| self.clean_stack(stack));
                 if let Some(slot) = self.armor_stands.iter_mut().find(|a| a.id == id) {
-                    // Entity.load keeps the existing entity's firstTick state
-                    // and its place in the level's join order.
+                    // Entity.load keeps the existing entity's firstTick state,
+                    // its place in the level's join order, and its glide tick
+                    // count (not saved, so a reload would reset it to 0).
                     new.first_tick = slot.first_tick;
                     new.join = slot.join;
                     new.vehicle = slot.vehicle;
+                    new.fall_fly_ticks = slot.fall_fly_ticks;
                     horizon_client::join_seq::store_back(slot, new);
                 }
             }

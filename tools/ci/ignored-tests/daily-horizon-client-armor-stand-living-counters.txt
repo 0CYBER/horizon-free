@@ -1,0 +1,4 @@
+horizon-client game::armor_stands::living_counters_tests::a_dying_stand_does_not_refill_air lib daily resources
+horizon-client game::armor_stands::living_counters_tests::a_fall_flying_stand_counts_glide_ticks_until_it_cannot_glide lib daily resources
+horizon-client game::armor_stands::living_counters_tests::a_stand_advances_its_living_counters_and_rests_when_they_settle lib daily resources
+horizon-client game::armor_stands::living_counters_tests::a_stand_portal_cooldown_ticks_in_the_portal_pass lib daily resources
