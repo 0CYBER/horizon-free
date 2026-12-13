@@ -111,6 +111,14 @@ impl RayWorld for ColliderRays<'_, '_> {
                 return Ok(shape.moved(Vec3::new(offset[0], offset[1], offset[2])));
             }
         }
+        // Ordinary air has no collision shape in any context: the registry lookup and the shape copy are
+        // spared. A mod's contextual shape for air (`collision_context_shapes`) still goes to the registry.
+        if self.clip_data.is_none()
+            && state == self.scene.world.air
+            && !self.scene.binding.has_context_rule(state)
+        {
+            return Ok(VoxelShape::empty());
+        }
         let binding = self.scene.binding;
         binding
             .collision_shape_with_context(&mut self.scene, state, p, &self.context)
@@ -567,13 +575,151 @@ impl Game<'_> {
         });
     }
 
-    /// `ServerExplosion.getSeenPercent` for an entity box.
+    /// `ServerExplosion.getSeenPercent` for an entity box. When the hull of the box and the blast centre holds
+    /// air only, no ray can meet a block and the answer is 1.0 without casting them.
     pub(in crate::game) fn seen_percent(
         &self,
         center: [f64; 3],
         min: [f64; 3],
         max: [f64; 3],
     ) -> f32 {
+        if self.rays_clear(center, min, max) {
+            return 1.0;
+        }
+        self.seen_percent_rays(center, min, max)
+    }
+    /// Whether every ray of `seen_percent` is certain to miss: the box is finite and not flat-negative, the centre
+    /// is outside it (no ray of length zero), the rays are short, and every block of the hull of the box and the
+    /// centre, a block of slack all round (the rays start up to half a ray step beyond the box), is air. The block
+    /// read is the one the rays make (`ColliderRays::block_state`), and air has no collision shape.
+    fn rays_clear(&self, center: [f64; 3], min: [f64; 3], max: [f64; 3]) -> bool {
+        const MAX_CELLS: i64 = 1024;
+        for k in 0..3 {
+            if !(center[k].is_finite() && min[k].is_finite() && max[k].is_finite())
+                || max[k] < min[k]
+                || (center[k] - min[k]).abs() > 48.0
+                || (center[k] - max[k]).abs() > 48.0
+            {
+                return false;
+            }
+        }
+        // The centre inside the box grown by half a block: a ray could be of length zero.
+        if (0..3).all(|k| center[k] >= min[k] - 0.5 && center[k] <= max[k] + 0.5) {
+            return false;
+        }
+        let lo: [i32; 3] = std::array::from_fn(|k| (min[k].min(center[k]) - 1.0).floor() as i32);
+        let hi: [i32; 3] = std::array::from_fn(|k| (max[k].max(center[k]) + 1.0).floor() as i32);
+        if let Some(clear) = self.air_memo_clear(center, lo, hi) {
+            return clear;
+        }
+        let cells: i64 = (0..3).map(|k| i64::from(hi[k] - lo[k] + 1)).product();
+        if cells > MAX_CELLS {
+            return false;
+        }
+        let facts = self.res.facts();
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                for x in lo[0]..=hi[0] {
+                    if !facts.is_air(self.world.block(x, y, z)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+    /// [`Self::rays_clear`] by the blast's air table: whether the block box `lo..=hi` holds air only, or None
+    /// when there is no table for this centre yet (the first two boxes asked) or the box is not inside it. The
+    /// table covers the centre and `AIR_MEMO_REACH` blocks round it, and is built again when a section it
+    /// covers was written since (the stamps of `World::region_stamp`, one per section).
+    fn air_memo_clear(&self, center: [f64; 3], lo: [i32; 3], hi: [i32; 3]) -> Option<bool> {
+        const AIR_MEMO_REACH: i32 = 12;
+        let mut memo = self.combat.air_memo.try_borrow_mut().ok()?;
+        if memo.center != center {
+            *memo = Default::default();
+            memo.center = center;
+        }
+        memo.asked = memo.asked.saturating_add(1);
+        if memo.asked < 3 {
+            return None;
+        }
+        let stamps_of = |lo: [i32; 3], hi: [i32; 3]| {
+            let mut stamps = Vec::new();
+            for sx in lo[0] >> 4..=hi[0] >> 4 {
+                for sy in lo[1] >> 4..=hi[1] >> 4 {
+                    for sz in lo[2] >> 4..=hi[2] >> 4 {
+                        let (a, b) = (
+                            [sx << 4, sy << 4, sz << 4],
+                            [(sx << 4) + 15, (sy << 4) + 15, (sz << 4) + 15],
+                        );
+                        stamps.push(self.world.region_stamp(a, b));
+                    }
+                }
+            }
+            stamps
+        };
+        if memo.built {
+            let hi_memo: [i32; 3] = std::array::from_fn(|k| memo.lo[k] + memo.n[k] - 1);
+            if stamps_of(memo.lo, hi_memo) != memo.stamps {
+                memo.built = false;
+            }
+        }
+        if !memo.built {
+            let c: [i32; 3] = std::array::from_fn(|k| center[k].floor() as i32);
+            let mlo: [i32; 3] = std::array::from_fn(|k| c[k] - AIR_MEMO_REACH);
+            let n = [2 * AIR_MEMO_REACH + 1; 3];
+            let facts = self.res.facts();
+            let (nx, ny, nz) = (n[0] as usize, n[1] as usize, n[2] as usize);
+            // sums[(x * (ny + 1) + y) * (nz + 1) + z]: the non-air blocks of the cells below x, y, z.
+            let at = |x: usize, y: usize, z: usize| (x * (ny + 1) + y) * (nz + 1) + z;
+            let mut sums = vec![0u32; (nx + 1) * (ny + 1) * (nz + 1)];
+            for x in 0..nx {
+                for y in 0..ny {
+                    for z in 0..nz {
+                        let block = self.world.block(
+                            mlo[0] + x as i32,
+                            mlo[1] + y as i32,
+                            mlo[2] + z as i32,
+                        );
+                        let solid = u32::from(!facts.is_air(block));
+                        sums[at(x + 1, y + 1, z + 1)] = solid
+                            + sums[at(x, y + 1, z + 1)]
+                            + sums[at(x + 1, y, z + 1)]
+                            + sums[at(x + 1, y + 1, z)]
+                            - sums[at(x, y, z + 1)]
+                            - sums[at(x, y + 1, z)]
+                            - sums[at(x + 1, y, z)]
+                            + sums[at(x, y, z)];
+                    }
+                }
+            }
+            let hi_memo: [i32; 3] = std::array::from_fn(|k| mlo[k] + n[k] - 1);
+            memo.stamps = stamps_of(mlo, hi_memo);
+            memo.lo = mlo;
+            memo.n = n;
+            memo.sums = sums;
+            memo.built = true;
+        }
+        if (0..3).any(|k| lo[k] < memo.lo[k] || hi[k] > memo.lo[k] + memo.n[k] - 1) {
+            return None;
+        }
+        let (ny, nz) = (memo.n[1] as usize, memo.n[2] as usize);
+        let at = |x: usize, y: usize, z: usize| (x * (ny + 1) + y) * (nz + 1) + z;
+        let a: [usize; 3] = std::array::from_fn(|k| (lo[k] - memo.lo[k]) as usize);
+        let b: [usize; 3] = std::array::from_fn(|k| (hi[k] - memo.lo[k] + 1) as usize);
+        let s = &memo.sums;
+        let count = i64::from(s[at(b[0], b[1], b[2])])
+            - i64::from(s[at(a[0], b[1], b[2])])
+            - i64::from(s[at(b[0], a[1], b[2])])
+            - i64::from(s[at(b[0], b[1], a[2])])
+            + i64::from(s[at(a[0], a[1], b[2])])
+            + i64::from(s[at(a[0], b[1], a[2])])
+            + i64::from(s[at(b[0], a[1], a[2])])
+            - i64::from(s[at(a[0], a[1], a[2])]);
+        Some(count == 0)
+    }
+    /// `ServerExplosion.getSeenPercent` for an entity box, by its rays.
+    fn seen_percent_rays(&self, center: [f64; 3], min: [f64; 3], max: [f64; 3]) -> f32 {
         let xs = 1.0 / ((max[0] - min[0]) * 2.0 + 1.0);
         let ys = 1.0 / ((max[1] - min[1]) * 2.0 + 1.0);
         let zs = 1.0 / ((max[2] - min[2]) * 2.0 + 1.0);
@@ -1578,7 +1724,9 @@ impl Game<'_> {
     }
     /// `Entity.isInWater` for an entity box: `updateFluidInteraction` over the box.
     pub(super) fn bounds_in_water(&self, bounds: horizon_core::geometry::Aabb) -> bool {
-        self.mob_world_base(&[])
+        // The water question reads blocks and fluids, never teams: the teams pass of `mob_world_base` is an
+        // O(entities) walk, made for every blast, and its answer would not be read.
+        self.mob_world_base_without_teams(&[])
             .fluids(bounds, bounds.max_position().y)
             .in_water
     }

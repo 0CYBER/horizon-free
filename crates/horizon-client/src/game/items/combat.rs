@@ -65,6 +65,20 @@ impl CombatTracker {
         self.last_hurt_by_player = Some((credit, now));
     }
 }
+/// The non-air blocks of a box around one blast centre as a summed table, so whether a smaller box
+/// holds air only is four lookups, not one per block. Built at the third entity box asked about the
+/// same centre; trusted while the stamps of the sections it covers are unchanged.
+#[derive(Default)]
+pub(super) struct AirMemo {
+    pub(super) center: [f64; 3],
+    pub(super) asked: u32,
+    pub(super) built: bool,
+    pub(super) lo: [i32; 3],
+    pub(super) n: [i32; 3],
+    pub(super) stamps: Vec<Option<horizon_client::world::RegionStamp>>,
+    pub(super) sums: Vec<u32>,
+}
+
 #[derive(Default)]
 pub(super) struct CombatTracker {
     /// The arrows and bee stingers stuck in the body.
@@ -186,6 +200,8 @@ pub(super) struct CombatTracker {
     /// `.isInWater`): paintings, item frames and cushions ignore it
     /// (`BlockAttachedEntity.ignoreExplosion`).
     pub(super) explosion_in_water: bool,
+    /// `Game::rays_clear`'s count of the non-air blocks around the blast centre now asked about.
+    pub(super) air_memo: std::cell::RefCell<AirMemo>,
     /// The blast now going off comes from a primed TNT, creeper, wither
     /// skull, wither or TNT minecart, the sources that empty a hive they
     /// destroy (`BeehiveBlock.getDrops`).
