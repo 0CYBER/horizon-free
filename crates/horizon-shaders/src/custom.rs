@@ -108,12 +108,13 @@ const NOT_GIVEN_YET: [&str; 2] = ["currentRenderedItemId", "lightningBoltPositio
 /// The `int` built-ins of Iris 1.11.7's custom uniforms (an int vector for `eyeBrightness`,
 /// `eyeBrightnessSmooth` and the `...PositionInt`s). Our probe packs of #9126 wrote each name
 /// alone into an `int`, a `float` and a `bool` uniform: Iris kept these in `int` and `float`.
-const INT_NAMES: [&str; 21] = [
+const INT_NAMES: [&str; 22] = [
     "bedrockLevel",
     "biome",
     "biome_category",
     "biome_precipitation",
     "blockEntityId",
+    "bossBattle",
     "cameraPositionInt",
     "currentRenderedItemId",
     "eyeBrightness",
@@ -1120,6 +1121,20 @@ mod tests {
                 "`BIOME_OLD` names no biome; it reads -1"
             ]
         );
+    }
+
+    /// `bossBattle` is an `int` built-in (spec 5.2): a custom uniform reading it keeps its
+    /// value in `int` and `float`, instead of reading 0 as an unknown name.
+    #[test]
+    fn boss_battle_is_an_int_built_in_for_custom_uniforms() {
+        let mut c = custom(
+            "uniform.int.a = bossBattle\n\
+             uniform.float.b = bossBattle + 0.5\n",
+        );
+        let v = c.eval(0.016, &|n| (n == "bossBattle").then(|| Val::scalar(3.0)));
+        assert!(c.notes.is_empty(), "{:?}", c.notes);
+        let x: Vec<f64> = v.iter().map(|v| v.v[0]).collect();
+        assert_eq!(x, [3.0, 3.5]);
     }
 
     /// Iris 1.11.7, read back with probe packs of our own in three scenes: with the lower bound

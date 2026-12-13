@@ -819,6 +819,7 @@ impl Game<'_> {
                 Dim::Extra(_) => 2,
             },
             mood: self.ambience.moodiness,
+            boss_battle: self.boss_overlay.boss_battle(),
             still_ticks: self.clock.still().then(|| self.visual_ticks()),
             frame_timing: None,
         }

@@ -170,6 +170,44 @@ impl BossOverlay {
             })
             .collect()
     }
+    /// `bossBattle` (the shader-pack uniform, spec 5.2): 0 no bar shows,
+    /// 1 a custom bar, 2 the Ender Dragon, 3 the Wither, 4 a raid.
+    ///
+    /// A boss packet carries no kind, so a shown bar is told by its vanilla
+    /// signature. The dragon fight's bar is pink and progress-only, with
+    /// boss music and world fog and no darkening (`EnderDragonFight`); the
+    /// wither's is purple and progress-only, darkening the screen, with no
+    /// music or fog (`WitherBoss` — its UUID is never a fixed one: on a
+    /// remote server it is the mob's own bar UUID, here the entity's). The
+    /// dragon's published UUID (the game's `stable_uuid` for
+    /// `minecraft:ender_dragon`) with its name's translation key also counts
+    /// as the dragon, whatever a server did to its style.
+    ///
+    /// A raid (`Raid.raidEvent`: red, notched in tens, no screen flags) is
+    /// only counted with a raid translation key on its name. Red and
+    /// notched_10 are `/bossbar` colours and styles any custom bar can
+    /// borrow, and a custom bar's literal text can say "Raid" too; neither
+    /// makes it the raid bar the game is showing.
+    ///
+    /// The spec gives one int while several bars can show at once, so a
+    /// specific fight outranks a generic bar: dragon over wither over raid
+    /// over custom.
+    pub fn boss_battle(&self) -> i32 {
+        fn rank(kind: i32) -> i32 {
+            match kind {
+                2 => 4,
+                3 => 3,
+                4 => 2,
+                1 => 1,
+                _ => 0,
+            }
+        }
+        self.events
+            .iter()
+            .map(battle_kind)
+            .max_by_key(|&kind| rank(kind))
+            .unwrap_or(0)
+    }
     /// The bar at `index` of `bars(now)` as `customize_boss_event_progress`
     /// hands it to mods.
     pub fn mod_bar(&self, index: usize, now: u128) -> Option<ModBar> {
@@ -185,6 +223,48 @@ impl BossOverlay {
             create_world_fog: e.fog,
         })
     }
+}
+
+/// A raid bar's name keys (`Raid`'s bar titles): the raid itself (also the
+/// root of its raiders-remaining line), its victory and its defeat.
+fn raid_key(key: Option<&str>) -> bool {
+    matches!(
+        key,
+        Some(
+            "event.minecraft.raid"
+                | "event.minecraft.raid.raiders_remaining"
+                | "event.minecraft.raid.victory.full"
+                | "event.minecraft.raid.defeat.full"
+        )
+    )
+}
+
+/// Which `bossBattle` code one shown bar is: see [`BossOverlay::boss_battle`].
+/// Colours and overlays are the packet ordinals: pink 0, red 2, purple 5;
+/// progress 0, notched_10 2.
+fn battle_kind(e: &Event) -> i32 {
+    let key = e.name.translation_key();
+    let dragon_key = key == Some("entity.minecraft.ender_dragon");
+    let wither_key = key == Some("entity.minecraft.wither");
+    let raid = raid_key(key);
+    // The dragon fight's own bar, published under the game's stable UUID for
+    // `minecraft:ender_dragon` (bossbars.rs), with the dragon's name key.
+    if dragon_key && e.id == crate::bossbar::stable_uuid("minecraft:ender_dragon") {
+        return 2;
+    }
+    // The vanilla signatures. A custom-named dragon or wither keeps its
+    // bar's colours and flags, so the key is not required of them: a bar
+    // borrowed through `/bossbar` cannot set music, fog or darkening.
+    if e.color == 0 && e.overlay == 0 && !e.darken && e.music && e.fog && !wither_key && !raid {
+        return 2;
+    }
+    if e.color == 5 && e.overlay == 0 && e.darken && !e.music && !e.fog && !dragon_key && !raid {
+        return 3;
+    }
+    if raid && e.color == 2 && e.overlay == 2 && !e.darken && !e.music && !e.fog {
+        return 4;
+    }
+    1
 }
 
 #[cfg(test)]
@@ -266,5 +346,191 @@ mod tests {
             0,
         );
         assert!(!overlay.should_create_world_fog());
+    }
+
+    fn bar(
+        id: u128,
+        name: Tag,
+        color: i32,
+        overlay: i32,
+        darken: bool,
+        music: bool,
+        fog: bool,
+    ) -> BossEvent {
+        BossEvent {
+            id,
+            action: BossAction::Add {
+                name,
+                progress: 1.0,
+                color,
+                overlay,
+                darken,
+                music,
+                fog,
+            },
+        }
+    }
+
+    fn translate(key: &str) -> Tag {
+        Tag::compound([("translate", Tag::String(key.into()))])
+    }
+
+    fn shown(events: &[BossEvent]) -> i32 {
+        let mut overlay = BossOverlay::default();
+        for event in events {
+            overlay.apply(event, 0);
+        }
+        overlay.boss_battle()
+    }
+
+    /// The `bossBattle` codes (spec 5.2) for the bars vanilla shows: none,
+    /// custom, the dragon (pink, progress, music and fog), the wither
+    /// (purple, progress, darkening) and a raid (red, notched_10, plain).
+    #[test]
+    fn boss_battle_tells_the_shown_bars_apart() {
+        assert_eq!(shown(&[]), 0);
+        // A plain custom bar.
+        assert_eq!(
+            shown(&[bar(
+                1,
+                Tag::String("Custom".into()),
+                6,
+                0,
+                false,
+                false,
+                false
+            )]),
+            1
+        );
+        assert_eq!(
+            shown(&[bar(
+                2,
+                translate("entity.minecraft.ender_dragon"),
+                0,
+                0,
+                false,
+                true,
+                true
+            )]),
+            2
+        );
+        assert_eq!(
+            shown(&[bar(
+                3,
+                translate("entity.minecraft.wither"),
+                5,
+                0,
+                true,
+                false,
+                false
+            )]),
+            3
+        );
+        assert_eq!(
+            shown(&[bar(
+                4,
+                translate("event.minecraft.raid.victory.full"),
+                2,
+                2,
+                false,
+                false,
+                false
+            )]),
+            4
+        );
+    }
+
+    /// Red and notched_10 with raid-like literal text is a custom bar that
+    /// borrowed the raid's look, not the raid: only a raid translation key
+    /// on the name counts.
+    #[test]
+    fn a_raid_lookalike_custom_bar_reads_as_custom() {
+        for name in [
+            Tag::String("Raid - Victory".into()),
+            Tag::String("event.minecraft.raid".into()),
+        ] {
+            assert_eq!(
+                shown(&[bar(1, name, 2, 2, false, false, false)]),
+                1,
+                "a literal raid name is not the raid bar"
+            );
+        }
+        // The raiders-remaining title keeps the raid key at its root.
+        let remaining = Tag::compound([
+            ("translate", Tag::String("event.minecraft.raid".into())),
+            (
+                "extra",
+                Tag::List(vec![
+                    Tag::String(" - ".into()),
+                    translate("event.minecraft.raid.raiders_remaining"),
+                ]),
+            ),
+        ]);
+        assert_eq!(shown(&[bar(1, remaining, 2, 2, false, false, false)]), 4);
+    }
+
+    /// A custom-named dragon or wither (a remote server's bar, with no fixed
+    /// UUID for the wither) keeps its signature; the game's own dragon bar
+    /// also counts by its stable UUID with the dragon's key.
+    #[test]
+    fn custom_named_bosses_keep_their_signature() {
+        assert_eq!(
+            shown(&[bar(91, Tag::String("Bob".into()), 0, 0, false, true, true)]),
+            2
+        );
+        assert_eq!(
+            shown(&[bar(92, Tag::String("Bob".into()), 5, 0, true, false, false)]),
+            3
+        );
+        assert_eq!(
+            shown(&[bar(
+                crate::bossbar::stable_uuid("minecraft:ender_dragon"),
+                translate("entity.minecraft.ender_dragon"),
+                6,
+                3,
+                false,
+                false,
+                false
+            )]),
+            2
+        );
+    }
+
+    /// Several bars at once give one int: a specific fight beats a custom
+    /// bar, and the dragon beats the wither beats a raid.
+    #[test]
+    fn a_specific_fight_beats_a_custom_bar() {
+        let custom = bar(1, Tag::String("Custom".into()), 6, 0, false, false, false);
+        let raid = bar(
+            2,
+            translate("event.minecraft.raid"),
+            2,
+            2,
+            false,
+            false,
+            false,
+        );
+        let wither = bar(
+            3,
+            translate("entity.minecraft.wither"),
+            5,
+            0,
+            true,
+            false,
+            false,
+        );
+        let dragon = bar(
+            4,
+            translate("entity.minecraft.ender_dragon"),
+            0,
+            0,
+            false,
+            true,
+            true,
+        );
+        assert_eq!(shown(&[custom.clone(), raid.clone()]), 4);
+        assert_eq!(shown(&[raid, wither.clone()]), 3);
+        assert_eq!(shown(&[wither, dragon.clone()]), 2);
+        assert_eq!(shown(&[custom, dragon]), 2);
     }
 }

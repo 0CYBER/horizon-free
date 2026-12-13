@@ -93,6 +93,9 @@ pub struct PackInputs {
     /// The player's cave mood, 0..1 (`BiomeAmbientSoundsHandler`'s moodiness):
     /// `playerMood` and `constantMood`.
     pub mood: f32,
+    /// `bossBattle`: which boss bar shows, 0 none, 1 custom, 2 the Ender Dragon,
+    /// 3 the Wither, 4 a raid.
+    pub boss_battle: i32,
     /// Under `HORIZON_STILL`, the world's ticks: the pack's clock (`frameTimeCounter`,
     /// `frameCounter`) instead of the wall clock and the frames drawn, and smoothed values
     /// (`wetness`, `eyeBrightnessSmooth`, `centerDepthSmooth`) at their targets.
@@ -417,6 +420,7 @@ pub const NAMES: &[&str] = &[
     "horizonWaterPatch31",
     "isElytraFlying",
     "cloudHeight",
+    "bossBattle",
 ];
 
 /// What programs that draw the game's geometry (gbuffers, shadow) read as `fogMode`,
@@ -1066,6 +1070,7 @@ impl FrameUniforms {
                 "heldBlockLightValue2" => Value::i(&[inputs.held_light[1]]),
                 "isElytraFlying" => Value::i(&[inputs.elytra_flying as i32]),
                 "cloudHeight" => Value::f(&[inputs.cloud_height]),
+                "bossBattle" => Value::i(&[inputs.boss_battle]),
                 "cloudTime" => Value::f(&[inputs.cloud_time]),
                 "ambientLight" => Value::f(&[inputs.ambient_light]),
                 // Iris 1.11.7 gave both the same value in every scene measured.
@@ -1423,7 +1428,7 @@ mod tests {
 
     #[test]
     fn elytra_and_cloud_height_uniforms_are_written() {
-        assert!(NAMES.ends_with(&["isElytraFlying", "cloudHeight"]));
+        assert!(NAMES.ends_with(&["isElytraFlying", "cloudHeight", "bossBattle"]));
         let mut out = vec![0u8; 16];
         Value::i(&[1]).write("bool", &mut out, 0);
         assert_eq!(i32::from_ne_bytes(out[0..4].try_into().unwrap()), 1);
@@ -1946,6 +1951,35 @@ pub(super) mod initial_history_tests {
         assert!((float(&u, "cloudTime")[0] - 157.98).abs() < 1e-3);
         // A trip across the 256-cell texture takes 256 * 400 ticks, then starts again.
         assert_eq!(crate::clouds::drift(256 * 400 + 3, 0.25, 256), 3.25);
+    }
+
+    /// `bossBattle` (spec 5.2) reaches the pack as the `int` the game classified, and a
+    /// custom uniform reading it resolves instead of reading 0 as an unknown name.
+    #[test]
+    fn boss_battle_is_the_games_int_and_resolves_in_custom_uniforms() {
+        let hud = HudBatch::scratch([800, 450]);
+        let f = frame(&hud);
+        let mut u = FrameUniforms::default();
+        let input = PackInputs {
+            boss_battle: 3,
+            ..Default::default()
+        };
+        u.update(&f, &input, [800, 450]);
+        assert_eq!(int(&u, index("bossBattle").unwrap()), 3);
+        assert!(Value::i(&[3]).read_as("bossBattle", "int"));
+        assert!(!Value::i(&[3]).read_as("bossBattle", "float"));
+        assert_eq!(zero("bossBattle").map(|v| v.n), Some(1));
+        let properties = horizon_shaders::Properties::parse(
+            "uniform.int.battle = bossBattle\n",
+            &horizon_shaders::Macros::standard(),
+        );
+        let mut custom = horizon_shaders::Custom::parse(&properties);
+        u.eval_custom(&mut custom);
+        assert!(custom.notes.is_empty(), "{:?}", custom.notes);
+        match u.values[NAMES.len()] {
+            Value::F(v) => assert_eq!(v[0], 3.0, "the custom uniform after the frame's"),
+            other => panic!("the custom uniform reads {other:?}"),
+        }
     }
 
     #[test]
