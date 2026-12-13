@@ -1,11 +1,11 @@
 //! Fire and lava over an in-memory level, answered by `TestLevel` as a mod's block parts would
 //! answer `fire_odds`, `is_fire_source`, `ignited_by_lava` and `on_caught_fire`. Needs the
-//! prepared client resources (skipped when absent), as `tests` does.
+//! prepared client resources, as `tests` does, and panics naming them when absent.
 use super::tests::{World, fixture};
 use super::*;
 
-fn world() -> Option<World<'static>> {
-    fixture().map(World::new)
+fn world() -> World<'static> {
+    World::new(fixture())
 }
 
 fn is_fire(w: &World, at: BlockPos) -> bool {
@@ -13,8 +13,9 @@ fn is_fire(w: &World, at: BlockPos) -> bool {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_level_can_answer_how_a_block_burns() {
-    let Some(mut w) = world() else { return };
+    let mut w = world();
     w.floor(0, 10, "stone");
     let glass = w.id("glass", &[]);
     let planks = w.id("oak_planks", &[]);
@@ -77,8 +78,9 @@ fn a_level_can_answer_how_a_block_burns() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_level_can_answer_fire_odds_for_one_face() {
-    let Some(mut w) = world() else { return };
+    let mut w = world();
     let (glass, fire) = (w.id("glass", &[]), w.id("fire", &[]));
     // The glass ignites from its top only.
     w.level
@@ -105,8 +107,9 @@ fn a_level_can_answer_fire_odds_for_one_face() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_level_can_answer_what_keeps_a_fire_burning() {
-    let Some(mut w) = world() else { return };
+    let mut w = world();
     let (stone, netherrack) = (w.id("stone", &[]), w.id("netherrack", &[]));
     let (on_stone, on_netherrack) = (BlockPos::new(0, 1, 0), BlockPos::new(8, 1, 0));
     let light = |w: &mut World, at: BlockPos, ground: BlockStateId| {
@@ -135,8 +138,9 @@ fn a_level_can_answer_what_keeps_a_fire_burning() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_level_can_answer_what_lava_sets_alight() {
-    let Some(mut w) = world() else { return };
+    let mut w = world();
     let lava = w.id("lava", &[]);
     // Lava ringed at its own level by `ring`, with air above, random-ticked
     // under the fixed seed: lava lights the air over the ring (whose top faces
@@ -202,8 +206,9 @@ fn burn_east(w: &mut World, fire: BlockPos, block: BlockStateId) -> BlockPos {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_level_hears_each_block_fire_burns() {
-    let Some(mut w) = world() else { return };
+    let mut w = world();
     let (wool, tnt) = (w.id("white_wool", &[]), w.id("tnt", &[]));
     // What the level heard for `at`: the old state, the face and the level events before it.
     let heard = |w: &World, at: BlockPos| {
@@ -248,8 +253,9 @@ fn a_level_hears_each_block_fire_burns() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn lava_queries_exact_positions_and_faces_in_both_random_tick_branches() {
-    let Some(mut w) = world() else { return };
+    let mut w = world();
     let at = BlockPos::new(4, 8, 4);
     let air = w.id("air", &[]);
     // Seed 0 selects the lower branch: three draws at (0,0), (1,1), (1,1).

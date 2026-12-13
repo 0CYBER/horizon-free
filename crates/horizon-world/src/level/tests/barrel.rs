@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[ignore = "daily"]
 fn a_barrel_recount_with_openers_left_on_both_sides_changes_nothing() {
     use horizon_core::ticks::TickPriority;
     let mut w = world!();

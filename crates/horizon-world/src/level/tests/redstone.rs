@@ -5,6 +5,7 @@ use super::*;
 /// with `attached &= receiverPos > 1`: hooks attach from two to forty-one blocks
 /// apart, and never when side by side or forty-two apart.
 #[test]
+#[ignore = "daily"]
 fn tripwire_hooks_attach_from_two_to_forty_one_blocks_apart() {
     for (distance, attached) in [(1, false), (2, true), (3, true), (41, true), (42, false)] {
         let mut w = world!();
@@ -64,6 +65,7 @@ fn tripwire_hooks_attach_from_two_to_forty_one_blocks_apart() {
 /// (`getSignal` answers 15 only for the observer's facing); one at its front or
 /// beside it never is.
 #[test]
+#[ignore = "daily"]
 fn an_observer_pulses_from_two_to_four_ticks_after_its_faced_side_changes() {
     let mut w = world!();
     let (observer, stone, lamp) = (
@@ -116,6 +118,7 @@ fn an_observer_pulses_from_two_to_four_ticks_after_its_faced_side_changes() {
 /// `ObserverBlock.updateShape` reacts only when the direction to the changed
 /// neighbour is its `FACING`: a change on any other side starts no pulse.
 #[test]
+#[ignore = "daily"]
 fn an_observer_ignores_changes_on_the_sides_it_does_not_face() {
     for (side, offset) in [
         ("behind", (-1, 0, 0)),
@@ -141,6 +144,7 @@ fn an_observer_ignores_changes_on_the_sides_it_does_not_face() {
 /// one 30, bamboo and cherry included. A button that is already pressed answers a
 /// second click with nothing: the timer is not extended.
 #[test]
+#[ignore = "daily"]
 fn buttons_stay_pressed_for_their_own_ticks_and_a_second_click_does_not_extend_it() {
     for (name, stays) in [
         ("stone_button", 20),
@@ -231,6 +235,7 @@ fn switch_on(w: &mut World, lever: BlockPos) {
 /// with one difference: equal inputs turn a COMPARE comparator on and a SUBTRACT
 /// one off. Read from the wire in front of it, which takes the output as its own power.
 #[test]
+#[ignore = "daily"]
 fn a_comparator_compares_and_subtracts_by_vanillas_rules() {
     // (input, side, mode, the output signal, the comparator's `powered`)
     let cases = [
@@ -289,6 +294,7 @@ fn a_comparator_compares_and_subtracts_by_vanillas_rules() {
 /// light alternates on every power-up: on, stays on through the power-down, off, stays
 /// off through the next, on again. Every oxidation and waxed variant does the same.
 #[test]
+#[ignore = "daily"]
 fn a_copper_bulb_flips_its_light_only_when_it_becomes_powered() {
     for name in [
         "copper_bulb",
@@ -342,6 +348,7 @@ fn a_copper_bulb_flips_its_light_only_when_it_becomes_powered() {
 /// one face and 13 on another, because `frac` of 6.6 and of 5.6 are not the same
 /// double.
 #[test]
+#[ignore = "daily"]
 fn a_target_block_gives_vanillas_strength_for_where_a_projectile_hit() {
     let hits: [([i32; 3], [f64; 3], i32); 51] = [
         ([0, 1, 0], [3.5, 6.0, 7.5], 15),
@@ -420,6 +427,7 @@ fn a_target_block_gives_vanillas_strength_for_where_a_projectile_hit() {
 /// the output is held changes nothing (`hasScheduledTick`), the new strength
 /// included.
 #[test]
+#[ignore = "daily"]
 fn a_target_block_holds_its_output_for_20_ticks_for_an_arrow_and_8_otherwise() {
     let centre = [3.5, 6.0, 7.5];
     let edge = [3.99, 6.0, 7.5];
@@ -480,6 +488,7 @@ fn torch_cycle(w: &mut World, lever: BlockPos, wait: u32) {
 /// (`RESTART_DELAY`) lights it once the toggles have aged. Seven quick cycles leave
 /// it working; eight slow ones, each longer than the window allows, never burn it.
 #[test]
+#[ignore = "daily"]
 fn a_torch_toggled_eight_times_in_sixty_ticks_burns_out_and_relights_after_160() {
     let build = |w: &mut World| -> (BlockPos, BlockPos) {
         let stone = w.id("stone", &[]);
@@ -547,6 +556,7 @@ fn a_torch_toggled_eight_times_in_sixty_ticks_burns_out_and_relights_after_160()
 /// unpowered one does not, and neither does a redstone block, which does feed a
 /// comparator's side input.
 #[test]
+#[ignore = "daily"]
 fn a_repeater_is_locked_only_by_a_powered_diode_pointing_into_its_side() {
     // (what stands beside the repeater, is it fed, is the repeater locked). The
     // repeater is at z = 0 and the diode at z = 1; a diode faces the side it reads
@@ -598,6 +608,7 @@ fn a_repeater_is_locked_only_by_a_powered_diode_pointing_into_its_side() {
 /// either direction, and not from the ninth. A redstone block beside the rail at
 /// x = 0 powers the rails from x = -8 to x = 8.
 #[test]
+#[ignore = "daily"]
 fn a_powered_rail_passes_power_eight_rails_along_in_both_directions() {
     let mut w = world!();
     w.floor(0, 14, "stone");
@@ -632,6 +643,7 @@ fn a_powered_rail_passes_power_eight_rails_along_in_both_directions() {
 /// only on a tick scheduled four ticks after the power goes: lit through the third
 /// tick, dark at the fourth. Power that comes back in time cancels it.
 #[test]
+#[ignore = "daily"]
 fn a_redstone_lamp_lights_at_once_and_goes_dark_exactly_four_ticks_after_its_power() {
     let mut w = world!();
     let (lamp, power, air) = (
@@ -672,6 +684,7 @@ fn a_redstone_lamp_lights_at_once_and_goes_dark_exactly_four_ticks_after_its_pow
 /// any of the hopper's six sides switches it off at once, and removing the power
 /// switches it back on. Unlike a piston, power diagonally above does nothing.
 #[test]
+#[ignore = "daily"]
 fn a_hopper_is_disabled_by_power_on_any_of_its_six_sides_and_nothing_else() {
     let sides: [((i32, i32, i32), bool, &str); 8] = [
         ((0, 1, 0), false, "above"),
@@ -727,6 +740,7 @@ fn a_hopper_is_disabled_by_power_on_any_of_its_six_sides_and_nothing_else() {
 /// `updateShape`: the half that has the power beside it runs the check, the other
 /// only copies. Wooden, iron and bamboo doors alike.
 #[test]
+#[ignore = "daily"]
 fn a_door_opens_with_power_beside_either_half_and_closes_without_it() {
     for name in ["oak_door", "iron_door", "bamboo_door"] {
         for (powered_half, source) in [("upper", (1, 6, 0)), ("lower", (1, 5, 0))] {
@@ -773,6 +787,7 @@ fn a_door_opens_with_power_beside_either_half_and_closes_without_it() {
 /// stands beside the lower half (written raw, so nothing was told), a block is then
 /// placed beside the upper half, and the upper half, asked alone, opens.
 #[test]
+#[ignore = "daily"]
 fn a_door_half_also_reads_the_power_beside_its_other_half() {
     for (asked, other, source, poke, what) in [
         (
@@ -834,6 +849,7 @@ fn a_door_half_also_reads_the_power_beside_its_other_half() {
 /// `TrapDoorBlock` and `FenceGateBlock` take `POWERED` and `OPEN` from
 /// `hasNeighborSignal` of their own position, and give both up with it.
 #[test]
+#[ignore = "daily"]
 fn trapdoors_and_fence_gates_open_with_power_beside_them() {
     let blocks: [(&str, &[(&str, &str)]); 4] = [
         ("oak_trapdoor", &[("facing", "north"), ("half", "bottom")]),
@@ -867,6 +883,7 @@ fn trapdoors_and_fence_gates_open_with_power_beside_them() {
 /// stands east of the wire and is placed after it, so the wire takes the connection
 /// from the shape update, as in play.
 #[test]
+#[ignore = "daily"]
 fn redstone_wire_connects_to_each_neighbour_by_that_blocks_own_rule() {
     let neighbours: [(&str, &[(&str, &str)], bool); 12] = [
         ("repeater", &[("facing", "east")], true),
@@ -906,6 +923,7 @@ fn redstone_wire_connects_to_each_neighbour_by_that_blocks_own_rule() {
 /// as a cross, so `north` tells a real connection on the east-west axis (none) from
 /// a cut one (side).
 #[test]
+#[ignore = "daily"]
 fn redstone_wire_climbs_and_descends_only_where_nothing_conductive_cuts_it() {
     type Setup = fn(&mut World);
     // (what stands, the wire's east side, whether it has a real connection)
@@ -987,6 +1005,7 @@ fn redstone_wire_climbs_and_descends_only_where_nothing_conductive_cuts_it() {
 /// change is followed by a poke: a block placed and removed beside it, which powers
 /// nothing.
 #[test]
+#[ignore = "daily"]
 fn a_dispenser_and_a_dropper_trigger_on_any_side_and_through_the_block_above() {
     let sources: [((i32, i32, i32), bool, &str); 11] = [
         ((0, 1, 0), true, "above"),
@@ -1058,6 +1077,7 @@ fn a_dispenser_and_a_dropper_trigger_on_any_side_and_through_the_block_above() {
 /// frame's 15 with an eye, a lava cauldron's 3, a water or powder snow cauldron's
 /// level, a respawn anchor's `floor(charges / 4 * 15)` and a lit copper bulb's 15.
 #[test]
+#[ignore = "daily"]
 fn a_comparator_reads_the_output_vanilla_gives_each_state_based_block() {
     type Row = (&'static str, Vec<(&'static str, String)>, i32);
     let mut rows: Vec<Row> = Vec::new();
@@ -1140,6 +1160,7 @@ fn a_comparator_reads_the_output_vanilla_gives_each_state_based_block() {
 /// placed, and each flowing block schedules the next five ticks on, so the water
 /// reaches distance `d` on tick `5 * d`, none sooner, out to its seven blocks.
 #[test]
+#[ignore = "daily"]
 fn water_advances_one_block_every_five_ticks() {
     let mut w = world!();
     w.floor(0, 12, "stone");
@@ -1163,6 +1184,7 @@ fn water_advances_one_block_every_five_ticks() {
 /// `LavaFluid.getDropOff` is 2 outside the Nether (1 in an ultrawarm dimension): lava
 /// loses two levels a block and reaches only three, at levels 2, 4 and 6.
 #[test]
+#[ignore = "daily"]
 fn lava_spreads_three_blocks_on_a_floor_in_the_overworld() {
     let mut w = world!();
     w.floor(0, 12, "stone");
@@ -1191,6 +1213,7 @@ fn lava_spreads_three_blocks_on_a_floor_in_the_overworld() {
 /// stone. Water below a lava source does not harden the source itself
 /// (`LiquidBlock.shouldSpreadLiquid` skips the side below).
 #[test]
+#[ignore = "daily"]
 fn lava_flowing_down_onto_water_makes_stone_and_stays_lava() {
     let mut w = world!();
     w.floor(0, 4, "stone");
@@ -1218,6 +1241,7 @@ fn lava_flowing_down_onto_water_makes_stone_and_stays_lava() {
 /// and the blocks flagged replaceable (grass, vines, dead bushes, snow), and rests on
 /// everything else, torches, carpets, slabs, saplings and cobwebs included.
 #[test]
+#[ignore = "daily"]
 fn sand_falls_through_what_is_free_and_rests_on_what_is_not() {
     let cases: [(&str, &[(&str, &str)], bool); 18] = [
         ("air", &[], true),
@@ -1272,6 +1296,7 @@ fn sand_falls_through_what_is_free_and_rests_on_what_is_not() {
 /// below gives harp, and a block with no instrument is harp too. The pairs are
 /// `Blocks.java`'s `.instrument(...)` registrations.
 #[test]
+#[ignore = "daily"]
 fn a_note_block_takes_its_instrument_from_the_block_below_or_a_head_above() {
     // (the block below, the block above, the instrument)
     let cases: [(&str, &str, &str); 24] = [
@@ -1323,6 +1348,7 @@ fn a_note_block_takes_its_instrument_from_the_block_below_or_a_head_above() {
 /// `NoteBlock.useWithoutItem` cycles NOTE through its 25 values and wraps; `powered`
 /// follows the neighbour signal, on and off.
 #[test]
+#[ignore = "daily"]
 fn a_note_block_cycles_through_25_notes_and_follows_its_power() {
     let mut w = world!();
     let at = BlockPos::new(0, 5, 0);
@@ -1357,6 +1383,7 @@ fn a_note_block_cycles_through_25_notes_and_follows_its_power() {
 /// fence only of its own family (wooden or not, `isSameFence`); and a gate only when
 /// the gate's facing lies across the line (`connectsToDirection`).
 #[test]
+#[ignore = "daily"]
 fn a_fence_connects_by_vanillas_rules() {
     // (the fence, what stands east of it, whether it connects)
     let cases: [(&str, &str, &[(&str, &str)], bool); 18] = [
@@ -1407,6 +1434,7 @@ fn a_fence_connects_by_vanillas_rules() {
 /// The stair under test is placed first, so that each neighbour placed after it
 /// reaches it as a shape update.
 #[test]
+#[ignore = "daily"]
 fn a_stair_takes_its_corner_shape_from_the_stairs_beside_it() {
     // (offset from the subject, block, facing, half)
     type Beside = ((i32, i32), &'static str, &'static str, &'static str);
@@ -1501,6 +1529,7 @@ fn a_stair_takes_its_corner_shape_from_the_stairs_beside_it() {
 /// It spreads one step per scheduled tick (`updateShape` schedules one). A leaf is
 /// removed by a random tick only when `!PERSISTENT && DISTANCE == 7`.
 #[test]
+#[ignore = "daily"]
 fn leaves_count_their_distance_from_a_log_and_decay_only_at_seven() {
     let settle = |w: &mut World, rounds: usize| (0..rounds).for_each(|_| w.tick());
 
@@ -1616,6 +1645,7 @@ fn leaves_count_their_distance_from_a_log_and_decay_only_at_seven() {
 /// touching the rail on a client: a client shows the shape and existence the
 /// server sent, and only the server bends, drops or powers a rail.
 #[test]
+#[ignore = "daily"]
 fn a_client_neither_bends_nor_drops_a_rail_on_its_own() {
     let mut server = world!();
     server.floor(0, 5, "stone");

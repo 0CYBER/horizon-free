@@ -15,8 +15,9 @@ impl Drop for Uninstall<'_> {
 }
 
 #[test]
+#[ignore = "daily"]
 fn the_block_maps_drive_fire_weathering_waxing_and_scraping_until_a_reload_removes_them() {
-    let Some(f) = fixture() else { return };
+    let f = fixture();
     let mut w = World::new(f);
     let b = w.b();
     let _uninstall = Uninstall(b);

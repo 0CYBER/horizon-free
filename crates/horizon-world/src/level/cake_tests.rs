@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[ignore = "daily"]
 fn cake_eligibility_is_asked_only_for_a_bite_and_controls_the_written_state() {
     let mut w = world!();
     let pos = BlockPos::new(0, 1, 0);
@@ -36,6 +37,7 @@ fn cake_eligibility_is_asked_only_for_a_bite_and_controls_the_written_state() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_candle_on_an_uneaten_cake_makes_a_candle_cake() {
     // CakeBlock.useItemOn: any candle on a cake with no bites turns it into the
     // matching unlit candle cake; a bitten cake does not.

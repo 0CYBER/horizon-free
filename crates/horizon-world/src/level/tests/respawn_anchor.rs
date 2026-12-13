@@ -35,6 +35,7 @@ impl World<'_> {
 }
 
 #[test]
+#[ignore = "daily"]
 fn glowstone_charges_a_respawn_anchor_up_to_four() {
     // RespawnAnchorBlock.useItemOn: glowstone on an anchor below 4 charges
     // charges it and the click ends (SUCCESS), so no glowstone is placed (#3034).
@@ -60,6 +61,7 @@ fn glowstone_charges_a_respawn_anchor_up_to_four() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_click_on_your_own_respawn_anchor_does_not_swing() {
     // RespawnAnchorBlock.useWithoutItem: an anchor that is already the
     // player's respawn point answers CONSUME, whose swing source is NONE, so

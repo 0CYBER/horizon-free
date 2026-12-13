@@ -118,10 +118,9 @@ fn push_pair(
 }
 
 #[test]
+#[ignore = "daily"]
 fn vanilla_slime_pulls_the_block_on_top_and_stone_does_not() {
-    let Some(f) = fixture() else {
-        return;
-    };
+    let f = fixture();
     let (slime, stone, air) = (
         state(f, "slime_block"),
         state(f, "stone"),
@@ -133,10 +132,9 @@ fn vanilla_slime_pulls_the_block_on_top_and_stone_does_not() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_sticky_part_block_pulls_its_neighbours_along_with_a_piston() {
-    let Some(f) = fixture() else {
-        return;
-    };
+    let f = fixture();
     // Gold is an ordinary block until a part makes it sticky: then the stone on top moves too.
     let (gold, stone, air) = (
         state(f, "gold_block"),
@@ -150,10 +148,9 @@ fn a_sticky_part_block_pulls_its_neighbours_along_with_a_piston() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_sticky_part_block_lets_go_of_what_can_stick_to_says_no_to() {
-    let Some(f) = fixture() else {
-        return;
-    };
+    let f = fixture();
     // Honey on a sticky gold block moves with it, as two sticky blocks hold on to each other,
     // unless either side refuses: the resolver asks both.
     let (gold, honey, air) = (
@@ -179,10 +176,9 @@ fn a_sticky_part_block_lets_go_of_what_can_stick_to_says_no_to() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_slime_part_block_is_held_apart_from_honey_as_slime_is() {
-    let Some(f) = fixture() else {
-        return;
-    };
+    let f = fixture();
     // Honey on a sticky gold block moves with it, unless a part also says gold is slime.
     let (gold, honey, air) = (
         state(f, "gold_block"),
@@ -207,7 +203,7 @@ fn a_slime_part_block_is_held_apart_from_honey_as_slime_is() {
 #[test]
 #[ignore = "daily"]
 fn refused_adhesion_next_tick_updates_replace_client_replay_before_landing() {
-    let f = fixture().expect("prepared resources");
+    let f = fixture();
     let slime = state(f, "slime_block");
     let stone = state(f, "stone");
     let air = f.behaviours.air();
@@ -329,7 +325,7 @@ fn refused_adhesion_next_tick_updates_replace_client_replay_before_landing() {
 #[test]
 #[ignore = "daily"]
 fn failed_part_retraction_corrects_successful_vanilla_replay() {
-    let f = fixture().expect("prepared resources");
+    let f = fixture();
     let stone = state(f, "stone");
     let air = f.behaviours.air();
     let make = || StickyLevel {

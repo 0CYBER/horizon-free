@@ -84,10 +84,9 @@ fn prop(f: &Fixture, level: &ConnectionLevel, pos: BlockPos, side: &str) -> Stri
 }
 
 #[test]
+#[ignore = "daily"]
 fn the_target_answers_a_connection_before_the_connectors_last_word() {
-    let Some(f) = fixture() else {
-        return;
-    };
+    let f = fixture();
     let b = &f.behaviours;
     let [fence, wall, pane, lantern, stone, soul_lantern] = [
         "oak_fence",

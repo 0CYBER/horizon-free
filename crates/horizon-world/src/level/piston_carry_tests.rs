@@ -148,9 +148,7 @@ impl World {
 }
 macro_rules! carry_world {
     ($carries:expr) => {{
-        let Some(f) = fixture() else {
-            return;
-        };
+        let f = fixture();
         World::new(f, $carries)
     }};
 }
@@ -176,6 +174,7 @@ fn sticky_piston_and_block(w: &mut World) -> BlockStateId {
 }
 
 #[test]
+#[ignore = "daily"]
 fn an_allowed_block_entity_moves_with_its_block_and_back() {
     let mut w = carry_world!(|_| Some(true));
     let block = sticky_piston_and_block(&mut w);
@@ -200,6 +199,7 @@ fn an_allowed_block_entity_moves_with_its_block_and_back() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn without_an_answer_a_block_entity_keeps_the_piston_retracted() {
     let mut w = carry_world!(|_| None);
     let block = sticky_piston_and_block(&mut w);
@@ -214,6 +214,7 @@ fn without_an_answer_a_block_entity_keeps_the_piston_retracted() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_refusal_holds_a_block_at_its_position_only() {
     // The answer is the part's for one position: y 1 refuses, y 2 says nothing.
     let mut w = carry_world!(|pos| (pos.y == 1).then_some(false));
@@ -240,6 +241,7 @@ fn a_refusal_holds_a_block_at_its_position_only() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn replacing_the_moving_block_drops_its_block_entitys_contents_once() {
     let mut w = carry_world!(|_| Some(true));
     sticky_piston_and_block(&mut w);
@@ -264,6 +266,7 @@ fn replacing_the_moving_block_drops_its_block_entitys_contents_once() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn power_lost_mid_extension_leaves_one_block_entity_where_its_block_ends() {
     let mut w = carry_world!(|_| Some(true));
     let block = sticky_piston_and_block(&mut w);
@@ -293,6 +296,7 @@ fn power_lost_mid_extension_leaves_one_block_entity_where_its_block_ends() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_block_stuck_to_slime_takes_its_block_entity_along() {
     let mut w = carry_world!(|_| Some(true));
     let (piston, slime, power) = (
@@ -322,6 +326,7 @@ fn a_block_stuck_to_slime_takes_its_block_entity_along() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_block_stuck_to_honey_takes_its_block_entity_along() {
     let mut w = carry_world!(|_| Some(true));
     let (piston, honey, power) = (

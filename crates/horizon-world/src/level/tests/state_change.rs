@@ -70,10 +70,9 @@ fn state(f: &Fixture, name: &str) -> BlockStateId {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_state_change_is_heard_after_the_neighbours_settled_and_only_when_the_write_held() {
-    let Some(f) = fixture() else {
-        return;
-    };
+    let f = fixture();
     let b = &f.behaviours;
     let registry: &'static BlockRegistry = &f.registry;
     let mut level = StateChangeLevel {
@@ -131,9 +130,7 @@ fn a_state_change_is_heard_after_the_neighbours_settled_and_only_when_the_write_
 #[test]
 #[ignore = "daily"]
 fn a_nested_write_is_heard_after_the_updates_it_queued() {
-    let Some(f) = fixture() else {
-        return;
-    };
+    let f = fixture();
     let b = &f.behaviours;
     let registry: &'static BlockRegistry = &f.registry;
     let mut level = StateChangeLevel {
@@ -170,9 +167,7 @@ fn a_nested_write_is_heard_after_the_updates_it_queued() {
 #[test]
 #[ignore = "daily"]
 fn nested_writes_are_heard_in_the_order_they_were_made() {
-    let Some(f) = fixture() else {
-        return;
-    };
+    let f = fixture();
     let b = &f.behaviours;
     let registry: &'static BlockRegistry = &f.registry;
     let mut level = StateChangeLevel {

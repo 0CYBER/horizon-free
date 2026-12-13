@@ -3,18 +3,10 @@ use super::tests::{Fixture, World, fixture};
 use super::*;
 
 fn tagged_fixture(stone: bool) -> Fixture {
-    // Where the level tests' shared fixture finds them: `HORIZON_RESOURCES`, else the checkout's
-    // prepared resources (the ignored-test shards set neither variable).
-    let root = std::env::var_os("HORIZON_RESOURCES")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/horizon-client")
-                .join(horizon_core::VANILLA_VERSION)
-        });
-    let root = root.as_path();
-    let registry = data::load_registry(root).unwrap();
-    let mut behaviours = Behaviours::load(&registry, root).unwrap();
+    // The shared mandatory prepared-resources boundary, like the level tests' fixture.
+    let root = crate::test_prepared::mandatory_prepared_root("block-behaviours.json");
+    let registry = data::load_registry(&root).unwrap();
+    let mut behaviours = Behaviours::load(&registry, &root).unwrap();
     let mut set = data::BlockSet::default();
     if stone {
         set.insert(behaviours.table.block_by_name("minecraft:stone").unwrap());
@@ -69,7 +61,7 @@ fn custom_and_missing_dimension_infiniburn() {
 #[test]
 #[ignore = "daily"]
 fn refreshed_and_builtin_dimension_infiniburn() {
-    let f = fixture().expect("prepared resources");
+    let f = fixture();
     let mut w = World::new(f);
     let mut custom = DimensionFacts::overworld().clone();
     custom.infiniburn = "#mymod:eternal_flame".into();

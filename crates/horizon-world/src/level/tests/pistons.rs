@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[ignore = "daily"]
 fn pistons_pop_fragile_blocks_and_refuse_obsidian() {
     let mut w = world!();
     w.floor(0, 10, "stone");
@@ -40,6 +41,7 @@ fn pistons_pop_fragile_blocks_and_refuse_obsidian() {
 /// moving, and drops nothing at all once its moving-piston block entity is
 /// gone.
 #[test]
+#[ignore = "daily"]
 fn a_broken_moving_piston_drops_the_block_it_carries() {
     let mut w = world!();
     let moving = w.id("moving_piston", &[("facing", "east"), ("type", "normal")]);
@@ -87,6 +89,7 @@ fn a_broken_moving_piston_drops_the_block_it_carries() {
 /// move is not in flight) is removed by the click, and one that is still moving
 /// keeps its block and passes the click on.
 #[test]
+#[ignore = "daily"]
 fn a_moving_piston_without_a_block_entity_is_removed_by_a_click() {
     let mut w = world!();
     let moving = w.id("moving_piston", &[("facing", "east"), ("type", "normal")]);
@@ -123,6 +126,7 @@ fn a_moving_piston_without_a_block_entity_is_removed_by_a_click() {
 /// `MovingPistonBlock.destroy`: a moving piston a player breaks takes the
 /// extended piston base behind it with it; an unextended base stays.
 #[test]
+#[ignore = "daily"]
 fn breaking_a_moving_piston_removes_its_extended_base() {
     let mut w = world!();
     let moving = w.id("moving_piston", &[("facing", "east"), ("type", "normal")]);
@@ -167,6 +171,7 @@ fn breaking_a_moving_piston_removes_its_extended_base() {
 /// extended base, is `ServerPlayerGameMode.destroyBlock`'s alone. `/setblock`,
 /// `/fill` and `Level.destroyBlock` over the head leave a headless piston.
 #[test]
+#[ignore = "daily"]
 fn replacing_a_moving_piston_leaves_its_extended_base() {
     let mut w = world!();
     let moving = w.id("moving_piston", &[("facing", "east"), ("type", "normal")]);
@@ -195,6 +200,7 @@ fn replacing_a_moving_piston_leaves_its_extended_base() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn replacing_moving_piston_skips_the_same_effects_with_or_without_flag() {
     let mut w = world!();
     let moving = w.id("moving_piston", &[("facing", "east"), ("type", "normal")]);
@@ -244,6 +250,7 @@ fn settle(w: &mut World) {
 /// than 12 blocks: a line of twelve moves, and a thirteenth makes the whole
 /// push fail (the piston stays retracted), not move twelve of them.
 #[test]
+#[ignore = "daily"]
 fn a_piston_moves_twelve_blocks_and_refuses_a_thirteenth() {
     for (count, moves) in [(11, true), (12, true), (13, false)] {
         let mut w = world!();
@@ -292,6 +299,7 @@ fn a_piston_moves_twelve_blocks_and_refuses_a_thirteenth() {
 /// Built in open air: a slime block on stone drags the floor too, which is
 /// vanilla's as well but would make the check about something else.
 #[test]
+#[ignore = "daily"]
 fn slime_and_honey_each_drag_their_own_kind_and_never_each_other() {
     // (the block the piston faces, the block at its side, is the side one dragged)
     for (front, side, dragged) in [
@@ -335,6 +343,7 @@ fn slime_and_honey_each_drag_their_own_kind_and_never_each_other() {
 /// connectionDirection`, so a slime block beside it cannot drag it sideways,
 /// where it drags an ordinary block.
 #[test]
+#[ignore = "daily"]
 fn glazed_terracotta_is_pushed_in_line_but_never_dragged_sideways() {
     let mut w = world!();
     let slime = w.id("slime_block", &[]);
@@ -383,6 +392,7 @@ fn glazed_terracotta_is_pushed_in_line_but_never_dragged_sideways() {
 /// that retraction updates the pusher, which then pushes it: also vanilla, and
 /// not what is being checked.
 #[test]
+#[ignore = "daily"]
 fn a_piston_pushes_a_retracted_piston_and_refuses_an_extended_one() {
     for kind in ["piston", "sticky_piston"] {
         for (extended, held_by_power, moves) in [("false", false, true), ("true", true, false)] {
@@ -420,6 +430,7 @@ fn a_piston_pushes_a_retracted_piston_and_refuses_an_extended_one() {
 /// block entity is never pushed, whatever its push reaction, so the piston
 /// facing one does not extend at all.
 #[test]
+#[ignore = "daily"]
 fn a_piston_refuses_blocks_that_have_a_block_entity() {
     let blocks: [(&str, &[(&str, &str)]); 4] = [
         ("chest", &[("facing", "north"), ("type", "single")]),
@@ -456,6 +467,7 @@ fn a_piston_refuses_blocks_that_have_a_block_entity() {
 /// connectivity is a quirk and not a power source). Each case places the source and
 /// then pokes the piston with a block beside it, which powers nothing.
 #[test]
+#[ignore = "daily"]
 fn a_piston_is_powered_by_its_neighbours_except_the_front_and_by_quasi_connectivity() {
     // (where the redstone block stands relative to the piston, does it extend)
     let sources: [((i32, i32, i32), bool, &str); 12] = [
@@ -517,6 +529,7 @@ fn a_piston_is_powered_by_its_neighbours_except_the_front_and_by_quasi_connectiv
 /// The second piston stands in a chunk the level holds back, so its event is
 /// rescheduled instead of run and the queue can be read.
 #[test]
+#[ignore = "daily"]
 fn a_piston_dropping_its_signal_inside_a_block_event_asks_for_event_two() {
     struct Held<'a> {
         inner: &'a mut TestLevel,
@@ -622,6 +635,7 @@ fn a_piston_dropping_its_signal_inside_a_block_event_asks_for_event_two() {
 /// in tick order), so the pushed block it looks at has not been ticked at the
 /// current game time: only `isHandlingTick` can still answer.
 #[test]
+#[ignore = "daily"]
 fn a_piston_dropping_its_signal_in_the_block_entity_pass_asks_for_event_one() {
     let mut w = world!();
     // The block entity: a moving piston a full step out, so its tick places the
@@ -710,6 +724,7 @@ fn a_piston_dropping_its_signal_in_the_block_entity_pass_asks_for_event_one() {
 /// build limit, where `isPushable` fails on the Y bound. A piston at Y=318
 /// facing up must break a torch at Y=319 and extend.
 #[test]
+#[ignore = "daily"]
 fn a_piston_pops_a_fragile_block_at_the_build_limit() {
     let mut w = world!();
     let piston = w.id("piston", &[("facing", "up")]);
@@ -734,6 +749,7 @@ fn a_piston_pops_a_fragile_block_at_the_build_limit() {
 /// A piston's extension reports the destroyed block and the extended base;
 /// its retraction reports the moving piston it becomes.
 #[test]
+#[ignore = "daily"]
 fn a_piston_reports_the_states_it_affects() {
     let mut w = world!();
     let at = BlockPos::new(0, 1, 0);

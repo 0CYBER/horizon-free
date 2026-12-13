@@ -88,8 +88,9 @@ fn level(b: &'static Behaviours) -> (Growth, Ticks) {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_soils_fertile_answer_sets_the_crops_growth_speed() {
-    let Some(f) = fixture() else { return };
+    let f = fixture();
     let b = &f.behaviours;
     let state = |name: &str| f.registry.default_state(name).unwrap();
     let farmland = |moisture: i32| {
@@ -149,8 +150,9 @@ fn a_soils_fertile_answer_sets_the_crops_growth_speed() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_farmlands_hydrated_answer_picks_the_fluids_that_water_it() {
-    let Some(f) = fixture() else { return };
+    let f = fixture();
     let b = &f.behaviours;
     let state = |name: &str| f.registry.default_state(name).unwrap();
     let farmland = |moisture: i32| {

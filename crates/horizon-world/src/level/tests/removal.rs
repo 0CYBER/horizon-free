@@ -42,7 +42,7 @@ impl LevelAccess for RemovalLevel {
 #[test]
 #[ignore = "daily"]
 fn removal_writes_chosen_state_or_vanilla_and_reports_original_arguments() {
-    let f = fixture().expect("prepared resources for removal contract test");
+    let f = fixture();
     let stone = f.registry.default_state("minecraft:stone").unwrap();
     let dirt = f.registry.default_state("minecraft:dirt").unwrap();
     let water = f.registry.default_state("minecraft:water").unwrap();

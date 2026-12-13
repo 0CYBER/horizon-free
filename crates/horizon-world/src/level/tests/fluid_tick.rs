@@ -2,6 +2,7 @@
 use super::*;
 
 #[test]
+#[ignore = "daily"]
 fn water_spreads_on_a_floor() {
     let mut w = world!();
     w.floor(0, 10, "stone");
@@ -25,6 +26,7 @@ fn water_spreads_on_a_floor() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn refused_fluid_tick_leaves_the_water_alone() {
     let mut w = world!();
     w.floor(0, 10, "stone");
@@ -46,6 +48,7 @@ fn refused_fluid_tick_leaves_the_water_alone() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn refused_non_source_tick_keeps_exact_state_and_schedules_nothing() {
     let mut w = world!();
     let pos = BlockPos::new(0, 1, 0);
@@ -61,6 +64,7 @@ fn refused_non_source_tick_keeps_exact_state_and_schedules_nothing() {
 
 /// An off mod's water (#18519): its fluid tick hook is still asked, and the water keeps still.
 #[test]
+#[ignore = "daily"]
 fn a_suppressed_fluid_tick_still_asks_its_hook() {
     let mut w = world!();
     let pos = BlockPos::new(0, 1, 0);

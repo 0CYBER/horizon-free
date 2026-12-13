@@ -12,8 +12,9 @@ const NEIGHBOURS: [(i32, i32, i32, Direction); 6] = [
 ];
 
 #[test]
+#[ignore = "daily"]
 fn survival_shape_and_spread_ask_the_neighbours_position_and_inward_face() {
-    let Some(f) = fixture() else { return };
+    let f = fixture();
     let mut w = World::new(f);
     let at = BlockPos::new(4, 8, 4);
     let glass = w.id("glass", &[]);
@@ -58,8 +59,9 @@ fn survival_shape_and_spread_ask_the_neighbours_position_and_inward_face() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn each_burn_roll_asks_its_target_and_notifies_before_replacement() {
-    let Some(f) = fixture() else { return };
+    let f = fixture();
     let mut w = World::new(f);
     let at = BlockPos::new(4, 8, 4);
     let glass = w.id("glass", &[]);
@@ -83,8 +85,9 @@ fn each_burn_roll_asks_its_target_and_notifies_before_replacement() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn odds_boundaries_and_maximum_spread_speed_do_not_overflow() {
-    let Some(f) = fixture() else { return };
+    let f = fixture();
     let mut w = World::new(f);
     let at = BlockPos::new(4, 8, 4);
     let glass = w.id("glass", &[]);
@@ -114,8 +117,9 @@ fn odds_boundaries_and_maximum_spread_speed_do_not_overflow() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn age_fifteen_rechecks_below_at_its_top_face() {
-    let Some(f) = fixture() else { return };
+    let f = fixture();
     let mut w = World::new(f);
     let at = BlockPos::new(4, 8, 4);
     let glass = w.id("glass", &[]);

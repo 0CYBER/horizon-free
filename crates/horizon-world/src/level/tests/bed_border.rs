@@ -9,6 +9,7 @@ use horizon_core::geometry::border::BorderGeometry;
 /// the foot at (0, 1, 0), the head would land on z = 1, so nothing places.
 /// A size 4 border holds z = 1 and the same click places both halves.
 #[test]
+#[ignore = "daily"]
 fn a_bed_whose_head_is_outside_the_world_border_is_refused() {
     let mut w = world!();
     w.floor(0, 4, "stone");
