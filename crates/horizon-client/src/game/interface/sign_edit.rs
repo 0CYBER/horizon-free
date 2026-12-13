@@ -576,6 +576,20 @@ impl Game<'_> {
     /// than 4 blocks beyond the block interaction range
     /// (`SignBlockEntity.playerIsTooFarAwayToEdit`).
     pub(super) fn tick_sign_editor(&mut self) {
+        // A control `signedit` whose editor never arrived (refused, or the
+        // connection dropped): answer its caller with an error instead of
+        // leaving it waiting.
+        if self
+            .pending_sign_edit
+            .as_ref()
+            .is_some_and(|(_, _, since)| since.elapsed() > std::time::Duration::from_secs(15))
+            && let Some((_, reply, _)) = self.pending_sign_edit.take()
+        {
+            let _ = reply.send(
+                serde_json::json!({ "error": "the server did not open the sign editor" })
+                    .to_string(),
+            );
+        }
         let Some(edit) = &self.sign_edit else {
             return;
         };
@@ -727,6 +741,16 @@ impl Game<'_> {
             Some(BlockEntity::Sign(_))
         ) {
             self.open_sign_editor(key, p.front);
+            // A control `signedit` asked for this opening: its caller has
+            // been waiting for the editor to exist before typing.
+            if self
+                .pending_sign_edit
+                .as_ref()
+                .is_some_and(|(pos, _, _)| *pos == p.pos)
+                && let Some((_, reply, _)) = self.pending_sign_edit.take()
+            {
+                let _ = reply.send(serde_json::json!({ "ok": true }).to_string());
+            }
         } else {
             log::warn!(
                 "ignoring openTextEdit on a block that is no sign at {:?}",

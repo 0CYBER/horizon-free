@@ -24,7 +24,11 @@ impl Game<'_> {
     fn parse_state(&self, text: &str) -> Result<BlockStateId> {
         parse_state(self.pack.assets.registry, text)
     }
-    pub(super) fn render_command(&mut self, words: &[&str]) -> Result<Option<Value>> {
+    pub(super) fn render_command(
+        &mut self,
+        words: &[&str],
+        reply: &std::sync::mpsc::Sender<String>,
+    ) -> Result<Option<Value>> {
         let int = |i: usize| -> Result<i32> {
             Ok(words
                 .get(i)
@@ -103,7 +107,41 @@ impl Game<'_> {
                     .filter(|e| matches!(e, horizon_client::containers::BlockEntity::Sign(_)))
                     .ok_or("no sign there")?;
                 self.world.block_entities.get_or_insert_with(key, || entity);
-                self.open_sign_editor(key, words.get(4) != Some(&"back"));
+                let front = words.get(4) != Some(&"back");
+                if self.remote.is_some() {
+                    // A held applicator would be applied instead of opening
+                    // the editor (it waxes/dyes the sign and consumes the
+                    // item), so refuse rather than send that click.
+                    if self.held().is_some_and(|stack| {
+                        matches!(
+                            &*stack.item,
+                            "minecraft:honeycomb" | "minecraft:glow_ink_sac" | "minecraft:ink_sac"
+                        ) || self.items().get(&stack.item).is_some_and(|i| i.dye.is_some())
+                    }) {
+                        return Err(
+                            "the main hand holds a sign applicator (dye, ink sac or honeycomb); \
+                             signedit would apply it instead of opening the editor"
+                                .into(),
+                        );
+                    }
+                    // Ask the server to open the editor, as a click would:
+                    // it reserves the sign for this player and answers with
+                    // OpenSignEditor, which the update on close is checked
+                    // against. (The side is the one the player faces.) The
+                    // reply waits for that answer (or a timeout), so a
+                    // following `type` finds the editor open.
+                    self.remote_click_block([key.0, key.1, key.2]);
+                    self.pending_sign_edit = Some((
+                        [key.0, key.1, key.2],
+                        reply.clone(),
+                        std::time::Instant::now(),
+                    ));
+                    return Ok(None);
+                } else {
+                    // The window's own world: reserve the editor here, as
+                    // `SignBlock.openTextEdit` does, so the close saves.
+                    self.open_text_edit(key, front);
+                }
                 Ok(Some(json!({ "ok": true })))
             }
             other => Err(format!("unknown render command {other}").into()),

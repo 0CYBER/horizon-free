@@ -228,3 +228,48 @@ fn a_sign_a_builder_cannot_edit_passes_the_click_to_the_held_block() {
     assert_ne!(game.world.block(2, 4, 4), stone, "the editor keeps it");
     assert_eq!(game.held().map(|s| s.count), Some(2), "nothing is used");
 }
+
+/// #19359: the control socket's `signedit` reserves the sign for the
+/// acting player (`SignBlock.openTextEdit`), so the close that sends the
+/// text is not refused as a non-editor's update.
+#[test]
+fn signedit_reserves_the_editor_and_close_saves() {
+    use horizon_client::motion::PlayerMotion;
+    use horizon_core::geometry::Vec3;
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
+        return;
+    };
+    let sign_state = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:oak_sign")
+        .unwrap();
+    game.world.set(2, 4, 3, sign_state).unwrap();
+    game.world
+        .block_entities
+        .insert((2, 4, 3), BlockEntity::Sign(SignData::default()));
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 4.0, 6.5)).unwrap());
+
+    let (reply_tx, _reply_rx) = std::sync::mpsc::channel();
+    game.render_command(&["signedit", "2", "4", "3"], &reply_tx)
+        .unwrap();
+    assert!(game.sign_edit.is_some(), "the editor opened");
+    let reserved = matches!(
+        game.world.block_entities.get(&(2, 4, 3)),
+        Some(BlockEntity::Sign(sign)) if sign.allowed_editor.is_some()
+    );
+    assert!(reserved, "the acting player is the sign's editor");
+
+    game.sign_input(None, Some("hello"));
+    game.close_sign_editor();
+    let Some(BlockEntity::Sign(sign)) = game.world.block_entities.get(&(2, 4, 3)) else {
+        panic!("the sign is gone");
+    };
+    assert_eq!(sign.front.lines[0], "hello", "the close saved the text");
+    assert!(
+        sign.allowed_editor.is_none(),
+        "the close released the editor"
+    );
+}

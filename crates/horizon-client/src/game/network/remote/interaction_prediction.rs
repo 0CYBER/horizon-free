@@ -187,6 +187,47 @@ impl Game<'_> {
         }?;
         Some(position.map(|v| v.floor() as i32))
     }
+    /// A synthetic empty-hand click on the block at `pos` (the control
+    /// socket's `signedit` on a remote server): the server uses the block
+    /// as a real click would — for a sign it reserves the editor for this
+    /// player and answers with `OpenSignEditor`. The face is the one
+    /// toward the player's eyes; the server derives the sign's side from
+    /// the player's position.
+    pub(in crate::game) fn remote_click_block(&mut self, pos: [i32; 3]) {
+        let centre = [
+            f64::from(pos[0]) + 0.5,
+            f64::from(pos[1]) + 0.5,
+            f64::from(pos[2]) + 0.5,
+        ];
+        let eye = self.eye_position().unwrap_or(centre);
+        let d = [eye[0] - centre[0], eye[1] - centre[1], eye[2] - centre[2]];
+        let axis = (0..3)
+            .max_by(|&a, &b| {
+                d[a]
+                    .abs()
+                    .partial_cmp(&d[b].abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap_or(2);
+        let (face, cursor) = match axis {
+            0 if d[0] >= 0.0 => (5, [1.0, 0.5, 0.5]),
+            0 => (4, [0.0, 0.5, 0.5]),
+            1 if d[1] >= 0.0 => (1, [0.5, 1.0, 0.5]),
+            1 => (0, [0.5, 0.0, 0.5]),
+            _ if d[2] >= 0.0 => (3, [0.5, 0.5, 1.0]),
+            _ => (2, [0.5, 0.5, 0.0]),
+        };
+        let sequence = self.next_sequence();
+        self.send(S::UseItemOn(play::UseItemOn {
+            hand: hand_id(Hand::Main),
+            pos,
+            face,
+            cursor,
+            inside: false,
+            world_border: false,
+            sequence,
+        }));
+    }
     /// MultiPlayerGameMode.useItemOn for `hand`: whether the click ends there
     /// (the block reacts, or a block item is placed).
     pub(super) fn remote_use_item_on(&mut self, hand: Hand) -> bool {
