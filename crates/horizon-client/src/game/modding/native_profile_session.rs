@@ -612,7 +612,7 @@ mod tests {
             let step = |ms| Span {
                 name: "tick_boats",
                 ms,
-                cpu_ms: ms,
+                cpu_ms: Some(ms),
                 depth: 0,
             };
             tick_end(&[step(1.0)]);

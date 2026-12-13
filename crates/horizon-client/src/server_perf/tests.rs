@@ -45,7 +45,7 @@ fn span(name: &'static str, ms: f32) -> Span {
     Span {
         name,
         ms,
-        cpu_ms: ms,
+        cpu_ms: Some(ms),
         depth: 0,
     }
 }
@@ -279,6 +279,7 @@ fn a_slow_tick_without_detail_has_no_spans_and_no_invented_cpu_time() {
     assert_eq!(c.slow.len(), 1);
     assert_eq!(c.slow[0].wall_ms, 400.0);
     assert_eq!(c.slow[0].cpu_ms, 0.0);
+    assert!(c.slow[0].cpu_unmeasured);
     assert!(c.slow[0].top.is_empty());
 }
 
@@ -396,7 +397,7 @@ fn nested(name: &'static str, ms: f32, cpu_ms: f32, depth: u8) -> Span {
     Span {
         name,
         ms,
-        cpu_ms,
+        cpu_ms: Some(cpu_ms),
         depth,
     }
 }
@@ -522,12 +523,12 @@ fn a_completed_tick_adds_up_to_its_wall_time() {
     assert_eq!(
         rows,
         [
-            ("tick_mobs", 3.0, 2.0, 1),
-            ("level_overworld", 10.0, 9.0, 0),
-            ("server_console", 1.0, 1.0, 1),
-            ("server_prelude", 2.0, 1.5, 0),
-            ("server_after", 0.5, 0.5, 0),
-            (TICK_OTHER, 2.5, 1.0, 0),
+            ("tick_mobs", 3.0, Some(2.0), 1),
+            ("level_overworld", 10.0, Some(9.0), 0),
+            ("server_console", 1.0, Some(1.0), 1),
+            ("server_prelude", 2.0, Some(1.5), 0),
+            ("server_after", 0.5, Some(0.5), 0),
+            (TICK_OTHER, 2.5, Some(1.0), 0),
         ]
     );
     let top: f32 = detail
@@ -738,8 +739,167 @@ fn spans_inside_other_spans_keep_their_parents_and_a_root_under_two_parents_is_t
             ("deep", 2, 1.0),
         ]
     );
-    // Without a thread CPU clock a tick's CPU time is its wall time.
-    assert_eq!(c.spans[0].cpu_ms_total, 9.0);
+    // Without a thread CPU clock a tick's CPU time stays unmeasured rather than copying wall time.
+    assert!(c.spans[0].cpu_unmeasured);
+    assert_eq!(c.spans[0].cpu_ms_total, 0.0);
+    assert!(c.spans[0].worst[0].cpu_unmeasured);
+}
+
+#[test]
+fn span_aggregation_preserves_unmeasured_and_zero_cpu_separately() {
+    let scratch = Scratch::new("unmeasured_cpu");
+    let mut perf = ServerPerf::new(0.0, 250.0);
+    perf.start_capture(0.0, &scratch.0, options(2.0)).unwrap();
+
+    // Tick 1: unmeasured tick CPU, with a measured-zero span, an unmeasured span, and a mixed span (unmeasured here).
+    let detail1 = TickDetail {
+        cpu_ms: None,
+        spans: vec![
+            Span {
+                name: "zero_cpu",
+                ms: 10.0,
+                cpu_ms: Some(0.0),
+                depth: 0,
+            },
+            Span {
+                name: "unmeasured",
+                ms: 8.0,
+                cpu_ms: None,
+                depth: 0,
+            },
+            Span {
+                name: "mixed",
+                ms: 6.0,
+                cpu_ms: None,
+                depth: 0,
+            },
+        ],
+    };
+    perf.tick(0.2, 300.0, Some(detail1), WorldCounts::default, Vec::new);
+
+    // Tick 2: measured 0.0 tick CPU, mixed span gets a measured 1.5 ms CPU reading.
+    let detail2 = TickDetail {
+        cpu_ms: Some(0.0),
+        spans: vec![
+            Span {
+                name: "zero_cpu",
+                ms: 5.0,
+                cpu_ms: Some(0.0),
+                depth: 0,
+            },
+            Span {
+                name: "unmeasured",
+                ms: 4.0,
+                cpu_ms: None,
+                depth: 0,
+            },
+            Span {
+                name: "mixed",
+                ms: 3.0,
+                cpu_ms: Some(1.5),
+                depth: 0,
+            },
+        ],
+    };
+    perf.tick(0.4, 20.0, Some(detail2), WorldCounts::default, Vec::new);
+
+    // complete_tick leaves TICK_OTHER unmeasured when whole or a top-level span has no CPU reading.
+    let mut unmeasured_tick = TickDetail {
+        cpu_ms: None,
+        spans: vec![Span {
+            name: "work",
+            ms: 4.0,
+            cpu_ms: None,
+            depth: 0,
+        }],
+    };
+    complete_tick(
+        &mut unmeasured_tick,
+        Span {
+            name: "whole",
+            ms: 10.0,
+            cpu_ms: Some(7.0),
+            depth: 0,
+        },
+        &[],
+    );
+    let other = unmeasured_tick
+        .spans
+        .iter()
+        .find(|s| s.name == TICK_OTHER)
+        .unwrap();
+    assert_eq!((other.ms, other.cpu_ms), (6.0, None));
+    assert_eq!(unmeasured_tick.cpu_ms, Some(7.0));
+
+    let saved = stop(&mut perf, 1.0, R::Normal).unwrap().unwrap();
+    let c = read(&saved.path);
+
+    // Summary totals: tick CPU total has one measured 0.0 -> measured 0.0, not unmeasured.
+    let summary = &c.spans[0];
+    assert!(!summary.cpu_unmeasured);
+    assert_eq!(summary.cpu_ms_total, 0.0);
+
+    let total = |span: &str| {
+        summary
+            .spans
+            .iter()
+            .find(|s| name(&c, s.name) == span)
+            .unwrap()
+    };
+    assert_eq!(
+        (
+            total("zero_cpu").wall_ms,
+            total("zero_cpu").cpu_ms,
+            total("zero_cpu").cpu_unmeasured
+        ),
+        (15.0, 0.0, false)
+    );
+    assert_eq!(
+        (
+            total("unmeasured").wall_ms,
+            total("unmeasured").cpu_ms,
+            total("unmeasured").cpu_unmeasured
+        ),
+        (12.0, 0.0, true)
+    );
+    assert_eq!(
+        (
+            total("mixed").wall_ms,
+            total("mixed").cpu_ms,
+            total("mixed").cpu_unmeasured
+        ),
+        (9.0, 1.5, false)
+    );
+
+    // SpanBlock carries parallel cpu_unmeasured flags because one row is unmeasured.
+    let block = &c.span_blocks[0];
+    assert_eq!(block.cpu_unmeasured.len(), block.span.len());
+    let block_row = |span: &str| {
+        let i = block
+            .span
+            .iter()
+            .position(|&id| name(&c, id) == span)
+            .unwrap();
+        (block.wall_ms[i], block.cpu_ms[i], block.cpu_unmeasured[i])
+    };
+    assert_eq!(block_row("zero_cpu"), (15.0, 0.0, false));
+    assert_eq!(block_row("unmeasured"), (12.0, 0.0, true));
+    assert_eq!(block_row("mixed"), (9.0, 1.5, false));
+
+    // SlowEvent (tick 1) preserves unmeasured tick CPU and per-span flags.
+    assert_eq!(c.slow.len(), 1);
+    assert!(c.slow[0].cpu_unmeasured);
+    let slow_span = |span: &str| {
+        c.slow[0]
+            .top
+            .iter()
+            .find(|s| name(&c, s.name) == span)
+            .unwrap()
+    };
+    assert!(!slow_span("zero_cpu").cpu_unmeasured);
+    assert_eq!(slow_span("zero_cpu").cpu_ms, 0.0);
+    assert!(slow_span("unmeasured").cpu_unmeasured);
+    assert!(slow_span("mixed").cpu_unmeasured);
 }
 
 /// Connection 1 is on from the start; connection 2 joins at 3 s and leaves after 8 s.

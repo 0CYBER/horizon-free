@@ -566,7 +566,7 @@ mod tests {
                 spans: vec![spans::Span {
                     name: "tick",
                     ms: 10.0,
-                    cpu_ms: 9.0,
+                    cpu_ms: Some(9.0),
                     depth: 0,
                 }],
             };

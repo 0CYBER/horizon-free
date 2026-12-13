@@ -106,6 +106,7 @@ fn client_fields() -> Vec<Field> {
             wall_ms: vec![3000.0 + 90.0 * block as f32, 450.0],
             cpu_ms: vec![2400.0, 300.0],
             seen: vec![300, 120],
+            cpu_unmeasured: Vec::new(),
         }));
     }
     for t in 0..10 {
@@ -135,7 +136,9 @@ fn client_fields() -> Vec<Field> {
             wall_ms: 40.0,
             cpu_ms: 30.0,
             depth: 1,
+            cpu_unmeasured: false,
         }],
+        cpu_unmeasured: false,
     }));
     fields.push(Field::Stop(Stop {
         side: CLIENT,

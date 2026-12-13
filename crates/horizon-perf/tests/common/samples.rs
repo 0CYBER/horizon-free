@@ -349,6 +349,7 @@ pub fn waypoints_with_ticks() -> Vec<Field> {
             wall_ms,
             cpu_ms: wall_ms,
             top: Vec::new(),
+            cpu_unmeasured: false,
         }));
     }
     fields.push(stop);

@@ -26,12 +26,12 @@ pub const NOTE_MS: f32 = 10.0;
 /// The notes a thread keeps between two [`take_notes`]: its slowest steps.
 const NOTES_KEPT: usize = 3;
 
-/// A named timing: wall milliseconds and the thread's CPU milliseconds in it.
+/// A named timing: wall milliseconds and the thread's CPU milliseconds in it (`None` when unmeasured).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Span {
     pub name: &'static str,
     pub ms: f32,
-    pub cpu_ms: f32,
+    pub cpu_ms: Option<f32>,
     /// How many timed spans it ran inside (0: none): `tick_mobs` is inside `tick`.
     pub depth: u8,
 }
@@ -115,7 +115,7 @@ impl Drop for Guard {
         let ms = elapsed.as_secs_f32() * 1000.0;
         let cpu_ms = cpu
             .and_then(|start| Some((thread_cpu()?, start)))
-            .map_or(ms, |(end, start)| (end - start).as_secs_f32() * 1000.0);
+            .map(|(end, start)| end.saturating_sub(start).as_secs_f32() * 1000.0);
         DEPTH.with(|d| d.set(depth));
         timeline::span(name, started, elapsed, depth);
         push(Span {
@@ -204,7 +204,7 @@ impl Laps {
         let ms = elapsed.as_secs_f32() * 1000.0;
         let cpu_ms = now_cpu
             .zip(*cpu)
-            .map_or(ms, |(end, start)| (end - start).as_secs_f32() * 1000.0);
+            .map(|(end, start)| end.saturating_sub(start).as_secs_f32() * 1000.0);
         let depth = DEPTH.with(Cell::get);
         timeline::span(name, *started, elapsed, depth);
         nest_since(*mark, depth);
@@ -227,11 +227,11 @@ impl Laps {
         (*started, *cpu, *mark) = (Instant::now(), now_cpu, recorded());
     }
 }
-/// Record a step that is already timed (`ms` wall, `cpu_ms` CPU) as a span inside the span
+/// Record a step that is already timed (`ms` wall, `cpu_ms` CPU when measured) as a span inside the span
 /// open now, when this thread records spans: the steps of a loop summed by kind, one span
 /// for each kind instead of one for each step.
 #[inline]
-pub fn record_inside(name: &'static str, ms: f32, cpu_ms: f32) {
+pub fn record_inside(name: &'static str, ms: f32, cpu_ms: Option<f32>) {
     if !recording_here() {
         return;
     }
@@ -315,7 +315,9 @@ pub fn merge(spans: &[Span]) -> Vec<Span> {
         match sums.iter_mut().find(|s| s.name == span.name) {
             Some(sum) => {
                 sum.ms += span.ms;
-                sum.cpu_ms += span.cpu_ms;
+                if let Some(cpu_ms) = span.cpu_ms {
+                    sum.cpu_ms = Some(sum.cpu_ms.unwrap_or(0.0) + cpu_ms);
+                }
             }
             None => sums.push(span),
         }
@@ -819,25 +821,25 @@ mod tests {
                 Span {
                     name: "tick",
                     ms: 2.0,
-                    cpu_ms: 2.0,
+                    cpu_ms: Some(2.0),
                     depth: 0,
                 },
                 Span {
                     name: "submit",
                     ms: 30.0,
-                    cpu_ms: 0.2,
+                    cpu_ms: Some(0.2),
                     depth: 0,
                 },
                 Span {
                     name: "tick",
                     ms: 3.0,
-                    cpu_ms: 2.9,
+                    cpu_ms: Some(2.9),
                     depth: 0,
                 },
                 Span {
                     name: "hud",
                     ms: 0.3,
-                    cpu_ms: 0.3,
+                    cpu_ms: Some(0.3),
                     depth: 0,
                 },
             ]);
@@ -848,12 +850,93 @@ mod tests {
             Span {
                 name: "submit",
                 ms: 30.0,
-                cpu_ms: 0.2,
+                cpu_ms: Some(0.2),
                 depth: 0,
             }
         );
         assert_eq!((spans[1].name, spans[1].ms), ("tick", 5.0));
         assert!(super::take().is_empty());
+    }
+
+    /// Unmeasured spans stay `None` through `Guard`, `Laps`, and `merge`, distinct from measured
+    /// `0.0`; mixing measured and unmeasured spans sums only the measured values.
+    #[test]
+    fn unmeasured_cpu_stays_none_and_distinct_from_zero() {
+        let _switch = spans_switch();
+        super::enable(false);
+        std::thread::spawn(|| {
+            super::record_here(true);
+            super::time("guarded_wait", || {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            });
+            let mut laps = super::laps();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            laps.lap("lap_wait");
+            let raw = super::take_raw();
+            assert_eq!(raw.len(), 2);
+            assert!(raw[0].ms >= 2.0 && raw[0].cpu_ms.is_none(), "{:?}", raw[0]);
+            assert!(raw[1].ms >= 2.0 && raw[1].cpu_ms.is_none(), "{:?}", raw[1]);
+        })
+        .join()
+        .unwrap();
+
+        let merged = super::merge(&[
+            Span {
+                name: "unmeasured",
+                ms: 5.0,
+                cpu_ms: None,
+                depth: 0,
+            },
+            Span {
+                name: "unmeasured",
+                ms: 3.0,
+                cpu_ms: None,
+                depth: 0,
+            },
+            Span {
+                name: "zero_cpu",
+                ms: 10.0,
+                cpu_ms: Some(0.0),
+                depth: 0,
+            },
+            Span {
+                name: "zero_cpu",
+                ms: 4.0,
+                cpu_ms: Some(0.0),
+                depth: 0,
+            },
+            Span {
+                name: "mixed",
+                ms: 6.0,
+                cpu_ms: None,
+                depth: 0,
+            },
+            Span {
+                name: "mixed",
+                ms: 4.0,
+                cpu_ms: Some(2.5),
+                depth: 0,
+            },
+            Span {
+                name: "mixed",
+                ms: 2.0,
+                cpu_ms: None,
+                depth: 0,
+            },
+        ]);
+        let by_name = |name| merged.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(
+            (by_name("zero_cpu").ms, by_name("zero_cpu").cpu_ms),
+            (14.0, Some(0.0))
+        );
+        assert_eq!(
+            (by_name("mixed").ms, by_name("mixed").cpu_ms),
+            (12.0, Some(2.5))
+        );
+        assert_eq!(
+            (by_name("unmeasured").ms, by_name("unmeasured").cpu_ms),
+            (8.0, None)
+        );
     }
 
     /// A thread that records on its own keeps its spans with spans off, each with how many
@@ -926,7 +1009,7 @@ mod tests {
         let span = |name, ms, depth| Span {
             name,
             ms,
-            cpu_ms: ms,
+            cpu_ms: Some(ms),
             depth,
         };
         let frame = [
@@ -1020,14 +1103,14 @@ mod tests {
     fn a_recorded_step_sits_inside_the_open_span() {
         let _switch = spans_switch();
         let _ = super::take_raw();
-        super::record_inside("unseen", 1.0, 1.0);
+        super::record_inside("unseen", 1.0, Some(1.0));
         super::enable(true);
-        super::time("outer", || super::record_inside("Attack", 3.0, 2.5));
+        super::time("outer", || super::record_inside("Attack", 3.0, Some(2.5)));
         super::enable(false);
         let spans = super::take_raw();
         let rows: Vec<_> = spans.iter().map(|s| (s.name, s.depth)).collect();
         assert_eq!(rows, [("Attack", 1), ("outer", 0)]);
-        assert_eq!((spans[0].ms, spans[0].cpu_ms), (3.0, 2.5));
+        assert_eq!((spans[0].ms, spans[0].cpu_ms), (3.0, Some(2.5)));
     }
 
     /// The thread's CPU clock moves with work done on it, not with time

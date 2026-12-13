@@ -72,11 +72,11 @@ pub(super) fn spans(ctx: &Ctx) -> Result<Reply, QueryError> {
 
 fn row(name: &str, tables: &[SpanTable]) -> Row {
     let found: Vec<Option<&SpanRow>> = tables.iter().map(|t| t.row(name)).collect();
-    let per = |pick: &dyn Fn(&SpanRow) -> f64| -> Vec<Option<f64>> {
+    let per = |pick: &dyn Fn(&SpanRow) -> Option<f64>| -> Vec<Option<f64>> {
         found
             .iter()
             .zip(tables)
-            .map(|(r, t)| r.map(|r| num(t.per_unit(pick(r)))))
+            .map(|(r, t)| r.and_then(|r| pick(r).map(|v| num(t.per_unit(v)))))
             .collect()
     };
     let first = found.iter().flatten().next();
@@ -84,9 +84,9 @@ fn row(name: &str, tables: &[SpanTable]) -> Row {
         id: ids::span(name),
         name: name.to_string(),
         parent: first.and_then(|r| r.parent.as_deref()).map(ids::span),
-        values: per(&|r| r.wall_ms),
+        values: per(&|r| Some(r.wall_ms)),
         cpu: per(&|r| r.cpu_ms),
-        waited: per(&|r| (r.wall_ms - r.cpu_ms).max(0.0)),
+        waited: per(&|r| r.cpu_ms.map(|cpu| (r.wall_ms - cpu).max(0.0))),
         seen: found.iter().map(|r| r.map(|r| r.seen)).collect(),
     })
 }

@@ -298,7 +298,7 @@ impl ServerPerf {
                 unit: self.role.unit,
                 counter: self.ticks,
                 wall_ms,
-                cpu_ms: detail.as_ref().and_then(|d| d.cpu_ms).unwrap_or(0.0),
+                cpu_ms: detail.as_ref().and_then(|d| d.cpu_ms),
                 top: detail
                     .iter()
                     .flat_map(|d| crate::spans::merge(&d.spans))

@@ -153,7 +153,9 @@ fn expected() -> Capture {
                 wall_ms: 240.0,
                 cpu_ms: 236.0,
                 depth: 0,
+                cpu_unmeasured: false,
             }],
+            cpu_unmeasured: false,
         }],
         marks: vec![Mark {
             side: CLIENT,
@@ -222,14 +224,17 @@ fn expected() -> Capture {
                     wall_ms: 300.0,
                     cpu_ms: 280.0,
                     depth: 0,
+                    cpu_unmeasured: false,
                 },
                 SpanCost {
                     name: 1,
                     wall_ms: 120.0,
                     cpu_ms: 118.0,
                     depth: 1,
+                    cpu_unmeasured: false,
                 },
             ],
+            cpu_unmeasured: false,
         }],
         stop: vec![
             Stop {

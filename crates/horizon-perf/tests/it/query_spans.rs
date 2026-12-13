@@ -156,7 +156,7 @@ fn ticks_list_the_worst_with_their_trees_and_prefer_a_whole_tree_over_the_top_ei
     assert_eq!(ids, ["k:7", "k:100", "k:101", "k:102", "k:90"]);
     assert_eq!(
         tick_rows(&reply)[0].spans[1],
-        TickSpanRow("tick_lan".into(), 1, 180.2, 170.0)
+        TickSpanRow("tick_lan".into(), 1, 180.2, Some(170.0))
     );
     assert!(tick_rows(&reply)[0].complete);
     assert!(!tick(&reply, "k:100").complete);
@@ -180,7 +180,7 @@ fn one_tick_by_id_gives_its_span_tree_and_an_unknown_one_lists_the_worst() {
     let dir = TempDir::new("tick");
     let file = hand_file(&dir);
     let whole = query(&["tick", "k:101", &file]);
-    let span = |name: &str, depth, wall, cpu| TickSpanRow(name.into(), depth, wall, cpu);
+    let span = |name: &str, depth, wall, cpu| TickSpanRow(name.into(), depth, wall, Some(cpu));
     assert_eq!(
         tick_rows(&whole)[0].spans,
         [
@@ -198,4 +198,194 @@ fn one_tick_by_id_gives_its_span_tree_and_an_unknown_one_lists_the_worst() {
     let missing = query(&["tick", "k:55", &file]);
     assert!(!missing.ok);
     assert_eq!(missing.candidates[0], Candidate::new("k:7", "312.4 ms"));
+}
+
+#[test]
+fn unmeasured_cpu_reads_as_null_in_queries_and_dash_in_summary_distinct_from_zero() {
+    use crate::common::{start, stop, write_capture};
+    use horizon_perf::read_capture;
+    use horizon_perf::summary::{SummaryOptions, summarize};
+    use horizon_perf_format::Field;
+    use horizon_perf_format::v1::{
+        Kind, Side, SlowEvent, SpanBlock, SpanCost, SpanSummary, SpanTotal, StringEntry, Unit,
+        WorstUnit,
+    };
+
+    let dir = TempDir::new("unmeasured");
+    let server = Side::Server as i32;
+    let fields = vec![
+        start(server, Kind::Dedicated),
+        Field::String(StringEntry {
+            side: server,
+            id: 1,
+            text: "tick".into(),
+        }),
+        Field::String(StringEntry {
+            side: server,
+            id: 2,
+            text: "zero_cpu".into(),
+        }),
+        Field::String(StringEntry {
+            side: server,
+            id: 3,
+            text: "unmeasured".into(),
+        }),
+        Field::SpanBlock(SpanBlock {
+            side: server,
+            thread: 1,
+            block: 0,
+            t0: 0.0,
+            block_s: 5.0,
+            units: 10,
+            span: vec![2, 3],
+            parent: vec![0, 0],
+            wall_ms: vec![100.0, 200.0],
+            cpu_ms: vec![0.0, 0.0],
+            seen: vec![10, 10],
+            cpu_unmeasured: vec![false, true],
+        }),
+        Field::Slow(SlowEvent {
+            side: server,
+            t: 1.0,
+            unit: Unit::Tick as i32,
+            counter: 42,
+            wall_ms: 80.0,
+            cpu_ms: 0.0,
+            cpu_unmeasured: true,
+            top: vec![
+                SpanCost {
+                    name: 2,
+                    wall_ms: 10.0,
+                    cpu_ms: 0.0,
+                    depth: 0,
+                    cpu_unmeasured: false,
+                },
+                SpanCost {
+                    name: 3,
+                    wall_ms: 70.0,
+                    cpu_ms: 0.0,
+                    depth: 0,
+                    cpu_unmeasured: true,
+                },
+            ],
+        }),
+        Field::Spans(SpanSummary {
+            side: server,
+            thread: 1,
+            unit: Unit::Tick as i32,
+            count: 10,
+            spans: vec![
+                SpanTotal {
+                    name: 2,
+                    parent: 0,
+                    depth: 0,
+                    wall_ms: 100.0,
+                    cpu_ms: 0.0,
+                    seen: 10,
+                    cpu_unmeasured: false,
+                },
+                SpanTotal {
+                    name: 3,
+                    parent: 0,
+                    depth: 0,
+                    wall_ms: 200.0,
+                    cpu_ms: 0.0,
+                    seen: 10,
+                    cpu_unmeasured: true,
+                },
+            ],
+            worst: vec![WorstUnit {
+                t: 2.0,
+                counter: 43,
+                wall_ms: 90.0,
+                cpu_ms: 0.0,
+                cpu_unmeasured: false,
+                spans: vec![
+                    SpanCost {
+                        name: 2,
+                        wall_ms: 20.0,
+                        cpu_ms: 0.0,
+                        depth: 0,
+                        cpu_unmeasured: false,
+                    },
+                    SpanCost {
+                        name: 3,
+                        wall_ms: 70.0,
+                        cpu_ms: 0.0,
+                        depth: 0,
+                        cpu_unmeasured: true,
+                    },
+                ],
+            }],
+            wall_ms_total: 300.0,
+            cpu_ms_total: 0.0,
+            cpu_unmeasured: true,
+            ..Default::default()
+        }),
+        stop(server, 5.0),
+    ];
+    let bytes = write_capture(&fields).bytes;
+    let file = dir.path().join("unmeasured.hzperf");
+    std::fs::write(&file, &bytes).unwrap();
+    let path = file.to_str().unwrap();
+
+    // Summary prints `-` for unmeasured cpu/waited, and `0.0` + wall for measured zero CPU.
+    let capture = read_capture(&bytes).unwrap();
+    let summary = summarize(&capture, "unmeasured.hzperf", &SummaryOptions::default()).unwrap();
+    let unmeasured_line = summary
+        .lines()
+        .find(|l| l.contains("[s:unmeasured]"))
+        .expect("unmeasured row");
+    assert!(
+        unmeasured_line.contains("    20.0    66.7       -       -"),
+        "{unmeasured_line}"
+    );
+    let zero_line = summary
+        .lines()
+        .find(|l| l.contains("[s:zero_cpu]"))
+        .expect("zero_cpu row");
+    assert!(
+        zero_line.contains("    10.0    33.3     0.0    10.0"),
+        "{zero_line}"
+    );
+
+    // `spans` query (both summary and windowed blocks): unmeasured -> None, measured zero -> Some(0.0).
+    for args in [
+        vec!["spans", path],
+        vec!["spans", path, "--from", "0", "--to", "5"],
+    ] {
+        let reply = query(&args);
+        let rows = span_rows(&reply);
+        let unmeasured = rows.iter().find(|r| r.name == "unmeasured").unwrap();
+        assert_eq!(
+            (&unmeasured.values, &unmeasured.cpu, &unmeasured.waited),
+            (&vec![Some(20.0)], &vec![None], &vec![None])
+        );
+        let zero = rows.iter().find(|r| r.name == "zero_cpu").unwrap();
+        assert_eq!(
+            (&zero.values, &zero.cpu, &zero.waited),
+            (&vec![Some(10.0)], &vec![Some(0.0)], &vec![Some(10.0)])
+        );
+    }
+
+    // `ticks` query: SlowEvent 42 has unmeasured tick CPU; WorstUnit 43 has measured 0.0 tick CPU.
+    let reply = query(&["ticks", path]);
+    let t43 = tick(&reply, "k:43");
+    assert_eq!(t43.cpu_ms, Some(0.0));
+    assert_eq!(
+        t43.spans,
+        [
+            TickSpanRow("zero_cpu".into(), 0, 20.0, Some(0.0)),
+            TickSpanRow("unmeasured".into(), 0, 70.0, None),
+        ]
+    );
+    let t42 = tick(&reply, "k:42");
+    assert_eq!(t42.cpu_ms, None);
+    assert_eq!(
+        t42.spans,
+        [
+            TickSpanRow("zero_cpu".into(), 0, 10.0, Some(0.0)),
+            TickSpanRow("unmeasured".into(), 0, 70.0, None),
+        ]
+    );
 }

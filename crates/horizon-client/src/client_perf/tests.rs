@@ -51,7 +51,7 @@ fn run(perf: &mut ClientPerf, from: u32, to: u32, per_s: u32, hitch: f32) {
             spans: vec![Span {
                 name: "terrain",
                 ms: wall - 20.0,
-                cpu_ms: wall - 40.0,
+                cpu_ms: Some(wall - 40.0),
                 depth: 0,
             }],
         });

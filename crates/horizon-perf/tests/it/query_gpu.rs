@@ -353,6 +353,7 @@ fn timed_fields() -> Vec<Field> {
         wall_ms: 20.0,
         cpu_ms: 3.0,
         top: Vec::new(),
+        cpu_unmeasured: false,
     }));
     fields.push(Field::Gpu(GpuPasses {
         side: CLIENT,

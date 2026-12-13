@@ -31,6 +31,7 @@ fn a_client_summary_counts_frames_not_ticks() {
                 wall_ms: 500.0,
                 cpu_ms: 400.0,
                 seen: 100,
+                cpu_unmeasured: false,
             }],
             wall_ms_total: 1000.0,
             ..Default::default()

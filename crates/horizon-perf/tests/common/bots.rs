@@ -147,6 +147,7 @@ pub fn capture() -> Vec<Field> {
             wall_ms: ms * TICKS as f64,
             cpu_ms: cpu * TICKS as f64,
             seen: TICKS,
+            cpu_unmeasured: false,
         });
     }
     let worst: Vec<WorstUnit> = (0..16u32)
@@ -166,8 +167,10 @@ pub fn capture() -> Vec<Field> {
                         wall_ms: (wall / (k as f64 + 1.8)) as f32,
                         cpu_ms: (wall / (k as f64 + 2.2)) as f32,
                         depth: u32::from(!parent.is_empty()),
+                        cpu_unmeasured: false,
                     })
                     .collect(),
+                cpu_unmeasured: false,
             }
         })
         .collect();
@@ -185,6 +188,7 @@ pub fn capture() -> Vec<Field> {
         worst,
         wall_ms_total: MEAN_TICK_MS * TICKS as f64,
         cpu_ms_total: 98.0 * TICKS as f64,
+        cpu_unmeasured: false,
     }));
 
     for block in 0..24u32 {
@@ -207,6 +211,7 @@ pub fn capture() -> Vec<Field> {
                 .map(|s| (s.3 * f64::from(units)) as f32)
                 .collect(),
             seen: spans.iter().map(|_| units).collect(),
+            cpu_unmeasured: Vec::new(),
         }));
     }
 
@@ -226,8 +231,10 @@ pub fn capture() -> Vec<Field> {
                     wall_ms: 30.0,
                     cpu_ms: 25.0,
                     depth: u32::from(!s.1.is_empty()),
+                    cpu_unmeasured: false,
                 })
                 .collect(),
+            cpu_unmeasured: false,
         }));
     }
 

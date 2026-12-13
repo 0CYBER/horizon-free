@@ -314,6 +314,8 @@ message SlowEvent {
   float cpu_ms = 6;
   // The 8 largest spans.
   repeated SpanCost top = 7;
+  // True when cpu_ms was not measured (absent/false in older captures).
+  bool cpu_unmeasured = 8;
 }
 
 message SpanCost {
@@ -322,6 +324,8 @@ message SpanCost {
   float wall_ms = 2;
   float cpu_ms = 3;
   uint32 depth = 4;
+  // True when cpu_ms was not measured (absent/false in older captures).
+  bool cpu_unmeasured = 5;
 }
 
 // The only free text in a capture: profile mark NAME.
@@ -411,6 +415,9 @@ message SpanBlock {
   repeated float cpu_ms = 10;
   // Units of the block in which the span ran.
   repeated uint32 seen = 11;
+  // Parallel to span/cpu_ms when present; true when cpu_ms[i] was not measured.
+  // Empty in older captures and when every row was measured.
+  repeated bool cpu_unmeasured = 12;
 }
 
 // Columnar spans of one thread over about one second, in start order; the arrays are parallel.
@@ -438,6 +445,8 @@ message SpanTotal {
   double cpu_ms = 5;
   // Units in which the span ran.
   uint64 seen = 6;
+  // True when cpu_ms was not measured (absent/false in older captures).
+  bool cpu_unmeasured = 7;
 }
 
 // counts[i] holds the units with a wall time in [edges_ms[i-1], edges_ms[i]), the first from 0; the last bucket is open.
@@ -453,6 +462,8 @@ message WorstUnit {
   float wall_ms = 3;
   float cpu_ms = 4;
   repeated SpanCost spans = 5;
+  // True when cpu_ms was not measured (absent/false in older captures).
+  bool cpu_unmeasured = 6;
 }
 
 message TimingSummary {
@@ -476,6 +487,8 @@ message SpanSummary {
   double wall_ms_total = 8;
   double cpu_ms_total = 9;
   TimingSummary timing = 10;
+  // True when cpu_ms_total was not measured (absent/false in older captures).
+  bool cpu_unmeasured = 11;
 }
 
 // Chunk-worker CPU by job kind.

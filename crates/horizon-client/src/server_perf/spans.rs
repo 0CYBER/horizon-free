@@ -25,16 +25,22 @@ type Key = (&'static str, &'static str);
 #[derive(Clone, Copy, Default)]
 struct Sum {
     wall_ms: f64,
-    cpu_ms: f64,
+    cpu_ms: Option<f64>,
     seen: u64,
     depth: u32,
+}
+
+fn add_cpu(acc: &mut Option<f64>, cpu_ms: Option<f64>) {
+    if let Some(cpu) = cpu_ms {
+        *acc = Some(acc.unwrap_or(0.0) + cpu);
+    }
 }
 
 struct Worst {
     t: f64,
     counter: u64,
     wall_ms: f32,
-    cpu_ms: f32,
+    cpu_ms: Option<f32>,
     spans: Vec<Span>,
 }
 
@@ -76,7 +82,7 @@ fn merge_by_parent(spans: &[Span]) -> Vec<(Key, Sum)> {
             merged.len() - 1
         });
         merged[at].1.wall_ms += f64::from(span.ms);
-        merged[at].1.cpu_ms += f64::from(span.cpu_ms);
+        add_cpu(&mut merged[at].1.cpu_ms, span.cpu_ms.map(f64::from));
     }
     merged
 }
@@ -87,7 +93,7 @@ fn tree(spans: &[Span], strings: &mut Interner) -> Vec<SpanCost> {
     struct Node {
         name: &'static str,
         wall_ms: f32,
-        cpu_ms: f32,
+        cpu_ms: Option<f32>,
         children: Vec<usize>,
     }
     let mut nodes: Vec<Node> = Vec::new();
@@ -100,7 +106,7 @@ fn tree(spans: &[Span], strings: &mut Interner) -> Vec<SpanCost> {
             nodes.push(Node {
                 name: spans[i].name,
                 wall_ms: 0.0,
-                cpu_ms: 0.0,
+                cpu_ms: None,
                 children: Vec::new(),
             });
             let id = nodes.len() - 1;
@@ -111,7 +117,9 @@ fn tree(spans: &[Span], strings: &mut Interner) -> Vec<SpanCost> {
             id
         });
         nodes[at].wall_ms += spans[i].ms;
-        nodes[at].cpu_ms += spans[i].cpu_ms;
+        if let Some(cpu) = spans[i].cpu_ms {
+            nodes[at].cpu_ms = Some(nodes[at].cpu_ms.unwrap_or(0.0) + cpu);
+        }
         node_of[i] = at;
     }
     let mut out = Vec::with_capacity(nodes.len());
@@ -131,8 +139,9 @@ fn tree(spans: &[Span], strings: &mut Interner) -> Vec<SpanCost> {
         out.push(SpanCost {
             name: strings.intern(node.name),
             wall_ms: node.wall_ms,
-            cpu_ms: node.cpu_ms,
+            cpu_ms: node.cpu_ms.unwrap_or(0.0),
             depth,
+            cpu_unmeasured: node.cpu_ms.is_none(),
         });
         let mut children = node.children.clone();
         costliest_last(&mut children, &nodes);
@@ -163,9 +172,7 @@ impl Stretch {
         let ms = self.started.elapsed().as_secs_f32() * 1000.0;
         let cpu_ms = crate::spans::thread_cpu()
             .zip(self.cpu)
-            .map_or(ms, |(end, start)| {
-                end.saturating_sub(start).as_secs_f32() * 1000.0
-            });
+            .map(|(end, start)| end.saturating_sub(start).as_secs_f32() * 1000.0);
         Span {
             name,
             ms,
@@ -181,21 +188,27 @@ impl Stretch {
 /// time becomes the whole tick's.
 pub fn complete_tick(detail: &mut super::TickDetail, whole: Span, outside: &[Span]) {
     detail.spans.extend_from_slice(outside);
-    let (wall, cpu) = detail
-        .spans
-        .iter()
-        .filter(|s| s.depth == 0)
-        .fold((0.0f32, 0.0f32), |(w, c), s| (w + s.ms, c + s.cpu_ms));
+    let (wall, cpu, all_cpu_measured) = detail.spans.iter().filter(|s| s.depth == 0).fold(
+        (0.0f32, 0.0f32, true),
+        |(w, c, ok), s| match s.cpu_ms {
+            Some(cpu_ms) => (w + s.ms, c + cpu_ms, ok),
+            None => (w + s.ms, c, false),
+        },
+    );
     let rest = whole.ms - wall;
     if rest > 0.0 {
+        let rest_cpu = whole
+            .cpu_ms
+            .filter(|_| all_cpu_measured)
+            .map(|whole_cpu| (whole_cpu - cpu).clamp(0.0, rest));
         detail.spans.push(Span {
             name: TICK_OTHER,
             ms: rest,
-            cpu_ms: (whole.cpu_ms - cpu).clamp(0.0, rest),
+            cpu_ms: rest_cpu,
             depth: 0,
         });
     }
-    detail.cpu_ms = Some(whole.cpu_ms);
+    detail.cpu_ms = whole.cpu_ms;
 }
 
 /// One server tick as the recorder takes it.
@@ -225,7 +238,7 @@ pub struct SpanRecorder {
     totals: FxHashMap<Key, Sum>,
     count: u64,
     wall_total: f64,
-    cpu_total: f64,
+    cpu_total: Option<f64>,
     timing: horizon_perf_format::TimingRecorder,
     histogram: [u64; HISTOGRAM_EDGES_MS.len() + 1],
     worst: Vec<Worst>,
@@ -255,7 +268,7 @@ impl SpanRecorder {
             totals: FxHashMap::default(),
             count: 0,
             wall_total: 0.0,
-            cpu_total: 0.0,
+            cpu_total: None,
             timing: horizon_perf_format::TimingRecorder::default(),
             histogram: [0; HISTOGRAM_EDGES_MS.len() + 1],
             worst: Vec::new(),
@@ -295,13 +308,12 @@ impl SpanRecorder {
         } else {
             None
         };
-        let cpu_ms = cpu_ms.unwrap_or(wall_ms);
         self.units += 1;
         self.count += 1;
         self.timing.record(wall_ms);
         self.recorded += spans.len() as u64;
         self.wall_total += f64::from(wall_ms);
-        self.cpu_total += f64::from(cpu_ms);
+        add_cpu(&mut self.cpu_total, cpu_ms.map(f64::from));
         self.histogram[HISTOGRAM_EDGES_MS.partition_point(|&edge| edge <= wall_ms)] += 1;
         for (key, sum) in merge_by_parent(spans) {
             for rows in [&mut self.rows, &mut self.totals] {
@@ -310,7 +322,7 @@ impl SpanRecorder {
                     ..Sum::default()
                 });
                 row.wall_ms += sum.wall_ms;
-                row.cpu_ms += sum.cpu_ms;
+                add_cpu(&mut row.cpu_ms, sum.cpu_ms);
                 row.seen += 1;
             }
         }
@@ -348,6 +360,7 @@ impl SpanRecorder {
             units,
             ..SpanBlock::default()
         };
+        let any_unmeasured = rows.iter().any(|(_, sum)| sum.cpu_ms.is_none());
         for ((name, parent), sum) in rows {
             block.span.push(strings.intern(name));
             block.parent.push(if parent.is_empty() {
@@ -356,8 +369,11 @@ impl SpanRecorder {
                 strings.intern(parent)
             });
             block.wall_ms.push(sum.wall_ms as f32);
-            block.cpu_ms.push(sum.cpu_ms as f32);
+            block.cpu_ms.push(sum.cpu_ms.unwrap_or(0.0) as f32);
             block.seen.push(sum.seen as u32);
+            if any_unmeasured {
+                block.cpu_unmeasured.push(sum.cpu_ms.is_none());
+            }
         }
         Some(block)
     }
@@ -390,8 +406,9 @@ impl SpanRecorder {
                     },
                     depth: sum.depth,
                     wall_ms: sum.wall_ms,
-                    cpu_ms: sum.cpu_ms,
+                    cpu_ms: sum.cpu_ms.unwrap_or(0.0),
                     seen: sum.seen,
+                    cpu_unmeasured: sum.cpu_ms.is_none(),
                 })
                 .collect(),
             histogram: Some(Histogram {
@@ -404,13 +421,15 @@ impl SpanRecorder {
                     t: w.t,
                     counter: w.counter,
                     wall_ms: w.wall_ms,
-                    cpu_ms: w.cpu_ms,
+                    cpu_ms: w.cpu_ms.unwrap_or(0.0),
                     spans: tree(&w.spans, strings),
+                    cpu_unmeasured: w.cpu_ms.is_none(),
                 })
                 .collect(),
             wall_ms_total: self.wall_total,
-            cpu_ms_total: self.cpu_total,
+            cpu_ms_total: self.cpu_total.unwrap_or(0.0),
             timing: self.timing.finish(),
+            cpu_unmeasured: self.cpu_total.is_none(),
         };
         (last, summary)
     }

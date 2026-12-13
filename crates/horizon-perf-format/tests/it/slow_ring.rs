@@ -7,13 +7,13 @@ fn record(counter: u64, wall_ms: f32, spans: &[(&str, f32)]) -> SlowRecord {
         unit: Unit::Tick,
         counter,
         wall_ms,
-        cpu_ms: wall_ms / 2.0,
+        cpu_ms: Some(wall_ms / 2.0),
         top: spans
             .iter()
             .map(|&(name, wall_ms)| SlowSpan {
                 name: name.to_owned(),
                 wall_ms,
-                cpu_ms: 0.0,
+                cpu_ms: Some(0.0),
                 depth: 1,
             })
             .collect(),

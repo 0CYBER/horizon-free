@@ -13,13 +13,13 @@ fn unit_row(u: &TickUnit) -> Row {
         id: ids::tick(u.counter),
         t: num(u.t),
         wall_ms: num(u.wall_ms),
-        cpu_ms: num(u.cpu_ms),
+        cpu_ms: u.cpu_ms.map(num),
         before_capture: u.t < 0.0,
         complete: u.complete,
         spans: u
             .spans
             .iter()
-            .map(|s| TickSpanRow(s.name.clone(), s.depth, num(s.wall_ms), num(s.cpu_ms)))
+            .map(|s| TickSpanRow(s.name.clone(), s.depth, num(s.wall_ms), s.cpu_ms.map(num)))
             .collect(),
         hot: Vec::new(),
         samples_from: None,

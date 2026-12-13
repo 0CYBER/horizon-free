@@ -64,6 +64,7 @@ fn cost(n: &Names, name: &str, wall_ms: f32, cpu_ms: f32, depth: u32) -> SpanCos
         wall_ms,
         cpu_ms,
         depth,
+        cpu_unmeasured: false,
     }
 }
 
@@ -76,6 +77,7 @@ fn event(t: f64, counter: u64, wall_ms: f32, cpu_ms: f32, top: Vec<SpanCost>) ->
         wall_ms,
         cpu_ms,
         top,
+        cpu_unmeasured: false,
     }
 }
 
@@ -97,6 +99,7 @@ fn block(n: &Names, index: u32, t0: f64, wall: [f32; 3], cpu: [f32; 3], seen: [u
         wall_ms: wall.to_vec(),
         cpu_ms: cpu.to_vec(),
         seen: seen.to_vec(),
+        cpu_unmeasured: Vec::new(),
     })
 }
 
@@ -366,6 +369,7 @@ pub fn capture(n: &Names) -> Vec<Field> {
                 wall_ms: 400.0,
                 cpu_ms: 380.0,
                 seen: 10,
+                cpu_unmeasured: false,
             },
             SpanTotal {
                 name: n.id("streaming"),
@@ -374,6 +378,7 @@ pub fn capture(n: &Names) -> Vec<Field> {
                 wall_ms: 100.0,
                 cpu_ms: 60.0,
                 seen: 10,
+                cpu_unmeasured: false,
             },
             SpanTotal {
                 name: n.id("spawn_natural"),
@@ -382,6 +387,7 @@ pub fn capture(n: &Names) -> Vec<Field> {
                 wall_ms: 20.0,
                 cpu_ms: 20.0,
                 seen: 4,
+                cpu_unmeasured: false,
             },
         ],
         histogram: Some(Histogram {
@@ -399,6 +405,7 @@ pub fn capture(n: &Names) -> Vec<Field> {
                     cost(n, "tick_lan", 180.2, 170.0, 1),
                     cost(n, "streaming", 61.0, 50.0, 1),
                 ],
+                cpu_unmeasured: false,
             },
             WorstUnit {
                 t: 6.0,
@@ -411,10 +418,12 @@ pub fn capture(n: &Names) -> Vec<Field> {
                     cost(n, "streaming", 40.0, 40.0, 1),
                     cost(n, "spawn_natural", 30.0, 10.0, 1),
                 ],
+                cpu_unmeasured: false,
             },
         ],
         wall_ms_total: 500.0,
         cpu_ms_total: 460.0,
+        cpu_unmeasured: false,
     }));
     f.push(stop(SERVER, 10.0));
     f
