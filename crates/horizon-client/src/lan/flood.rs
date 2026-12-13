@@ -245,7 +245,8 @@ impl Entry {
     }
 }
 
-/// Silent first-byte timeouts by public address, and the addresses a block would act on.
+/// Silent first-byte timeouts by public address (an IPv6 address by its /64, `address_key`),
+/// and the addresses a block would act on.
 #[derive(Default)]
 pub(super) struct Guard {
     entries: HashMap<IpAddr, Entry>,
@@ -255,6 +256,7 @@ impl Guard {
     /// A silent first-byte timeout from `ip` at `now`; true when it makes the address cross the
     /// would-block mark. Those of an address that would already be blocked don't lengthen it.
     pub(super) fn strike(&mut self, ip: IpAddr, now: Instant) -> bool {
+        let ip = super::address_key(ip);
         if !self.entries.contains_key(&ip) && self.entries.len() >= TRACKED {
             self.make_room(now);
         }
@@ -307,7 +309,9 @@ impl Guard {
 
     #[cfg(test)]
     pub(super) fn strikes(&self, ip: IpAddr) -> usize {
-        self.entries.get(&ip).map_or(0, |entry| entry.strikes.len())
+        self.entries
+            .get(&super::address_key(ip))
+            .map_or(0, |entry| entry.strikes.len())
     }
 }
 
@@ -341,6 +345,28 @@ mod tests {
         assert_eq!(guard.would_block(blocked + BLOCK_FOR), 0);
         guard.strike(ip(1), blocked + BLOCK_FOR);
         assert_eq!(guard.strikes(ip(1)), 1, "after it, the count starts over");
+    }
+
+    #[test]
+    fn silent_timeouts_from_one_slash_64_cross_together() {
+        let mut guard = Guard::default();
+        let start = Instant::now();
+        let host = |n: u64| format!("2001:db8:1:2::{n:x}").parse().unwrap();
+        for n in 0..STRIKES as u64 - 1 {
+            assert!(!guard.strike(host(n), start));
+        }
+        assert_eq!(guard.would_block(start), 0);
+        assert!(
+            guard.strike(host(0xffff), start),
+            "the /64 crossed, however many addresses it came from"
+        );
+        assert_eq!(guard.would_block(start), 1);
+        assert!(
+            !guard.strike("2001:db8:1:3::1".parse().unwrap(), start),
+            "another /64 starts over"
+        );
+        // Asked by any address of the /64: crossed, so the count started over.
+        assert_eq!(guard.strikes(host(1)), 0);
     }
 
     #[test]

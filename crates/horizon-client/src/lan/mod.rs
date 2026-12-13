@@ -512,7 +512,7 @@ pub struct Shared {
     random: Mutex<u64>,
     /// Connections accepted from the network whose thread still runs.
     connections: AtomicUsize,
-    /// Those connections by address.
+    /// Those connections by counting key ([`address_key`]: an IPv6 /64 is one address).
     by_address: Mutex<HashMap<IpAddr, usize>>,
     /// Those not admitted yet (handshake, status, login up to `try_admit`), oldest first.
     waiting: Mutex<Vec<Waiting>>,
@@ -523,7 +523,8 @@ pub struct Shared {
     turned_away: Mutex<(usize, Option<Instant>)>,
     /// How long configuration may wait on a client ([`conn::ConfigurationLimits`]).
     configuration_limits: Mutex<conn::ConfigurationLimits>,
-    /// Public addresses by their connections waiting before a verified login or play.
+    /// Public counting keys ([`address_key`]) by their connections waiting before a verified
+    /// login or play.
     reserved: Mutex<HashMap<IpAddr, usize>>,
     /// How connections end before play, since the last report of them.
     tally: Mutex<flood::Tally>,
@@ -1118,13 +1119,30 @@ const SPARE_CONNECTIONS: usize = 64;
 /// under it): past it a new one is closed, so that one machine can't take the places
 /// [`SPARE_CONNECTIONS`] leaves for everyone's logins and server-list pings. Not for a local or
 /// private address: a proxy, a tunnel or a container's port forward hands every player over from
-/// one of those.
+/// one of those. An IPv6 /64 is one address ([`address_key`]), as the proxy and RCON count it.
 const PER_ADDRESS: usize = 10;
 
-/// Of those, the connections one public address may have waiting before a verified login or
-/// play: a client opens one to join and one to ping, a household a few. Past it a new one is
-/// closed at once. Not for a local or private address, as [`PER_ADDRESS`].
+/// Of those, the connections one public address (an IPv6 /64, as [`PER_ADDRESS`]) may have
+/// waiting before a verified login or play: a client opens one to join and one to ping, a
+/// household a few. Past it a new one is closed at once. Not for a local or private address, as
+/// [`PER_ADDRESS`].
 const BEFORE_PLAY_PER_ADDRESS: usize = 3;
+
+/// The address a connection counts under: an IPv4 address (an IPv4-mapped IPv6 address as IPv4
+/// too, as it arrives on the dual-stack listener), or an IPv6 address's /64 prefix, which one
+/// home or host holds whole, so addresses rotated inside it don't get fresh places. As the
+/// proxy's `source` and RCON's `rate_key`.
+///
+/// Judge whether an address may be many ([`shared_address`]) on the address itself, never on
+/// its key: grouping turns `::1` into `::`, which is no longer loopback.
+fn address_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(std::net::Ipv6Addr::from(
+            u128::from(v6) & !(u64::MAX as u128),
+        )),
+        v4 => v4,
+    }
+}
 
 /// Whether connections from `ip` may be many: it is this machine or the local network's.
 fn shared_address(ip: IpAddr) -> bool {
@@ -1193,7 +1211,9 @@ impl Drop for Unrecorded {
     }
 }
 
-/// An accepted connection, uncounted once its thread ends (or couldn't start).
+/// An accepted connection, uncounted once its thread ends (or couldn't start). Its address is
+/// the counting key its place was taken under ([`address_key`]), so giving it back finds the
+/// same entry the count added.
 struct Counted(Arc<Shared>, IpAddr, u64, Arc<Pending>);
 impl Drop for Counted {
     fn drop(&mut self) {
@@ -1215,13 +1235,15 @@ impl Drop for Counted {
 }
 
 impl Shared {
-    /// Counts a connection from `ip`, or None when `ip` holds its own most (in all, or waiting),
-    /// or the server its most and no connection that waits could be closed to make room
+    /// Counts a connection from `ip` under its counting key ([`address_key`]: an IPv6 /64 is
+    /// one address), or None when that key holds its own most (in all, or waiting), or the
+    /// server its most and no connection that waits could be closed to make room
     /// ([`Shared::make_room`]).
     fn count(self: &Arc<Self>, ip: IpAddr) -> Option<Counted> {
         let most = self.max_players().saturating_add(SPARE_CONNECTIONS);
         let public = !shared_address(ip);
-        let here = |by: &HashMap<IpAddr, usize>| by.get(&ip).copied().unwrap_or(0);
+        let key = address_key(ip);
+        let here = |by: &HashMap<IpAddr, usize>| by.get(&key).copied().unwrap_or(0);
         let by = self.by_address.lock().unwrap_or_else(|e| e.into_inner());
         if here(&by) >= PER_ADDRESS && public {
             drop(by);
@@ -1230,7 +1252,7 @@ impl Shared {
         }
         // make_room logs, which reads by_address: never call it holding that lock.
         drop(by);
-        let reserved = |r: &HashMap<IpAddr, usize>| r.get(&ip).copied().unwrap_or(0);
+        let reserved = |r: &HashMap<IpAddr, usize>| r.get(&key).copied().unwrap_or(0);
         if public
             && reserved(&self.reserved.lock().unwrap_or_else(|e| e.into_inner()))
                 >= BEFORE_PLAY_PER_ADDRESS
@@ -1244,12 +1266,12 @@ impl Shared {
         }
         let mut by = self.by_address.lock().unwrap_or_else(|e| e.into_inner());
         let n = here(&by) + 1;
-        by.insert(ip, n);
+        by.insert(key, n);
         drop(by);
         if public {
             let mut r = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
             let n = reserved(&r) + 1;
-            r.insert(ip, n);
+            r.insert(key, n);
         }
         self.tally
             .lock()
@@ -1264,7 +1286,7 @@ impl Shared {
             open: AtomicBool::new(true),
             first_byte: AtomicBool::new(false),
         });
-        Some(Counted(self.clone(), ip, id, pending))
+        Some(Counted(self.clone(), key, id, pending))
     }
 
     /// Notes `stream`, counted as `counted`, as waiting until its login is admitted.
@@ -1287,11 +1309,14 @@ impl Shared {
         if !pending.reserved.swap(false, Ordering::AcqRel) {
             return;
         }
+        // The key the place was taken under in [`Self::count`]. `pending.ip` itself stays the
+        // connection's address, the one [`shared_address`] judges.
+        let key = address_key(pending.ip);
         let mut r = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(n) = r.get_mut(&pending.ip) {
+        if let Some(n) = r.get_mut(&key) {
             *n -= 1;
             if *n == 0 {
-                r.remove(&pending.ip);
+                r.remove(&key);
             }
         }
     }
@@ -1469,7 +1494,11 @@ impl Shared {
             .take(5)
             .map(|(ip, n)| {
                 if log.log_ips {
-                    format!("{ip} ({n})")
+                    // An IPv6 key is a /64 prefix ([`address_key`]), not one host's address.
+                    match ip {
+                        IpAddr::V6(_) => format!("{ip}/64 ({n})"),
+                        _ => format!("{ip} ({n})"),
+                    }
                 } else {
                     format!("<ip address withheld> ({n})")
                 }
@@ -2211,6 +2240,77 @@ mod tests {
         drop((one, local));
         assert!(lan.shared.by_address.lock().unwrap().is_empty());
         assert_eq!(lan.shared.connections.load(Ordering::Acquire), 0);
+    }
+
+    /// IPv6 addresses rotated inside one /64 share both caps, as the proxy counts them: three
+    /// waiting from one /64 refuse a fourth from another address of it, a verified login frees
+    /// the waiting place, and the /64's tenth connection is its most in all. A mapped IPv4
+    /// address counts as the IPv4 address, a loopback IPv6 address has no share, and every
+    /// place given back leaves both maps empty.
+    #[test]
+    fn ipv6_addresses_of_one_slash_64_share_their_places() {
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            ..NetConfig::loopback(0, "Share64".into(), 20)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        let host = |n: usize| ip(&format!("2001:db8:1:2::{n:x}"));
+        let mut held: Vec<Counted> = (0..BEFORE_PLAY_PER_ADDRESS)
+            .map(|n| shared.count(host(n)).unwrap())
+            .collect();
+        assert!(
+            shared.count(host(0xffff)).is_none(),
+            "a fourth waiting in the /64"
+        );
+        shared.verified(&held[0]);
+        let retry = shared
+            .count(host(0xfffe))
+            .expect("given back by the verified login");
+        assert!(shared.count(host(0xfffd)).is_none());
+        shared.verified(&retry);
+        // The rest of the /64's places in all, each verified so none waits.
+        let rest: Vec<Counted> = (0..PER_ADDRESS - BEFORE_PLAY_PER_ADDRESS - 1)
+            .map(|n| {
+                let counted = shared.count(host(0x100 + n)).unwrap();
+                shared.verified(&counted);
+                counted
+            })
+            .collect();
+        assert!(
+            shared.count(host(0x200)).is_none(),
+            "the /64's share in all is full, however many addresses it rotates through"
+        );
+        assert!(
+            shared.count(ip("2001:db8:1:3::1")).is_some(),
+            "another /64 has its own"
+        );
+        // A mapped IPv4 address is the IPv4 address, in the dual-stack listener's form too.
+        let mapped: Vec<Counted> = (0..BEFORE_PLAY_PER_ADDRESS)
+            .map(|_| shared.count(ip("::ffff:203.0.113.99")).unwrap())
+            .collect();
+        assert!(
+            shared.count(ip("203.0.113.99")).is_none(),
+            "the same address"
+        );
+        assert!(shared.count(ip("203.0.113.100")).is_some());
+        // Loopback IPv6 has no share, judged on the address itself, not its /64 key.
+        let loopback: Vec<Counted> = (0..PER_ADDRESS + 2)
+            .map(|_| shared.count(ip("::1")).unwrap())
+            .collect();
+        // One place of the /64 coming back lets one more of it in, from any of its addresses.
+        held.pop();
+        let back = shared
+            .count(host(0x201))
+            .expect("given back as its holder ended");
+        drop((held, rest, retry, mapped, loopback, back));
+        assert!(
+            shared.by_address.lock().unwrap().is_empty(),
+            "no leaked keys"
+        );
+        assert!(shared.reserved.lock().unwrap().is_empty(), "no leaked keys");
+        assert_eq!(shared.connections.load(Ordering::Acquire), 0);
     }
 
     fn flood_lan(log_ips: bool) -> (Lan, Arc<Mutex<Vec<String>>>) {
