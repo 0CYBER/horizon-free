@@ -810,6 +810,19 @@ impl Game<'_> {
         ids.sort();
         self.ui.registries.loot_tables = ids;
     }
+    /// `ResourceArgument`'s damage types are the server's: the installed
+    /// catalog's, vanilla's with the content mods' and the world packs'. A world
+    /// opening installs its catalog after [`Self::build_registries`] ran, so
+    /// function admission syncs again before it compiles the pack's functions.
+    pub(in crate::game) fn sync_damage_type_registry(&mut self) {
+        self.ui.registries.damage_types = self
+            .health_resources
+            .damage
+            .entries()
+            .map(|(_, d)| d.name.clone())
+            .collect();
+        self.ui.registries.sync_damage_type_ids();
+    }
     /// Registry contents for argument parsing (built when a world opens).
     pub(super) fn build_registries(&mut self) {
         let permission = owner_permission(self.allow_commands());
@@ -817,12 +830,6 @@ impl Game<'_> {
         reg.permission = permission;
         let ids = resource_ids(&self.options.resources);
         self.ui.registries.recipes = ids.recipes.clone();
-        self.ui.registries.damage_types = self
-            .health_resources
-            .damage
-            .entries()
-            .map(|(_, d)| d.name.clone())
-            .collect();
         self.sync_loot_table_ids();
         // ResourceOrIdArgument decodes an inline feature while the command is
         // parsed, with the codec and blocks placement uses (the world's live features,
@@ -937,6 +944,8 @@ impl Game<'_> {
                 break;
             }
         }
+        // After the export: its damage type entry brings vanilla's tags, which the ids join.
+        self.sync_damage_type_registry();
         let reg = &mut self.ui.registries;
         // Native component names were validated and frozen before resources loaded.
         // The same inventory supplies both wire IDs and command components.

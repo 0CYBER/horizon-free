@@ -1,0 +1,2 @@
+# A world pack's own damage type in its functions, compiled when the world opens (#22095).
+horizon-client game::server_reload::tests::pack_damage_type_tests::a_function_may_name_a_damage_type_from_the_world_packs lib daily game-boot
