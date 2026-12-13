@@ -67,3 +67,73 @@ fn a_silent_fox_bites_in_silence() {
         "one bite at the fox's feet, volume 1, pitch 1"
     );
 }
+
+/// `Fox.FoxMeleeAttackGoal.checkAndPerformAttack` hurts the target and plays `FOX_BITE`
+/// without calling `mob.swing(...)`, whereas base `MeleeAttackGoal.checkAndPerformAttack`
+/// still swings.
+#[test]
+fn fox_melee_bite_does_not_swing_while_other_mobs_swing() {
+    let mut out = None;
+    let ran = with_test_world(&[], |w, types| {
+        let at = Vec3::new(0.5, 64.0, 0.5);
+        let mut world = w.clone();
+        world.player = Some(test_player(at));
+
+        let fox_kind = Arc::new(types.types["minecraft:fox"].clone());
+        let mut fox = Mob::new(1, fox_kind, at, 0.0);
+        fox.ai.target = Some(Who::Player);
+        let mut fox_goals = GoalSelector::default();
+        fox_goals.add(1, MeleeAttack::new(1.2, true).bite("entity.fox.bite"));
+        let mut fox_fixture = crate::health::TestLevel::new(0);
+        let mut fox_events = Vec::new();
+        fox_goals.tick(
+            &mut fox,
+            &mut Cx {
+                w: &world,
+                level: &mut fox_fixture.level(),
+                events: &mut fox_events,
+            },
+        );
+        let fox_hit = fox_events
+            .iter()
+            .any(|e| matches!(e, MobEvent::AttackPlayer(..)));
+        let fox_bit = fox_events
+            .iter()
+            .any(|e| matches!(e, MobEvent::Sound("entity.fox.bite", ..)));
+
+        let zombie_kind = Arc::new(types.types["minecraft:zombie"].clone());
+        let mut zombie = Mob::new(2, zombie_kind, at, 0.0);
+        zombie.ai.target = Some(Who::Player);
+        let mut zombie_goals = GoalSelector::default();
+        zombie_goals.add(1, MeleeAttack::new(1.0, true));
+        let mut zombie_fixture = crate::health::TestLevel::new(0);
+        let mut zombie_events = Vec::new();
+        zombie_goals.tick(
+            &mut zombie,
+            &mut Cx {
+                w: &world,
+                level: &mut zombie_fixture.level(),
+                events: &mut zombie_events,
+            },
+        );
+        let zombie_hit = zombie_events
+            .iter()
+            .any(|e| matches!(e, MobEvent::AttackPlayer(..)));
+
+        out = Some((
+            fox_hit,
+            fox_bit,
+            fox.ai.swinging,
+            zombie_hit,
+            zombie.ai.swinging,
+        ));
+    });
+    if !ran {
+        return;
+    }
+    assert_eq!(
+        out,
+        Some((true, true, false, true, true)),
+        "fox hurts and plays bite sound without swinging; zombie still hurts and swings"
+    );
+}

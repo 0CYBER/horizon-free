@@ -1510,16 +1510,15 @@ impl Goal for MeleeAttack {
                 cx,
             );
         } else if self.until_attack <= 0 && m.within_melee_range(cx.w, &t) && m.sees(cx.w, who) {
-            let interval = match self.baby_interval {
-                Some(baby) if m.is_baby() => baby,
-                _ => self.interval,
-            };
-            self.until_attack = adjusted(true, interval);
-            m.swing_for_attack(false);
-            super::ai::do_hurt_target(m, who, cx);
-            // `Fox.this.playSound(FOX_BITE, 1.0F, 1.0F)`: `Entity.playSound`, skipped when silent.
+            let interval = self.baby_interval.filter(|_| m.is_baby());
+            self.until_attack = adjusted(true, interval.unwrap_or(self.interval));
             if let Some(sound) = self.bite {
+                // `Fox.FoxMeleeAttackGoal`: hurts and plays `FOX_BITE` without swinging.
+                super::ai::do_hurt_target(m, who, cx);
                 m.sound(sound, cx.events);
+            } else {
+                m.swing_for_attack(false);
+                super::ai::do_hurt_target(m, who, cx);
             }
         }
         if self.zombie {
