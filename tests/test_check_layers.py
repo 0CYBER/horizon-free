@@ -135,6 +135,46 @@ class CheckLayersTests(unittest.TestCase):
         # Vendored crates (third_party/) and test fixtures have no layer.
         self.assertEqual(run(package("game", "naga")), ([], []))
 
+    def test_independent_crates_may_not_depend_on_each_other(self):
+        config = dict(CONFIG, independent=[{"crates": ["core", "game"], "reason": "must stay split"}])
+        self.assertEqual(check_layers.check(config, check_layers.edges([package("core"), package("game")])), ([], []))
+        self.assertEqual(
+            check_layers.check(config, check_layers.edges([package("core", ("game", "dev")), package("game")])),
+            ([], []),
+        )
+        for src, dst in (("core", "game"), ("game", "core")):
+            with self.subTest(edge=f"{src} -> {dst}"):
+                problems, _ = check_layers.check(config, check_layers.edges([package(src, dst), package(dst)]))
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(f"{src} -> {dst}: independent crates may not depend on each other (must stay split)",
+                              problems[0])
+                # Build deps count too, and allowed/optional do not excuse independent edges.
+                build_problems, _ = check_layers.check(
+                    dict(config, allowed=[f"{src} -> {dst}"], optional=[{"edge": f"{src} -> {dst}", "reason": "x"}]),
+                    check_layers.edges([package(src, (dst, "build")), package(dst)]),
+                    optional=frozenset({f"{src} -> {dst}"}),
+                )
+                self.assertEqual(len(build_problems), 1, build_problems)
+                self.assertIn(f"{src} -> {dst}: independent crates may not depend on each other", build_problems[0])
+
+    def test_unknown_crate_in_independent_group_fails(self):
+        config = dict(CONFIG, independent=[{"crates": ["core", "missing"], "reason": "split"}])
+        problems, _ = check_layers.check(config, check_layers.edges([package("core")]))
+        self.assertEqual(problems, [f"missing: listed in 'independent' in {check_layers.CONFIG_PATH}, but has no layer there"])
+
+    def test_repository_gameplay_side_crates_are_mutually_independent(self):
+        config = check_layers.load_config()
+        for src, dst in (
+            ("horizon-gameplay", "horizon-client-gameplay"),
+            ("horizon-client-gameplay", "horizon-gameplay"),
+        ):
+            with self.subTest(edge=f"{src} -> {dst}"):
+                problems, _ = check_layers.check(config, check_layers.edges([package(src, dst), package(dst)]))
+                self.assertTrue(
+                    any(f"{src} -> {dst}: independent crates may not depend on each other" in p for p in problems),
+                    problems,
+                )
+
     def test_portable_crates_depend_only_on_each_other_and_no_desktop_library(self):
         config = dict(CONFIG, portable={"crates": ["core"], "forbidden": ["wgpu"]})
         clean = {"name": "core", "dependencies": [
@@ -227,6 +267,10 @@ class CheckLayersTests(unittest.TestCase):
         self.assertEqual(optional & set(allowed), set(), "an edge is in both 'allowed' and 'optional'")
         for row in config.get("optional", []):
             self.assertTrue(row.get("reason"), f"{row['edge']}: an 'optional' row needs a reason")
+        for group in config.get("independent", []):
+            crates = group.get("crates", [])
+            self.assertGreaterEqual(len(set(crates)), 2, "an 'independent' group needs at least two distinct crates")
+            self.assertTrue(group.get("reason"), f"{crates}: an 'independent' group needs a reason")
         for workspace in config["workspaces"]:
             self.assertTrue((check_layers.ROOT / workspace).is_file(), workspace)
 

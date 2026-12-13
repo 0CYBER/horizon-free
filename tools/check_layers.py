@@ -12,6 +12,7 @@ optional (behind a feature), for the layer and the portable check alike. The che
 - an `optional` entry whose dependency is no longer optional;
 - with --base, an `allowed` or `optional` entry the branch added from a crate that already had a layer on the base;
 - a shipped crate depending on a tool;
+- a dependency in either direction between crates listed together in `independent`;
 - a portable crate depending on a crate of the repository that isn't portable, or on a `forbidden` library;
 - a `portable.pending` crate doing the same beyond the crates its entry lists, listed as portable too, or (with
   --base) gaining an entry its base list lacks.
@@ -171,6 +172,30 @@ def crossings(config, graph):
     return out
 
 
+def independent_problems(config, graph):
+    """Problems from `independent` groups: crates listed together may not depend on each other."""
+    layers = config["crates"]
+    problems = []
+    seen = set()
+    for group in config.get("independent", []):
+        crates = group.get("crates", [])
+        reason = group.get("reason", "")
+        group_set = set(crates)
+        for crate in sorted(group_set):
+            if crate not in layers:
+                problems.append(f"{crate}: listed in 'independent' in {CONFIG_PATH}, but has no layer there")
+        for crate in sorted(group_set):
+            for dep in sorted(graph.get(crate, ())):
+                if dep in group_set and dep != crate:
+                    edge = f"{crate} -> {dep}"
+                    if edge in seen:
+                        continue
+                    seen.add(edge)
+                    detail = f" ({reason})" if reason else f" ({DOC}{SECTION.get(layers.get(crate), '')})"
+                    problems.append(f"{edge}: independent crates may not depend on each other{detail}")
+    return problems
+
+
 def check(config, graph, base=None, optional=frozenset(), upstream=None):
     """(problems, notes): problems fail the check, notes are only printed. `optional` is optional_edges()."""
     may = config["may_depend"]
@@ -193,6 +218,7 @@ def check(config, graph, base=None, optional=frozenset(), upstream=None):
             if layers.get(dep) == TOOL:
                 problems.append(f"{crate} ({layer}) -> {dep} (tool): shipped code may not depend on a dev tool "
                                 f"({DOC}{SECTION[TOOL]})")
+    problems.extend(independent_problems(config, graph))
     found = set(crossings(config, graph))
     for edge in sorted(found - allowed):
         crate, dep = edge.split(" -> ")

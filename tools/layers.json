@@ -149,6 +149,15 @@
       "reason": "The optional `index` feature validates shader packages in the registry index; the portable crates take horizon-mod-package without it."
     }
   ],
+  "independent": [
+    {
+      "crates": [
+        "horizon-gameplay",
+        "horizon-client-gameplay"
+      ],
+      "reason": "Shared logical gameplay and client-only gameplay stay mutually independent (docs/architecture.md)."
+    }
+  ],
   "allowed": [
     "horizon-client -> horizon-anticheat",
     "horizon-client -> horizon-chat-filter",
