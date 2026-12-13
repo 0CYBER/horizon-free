@@ -2499,6 +2499,104 @@ fn a_lecterns_page_loads_within_its_book() {
     );
     assert_eq!(number(saved.get("Page")), Some(1));
 }
+/// `LecternBlockEntity.saveAdditional` after `loadAdditional`: the load-faithful
+/// save (a chunk save, and `data get block` through `full_block_entity_data`)
+/// writes the page the load clamped to, not the raw stored one, and no `Page`
+/// at all without a book. A page turned since loading saves as turned.
+#[test]
+fn a_loaded_lecterns_page_saves_clamped() {
+    let book = |pages: &str| {
+        format!(
+            r#"id:"minecraft:written_book",count:1,components:{{
+                    "minecraft:written_book_content":{{title:"t",author:"a",pages:[{pages}]}}
+                }}"#
+        )
+    };
+    let saved_page = |snbt: &str, flip: Option<i32>| {
+        let source = horizon_core::nbt::parse_snbt(snbt).unwrap().0;
+        let (pos, mut entity) = decode_block_entity(&source).expect("lectern");
+        if let Some(page) = flip {
+            let crate::containers::BlockEntity::Lectern(l) = &mut entity else {
+                panic!("not a lectern");
+            };
+            l.page = page;
+        }
+        let saved = saved_block_entity(pos, &entity, "minecraft:lectern", None, Some(&source));
+        number(saved.get("Page"))
+    };
+    let stored = |page: i32, pages: &str| {
+        format!(
+            r#"{{id:"minecraft:lectern",x:1,y:64,z:2,Page:{page},Book:{{{}}}}}"#,
+            book(pages)
+        )
+    };
+    // Past the last page and before the first: the clamped page saves.
+    assert_eq!(saved_page(&stored(7, r#""one","two""#), None), Some(1));
+    assert_eq!(saved_page(&stored(-3, r#""one","two""#), None), Some(0));
+    // An in-range page saves as it was loaded.
+    assert_eq!(
+        saved_page(&stored(1, r#""one","two","three""#), None),
+        Some(1)
+    );
+    // Turned back since loading (the load clamped 7 to 1): saves the turned
+    // page, not the raw stored one.
+    assert_eq!(saved_page(&stored(7, r#""one","two""#), Some(0)), Some(0));
+    // No book: `saveAdditional` writes neither `Book` nor `Page`.
+    assert_eq!(
+        saved_page(r#"{id:"minecraft:lectern",x:1,y:64,z:2,Page:4}"#, None),
+        None
+    );
+    // `data get block` shares the merge: it shows the clamped page too.
+    let source = horizon_core::nbt::parse_snbt(&stored(7, r#""one","two""#))
+        .unwrap()
+        .0;
+    let (pos, entity) = decode_block_entity(&source).expect("lectern");
+    let full = full_block_entity_data(pos, &entity, "minecraft:lectern", Some(&source), None, None);
+    assert_eq!(number(full.get("Page")), Some(1));
+    // A loaded pageless book counts 0 pages, so `loadAdditional`'s clamp loads
+    // page -1 and the save writes -1; a freshly placed pageless book starts at
+    // page 0 (`setBook`) and saves 0. The encode writes the field as it stands.
+    let pageless = r#"{id:"minecraft:lectern",x:1,y:64,z:2,Page:3,Book:{id:"minecraft:writable_book",count:1}}"#;
+    assert_eq!(saved_page(pageless, None), Some(-1));
+    let source = horizon_core::nbt::parse_snbt(pageless).unwrap().0;
+    let (pos, entity) = decode_block_entity(&source).expect("lectern");
+    let encoded = block_entity_encode::encode(pos, &entity, "minecraft:lectern");
+    assert_eq!(number(encoded.get("Page")), Some(-1));
+    let crate::containers::BlockEntity::Lectern(mut l) = entity else {
+        panic!("not a lectern");
+    };
+    l.page = 0;
+    let encoded = block_entity_encode::encode(
+        pos,
+        &crate::containers::BlockEntity::Lectern(l),
+        "minecraft:lectern",
+    );
+    assert_eq!(number(encoded.get("Page")), Some(0));
+}
+/// `BeaconBlockEntity.loadAdditional` never reads `Levels`: a load-faithful
+/// save before the first tick writes 0, not the stored levels, and once the
+/// tick recomputes the pyramid the live levels save.
+#[test]
+fn a_loaded_beacon_saves_zero_levels_until_ticked() {
+    let source = horizon_core::nbt::parse_snbt(
+        r#"{id:"minecraft:beacon",x:1,y:64,z:2,Levels:4,primary_effect:"minecraft:speed"}"#,
+    )
+    .unwrap()
+    .0;
+    let (pos, mut entity) = decode_block_entity(&source).expect("beacon");
+    // Saved before any tick: `Levels: 0`, in a chunk save and in `data get block`.
+    let saved = saved_block_entity(pos, &entity, "minecraft:beacon", None, Some(&source));
+    assert_eq!(number(saved.get("Levels")), Some(0));
+    let full = full_block_entity_data(pos, &entity, "minecraft:beacon", Some(&source), None, None);
+    assert_eq!(number(full.get("Levels")), Some(0));
+    // The tick recomputed the pyramid to two levels: those save now.
+    let crate::containers::BlockEntity::Beacon(b) = &mut entity else {
+        panic!("not a beacon");
+    };
+    b.levels = 2;
+    let saved = saved_block_entity(pos, &entity, "minecraft:beacon", None, Some(&source));
+    assert_eq!(number(saved.get("Levels")), Some(2));
+}
 #[test]
 fn a_chest_loot_table_takes_precedence_over_saved_items() {
     let mut saved = horizon_core::nbt::parse_snbt(

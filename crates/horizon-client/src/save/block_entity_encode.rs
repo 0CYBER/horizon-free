@@ -86,6 +86,9 @@ pub fn encode(p: (i32, i32, i32), e: &crate::containers::BlockEntity, block: &st
         BlockEntity::Lectern(l) => {
             if let Some(book) = &l.book {
                 entries.push(("Book", item_to_nbt(book)));
+                // `LecternBlockEntity.saveAdditional` writes the page field as
+                // it stands: loading and page turns clamp it, placing a book
+                // (`setBook`) leaves it at 0 even for a pageless book.
                 entries.push(("Page", Tag::Int(l.page)));
             }
         }
