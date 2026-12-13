@@ -4,7 +4,8 @@
       "allows": {
         "clippy::permissions_set_readonly_false": 2
       },
-      "ignored_tests": 29
+      "ignored_daily_tests": 27,
+      "ignored_tests": 2
     },
     "horizon-antidupe": {
       "ignored_tests": 1,
@@ -24,7 +25,7 @@
       }
     },
     "horizon-bench": {
-      "ignored_tests": 5
+      "ignored_daily_tests": 5
     },
     "horizon-bots": {
       "oversized_files": {
@@ -35,7 +36,7 @@
       "allows": {
         "unreachable_patterns": 1
       },
-      "ignored_tests": 1,
+      "ignored_daily_tests": 1,
       "oversized_files": {
         "crates/horizon-chunk-store/src/tests/sim.rs": 1683
       }
@@ -63,7 +64,8 @@
         "deprecated": 10,
         "unused_mut": 2
       },
-      "ignored_tests": 5148,
+      "ignored_daily_tests": 5057,
+      "ignored_tests": 91,
       "oversized_files": {
         "crates/horizon-client/examples/probe/mob_ai_probe.rs": 1898,
         "crates/horizon-client/src/advancements.rs": 2172,
@@ -89,7 +91,7 @@
         "crates/horizon-client/src/game/administration/commands/items.rs": 3363,
         "crates/horizon-client/src/game/administration/commands/mod.rs": 6036,
         "crates/horizon-client/src/game/administration/commands/terrain_cmds.rs": 1583,
-        "crates/horizon-client/src/game/administration/commands/world_cmds.rs": 3023,
+        "crates/horizon-client/src/game/administration/commands/world_cmds.rs": 3044,
         "crates/horizon-client/src/game/administration/functions.rs": 4271,
         "crates/horizon-client/src/game/administration/game_tests.rs": 2294,
         "crates/horizon-client/src/game/blocks/block_entity_ticks.rs": 2049,
@@ -263,7 +265,8 @@
       "paint_only_buttons": 1
     },
     "horizon-client-core": {
-      "ignored_tests": 3,
+      "ignored_daily_tests": 2,
+      "ignored_tests": 1,
       "oversized_files": {
         "crates/horizon-client-core/src/lang.rs": 1819,
         "crates/horizon-client-core/src/scoreboard.rs": 1795,
@@ -292,7 +295,8 @@
         "dead_code": 25,
         "unused_imports": 1
       },
-      "ignored_tests": 147,
+      "ignored_daily_tests": 112,
+      "ignored_tests": 35,
       "oversized_files": {
         "crates/horizon-client-render/src/audio.rs": 3113,
         "crates/horizon-client-render/src/audio/tests.rs": 1720,
@@ -366,7 +370,7 @@
       }
     },
     "horizon-command": {
-      "ignored_tests": 1,
+      "ignored_daily_tests": 1,
       "oversized_files": {
         "crates/horizon-command/src/args.rs": 2215,
         "crates/horizon-command/src/item.rs": 2521,
@@ -384,7 +388,8 @@
         "clippy::too_many_arguments": 6,
         "clippy::wrong_self_convention": 1
       },
-      "ignored_tests": 10,
+      "ignored_daily_tests": 4,
+      "ignored_tests": 6,
       "oversized_files": {
         "crates/horizon-core/src/density/spline.rs": 1754,
         "crates/horizon-core/src/geometry/shape.rs": 1780,
@@ -396,10 +401,10 @@
       "allows": {
         "clippy::too_many_arguments": 1
       },
-      "ignored_tests": 16
+      "ignored_daily_tests": 16
     },
     "horizon-game": {
-      "ignored_tests": 8
+      "ignored_daily_tests": 8
     },
     "horizon-gameplay": {
       "allows": {
@@ -412,7 +417,8 @@
         "clippy::too_many_arguments": 2,
         "non_camel_case_types": 1
       },
-      "ignored_tests": 3,
+      "ignored_daily_tests": 2,
+      "ignored_tests": 1,
       "oversized_files": {
         "crates/horizon-items/src/enchant.rs": 3011,
         "crates/horizon-items/src/item_data.rs": 5154,
@@ -428,7 +434,8 @@
         "unused": 1,
         "unused_imports": 1
       },
-      "ignored_tests": 9,
+      "ignored_daily_tests": 8,
+      "ignored_tests": 1,
       "oversized_files": {
         "crates/horizon-mod-api/src/parts/items.rs": 2055
       }
@@ -447,7 +454,8 @@
         "unused_parens": 1,
         "unused_variables": 1
       },
-      "ignored_tests": 62,
+      "ignored_daily_tests": 60,
+      "ignored_tests": 2,
       "oversized_files": {
         "crates/horizon-mod-api-gen/src/dispatch.rs": 2550,
         "crates/horizon-mod-api-gen/src/host.rs": 1646,
@@ -465,7 +473,7 @@
       }
     },
     "horizon-mod-dimension-game": {
-      "ignored_tests": 4
+      "ignored_daily_tests": 4
     },
     "horizon-mod-host": {
       "allows": {
@@ -474,7 +482,8 @@
       }
     },
     "horizon-mod-package": {
-      "ignored_tests": 48,
+      "ignored_daily_tests": 47,
+      "ignored_tests": 1,
       "oversized_files": {
         "crates/horizon-mod-package/src/content.rs": 4412,
         "crates/horizon-mod-package/src/manifest.rs": 2431
@@ -516,7 +525,8 @@
         "unused_macros": 1,
         "unused_variables": 65
       },
-      "ignored_tests": 3,
+      "ignored_daily_tests": 2,
+      "ignored_tests": 1,
       "oversized_files": {
         "crates/horizon-mod-vocab/src/client/types.rs": 1507,
         "crates/horizon-mod-vocab/src/entity/types.rs": 1871,
@@ -541,7 +551,8 @@
         "unused_mut": 2,
         "unused_variables": 2
       },
-      "ignored_tests": 27,
+      "ignored_daily_tests": 12,
+      "ignored_tests": 15,
       "oversized_files": {
         "crates/horizon-mod-wasm/src/runtime.rs": 1524,
         "crates/horizon-mod-wasm/src/runtime_tests.rs": 2410,
@@ -556,26 +567,27 @@
       }
     },
     "horizon-optifine": {
-      "ignored_tests": 1
+      "ignored_daily_tests": 1
     },
     "horizon-perf": {
       "allows": {
         "dead_code": 3
       },
-      "ignored_tests": 9
+      "ignored_daily_tests": 8,
+      "ignored_tests": 1
     },
     "horizon-perf-format": {
       "allows": {
         "clippy::all": 1,
         "dead_code": 1
       },
-      "ignored_tests": 1
+      "ignored_daily_tests": 1
     },
     "horizon-perf-share": {
-      "ignored_tests": 8
+      "ignored_daily_tests": 8
     },
     "horizon-port-pack": {
-      "ignored_tests": 3,
+      "ignored_daily_tests": 3,
       "oversized_files": {
         "crates/horizon-port-pack/src/carry.rs": 4269,
         "crates/horizon-port-pack/src/worldgen.rs": 1715
@@ -585,7 +597,7 @@
       "allows": {
         "clippy::too_many_arguments": 4
       },
-      "ignored_tests": 16,
+      "ignored_daily_tests": 16,
       "oversized_files": {
         "crates/horizon-prepare/src/artifacts.rs": 2666,
         "crates/horizon-prepare/src/lib.rs": 2009
@@ -599,7 +611,8 @@
         "unsafe_code": 1,
         "unused_variables": 3
       },
-      "ignored_tests": 19,
+      "ignored_daily_tests": 18,
+      "ignored_tests": 1,
       "oversized_files": {
         "crates/horizon-protocol/src/adapter/client_session.rs": 4336,
         "crates/horizon-protocol/src/adapter/translate.rs": 3229,
@@ -610,19 +623,20 @@
       }
     },
     "horizon-relay": {
-      "ignored_tests": 24
+      "ignored_daily_tests": 24
     },
     "horizon-release-sign": {
       "allows": {
         "clippy::permissions_set_readonly_false": 1
       },
-      "ignored_tests": 9
+      "ignored_daily_tests": 9
     },
     "horizon-server": {
       "allows": {
         "deprecated": 1
       },
-      "ignored_tests": 57,
+      "ignored_daily_tests": 56,
+      "ignored_tests": 1,
       "oversized_files": {
         "crates/horizon-server/src/api.rs": 2157,
         "crates/horizon-server/src/management_methods.rs": 1558,
@@ -644,7 +658,7 @@
       "allows": {
         "clippy::too_many_arguments": 1
       },
-      "ignored_tests": 5,
+      "ignored_daily_tests": 5,
       "oversized_files": {
         "crates/horizon-shader-api/src/check.rs": 1829,
         "crates/horizon-shader-api/src/manifest.rs": 2012,
@@ -656,7 +670,8 @@
       "allows": {
         "clippy::type_complexity": 1
       },
-      "ignored_tests": 7,
+      "ignored_daily_tests": 6,
+      "ignored_tests": 1,
       "oversized_files": {
         "crates/horizon-shaders/src/custom.rs": 1747,
         "crates/horizon-shaders/src/post.rs": 3831,
@@ -671,10 +686,11 @@
       }
     },
     "horizon-system": {
-      "ignored_tests": 3
+      "ignored_daily_tests": 3
     },
     "horizon-telemetry": {
-      "ignored_tests": 11
+      "ignored_daily_tests": 10,
+      "ignored_tests": 1
     },
     "horizon-theme": {
       "allows": {
@@ -686,7 +702,8 @@
         "clippy::missing_safety_doc": 1,
         "deprecated": 1
       },
-      "ignored_tests": 6,
+      "ignored_daily_tests": 3,
+      "ignored_tests": 3,
       "oversized_files": {
         "crates/horizon-threads/src/jobs.rs": 1557,
         "crates/horizon-threads/src/lib.rs": 1729
@@ -700,7 +717,8 @@
         "clippy::too_many_arguments": 52,
         "dead_code": 3
       },
-      "ignored_tests": 262,
+      "ignored_daily_tests": 257,
+      "ignored_tests": 5,
       "oversized_files": {
         "crates/horizon-world/src/block_survival.rs": 2546,
         "crates/horizon-world/src/datafix/files.rs": 2654,
@@ -731,7 +749,8 @@
         "dead_code": 3,
         "unused_mut": 1
       },
-      "ignored_tests": 33,
+      "ignored_daily_tests": 18,
+      "ignored_tests": 15,
       "oversized_files": {
         "launcher/scenery/src/scene.rs": 1696,
         "launcher/src/account.rs": 2957,
@@ -752,7 +771,7 @@
       }
     },
     "xtask": {
-      "ignored_tests": 4
+      "ignored_daily_tests": 4
     }
   },
   "max_file_lines": 1500
