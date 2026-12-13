@@ -2513,6 +2513,17 @@ impl Game<'_> {
             p.position.z,
         ])
     }
+    /// The camera entity's eyes (`Minecraft.getCameraEntity().getEyePosition()`):
+    /// the spectated entity's while a server camera holds another entity, the
+    /// local player's otherwise — including a camera naming the player itself,
+    /// which `remote_set_camera` clears back onto the player.
+    fn camera_eye_position(&self) -> Option<[f64; 3]> {
+        if let Some(e) = self.spectated_camera_snapshot() {
+            let [x, y, z] = e.position;
+            return Some([x, y + f64::from(e.eye_height), z]);
+        }
+        self.eye_position()
+    }
     /// Where targeting starts and points: the eyes along the view. Every
     /// crosshair target (blocks, fluids, entities, mod raycasts) is found
     /// along this ray, so a tracked controller can stand in for it.
@@ -10699,8 +10710,11 @@ impl Game<'_> {
                     ..
                 } if self.title_input_active() && self.screen != Screen::Options => {
                     if let Some(title) = &mut self.title {
-                        title.release();
+                        let slider_released = title.release();
                         title.release_field();
+                        if slider_released {
+                            self.audio.play_button_click();
+                        }
                     }
                 }
                 WindowEvent::MouseInput {

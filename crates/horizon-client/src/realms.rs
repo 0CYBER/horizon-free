@@ -3281,11 +3281,15 @@ impl Screen {
         }
     }
 
-    /// `AbstractSliderButton.onRelease`.
-    pub fn release(&mut self) {
+    /// `AbstractSliderButton.onRelease`: the held slider is let go and its down
+    /// sound plays. True when a slider was held, so the caller plays the click
+    /// (the settings column's scrollbar release stays silent, as in options).
+    pub fn release(&mut self) -> bool {
+        let held = self.settings_slider.is_some() || self.other_slider.is_some();
         self.settings_slider = None;
         self.other_slider = None;
         self.settings_scroll.release();
+        held
     }
 
     /// Escape: a sub-screen goes back to the list (cancelling a join); the list goes back to

@@ -1,0 +1,1 @@
+horizon-client game::remote_camera::camera_tests::the_camera_eye_is_the_spectated_entitys_while_spectating lib daily resources

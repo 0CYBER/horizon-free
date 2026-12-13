@@ -1414,16 +1414,18 @@ impl Title {
             self.scroll.set(scroll);
         }
     }
-    /// The button was released (`onRelease`).
-    pub fn release(&mut self) {
+    /// The button was released (`onRelease`). True when a Realms slider was let
+    /// go, so the caller plays its down sound.
+    pub fn release(&mut self) -> bool {
         if let Some(rules) = self.rules.get_mut() {
             rules.release();
         }
         if let Some(screen) = self.experiments.get_mut().as_mut() {
             screen.release_scroll();
         }
+        let mut slider_released = false;
         if let Mode::Realms(screen) = &mut self.mode {
-            screen.release();
+            slider_released = screen.release();
         }
         if let Mode::Multiplayer(screen) = &mut self.mode {
             screen.release(&self.saves);
@@ -1435,6 +1437,7 @@ impl Title {
             buffet::release(buffet);
         }
         self.scroll.get_mut().release();
+        slider_released
     }
     /// Mouse wheel over the classic world and server lists, or cycle buttons. Returns true if a button was cycled.
     pub fn scroll_worlds(&mut self, delta: f32, cursor: (f32, f32), size: (f32, f32)) -> bool {

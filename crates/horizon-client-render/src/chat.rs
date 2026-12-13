@@ -1078,17 +1078,27 @@ impl Chat {
             .min(self.lines_per_page(true));
         let top = chat_bottom - (shown as i32 + row) * entry_height;
         let mut prompt = prompt;
-        // ComponentRenderUtils.clipText.
-        let mut width = 0.0;
-        let fits = prompt
+        // ComponentRenderUtils.clipText: a prompt wider than the chat width is
+        // cut at the width left after the ellipsis, and the ellipsis appended.
+        let total: f32 = prompt
             .chars()
-            .take_while(|(c, style)| {
-                width += font.advance(*c, style);
-                width <= max_width as f32
-            })
-            .count();
-        if fits < prompt.chars().count() {
-            prompt = prompt.slice(0, fits);
+            .map(|(c, style)| font.advance(c, style))
+            .sum();
+        if total > max_width as f32 {
+            let ellipsis: f32 = "..."
+                .chars()
+                .map(|c| font.advance(c, &Style::default()))
+                .sum();
+            let room = max_width as f32 - ellipsis;
+            let mut width = 0.0;
+            let fits = prompt
+                .chars()
+                .take_while(|(c, style)| {
+                    width += font.advance(*c, style);
+                    width <= room
+                })
+                .count();
+            prompt = prompt.slice(0, fits).append(Text::literal("..."));
         }
         vec![
             GuiDraw::Push(vec![

@@ -600,8 +600,10 @@ impl Game<'_> {
         self.hold_fullbright();
         if running || !self.clock.still() {
             self.fog.tick_flicker();
-            if let Some(e) = self.eye_position() {
-                // Gui.tick eases the HUD vignette every client tick, including under /tick freeze.
+            if let Some(e) = self.camera_eye_position() {
+                // Gui.tick eases the HUD vignette every client tick, including under /tick freeze,
+                // from the camera entity's eye (Hud.updateVignetteBrightness reads
+                // `getCameraEntity()`'s `getEyeY`), so spectating eases from the viewed entity.
                 // HORIZON_STILL holds it with the frozen world, like the fog flicker.
                 let brightness = self.eye_brightness(e);
                 self.screen_fx.tick_vignette(brightness);
