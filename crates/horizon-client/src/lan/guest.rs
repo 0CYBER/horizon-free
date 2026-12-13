@@ -2830,10 +2830,15 @@ pub(super) fn network_stack(
     if s.data()
         .is_some_and(|d| d.other("!minecraft:tooltip_style").is_some())
     {
-        stack
+        if !stack
             .removed
-            .push(horizon_protocol::item::component::TOOLTIP_STYLE);
-    } else if let Some(style) = s.tooltip_style() {
+            .contains(&horizon_protocol::item::component::TOOLTIP_STYLE)
+        {
+            stack
+                .removed
+                .push(horizon_protocol::item::component::TOOLTIP_STYLE);
+        }
+    } else if let Some(style) = s.tooltip_style(None) {
         stack.added.push((
             horizon_protocol::item::component::TOOLTIP_STYLE,
             horizon_protocol::item::Component::Ident(style),

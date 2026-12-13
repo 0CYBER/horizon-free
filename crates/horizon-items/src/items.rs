@@ -222,6 +222,8 @@ pub struct ItemInfo {
     /// `use_cooldown`: the cooldown a use starts (`UseCooldown`).
     pub use_cooldown: Option<crate::cooldowns::UseCooldown>,
     pub model: String,
+    /// `tooltip_style`: the default tooltip background and frame style identifier.
+    pub tooltip_style: Option<String>,
     /// Main-hand `attack_damage` / `attack_speed` modifier amounts.
     pub attack_damage: f32,
     pub attack_speed: f32,
@@ -1198,6 +1200,7 @@ impl Items {
                         .as_str()
                         .unwrap_or(name)
                         .to_owned(),
+                    tooltip_style: c["minecraft:tooltip_style"].as_str().map(str::to_owned),
                     glider: c["minecraft:glider"].is_object(),
                     swappable: c["minecraft:equippable"]["swappable"]
                         .as_bool()

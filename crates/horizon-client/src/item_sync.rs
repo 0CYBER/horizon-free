@@ -966,9 +966,12 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
             }
             // A removal the item's own prototype would otherwise provide:
             // `totem_of_undying[!death_protection]` must not keep protecting,
-            // nor `bundle[!bundle_contents]` act as a bundle.
-            if (*id == component::DEATH_PROTECTION || *id == component::BUNDLE_CONTENTS)
-                && let Some(name) = name(*id)
+            // `bundle[!bundle_contents]` must not act as a bundle, and a
+            // removed `tooltip_style` must not fall back to the item's default.
+            if matches!(
+                *id,
+                component::DEATH_PROTECTION | component::BUNDLE_CONTENTS | component::TOOLTIP_STYLE
+            ) && let Some(name) = name(*id)
             {
                 map.insert(
                     format!("!{name}").as_str().into(),
@@ -2189,56 +2192,6 @@ mod tests {
             ),
         };
         assert!(emerald.test(&ItemStack::new("minecraft:emerald", 2)));
-    }
-
-    /// A stack's tooltip style crosses the wire (`DataComponents.TOOLTIP_STYLE`), so a
-    /// server's client draws the styled sprites.
-    #[test]
-    fn tooltip_style_crosses_the_wire() {
-        use horizon_protocol::buf::{Reader, Writer};
-        use horizon_protocol::item::Slot;
-        let mut components = vec![String::new(); component::TOOLTIP_STYLE as usize + 1];
-        components[component::TOOLTIP_STYLE as usize] = "minecraft:tooltip_style".into();
-        let items = ["minecraft:air", "minecraft:stone"];
-        let builtin = Builtin {
-            registries: [
-                (
-                    "minecraft:item".to_owned(),
-                    Ids::from_names(items.iter().map(|s| s.to_string()).collect()),
-                ),
-                (
-                    "minecraft:data_component_type".to_owned(),
-                    Ids::from_names(components),
-                ),
-            ]
-            .into(),
-        };
-        let round_trip = |stack: ItemStack| {
-            let wire = crate::lan::guest::stack_to_network(
-                |name| items.iter().position(|i| *i == name).unwrap_or(0) as i32,
-                |registry, name| builtin.get(registry)?.id(name),
-                &Some(stack),
-            );
-            let mut w = Writer::new();
-            Slot::write(&wire, &mut w);
-            let wire = Slot::read(&mut Reader::new(&w.data)).unwrap().unwrap();
-            from_network(&wire, &builtin, &Dynamic::default())
-        };
-        let mut styled = ItemStack::new("minecraft:stone", 1);
-        styled.data_mut().set_other(
-            "minecraft:tooltip_style",
-            Some(Tag::String("sunfall:rare".into())),
-        );
-        assert_eq!(
-            round_trip(styled).tooltip_style().as_deref(),
-            Some("sunfall:rare")
-        );
-        let mut removed = ItemStack::new("minecraft:stone", 1);
-        removed.data_mut().set_other(
-            "!minecraft:tooltip_style",
-            Some(Tag::Compound(Default::default())),
-        );
-        assert_eq!(round_trip(removed).tooltip_style(), None);
     }
 
     /// A potion with no type, a colour, a name and a custom effect keeps all
@@ -3849,3 +3802,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "item_sync/tooltip_style_tests.rs"]
+mod tooltip_style_tests;

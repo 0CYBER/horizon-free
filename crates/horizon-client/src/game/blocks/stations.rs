@@ -2316,45 +2316,14 @@ impl Game<'_> {
             &mut border_top,
             &mut border_bottom,
         );
-        // `AbstractContainerScreen`: without a mod's style, the stack's own
-        // `minecraft:tooltip_style` component names it.
-        let component_style = stack
-            .and_then(|stack| stack.tooltip_style())
-            .and_then(|style| Identifier::parse(&style).ok());
-        if let Some(style) = texture.as_ref().or(component_style.as_ref()) {
-            let [background, frame] =
-                horizon_client::ui::tooltip_style_sprites(style.namespace(), style.path());
-            let sprites = [background.as_str(), frame.as_str()];
-            if horizon_client::ui::tooltip_sprites(batch, &self.gui.atlas, sprites, [x, y, w, h]) {
-                return;
-            }
-        }
-        let convert = |color: u32| {
-            let [a, r, g, b] = color.to_be_bytes();
-            rgba(r, g, b, a)
-        };
-        let (background, border_top, border_bottom) = (
-            convert(background),
-            convert(border_top),
-            convert(border_bottom),
-        );
-        let atlas = &self.gui.atlas;
-        batch.fill(atlas, x - 3.0, y - 4.0, w + 6.0, 1.0, background);
-        batch.fill(atlas, x - 3.0, y + h + 3.0, w + 6.0, 1.0, background);
-        batch.fill(atlas, x - 4.0, y - 3.0, w + 8.0, h + 6.0, background);
-        batch.fill(atlas, x - 3.0, y - 3.0, w + 6.0, 1.0, border_top);
-        batch.fill(atlas, x - 3.0, y + h + 2.0, w + 6.0, 1.0, border_bottom);
-        batch.fill_gradient(
-            atlas,
-            (x - 3.0, y - 2.0, 1.0, h + 4.0),
-            border_top,
-            border_bottom,
-        );
-        batch.fill_gradient(
-            atlas,
-            (x + w + 2.0, y - 2.0, 1.0, h + 4.0),
-            border_top,
-            border_bottom,
+        tooltip::draw_tooltip_box(
+            batch,
+            &self.gui.atlas,
+            self.items(),
+            stack,
+            texture.as_ref(),
+            [background, border_top, border_bottom],
+            [x, y, w, h],
         );
     }
     pub(super) fn tooltip_text(
