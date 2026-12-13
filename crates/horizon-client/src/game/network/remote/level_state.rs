@@ -64,6 +64,7 @@ impl Game<'_> {
             r.registries = registries;
             r.resolve_clocks();
         }
+        self.sync_enchantment_registries();
         self.invalidate_tagged_shader_ids();
     }
     /// Switch to a (possibly new) dimension: a fresh client level.

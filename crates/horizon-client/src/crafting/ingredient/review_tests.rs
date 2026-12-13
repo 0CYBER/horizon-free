@@ -180,3 +180,92 @@ fn an_ingredient_id_written_without_a_namespace_names_minecraft() {
         assert_eq!(ingredient.order, ["minecraft:stick"], "{written}");
     }
 }
+
+#[test]
+fn component_ingredient_accepts_mod_enchantment_and_refuses_unknown() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("command-registries.json"),
+        serde_json::json!({
+            "enchantments": ["minecraft:sharpness"],
+            "by_registry": {
+                "minecraft:enchantment": {
+                    "ids": ["minecraft:sharpness"],
+                    "tags": ["minecraft:tooltip_order"],
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let enchantment = serde_json::json!({
+        "anvil_cost": 1,
+        "description": "Frost",
+        "max_cost": {"base": 20, "per_level_above_first": 10},
+        "max_level": 3,
+        "min_cost": {"base": 1, "per_level_above_first": 10},
+        "slots": ["mainhand"],
+        "supported_items": ["minecraft:diamond_sword"],
+        "weight": 5,
+    })
+    .to_string();
+    let vanilla_dir = root.path().join("data/minecraft/enchantment");
+    std::fs::create_dir_all(&vanilla_dir).unwrap();
+    std::fs::write(vanilla_dir.join("sharpness.json"), &enchantment).unwrap();
+    let mod_dir = root.path().join("data/fixture/enchantment");
+    std::fs::create_dir_all(&mod_dir).unwrap();
+    std::fs::write(mod_dir.join("frost.json"), &enchantment).unwrap();
+
+    std::fs::write(
+        root.path().join("items.json"),
+        serde_json::json!({"minecraft:diamond_sword": {}}).to_string(),
+    )
+    .unwrap();
+    let defaults = horizon_world::item_defaults::read(root.path()).unwrap();
+    let items = Items::tags_only(
+        root.path(),
+        &horizon_world::loot::PackOverlay::NONE,
+        &defaults,
+    )
+    .unwrap();
+    assert_eq!(
+        items.component_registry.ids("minecraft:enchantment"),
+        ["fixture:frost", "minecraft:sharpness"],
+    );
+    assert_eq!(
+        items.component_registry.enchantments,
+        items.component_registry.ids("minecraft:enchantment"),
+    );
+    assert_eq!(
+        items.component_registry.tags("minecraft:enchantment"),
+        ["minecraft:tooltip_order"],
+    );
+
+    let mod_ingredient = Ingredient::parse(
+        &serde_json::json!({
+            "type": "neoforge:components",
+            "items": "minecraft:diamond_sword",
+            "components": {"minecraft:enchantments": {"fixture:frost": 2}},
+        }),
+        &items,
+    )
+    .expect("mod enchantment should be accepted in component ingredient");
+    let load = context();
+    let ctx = load.loop_context(LoopSide::Server, []);
+    let mut sword = ItemStack::new("minecraft:diamond_sword", 1);
+    assert!(!mod_ingredient.test_in(&ctx, &sword));
+    sword.data_mut().enchantments = vec![("fixture:frost".into(), 1)];
+    assert!(!mod_ingredient.test_in(&ctx, &sword));
+    sword.data_mut().enchantments = vec![("fixture:frost".into(), 2)];
+    assert!(mod_ingredient.test_in(&ctx, &sword));
+
+    let unknown = Ingredient::parse(
+        &serde_json::json!({
+            "type": "neoforge:components",
+            "items": "minecraft:diamond_sword",
+            "components": {"minecraft:enchantments": {"fixture:does_not_exist": 1}},
+        }),
+        &items,
+    );
+    assert!(unknown.is_none(), "unknown enchantment id must be refused");
+}

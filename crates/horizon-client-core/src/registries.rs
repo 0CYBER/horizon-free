@@ -349,6 +349,18 @@ impl Registries {
             .or_default()
             .ids = ids;
     }
+    /// Replace both enchantment ID views (`enchantments` and
+    /// `by_registry["minecraft:enchantment"].ids`) with the active sorted,
+    /// deduplicated set while keeping existing registry tags intact.
+    pub fn set_enchantment_ids(&mut self, mut ids: Vec<String>) {
+        ids.sort();
+        ids.dedup();
+        self.enchantments = ids.clone();
+        self.by_registry
+            .entry("minecraft:enchantment".into())
+            .or_default()
+            .ids = ids;
+    }
     /// The element ids of a registry (sorted).
     pub fn ids(&self, registry: &str) -> &[String] {
         if let Some(r) = self.by_registry.get(registry) {

@@ -154,11 +154,13 @@ pub(super) fn component_registry(
                 .ids = entries.keys().cloned().collect();
         }
     }
-    registry.enchantments = enchantments
-        .list
-        .iter()
-        .map(|entry| entry.id.to_string())
-        .collect();
+    registry.set_enchantment_ids(
+        enchantments
+            .list
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect(),
+    );
     // The prepared entity table includes content-mod types, unlike a vanilla-only
     // command export. Re-read it for each catalog/load, including pack reload.
     let path = root.join("entity-types.json");
