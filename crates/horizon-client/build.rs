@@ -3,6 +3,22 @@
 #[path = "../../packaging/windows/exe.rs"]
 mod windows_exe;
 
+// Keep this helper local: SDK builds may use a prebuilt mod API generator without this API.
+fn write_if_changed(
+    path: impl AsRef<std::path::Path>,
+    bytes: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let bytes = bytes.as_ref();
+    match std::fs::read(path) {
+        Ok(previous) if previous == bytes => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    std::fs::write(path, bytes)
+}
+
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let root = std::path::Path::new(&dir).join("../..");
@@ -11,7 +27,7 @@ fn main() {
         "cargo:rerun-if-changed={}",
         root.join("crates/horizon-client/src/game").display()
     );
-    std::fs::write(
+    write_if_changed(
         out_dir.join("game_modules.rs"),
         horizon_game_discovery::declarations(
             &root.join("crates/horizon-client/src/game"),
@@ -23,7 +39,7 @@ fn main() {
     let tests =
         root.join("crates/horizon-client/src/crafting/ingredient/builtin_kinds_tests/families");
     println!("cargo:rerun-if-changed={}", tests.display());
-    std::fs::write(
+    write_if_changed(
         out_dir.join("builtin_ingredient_test_modules.rs"),
         horizon_game_discovery::folder_modules(&tests).expect("discovering ingredient tests"),
     )
