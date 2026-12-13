@@ -179,5 +179,18 @@ class GuardTests(unittest.TestCase):
 
     def test_a_patch_without_paths_only_is_no_verdict(self):
         self.assertEqual(run("--patch", self.patch(f"{LANG}/xx.json"))[0], 2)
+    def test_an_en_pt_approved_export_carries_pt_pt(self):
+        """Crowdin names European Portuguese en_PT; the lang file is pt_pt.json."""
+        self.write(f"{LANG}/pt_pt.json", '{\n  "a": "Maca",\n  "b": "Banana"\n}\n')
+        self.write(f"{REVIEW}/pt_pt.json", '{\n  "a": "Maca",\n  "b": "Banana"\n}\n')
+        self.base = self.commit("portuguese base")
+        self.write(f"{LANG}/pt_pt.json", '{\n  "a": "Maca",\n  "b": "Banana verde"\n}\n')
+        self.write(f"{REVIEW}/pt_pt.json", '{\n  "a": "Maca",\n  "b": "Banana verde"\n}\n')
+        self.commit("a proofread european portuguese string")
+        folder = self.root / "approved-en-pt"
+        folder.mkdir(exist_ok=True)
+        (folder / "en_PT.json").write_text('{\n  "a": "Maca",\n  "b": "Banana verde"\n}\n', encoding="utf-8")
+        code, out, _ = self.guard("--approved", str(folder))
+        self.assertEqual(code, 0, out)
 if __name__ == "__main__":
     unittest.main()

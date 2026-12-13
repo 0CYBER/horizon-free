@@ -111,7 +111,7 @@ LOCALES: dict[str, tuple[str, ...]] = {
     "oc_fr": ("oc-FR", "oc"),
     "pl_pl": ("pl-PL", "pl"),
     "pt_br": ("pt-BR",),
-    "pt_pt": ("pt-PT",),
+    "pt_pt": ("pt-PT", "en-PT"),
     "ro_ro": ("ro-RO", "ro"),
     "ru_ru": ("ru-RU", "ru"),
     "sah_sah": ("sah-SAH", "sah"),
@@ -164,7 +164,9 @@ def index() -> dict[str, str]:
             table[key(locale)] = code
             subtags.setdefault(key(locale).split("-")[0], set()).add(code)
     for subtag, codes in subtags.items():
-        if len(codes) == 1 and subtag not in table:
+        # `en` never earns a subtag entry: en-PT is an exact alias for European Portuguese,
+        # and an en_GB export must not resolve to it by its subtag.
+        if len(codes) == 1 and subtag not in table and subtag != "en":
             table[subtag] = next(iter(codes))
     return table
 

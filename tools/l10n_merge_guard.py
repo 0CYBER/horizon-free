@@ -44,6 +44,10 @@ LANG = "crates/horizon-client/assets/horizon/lang"
 REVIEW = "tools/lang_review/game"
 CROWDIN = "tools/lang_review/crowdin"
 REFERENCE = "en_us.json"
+# A lang file stem (normalized: lower case, "_" as "-") whose approved export Crowdin
+# names differently, and the export names to try for it, in order. European Portuguese
+# is en_PT in the export, not pt_pt.
+APPROVED_ALIASES = {"pt-pt": ("en-pt",)}
 
 
 def shown(path: str) -> str:
@@ -144,11 +148,31 @@ def unmarked(path: str, keys: list[str], head: str = "HEAD") -> list[str]:
     return [key for key in keys if record.get(key) != text.get(key)]
 
 
+def approved_file(approved: str, stem: str) -> Path | None:
+    """The approved export holding `stem`'s language, or None. Crowdin names its files by
+    locale (de_DE.json, en_PT.json), the lang files by Horizon codes (de_de): match the
+    normalized name, then an alias, then the one file for the language subtag."""
+    folder = Path(approved)
+    if not folder.is_dir():
+        return None
+    def normalized(name: str) -> str:
+        return name.lower().replace("_", "-")
+    by_name = {normalized(item.stem): item for item in sorted(folder.glob("*.json"))}
+    want = normalized(stem)
+    if want in by_name:
+        return by_name[want]
+    for alias in APPROVED_ALIASES.get(want, ()):
+        if alias in by_name:
+            return by_name[alias]
+    matches = [item for name, item in by_name.items() if name.split("-")[0] == want.split("-")[0]]
+    return matches[0] if len(matches) == 1 else None
+
+
 def unproven(path: str, keys: list[str], approved: str, head: str = "HEAD") -> list[str]:
     """The keys among `keys` this run's proofreader-approved export does not carry in their present text."""
     text = at_head(path, head)
-    file = Path(approved) / f"{PurePosixPath(path).stem}.json"
-    proof = entries(file.read_text(encoding="utf-8"), str(file)) if file.exists() else {}
+    file = approved_file(approved, PurePosixPath(path).stem)
+    proof = entries(file.read_text(encoding="utf-8"), str(file)) if file is not None else {}
     return [key for key in keys if proof.get(key) != text.get(key)]
 
 

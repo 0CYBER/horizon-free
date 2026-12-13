@@ -1304,5 +1304,17 @@
   "horizon.screenshot.success_hdr": "Saved screenshot as %s and %s",
   "horizon.graphics.os_energy_saver": "The OS's energy saver is on: the system's own switch, which these settings don't set.",
   "horizon.graphics.os_thermal_limit": "The OS is holding the CPU below full speed to stay cool, which slows this game too.",
-  "Coarse distant terrain in local worlds.": "Coarse distant terrain in local worlds."
+  "Coarse distant terrain in local worlds.": "Coarse distant terrain in local worlds.",
+  "horizon.wasm.compile_default": "default for %s threads",
+  "horizon.wasm.compile_setting": "setting %s",
+  "horizon.wasm.compile_timeout": "%s: compilation exceeded %s seconds (%s). Increase %s to allow more compile time.",
+  "horizon.wasm.compile_setting_invalid": "Invalid %s=%s: expected positive finite seconds.",
+  "horizon.wasm.compile_setting_file": "Cannot read %s from %s: %s",
+  "horizon.wasm.compile_unavailable": "%s: cannot enforce the %s second compilation budget: %s. Restore a private writable .horizon-cache/wasm directory and a working compiler executable.",
+  "pack.copyFailure": "Some of the dropped packs couldn't be copied.",
+  "%s: %s": "%s: %s",
+  "%s → %s": "%s → %s",
+  "Measuring…": "Measuring…",
+  "%s FPS · %s low · %s ms · %s score": "%s FPS · %s low · %s ms · %s score",
+  "Settings: %s. Results: average FPS, 1%% low FPS, loading time, and relative score.": "Settings: %s. Results: average FPS, 1%% low FPS, loading time, and relative score."
 }
