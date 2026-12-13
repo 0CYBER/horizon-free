@@ -372,6 +372,31 @@ fn the_settings_draft_starts_from_the_realm() {
     assert_eq!((bare.preference, bare.region), (1, None));
 }
 
+/// `EditBox.setValue` on refill: a server name or description past the fields'
+/// 32 UTF-16 units opens (and therefore saves) truncated to the prefix that
+/// fits, a character straddling the cut dropped whole.
+#[test]
+fn a_long_realm_name_and_description_open_truncated_to_the_field_limit() {
+    let server: RealmServer = serde_json::from_str(&format!(
+        r#"{{"id":7,"name":"{}😀","motd":"{}😀x"}}"#,
+        "a".repeat(31),
+        "b".repeat(30)
+    ))
+    .unwrap();
+    let draft = SettingsDraft::of(&server);
+    assert_eq!(draft.name, "a".repeat(31));
+    assert_eq!(draft.description, format!("{}😀", "b".repeat(30)));
+    let longer: RealmServer = serde_json::from_str(&format!(
+        r#"{{"id":7,"name":"{}","motd":"{}"}}"#,
+        "n".repeat(40),
+        "d".repeat(40)
+    ))
+    .unwrap();
+    let draft = SettingsDraft::of(&longer);
+    assert_eq!(draft.name, "n".repeat(32));
+    assert_eq!(draft.description, "d".repeat(32));
+}
+
 /// `ScrollableLayout`'s scissor: the region and open/close buttons live inside the
 /// scroll view, so one below it must not be drawn (nor clickable) outside the tab.
 #[test]

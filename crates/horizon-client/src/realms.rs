@@ -253,6 +253,10 @@ fn extend_link(server: &RealmServer, profile: u128, expired: bool) -> String {
     }
 }
 
+/// `RealmsSettingsTab`'s two `EditBox`es both call `setMaxLength(32)`: a refill
+/// (`EditBox.setValue`) and typing alike keep at most 32 UTF-16 units.
+const SETTINGS_FIELD_MAX_UNITS: usize = 32;
+
 /// `RealmsSettingsTab`'s fields: the name, the description and the region preference,
 /// as the player is editing them.
 #[derive(Clone, Debug, PartialEq)]
@@ -285,9 +289,15 @@ impl SettingsDraft {
                 )
             },
         );
+        // `EditBox.setValue` on refill keeps at most the box's 32 UTF-16
+        // units, so a longer server name or description opens truncated
+        // and saves truncated, exactly as the fields hold it while editing.
         Self {
-            name: server.name.clone(),
-            description: server.motd.clone(),
+            name: horizon_client_render::ui::utf16_prefix(&server.name, SETTINGS_FIELD_MAX_UNITS),
+            description: horizon_client_render::ui::utf16_prefix(
+                &server.motd,
+                SETTINGS_FIELD_MAX_UNITS,
+            ),
             preference,
             region,
             on_description: false,
@@ -3077,9 +3087,17 @@ impl Screen {
                 settings: Some(draft),
                 ..
             } => Some(if draft.on_description {
-                (REALMS_SETTINGS_DESC, &mut draft.description, 32)
+                (
+                    REALMS_SETTINGS_DESC,
+                    &mut draft.description,
+                    SETTINGS_FIELD_MAX_UNITS,
+                )
             } else {
-                (REALMS_SETTINGS_NAME, &mut draft.name, 32)
+                (
+                    REALMS_SETTINGS_NAME,
+                    &mut draft.name,
+                    SETTINGS_FIELD_MAX_UNITS,
+                )
             }),
             _ => None,
         }
@@ -9182,7 +9200,7 @@ impl Screen {
                             caret.draw_color(
                                 batch,
                                 atlas,
-                                (REALMS_SETTINGS_NAME, &draft.name, 32),
+                                (REALMS_SETTINGS_NAME, &draft.name, SETTINGS_FIELD_MAX_UNITS),
                                 name_rect,
                                 !draft.on_description,
                                 focused_at,
@@ -9201,7 +9219,11 @@ impl Screen {
                             caret.draw(
                                 batch,
                                 atlas,
-                                (REALMS_SETTINGS_DESC, &draft.description, 32),
+                                (
+                                    REALMS_SETTINGS_DESC,
+                                    &draft.description,
+                                    SETTINGS_FIELD_MAX_UNITS,
+                                ),
                                 [left, widget_y(1), 212.0, 20.0],
                                 draft.on_description,
                                 focused_at,
