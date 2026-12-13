@@ -300,6 +300,11 @@ pub struct Session {
     serial: u64,
     /// How far the connection got ([`Reached`]), set by its network thread.
     reached: Arc<AtomicU8>,
+    /// Set by [`Session::disconnect`]: the network thread polls it while it
+    /// waits out a session-service rate limit, so Cancelling the connecting
+    /// screen ends that wait instead of leaving a sleeping thread that
+    /// would reconnect behind the player's back.
+    cancelled: Arc<AtomicBool>,
 }
 
 /// How far a connection got before it ended; the disconnect screen's title says which
@@ -452,6 +457,7 @@ impl Session {
             serial: next_serial(),
             // A recording plays from its world: what ends it ends a world, not a login.
             reached: Arc::new(AtomicU8::new(Reached::LoggedIn as u8)),
+            cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
     fn start(
@@ -551,6 +557,8 @@ impl Session {
         let thread_recorder = recorder.clone();
         let reached = Arc::new(AtomicU8::new(Reached::Connecting as u8));
         let thread_reached = reached.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let thread_cancelled = cancelled.clone();
         let (address_owned, name_owned) = (address.to_owned(), name.to_owned());
         // Payload handlers of wasm mods run on this thread (the client's network root).
         let thread = horizon_guest_stack::spawn("horizon-net".into(), move || {
@@ -576,6 +584,7 @@ impl Session {
                     &thread_recorder,
                     &thread_payloads,
                     &thread_reached,
+                    &thread_cancelled,
                 )
             });
             thread_payloads.close();
@@ -615,6 +624,7 @@ impl Session {
             recorder,
             serial: next_serial(),
             reached,
+            cancelled,
         }
     }
     /// Validate an untrusted mod packet once, reserve its physical writer credit,
@@ -886,6 +896,7 @@ impl Session {
     /// doesn't wake a read already waiting, so joining it held the window until
     /// the server dropped the connection, many seconds later.
     pub fn disconnect(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
         self.payloads.close();
         if let Some(w) = self.writer.lock().unwrap().take() {
             w.shutdown();
@@ -1063,7 +1074,7 @@ impl Reason {
         let wrapper = "disconnect.loginFailedInfo";
         let (reason, key) = match error.reason() {
             Ok(key) => (tr(lang, key), key),
-            Err(message) if matches!(error, crate::auth::JoinError::RateLimited(_)) => (
+            Err(message) if matches!(error, crate::auth::JoinError::RateLimited { .. }) => (
                 message.to_owned(),
                 "disconnect.loginFailedInfo.serversUnavailable",
             ),
@@ -1242,30 +1253,123 @@ fn connection_lost(e: horizon_protocol::Error, lang: &Language) -> Reason {
     }
 }
 
-/// `ClientHandshakePacketListenerImpl.handleHello`: the whole connection.
-/// Ok: why it ended for good (the server's reason, or
-/// a refusal no retry fixes); Err: the connection failed.
-fn run(
+/// How many times one login waits out a session-service 429 before the
+/// disconnect stands (auto-reconnect, when the player enabled that extra,
+/// may then retry the whole connection on its own back-off).
+const RATE_LIMIT_MAX_WAITS: usize = 3;
+/// The waits when a 429 carried no readable `Retry-After`.
+const RATE_LIMIT_BACKOFF: [Duration; RATE_LIMIT_MAX_WAITS] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+];
+/// No wait is shorter than this, however small the header's ask: a
+/// `Retry-After: 0` would otherwise spin straight back into the limit.
+const RATE_LIMIT_MIN_WAIT: Duration = Duration::from_secs(1);
+/// How often a rate-limit wait re-checks for cancellation.
+const RATE_LIMIT_POLL: Duration = Duration::from_millis(100);
+
+/// The next rate-limit wait (`waits_done` waits already made for this
+/// login): the header's ask, clamped, else the back-off for this-many-th
+/// wait. None once the waits are used up.
+fn next_rate_limit_wait(retry_after: Option<Duration>, waits_done: usize) -> Option<Duration> {
+    if waits_done >= RATE_LIMIT_MAX_WAITS {
+        return None;
+    }
+    Some(match retry_after {
+        Some(wait) => wait.clamp(RATE_LIMIT_MIN_WAIT, crate::auth::MAX_RETRY_AFTER),
+        None => RATE_LIMIT_BACKOFF[waits_done.min(RATE_LIMIT_BACKOFF.len() - 1)],
+    })
+}
+
+/// Sleep out `delay` in [`RATE_LIMIT_POLL`] chunks, reporting what is left
+/// before each, so a cancellation lands within one chunk instead of after
+/// the whole wait. Err(()) is that cancellation.
+fn wait_cancellable(
+    delay: Duration,
+    cancelled: &AtomicBool,
+    mut sleep: impl FnMut(Duration),
+    mut progress: impl FnMut(Duration),
+) -> Result<(), ()> {
+    let mut remaining = delay;
+    loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(());
+        }
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        progress(remaining);
+        let chunk = remaining.min(RATE_LIMIT_POLL);
+        sleep(chunk);
+        remaining = remaining.saturating_sub(chunk);
+    }
+}
+
+/// The reason a cancelled login ends with (`connect_screen_click`'s
+/// `connect.aborted`); the disconnect is already shown by then, so this
+/// text only stands if the session survived the cancel.
+fn aborted(lang: &Language) -> Reason {
+    Reason::keyed("connect.aborted", lang)
+}
+
+/// Wait out one 429 on the connecting screen, counting down in its status
+/// text (its Cancel button stays up the whole time); Err is the player's
+/// cancel, which ends the wait at once.
+fn wait_out_rate_limit(
+    lang: &Language,
+    send: &ingress::Producer<Event>,
+    delay: Duration,
+    cancelled: &AtomicBool,
+) -> Result<(), Reason> {
+    let template = tr(lang, "horizon.multiplayer.session_rate_limited");
+    let mut shown: Option<u64> = None;
+    wait_cancellable(delay, cancelled, std::thread::sleep, |remaining| {
+        let secs = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+        if shown != Some(secs) {
+            shown = Some(secs);
+            status(send, &template.replacen("%s", &secs.to_string(), 1));
+        }
+    })
+    .map_err(|()| aborted(lang))
+}
+
+/// How one login attempt on a fresh socket ended ([`login_once`]).
+enum LoginAttempt {
+    /// Logged in: the connection and its profile, for the configuration
+    /// phase [`run`] drives next.
+    LoggedIn(Connection, login::GameProfile),
+    /// The login ended for good with this result (a server disconnect).
+    Ended(Result<Reason, Reason>),
+    /// The session service answered 429: the socket is dropped as this
+    /// returns, and [`run`] waits, then starts a fresh handshake.
+    RateLimited(crate::auth::JoinError),
+}
+
+/// One login on one socket (`ClientHandshakePacketListenerImpl.handleHello`):
+/// connect, handshake, and log in. Err is a
+/// terminal failure; Ok says how the attempt ended. A 429 the caller
+/// should wait out and retry on a fresh socket comes back as
+/// [`LoginAttempt::RateLimited`] with `c` dropped; over a local pipe,
+/// which cannot be reopened, the join is instead waited out and retried
+/// in place. `rate_limit_waits` counts the waits already made for this
+/// login, across attempts.
+fn login_once(
     local: Option<horizon_protocol::connection::Pipe>,
     address: &str,
     name: &str,
     auth: Option<&AuthSession>,
-    info: cfg::ClientInformation,
     lang: &Language,
     send: &ingress::Producer<Event>,
-    shared_writer: &Arc<Mutex<Option<QueuedWriter>>>,
-    configuring: &Arc<AtomicBool>,
-    play_epoch: &Arc<AtomicU64>,
     shared_counters: &Mutex<Option<Arc<Counters>>>,
     cookies: &Cookies,
-    far: &crate::lod_net::Inbox,
     transferred: bool,
-    resources: &ItemData,
     lan: bool,
-    recorder: &RecorderSlot,
-    payloads: &Arc<crate::raw_payloads::Transport>,
     reached: &AtomicU8,
-) -> Result<Reason, Reason> {
+    cancelled: &AtomicBool,
+    rate_limit_waits: &mut usize,
+) -> Result<LoginAttempt, Reason> {
+    let fresh_socket = local.is_none();
     let (host, port, mut c) = if let Some(pipe) = local {
         (address.to_owned(), 0, Connection::local(pipe))
     } else {
@@ -1304,6 +1408,9 @@ fn run(
         let (mut c, host, port) =
             connect_tcp(&host, port, address.starts_with(FRIEND), READ_TIMEOUT)
                 .map_err(|e| connect_failed(&e, lang))?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(aborted(lang));
+        }
         // The tunnel's port takes only the client that sends its token first.
         if !token.is_empty() {
             c.writer
@@ -1347,6 +1454,7 @@ fn run(
         .encode(),
     )
     .map_err(e)?;
+    let mut rate_limited: Option<crate::auth::JoinError> = None;
     let profile = loop {
         let (id, payload) = c.recv().map_err(e)?;
         match login::Clientbound::decode(id, &payload).map_err(e)? {
@@ -1356,10 +1464,13 @@ fn run(
                 reached.store(Reached::LoggedIn as u8, Ordering::Release);
                 c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
                     .map_err(e)?;
-                break p.profile;
+                break Some(p.profile);
             }
             login::Clientbound::Disconnect(p) => {
-                return Ok(Reason::component(&p.reason_json, lang));
+                return Ok(LoginAttempt::Ended(Ok(Reason::component(
+                    &p.reason_json,
+                    lang,
+                ))));
             }
             login::Clientbound::Hello(hello) => {
                 status(send, &tr(lang, "connect.authorizing"));
@@ -1368,19 +1479,54 @@ fn run(
                 let secret = generate_secret().map_err(e)?;
                 if hello.should_authenticate {
                     let signed_in = auth.is_some();
-                    let authenticated = auth
-                        .ok_or_else(|| Reason::keyed("horizon.multiplayer.not_signed_in", lang))
-                        .and_then(|account| {
-                            let hash = server_hash(&hello.server_id, &secret, &hello.public_key);
-                            crate::auth::join_server(account, &hash)
-                                .map_err(|error| Reason::login_failure(error, lang))
-                        });
-                    if let Err(reason) = authenticated {
-                        if !continues_after_failed_join(lan, signed_in) {
-                            return Err(reason);
+                    let Some(account) = auth else {
+                        // No account: nothing joins, LAN included.
+                        return Err(Reason::keyed("horizon.multiplayer.not_signed_in", lang));
+                    };
+                    let hash = server_hash(&hello.server_id, &secret, &hello.public_key);
+                    // Join the server, waiting out a 429 where one is owed:
+                    // on a fresh socket the wait (and the fresh handshake
+                    // after it) is the caller's; over a local pipe, which
+                    // cannot be reopened, this hello retries the join in
+                    // place. A LAN entry that goes on after a failed join
+                    // keeps doing so at once, rate limit included.
+                    loop {
+                        if cancelled.load(Ordering::Acquire) {
+                            return Err(aborted(lang));
                         }
-                        log::warn!("Authentication failed: {}", reason.text);
+                        match crate::auth::join_server(account, &hash) {
+                            Ok(()) => break,
+                            Err(error) => {
+                                let retry_after = error.retry_after();
+                                if matches!(error, crate::auth::JoinError::RateLimited { .. })
+                                    && !continues_after_failed_join(lan, signed_in)
+                                    && let Some(delay) =
+                                        next_rate_limit_wait(retry_after, *rate_limit_waits)
+                                {
+                                    if fresh_socket {
+                                        rate_limited = Some(error);
+                                        break;
+                                    }
+                                    wait_out_rate_limit(lang, send, delay, cancelled)?;
+                                    *rate_limit_waits += 1;
+                                    continue;
+                                }
+                                let reason = Reason::login_failure(error, lang);
+                                if !continues_after_failed_join(lan, signed_in) {
+                                    return Err(reason);
+                                }
+                                log::warn!("Authentication failed: {}", reason.text);
+                                break;
+                            }
+                        }
                     }
+                }
+                if rate_limited.is_some() {
+                    // The caller waits this out, then reopens the login.
+                    break None;
+                }
+                if cancelled.load(Ordering::Acquire) {
+                    return Err(aborted(lang));
                 }
                 status(send, &tr(lang, "connect.encrypting"));
                 c.send(
@@ -1419,6 +1565,79 @@ fn run(
             login::Clientbound::Unknown(..) => {}
         }
     };
+    match profile {
+        Some(profile) => Ok(LoginAttempt::LoggedIn(c, profile)),
+        None => Ok(LoginAttempt::RateLimited(
+            rate_limited.expect("a login that broke without a profile was rate limited"),
+        )),
+    }
+}
+
+/// `ClientHandshakePacketListenerImpl.handleHello`: the whole connection.
+/// Ok: why it ended for good (the server's reason, or
+/// a refusal no retry fixes); Err: the connection failed.
+fn run(
+    local: Option<horizon_protocol::connection::Pipe>,
+    address: &str,
+    name: &str,
+    auth: Option<&AuthSession>,
+    info: cfg::ClientInformation,
+    lang: &Language,
+    send: &ingress::Producer<Event>,
+    shared_writer: &Arc<Mutex<Option<QueuedWriter>>>,
+    configuring: &Arc<AtomicBool>,
+    play_epoch: &Arc<AtomicU64>,
+    shared_counters: &Mutex<Option<Arc<Counters>>>,
+    cookies: &Cookies,
+    far: &crate::lod_net::Inbox,
+    transferred: bool,
+    resources: &ItemData,
+    lan: bool,
+    recorder: &RecorderSlot,
+    payloads: &Arc<crate::raw_payloads::Transport>,
+    reached: &AtomicU8,
+    cancelled: &AtomicBool,
+) -> Result<Reason, Reason> {
+    // A 429 from the session service ends the login, not the connection:
+    // wait it out on the connecting screen (cancellable there), then start
+    // a fresh handshake on a fresh socket. A connection over a local pipe
+    // has no fresh socket to reopen, so its login waits and retries the
+    // join in place instead ([`login_once`]).
+    let mut local = local;
+    let mut rate_limit_waits = 0usize;
+    let (mut c, profile) = loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(aborted(lang));
+        }
+        match login_once(
+            local.take(),
+            address,
+            name,
+            auth,
+            lang,
+            send,
+            shared_counters,
+            cookies,
+            transferred,
+            lan,
+            reached,
+            cancelled,
+            &mut rate_limit_waits,
+        )? {
+            LoginAttempt::LoggedIn(c, profile) => break (c, profile),
+            LoginAttempt::Ended(result) => return result,
+            LoginAttempt::RateLimited(error) => {
+                let Some(delay) = next_rate_limit_wait(error.retry_after(), rate_limit_waits)
+                else {
+                    return Err(Reason::login_failure(error, lang));
+                };
+                reached.store(Reached::Connecting as u8, Ordering::Release);
+                wait_out_rate_limit(lang, send, delay, cancelled)?;
+                rate_limit_waits += 1;
+            }
+        }
+    };
+    let e = |e: horizon_protocol::Error| connection_lost(e, lang);
     status(send, &tr(lang, "connect.joining"));
     // ClientHandshakePacketListenerImpl.handleLoginFinished: the brand, then
     // the client information.
@@ -2712,6 +2931,119 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn rate_limit_waits_follow_the_header_then_give_up() {
+        let secs = |s: u64| Some(Duration::from_secs(s));
+        // The header's ask stands, clamped at both ends.
+        assert_eq!(next_rate_limit_wait(secs(30), 0), secs(30));
+        assert_eq!(
+            next_rate_limit_wait(secs(30), RATE_LIMIT_MAX_WAITS - 1),
+            secs(30)
+        );
+        assert_eq!(
+            next_rate_limit_wait(secs(0), 0),
+            Some(RATE_LIMIT_MIN_WAIT),
+            "a zero ask still waits a moment instead of spinning"
+        );
+        assert_eq!(
+            next_rate_limit_wait(secs(9999), 0),
+            Some(crate::auth::MAX_RETRY_AFTER)
+        );
+        // No readable header: the bounded back-off.
+        assert_eq!(next_rate_limit_wait(None, 0), secs(5));
+        assert_eq!(next_rate_limit_wait(None, 1), secs(10));
+        assert_eq!(next_rate_limit_wait(None, 2), secs(20));
+        // The waits used up: the 429 disconnect stands.
+        assert_eq!(next_rate_limit_wait(secs(30), RATE_LIMIT_MAX_WAITS), None);
+        assert_eq!(next_rate_limit_wait(None, RATE_LIMIT_MAX_WAITS), None);
+        assert_eq!(next_rate_limit_wait(None, 99), None);
+    }
+
+    #[test]
+    fn a_rate_limit_wait_ends_at_once_when_cancelled() {
+        let cancelled = AtomicBool::new(false);
+        let mut slept = Duration::ZERO;
+        let mut calls = 0;
+        let mut progress = Vec::new();
+        let result = wait_cancellable(
+            Duration::from_secs(30),
+            &cancelled,
+            |chunk| {
+                slept += chunk;
+                calls += 1;
+                if calls == 3 {
+                    cancelled.store(true, Ordering::Relaxed);
+                }
+            },
+            |remaining| progress.push(remaining),
+        );
+        assert_eq!(result, Err(()));
+        assert_eq!(
+            slept,
+            Duration::from_millis(300),
+            "three polls, not the wait"
+        );
+        assert_eq!(progress.first(), Some(&Duration::from_secs(30)));
+        assert!(
+            progress.windows(2).all(|w| w[0] > w[1]),
+            "the countdown decreases: {progress:?}"
+        );
+    }
+
+    #[test]
+    fn a_rate_limit_wait_runs_to_the_end_without_a_cancel() {
+        let cancelled = AtomicBool::new(false);
+        let delay = Duration::from_millis(350);
+        let mut slept = Duration::ZERO;
+        let mut progress = Vec::new();
+        let result = wait_cancellable(
+            delay,
+            &cancelled,
+            |chunk| slept += chunk,
+            |remaining| progress.push(remaining),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(slept, delay);
+        assert_eq!(
+            progress,
+            [
+                Duration::from_millis(350),
+                Duration::from_millis(250),
+                Duration::from_millis(150),
+                Duration::from_millis(50),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cancelled_rate_limit_wait_never_sleeps_and_reports_aborted() {
+        let lang: Language = [(
+            "connect.aborted".to_owned(),
+            "Connection aborted".to_owned(),
+        )]
+        .into_iter()
+        .collect();
+        let (send, _events) = event_channel();
+        let cancelled = AtomicBool::new(true);
+        // wait_out_rate_limit sleeps for real, so a pre-set cancel must
+        // return before any sleep (and before any status) instead.
+        let reason =
+            wait_out_rate_limit(&lang, &send, Duration::from_secs(30), &cancelled).unwrap_err();
+        assert_eq!(reason.key.as_deref(), Some("connect.aborted"));
+        assert_eq!(reason.text, "Connection aborted");
+        let mut slept = false;
+        assert_eq!(
+            wait_cancellable(
+                Duration::from_secs(30),
+                &cancelled,
+                |_| slept = true,
+                |_| {}
+            ),
+            Err(())
+        );
+        assert!(!slept, "a cancel already standing sleeps nothing");
+    }
+
     fn empty_item_data(name: &str) -> (PathBuf, Arc<ItemData>) {
         let root =
             std::env::temp_dir().join(format!("horizon-net-data-{name}-{}", std::process::id()));
@@ -3968,6 +4300,7 @@ mod tests {
                 recorder: Arc::new(Mutex::new(None)),
                 serial: next_serial(),
                 reached: Arc::default(),
+                cancelled: Arc::new(AtomicBool::new(false)),
             };
             let started = std::time::Instant::now();
             if explicit_disconnect {
@@ -4386,6 +4719,7 @@ mod tests {
             recorder: Arc::new(Mutex::new(None)),
             serial: next_serial(),
             reached: Arc::default(),
+            cancelled: Arc::new(AtomicBool::new(false)),
         };
         let mut server = Connection::local(server);
         let payload = |size| {
@@ -4433,6 +4767,7 @@ mod tests {
             recorder: Arc::new(Mutex::new(None)),
             serial: next_serial(),
             reached: Arc::default(),
+            cancelled: Arc::new(AtomicBool::new(false)),
         };
         let (thread_writer, thread_configuring, thread_play_epoch, thread_recorder) = (
             session.writer.clone(),
@@ -4774,6 +5109,7 @@ mod tests {
             recorder: Arc::new(Mutex::new(None)),
             serial: next_serial(),
             reached: Arc::default(),
+            cancelled: Arc::new(AtomicBool::new(false)),
         };
         let recorder = TestRecorder::default();
         session.start_recording(recorder.clone(), |_| {});
@@ -5689,6 +6025,7 @@ mod tests {
             recorder: Arc::new(Mutex::new(None)),
             serial: next_serial(),
             reached: Arc::default(),
+            cancelled: Arc::new(AtomicBool::new(false)),
         };
         let mut server = Connection::local(server);
         let tick_end = play::Serverbound::ClientTickEnd(Empty);

@@ -133,6 +133,11 @@ pub fn current() -> Option<Arc<AuthSession>> {
     CURRENT.get().cloned()
 }
 
+/// The longest wait a `Retry-After` header may ask for: enough for the
+/// session service's rate limit to pass, short enough that a huge or
+/// malformed header cannot hold the connecting screen for ever.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(120);
+
 /// Why joining a server through the session service failed, like the
 /// AuthenticationException subclasses authlib throws.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,14 +150,37 @@ pub enum JoinError {
     InsufficientPrivileges,
     /// multiplayer.access.banned or FORCED_USERNAME_CHANGE.
     Banned,
-    /// HTTP 429, with the service's message.
-    RateLimited(String),
+    /// HTTP 429, with the service's message and its `Retry-After` wait, when
+    /// it sent a readable one.
+    RateLimited {
+        message: String,
+        retry_after: Option<Duration>,
+    },
     /// Anything else, with the service's message.
     Other(String),
 }
 impl JoinError {
+    /// The wait a 429 asked for, clamped to [`MAX_RETRY_AFTER`]; None for
+    /// every other failure and for a 429 that sent no readable header.
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::RateLimited { retry_after, .. } => *retry_after,
+            _ => None,
+        }
+    }
+
     /// MinecraftClientHttpException.toAuthenticationException.
     pub fn from_response(status: u16, body: &str) -> Self {
+        Self::from_response_with_retry_after(status, body, None)
+    }
+
+    /// [`Self::from_response`] with the response's `Retry-After` header
+    /// value, when there was one (only a 429 reads it).
+    fn from_response_with_retry_after(
+        status: u16,
+        body: &str,
+        retry_after_header: Option<&str>,
+    ) -> Self {
         let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
         let error = v.get("error").and_then(|e| e.as_str()).unwrap_or("");
         match error {
@@ -170,7 +198,11 @@ impl JoinError {
                     .and_then(|m| m.as_str())
                     .map_or_else(|| format!("Status: {status}"), str::to_owned);
                 if status == 429 {
-                    Self::RateLimited(message)
+                    Self::RateLimited {
+                        message,
+                        retry_after: retry_after_header
+                            .and_then(|value| parse_retry_after(value, now_unix_secs())),
+                    }
                 } else {
                     Self::Other(message)
                 }
@@ -185,9 +217,65 @@ impl JoinError {
             Self::InvalidSession => Ok("disconnect.loginFailedInfo.invalidSession"),
             Self::InsufficientPrivileges => Ok("disconnect.loginFailedInfo.insufficientPrivileges"),
             Self::Banned => Ok("disconnect.loginFailedInfo.userBanned"),
-            Self::RateLimited(message) | Self::Other(message) => Err(message),
+            Self::RateLimited { message, .. } | Self::Other(message) => Err(message),
         }
     }
+}
+
+/// Epoch seconds now.
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// A `Retry-After` header value: delta-seconds, or an HTTP-date
+/// (IMF-fixdate, RFC 850 or asctime) measured from `now_unix_secs`.
+/// The wait is clamped to [`MAX_RETRY_AFTER`]; a zero or already-past ask
+/// is None, like authlib's `MinecraftClient.parseRetryAfter`, so the caller
+/// falls back to its own back-off instead of retrying at once. Anything
+/// else unreadable is None for the same reason.
+fn parse_retry_after(value: &str, now_unix_secs: i64) -> Option<Duration> {
+    let value = value.trim();
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        // Saturating, so a header of a hundred digits clamps instead of failing.
+        let mut secs: u64 = 0;
+        for b in value.bytes() {
+            secs = secs.saturating_mul(10).saturating_add(u64::from(b - b'0'));
+        }
+        return Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER)).filter(|d| !d.is_zero());
+    }
+    let date = http_date_unix_secs(value)?;
+    let delta = date.checked_sub(now_unix_secs)?;
+    if delta <= 0 {
+        return None;
+    }
+    Some(Duration::from_secs(delta as u64).min(MAX_RETRY_AFTER))
+}
+
+/// An HTTP-date in epoch seconds: RFC 7231's IMF-fixdate, the obsolete
+/// RFC 850 and asctime forms included.
+fn http_date_unix_secs(value: &str) -> Option<i64> {
+    use chrono::NaiveDateTime;
+    for format in [
+        "%a, %d %b %Y %H:%M:%S GMT",
+        "%A, %d-%b-%y %H:%M:%S GMT",
+        "%A, %d-%b-%Y %H:%M:%S GMT",
+    ] {
+        if let Ok(date) = NaiveDateTime::parse_from_str(value, format) {
+            return Some(date.and_utc().timestamp());
+        }
+    }
+    // asctime ("Sun Nov  6 08:49:37 1994") pads a one-digit day with a
+    // space; joining the fields keeps one format for both paddings.
+    let fields: Vec<&str> = value.split_whitespace().collect();
+    if fields.len() == 5 {
+        let joined = fields.join(" ");
+        if let Ok(date) = NaiveDateTime::parse_from_str(&joined, "%a %b %d %H:%M:%S %Y") {
+            return Some(date.and_utc().timestamp());
+        }
+    }
+    None
 }
 
 /// The services discovery document URL: `HORIZON_API_DISCOVERY` overrides
@@ -326,9 +414,11 @@ fn join_server_once(session: &AuthSession, server_hash: &str) -> Result<(), Join
             if status >= 500 {
                 log::warn!("The session service's join answered {status}");
             }
-            Err(JoinError::from_response(
+            let retry_after = response.header("Retry-After").map(str::to_owned);
+            Err(JoinError::from_response_with_retry_after(
                 status,
                 &response.into_string().unwrap_or_default(),
+                retry_after.as_deref(),
             ))
         }
         Err(ureq::Error::Transport(e)) => {
@@ -682,7 +772,15 @@ mod tests {
             JoinError::InvalidSession,
             JoinError::Banned,
             JoinError::InsufficientPrivileges,
-            JoinError::RateLimited("Status: 429".into()),
+            JoinError::RateLimited {
+                message: "Status: 429".into(),
+                retry_after: None,
+            },
+            // A 429 with a wait is the connecting screen's to retry, not this one.
+            JoinError::RateLimited {
+                message: "Status: 429".into(),
+                retry_after: Some(Duration::from_secs(30)),
+            },
         ] {
             assert_eq!(joined(&[Err(refused.clone())]), (Err(refused), 1));
         }
@@ -823,12 +921,89 @@ mod tests {
         assert_eq!(e(503, "down"), JoinError::Unavailable);
         assert_eq!(
             e(429, r#"{"errorMessage":"Too many"}"#),
-            JoinError::RateLimited("Too many".into())
+            JoinError::RateLimited {
+                message: "Too many".into(),
+                retry_after: None,
+            }
+        );
+        // A 429's Retry-After rides along (clamped in parse_retry_after);
+        // other statuses ignore the header.
+        assert_eq!(
+            JoinError::from_response_with_retry_after(429, "", Some("30")).retry_after(),
+            Some(Duration::from_secs(30))
+        );
+        assert_eq!(
+            JoinError::from_response_with_retry_after(403, "", Some("30")).retry_after(),
+            None
         );
         assert_eq!(
             JoinError::InvalidSession.reason(),
             Ok("disconnect.loginFailedInfo.invalidSession")
         );
+    }
+
+    #[test]
+    fn retry_after_reads_delta_seconds_with_a_cap() {
+        // 1_700_000_000 = Tue, 14 Nov 2023 22:13:20 GMT.
+        let now = 1_700_000_000;
+        assert_eq!(parse_retry_after("30", now), Some(Duration::from_secs(30)));
+        assert_eq!(parse_retry_after(" 5 ", now), Some(Duration::from_secs(5)));
+        assert_eq!(
+            parse_retry_after("0", now),
+            None,
+            "zero asks for no wait: the caller falls back to its back-off"
+        );
+        assert_eq!(
+            parse_retry_after("3600", now),
+            Some(MAX_RETRY_AFTER),
+            "a huge wait clamps instead of holding the screen"
+        );
+        assert_eq!(
+            parse_retry_after("99999999999999999999999999", now),
+            Some(MAX_RETRY_AFTER),
+            "and one too long to parse clamps the same way"
+        );
+        for unreadable in ["", "-5", "+5", "later", "5.5", "30 s"] {
+            assert_eq!(parse_retry_after(unreadable, now), None, "{unreadable:?}");
+        }
+    }
+
+    #[test]
+    fn retry_after_reads_http_dates() {
+        // 1_700_000_000 = Tue, 14 Nov 2023 22:13:20 GMT.
+        let now = 1_700_000_000;
+        assert_eq!(
+            parse_retry_after("Tue, 14 Nov 2023 22:13:50 GMT", now),
+            Some(Duration::from_secs(30))
+        );
+        assert_eq!(
+            parse_retry_after("Tuesday, 14-Nov-23 22:13:50 GMT", now),
+            Some(Duration::from_secs(30)),
+            "RFC 850"
+        );
+        assert_eq!(
+            parse_retry_after("Tue Nov 14 22:13:50 2023", now),
+            Some(Duration::from_secs(30)),
+            "asctime"
+        );
+        assert_eq!(
+            parse_retry_after("Tue, 14 Nov 2023 22:12:50 GMT", now),
+            None,
+            "a date already past asks for no wait: the caller falls back to its back-off"
+        );
+        assert_eq!(
+            parse_retry_after("Wed, 15 Nov 2023 01:00:00 GMT", now),
+            Some(MAX_RETRY_AFTER),
+            "a date far ahead clamps"
+        );
+        for unreadable in [
+            "Tue, 32 Nov 2023 22:13:50 GMT",
+            "Tue, 14 Foo 2023 22:13:50 GMT",
+            "Tue 14 Nov 2023 22:13:50",
+            "2023-11-14T22:13:50Z",
+        ] {
+            assert_eq!(parse_retry_after(unreadable, now), None, "{unreadable:?}");
+        }
     }
 
     #[test]
