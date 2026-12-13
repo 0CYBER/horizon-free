@@ -413,6 +413,18 @@ impl std::fmt::Display for UnknownFluid {
     }
 }
 
+/// The fluid ids the loaded mods declared with `declare_fluid` /
+/// `declare_world_fluid` (tank-only fluids included): in vanilla every
+/// declared fluid is in the fluid registry, so a fluid tag may name them
+/// even though no export lists them.
+pub fn declared_fluid_ids() -> Vec<String> {
+    crate::parts::requested_keys()
+        .declared_fluids
+        .keys()
+        .cloned()
+        .collect()
+}
+
 /// Resolve fluid requests against the loaded behavior registry.
 pub fn resolve_fluids(ids: &[&str], world_fluids: &[&str]) -> Result<(), Vec<UnknownFluid>> {
     let requests = crate::parts::requested_keys();

@@ -18,7 +18,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::Path,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 mod loot_conditions;
@@ -854,6 +854,24 @@ pub(crate) fn load_tag_lists(
         known.as_ref().is_none_or(|ids| ids.contains(id))
     }))
 }
+/// The fluids the loaded mods declared with `declare_fluid`, plugged in by
+/// the game layer at startup (an engine crate cannot depend on the mod
+/// vocabulary): a tank-only fluid is in no registry export, but vanilla
+/// registers every declared fluid, so a fluid tag may name it.
+static DECLARED_FLUIDS: OnceLock<fn() -> Vec<String>> = OnceLock::new();
+
+/// Install the declared-fluids source once; a second installation keeps
+/// the first.
+pub fn install_declared_fluids(source: fn() -> Vec<String>) {
+    let _ = DECLARED_FLUIDS.set(source);
+}
+
+fn declared_fluid_ids() -> Vec<String> {
+    DECLARED_FLUIDS
+        .get()
+        .map_or_else(Vec::new, |source| source())
+}
+
 /// The ids of the built-in registry `kind`'s tags name, which a tag's
 /// elements are checked against (`ElementLookup.fromFrozenRegistry`): the
 /// blocks, items and fluids of `command-registries.json`, which content mods'
@@ -894,7 +912,14 @@ fn frozen_registry_ids(root: &Path, kind: &str) -> Option<HashSet<String>> {
         .ok()?;
     let ids: Ids =
         serde_json::from_str(export.by_registry.get(&format!("minecraft:{kind}"))?.get()).ok()?;
-    Some(ids.ids.iter().map(|id| qualify(id)).collect())
+    let mut known: HashSet<String> = ids.ids.iter().map(|id| qualify(id)).collect();
+    if kind == "fluid" {
+        // A tank-only fluid a mod declared with `declare_fluid` is in no
+        // export, but vanilla registers every declared fluid, so a tag may
+        // name it (`c:steam` and its kin).
+        known.extend(declared_fluid_ids());
+    }
+    Some(known)
 }
 /// An entity type id or `#tag` as the set of entity type ids it names.
 fn entity_spec(tags: &HashMap<String, HashSet<String>>, spec: &str) -> HashSet<String> {

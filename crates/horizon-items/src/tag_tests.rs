@@ -157,6 +157,38 @@ fn pack_block_tag_missing_a_required_block_is_omitted() {
     assert_eq!(loaded["minecraft:logs"], ["minecraft:oak_log"]);
 }
 
+/// #22352: a fluid tag naming a tank-only fluid a mod declared with
+/// `declare_fluid` loads (vanilla registers every declared fluid), while
+/// one naming a fluid nobody declared still fails as a whole.
+#[test]
+fn pack_fluid_tag_may_name_a_declared_tank_fluid() {
+    let root =
+        std::env::temp_dir().join(format!("horizon-tag-declared-fluid-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("command-registries.json"),
+        json!({"by_registry": {"minecraft:fluid": {"ids": ["minecraft:water"]}}}).to_string(),
+    )
+    .unwrap();
+    let files = [
+        tag(
+            "fluid",
+            "test_mod:gases",
+            vec![json!({"values": ["test_code:gas"]})],
+        ),
+        tag(
+            "fluid",
+            "test_mod:missing",
+            vec![json!({"values": ["test_code:missing"]})],
+        ),
+    ];
+    crate::items::install_declared_fluids(|| vec!["test_code:gas".to_owned()]);
+    let loaded = load_tag_lists(&root, "fluid", &PackOverlay::new(&files)).unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(loaded["test_mod:gases"], ["test_code:gas"]);
+    assert!(!loaded.contains_key("test_mod:missing"));
+}
+
 fn load_enchantments(fixture: &str, files: &[(String, Vec<Vec<u8>>)]) -> Enchantments {
     let root = std::env::temp_dir().join(format!(
         "horizon-enchantment-tags-{fixture}-{}",
