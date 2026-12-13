@@ -1,0 +1,2 @@
+# A stuck redirectable projectile is no spectator camera; the fixture boots a game with prepared resources and hosts guests.
+horizon-client game::lan_camera::tests::a_stuck_redirectable_projectile_is_no_spectator_camera lib daily resources

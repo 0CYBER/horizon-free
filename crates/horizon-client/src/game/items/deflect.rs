@@ -9,20 +9,52 @@ use horizon_client::{
     projectiles::{Projectile, ProjectileKind, Turn},
 };
 use horizon_core::geometry::{Aabb, Vec3};
+use horizon_protocol::packets::configuration::UpdateTags;
+use std::collections::HashSet;
 
 /// `AbstractHurtingProjectile.getPickRadius`: the crosshair finds it a block
 /// round its box.
 const PICK_RADIUS: f64 = 1.0;
 
-/// `#minecraft:redirectable_projectile`: a ghast's fireball and both wind charges.
-pub(super) fn redirectable(p: &Projectile) -> bool {
-    !p.stuck
-        && matches!(
-            p.kind,
-            ProjectileKind::LargeFireball { .. }
-                | ProjectileKind::WindCharge
-                | ProjectileKind::BreezeWindCharge
-        )
+/// `#minecraft:redirectable_projectile` (`EntityTypeTags.REDIRECTABLE_PROJECTILE`):
+/// vanilla holds a ghast's fireball and both wind charges, and a data pack's
+/// tag file decides membership. Every path that asks (a blow, a pickable
+/// hitbox, targeting, a blast's owner change, a guest's attack check) reads
+/// it through the helpers here, so a pack edit reaches them all.
+pub(super) const REDIRECTABLE_TAG: &str = "minecraft:redirectable_projectile";
+
+/// `Projectile.isPickable`'s tag test over the tag's member type names, with
+/// the stuck check: a stuck projectile is no target.
+pub(super) fn redirectable_in(p: &Projectile, members: &HashSet<String>) -> bool {
+    !p.stuck && members.contains(p.entity_type())
+}
+
+/// A projectile a player's blow reaches over member type names: a redirectable
+/// one, or a shulker bullet (`isPickable` and `isAttackable`). The game path
+/// is [`Game::attackable_projectile`]; this form is for tests over a tag set.
+#[cfg(test)]
+pub(super) fn attackable_in(p: &Projectile, members: &HashSet<String>) -> bool {
+    redirectable_in(p, members)
+        || (!p.stuck && matches!(p.kind, ProjectileKind::ShulkerBullet { .. }))
+}
+
+/// The entity-type ids `#minecraft:redirectable_projectile` carries in a sent
+/// `UpdateTags`, when the packet sent the tag at all.
+pub(super) fn sent_redirectable_ids(tags: &UpdateTags) -> Option<&[i32]> {
+    tags.registries
+        .iter()
+        .find(|r| r.registry == "minecraft:entity_type")
+        .and_then(|r| r.tags.iter().find(|t| t.name == REDIRECTABLE_TAG))
+        .map(|t| t.ids.as_slice())
+}
+
+/// Whether `type_id` is in the sent `#minecraft:redirectable_projectile`:
+/// `None` when the tag was not sent or the type is not in the sent registry,
+/// so no player is judged over data the server does not have.
+pub(super) fn redirectable_in_sent(tags: &UpdateTags, type_id: Option<i32>) -> Option<bool> {
+    let ids = sent_redirectable_ids(tags)?;
+    let type_id = type_id?;
+    Some(ids.contains(&type_id))
 }
 
 /// `Projectile.onRedirectProjectile`: another projectile hit `p`, which turns
@@ -57,12 +89,6 @@ fn pick_radius(p: &Projectile) -> f64 {
     }
 }
 
-/// A projectile a player's blow reaches: a redirectable one, or a shulker bullet
-/// (`isPickable` and `isAttackable`), which `ShulkerBullet.hurtServer` pops.
-pub(super) fn attackable(p: &Projectile) -> bool {
-    redirectable(p) || (!p.stuck && matches!(p.kind, ProjectileKind::ShulkerBullet { .. }))
-}
-
 /// Its box for the crosshair: the entity's (a fireball 1 x 1, a wind charge or a
 /// shulker bullet 0.3125, a wind charge's 0.15 below its feet) grown by the pick
 /// radius, which only `AbstractHurtingProjectile` has (`getPickRadius`: 1; a
@@ -73,6 +99,90 @@ fn pick_box(p: &Projectile) -> Aabb {
 }
 
 impl Game<'_> {
+    /// `EntityType.is(EntityTypeTags.REDIRECTABLE_PROJECTILE)` by type name:
+    /// the tag this world plays with. A LAN host answers from the tags it
+    /// sends its guests; a remote client from the tags its server sent
+    /// (installed in `server_items`); otherwise the world's data packs' tags
+    /// over the game's own (`entity_type_tags`).
+    pub(in crate::game) fn is_redirectable_type(&self, type_name: &str) -> bool {
+        if let Some(host) = &self.lan {
+            let sync = host.hub.lan.shared.sync();
+            if let Some(in_tag) = redirectable_in_sent(
+                &sync.tags,
+                sync.id("minecraft:entity_type", type_name),
+            ) {
+                return in_tag;
+            }
+        }
+        if let Some(items) = &self.server_items {
+            return items.entity_type_in_tag(REDIRECTABLE_TAG, type_name);
+        }
+        self.entity_type_tags()
+            .get(REDIRECTABLE_TAG)
+            .is_some_and(|members| members.contains(type_name))
+    }
+
+    /// `AbstractArrow.isAttackable` as a LAN host judges a guest's attack on
+    /// a projectile of a type that only this test names (an arrow, a spectral
+    /// arrow, a trident): refused only when the tags this host sent put the
+    /// type outside `#minecraft:redirectable_projectile`. Tag data the host
+    /// never sent, or a type its registry does not know, never refuses.
+    pub(in crate::game) fn guest_arrow_refused(&self, type_name: &str) -> bool {
+        let Some(host) = &self.lan else {
+            return false;
+        };
+        let sync = host.hub.lan.shared.sync();
+        redirectable_in_sent(
+            &sync.tags,
+            sync.id("minecraft:entity_type", type_name),
+        ) == Some(false)
+    }
+
+    /// The member type names of `#minecraft:redirectable_projectile` in this
+    /// world, resolved once for a pass over every projectile (the same tag
+    /// [`Self::is_redirectable_type`] answers from, by name).
+    pub(in crate::game) fn redirectable_types(&self) -> HashSet<String> {
+        if let Some(host) = &self.lan {
+            let sync = host.hub.lan.shared.sync();
+            if let Some(ids) = sent_redirectable_ids(&sync.tags) {
+                return ids
+                    .iter()
+                    .filter_map(|&id| {
+                        sync.builtin
+                            .get("minecraft:entity_type")
+                            .and_then(|ids| ids.name(id))
+                            .or_else(|| sync.dynamic.name("minecraft:entity_type", id))
+                    })
+                    .map(str::to_owned)
+                    .collect();
+            }
+        }
+        if let Some(items) = &self.server_items {
+            return items
+                .entity_type_tags
+                .get(REDIRECTABLE_TAG)
+                .cloned()
+                .unwrap_or_default();
+        }
+        self.entity_type_tags()
+            .get(REDIRECTABLE_TAG)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// `Projectile.isPickable`'s tag test with the stuck check: a stuck
+    /// projectile is no target.
+    pub(in crate::game) fn redirectable_projectile(&self, p: &Projectile) -> bool {
+        !p.stuck && self.is_redirectable_type(p.entity_type())
+    }
+
+    /// A projectile a player's blow reaches: a redirectable one, or a shulker
+    /// bullet, which `ShulkerBullet.hurtServer` pops.
+    pub(in crate::game) fn attackable_projectile(&self, p: &Projectile) -> bool {
+        self.redirectable_projectile(p)
+            || (!p.stuck && matches!(p.kind, ProjectileKind::ShulkerBullet { .. }))
+    }
+
     /// The redirectable projectile under the crosshair within the attack
     /// reach, and how far along the view it is.
     pub(super) fn redirectable_hit(&self) -> Option<(usize, f64)> {
@@ -82,7 +192,7 @@ impl Game<'_> {
             .projectiles
             .iter()
             .enumerate()
-            .filter(|(_, p)| attackable(p))
+            .filter(|(_, p)| self.attackable_projectile(p))
             .filter_map(|(i, p)| ray_box(eye, dir, reach, pick_box(p)).map(|t| (i, t)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -245,8 +355,16 @@ impl Game<'_> {
 mod tests {
     use super::*;
 
+    fn members(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    /// Membership comes from the tag, not the kind: vanilla's tag holds a
+    /// ghast's fireball and both wind charges; a pack that adds an arrow and
+    /// drops the wind charges makes the arrow deflectable and a wind charge
+    /// not, and a stuck member is still no target.
     #[test]
-    fn only_ghast_fireballs_and_wind_charges_are_redirectable() {
+    fn redirectable_answers_to_the_tag_not_the_kind() {
         let at = Vec3::new(0.0, 64.0, 0.0);
         let large = Projectile::fireball(
             ProjectileKind::LargeFireball { power: 1 },
@@ -255,9 +373,61 @@ mod tests {
             [1.0, 0.0, 0.0],
         );
         let small = Projectile::fireball(ProjectileKind::SmallFireball, at, None, [1.0, 0.0, 0.0]);
-        assert!(redirectable(&large));
-        assert!(!redirectable(&small));
-        // A shulker bullet takes a blow, with no pick radius round its box.
+        let vanilla = members(&[
+            "minecraft:fireball",
+            "minecraft:wind_charge",
+            "minecraft:breeze_wind_charge",
+        ]);
+        assert!(redirectable_in(&large, &vanilla));
+        assert!(!redirectable_in(&small, &vanilla));
+
+        let arrow = Projectile::new(
+            ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: None,
+            },
+            at,
+            None,
+        );
+        let wind = Projectile::new(ProjectileKind::WindCharge, at, None);
+        let packed = members(&["minecraft:arrow", "minecraft:fireball"]);
+        assert!(redirectable_in(&arrow, &packed), "the pack added the arrow");
+        assert!(
+            !redirectable_in(&wind, &packed),
+            "the pack dropped the wind charge"
+        );
+        let mut stuck_arrow = arrow.clone();
+        stuck_arrow.stuck = true;
+        assert!(!redirectable_in(&stuck_arrow, &packed), "stuck is no target");
+
+        // A spectral arrow is its own entity type, not an arrow's: the tag
+        // is asked by entity type, so each answers independently.
+        let spectral = Projectile::new(
+            ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: Some(("minecraft:glowing", 200)),
+            },
+            at,
+            None,
+        );
+        assert_eq!(spectral.entity_type(), "minecraft:spectral_arrow");
+        assert!(
+            !redirectable_in(&spectral, &packed),
+            "an arrow in the tag does not carry a spectral arrow"
+        );
+        assert!(redirectable_in(
+            &spectral,
+            &members(&["minecraft:spectral_arrow"])
+        ));
+        assert!(
+            !redirectable_in(&arrow, &members(&["minecraft:spectral_arrow"])),
+            "nor the other way round"
+        );
+
+        // A shulker bullet takes a blow whatever the tag holds, with no pick
+        // radius round its box; a small fireball takes none.
         let bullet = Projectile::new(
             ProjectileKind::ShulkerBullet {
                 target: Some(Who::Player),
@@ -269,8 +439,8 @@ mod tests {
             at,
             None,
         );
-        assert!(attackable(&bullet) && !redirectable(&bullet));
-        assert!(!attackable(&small));
+        assert!(attackable_in(&bullet, &packed) && !redirectable_in(&bullet, &packed));
+        assert!(!attackable_in(&small, &packed));
         let b = pick_box(&bullet);
         assert_eq!(b.max_position().y, 64.3125);
         // The pick box: a block round the fireball's 1 x 1 box.

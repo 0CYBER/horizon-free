@@ -118,14 +118,11 @@ impl Game<'_> {
             | Target::DragonPart(_)
             | Target::Cushion(_) => true,
             Target::Other(id) => self.interactions.contains_key(&(id as i32)),
-            Target::Projectile(id) => self.creatures.projectiles.iter().any(|p| {
-                p.id == id
-                    && (super::deflect::redirectable(p)
-                        || matches!(
-                            p.kind,
-                            horizon_client::projectiles::ProjectileKind::ShulkerBullet { .. }
-                        ))
-            }),
+            Target::Projectile(id) => self
+                .creatures
+                .projectiles
+                .iter()
+                .any(|p| p.id == id && self.attackable_projectile(p)),
             _ => false,
         };
         if !attackable {

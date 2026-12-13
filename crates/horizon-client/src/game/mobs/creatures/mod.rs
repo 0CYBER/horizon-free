@@ -318,19 +318,20 @@ pub(super) fn pickable_projectile_hit(id: u32) -> Option<usize> {
         .then(|| (id - PICKABLE_PROJECTILE_IDS) as usize)
 }
 
-fn pickable_projectile_hitboxes_into(
+fn pickable_projectile_hitboxes_with_tags_into(
     projectiles: &[Projectile],
     alive: &[bool],
     skip: usize,
+    redirectable: &std::collections::HashSet<String>,
     out: &mut Vec<(Who, Aabb)>,
 ) {
     out.clear();
     out.extend(
-        projectiles
-            .iter()
-            .enumerate()
-            .filter(|(j, q)| *j != skip && alive[*j] && super::deflect::redirectable(q))
-            .map(|(j, q)| (Who::Mob(PICKABLE_PROJECTILE_IDS + j as u32), q.aabb())),
+        projectiles.iter().enumerate().filter(|(j, q)| {
+            *j != skip
+                && alive[*j]
+                && super::deflect::redirectable_in(q, redirectable)
+        }).map(|(j, q)| (Who::Mob(PICKABLE_PROJECTILE_IDS + j as u32), q.aabb())),
     );
 }
 
@@ -339,9 +340,10 @@ fn pickable_projectile_hitboxes(
     projectiles: &[Projectile],
     alive: &[bool],
     skip: usize,
+    redirectable: &std::collections::HashSet<String>,
 ) -> Vec<(Who, Aabb)> {
     let mut out = Vec::new();
-    pickable_projectile_hitboxes_into(projectiles, alive, skip, &mut out);
+    pickable_projectile_hitboxes_with_tags_into(projectiles, alive, skip, redirectable, &mut out);
     out
 }
 
@@ -4865,6 +4867,9 @@ impl Game<'_> {
         // tick's entity pass (a mob's shot) first ticks on the next one; a
         // player's or a dispenser's, which join before the pass, tick now.
         let through = self.ticked_entities_through;
+        // `#minecraft:redirectable_projectile`'s members this tick: what a
+        // pearl, arrow or trident may strike (`Projectile.isPickable`).
+        let redirectable_types = self.redirectable_types();
         for i in 0..projectiles.len() {
             if projectiles[i].id > through {
                 continue;
@@ -4885,7 +4890,13 @@ impl Game<'_> {
                 || projectiles[i].arrow.is_some()
                     && horizon_client::arrows::reads_targets(&projectiles[i])
             {
-                pickable_projectile_hitboxes_into(&projectiles, &keep_flags, i, &mut winds);
+                pickable_projectile_hitboxes_with_tags_into(
+                    &projectiles,
+                    &keep_flags,
+                    i,
+                    &redirectable_types,
+                    &mut winds,
+                );
             }
             let mut redirect = None;
             {
@@ -11087,10 +11098,14 @@ mod pickable_projectile_tests {
         }
     }
 
+    fn members(names: &[&str]) -> std::collections::HashSet<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
     /// Which of `list` another projectile (the one at 0) can strike.
-    fn struck(list: &[Projectile]) -> Vec<usize> {
+    fn struck(list: &[Projectile], redirectable: &std::collections::HashSet<String>) -> Vec<usize> {
         let alive = vec![true; list.len()];
-        pickable_projectile_hitboxes(list, &alive, 0)
+        pickable_projectile_hitboxes(list, &alive, 0, redirectable)
             .iter()
             .map(|(who, _)| match who {
                 Who::Mob(id) => pickable_projectile_hit(*id).expect("a pickable projectile id"),
@@ -11117,7 +11132,26 @@ mod pickable_projectile_tests {
             fired(ProjectileKind::SmallFireball),
             stuck,
         ];
-        assert_eq!(struck(&list), vec![1, 2, 3]);
+        let vanilla = members(&[
+            "minecraft:fireball",
+            "minecraft:wind_charge",
+            "minecraft:breeze_wind_charge",
+        ]);
+        assert_eq!(struck(&list, &vanilla), vec![1, 2, 3]);
+        // A pack's tag decides: with the wind charges dropped and an arrow
+        // added, only the fireball and the arrow are struck.
+        let mut list = list;
+        list.push(Projectile::new(
+            ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: None,
+            },
+            at,
+            None,
+        ));
+        let packed = members(&["minecraft:arrow", "minecraft:fireball"]);
+        assert_eq!(struck(&list, &packed), vec![1, 6]);
     }
 
     /// A pearl thrown through a ghast's fireball strikes it (`Projectile.onHit`
@@ -11138,7 +11172,8 @@ mod pickable_projectile_tests {
         );
         let list = vec![pearl, fireball];
         let alive = vec![true; list.len()];
-        let world = Open(pickable_projectile_hitboxes(&list, &alive, 0));
+        let vanilla = members(&["minecraft:fireball"]);
+        let world = Open(pickable_projectile_hitboxes(&list, &alive, 0, &vanilla));
         let mut pearl = list[0].clone();
         let (keep, hit) = pearl.tick(&world);
         assert!(!keep, "the pearl is spent on the hit");

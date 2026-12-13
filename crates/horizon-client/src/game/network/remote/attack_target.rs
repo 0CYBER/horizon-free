@@ -26,7 +26,7 @@ impl Game<'_> {
                 .iter()
                 .find(|p| p.id as i32 == id)
             {
-                if !crate::game::deflect::redirectable(projectile) {
+                if !self.redirectable_projectile(projectile) {
                     self.remote_sweep_event("minecraft:shulker_bullet", false);
                     self.remote_attacker_extra_knockback();
                 }

@@ -212,3 +212,8 @@ horizon_client_render::gfx::surface_setup::mesh_shader::PreparedPass  kind=struc
 horizon_client_render::gfx::surface_setup::mesh_shader::MeshShaderConfig  kind=struct  #11045
 horizon_client::game::remote_mob_use::dye_color  kind=fn  #22244
 horizon_client::game::sulfur_cubes::Game<'_>::burning_arrow_primes  #22447
+horizon_client::game::deflect::attackable  #22416
+horizon_client::game::deflect::redirectable  #22416
+horizon_client::game::explosion::redirectable_projectile_kind  #22416
+horizon_client::game::lan_actions::attack_checks::arrow_attackable  #22416
+horizon_client::game::creatures::pickable_projectile_hitboxes_into  #22416

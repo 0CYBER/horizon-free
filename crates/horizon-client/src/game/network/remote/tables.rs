@@ -4,8 +4,10 @@ use horizon_client::items::Items;
 use horizon_protocol::registry::Dynamic;
 use std::{collections::HashMap, sync::Arc};
 impl Game<'_> {
-    /// The game's items with the server's block and item tags, by name. The
-    /// window's own server thread plays with the world's tables instead.
+    /// The game's items with the server's block, item and entity type tags,
+    /// by name: what a remote client's gameplay reads (`world_items!`), the
+    /// redirectable tag included. The window's own server thread plays with
+    /// the world's tables instead.
     pub(in crate::game) fn server_items(&self, registries: &Dynamic) -> Option<Arc<Items>> {
         let r = self.remote.as_ref().filter(|_| self.integrated.is_none())?;
         let names = |registry: &str| -> Option<HashMap<String, Vec<String>>> {
@@ -20,11 +22,17 @@ impl Game<'_> {
                 });
             Some(tags.collect())
         };
-        let (blocks, items) = (names("minecraft:block"), names("minecraft:item"));
-        if blocks.is_none() && items.is_none() {
+        let (blocks, items, entities) = (
+            names("minecraft:block"),
+            names("minecraft:item"),
+            names("minecraft:entity_type"),
+        );
+        if blocks.is_none() && items.is_none() && entities.is_none() {
             return None;
         }
-        Some(Arc::new(self.res.items().with_tags(blocks, items)))
+        Some(Arc::new(
+            self.res.items().with_tags(blocks, items, entities),
+        ))
     }
 }
 #[cfg(test)]
@@ -107,6 +115,13 @@ mod tests {
                     "minecraft:planks",
                     &["minecraft:stick", "minecraft:oak_planks"],
                 ),
+                // The server's pack puts arrows in the redirectable tag and
+                // leaves the wind charge out.
+                tag(
+                    "minecraft:entity_type",
+                    "minecraft:redirectable_projectile",
+                    &["minecraft:arrow", "minecraft:fireball"],
+                ),
             ],
         });
 
@@ -123,6 +138,13 @@ mod tests {
             ["minecraft:stick", "minecraft:oak_planks"]
         );
         assert!(items.item_tags["minecraft:planks"].contains("minecraft:stick"));
+        // The sent entity type tags are installed by name and drive the
+        // redirectable helper: the added arrow is in, the dropped wind
+        // charge is out.
+        assert!(items.entity_type_in_tag("minecraft:redirectable_projectile", "minecraft:arrow"));
+        assert!(game.is_redirectable_type("minecraft:arrow"));
+        assert!(game.is_redirectable_type("minecraft:fireball"));
+        assert!(!game.is_redirectable_type("minecraft:wind_charge"));
         let registry = game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let oak_fence = registry.default_state("minecraft:oak_fence").unwrap();

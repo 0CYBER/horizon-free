@@ -1,7 +1,7 @@
 //! `ServerGamePacketListenerImpl.handleAttack`'s checks between the target's lookup and
 //! `Player.attack`: the world border, the attack range, and the targets no player may attack.
 use super::*;
-use horizon_protocol::{packets::configuration::UpdateTags, text::translatable};
+use horizon_protocol::text::translatable;
 
 impl Game<'_> {
     /// Whether a guest's attack on entity `id` ends before `Player.attack` (handleAttack).
@@ -34,8 +34,11 @@ impl Game<'_> {
                         ) {
                             return None;
                         }
-                        let sync = host.hub.lan.shared.sync();
-                        !arrow_attackable(&sync.tags, sync.id("minecraft:entity_type", &kind))
+                        // `AbstractArrow.isAttackable` over the sent
+                        // `#minecraft:redirectable_projectile`, through the
+                        // shared helper; tag data the host never sent (or a
+                        // type its registry does not know) never kicks.
+                        self.guest_arrow_refused(&kind)
                     }
                     _ => false,
                 };
@@ -77,26 +80,6 @@ impl Game<'_> {
     }
 }
 
-/// `AbstractArrow.isAttackable`: the arrow's type (`type_id`) is in
-/// `#minecraft:redirectable_projectile`, as the server sent its tags to the players, a world's
-/// data packs included. A type or a tag missing from the data counts as attackable, so no
-/// player is kicked over data the server does not have.
-fn arrow_attackable(tags: &UpdateTags, type_id: Option<i32>) -> bool {
-    let Some(type_id) = type_id else {
-        return true;
-    };
-    let tag = tags
-        .registries
-        .iter()
-        .find(|r| r.registry == "minecraft:entity_type")
-        .and_then(|r| {
-            r.tags
-                .iter()
-                .find(|t| t.name == "minecraft:redirectable_projectile")
-        });
-    tag.is_none_or(|t| t.ids.contains(&type_id))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,14 +106,18 @@ mod tests {
 
     /// `AbstractArrow.isAttackable` reads the tag the players were sent: a data pack that
     /// puts arrows in `#minecraft:redirectable_projectile` makes them attackable, and a
-    /// vanilla client then picks and attacks them, which must not kick.
+    /// vanilla client then picks and attacks them, which must not kick. Only
+    /// `Some(false)` — the tag was sent and the type is not in it — kicks; an
+    /// unknown type or an unsent tag answers `None`.
     #[test]
     fn an_arrow_is_attackable_only_in_the_sent_redirectable_tag() {
-        assert!(!arrow_attackable(&tags(&[30, 40]), Some(5)));
-        assert!(arrow_attackable(&tags(&[5, 30, 40]), Some(5)));
-        assert!(arrow_attackable(&tags(&[30]), None), "an unknown type");
-        assert!(
-            arrow_attackable(&UpdateTags { registries: vec![] }, Some(5)),
+        use crate::game::deflect::redirectable_in_sent;
+        assert_eq!(redirectable_in_sent(&tags(&[30, 40]), Some(5)), Some(false));
+        assert_eq!(redirectable_in_sent(&tags(&[5, 30, 40]), Some(5)), Some(true));
+        assert_eq!(redirectable_in_sent(&tags(&[30]), None), None, "an unknown type");
+        assert_eq!(
+            redirectable_in_sent(&UpdateTags { registries: vec![] }, Some(5)),
+            None,
             "no entity type tags"
         );
     }
