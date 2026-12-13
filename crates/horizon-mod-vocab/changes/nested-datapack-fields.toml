@@ -1,6 +1,4 @@
 ids = [
-  "call:Backend::level_datapack_read",
-  "call:Registrar::declare_datapack_registry",
   "type:DatapackField",
   "type:DatapackFieldKind",
   "type:DatapackRegistryDeclaration",

@@ -1,5 +1,4 @@
 ids = [
-  "method:Hooks::item_attribute_modifier",
   "type:ItemAttributeModifiers",
   "type:ItemAttributeModifier",
 ]

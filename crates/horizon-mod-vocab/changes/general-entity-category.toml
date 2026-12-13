@@ -3,7 +3,6 @@ ids = [
     "type:GeneralEntityCategory.Monster",
     "type:GeneralEntityCategory.Creature",
     "type:GeneralEntityCategory.WaterCreature",
-    "call:Registrar::declare_general_entity",
 ]
 why = "A general entity type can declare the Monster, Creature or WaterCreature category and count under that category's natural-spawning cap, as vanilla's NaturalSpawner.createState counts a non-Mob entity of a non-MISC category (#20595). GeneralEntityCategory gains those variants, so its wire layout changes, and with it that of Registrar::declare_general_entity, which carries it."
 migrate = "Existing GeneralEntityCategory matches keep their non_exhaustive fallback. Rebuild wasm mods against this SDK for the changed wire layout."
