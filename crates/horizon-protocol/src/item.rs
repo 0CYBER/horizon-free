@@ -2441,4 +2441,61 @@ mod tests {
             [1, 0x9e, 0x07, 1, 0, 8, 5]
         );
     }
+    /// Until 26.1 every stack nested in a component is ItemStack.STREAM_CODEC, the count before the item
+    /// (a 1.21.11 client threw "Invalid tag id" on bundle_contents and container written item-first).
+    #[test]
+    fn stacks_nested_in_components_are_count_first_for_1_21_11() {
+        use crate::adapter::{ServerVersion, ids::Way};
+        let version = ServerVersion::V1_21_11;
+        let _down = ids::renumbering(version.ids().unwrap(), Way::Down);
+        // Pinned 1012 is diamond (898 = 0x82 0x07) in 1.21.11.
+        let inner = Stack::new(1012, 32);
+        let mut bundle = Stack::new(1012, 1);
+        bundle.added = vec![(
+            component::BUNDLE_CONTENTS,
+            Component::Stacks(vec![inner.clone()]),
+        )];
+        let mut w = Writer::new();
+        Slot::write(&Some(bundle), &mut w);
+        let bundle_id = ids::component(component::BUNDLE_CONTENTS) as u8;
+        assert_eq!(
+            w.data,
+            [1, 0x82, 0x07, 1, 0, bundle_id, 1, 32, 0x82, 0x07, 0, 0]
+        );
+        // A container: a count, then each slot an optional stack (0 for none).
+        let mut chest = Stack::new(1012, 1);
+        chest.added = vec![(
+            component::CONTAINER,
+            Component::Raw({
+                let mut raw = Writer::new();
+                let _pinned = ids::unrenumbered();
+                raw.varint(2);
+                raw.bool(false);
+                raw.bool(true);
+                Template::write(&inner, &mut raw);
+                raw.data
+            }),
+        )];
+        let mut w = Writer::new();
+        Slot::write(&Some(chest), &mut w);
+        let container_id = ids::component(component::CONTAINER) as u8;
+        assert_eq!(
+            w.data,
+            [
+                1,
+                0x82,
+                0x07,
+                1,
+                0,
+                container_id,
+                2,
+                0,
+                32,
+                0x82,
+                0x07,
+                0,
+                0
+            ]
+        );
+    }
 }
