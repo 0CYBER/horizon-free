@@ -1525,12 +1525,16 @@ impl EatBerries {
             if let Some(state) = with_prop(cx.w, p, "age", "1") {
                 cx.events.push(MobEvent::SetBlock { pos: p, state });
             }
-            cx.events.push(MobEvent::Sound(
-                "block.sweet_berry_bush.pick_berries",
-                at,
-                1.0,
-                1.0,
-            ));
+            // `Fox.this.playSound(SWEET_BERRY_BUSH_PICK_BERRIES, 1, 1)`: a
+            // silent fox picks quietly.
+            if !m.silent {
+                cx.events.push(MobEvent::Sound(
+                    "block.sweet_berry_bush.pick_berries",
+                    at,
+                    1.0,
+                    1.0,
+                ));
+            }
         } else {
             // CaveVines.use: one glow berry, the vine goes back to bare.
             cx.events.push(MobEvent::DropItem {
@@ -1590,7 +1594,7 @@ impl Goal for EatBerries {
             } else {
                 self.waited += 1;
             }
-        } else if m.random.next_float() < 0.05 {
+        } else if m.random.next_float() < 0.05 && !m.silent {
             let at = [m.position.x, m.position.y, m.position.z];
             cx.events
                 .push(MobEvent::Sound("entity.fox.sniff", at, 1.0, 1.0));

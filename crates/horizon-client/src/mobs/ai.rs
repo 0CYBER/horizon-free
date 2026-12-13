@@ -2533,8 +2533,12 @@ pub(super) fn play_ambient(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>
         Species::Fox => {
             if super::fox::awake_ambient(m, w) == super::fox::SCREECH {
                 let pitch = m.voice_pitch();
-                let at = [m.position.x, m.position.y, m.position.z];
-                events.push(MobEvent::Sound(super::fox::SCREECH, at, 2.0, pitch));
+                // `Fox.playAmbientSound`: `playSound` at volume 2, drawn pitch
+                // and all, but nothing from a silent fox.
+                if !m.silent {
+                    let at = [m.position.x, m.position.y, m.position.z];
+                    events.push(MobEvent::Sound(super::fox::SCREECH, at, 2.0, pitch));
+                }
                 return;
             }
             super::fox::awake_ambient(m, w)

@@ -2763,7 +2763,11 @@ pub fn hoglin_hurt_target(m: &mut Mob, who: Who, cx: &mut Cx) {
     } else {
         "entity.hoglin.attack"
     };
-    cx.events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
+    // `Hoglin.doHurtTarget`: `makeSound(HOGLIN_ATTACK)`, which a silent
+    // hoglin (or zoglin) does not play.
+    if !m.silent {
+        cx.events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
+    }
 }
 /// `AbstractPiglinModel.setupAnim`: the ears flap around their default angle
 /// (30 degrees for adults, 5 for babies).

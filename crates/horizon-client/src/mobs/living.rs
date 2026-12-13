@@ -1575,7 +1575,7 @@ impl Mob {
             };
             // Horses thud and llamas make no generic fall sound; a client's
             // copy leaves every fall sound to the server's broadcast.
-            if !horse && !self.extra.client_side {
+            if !horse && !self.extra.client_side && !self.silent {
                 // LivingEntity.causeFallDamage's playSound: a hoglin's
                 // generic fall on Hostile.
                 events.push(self.played_sound(sound, 1.0, 1.0));

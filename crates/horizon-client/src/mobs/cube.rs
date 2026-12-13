@@ -171,7 +171,11 @@ pub fn move_control(m: &mut Mob, events: &mut Vec<MobEvent>) {
             };
             let pitch = sound_pitch(m);
             let vol = super::ai::sound_volume(m);
-            events.push(MobEvent::Sound(jump, m.center(), vol, pitch));
+            // `AbstractCubeMob`: `playSound(getJumpSound(), …)`, which a
+            // silent cube does not make; the pitch draw above still happens.
+            if !m.silent {
+                events.push(MobEvent::Sound(jump, m.center(), vol, pitch));
+            }
         } else {
             m.ai.xxa = 0.0;
             m.ai.zza = 0.0;
@@ -268,7 +272,11 @@ pub fn ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
         };
         let pitch = ((m.random.next_float() - m.random.next_float()) * 0.2 + 1.0) / 0.8;
         let vol = super::ai::sound_volume(m);
-        events.push(MobEvent::Sound(squish, m.center(), vol, pitch));
+        // `AbstractCubeMob`: `playSound(getSquishSound(), …)`, silent or not
+        // the draw above happens first.
+        if !m.silent {
+            events.push(MobEvent::Sound(squish, m.center(), vol, pitch));
+        }
         m.anim.v[TARGET_SQUISH] = -0.5;
     } else if !m.on_ground && was {
         m.anim.v[TARGET_SQUISH] = 1.0;
@@ -786,6 +794,42 @@ mod keep_jumping_tests {
         });
         if ran {
             assert_eq!(result, Some(true));
+        }
+    }
+}
+
+#[cfg(test)]
+mod silent_sound_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// `CubeMobMoveControl.tick` plays the jump through `Entity.playSound`
+    /// (#20950): a silent slime still hops, but makes no jump sound.
+    #[test]
+    fn a_silent_slime_jumps_without_the_jump_sound() {
+        for silent in [false, true] {
+            let mut kind = crate::mobs::sensor_scan_tests::kind();
+            let ty = Arc::make_mut(&mut kind);
+            ty.id = "minecraft:slime".into();
+            ty.species = Species::Slime;
+            let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+            set_size(&mut m, 2);
+            m.silent = silent;
+            m.on_ground = true;
+            m.extra.counter = 0;
+            m.ai.mov.operation = Operation::MoveTo;
+            m.ai.mov.speed_modifier = 1.0;
+            let mut events = Vec::new();
+            move_control(&mut m, &mut events);
+            let jump = events
+                .iter()
+                .filter(|e| matches!(e, MobEvent::Sound("entity.slime.jump", ..)))
+                .count();
+            assert_eq!(jump, usize::from(!silent), "silent: {silent}");
+            assert!(
+                m.ai.jump,
+                "the hop itself happens either way, silent: {silent}"
+            );
         }
     }
 }

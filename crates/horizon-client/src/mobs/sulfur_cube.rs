@@ -1403,6 +1403,7 @@ pub fn ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     // `PRIME_FUSE` already went out when the fuse lit (`prime_with_fuse`).
     if m.extra.scratch[1] & 2 != 0
         && let Some(a) = archetype(m)
+        && !m.silent
     {
         events.push(MobEvent::Sound(a.hit_sound, m.center(), 1.0, 1.0));
     }
@@ -1505,7 +1506,10 @@ fn player_push(m: &mut Mob, p: &super::PlayerView, w: &MobWorld, events: &mut Ve
     });
     if push.length_squared() > f64::from(threshold * threshold) && m.extra.scratch[2] <= 0 {
         m.extra.scratch[2] = (cooldown * 20.0) as i32;
-        events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
+        // `SulfurCube`: `playSound(pushSound)`, with the cooldown set either way.
+        if !m.silent {
+            events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
+        }
     }
     m.velocity = m.velocity.add_vector(push);
     if let Some(amount) = a.and_then(|a| a.contact_damage) {

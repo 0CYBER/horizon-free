@@ -163,8 +163,11 @@ pub fn saddle_sound(m: &Mob) -> &'static str {
         "item.nautilus_saddle_equip"
     }
 }
+/// `Entity.playSound` (through `makeSound`): nothing from a silent nautilus.
 fn sound(m: &Mob, name: &'static str, events: &mut Vec<MobEvent>) {
-    events.push(MobEvent::Sound(name, m.center(), 1.0, 1.0));
+    if !m.silent {
+        events.push(MobEvent::Sound(name, m.center(), 1.0, 1.0));
+    }
 }
 /// `AbstractNautilus.travelInWater`: its own speed, no fluid drag but 0.9.
 pub fn travel(
@@ -1250,5 +1253,34 @@ mod feed_heal_tests {
     #[test]
     fn item_without_food_component_heals_one() {
         assert_eq!(feed_heal(None), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod silent_sound_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// The eat/dash/dash-ready sounds go through `makeSound` →
+    /// `Entity.playSound` (#20950): a silent nautilus makes none of them.
+    #[test]
+    fn a_silent_nautilus_makes_no_action_sound() {
+        for silent in [false, true] {
+            let mut kind = crate::mobs::sensor_scan_tests::kind();
+            let ty = Arc::make_mut(&mut kind);
+            ty.id = "minecraft:nautilus".into();
+            ty.species = Species::Nautilus;
+            let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+            m.silent = silent;
+            let mut events = Vec::new();
+            sound(&m, "entity.nautilus.eat", &mut events);
+            assert_eq!(events.len(), usize::from(!silent), "silent: {silent}");
+            if !silent {
+                assert!(
+                    matches!(events[0], MobEvent::Sound("entity.nautilus.eat", ..)),
+                    "a non-silent nautilus still eats audibly"
+                );
+            }
+        }
     }
 }

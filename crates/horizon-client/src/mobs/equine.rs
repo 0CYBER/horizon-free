@@ -686,10 +686,12 @@ impl Goal for RandomStand {
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         stand_if_possible(m);
         // playStandSound: getAmbientStandSound is the ambient sound, plain
-        // playSound(sound) at volume and pitch 1.
+        // playSound(sound) at volume and pitch 1, nothing while silent.
         let sound = super::entity_sounds::voices(m)[0];
-        let at = [m.position.x, m.position.y, m.position.z];
-        cx.events.push(MobEvent::Sound(sound, at, 1.0, 1.0));
+        if !m.silent {
+            let at = [m.position.x, m.position.y, m.position.z];
+            cx.events.push(MobEvent::Sound(sound, at, 1.0, 1.0));
+        }
     }
 }
 /// Horses that step with `AbstractHorse.playStepSound` (llamas and camels
