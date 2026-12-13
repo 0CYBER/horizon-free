@@ -9,6 +9,7 @@ use super::{
         WhiteList, parse_date, read_utf8,
     },
 };
+use horizon_protocol::crypto::uuid_string;
 use std::path::Path;
 
 /// `OldUsersConverter.OLD_USERBANLIST`.
@@ -57,22 +58,37 @@ fn lookup(online: bool) -> Option<String> {
     online.then(profiles::discovery_url)
 }
 
-/// `OldUsersConverter.lookupPlayers` with its callback's lookup: the names that
-/// are not empty, each the offline profile without authentication, else the
-/// account the services know (asked for the name in lower case). A name the
-/// services do not know (`ProfileNotFoundException`) is left out with vanilla's
-/// warning; any other failure is vanilla's `ConversionError`, which ends the
-/// conversion before the json list is saved. The callback's
-/// `nameToIdCache().add` is not done here.
-fn lookup_players(
+/// One answer of [`lookup_players_each`].
+enum Looked {
+    /// The profile of a name.
+    Found(NameAndId),
+    /// A name the services do not know (`ProfileNotFoundException`).
+    NotFound(String),
+}
+
+/// Why [`lookup_players_each`] stopped.
+enum Stopped<E> {
+    /// The services did not answer for this name: vanilla's `ConversionError`.
+    Services(String, NoAnswer),
+    /// The callback's own error.
+    Callback(E),
+}
+
+/// `OldUsersConverter.lookupPlayers` with its callback: the names that are not
+/// empty, each the offline profile without authentication, else the account
+/// the services know (asked for the name in lower case). `each` gets every
+/// profile, and every name the services do not know after vanilla's warning,
+/// as its lookup comes back, so what it did before a later failure stays done;
+/// its error, or services that did not answer, end the lookups.
+fn lookup_players_each<E>(
     names: impl IntoIterator<Item = String>,
     discovery: Lookup<'_>,
     what: &str,
-) -> Result<Vec<NameAndId>, NoAnswer> {
-    let mut found = Vec::new();
+    mut each: impl FnMut(Looked) -> Result<(), E>,
+) -> Result<(), Stopped<E>> {
     for name in names.into_iter().filter(|name| !name.is_empty()) {
         let Some(discovery) = discovery else {
-            found.push(NameAndId::offline(&name));
+            each(Looked::Found(NameAndId::offline(&name))).map_err(Stopped::Callback)?;
             continue;
         };
         // The profile repository skips names that are not valid player names.
@@ -81,15 +97,42 @@ fn lookup_players(
         } else {
             Ok(None)
         };
-        match answer {
-            Ok(Some(user)) => found.push(user),
-            Ok(None) => log::warn!("Could not lookup {what} entry for {name}"),
-            Err(e) => {
-                log::warn!("Could not lookup {what} entry for {name}: the services {e}");
-                return Err(e);
+        let looked = match answer {
+            Ok(Some(user)) => Looked::Found(user),
+            Ok(None) => {
+                log::warn!("Could not lookup {what} for {name}");
+                Looked::NotFound(name)
             }
-        }
+            Err(e) => {
+                log::warn!("Could not lookup {what} for {name}: the services {e}");
+                return Err(Stopped::Services(name, e));
+            }
+        };
+        each(looked).map_err(Stopped::Callback)?;
     }
+    Ok(())
+}
+
+/// `OldUsersConverter.lookupPlayers` for the four lists ([`lookup_players_each`]): the profiles found, the names
+/// the services do not know left out; services that did not answer are
+/// vanilla's `ConversionError`, which ends the conversion before the json list
+/// is saved. The callback's `nameToIdCache().add` is not done here.
+fn lookup_players(
+    names: impl IntoIterator<Item = String>,
+    discovery: Lookup<'_>,
+    what: &str,
+) -> Result<Vec<NameAndId>, NoAnswer> {
+    let mut found = Vec::new();
+    lookup_players_each(names, discovery, what, |looked| {
+        if let Looked::Found(user) = looked {
+            found.push(user);
+        }
+        Ok::<(), std::convert::Infallible>(())
+    })
+    .map_err(|stopped| match stopped {
+        Stopped::Services(_, e) => e,
+        Stopped::Callback(never) => match never {},
+    })?;
     Ok(found)
 }
 
@@ -142,7 +185,7 @@ pub fn convert_user_banlist(online: bool) -> bool {
     convert_user_banlist_in(Path::new("."), online)
 }
 
-/// Convert `dir/banned-players.txt` into `dir/banned-players.json`, keeping the
+/// `OldUsersConverter.convertUserBanlist` for `dir`: convert `dir/banned-players.txt` into `dir/banned-players.json`, keeping the
 /// entries the json file already has, then rename the old file to `.converted`.
 /// The profile lookup is `server.usesAuthentication()`: an offline server makes
 /// the offline profile of the lower-case key, an online one asks the services.
@@ -160,7 +203,7 @@ pub fn convert_user_banlist_in(dir: &Path, online: bool) -> bool {
                 let expires = parts.get(3).and_then(|s| parse_date(s));
                 let reason = parts.get(4).cloned();
                 if let Some(user) =
-                    lookup_players([key], discovery.as_deref(), "user banlist")?.pop()
+                    lookup_players([key], discovery.as_deref(), "user banlist entry")?.pop()
                 {
                     bans.add(BanEntry::with_created(
                         user, created, source, expires, reason,
@@ -213,6 +256,8 @@ pub fn convert_ops_list_in(dir: &Path, online: bool, level: i32) -> bool {
     convert_ops_list_with(dir, lookup(online).as_deref(), level)
 }
 
+/// `OldUsersConverter.convertOpsList` with the services' discovery document
+/// (`None` offline).
 fn convert_ops_list_with(dir: &Path, discovery: Lookup<'_>, level: i32) -> bool {
     convert(
         dir,
@@ -220,7 +265,7 @@ fn convert_ops_list_with(dir: &Path, discovery: Lookup<'_>, level: i32) -> bool 
         OpList::new(dir.join("ops.json")),
         "oplist",
         |ops, text| {
-            for user in lookup_players(read_old_lines(text), discovery, "oplist")? {
+            for user in lookup_players(read_old_lines(text), discovery, "oplist entry")? {
                 ops.add(OpEntry {
                     user,
                     level,
@@ -238,7 +283,7 @@ pub fn convert_white_list(online: bool) -> bool {
     convert_white_list_in(Path::new("."), online)
 }
 
-/// Convert `dir/white-list.txt` into `dir/whitelist.json`, keeping the entries
+/// `OldUsersConverter.convertWhiteList` for `dir`: convert `dir/white-list.txt` into `dir/whitelist.json`, keeping the entries
 /// the json file already has, then rename the old file to `.converted`.
 pub fn convert_white_list_in(dir: &Path, online: bool) -> bool {
     let discovery = lookup(online);
@@ -248,7 +293,11 @@ pub fn convert_white_list_in(dir: &Path, online: bool) -> bool {
         WhiteList::new(dir.join("whitelist.json")),
         "whitelist",
         |white, text| {
-            for user in lookup_players(read_old_lines(text), discovery.as_deref(), "whitelist")? {
+            for user in lookup_players(
+                read_old_lines(text),
+                discovery.as_deref(),
+                "whitelist entry",
+            )? {
                 white.add(WhiteEntry { user });
             }
             Ok(())
@@ -256,10 +305,136 @@ pub fn convert_white_list_in(dir: &Path, online: bool) -> bool {
     )
 }
 
+/// `OldUsersConverter.convertPlayers` for a world: each `<name>.dat` directly
+/// in `<world>/players` (`LevelResource.PLAYER_OLD_DATA_DIR`) moves to
+/// `<world>/players/data/<uuid>.dat` (`PLAYER_DATA_DIR`) once its name resolves
+/// as `lookupPlayers` resolves names, and a name the services do not know
+/// moves to `<world>/unknownplayers/<name>.dat`. Every resolved profile is
+/// pushed to `resolved` as it is found, for the caller's
+/// `nameToIdCache().add`. False on vanilla's `ConversionError`: services that
+/// did not answer, a folder that can't be made or a file that can't be moved,
+/// and an old player folder that can't be listed. The files moved before the
+/// failure stay moved; the rest wait for the next try. True when there is no
+/// old player folder.
+pub fn convert_players_in(world: &Path, online: bool, resolved: &mut Vec<NameAndId>) -> bool {
+    convert_players_with(world, lookup(online).as_deref(), resolved)
+}
+
+/// `OldUsersConverter.convertPlayers` with the services' discovery document
+/// (`None` offline).
+fn convert_players_with(
+    world: &Path,
+    discovery: Lookup<'_>,
+    resolved: &mut Vec<NameAndId>,
+) -> bool {
+    let old_dir = world.join("players");
+    if !old_dir.is_dir() {
+        return true;
+    }
+    let new_dir = old_dir.join("data");
+    let unknown_dir = world.join("unknownplayers");
+    let failed = |e: String| {
+        log::error!("Conversion failed, please try again later: {e}");
+        false
+    };
+    // `listFiles`: every entry, folders included, whose name ends in `.dat`
+    // in any case; the name is what comes before those four characters. A
+    // folder that can't be listed (vanilla's `null`, which it does not catch)
+    // fails this try instead of passing as one with nothing to convert.
+    let entries = match std::fs::read_dir(&old_dir) {
+        Ok(entries) => entries,
+        Err(e) => return failed(format!("Could not list {}: {e}", old_dir.display())),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => return failed(format!("Could not list {}: {e}", old_dir.display())),
+        };
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if file_name.to_lowercase().ends_with(".dat") {
+            let name = &file_name[..file_name.len() - ".dat".len()];
+            if !name.is_empty() {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    // The callback's `getFileNameForProfile`: the first listed name equal to
+    // the profile's, ignoring case.
+    let file_name_for = |profile: &str| {
+        names
+            .iter()
+            .find(|n| n.to_lowercase() == profile.to_lowercase())
+            .cloned()
+            .ok_or_else(|| format!("Could not find the filename for {profile} anymore"))
+    };
+    let result = lookup_players_each(names.iter().cloned(), discovery, "user uuid", |looked| {
+        match looked {
+            // `onProfileLookupSucceeded`.
+            Looked::Found(profile) => {
+                let file = file_name_for(&profile.name)?;
+                let new_name = uuid_string(profile.id);
+                resolved.push(profile);
+                move_player_file(&old_dir, &new_dir, &file, &new_name)
+            }
+            // `onProfileLookupFailed` for a `ProfileNotFoundException`.
+            Looked::NotFound(name) => {
+                let file = file_name_for(&name)?;
+                move_player_file(&old_dir, &unknown_dir, &file, &file)
+            }
+        }
+    });
+    match result {
+        Ok(()) => true,
+        Err(Stopped::Services(name, e)) => failed(format!(
+            "Could not request user {name} from backend systems: the services {e}"
+        )),
+        Err(Stopped::Callback(e)) => failed(e),
+    }
+}
+
+/// `OldUsersConverter.5.movePlayerFile`, the player files' callback's move,
+/// with `ensureDirectoryExists`.
+fn move_player_file(old_dir: &Path, dir: &Path, old: &str, new: &str) -> Result<(), String> {
+    let cant_create = || {
+        format!(
+            "Can't create directory {} in world save directory.",
+            dir.file_name().unwrap_or_default().to_string_lossy()
+        )
+    };
+    if dir.exists() {
+        if !dir.is_dir() {
+            return Err(cant_create());
+        }
+    } else if std::fs::create_dir_all(dir).is_err() {
+        return Err(cant_create());
+    }
+    // Java's renameTo, as a Linux server runs it: an existing file is replaced.
+    std::fs::rename(
+        old_dir.join(format!("{old}.dat")),
+        dir.join(format!("{new}.dat")),
+    )
+    .map_err(|_| format!("Could not convert file for {old}"))
+}
+
+/// `OldUsersConverter.areOldUserlistsRemoved` for `dir`: the old lists that are
+/// still files there after the conversion, in vanilla's order (user bans, IP
+/// bans, ops, whitelist). A server with any left does not start.
+pub fn old_userlists_left_in(dir: &Path) -> Vec<&'static str> {
+    [
+        OLD_USER_BAN_LIST,
+        OLD_IP_BAN_LIST,
+        OLD_OP_LIST,
+        OLD_WHITE_LIST,
+    ]
+    .into_iter()
+    .filter(|name| dir.join(name).is_file())
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_protocol::crypto::uuid_string;
 
     /// One old list of names each: the line and field mapping, the profile
     /// lookup (offline, so the lower-case ban key and the raw op/whitelist
@@ -434,6 +609,62 @@ mod tests {
         assert_eq!(bare.source, "(Unknown)");
         assert_eq!(bare.expires, None);
         assert_eq!(bare.reason, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An offline world's `players/<name>.dat` moves to `players/data/` under
+    /// the offline UUID of the file's name, keeping its bytes; the new-format
+    /// files already there and the files not ending in `.dat` stay, and the
+    /// resolved names are handed back for the name cache. (A `.DAT` file is
+    /// listed too, but vanilla then renames `<name>.dat`, which only a
+    /// case-insensitive file system finds, so the test leaves it out.)
+    #[test]
+    fn converts_the_old_player_files() {
+        let world =
+            std::env::temp_dir().join(format!("horizon-old-players-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&world);
+        let old = world.join("players");
+        std::fs::create_dir_all(old.join("data")).unwrap();
+        std::fs::write(old.join("Admin.dat"), b"admin").unwrap();
+        std::fs::write(old.join("Steve.dat"), b"steve").unwrap();
+        std::fs::write(old.join("notes.txt"), b"keep").unwrap();
+        std::fs::write(old.join("data").join("kept.dat"), b"kept").unwrap();
+        let mut resolved = Vec::new();
+        assert!(convert_players_in(&world, false, &mut resolved));
+        let moved = |name: &str| {
+            let id = uuid_string(NameAndId::offline(name).id);
+            std::fs::read(old.join("data").join(format!("{id}.dat"))).unwrap()
+        };
+        assert_eq!(moved("Admin"), b"admin");
+        assert_eq!(moved("Steve"), b"steve");
+        assert!(!old.join("Admin.dat").exists());
+        assert!(!old.join("Steve.dat").exists());
+        assert!(old.join("notes.txt").exists());
+        assert!(old.join("data").join("kept.dat").exists());
+        let mut names: Vec<_> = resolved.iter().map(|u| u.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Admin", "Steve"]);
+        // A second start finds nothing left to convert.
+        resolved.clear();
+        assert!(convert_players_in(&world, false, &mut resolved));
+        assert!(resolved.is_empty());
+        let _ = std::fs::remove_dir_all(&world);
+    }
+
+    /// `areOldUserlistsRemoved`: the old lists still there as files, in
+    /// vanilla's order; a folder of the same name is no list.
+    #[test]
+    fn names_the_old_lists_left() {
+        let dir = std::env::temp_dir().join(format!("horizon-old-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(OLD_IP_BAN_LIST)).unwrap();
+        assert!(old_userlists_left_in(&dir).is_empty());
+        std::fs::write(dir.join(OLD_WHITE_LIST), "Alex\n").unwrap();
+        std::fs::write(dir.join(OLD_USER_BAN_LIST), "Griefer\n").unwrap();
+        assert_eq!(
+            old_userlists_left_in(&dir),
+            [OLD_USER_BAN_LIST, OLD_WHITE_LIST]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

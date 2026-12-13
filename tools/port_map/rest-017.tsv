@@ -21,7 +21,7 @@ DedicatedServer.setStatusHeartbeatInterval	port	crates/horizon-server/src/manage
 MinecraftServerSettingsServiceImpl.setOperatorUserPermissions	port	crates/horizon-server/src/management_methods.rs::Game::operator_user_permission_level	forwards the live default operator permission level and persists properties.op-permission-level in server.toml
 DedicatedServer.setMotd	skip:server		JSON-RPC management API only (ServerSettingsService); Horizon has no such API
 DedicatedServer.enforceSecureProfile	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	gap: minor: services.canValidateProfileKeys() is not part of the check
-DedicatedServer.convertOldUsers	skip:other		one-time import of pre-1.7 .txt user lists; Horizon reads only the json lists in user_lists.rs
+DedicatedServer.convertOldUsers	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::convert_old_users	the five conversions in order, each tried three times five seconds apart; true when any ended converted
 DedicatedServer.runCommand	port	crates/horizon-server/src/rcon.rs::run_on_game	gap: minor: runs as the console (`console <line>` on the control endpoint), not as an Rcon source
 DedicatedServer.setEntityBroadcastRangePercentage	port	crates/horizon-client/src/game/network/lan/mod.rs::Game::set_entity_broadcast_range_percentage	updates the live entity tracking range and entity-broadcast-range-percentage through management
 DedicatedServer.createTextFilterForPlayer	skip:service		external chat filter service; Horizon has no text filter
