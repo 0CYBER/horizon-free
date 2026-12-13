@@ -18,7 +18,7 @@ use horizon_client::{
 use horizon_core::jmath;
 use horizon_protocol::{packets::configuration::ResourcePackPush, servers};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{Receiver, TryRecvError},
 };
 
@@ -101,6 +101,48 @@ impl ServerPackState {
             .chain(self.load_fail.as_ref())
             .chain(self.chunk_io.iter().flatten())
             .filter_map(|t| t.slot)
+    }
+
+    /// Apply the player's answer to an open pack prompt (`PackConfirmScreen`'s
+    /// callback): updates pack policy, queues per-pack requests (or reports
+    /// local decline feedback without queueing wire replies when disconnecting),
+    /// saves the server list at `servers_file`, and returns the disconnect
+    /// reason when declining a required pack.
+    fn answer_prompt(&mut self, yes: bool, servers_file: &Path) -> Option<Text> {
+        let prompt = self.prompt.take()?;
+        let (setting, disconnect_reason) = if yes {
+            self.packs.allow();
+            (Some(true), None)
+        } else {
+            self.packs.reject();
+            if prompt.required {
+                let reason = Text::translate("multiplayer.requiredTexturePrompt.disconnect", &[]);
+                (None, Some(reason))
+            } else {
+                (Some(false), None)
+            }
+        };
+        if disconnect_reason.is_some() {
+            for (id, _, _) in prompt.requests {
+                log::debug!(
+                    "Horizon: server pack {id:032x} changed status to {}",
+                    action::DECLINED
+                );
+            }
+        } else {
+            for (id, url, hash) in prompt.requests {
+                self.packs.push(id, &url, parse_sha1(&hash));
+            }
+        }
+        // ServerList.saveSingleServer: runs for every answer, including a
+        // required-pack decline (which leaves the stored accept_textures
+        // policy unchanged). Only the joined row's entry (by name and address
+        // together, or by address alone when the join named no row) takes an
+        // updated setting.
+        if let Some(address) = &self.address {
+            save_server_pack_setting(servers_file, self.server_name.as_deref(), address, setting);
+        }
+        disconnect_reason
     }
 }
 
@@ -258,11 +300,10 @@ fn joined_entry<'a>(
     let matches = |entry: &servers::ServerEntry| {
         entry.ip == address && server_name.is_none_or(|name| entry.name == name)
     };
-    shown.iter().find(|e| matches(e)).or_else(|| {
-        hidden
-            .iter()
-            .find(|e| matches(e))
-    })
+    shown
+        .iter()
+        .find(|e| matches(e))
+        .or_else(|| hidden.iter().find(|e| matches(e)))
 }
 
 /// `joined_entry`, mutably.
@@ -296,6 +337,26 @@ fn save_pack_setting(
             true
         }
         None => false,
+    }
+}
+
+/// Load `servers_file`, optionally update the joined row's `accept_textures`
+/// policy, and save the server list back out (`ServerList.saveSingleServer`).
+/// Passing `setting = None` preserves the existing policy while still running
+/// the save round-trip (as vanilla does when declining a required pack).
+fn save_server_pack_setting(
+    servers_file: &Path,
+    server_name: Option<&str>,
+    address: &str,
+    setting: Option<bool>,
+) {
+    let _guard = servers::lock();
+    let (mut list, mut hidden) = servers::load_all(servers_file);
+    if let Some(accept) = setting {
+        save_pack_setting(&mut list, &mut hidden, server_name, address, Some(accept));
+    }
+    if let Err(e) = servers::save_all(servers_file, &list, &hidden) {
+        log::warn!("Horizon: could not save {}: {e}", servers_file.display());
     }
 }
 
@@ -448,43 +509,16 @@ impl Game<'_> {
     /// setting follows it, declining a required pack disconnects, and every
     /// pack it asked about is pushed.
     pub(super) fn answer_pack_prompt(&mut self, yes: bool) -> Result<()> {
-        let Some(prompt) = self.server_packs.prompt.take() else {
+        if self.server_packs.prompt.is_none() {
             return Ok(());
-        };
+        }
+        let file = multiplayer::servers_file(&saves());
+        let disconnect_reason = self.server_packs.answer_prompt(yes, &file);
+        if let Some(reason) = disconnect_reason {
+            return self.leave_server(Some(reason));
+        }
         if self.player.is_some() && self.screen == super::Screen::Playing {
             self.capture(true);
-        }
-        let setting = if yes {
-            self.server_packs.packs.allow();
-            Some(true)
-        } else {
-            self.server_packs.packs.reject();
-            if prompt.required {
-                let reason = Text::translate("multiplayer.requiredTexturePrompt.disconnect", &[]);
-                return self.leave_server(Some(reason));
-            }
-            Some(false)
-        };
-        for (id, url, hash) in prompt.requests {
-            self.server_packs.packs.push(id, &url, parse_sha1(&hash));
-        }
-        // ServerList.saveSingleServer: only the joined row's entry (by name
-        // and address together, or by address alone when the join named no
-        // row) takes the setting.
-        if let Some(address) = &self.server_packs.address {
-            let file = multiplayer::servers_file(&saves());
-            let _guard = servers::lock();
-            let (mut list, mut hidden) = servers::load_all(&file);
-            save_pack_setting(
-                &mut list,
-                &mut hidden,
-                self.server_packs.server_name.as_deref(),
-                address,
-                setting,
-            );
-            if let Err(e) = servers::save_all(&file, &list, &hidden) {
-                log::warn!("Horizon: could not save {}: {e}", file.display());
-            }
         }
         Ok(())
     }
@@ -878,6 +912,100 @@ mod tests {
         assert_eq!(shown[0].accept_textures, Some(false));
         assert_eq!(shown[1].accept_textures, Some(true));
         assert_eq!(shown[2].accept_textures, Some(false));
+    }
+
+    #[test]
+    fn declining_a_required_pack_saves_without_changing_policy_and_skips_wire_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("servers.dat");
+        let mut joined = servers::ServerEntry::new("Required", "req.example:25565");
+        joined.accept_textures = None;
+        let mut other = servers::ServerEntry::new("Other", "other.example:25565");
+        other.accept_textures = Some(true);
+        let mut hidden_entry = servers::ServerEntry::new("Hidden", "hidden.example:25565");
+        hidden_entry.accept_textures = Some(false);
+        servers::save_all(&file, &[joined, other], &[hidden_entry]).unwrap();
+
+        let mut state = ServerPackState {
+            address: Some("req.example:25565".into()),
+            server_name: Some("Required".into()),
+            prompt: Some(PackPrompt {
+                requests: vec![
+                    (11, "https://example.com/req-a.zip".into(), String::new()),
+                    (12, "https://example.com/req-b.zip".into(), String::new()),
+                ],
+                required: true,
+                prompt: None,
+            }),
+            ..Default::default()
+        };
+        state.packs.connect(Prompt::Pending);
+
+        let reason = state
+            .answer_prompt(false, &file)
+            .expect("declining a required pack must disconnect");
+        assert_eq!(
+            reason.component()["translate"],
+            "multiplayer.requiredTexturePrompt.disconnect"
+        );
+        assert!(state.prompt.is_none());
+        assert_eq!(state.packs.prompt(), Prompt::Declined);
+        assert!(
+            state.packs.take_replies().is_empty(),
+            "required-pack decline disconnects without queueing per-pack wire replies"
+        );
+
+        let (shown, hidden) = servers::load_all(&file);
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0].name, "Required");
+        assert_eq!(shown[0].accept_textures, None);
+        assert_eq!(shown[1].name, "Other");
+        assert_eq!(shown[1].accept_textures, Some(true));
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].name, "Hidden");
+        assert_eq!(hidden[0].accept_textures, Some(false));
+    }
+
+    #[test]
+    fn declining_an_optional_pack_stores_refusal_and_queues_declined_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("servers.dat");
+        let mut joined = servers::ServerEntry::new("Optional", "opt.example:25565");
+        joined.accept_textures = None;
+        let mut other = servers::ServerEntry::new("Other", "other.example:25565");
+        other.accept_textures = Some(true);
+        servers::save_all(&file, &[joined, other], &[]).unwrap();
+
+        let mut state = ServerPackState {
+            address: Some("opt.example:25565".into()),
+            server_name: Some("Optional".into()),
+            prompt: Some(PackPrompt {
+                requests: vec![
+                    (21, "https://example.com/opt-a.zip".into(), String::new()),
+                    (22, "https://example.com/opt-b.zip".into(), String::new()),
+                ],
+                required: false,
+                prompt: None,
+            }),
+            ..Default::default()
+        };
+        state.packs.connect(Prompt::Pending);
+
+        assert!(state.answer_prompt(false, &file).is_none());
+        assert!(state.prompt.is_none());
+        assert_eq!(state.packs.prompt(), Prompt::Declined);
+        assert_eq!(
+            state.packs.take_replies(),
+            vec![(21, action::DECLINED), (22, action::DECLINED)]
+        );
+
+        let (shown, hidden) = servers::load_all(&file);
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0].name, "Optional");
+        assert_eq!(shown[0].accept_textures, Some(false));
+        assert_eq!(shown[1].name, "Other");
+        assert_eq!(shown[1].accept_textures, Some(true));
+        assert!(hidden.is_empty());
     }
 
     fn notifier(total: usize, events: &[download::Progress]) -> PackNotifier {
