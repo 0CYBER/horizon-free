@@ -1678,6 +1678,43 @@ impl<'a> Game<'a> {
         );
         let mut pending = Vec::new();
         let last_state;
+        // The candidates are shuffled (and thunder rolled over them)
+        // before the spawn level exists, so the strikes can land with
+        // the game still mutable: in vanilla the rolls happen inside the
+        // same shuffled per-chunk loop as the spawns
+        // (`ServerChunkCache.tickSpawningChunk`). Grouped here ahead of
+        // the spawns, they keep the one shuffle and the strike-before-
+        // spawn order; the level stream's per-chunk interleave stays
+        // grouped (rolls first, then the spawn attempts), and a trap
+        // horse struck here is in the counted state the spawns then read
+        // (vanilla's predates it) (#11375).
+        // Util.shuffle.
+        for i in (1..scratch.candidates.len()).rev() {
+            let j = random.next_int_bound(i as i32 + 1).unwrap_or(0) as usize;
+            scratch.candidates.swap(i, j);
+        }
+        laps.lap("sn_shuffle");
+        if self.thundering_now() {
+            let levels = self.tickets.levels();
+            let chunks: Vec<(i32, i32)> = scratch
+                .candidates
+                .iter()
+                .copied()
+                .filter(|&(x, z)| levels.random_ticking(x, z))
+                .collect();
+            // The stream goes back in for the rolls: a strike's target
+            // pick and its trap horse's yaw draw from `world.random`
+            // themselves, and those draws must land in the level stream
+            // (the placeholder taken out for the attempts would lose
+            // them). The attempts retake it right after.
+            self.world.random = random;
+            self.thunder_pass(&chunks);
+            laps.lap("sn_thunder");
+            random = std::mem::replace(
+                &mut self.world.random,
+                horizon_core::random::LevelRandom::for_level(LegacyRandom::new(0)),
+            );
+        }
         let extras = {
             let level = self.natural_level();
             laps.lap("sn_level");
@@ -1696,12 +1733,6 @@ impl<'a> Game<'a> {
             last_state = state.counts();
             let categories = self.natural_categories(&state);
             laps.lap("sn_categories");
-            // Util.shuffle.
-            for i in (1..scratch.candidates.len()).rev() {
-                let j = random.next_int_bound(i as i32 + 1).unwrap_or(0) as usize;
-                scratch.candidates.swap(i, j);
-            }
-            laps.lap("sn_shuffle");
             spawn_selection::attempt_counters(false);
             // The chunks' attempts in lanes, committed in the pass's order, where the parallel tick
             // is on and nothing keeps the draws on this thread (`parallel::lanes_for`).
