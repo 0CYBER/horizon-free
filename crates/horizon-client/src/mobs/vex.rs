@@ -18,7 +18,9 @@ use std::f32::consts::PI;
 // `home` the bound origin, `egg_time` the life left (-1 unlimited).
 
 pub fn register(m: &mut Mob) {
-    m.no_gravity = true;
+    // `Vex`'s constructor leaves `NoGravity` false; `Vex.tick` sets it only
+    // after `super.tick()`, so a fresh vex takes one gravity step on its
+    // first tick (see `travel` and `ai::finish_tick`).
     m.ai.mov.kind = super::control::MoveKind::Custom;
     m.extra.set_main_hand(Some("minecraft:iron_sword".into()));
     if m.extra.egg_time == 0 {
@@ -220,6 +222,11 @@ pub fn move_control(m: &mut Mob) {
     m.body_yaw = yaw;
 }
 /// `Vex` travel with `noPhysics`: straight through blocks, air friction.
+/// `LivingEntity.travelInAir` subtracts gravity after the move (levitation
+/// lifts instead), so a vex still carrying `NoGravity=false` — a fresh one,
+/// or one loaded without the flag — gains fall velocity on that tick and
+/// only moves by it on the next, by which time `Vex.tick` has set
+/// `NoGravity`. In a fluid the straight-through move keeps its old shape.
 pub fn travel(m: &mut Mob, w: &super::MobWorld) -> bool {
     let from = m.position;
     m.position = m.position.add_vector(m.velocity);
@@ -230,11 +237,20 @@ pub fn travel(m: &mut Mob, w: &super::MobWorld) -> bool {
         m.position,
         w.section_writer.clone(),
     );
-    m.velocity = Vec3::new(
-        m.velocity.x * 0.91,
-        m.velocity.y * 0.98,
-        m.velocity.z * 0.91,
-    );
+    let mut y = m.velocity.y;
+    if !m.fluids.in_water && !m.fluids.in_lava {
+        if let Some(effect) = m
+            .extra
+            .effects
+            .iter()
+            .find(|e| e.id == "minecraft:levitation")
+        {
+            y += (0.05 * f64::from(effect.amplifier + 1) - y) * 0.2;
+        } else {
+            y -= m.effective_gravity();
+        }
+    }
+    m.velocity = Vec3::new(m.velocity.x * 0.91, y * 0.98, m.velocity.z * 0.91);
     m.on_ground = false;
     true
 }
@@ -529,6 +545,130 @@ mod owner_save_tests {
                 "the spent life hurts with starve, not generic"
             );
             assert_eq!(m.extra.egg_time, 20, "the next heart is twenty ticks out");
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// One full tick in the test world, with no goals left to move the vex:
+    /// only travel and the end of `Vex.tick` may change its fall.
+    fn tick_vex(m: &mut Mob, w: &crate::mobs::MobWorld<'_>) {
+        m.ai.goals.clear();
+        m.ai.targets.clear();
+        let mut level = crate::health::TestLevel::new(0);
+        let mut events = Vec::new();
+        assert!(crate::mobs::ai::tick(m, w, &mut level.level(), &mut events));
+    }
+
+    /// `Vex`'s constructor leaves `NoGravity` false and `Vex.tick` sets it
+    /// after `super.tick()`: a fresh vex subtracts the 0.08 gravity attribute
+    /// once in its first `travelInAir` (after the move, so height follows on
+    /// the second tick), drifts by that velocity with no further gravity,
+    /// and saves `NoGravity: 1b` from then on.
+    #[test]
+    #[ignore = "daily"]
+    fn a_fresh_vex_takes_one_gravity_step_on_its_first_tick() {
+        let ran = crate::mobs::world::with_test_world(&[], |w, _types| {
+            let mut m = vex();
+            m.position = Vec3::new(0.5, 64.0, 0.5);
+            assert!(!m.no_gravity, "registration leaves NoGravity off");
+            assert_eq!(
+                mob_to_nbt(&m, [0; 4], None, None, |_| None).get("NoGravity"),
+                None,
+                "an unticked vex saves no NoGravity"
+            );
+            tick_vex(&mut m, w);
+            assert_eq!(m.position.y, 64.0, "gravity lands after the first move");
+            assert!(
+                (m.velocity.y - (-0.08 * 0.98)).abs() < 1e-12,
+                "one gravity step, then the 0.98 drag: {}",
+                m.velocity.y
+            );
+            assert!(m.no_gravity, "Vex.tick turned gravity off after the tick");
+            assert_eq!(
+                mob_to_nbt(&m, [0; 4], None, None, |_| None).get("NoGravity"),
+                Some(&Tag::Byte(1)),
+                "and the save carries NoGravity: 1b"
+            );
+            tick_vex(&mut m, w);
+            assert!(
+                (m.position.y - (64.0 - 0.08 * 0.98)).abs() < 1e-9,
+                "the second tick moves by the velocity the first left: {}",
+                m.position.y
+            );
+            assert!(
+                (m.velocity.y - (-0.08 * 0.98 * 0.98)).abs() < 1e-12,
+                "no second gravity step, only the drag: {}",
+                m.velocity.y
+            );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `Entity.load` reads `NoGravity` after the constructor: a loaded vex
+    /// with `NoGravity: 1b` never falls, one loaded without it takes the one
+    /// first-tick step a fresh vex takes and then has the flag set.
+    #[test]
+    #[ignore = "daily"]
+    fn a_loaded_vex_keeps_its_saved_no_gravity_on_its_first_tick() {
+        let mut outcomes = Vec::new();
+        if !crate::mobs::world::with_test_world(&[], |w, _types| {
+            for saved in [true, false] {
+                let mut entries = vec![
+                    ("id", Tag::String("minecraft:vex".into())),
+                    (
+                        "Pos",
+                        Tag::List(vec![
+                            Tag::Double(0.5_f64.to_bits()),
+                            Tag::Double(64.0_f64.to_bits()),
+                            Tag::Double(0.5_f64.to_bits()),
+                        ]),
+                    ),
+                ];
+                if saved {
+                    entries.push(("NoGravity", Tag::Byte(1)));
+                }
+                let types = [("minecraft:vex".into(), vex().kind.clone())].into();
+                let mut m = mob_from_nbt(&Tag::compound(entries), &types, 4, None).unwrap();
+                assert_eq!(m.no_gravity, saved, "the loaded flag stands");
+                tick_vex(&mut m, w);
+                outcomes.push((m.velocity.y, m.position.y, m.no_gravity));
+            }
+        }) {
+            return;
+        }
+        assert!(outcomes[0].2, "the saved flag stays set");
+        assert_eq!(outcomes[0].1, 64.0, "and it does not move");
+        assert_eq!(outcomes[0].0, 0.0, "or gain fall velocity");
+        assert!(outcomes[1].2, "the unflagged vex gains the flag");
+        assert_eq!(outcomes[1].1, 64.0, "after its post-move gravity step");
+        assert!(
+            (outcomes[1].0 - (-0.08 * 0.98)).abs() < 1e-12,
+            "one 0.08 step with the 0.98 drag: {}",
+            outcomes[1].0
+        );
+    }
+
+    /// `Vex.tick` sets `NoGravity` after `super.tick()` with or without AI,
+    /// but a `NoAI` vex never travels, so it gains the flag without ever
+    /// gaining fall velocity or moving.
+    #[test]
+    #[ignore = "daily"]
+    fn a_no_ai_vex_sets_no_gravity_without_falling() {
+        let ran = crate::mobs::world::with_test_world(&[], |w, _types| {
+            let mut m = vex();
+            m.position = Vec3::new(0.5, 64.0, 0.5);
+            m.no_ai = true;
+            assert!(!m.no_gravity);
+            for _ in 0..2 {
+                tick_vex(&mut m, w);
+                assert_eq!(m.position.y, 64.0, "a NoAI vex does not travel");
+                assert_eq!(m.velocity.y, 0.0, "and gains no fall velocity");
+                assert!(m.no_gravity, "Vex.tick still sets NoGravity");
+            }
+            assert_eq!(
+                mob_to_nbt(&m, [0; 4], None, None, |_| None).get("NoGravity"),
+                Some(&Tag::Byte(1))
+            );
         });
         assert!(ran, "vanilla data is missing");
     }

@@ -1,0 +1,5 @@
+# A fresh vex takes one gravity step on its first tick before Vex.tick sets NoGravity; a loaded vex keeps its saved flag, and a NoAI vex sets the flag without travelling.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities.
+horizon-client-lib mobs::vex::owner_save_tests::a_fresh_vex_takes_one_gravity_step_on_its_first_tick lib daily resources
+horizon-client-lib mobs::vex::owner_save_tests::a_loaded_vex_keeps_its_saved_no_gravity_on_its_first_tick lib daily resources
+horizon-client-lib mobs::vex::owner_save_tests::a_no_ai_vex_sets_no_gravity_without_falling lib daily resources
