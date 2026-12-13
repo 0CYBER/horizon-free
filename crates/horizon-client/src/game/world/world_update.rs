@@ -348,6 +348,7 @@ impl Game<'_> {
     /// hook and drops its block entities afterwards. On a remote client the
     /// dirty set is empty and nothing is saved; the hooks still run.
     fn persist_unloaded_chunks(&mut self, unloaded: &[Arc<horizon_client::chunk::Chunk>]) {
+        self.sync_dirty_tick_chunks_with(unloaded);
         let census = self.collect_chunk_provenance(unloaded.iter().map(|c| (c.x, c.z)));
         let dirty: Vec<_> = unloaded
             .iter()

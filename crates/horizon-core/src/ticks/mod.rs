@@ -95,6 +95,7 @@ impl SavedTick {
 pub struct ChunkTicks {
     queue: Heap<ScheduledTick>,
     pending: Option<Vec<SavedTick>>,
+    deferred: Vec<ScheduledTick>,
     positions: FxHashSet<(TickTypeId, BlockPos)>,
 }
 impl ChunkTicks {
@@ -118,8 +119,8 @@ impl ChunkTicks {
     /// ticks in a new chunk, and once they ran both kept their peak capacity for as long as the chunk stayed
     /// loaded. Shrinking keeps the queue's order.
     fn trim(&mut self) {
-        // The position set also holds the saved ticks not unpacked yet.
-        if self.pending.as_ref().is_some_and(|p| !p.is_empty()) {
+        // The position set also holds the saved and deferred ticks not unpacked/woken yet.
+        if self.pending.as_ref().is_some_and(|p| !p.is_empty()) || !self.deferred.is_empty() {
             return;
         }
         let len = self.queue.values.len();
@@ -141,15 +142,37 @@ impl ChunkTicks {
         self.queue.push(tick, ScheduledTick::drain_cmp);
         true
     }
+    /// Park a suppressed due tick without keeping it in the active heap.
+    pub fn defer(&mut self, tick: ScheduledTick) -> bool {
+        if !self.positions.insert(tick.key()) {
+            return false;
+        }
+        self.deferred.push(tick);
+        true
+    }
+    /// Move any parked deferred ticks back into the active heap.
+    pub fn wake_deferred(&mut self) -> Option<ScheduledTick> {
+        if self.deferred.is_empty() {
+            return None;
+        }
+        for tick in self.deferred.drain(..) {
+            self.queue.push(tick, ScheduledTick::drain_cmp);
+        }
+        self.queue.peek()
+    }
     pub fn has_scheduled(&self, pos: BlockPos, kind: TickTypeId) -> bool {
         self.positions.contains(&(kind, pos))
     }
     pub fn count(&self) -> usize {
-        self.queue.values.len() + self.pending.as_ref().map_or(0, Vec::len)
+        self.queue.values.len() + self.pending.as_ref().map_or(0, Vec::len) + self.deferred.len()
     }
     /// Heap traversal order, as exposed by vanilla getAll, rather than sorted order.
     pub fn queued(&self) -> &[ScheduledTick] {
         &self.queue.values
+    }
+    /// Parked deferred ticks in this chunk.
+    pub fn deferred(&self) -> &[ScheduledTick] {
+        &self.deferred
     }
     pub fn remove_if(&mut self, mut predicate: impl FnMut(ScheduledTick) -> bool) {
         self.queue.remove_if(
@@ -162,11 +185,20 @@ impl ChunkTicks {
             },
             ScheduledTick::drain_cmp,
         );
+        self.deferred.retain(|&tick| {
+            if predicate(tick) {
+                self.positions.remove(&tick.key());
+                false
+            } else {
+                true
+            }
+        });
         self.trim();
     }
     pub fn pack(&self, game_time: i64) -> Vec<SavedTick> {
         let mut saved = self.pending.clone().unwrap_or_default();
         let mut queued = self.queue.values.clone();
+        queued.extend_from_slice(&self.deferred);
         queued.sort_by_key(|t| t.sub_tick_order);
         saved.extend(queued.into_iter().map(|t| t.saved(game_time)));
         saved
@@ -516,6 +548,46 @@ mod tests {
         while level.next_tick().unwrap().is_some() {}
         level.finish_tick().unwrap();
     }
+    #[test]
+    fn defer_marks_dequeue_dirty_removes_from_already_run_and_skips_due_budget() {
+        let mut level = level();
+        let mut t = tick(0, 0, 5, 0, 1);
+        assert_eq!(level.schedule(t), ScheduleResult::Added);
+        assert!(level.drain_dirty_chunks().any(|c| c == ChunkPos::new(0, 0)));
+        // Polling marks the chunk dirty even when the tick is consumed without re-insert.
+        level.begin_tick(5, 10, |_| true).unwrap();
+        let polled = level.next_tick().unwrap().unwrap();
+        assert_eq!(polled, t);
+        assert!(level.drain_dirty_chunks().any(|c| c == ChunkPos::new(0, 0)));
+        // Deferring removes the old copy from already_run and parks it without taking due slots.
+        t.trigger_tick = 25;
+        assert_eq!(level.defer(t), ScheduleResult::Added);
+        assert!(level.drain_dirty_chunks().any(|c| c == ChunkPos::new(0, 0)));
+        level.copy_area(TickArea::new(t.pos, t.pos), BlockPos::new(16, 0, 0));
+        assert_eq!(
+            level.chunk(ChunkPos::new(1, 0)).unwrap().queued(),
+            &[ScheduledTick {
+                pos: BlockPos::new(16, 64, 0),
+                trigger_tick: 25,
+                sub_tick_order: 2,
+                ..t
+            }]
+        );
+        level.finish_tick().unwrap();
+        let _ = level.drain_dirty_chunks().count();
+        // Parked ticks take 0 due slots and do not dirty chunks on subsequent ticks until woken;
+        // only the cloned copy in chunk (1, 0) runs at tick 30.
+        let mut ran = 0;
+        level.tick(30, 10, |_| true, |_, _| ran += 1).unwrap();
+        assert_eq!(ran, 1);
+        assert_eq!(
+            level.drain_dirty_chunks().collect::<Vec<_>>(),
+            [ChunkPos::new(1, 0)]
+        );
+        level.wake_deferred();
+        level.tick(30, 10, |_| true, |_, _| ran += 1).unwrap();
+        assert_eq!(ran, 2);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -579,6 +651,7 @@ impl DueChunk {
 pub struct LevelTicks {
     chunks: FxHashMap<i64, ChunkTicks>,
     deadlines: DeadlineIndex,
+    dirty_chunks: FxHashSet<i64>,
     // Cached heads are live only during the exclusive borrow in begin_tick.
     containers_to_tick: Heap<DueChunk>,
     to_run: VecDeque<ScheduledTick>,
@@ -607,6 +680,7 @@ impl LevelTicks {
         Ok(())
     }
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<ChunkTicks> {
+        self.dirty_chunks.remove(&pos.pack());
         self.deadlines.remove(pos.pack());
         self.chunks.remove(&pos.pack())
     }
@@ -632,7 +706,43 @@ impl LevelTicks {
         if chunk.peek() == Some(tick) {
             self.deadlines.put(key, tick.trigger_tick);
         }
+        self.dirty_chunks.insert(key);
         ScheduleResult::Added
+    }
+    /// Park a suppressed due tick in its chunk without re-entering the active due queue,
+    /// removing the consumed entry from `already_run` so same-tick area copies do not see
+    /// the old deadline.
+    pub fn defer(&mut self, tick: ScheduledTick) -> ScheduleResult {
+        if self
+            .already_run
+            .last()
+            .is_some_and(|t| t.key() == tick.key())
+        {
+            self.already_run.pop();
+        } else if let Some(i) = self.already_run.iter().rposition(|t| t.key() == tick.key()) {
+            self.already_run.swap_remove(i);
+        }
+        let key = tick.pos.chunk().pack();
+        let Some(chunk) = self.chunks.get_mut(&key) else {
+            return ScheduleResult::MissingChunk;
+        };
+        if !chunk.defer(tick) {
+            return ScheduleResult::Duplicate;
+        }
+        self.dirty_chunks.insert(key);
+        ScheduleResult::Added
+    }
+    /// Wake all parked deferred ticks across loaded chunks so they run on the next due pass.
+    pub fn wake_deferred(&mut self) {
+        for (&key, chunk) in &mut self.chunks {
+            if let Some(head) = chunk.wake_deferred() {
+                self.deadlines.put(key, head.trigger_tick);
+            }
+        }
+    }
+    /// Drain chunks whose tick queue changed via insert, dequeue, or clear.
+    pub fn drain_dirty_chunks(&mut self) -> impl Iterator<Item = ChunkPos> + '_ {
+        self.dirty_chunks.drain().map(ChunkPos::unpack)
     }
     pub fn has_scheduled(&self, pos: BlockPos, kind: TickTypeId) -> bool {
         self.chunk(pos.chunk())
@@ -690,6 +800,7 @@ impl LevelTicks {
             };
             let chunk = self.chunks.get_mut(&key).unwrap();
             self.to_run.push_back(chunk.poll().unwrap());
+            self.dirty_chunks.insert(key);
             let competing = containers.peek().map(|head| head.order);
             while self.to_run.len() < maximum {
                 let Some(head) = chunk.peek() else {
@@ -798,7 +909,11 @@ impl LevelTicks {
         for key in self.chunks_in_area(area) {
             let chunk = self.chunks.get_mut(&key).unwrap();
             let old = chunk.peek();
+            let before = chunk.count();
             chunk.remove_if(|tick| area.contains(tick.pos));
+            if chunk.count() != before {
+                self.dirty_chunks.insert(key);
+            }
             if chunk.peek() != old {
                 if let Some(tick) = chunk.peek() {
                     self.deadlines.put(key, tick.trigger_tick);
@@ -820,10 +935,12 @@ impl LevelTicks {
             .filter(|t| area.contains(t.pos))
             .collect();
         for key in self.chunks_in_area(area) {
+            let chunk = &self.chunks[&key];
             ticks.extend(
-                self.chunks[&key]
+                chunk
                     .queued()
                     .iter()
+                    .chain(chunk.deferred().iter())
                     .copied()
                     .filter(|t| area.contains(t.pos)),
             );

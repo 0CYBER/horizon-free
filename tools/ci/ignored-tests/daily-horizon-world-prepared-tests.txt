@@ -83,6 +83,7 @@ horizon-world level::tests::extracting_a_composter_reports_the_emptied_state lib
 horizon-world level::tests::fences_connect_and_disconnect lib daily resources
 horizon-world level::tests::flowers_and_saplings_can_be_placed_in_flower_pots lib daily resources
 horizon-world level::tests::fluid_tick::a_suppressed_fluid_tick_still_asks_its_hook lib daily resources
+horizon-world level::tests::fluid_tick::suppressed_due_tick_is_deferred_until_woken_and_suppressed_neighbor_resends lib daily resources
 horizon-world level::tests::fluid_tick::refused_fluid_tick_leaves_the_water_alone lib daily resources
 horizon-world level::tests::fluid_tick::refused_non_source_tick_keeps_exact_state_and_schedules_nothing lib daily resources
 horizon-world level::tests::fluid_tick::water_spreads_on_a_floor lib daily resources

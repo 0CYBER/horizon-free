@@ -34,6 +34,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         self.level
             .observe_neighbor_changed(self.ticks, pos, state, changed, moved);
         if self.level.template_suppressed(state) {
+            self.level.send_block_updated(pos);
             return;
         }
         let b = self.b;

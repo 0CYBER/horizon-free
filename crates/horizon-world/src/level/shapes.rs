@@ -54,6 +54,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             return new;
         }
         if suppressed || self.level.template_suppressed(state) {
+            self.level.send_block_updated(pos);
             return state;
         }
         self.update_shape_at(0, state, pos, direction, neighbour_pos, neighbour)

@@ -279,6 +279,11 @@ impl Game<'_> {
         // ServerChunkCache.tickChunks no random ticks.
         let debug = self.world_debug;
         if !debug {
+            let switched = mod_api::__private::mods_switched();
+            if switched != self.block_ticks.last_mods_switched {
+                self.block_ticks.last_mods_switched = switched;
+                self.block_ticks.wake_deferred();
+            }
             // A failed tick still leaves the flag down behind it.
             if let Err(e) = self.tick_scheduled() {
                 self.block_ticks.end_handling_tick();
@@ -493,7 +498,25 @@ impl Game<'_> {
             self.with_level(|b, _, ticks| b.scheduled_finish(ticks, fluids));
             laps.lap(name);
         }
+        self.sync_dirty_tick_chunks();
         Ok(())
+    }
+    /// Mark every resident chunk whose scheduled block or fluid tick queue was
+    /// modified (insert, dequeue, or clear) so saves and clean unloads persist it.
+    pub(in crate::game) fn sync_dirty_tick_chunks(&mut self) {
+        self.sync_dirty_tick_chunks_with(&[]);
+    }
+    /// Variant that also includes departing chunks already removed from `self.world.chunks`.
+    pub(in crate::game) fn sync_dirty_tick_chunks_with(
+        &mut self,
+        extra: &[std::sync::Arc<horizon_client::chunk::Chunk>],
+    ) {
+        for pos in self.block_ticks.drain_dirty_chunks() {
+            let key = (pos.x, pos.z);
+            if self.world.chunks.contains_key(&key) || extra.iter().any(|c| (c.x, c.z) == key) {
+                self.world.modified.insert(key);
+            }
+        }
     }
 }
 

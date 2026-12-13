@@ -44,6 +44,8 @@ pub(crate) struct TestLevel {
     pub guarded: HashSet<BlockPos>,
     /// The states `template_suppressed` names: blocks of a mod that is off.
     pub suppressed: HashSet<BlockStateId>,
+    /// Positions passed to `send_block_updated`.
+    pub sent_block_updates: Vec<BlockPos>,
     /// How many times `allow_fluid_tick` was asked.
     pub fluid_asks: std::cell::Cell<u32>,
     /// What `adjust_signal` answers at a position: the weak and direct signal,
@@ -129,6 +131,7 @@ impl TestLevel {
             block_events_ready: true,
             guarded: HashSet::new(),
             suppressed: HashSet::new(),
+            sent_block_updates: Vec::new(),
             fluid_asks: Default::default(),
             fire_asks: Default::default(),
             source_asks: Default::default(),
@@ -274,6 +277,9 @@ impl LevelAccess for TestLevel {
     }
     fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
         Some(self.blocks.insert(pos, state).unwrap_or(self.air))
+    }
+    fn send_block_updated(&mut self, pos: BlockPos) {
+        self.sent_block_updates.push(pos);
     }
     fn is_loaded(&self, _pos: BlockPos) -> bool {
         true

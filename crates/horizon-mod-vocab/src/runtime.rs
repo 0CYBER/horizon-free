@@ -219,8 +219,8 @@ pub(crate) fn set_mod_enabled(id: &str, on: bool) -> bool {
     let mut found = false;
     for (entry, disabled) in installed.mods.iter().zip(&*installed.disabled) {
         if entry.id == id {
-            if disabled.swap(!on, std::sync::atomic::Ordering::Relaxed) == on {
-                MODS_SWITCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if disabled.swap(!on, std::sync::atomic::Ordering::Release) == on {
+                MODS_SWITCHED.fetch_add(1, std::sync::atomic::Ordering::Release);
                 if !on {
                     horizon_mod_runtime::water_tickets::remove_owner(id);
                 }
@@ -237,7 +237,7 @@ static MODS_SWITCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 
 /// The count of mod switches so far.
 pub(crate) fn mods_switched() -> u64 {
-    MODS_SWITCHED.load(std::sync::atomic::Ordering::Relaxed)
+    MODS_SWITCHED.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Whether an installed mod subscribes to an injected hook.

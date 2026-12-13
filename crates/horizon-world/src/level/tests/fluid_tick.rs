@@ -76,3 +76,32 @@ fn a_suppressed_fluid_tick_still_asks_its_hook() {
     assert_eq!(w.get(pos), flowing, "a lone flowing water would dry");
     assert_eq!(w.ticks.fluids.count(), 0);
 }
+
+#[test]
+#[ignore = "daily"]
+fn suppressed_due_tick_is_deferred_until_woken_and_suppressed_neighbor_resends() {
+    let mut w = world!();
+    let pos = BlockPos::new(0, 1, 0);
+    let flowing = w.id("water", &[("level", "3")]);
+    w.put(pos, flowing);
+    w.level.suppressed.insert(flowing);
+    w.ticks
+        .schedule_fluid(0, pos, crate::fluid::FluidKind::FlowingWater, 1);
+    w.level.time = 1;
+    w.b().tick_scheduled(&mut w.level, &mut w.ticks);
+    assert_eq!(w.get(pos), flowing, "suppressed tick is deferred, not run");
+    assert_eq!(w.ticks.fluids.count(), 1);
+    w.level.suppressed.remove(&flowing);
+    w.ticks.wake_deferred();
+    w.b().tick_scheduled(&mut w.level, &mut w.ticks);
+    assert_ne!(w.get(pos), flowing, "woken tick runs once unsuppressed");
+
+    let gate_pos = BlockPos::new(2, 1, 0);
+    let gate = w.id("oak_fence_gate", &[("open", "false")]);
+    w.put(gate_pos, gate);
+    w.level.suppressed.insert(gate);
+    let redstone = w.b().named.redstone_block;
+    w.b()
+        .handle_neighbor_changed(&mut w.level, &mut w.ticks, gate_pos, redstone);
+    assert!(w.level.sent_block_updates.contains(&gate_pos));
+}
