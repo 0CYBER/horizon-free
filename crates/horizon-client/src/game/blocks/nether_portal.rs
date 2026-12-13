@@ -877,6 +877,33 @@ impl Game<'_> {
             return;
         }
         self.load_portal_arrivals();
+        // Idle fast path (#14221): with no entity carrying portal state and
+        // no nether/End portal or End gateway state in any loaded chunk's
+        // palette, the walk below can neither tick a cooldown/process
+        // down nor leave, `find_portals` already answers "no portal" from
+        // the same palette cache, and no start-of-tick snapshot (`before`)
+        // is owed to anyone. Gateways count here: `find_end_gateway_portals`
+        // traces items, mobs and vehicles from `before`, so a gateway
+        // loaded with no nether/End portal (an outer End island) must
+        // still snapshot or a fast entity tunnels through in one tick.
+        // A tracked entity (inside a portal, or cooling down from one)
+        // keeps the full pass; a portal or gateway placed or loaded later
+        // changes a chunk, the palette answer flips on the very next
+        // call, and entities standing in it are found (from their end
+        // position when no snapshot was taken). The snapshot semantics
+        // are kept: the vehicles' pass opens the tick by clearing last
+        // tick's, the others leave `before` as it is.
+        if self.portals.entities.is_empty() {
+            let mut sections = std::mem::take(&mut self.portals.sections);
+            let may_hold = self.level_may_hold_portal(&mut sections);
+            self.portals.sections = sections;
+            if !may_hold && !self.level_may_hold_travel_portal() {
+                if vehicles {
+                    self.portals.before.clear();
+                }
+                return;
+            }
+        }
         let mut leaving: Vec<(u32, BlockPos)> = Vec::new();
         // Positions before the entities move, and (only for an entity in a
         // portal, or cooling down from one, which has a state here) whether it
@@ -926,13 +953,19 @@ impl Game<'_> {
         self.portals.entities.retain(|id, _| present.contains(id));
         // SulfurCube.tickFuse runs before Entity.handlePortal. A cube removed
         // there must neither decrement its cooldown nor travel before its blast.
-        let removed_before_portal: std::collections::HashSet<u32> = self
-            .mobs
-            .iter()
-            .filter(|_| !vehicles)
-            .filter(|m| horizon_client::mobs::sulfur_cube::removes_before_portal_tick(m))
-            .map(|m| m.id)
-            .collect();
+        // Only consulted per leaving id below: with nothing tracked due,
+        // walking every mob for sulfur cubes that blast first would cost
+        // the pass this gate exists to avoid.
+        let removed_before_portal: std::collections::HashSet<u32> = if ids.is_empty() {
+            Default::default()
+        } else {
+            self.mobs
+                .iter()
+                .filter(|_| !vehicles)
+                .filter(|m| horizon_client::mobs::sulfur_cube::removes_before_portal_tick(m))
+                .map(|m| m.id)
+                .collect()
+        };
         for (id, allowed, delay) in ids {
             if removed_before_portal.contains(&id) {
                 continue;

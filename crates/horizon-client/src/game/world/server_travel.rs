@@ -974,7 +974,7 @@ impl Game<'_> {
     /// Whether a loaded section of this level has a Nether portal, End portal or End gateway state in its palette
     /// (`portal_sections`, read again only for the chunks written since the last ask): without one,
     /// `portal_blocks_near` finds nothing for any guest.
-    fn level_may_hold_travel_portal(&mut self) -> bool {
+    pub(in crate::game) fn level_may_hold_travel_portal(&mut self) -> bool {
         let mut sections = std::mem::take(&mut self.portals.travel_sections);
         let facts = self.res.facts();
         let may = sections.any(&self.world.chunks, |v| {

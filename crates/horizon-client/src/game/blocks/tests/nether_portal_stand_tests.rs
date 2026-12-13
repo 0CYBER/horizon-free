@@ -73,6 +73,93 @@ fn armor_stands_in_a_nether_portal_go_through_and_cool_down() {
     );
 }
 
+/// #14221: with no portal block loaded and nothing tracked, the portal
+/// passes take no snapshot and find nothing; a portal placed under the
+/// stand afterwards is picked up on the next passes and carries it
+/// through exactly as if it had always been there.
+#[test]
+#[ignore = "daily"]
+fn idle_portal_passes_skip_and_a_freshly_placed_portal_carries_the_stand() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 65.0, 8.5)).unwrap());
+    game.load_ticking_neighbourhood(0, 0);
+    game.armor_stands
+        .push(ArmorStand::new(1, Vec3::new(4.5, 64.0, 4.5), 0.0));
+    game.update_chunk_tickets();
+    assert!(game.entity_ticking_area()(4, 4), "chunk (0, 0) ticks entities");
+    for _ in 0..3 {
+        game.handle_vehicle_portals();
+        game.handle_entity_portals();
+        game.find_entity_portals();
+        assert!(
+            game.portals.before.is_empty(),
+            "no start-of-tick snapshot is taken while no portal can be held"
+        );
+    }
+    assert_eq!(game.armor_stands.len(), 1, "nothing travelled");
+    assert!(game.portals.entities.is_empty(), "nothing is tracked");
+    assert!(game.portals.arrivals.is_empty(), "nothing departed");
+
+    put_portal(&mut game, 4, 4);
+    for _ in 0..3 {
+        game.handle_entity_portals();
+        game.find_entity_portals();
+    }
+    assert!(
+        game.armor_stands.is_empty(),
+        "the stand standing in the new portal crossed"
+    );
+    let arrival = game
+        .portals
+        .arrivals
+        .iter()
+        .find(|a| {
+            horizon_client::save::text(a.tag.get("id")).as_deref() == Some("minecraft:armor_stand")
+        })
+        .expect("the stand waits for its exit to load");
+    assert_eq!(
+        horizon_client::save::number(arrival.tag.get("PortalCooldown")),
+        Some(i64::from(ENTITY_DELAY))
+    );
+}
+
+/// A tracked cooldown keeps counting down on the full pass even after
+/// every portal block is gone: the idle skip may only skip when nothing
+/// is tracked.
+#[test]
+#[ignore = "daily"]
+fn a_tracked_portal_cooldown_ticks_down_with_no_portal_blocks_loaded() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 65.0, 8.5)).unwrap());
+    game.load_ticking_neighbourhood(0, 0);
+    let mut stand = ArmorStand::new(1, Vec3::new(4.5, 64.0, 4.5), 0.0);
+    stand.on_ground = true;
+    game.armor_stands.push(stand);
+    game.update_chunk_tickets();
+    assert!(game.entity_ticking_area()(4, 4), "chunk (0, 0) ticks entities");
+    game.portals.entities.insert(
+        1,
+        horizon_client::nether_portal::PortalState {
+            cooldown: 3,
+            process: None,
+        },
+    );
+    for expected in [2, 1, 0] {
+        game.handle_entity_portals();
+        // The saved `PortalCooldown` is the live countdown another level
+        // (or the chunk save) would read.
+        let mut tag = Tag::Compound(Default::default());
+        game.save_portal_cooldown(1, &mut tag);
+        assert_eq!(
+            horizon_client::save::number(tag.get("PortalCooldown")),
+            Some(i64::from(expected)),
+            "the countdown runs whether or not a portal block is loaded"
+        );
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 fn the_portal_effect_keeps_the_screens_that_allow_it() {

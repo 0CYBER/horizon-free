@@ -98,6 +98,51 @@ fn items_past_the_simulation_distance_enter_no_end_gateway() {
     assert!(game.dropped.iter().any(|d| d.id == 2));
 }
 
+/// #14221 follow-up: the gateway pass traces items from their
+/// start-of-tick position, so a loaded gateway with no nether/End portal
+/// anywhere must still take the snapshot — a fast item that ends the
+/// tick past the gateway (inside no portal block) still crossed it.
+#[test]
+#[ignore = "daily"]
+fn a_fast_item_crosses_an_end_gateway_with_no_other_portal_loaded() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.dim = Dim::End;
+    game.settings.simulation_distance = 4;
+    game.settings.render_distance = 12;
+    let gateway = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:end_gateway")
+        .unwrap();
+    game.player = Some(
+        horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(8.5, 65.0, 8.5)).unwrap(),
+    );
+    game.world
+        .chunks
+        .insert((2, 0), Arc::new(Chunk::empty(2, 0)));
+    game.load_ticking_neighbourhood(2, 0);
+    game.world.set(40, 64, 8, gateway).unwrap();
+    game.dropped
+        .push(item(1, Vec3::new(38.5, 64.2, 8.5)));
+    game.update_chunk_tickets();
+    assert!(
+        game.entity_ticking_area()(40, 8),
+        "chunk (2, 0) ticks entities"
+    );
+    // The tick opens: portal passes snapshot start-of-tick positions.
+    game.handle_vehicle_portals();
+    game.handle_entity_portals();
+    // The item flies through the gateway block and lands past it.
+    game.dropped.update(0, |e| e.position.x = 41.5);
+    game.find_end_gateway_portals();
+    assert!(
+        game.end.gateways.contains_key(&1),
+        "the fast item crossed the gateway this tick"
+    );
+}
+
 /// `TheEndGatewayBlockEntity.portalTick` counts the Age up in the block entity
 /// itself, so `/data get block` reads 0, then 5, then 25 (#13202), also far
 /// from the player, where nothing draws the gateway.

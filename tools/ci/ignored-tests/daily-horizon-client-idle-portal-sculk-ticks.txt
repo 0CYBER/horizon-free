@@ -1,0 +1,7 @@
+# #14221 idle portal/sculk pass tests boot a Game with prepared resources.
+horizon-client game::end::ticking_tests::a_fast_item_crosses_an_end_gateway_with_no_other_portal_loaded lib daily resources
+horizon-client game::nether_portal::stand_tests::a_tracked_portal_cooldown_ticks_down_with_no_portal_blocks_loaded lib daily resources
+horizon-client game::nether_portal::stand_tests::idle_portal_passes_skip_and_a_freshly_placed_portal_carries_the_stand lib daily resources
+horizon-client game::sculk::tests::a_minecart_keeps_its_sculk_steps_across_level_swaps lib daily resources
+horizon-client game::sculk::tests::idle_sculk_tick_drops_trackers_and_a_placed_sensor_primes_steps lib daily resources
+horizon-client game::sculk::tests::idle_sculk_tick_still_lights_redstone_ore_under_a_mob lib daily resources
