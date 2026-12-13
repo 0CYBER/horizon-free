@@ -652,8 +652,8 @@ fn shrugs(direct: Option<&ProjectileKind>) -> bool {
         direct,
         Some(
             ProjectileKind::Arrow { .. }
-            | ProjectileKind::Trident { .. }
-            | ProjectileKind::WindCharge,
+                | ProjectileKind::Trident { .. }
+                | ProjectileKind::WindCharge,
         )
     )
 }
@@ -4518,10 +4518,8 @@ impl Game<'_> {
             f64::from(above[1]),
             f64::from(above[2]),
         );
-        // EndCrystal's constructor: `this.random.nextInt(100000)`, the crystal's own random.
-        let drawn = random_source::entity().next_int_bound(100_000).unwrap_or(0);
         let at = Vec3::new(x + 0.5, y, z + 0.5);
-        let time = Crystal::start_time(at, drawn, self.clock.still());
+        let time = Crystal::initial_time(at, self.clock.still());
         // EndCrystal's constructor takes an id from the entity counter, so
         // the crystal is an entity a command can name (`@e[type=end_crystal]`).
         self.next_entity += 1;
@@ -4821,8 +4819,7 @@ impl Game<'_> {
         let at = Vec3::new(f64::from(cx) + 0.5, f64::from(h + 1), f64::from(cz) + 0.5);
         self.crystals
             .retain(|c| c.position.distance_squared(at) > 0.01);
-        let drawn = self.world.random.next_int_bound(100_000).unwrap_or(0);
-        let time = Crystal::start_time(at, drawn, self.clock.still());
+        let time = Crystal::initial_time(at, self.clock.still());
         self.crystals.push(Crystal {
             beam: Some([0, 128, 0]),
             invulnerable: true,

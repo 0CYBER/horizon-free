@@ -758,11 +758,7 @@ impl Game<'_> {
         let level = self.experience.level;
         // A selector asks a candidate's type repeatedly; fill the mob id cache once for this
         // selection so `target_type` does not scan every mob for every candidate.
-        if candidates.len() >= 4
-            && candidates
-                .iter()
-                .any(|t| matches!(t, Target::Mob(_)))
-        {
+        if candidates.len() >= 4 && candidates.iter().any(|t| matches!(t, Target::Mob(_))) {
             self.mob_index.rebuild(&self.mobs);
         }
         // EntitySelector tests the type before any predicate. With no scores=
@@ -2533,11 +2529,10 @@ impl Game<'_> {
                 }
                 "end_crystal" => {
                     // EndCrystal's constructor takes an id from the entity
-                    // counter, and the crystal is shown with its base.
+                    // counter, draws `time` from its own random, and shows its base.
                     self.next_entity += 1;
                     let at = Vec3::new(pos[0], pos[1], pos[2]);
-                    let drawn = self.world.random.next_int_bound(100_000).unwrap_or(0);
-                    let time = super::dragon::Crystal::start_time(at, drawn, self.clock.still());
+                    let time = super::dragon::Crystal::initial_time(at, self.clock.still());
                     let crystal = super::dragon::Crystal::new(self.next_entity, at, true, time);
                     self.crystals.push(crystal);
                     // tryAddFreshEntityWithPassengers refused: ERROR_DUPLICATE_UUID.
