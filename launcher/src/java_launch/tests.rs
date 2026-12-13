@@ -23,6 +23,7 @@ fn player() -> Player {
         uuid: "069a79f444e94726a5befca90e38aaf5".into(),
         token: "mc-token".into(),
         xuid: "2535400000000000".into(),
+        offline: false,
     }
 }
 
@@ -133,8 +134,43 @@ fn a_modern_version_gets_its_rules_placeholders_and_classpath() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A 1.8.9-shaped version: `minecraftArguments`, natives unpacked without META-INF, and a
-/// virtual asset index laid out by name.
+/// Horizon-free: an offline player is a legacy user to Mojang's game, with no session to check.
+#[test]
+fn an_offline_player_gets_the_legacy_user_type() {
+    let dir = scratch("offline-player");
+    let (mc, game, natives) = (dir.join("mc"), dir.join("game"), dir.join("natives"));
+    let java = dir.join("java");
+    let p = Player {
+        name: "Builder_1".into(),
+        uuid: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d".into(),
+        token: "0".into(),
+        xuid: String::new(),
+        offline: true,
+    };
+    let launch = Launch {
+        minecraft: &mc,
+        game_dir: &game,
+        natives: &natives,
+        java: &java,
+        memory_mb: 2048,
+        jvm_args: &[],
+        player: &p,
+        os: "linux",
+        window: None,
+        server: None,
+    };
+    let a = args(&command(&modern(), &launch).unwrap());
+    let at = |s: &str| {
+        a.iter()
+            .position(|x| x == s)
+            .unwrap_or_else(|| panic!("no {s} in {a:?}"))
+    };
+    assert_eq!(a[at("--username") + 1], "Builder_1");
+    assert_eq!(a[at("--accessToken") + 1], "0");
+    assert_eq!(a[at("--userType") + 1], "legacy");
+    assert_eq!(a[at("--xuid") + 1], "");
+    let _ = fs::remove_dir_all(&dir);
+}
 #[test]
 fn an_old_version_gets_its_natives_and_assets_by_name() {
     let dir = scratch("old");
