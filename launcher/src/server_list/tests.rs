@@ -60,6 +60,36 @@ fn entries(home: &Path) -> Vec<Tag> {
 }
 
 #[test]
+fn floating_hidden_flags_do_not_take_multiplayer_positions() {
+    let home = tempfile::tempdir().unwrap();
+    let make_server = |name: &str, hidden: Tag| {
+        let mut row = entry(name, "fixture.example.invalid");
+        row.insert(key("hidden"), hidden);
+        row
+    };
+    let original = [
+        make_server("Hidden float", Tag::Float((-0.25_f32).to_bits())),
+        make_server("Visible double", Tag::Double(256.5_f64.to_bits())),
+        make_server("Hidden double", Tag::Double(1.5_f64.to_bits())),
+    ];
+    fs::write(home.path().join(FILE), file(original.iter()).unwrap()).unwrap();
+
+    let mut list = List::load(home.path());
+    let shown = list.servers();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].name, "Visible double");
+    assert_eq!(list.remove(0).unwrap().name, "Visible double");
+    list.save(home.path()).unwrap();
+    assert_eq!(
+        entries(home.path()),
+        [
+            Tag::Compound(original[0].clone()),
+            Tag::Compound(original[2].clone())
+        ]
+    );
+}
+
+#[test]
 fn reads_the_shown_servers_with_their_pictures() {
     let home = scratch("reads");
     vanilla_file(home.as_path());
