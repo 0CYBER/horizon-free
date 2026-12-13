@@ -12,7 +12,9 @@
 
 use horizon_shader_api::stages::{RAY_ENTITY, RAY_ENTITY_QUAD};
 
-use super::{BUILDS_PER_FRAME, ENTITY_STRIDE, Slots, geometry_size, largest_entity_binding};
+use super::{
+    BUILDS_PER_FRAME, ENTITY_STRIDE, Slots, geometry_size, keep_reach, largest_entity_binding,
+};
 use crate::block_entity_render::StaticSectionSnapshot;
 use crate::fast_hash::FxHashMap;
 use crate::mesher::Vertex;
@@ -81,7 +83,7 @@ fn plan(
         let at = snapshots.binary_search_by_key(&key, |s| s.section).ok();
         let stays = at.is_some_and(|i| {
             let fresh = snapshots[i].revision == revision;
-            near(key, column, reach + 2) && (fresh || near(key, column, reach))
+            near(key, column, keep_reach(reach)) && (fresh || near(key, column, reach))
         });
         if stays {
             revisions.insert(key, revision);
