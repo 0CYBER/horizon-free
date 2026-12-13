@@ -5,7 +5,7 @@
 use super::Game;
 #[path = "passengers/mob_seating.rs"]
 mod mob_seating;
-use horizon_client::mobs::{Species, riders};
+use horizon_client::mobs::{Species, happy_ghast, riders};
 use horizon_core::{
     geometry::{Aabb, Vec3},
     random::{LegacyRandom, RandomSource},
@@ -96,9 +96,21 @@ impl Game<'_> {
     /// decides (`canAddPassenger` and the boarding cooldown): false when the
     /// mob did not board.
     pub(super) fn start_riding_mob(&mut self, rider: u32, vehicle: u32) -> bool {
+        // `HappyGhast.addPassenger`: the goggles go down for the first rider
+        // aboard, before it joins. The event is made now (the rider is not
+        // linked yet) and played only if the boarding succeeds.
+        let down = if self.aboard_passenger_count(vehicle) == 0 {
+            self.mobs
+                .iter()
+                .find(|m| m.id == vehicle && m.species() == Species::HappyGhast)
+                .and_then(|m| happy_ghast::goggles(true, m))
+        } else {
+            None
+        };
         if !horizon_client::mobs::riders::start_riding(&mut self.mobs, rider, vehicle) {
             return false;
         }
+        let _ = self.handle_mob_events_reusable(&mut down.into_iter().collect::<Vec<_>>());
         self.seat_mob(rider);
         self.boarded_mob(rider, vehicle);
         true

@@ -1599,7 +1599,12 @@ impl Game<'_> {
                 Target::Mob(rider) => self.dismount_mob(rider),
                 _ => {
                     if let Some(id) = super::super::native_entities::target_id(target) {
+                        let vehicle = super::super::native_entities::target_id(v);
                         self.unlink_passenger(id);
+                        // `HappyGhast.removePassenger` for the rider getting off.
+                        if let Some(vehicle) = vehicle {
+                            self.happy_ghast_passenger_left(vehicle);
+                        }
                     }
                 }
             }
@@ -1720,6 +1725,8 @@ impl Game<'_> {
             if !self.native_mob_may_ride(id, parent, true) {
                 return Err(generic());
             }
+            // `HappyGhast.addPassenger`: goggles down for the first rider.
+            self.happy_ghast_goggles_down(parent);
             self.link_loaded_passenger(id, parent);
             self.note_started_riding(parent);
             return Ok(());
@@ -1819,6 +1826,8 @@ impl Game<'_> {
             mob.extra.mount = None;
         }
         self.unlink_passenger(rider);
+        // `HappyGhast.removePassenger` for a mob rider getting off.
+        self.happy_ghast_passenger_left(v);
         let remaining = self
             .mob_objects()
             .filter(|m| m.extra.mount == Some(v))

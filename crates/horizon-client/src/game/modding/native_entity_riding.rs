@@ -476,6 +476,9 @@ impl Game<'_> {
         {
             return false;
         }
+        // `HappyGhast.addPassenger`: the goggles go down for the first rider
+        // aboard, before the rider joins (any rider kind, player or mob).
+        self.happy_ghast_goggles_down(vehicle_id);
         match rider {
             Target::Player => {
                 match vehicle {
@@ -667,6 +670,8 @@ impl Game<'_> {
                 };
                 row.mount = None;
                 self.resident_entities.general.mount_writes += 1;
+                // `HappyGhast.removePassenger` for the row getting off.
+                self.happy_ghast_passenger_left(vehicle);
             }
             _ => return false,
         }
@@ -1119,6 +1124,61 @@ mod tests {
             game.held_out.pop();
             assert!(game.entity_start_riding(rider, vehicle, true));
             assert_eq!(game.mobs[0].extra.mount, Some(51));
+        });
+    }
+
+    /// `HappyGhast.addPassenger` / `removePassenger` by a mod's `startRiding`
+    /// and `stopRiding`: the first mob passenger aboard puts the goggles
+    /// down, a second aboard plays nothing, the first of two getting off
+    /// plays nothing, and the last one off puts them up.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mods_start_riding_goggles_only_for_the_first_on_and_last_off() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let ghast = add_mob(game, 61, "minecraft:happy_ghast", Vec3::new(0.5, 64.0, 0.5));
+            let pig = add_mob(game, 62, "minecraft:pig", Vec3::new(1.5, 64.0, 0.5));
+            let cow = add_mob(game, 63, "minecraft:cow", Vec3::new(2.5, 64.0, 0.5));
+            let heard = |game: &Game, what: &str| {
+                game.audio
+                    .capture
+                    .as_ref()
+                    .map_or(0, |sounds| {
+                        sounds.iter().filter(|s| s.event.ends_with(what)).count()
+                    })
+            };
+            let clear = |game: &mut Game| {
+                if let Some(c) = game.audio.capture.as_mut() {
+                    c.clear();
+                }
+            };
+            game.audio.capture = Some(Vec::new());
+            assert!(game.entity_start_riding(pig, ghast, true), "the first mob boards");
+            assert_eq!(
+                heard(game, "harness_goggles_down"),
+                1,
+                "goggles down for the first rider"
+            );
+            clear(game);
+            assert!(game.entity_start_riding(cow, ghast, true), "the second mob boards");
+            assert_eq!(
+                heard(game, "harness_goggles_down"),
+                0,
+                "no goggles down for a later rider"
+            );
+            clear(game);
+            assert!(game.entity_stop_riding(pig), "the first rider gets off");
+            assert_eq!(
+                heard(game, "harness_goggles_up"),
+                0,
+                "no goggles up while a rider stays"
+            );
+            clear(game);
+            assert!(game.entity_stop_riding(cow), "the last rider gets off");
+            assert_eq!(
+                heard(game, "harness_goggles_up"),
+                1,
+                "goggles up when the last rider leaves"
+            );
         });
     }
 

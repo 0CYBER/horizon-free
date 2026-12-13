@@ -1,4 +1,8 @@
 # #20756: a guest's client moves its harnessed happy ghast and saddled nautilus, with the prepared 26.3 data.
 horizon-client game::lan_vehicles::controller_tests::a_guest_moves_its_happy_ghast_and_its_nautilus lib daily resources
 horizon-client game::lan_vehicles::controller_tests::a_guests_goggles_sound_only_for_first_on_and_last_off lib daily resources
+horizon-client game::mounts::ride_dismount_tests::a_ride_mount_goggles_only_for_the_first_on_and_last_off lib daily resources
+horizon-client game::mounts::ride_dismount_tests::a_mob_boarding_a_ghast_the_host_rides_goggles_neither_way lib daily resources
+horizon-client game::mounts::ride_dismount_tests::a_general_row_aboard_a_ghast_blocks_both_goggles_edges lib daily resources
+horizon-client game::native_entity_riding::tests::a_mods_start_riding_goggles_only_for_the_first_on_and_last_off lib daily resources
 horizon-client-lib mobs::nautilus::tests::the_riders_client_ticks_only_the_dash_clock lib daily resources
