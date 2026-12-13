@@ -2,7 +2,7 @@
 //! (`horizon-rust/horizon-mods`, docs/modding/src/reference/registry-index.md). Network-free: the
 //! workflow downloads the files and publishes what this writes.
 use horizon_mod_package::index::{
-    FILE_HOST,
+    FILE_HOST, license_notice_warning,
     registry::{self, Sources},
 };
 use std::path::Path;
@@ -129,7 +129,10 @@ pub fn main(args: &[String]) -> Result<(), String> {
                         v.signature.as_deref(),
                     );
                     match report {
-                        Ok(r) => print!("{}", r.text()),
+                        Ok(mut r) => {
+                            entry_warning(&mut r, &e.license, &files.join(&v.sha256));
+                            print!("{}", r.text());
+                        }
                         Err(err) => {
                             failed += 1;
                             println!("  error: {err}");
@@ -219,6 +222,17 @@ pub fn main(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// The warning the entry's licence adds to `report`: a modpack or a zip pack declares no
+/// licence of its own, so the entry's is the declared one there. A report that already
+/// warns from the bundle's own manifest keeps only that warning.
+fn entry_warning(report: &mut crate::check::Report, license: &str, path: &Path) {
+    if report.warnings.is_empty()
+        && let Some(warning) = license_notice_warning(license, path)
+    {
+        report.warnings.push(warning);
+    }
+}
+
 /// `mods/<id>.toml` of the checkout, which must name a repository.
 fn entry_of(checkout: &str, id: &str) -> Result<registry::Entry, String> {
     let (entries, _) = registry::load(Path::new(checkout)).map_err(lines)?;
@@ -226,4 +240,60 @@ fn entry_of(checkout: &str, id: &str) -> Result<registry::Entry, String> {
         .into_iter()
         .find(|e| e.id == id && e.repo.is_some())
         .ok_or_else(|| format!("{id}: no entry with a repo"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_mod_package::index::{Facts, Kind};
+    use std::io::Write;
+
+    fn report(warnings: Vec<String>) -> crate::check::Report {
+        crate::check::Report {
+            kind: Kind::Modpack,
+            facts: Facts::default(),
+            sha256: "0".repeat(64),
+            size: 1,
+            signed: false,
+            wasm: false,
+            warnings,
+        }
+    }
+
+    #[test]
+    fn the_entrys_licence_fills_only_a_report_without_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = |name: &str, files: &[(&str, &str)]| {
+            let path = dir.path().join(name);
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (entry, text) in files {
+                writer
+                    .start_file(*entry, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(text.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+            path
+        };
+        let bare = zip("bare", &[("overrides/options.txt", "x")]);
+        // The entry's permissive licence warns where the bundle declared none.
+        let mut warned = report(vec![]);
+        entry_warning(&mut warned, "MIT", &bare);
+        assert_eq!(warned.warnings.len(), 1);
+        assert!(warned.warnings[0].contains("MIT"), "{:?}", warned.warnings);
+        assert!(warned.text().contains("warning:"));
+        // A copyleft entry licence adds nothing.
+        let mut quiet = report(vec![]);
+        entry_warning(&mut quiet, "GPL-3.0-only", &bare);
+        assert!(quiet.warnings.is_empty());
+        // A bundle carrying its notice stays quiet under a permissive entry licence.
+        let with_notice = zip("noticed", &[("LICENSE", "MIT License\n")]);
+        let mut silenced = report(vec![]);
+        entry_warning(&mut silenced, "MIT", &with_notice);
+        assert!(silenced.warnings.is_empty());
+        // A report already warned (from the bundle's manifest) is left as it is.
+        let mut own = report(vec!["warning: its own".into()]);
+        entry_warning(&mut own, "MIT", &bare);
+        assert_eq!(own.warnings, ["warning: its own"]);
+    }
 }

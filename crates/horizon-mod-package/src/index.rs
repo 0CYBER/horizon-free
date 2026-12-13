@@ -841,6 +841,10 @@ pub struct Facts {
     /// The Minecraft version, when the file names one (a modpack does).
     pub game: Option<String>,
     pub requires: Vec<Requirement>,
+    /// The licence the bundle's own manifest declares; empty when it declares none (a
+    /// modpack or a zip pack declares none, so there the registry entry's licence is the
+    /// declared one: [`license_notice_warning`] takes whichever the caller has).
+    pub license: String,
 }
 
 impl Facts {
@@ -894,7 +898,9 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
         Kind::NativeMod => {
             let bundle = native::Bundle::read(path)?;
             crate::Content::read(path, &bundle.manifest)?;
-            Ok(bundle.facts())
+            let mut facts = bundle.facts();
+            facts.license.clone_from(&bundle.manifest.license);
+            Ok(facts)
         }
         Kind::Mod => {
             let package = Package::read(path)?;
@@ -909,6 +915,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
                 version: Some(m.version),
                 api: m.api,
                 side: Some(m.side),
+                license: m.license,
                 ..Facts::default()
             })
         }
@@ -941,6 +948,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
                 id: Some(m.id),
                 version: Some(m.version),
                 api: horizon_shader_api::API.to_owned(),
+                license: m.license.unwrap_or_default(),
                 ..Facts::default()
             })
         }
@@ -954,6 +962,180 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
         }),
         Kind::Other(name) => Err(format!("this Horizon can't read a {name} yet")),
     }
+}
+
+/// SPDX ids of licences that require their notice in every copy of the work (the registry
+/// rule of horizon-rust/horizon-mods#219), so a bundle under one must carry the text itself.
+const NOTICE_LICENSES: [&str; 6] = [
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0",
+    "ISC",
+    "zlib",
+];
+/// At most this much of one file is read while looking for a licence text: a notice sits in
+/// a header or a text file, not megabytes in.
+const MAX_NOTICE_FILE: usize = 1 << 20;
+/// At most this much of a bundle in all.
+const MAX_NOTICE_SCAN: u64 = 16 << 20;
+
+/// The warning for a bundle under a licence that requires its notice in copies when the
+/// bundle at `path` has none: no `LICENSE*`, `COPYING*` or `NOTICE*` file, and no text or
+/// source file containing the licence's text. `license` is the declared SPDX expression,
+/// from the bundle's manifest or from its registry entry, whichever the caller has; an
+/// expression that names none of [`NOTICE_LICENSES`] (a copyleft licence, or none declared)
+/// never warns. A bundle that isn't a plain zip doesn't warn either.
+pub fn license_notice_warning(license: &str, path: &Path) -> Option<String> {
+    let license = license.trim();
+    let licences = notice_licenses(license);
+    if licences.is_empty() {
+        return None;
+    }
+    let (mut zip, names) = plain_zip(path).ok()?;
+    if names.iter().any(|name| notice_file(name)) {
+        return None;
+    }
+    let mut scanned = 0u64;
+    for i in 0..zip.len() {
+        if scanned > MAX_NOTICE_SCAN {
+            break;
+        }
+        let Ok(mut entry) = zip.by_index(i) else {
+            continue;
+        };
+        // A binary asset is skipped before it costs any of the scan budget.
+        if entry.is_dir() || names.get(i).is_some_and(|name| binary_file(name)) {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if (&mut entry)
+            .take(MAX_NOTICE_FILE as u64 + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            continue;
+        }
+        scanned += bytes.len() as u64;
+        let bytes = &bytes[..bytes.len().min(MAX_NOTICE_FILE)];
+        if bytes.contains(&0) {
+            continue;
+        }
+        if notice_text(&String::from_utf8_lossy(bytes), &licences) {
+            return None;
+        }
+    }
+    Some(format!(
+        "warning: the {license} licence requires its notice in copies, but the bundle has \
+         no LICENSE, COPYING or NOTICE file and no file with the licence text; add the \
+         notice to the bundle"
+    ))
+}
+
+/// The [`NOTICE_LICENSES`] an SPDX expression names, in the order it names them: `MIT OR
+/// Apache-2.0` names both, `GPL-3.0-only` neither. Matching is case-insensitive, and a
+/// trailing `+` still names the licence.
+fn notice_licenses(license: &str) -> Vec<&'static str> {
+    let mut found: Vec<&'static str> = Vec::new();
+    for token in
+        license.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+    {
+        let token = token.trim_end_matches('+');
+        if let Some(id) = NOTICE_LICENSES
+            .iter()
+            .find(|id| id.eq_ignore_ascii_case(token))
+            && !found.contains(id)
+        {
+            found.push(id);
+        }
+    }
+    found
+}
+
+/// File extensions that never hold a licence notice: an asset that happens to start with
+/// a notice word is neither the notice nor worth scanning (it costs none of the scan
+/// budget in [`license_notice_warning`] either).
+const BINARY_EXTENSIONS: [&str; 9] = [
+    "png", "ogg", "wav", "wasm", "so", "dll", "dylib", "class", "jar",
+];
+
+/// Whether `name`'s last part has a [`BINARY_EXTENSIONS`] extension.
+fn binary_file(name: &str) -> bool {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    base.rsplit_once('.').is_some_and(|(_, ext)| {
+        BINARY_EXTENSIONS
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(ext))
+    })
+}
+
+/// Whether `name` is a licence notice file, by its last part: exactly `LICENSE`,
+/// `COPYING` or `NOTICE`, that word followed by `.` or `-` (`LICENSE.md`, `LICENSE-MIT`),
+/// or by `_` and a shouting suffix (`LICENSE_MIT`). A lookalike asset name
+/// (`license_plate.png`, `notice_board.json`) is not, and neither is a binary file
+/// (`LICENSE.png`).
+fn notice_file(name: &str) -> bool {
+    if binary_file(name) {
+        return false;
+    }
+    let base = name.rsplit('/').next().unwrap_or(name);
+    ["LICENSE", "COPYING", "NOTICE"].iter().any(|word| {
+        let Some(head) = base.get(..word.len()) else {
+            return false;
+        };
+        if !head.eq_ignore_ascii_case(word) {
+            return false;
+        }
+        match base[word.len()..].chars().next() {
+            None | Some('.' | '-') => true,
+            Some('_') => {
+                let suffix = base[word.len() + 1..].split('.').next().unwrap_or("");
+                !suffix.is_empty() && !suffix.bytes().any(|b| b.is_ascii_lowercase())
+            }
+            Some(_) => false,
+        }
+    })
+}
+
+/// Whether `text` holds the operative words of one of `licences`: the permission paragraph
+/// of the MIT licence, the first condition of the BSD licences, and what the Apache-2.0,
+/// ISC and zlib texts say that no other text does. A mere licence name or identifier
+/// (`license = "MIT"`, an SPDX header) is not the notice.
+fn notice_text(text: &str, licences: &[&str]) -> bool {
+    let text = squashed(text);
+    licences
+        .iter()
+        .flat_map(|&id| notice_markers(id))
+        .any(|marker| text.contains(marker))
+}
+
+/// The words of `id`'s text that mark it, squashed as [`squashed`] squashes.
+fn notice_markers(id: &str) -> &'static [&'static str] {
+    match id {
+        "MIT" => &["permissionisherebygrantedfreeofcharge"],
+        "BSD-2-Clause" | "BSD-3-Clause" => &["redistributionanduseinsourceandbinaryforms"],
+        "Apache-2.0" => &["apachelicenseversion20", "licensedundertheapachelicense"],
+        "ISC" => &[
+            "withorwithoutfeeisherebygranted",
+            "permissiontousecopymodifyandordistributethissoftware",
+        ],
+        // Not the bare "software is provided as-is": the MIT and ISC texts open their
+        // warranty the same way, so only the zlib wording of the whole sentence counts.
+        "zlib" => &[
+            "thissoftwareisprovidedasiswithoutanyexpressorimpliedwarranty",
+            "originofthissoftwaremustnotbemisrepresented",
+        ],
+        _ => &[],
+    }
+}
+
+/// `text` lowercased with everything but letters and digits gone, so a notice wrapped in
+/// comment marks and lines still matches whole.
+fn squashed(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 /// A resource pack: a zip with `pack.mcmeta` at its root holding a `pack`
