@@ -1043,6 +1043,9 @@ impl Game<'_> {
         }
         let lerp = |a: f64, b: f64| a + f64::from(alpha) * (b - a);
         let lerpf = |a: f32, b: f32| a + alpha * (b - a);
+        // Read once for the whole pass, not once per mob.
+        let singleplayer_server = self.has_singleplayer_server();
+        let show_local_server = show_local_server_entity_hitboxes();
         for m in self.mobs.iter() {
             if m.removed || m.is_invisible() {
                 continue;
@@ -1077,18 +1080,19 @@ impl Game<'_> {
                         ];
                         (riding, (vmax.x - vmin.x) as f32, (max.x - min.x) as f32)
                     });
-            g.show_hitboxes(&horizon_client::gizmos::HitboxView {
-                min: [min.x, min.y, min.z],
-                max: [max.x, max.y, max.z],
-                position: pos,
-                eye_height: m.eye_height() as f32,
-                living: true,
+            for hitbox_view in mob_hitbox_views(
+                [min.x, min.y, min.z],
+                [max.x, max.y, max.z],
+                pos,
+                m.eye_height() as f32,
                 view,
-                server_entity: false,
-                delta_movement: [m.velocity.x, m.velocity.y, m.velocity.z],
+                [m.velocity.x, m.velocity.y, m.velocity.z],
                 vehicle_slab,
-                dragon_parts: &[],
-            });
+                singleplayer_server,
+                show_local_server,
+            ) {
+                g.show_hitboxes(&hitbox_view);
+            }
         }
         for item in &self.dropped {
             let pos = [
@@ -1336,6 +1340,59 @@ impl Game<'_> {
     }
 }
 
+/// Vanilla's `MC_DEBUG_SHOW_LOCAL_SERVER_ENTITY_HIT_BOXES` (default off):
+/// Horizon's debug-flag channel is the `HORIZON_…` environment flag the
+/// sibling debug toggles read, presence meaning on. The other half of
+/// vanilla's gate, `MC_DEBUG_ENABLED`, is the hitboxes debug entry this
+/// is built under — the same entry every other debug draw here checks.
+fn show_local_server_entity_hitboxes() -> bool {
+    std::env::var_os("HORIZON_DEBUG_SHOW_LOCAL_SERVER_ENTITY_HIT_BOXES").is_some()
+}
+
+/// The `EntityHitboxDebugRenderer.showHitboxes` views for one mob: its
+/// client entity always, and — where this window runs its own server
+/// and the show-local-server flag is on — the local-server entity too,
+/// green (`-16711936`) and with the yellow delta-movement arrow. Both
+/// carry the rider slab when the mob is seated. Debug-only: built only
+/// under the hitboxes entry above.
+#[allow(clippy::too_many_arguments)]
+fn mob_hitbox_views(
+    min: [f64; 3],
+    max: [f64; 3],
+    position: [f64; 3],
+    eye_height: f32,
+    view: (f32, f32),
+    delta_movement: [f64; 3],
+    vehicle_slab: Option<([f64; 3], f32, f32)>,
+    singleplayer_server: bool,
+    show_local_server: bool,
+) -> Vec<horizon_client::gizmos::HitboxView<'static>> {
+    use horizon_client::gizmos::HitboxView;
+    let client = HitboxView {
+        min,
+        max,
+        position,
+        eye_height,
+        living: true,
+        view,
+        server_entity: false,
+        delta_movement,
+        vehicle_slab,
+        dragon_parts: &[],
+    };
+    if singleplayer_server && show_local_server {
+        vec![
+            client,
+            HitboxView {
+                server_entity: true,
+                ..client
+            },
+        ]
+    } else {
+        vec![client]
+    }
+}
+
 /// The (x, y) rotations whose view vector is the step of a direction.
 fn step_view(step: [i32; 3]) -> (f32, f32) {
     let [x, y, z] = step.map(f64::from);
@@ -1435,6 +1492,61 @@ mod tests {
             pos: [x, 64, 0],
             state: "minecraft:chest[facing=north,type=single,waterlogged=false]".into(),
         }
+    }
+
+    /// `showHitboxes`: a mob is drawn twice — the white client box and
+    /// the green (`-16711936`) local-server box with its yellow
+    /// delta-movement arrow; both carry the rider slab — only where
+    /// this window runs its own server *and* the show-local-server flag
+    /// is on. With either off (a remote server, or the flag's default)
+    /// there is no local-server pass and no delta arrow.
+    #[test]
+    fn a_local_server_mob_gets_a_green_hitbox_with_its_delta_arrow() {
+        use horizon_client::gizmos::{Gizmos, WHITE, YELLOW};
+        let slab = Some(([0.5, 64.7, 0.5], 1.4, 0.6));
+        let views = |singleplayer_server: bool, show_local_server: bool| {
+            mob_hitbox_views(
+                [0.2, 64.0, 0.2],
+                [0.8, 65.8, 0.8],
+                [0.5, 64.0, 0.5],
+                1.62,
+                (0.0, 0.0),
+                [0.0, 0.0, 0.25],
+                slab,
+                singleplayer_server,
+                show_local_server,
+            )
+        };
+        let draw = |singleplayer_server: bool, show_local_server: bool| {
+            let mut g = Gizmos::default();
+            for v in views(singleplayer_server, show_local_server) {
+                g.show_hitboxes(&v);
+            }
+            g
+        };
+        // Client pass: box, slab, eye slab, view arrow (12+12+12+5).
+        // Server pass: the same plus the delta arrow (41+5).
+        let g = draw(true, true);
+        assert_eq!(g.lines.len(), 41 + 46);
+        assert_eq!(g.lines[0].color, WHITE);
+        assert_eq!(g.lines[41].color, 0xFF00_FF00, "-16711936 server box");
+        let delta = g.lines[41 + 41];
+        assert_eq!(delta.color, YELLOW, "-256 delta arrow");
+        assert_eq!(delta.start, [0.5, 64.0, 0.5]);
+        assert_eq!(delta.end, [0.5, 64.0, 0.75]);
+        // The rider slab is drawn in both passes.
+        assert_eq!(g.lines.iter().filter(|l| l.color == YELLOW).count(), 12 + 12 + 5);
+        // Flag off (its default), or no local server: client view only.
+        for both in [(true, false), (false, true), (false, false)] {
+            let g = draw(both.0, both.1);
+            assert_eq!(g.lines.len(), 41, "{both:?}");
+        }
+        let g = draw(true, false);
+        assert_eq!(
+            g.lines.iter().filter(|l| l.color == YELLOW).count(),
+            12,
+            "only the rider slab, no delta arrow"
+        );
     }
 
     #[test]

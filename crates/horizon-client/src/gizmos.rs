@@ -62,6 +62,7 @@ pub const STROKE_WIDTH: f32 = 2.5;
 
 /// One entity for [`Gizmos::show_hitboxes`]: its interpolated box and
 /// position, and what that branch of vanilla's draws besides the box.
+#[derive(Clone, Copy)]
 pub struct HitboxView<'a> {
     pub min: [f64; 3],
     pub max: [f64; 3],

@@ -1600,23 +1600,28 @@ impl Game<'_> {
                 model.previous_body_yaw,
                 model.body_yaw,
             );
-            let angle = f64::from(body * (std::f64::consts::PI / 180.0) as f32);
-            let (sin, cos) = (f64::from(trig::sin(angle)), f64::from(trig::cos(angle)));
-            let right = f64::from(invert) * 0.35;
-            let crouch = if p.pose == Pose::Crouching {
-                -0.1875
-            } else {
-                0.0
-            };
-            Some(
-                eye + glam::DVec3::new(
-                    -cos * right - sin * 0.8,
-                    crouch - 0.45,
-                    -sin * right + cos * 0.8,
-                ),
-            )
+            // `LivingEntity.getScale` is a float in vanilla.
+            let scale = p.attribute_value("minecraft:scale").unwrap_or(1.0) as f32;
+            Some(eye + rod_hand_offset(invert, body, p.pose == Pose::Crouching, scale))
         }
     }
+}
+
+/// `FishingHookRenderer.getPlayerHandPos` outside first person: beside the
+/// body, turned by the body yaw. The hand offsets (`0.35`, `0.8`, `0.45`)
+/// scale with the player's `minecraft:scale` (`LivingEntity.getScale`);
+/// the crouch dip does not.
+fn rod_hand_offset(invert: f32, body_yaw: f32, crouching: bool, scale: f32) -> glam::DVec3 {
+    let scale = f64::from(scale);
+    let angle = f64::from(body_yaw * (std::f64::consts::PI / 180.0) as f32);
+    let (sin, cos) = (f64::from(trig::sin(angle)), f64::from(trig::cos(angle)));
+    let right = f64::from(invert) * 0.35 * scale;
+    let crouch = if crouching { -0.1875 } else { 0.0 };
+    glam::DVec3::new(
+        -cos * right - sin * (0.8 * scale),
+        crouch - 0.45 * scale,
+        -sin * right + cos * (0.8 * scale),
+    )
 }
 impl Game<'_> {
     /// FishingRodItem.use's inputs after the real cast, for command parity.
@@ -2422,16 +2427,17 @@ impl Game<'_> {
                     owner.previous_body_yaw,
                     owner.body_yaw,
                 );
-                let angle = f64::from(body * (std::f64::consts::PI / 180.0) as f32);
-                let (sin, cos) = (f64::from(trig::sin(angle)), f64::from(trig::cos(angle)));
-                // The right arm; a crouching owner's eyes are lower.
+                // `getPlayerHandPos` for any owner: the right arm, scaled
+                // by the owner's `minecraft:scale`, from its eye height
+                // (lower crouching, as `eye_y` already is).
+                let offset = rod_hand_offset(
+                    1.0,
+                    body,
+                    owner.pose() == mod_api::Pose::Crouching,
+                    owner.model_scale(),
+                );
                 let eye = owner.eye_y() - owner.position.y;
-                let hand = feet
-                    + glam::DVec3::new(
-                        -cos * 0.35 - sin * 0.8,
-                        eye - 0.45,
-                        -sin * 0.35 + cos * 0.8,
-                    );
+                let hand = feet + glam::DVec3::new(offset.x, eye + offset.y, offset.z);
                 Some((lerp(h.previous, h.position), hand))
             })
             .collect()
@@ -2450,7 +2456,40 @@ fn cast_direction(yaw: f32, pitch: f32) -> (f32, f32, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hook, cast_direction, entity_hit_margin, first_entity_hit, pull_item, rebound};
+    use super::{
+        Hook, cast_direction, entity_hit_margin, first_entity_hit, pull_item, rebound,
+        rod_hand_offset,
+    };
+
+    /// `FishingHookRenderer.getPlayerHandPos`: the 0.35/0.8/0.45 hand
+    /// offsets grow with the player's scale; at scale 1 they are vanilla's
+    /// bare constants, and the crouch dip stays unscaled.
+    #[test]
+    fn rod_hand_offsets_scale_with_the_player() {
+        // Body yaw 0: sin 0, cos 1, so the offset is (-invert*0.35,
+        // crouch - 0.45, 0.8), each hand offset times the scale.
+        let one = rod_hand_offset(1.0, 0.0, false, 1.0);
+        assert!((one.x + 0.35).abs() < 1e-12, "{one}");
+        assert!((one.y + 0.45).abs() < 1e-12, "{one}");
+        assert!((one.z - 0.8).abs() < 1e-12, "{one}");
+        let two = rod_hand_offset(1.0, 0.0, false, 2.0);
+        assert!((two.x + 0.7).abs() < 1e-12, "{two}");
+        assert!((two.y + 0.9).abs() < 1e-12, "{two}");
+        assert!((two.z - 1.6).abs() < 1e-12, "{two}");
+        // The left hand flips the side offset; the -0.1875 crouch dip is
+        // added unscaled on top of the scaled -0.45.
+        let crouched = rod_hand_offset(-1.0, 0.0, true, 2.0);
+        assert!((crouched.x - 0.7).abs() < 1e-12, "{crouched}");
+        assert!((crouched.y - (-0.1875 - 0.9)).abs() < 1e-12, "{crouched}");
+        assert!((crouched.z - 1.6).abs() < 1e-12, "{crouched}");
+        // The scale enters as vanilla's float `getScale`, not the f64
+        // attribute value: 0.1f32 widened, times the bare constants.
+        let tenth = rod_hand_offset(1.0, 0.0, false, 0.1f32);
+        let s = f64::from(0.1f32);
+        assert!((tenth.x + 0.35 * s).abs() < 1e-12, "{tenth}");
+        assert!((tenth.y + 0.45 * s).abs() < 1e-12, "{tenth}");
+        assert!((tenth.z - 0.8 * s).abs() < 1e-12, "{tenth}");
+    }
 
     #[test]
     fn fishing_cast_reads_bonuses_from_a_custom_rod_enchantment() {
