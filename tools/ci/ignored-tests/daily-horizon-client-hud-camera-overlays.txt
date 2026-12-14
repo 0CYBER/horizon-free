@@ -1,0 +1,4 @@
+# Hud camera overlays: spyglass easing, equipment overlay order and the portal particle sprite, each through a prepared-resources game fixture.
+horizon-client game::block_particles::tests::portal_particle_sprite_follows_the_pack_layer lib daily resources
+horizon-client game::fov::tests::spyglass_easing_uses_game_time_delta_ticks lib daily resources
+horizon-client game::render_tick::tests::equipment_overlays_follow_equipment_slot_values_order lib daily resources

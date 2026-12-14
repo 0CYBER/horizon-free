@@ -82,7 +82,12 @@ impl Game<'_> {
                 horizon_client::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false)
             }
             Reason::NetherPortal => {
-                let overlay = hud_overlays::portal_overlay(w as i32, h as i32, 1.0);
+                let overlay = hud_overlays::portal_overlay(
+                    w as i32,
+                    h as i32,
+                    1.0,
+                    &self.portal_particle_sprite(),
+                );
                 hud_layout::paint(batch, atlas, &[overlay]);
             }
             Reason::EndPortal => batch.fill(atlas, 0.0, 0.0, w, h, rgba(20, 20, 20, 255)),

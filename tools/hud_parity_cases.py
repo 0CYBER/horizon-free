@@ -200,6 +200,9 @@ def overlays(rng, n):
             'nausea': rng.choice([0.0, 0.0, 1.0, 0.25, round(rng.random(), 3)]),
             'screenEffectScale': rng.choice([1.0, 0.0, 0.5, round(rng.random(), 3)]),
             'sleepTimer': rng.choice([0, 0, 0, 1, 50, 100, 101, 105, 110, 111])}
+    if rng.random() < 0.3:
+        # A pack whose portal model selects another particle texture.
+        case['portalSprite'] = 'block/custom_portal'
     if rng.random() < 0.4:
         size = rng.choice([10.0, 50.0, 200.0, 1000.0])
         case['border'] = {'centerX': rng.choice([0.0, 100.5]), 'centerZ': rng.choice([0.0, -30.25]), 'size': size,

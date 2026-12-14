@@ -362,10 +362,11 @@ impl Game<'_> {
             .play("minecraft:item.spyglass.stop_using", at, 1.0, 1.0);
     }
     /// `Hud.extractCameraOverlays`: the spyglass scope, its size easing
-    /// towards 1.125 by half the frame's game ticks and reset to 0.5 while
-    /// not scoping in first person.
+    /// towards 1.125 by half the frame's `DeltaTracker.getGameTimeDeltaTicks`
+    /// (the clock's tickrate-aware advance, not the frame's raw length) and
+    /// reset to 0.5 while not scoping in first person.
     pub(super) fn draw_spyglass(&mut self, batch: &mut HudBatch) {
-        self.scope_scale += 0.5 * self.frame_ticks * (1.125 - self.scope_scale);
+        self.scope_scale += 0.5 * self.clock.game_time_delta_ticks() * (1.125 - self.scope_scale);
         if !self.camera_type.is_first_person() {
             return;
         }
@@ -532,6 +533,32 @@ mod tests {
         game.view.fov_modifier = 1.0;
         game.tick_fov();
         assert_eq!(game.view.fov_modifier, 1.0);
+    }
+
+    /// `Hud.extractCameraOverlays`: the spyglass scope eases by
+    /// `DeltaTracker.getGameTimeDeltaTicks`, so at `/tick rate 10` a 100 ms
+    /// frame eases by one game tick (100 ms over the 100 ms tick target),
+    /// whatever the frame's raw length in twentieths was.
+    #[test]
+    #[ignore = "daily"]
+    fn spyglass_easing_uses_game_time_delta_ticks() {
+        use horizon_client::{hud::HudBatch, items::ItemStack};
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.inventory[game.selected] = Some(ItemStack::new("minecraft:spyglass", 1));
+            game.using = Some((game.selected, 0));
+            assert!(game.scoping(), "holding the use button on a spyglass");
+            game.clock.set_rate(10.0);
+            let target = game.tick_target_millis();
+            game.clock
+                .advance(std::time::Duration::from_millis(100), target);
+            assert_eq!(game.clock.game_time_delta_ticks(), 1.0);
+            game.frame_ticks = 999.0;
+            game.scope_scale = 0.5;
+            let mut batch = HudBatch::scratch([640, 480]);
+            game.draw_spyglass(&mut batch);
+            // 0.5 + 0.5 * 1.0 * (1.125 - 0.5), as `Mth.lerp(0.5 * delta, ...)`.
+            assert_eq!(game.scope_scale, 0.8125);
+        });
     }
 
     #[test]

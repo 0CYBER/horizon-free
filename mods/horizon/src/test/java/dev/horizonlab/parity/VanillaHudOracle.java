@@ -563,9 +563,11 @@ public final class VanillaHudOracle {
                         actor.portalEffectIntensity = c.getAsJsonArray("portal").get(1).getAsFloat();
                         put(hud, Hud.class, "vignetteBrightness", f("vignetteBrightness", 1));
                         put(hud, Hud.class, "scopeScale", f("scopeScale", 0.5F));
-                        // The nether portal particle sprite, as the block model set would give it.
+                        // The nether portal particle sprite, as the block model set would give it:
+                        // the pack-selected `portalSprite` when the case names one, else vanilla's.
                         var contents = alloc(net.minecraft.client.renderer.texture.SpriteContents.class);
-                        put(contents, net.minecraft.client.renderer.texture.SpriteContents.class, "name", Identifier.withDefaultNamespace("block/nether_portal"));
+                        put(contents, net.minecraft.client.renderer.texture.SpriteContents.class, "name", Identifier.withDefaultNamespace(
+                            c.has("portalSprite") ? c.get("portalSprite").getAsString() : "block/nether_portal"));
                         var sprite = alloc(net.minecraft.client.renderer.texture.TextureAtlasSprite.class);
                         put(sprite, net.minecraft.client.renderer.texture.TextureAtlasSprite.class, "contents", contents);
                         var material = new net.minecraft.client.resources.model.sprite.Material.Baked(sprite, false);

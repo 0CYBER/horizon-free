@@ -21,7 +21,8 @@ Case kinds (`tools/hud_parity_cases.py`), drawn round-robin:
   sidebar      displayScoreboardSidebar (teams, number formats)
   decor        GuiGraphicsExtractor.itemDecorations (count, bar, cooldown)
   overlays     extractCameraOverlays (vignette, spyglass and scopeScale,
-               pumpkin, powder snow, portal, nausea) and extractSleepOverlay
+               pumpkin, powder snow, portal (vanilla or pack-selected
+               `portalSprite`), nausea) and extractSleepOverlay
   chat         ChatComponent: wrapping (StringSplitter, indents), fades,
                tags, scale, width, height and spacing options, focused
                (the chat screen open: foreground, scrolled, scroll bar)

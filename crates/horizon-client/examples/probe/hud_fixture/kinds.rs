@@ -283,6 +283,12 @@ fn overlays(c: &Value, w: i32, h: i32, state: &mut serde_json::Map<String, Value
             c["portal"][0].as_f64().unwrap_or(0.0) as f32,
             c["portal"][1].as_f64().unwrap_or(0.0) as f32,
         ],
+        // The portal model's particle sprite: a pack may select another
+        // (`portalSprite`), else the vanilla pack's.
+        portal_sprite: c["portalSprite"]
+            .as_str()
+            .unwrap_or("block/nether_portal")
+            .to_owned(),
         nausea: float(c, "nausea", 0.0),
         screen_effect_scale: float(c, "screenEffectScale", 1.0),
     };

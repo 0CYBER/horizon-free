@@ -334,7 +334,10 @@ impl ScreenEffects {
                     color,
                     ..
                 } => {
-                    if let Some(rect) = sprite(name) {
+                    // As in `hud_layout::paint`: a sprite the atlas lacks
+                    // draws as the missing sprite, not nothing.
+                    if let Some(rect) = sprite(name).or_else(|| sprite(crate::hud::MISSING_SPRITE))
+                    {
                         out.push(gui(rect, rgba(*color), Blend::Alpha, 0));
                     }
                 }

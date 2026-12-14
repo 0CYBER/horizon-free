@@ -923,15 +923,16 @@ pub fn spyglass(w: i32, h: i32, scale: f32) -> Vec<GuiDraw> {
     ]
 }
 
-/// `Hud.extractPortalOverlay`: the nether portal block sprite over the screen.
-pub fn portal_overlay(w: i32, h: i32, mut alpha: f32) -> GuiDraw {
+/// `Hud.extractPortalOverlay`: `sprite` (the nether portal's particle
+/// sprite) over the screen.
+pub fn portal_overlay(w: i32, h: i32, mut alpha: f32, sprite: &str) -> GuiDraw {
     if alpha < 1.0 {
         alpha *= alpha;
         alpha *= alpha;
         alpha = alpha * 0.8 + 0.2;
     }
     GuiDraw::AtlasSprite {
-        sprite: Cow::Borrowed("block/nether_portal"),
+        sprite: Cow::Owned(sprite.to_owned()),
         x: 0,
         y: 0,
         w,
@@ -980,6 +981,9 @@ pub struct CameraOverlays {
     /// The partial tick and `oPortalEffectIntensity` / `portalEffectIntensity`.
     pub partial: f32,
     pub portal: [f32; 2],
+    /// `BlockStateModelSet.getParticleMaterial(Blocks.NETHER_PORTAL
+    /// .defaultBlockState()).sprite()`.
+    pub portal_sprite: String,
     /// `getEffectBlendFactor(NAUSEA, partial)` and `Options.screenEffectScale`.
     pub nausea: f32,
     pub screen_effect_scale: f32,
@@ -1019,7 +1023,7 @@ pub fn camera_overlays(w: i32, h: i32, i: &CameraOverlays, scope_scale: &mut f32
     }
     let portal = i.portal[0] + i.partial * (i.portal[1] - i.portal[0]);
     if portal > 0.0 {
-        out.push(portal_overlay(w, h, portal));
+        out.push(portal_overlay(w, h, portal, &i.portal_sprite));
     } else if i.nausea > 0.0 && i.screen_effect_scale < 1.0 {
         out.extend(confusion_overlay(
             w,
@@ -1724,5 +1728,25 @@ mod effect_order_tests {
             })
             .collect();
         assert_eq!(corners, [(175, 1), (150, 1), (125, 1)]);
+    }
+
+    /// `Hud.extractPortalOverlay` blits the portal particle sprite it is
+    /// given (resolved from the pack), not a fixed vanilla name.
+    #[test]
+    fn the_portal_overlay_draws_the_sprite_it_is_given() {
+        let draw = portal_overlay(20, 10, 1.0, "block/custom_portal");
+        assert!(
+            matches!(draw, GuiDraw::AtlasSprite { ref sprite, .. } if sprite == "block/custom_portal")
+        );
+        let overlays = CameraOverlays {
+            portal_sprite: "block/custom_portal".to_owned(),
+            portal: [1.0, 1.0],
+            ..Default::default()
+        };
+        let mut scope = 0.5;
+        let draws = camera_overlays(20, 10, &overlays, &mut scope);
+        assert!(draws.iter().any(
+            |d| matches!(d, GuiDraw::AtlasSprite { sprite, .. } if sprite == "block/custom_portal")
+        ));
     }
 }

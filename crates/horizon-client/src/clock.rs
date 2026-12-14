@@ -797,6 +797,39 @@ mod tests {
         );
     }
 
+    /// `DeltaTracker.Timer.getGameTimeDeltaTicks`: the frame's elapsed
+    /// milliseconds over the tick target in force. At `/tick rate 10` the
+    /// target is 100 ms, so a 500 ms frame is 5 game ticks, not the 10 a
+    /// fixed 20 a second gives; frozen, the target falls back to the
+    /// default 50 ms, and sprinting keeps the timer at that default.
+    #[test]
+    fn game_time_delta_ticks_follow_the_tick_target() {
+        let mut clock = FixedStep::client();
+        clock.set_rate(10.0);
+        let target = clock.tick_target_millis();
+        clock.advance(std::time::Duration::from_millis(500), target);
+        assert_eq!(clock.game_time_delta_ticks(), 5.0, "500 ms at 10 a second");
+
+        clock.set_frozen(true);
+        clock.world_runs();
+        let target = clock.tick_target_millis();
+        clock.advance(std::time::Duration::from_millis(500), target);
+        assert_eq!(
+            clock.game_time_delta_ticks(),
+            10.0,
+            "frozen: the default 50 ms"
+        );
+
+        let mut sprint = FixedStep::default();
+        assert!(!sprint.start_sprint(5));
+        sprint.advance(std::time::Duration::from_millis(500), 999.0);
+        assert_eq!(
+            sprint.game_time_delta_ticks(),
+            10.0,
+            "sprinting: the timer keeps the default 50 ms"
+        );
+    }
+
     /// While a window is hidden, the loop's own frames keep coming at the
     /// limiter's pace (`FramerateLimitTracker`'s 10 when minimised): the ticks
     /// stay even, and returning to the window has no backlog to burst into one
