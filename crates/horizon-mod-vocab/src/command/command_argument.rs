@@ -23,6 +23,9 @@ pub enum CommandArgumentKind {
     Word,
     /// The rest of the line, spaces included: the argument must be the usage's last.
     Greedy,
+    /// One word or one quoted phrase (`"..."` or `'...'`), as Brigadier's `string()`
+    /// (`QUOTABLE_PHRASE`). More arguments may follow it.
+    Quotable,
 }
 
 /// Why a custom argument's parser refused the text a player wrote.
@@ -167,8 +170,9 @@ pub trait CommandArgumentType: Send + Sync + 'static {
 
     /// Validate the text a client wrote and return the value `run_mod_command` receives.
     ///
-    /// `input` is one word (see [`CommandArgumentKind::Word`] for its characters), or the rest
-    /// of the line for [`CommandArgumentKind::Greedy`]. Return the canonical text to deliver (an
+    /// `input` is one word (see [`CommandArgumentKind::Word`] for its characters), one word or
+    /// unquoted/decoded quoted phrase for [`CommandArgumentKind::Quotable`], or the rest of the
+    /// line for [`CommandArgumentKind::Greedy`]. Return the canonical text to deliver (an
     /// id, a lower-cased name, `"3"` for `"03"`), or the message shown to the player when the
     /// input is not valid.
     fn parse(&self, input: &str) -> Result<String, CommandArgumentError>;
@@ -176,8 +180,9 @@ pub trait CommandArgumentType: Send + Sync + 'static {
     /// The completions for the text `prefix` being typed at this argument, for `sender`.
     ///
     /// `prefix` is the text the argument holds so far: one word's worth for
-    /// [`Word`](CommandArgumentKind::Word), and the whole tail of the line up to the cursor for
-    /// [`Greedy`](CommandArgumentKind::Greedy). Return the values that match, in the order the
+    /// [`Word`](CommandArgumentKind::Word), the raw typed prefix (possibly mid-quote) for
+    /// [`Quotable`](CommandArgumentKind::Quotable), and the whole tail of the line up to the cursor
+    /// for [`Greedy`](CommandArgumentKind::Greedy). Return the values that match, in the order the
     /// chat should show them; the game keeps each suggestion's replacement range and tooltip. A
     /// suggestion replaces the whole prefix unless it names a
     /// [`replace_start`](CommandSuggestion::replace_start), which is how a type completes the

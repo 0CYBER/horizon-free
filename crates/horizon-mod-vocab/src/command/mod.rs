@@ -63,7 +63,7 @@ impl CommandSource {
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub enum CommandArgumentValue {
-    /// A `word` or greedy `text` argument, exactly as the dispatcher parsed it.
+    /// A `word`, `string` (quotable phrase), or greedy `text` argument, as the dispatcher parsed it.
     String(String),
     /// A signed `integer` argument.
     Integer(i32),
@@ -157,6 +157,13 @@ pub struct CommandInvocation {
     /// The execution position, after `execute at` or `positioned`; the console's is the
     /// world spawn's block corner.
     pub position: [f64; 3],
+    /// The entity the command executes as, after `execute as` or `execute on`; `None` for the
+    /// console, command blocks, or a target that no longer resolves.
+    pub entity: Option<EntityRef>,
+    /// The execution rotation as `[yaw, pitch]` in degrees, after `execute at`, `rotated`, or
+    /// `facing`; `[0.0, 0.0]` for the console.
+    pub rotation: [f32; 2],
+    player: Option<PlayerRef>,
 }
 
 impl CommandInvocation {
@@ -173,7 +180,38 @@ impl CommandInvocation {
             arguments,
             dimension,
             position,
+            entity: None,
+            rotation: [0.0, 0.0],
+            player: None,
         }
+    }
+
+    /// Set the execution rotation as `[yaw, pitch]` in degrees.
+    pub fn with_rotation(mut self, rotation: [f32; 2]) -> Self {
+        self.rotation = rotation;
+        self
+    }
+
+    /// Set the entity the command executes as.
+    pub fn with_entity(mut self, entity: EntityRef) -> Self {
+        self.entity = Some(entity);
+        if self.player.is_some_and(|player| player.entity() != entity) {
+            self.player = None;
+        }
+        self
+    }
+
+    /// Set the player the command executes as (also sets [`entity`](Self::entity)).
+    pub fn with_player(mut self, player: PlayerRef) -> Self {
+        self.entity = Some(player.entity());
+        self.player = Some(player);
+        self
+    }
+
+    /// The player the command executes as, when [`entity`](Self::entity) is a player.
+    pub fn player(&self) -> Option<PlayerRef> {
+        self.player
+            .filter(|player| self.entity == Some(player.entity()))
     }
 
     /// The last argument registered under `name`, or `None` when it is absent.
@@ -252,3 +290,65 @@ pub(crate) mod owners;
 pub(crate) mod reply;
 pub(crate) mod suggestion;
 pub(crate) mod types;
+
+#[cfg(test)]
+mod invocation_tests {
+    use super::*;
+    use crate::wire::{Reader, Writer};
+    use crate::world::types::WorldEpoch;
+
+    #[test]
+    fn invocation_player_follows_entity_changes() {
+        let epoch = WorldEpoch::new(1);
+        let player = crate::__private::game::player_ref(EntityRef::new(epoch, 7), 0xabcd);
+        let other = EntityRef::new(epoch, 9);
+
+        let mut invocation = CommandInvocation::new(
+            vec!["party".into()],
+            Vec::new(),
+            DimensionKey::OVERWORLD,
+            [1.0, 64.0, -2.0],
+        )
+        .with_rotation([90.0, -15.0])
+        .with_player(player);
+
+        assert_eq!(invocation.rotation, [90.0, -15.0]);
+        assert_eq!(invocation.entity, Some(player.entity()));
+        assert_eq!(invocation.player(), Some(player));
+
+        invocation.entity = Some(other);
+        assert_eq!(invocation.player(), None);
+
+        let as_entity = invocation.with_entity(other);
+        assert_eq!(as_entity.entity, Some(other));
+        assert_eq!(as_entity.player(), None);
+    }
+
+    #[test]
+    fn invocation_entity_rotation_and_player_round_trip_through_wire() {
+        let epoch = WorldEpoch::new(2);
+        let player = crate::__private::game::player_ref(EntityRef::new(epoch, 42), 0x1234_5678);
+        let invocation = CommandInvocation::new(
+            vec!["quests".into(), "open".into()],
+            vec![CommandArgument::new(
+                "title".into(),
+                CommandArgumentValue::String("Getting Started".into()),
+            )],
+            DimensionKey::NETHER,
+            [10.5, 70.0, -3.25],
+        )
+        .with_rotation([180.0, 22.5])
+        .with_player(player);
+
+        let mut writer = Writer::new();
+        writer.put(&invocation);
+        let bytes = writer.into_bytes();
+        let mut reader = Reader::new(&bytes);
+        let decoded: CommandInvocation = reader.take().expect("decode invocation");
+        assert!(reader.rest().is_empty(), "no trailing bytes");
+        assert_eq!(decoded, invocation);
+        assert_eq!(decoded.entity, Some(player.entity()));
+        assert_eq!(decoded.rotation, [180.0, 22.5]);
+        assert_eq!(decoded.player(), Some(player));
+    }
+}

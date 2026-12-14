@@ -148,6 +148,12 @@ fn usage_nodes(
                         ));
                     }
                     mod_api::CommandArgumentKind::Greedy => (json!({"type": "greedy"}), true),
+                    mod_api::CommandArgumentKind::Quotable if as_token => {
+                        return Err(format!(
+                            "`{usage}`: `token:{kind}` needs a Word type, `{kind}` takes a quoted phrase"
+                        ));
+                    }
+                    mod_api::CommandArgumentKind::Quotable => (json!({"type": "phrase"}), false),
                     _ => {
                         return Err(format!(
                             "`{usage}`: argument type `{kind}` uses a kind this build cannot read"
@@ -1844,14 +1850,12 @@ impl Game<'_> {
     /// A command's success feedback, routed to its originating source using
     /// vanilla's silence, send-command-feedback and block/cart track-output rules.
     pub(super) fn native_feedback(&mut self, line: Text) {
-        let source = self.command_source.unwrap_or_else(|| self.player_source());
-        self.with_source(
-            super::commands::execute::Source {
-                dimension: source.origin_dimension,
-                ..source
-            },
-            |game| game.feedback_unbroadcast(line),
-        );
+        self.send_success(line, false);
+    }
+    /// A command's success feedback, routed to its originating source and broadcast
+    /// to other operators and the server log (`CommandSourceStack.sendSuccess(..., true)`).
+    pub(super) fn native_feedback_broadcast(&mut self, line: Text) {
+        self.send_success(line, true);
     }
     /// The player whose action or command a hook hears, as their state is
     /// swapped in (`native_run_mod_command`, `native_right_click_block`,
@@ -2446,7 +2450,10 @@ impl Game<'_> {
         }
     }
 
-    fn native_command_player_target(&self, target: super::commands::Target) -> Option<PlayerRef> {
+    pub(super) fn native_command_player_target(
+        &self,
+        target: super::commands::Target,
+    ) -> Option<PlayerRef> {
         use super::commands::Target;
         match target {
             Target::Player => self.native_acting_player(),
@@ -3777,6 +3784,309 @@ mod tests {
         let (range, suggestions) = dispatcher.suggestions(&parse, typed.len(), &registries);
         assert_eq!(range, (8, typed.len()));
         assert_eq!(suggestions[0].apply(typed), "replace dirt");
+    }
+
+    struct QuestObjectArgument;
+
+    impl mod_api::CommandArgumentType for QuestObjectArgument {
+        fn kind(&self) -> mod_api::CommandArgumentKind {
+            mod_api::CommandArgumentKind::Quotable
+        }
+
+        fn parse(&self, input: &str) -> Result<String, mod_api::CommandArgumentError> {
+            Ok(input.to_owned())
+        }
+
+        fn suggest(
+            &self,
+            _: Option<&mod_api::CommandSender>,
+            prefix: &str,
+        ) -> Vec<mod_api::CommandSuggestion> {
+            let typed = prefix.trim_start_matches(['"', '\'']);
+            if "Getting Started".starts_with(typed) {
+                vec![mod_api::CommandSuggestion::new("\"Getting Started\"")]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    #[test]
+    fn a_string_usage_and_a_quotable_type_read_a_quoted_phrase_before_the_next_argument() {
+        let arguments: CommandArguments = HashMap::from([(
+            "test:quest".into(),
+            Arc::new(QuestObjectArgument) as Arc<dyn mod_api::CommandArgumentType>,
+        )]);
+        let (tree, _, problems) = super::command_tree(
+            &[
+                mod_api::Command::new("saytitle <title:string> <count:integer>"),
+                mod_api::Command::new("quests open <object:test:quest> <count:integer>"),
+            ],
+            |_| false,
+            &arguments,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+
+        let title_node = &tree["children"]["saytitle"]["children"]["title"];
+        assert_eq!(title_node["parser"], "brigadier:string");
+        assert_eq!(title_node["properties"], json!({"type": "phrase"}));
+        assert!(title_node.get("suggestions").is_none());
+
+        let object_node = &tree["children"]["quests"]["children"]["open"]["children"]["object"];
+        assert_eq!(object_node["parser"], "brigadier:string");
+        assert_eq!(object_node["properties"], json!({"type": "phrase"}));
+        assert_eq!(object_node["suggestions"], "minecraft:ask_server");
+
+        // `token:<id>` requires a Word type, not Quotable.
+        let (_, _, bad_problems) = super::command_tree(
+            &[mod_api::Command::new(
+                "quests bad <object:token:test:quest>",
+            )],
+            |_| false,
+            &arguments,
+        );
+        assert_eq!(bad_problems.len(), 1);
+
+        let mut dispatcher = Dispatcher::new();
+        register_dispatcher(&mut dispatcher, &tree, "native_mod_command", &arguments);
+        let registries = horizon_client::command::Registries::default();
+
+        for (line, expected) in [
+            ("saytitle hello 3", "hello"),
+            (r#"saytitle "Some Title" 3"#, "Some Title"),
+            (r#"saytitle "a \"b\" \\ c" 3"#, r#"a "b" \ c"#),
+            (r#"saytitle "" 3"#, ""),
+        ] {
+            let parsed = dispatcher.parse(line, &registries);
+            let (ctx, _) = parsed.executable().unwrap();
+            assert_eq!(ctx.get("title"), Some(&Arg::Str(expected.into())), "{line}");
+            assert_eq!(ctx.get("count"), Some(&Arg::Int(3)), "{line}");
+        }
+
+        for (line, expected) in [
+            ("quests open 0A1B 4", "0A1B"),
+            (r##"quests open "#chapter_one" 4"##, "#chapter_one"),
+            (r#"quests open 'say "hi"' 4"#, r#"say "hi""#),
+            (r#"quests open "" 4"#, ""),
+        ] {
+            let parsed = dispatcher.parse(line, &registries);
+            let (ctx, _) = parsed.executable().unwrap();
+            assert_eq!(
+                ctx.get("object"),
+                Some(&Arg::Custom {
+                    kind: "test:quest".into(),
+                    value: expected.into(),
+                }),
+                "{line}"
+            );
+            assert_eq!(ctx.get("count"), Some(&Arg::Int(4)), "{line}");
+        }
+
+        let err = dispatcher
+            .parse(r#"quests open "unclosed"#, &registries)
+            .executable()
+            .unwrap_err();
+        assert_eq!(
+            err.message.translation_key(),
+            Some("parsing.quote.expected.end")
+        );
+        assert_eq!(err.cursor, r#"quests open "unclosed"#.len());
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn mod_command_feedback_broadcast_reaches_operators_and_respects_silence() {
+        use super::super::commands::execute::Source;
+        use horizon_client::chunk::block_entity::BlockEntity;
+        use horizon_client::gamerules::Value as RuleValue;
+        struct BroadcastMod;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for BroadcastMod {
+            fn register_commands(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::RegisterCommandsEvent<'_>,
+            ) {
+                event.commands.extend([
+                    mod_api::Command::new("announce"),
+                    mod_api::Command::new("announce_quietly"),
+                ]);
+            }
+            fn run_mod_command(
+                &self,
+                host: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::RunModCommandEvent<'_>,
+            ) -> mod_api::Flow {
+                match event.command.literals.first().map(String::as_str) {
+                    Some("announce") => {
+                        host.commands()
+                            .feedback_broadcast(mod_api::Text::literal("Disbanded team"))
+                            .unwrap();
+                        mod_api::Flow::Cancel
+                    }
+                    Some("announce_quietly") => {
+                        host.commands()
+                            .feedback(mod_api::Text::literal("Quiet line"))
+                            .unwrap();
+                        mod_api::Flow::Cancel
+                    }
+                    _ => mod_api::Flow::Continue,
+                }
+            }
+        }
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new("broadcast", Box::new(BroadcastMod))].into(),
+            || {
+                with_command_sources(|game| {
+                    game.build_registries();
+                    game.register_native_commands();
+
+                    // Quiet feedback queues no admin broadcast.
+                    game.admin_feedback.clear();
+                    game.as_guest(12, |game| {
+                        assert!(game.run_command("announce_quietly"));
+                    })
+                    .unwrap();
+                    assert!(game.admin_feedback.is_empty());
+
+                    // Broadcast feedback queues an admin line for operators.
+                    assert!(
+                        game.ui
+                            .rules
+                            .set("send_command_feedback", RuleValue::Bool(true))
+                    );
+                    assert!(
+                        game.ui
+                            .rules
+                            .set("log_admin_commands", RuleValue::Bool(true))
+                    );
+                    game.admin_feedback.clear();
+                    game.as_guest(12, |game| {
+                        assert!(game.run_command("announce"));
+                    })
+                    .unwrap();
+                    assert_eq!(game.admin_feedback.len(), 1);
+                    let (ref line, to_ops, _) = game.admin_feedback[0];
+                    assert!(to_ops);
+                    assert_eq!(line.translation_key(), Some("chat.type.admin"));
+
+                    // Silent source suppresses both source feedback and admin broadcast.
+                    game.admin_feedback.clear();
+                    game.chat_capture = Some(Vec::new());
+                    let silent = Source {
+                        silent: true,
+                        ..game.player_source()
+                    };
+                    game.with_source(silent, |game| {
+                        game.native_feedback_broadcast(Text::literal("hidden"));
+                    });
+                    assert!(game.chat_capture.take().unwrap().is_empty());
+                    assert!(game.admin_feedback.is_empty());
+
+                    // Command block with send_command_feedback off still honours
+                    // command_block_output and log_admin_commands independently.
+                    game.admin_feedback.clear();
+                    assert!(
+                        game.ui
+                            .rules
+                            .set("send_command_feedback", RuleValue::Bool(false))
+                    );
+                    assert!(
+                        game.ui
+                            .rules
+                            .set("command_block_output", RuleValue::Bool(true))
+                    );
+                    assert!(
+                        game.ui
+                            .rules
+                            .set("log_admin_commands", RuleValue::Bool(true))
+                    );
+                    if let Some(BlockEntity::CommandBlock(block)) =
+                        game.world.block_entities.get_mut(&(1, 64, 1))
+                    {
+                        block.track_output = true;
+                        block.last_output = None;
+                    }
+                    let block_source = Source {
+                        block: Some((1, 64, 1)),
+                        silent: false,
+                        ..game.server_source()
+                    };
+                    game.with_source(block_source, |game| {
+                        game.native_feedback_broadcast(Text::literal("Block announced"));
+                    });
+                    if let Some(BlockEntity::CommandBlock(block)) =
+                        game.world.block_entities.get(&(1, 64, 1))
+                    {
+                        assert!(
+                            block.last_output.is_none(),
+                            "send_command_feedback off suppresses block last_output"
+                        );
+                    }
+                });
+            },
+        );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn mod_command_invocation_reports_executor_entity_rotation_and_player() {
+        type Heard = Arc<std::sync::Mutex<Vec<mod_api::CommandInvocation>>>;
+        struct Probe(Heard);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Probe {
+            fn register_commands(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::RegisterCommandsEvent<'_>,
+            ) {
+                event.commands.extend([mod_api::Command::new("execprobe")]);
+            }
+            fn run_mod_command(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::RunModCommandEvent<'_>,
+            ) -> mod_api::Flow {
+                if event.command.literals.first().map(String::as_str) == Some("execprobe") {
+                    self.0.lock().unwrap().push(event.command.clone());
+                    return mod_api::Flow::Cancel;
+                }
+                mod_api::Flow::Continue
+            }
+        }
+        let heard: Heard = Arc::default();
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new(
+                "execprobe",
+                Box::new(Probe(heard.clone())),
+            )]
+            .into(),
+            || {
+                super::super::native_guest_turn_tests::with_guests(|game| {
+                    game.build_registries();
+                    game.register_native_commands();
+
+                    // Console starts with no entity and zero rotation.
+                    assert!(game.native_run_command("execprobe"));
+                    // `execute as <player> rotated <yaw> <pitch>` sets entity, player, and rotation.
+                    assert!(
+                        game.native_run_command("execute as guest12 rotated 45 -15 run execprobe")
+                    );
+
+                    let guest12 = game.player(12).unwrap();
+                    let heard = heard.lock().unwrap();
+                    assert_eq!(heard.len(), 2);
+
+                    assert_eq!(heard[0].entity, None);
+                    assert_eq!(heard[0].player(), None);
+                    assert_eq!(heard[0].rotation, [0.0, 0.0]);
+
+                    assert_eq!(heard[1].entity, Some(guest12.entity()));
+                    assert_eq!(heard[1].player(), Some(guest12));
+                    assert_eq!(heard[1].rotation, [45.0, -15.0]);
+                });
+            },
+        );
     }
 
     /// A test mod's account argument: one token, so `*` and `**` are taken as typed.

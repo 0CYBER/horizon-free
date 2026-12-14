@@ -361,23 +361,43 @@ impl Game<'_> {
         }
         self.system_message(message);
     }
-    /// `sendSuccess(message, false)`: the source is told (when it takes
-    /// success feedback), the operators are not.
-    pub(super) fn feedback_unbroadcast(&mut self, message: Text) {
+    /// `CommandSourceStack.sendSuccess(message, broadcast)`: routes success feedback to
+    /// the originating source (when it accepts success) and, when `broadcast` is true, to
+    /// other operators (`send_command_feedback`) and the server log (`log_admin_commands`).
+    pub(in crate::game) fn send_success(&mut self, message: Text, broadcast: bool) {
         if self.command_source.is_some_and(|s| s.silent) {
             return;
         }
-        if let Some(block) = self.command_source.and_then(|s| s.block) {
-            self.command_block_success(block, message, false);
-            return;
-        }
-        if let Some(cart) = self.command_source.and_then(|s| s.cart) {
-            self.cart_command_success(cart, message, false);
+        if let Some(source) = self.command_source
+            && (source.block.is_some() || source.cart.is_some())
+        {
+            let entity_name = broadcast
+                .then(|| source.entity.map(|entity| self.target_name(entity)))
+                .flatten();
+            let origin = execute::Source {
+                dimension: source.origin_dimension,
+                ..source
+            };
+            self.with_source(origin, |game| {
+                if let Some(block) = source.block {
+                    game.command_block_success(block, message, broadcast, entity_name);
+                } else if let Some(cart) = source.cart {
+                    game.cart_command_success(cart, message, broadcast, entity_name);
+                }
+            });
             return;
         }
         if self.accepts_success() {
-            self.system_message(message);
+            self.system_message(message.clone());
         }
+        if broadcast {
+            self.broadcast_to_admins(message);
+        }
+    }
+    /// `sendSuccess(message, false)`: the source is told (when it takes
+    /// success feedback), the operators are not.
+    pub(super) fn feedback_unbroadcast(&mut self, message: Text) {
+        self.send_success(message, false);
     }
     /// `CommandSource.acceptsSuccess`: a player's source takes success feedback while
     /// `send_command_feedback` is on; the server console's and an RCON client's always do.
@@ -390,33 +410,16 @@ impl Game<'_> {
     }
     /// sendSuccess honouring `send_command_feedback`.
     pub(super) fn feedback(&mut self, message: Text) {
-        if self.command_source.is_some_and(|s| s.silent) {
-            return;
-        }
-        if let Some(block) = self.command_source.and_then(|s| s.block) {
-            self.command_block_success(block, message, true);
-            return;
-        }
-        if let Some(cart) = self.command_source.and_then(|s| s.cart) {
-            self.cart_command_success(cart, message, true);
-            return;
-        }
-        if self.accepts_success() {
-            self.system_message(message.clone());
-        }
-        self.broadcast_to_admins(message);
+        let broadcast = !message
+            .translation_key()
+            .is_some_and(|k| admin::QUIET.contains(&k));
+        self.send_success(message, broadcast);
     }
     /// `CommandSourceStack.broadcastToAdmins` for a command block or a command
     /// minecart called `name`: `[name: message]`, gray and italic, for every
     /// operator when `send_command_feedback` and for a dedicated server's console when
     /// `log_admin_commands`. Queued: `send_admin_feedback` sends it.
     pub(super) fn broadcast_source_to_admins(&mut self, name: Text, message: Text) {
-        if message
-            .translation_key()
-            .is_some_and(|k| admin::QUIET.contains(&k))
-        {
-            return;
-        }
         let line = Text::translate("chat.type.admin", &[name, message])
             .with_color(text::GRAY)
             .italic();
@@ -453,9 +456,8 @@ impl Game<'_> {
             .ui
             .rules
             .bool_at(horizon_client::gamerules::vanilla::SEND_COMMAND_FEEDBACK);
-        // MinecraftServer.sendSystemMessage, unless the server is the source.
-        let console = self.console_broadcast.is_none()
-            && player
+        // MinecraftServer.sendSystemMessage, unless the server console itself is the source.
+        let console = ((self.console_broadcast.is_none() && player) || self.rcon_source)
             && self.is_dedicated_server()
             && self
                 .ui
@@ -477,11 +479,7 @@ impl Game<'_> {
             Some(broadcast) => broadcast,
             None => self.lan_acting.is_some() || self.lan.is_some(),
         };
-        if !informs
-            || message
-                .translation_key()
-                .is_some_and(|k| admin::QUIET.contains(&k))
-        {
+        if !informs {
             return;
         }
         if !to_operators && !to_console {

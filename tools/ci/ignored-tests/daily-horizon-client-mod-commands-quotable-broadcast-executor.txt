@@ -1,0 +1,3 @@
+# Mod command broadcast feedback and executor entity/rotation tests use prepared resources.
+horizon-client game::native_server::tests::mod_command_feedback_broadcast_reaches_operators_and_respects_silence lib daily resources
+horizon-client game::native_server::tests::mod_command_invocation_reports_executor_entity_rotation_and_player lib daily resources

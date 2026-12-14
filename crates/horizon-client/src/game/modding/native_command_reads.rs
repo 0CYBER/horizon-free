@@ -10,19 +10,29 @@ use mod_api::{
 };
 
 impl Game<'_> {
-    /// A parsed native command with the level and position it executes at: after `execute
-    /// in/at/positioned`, or the console's overworld spawn corner.
+    /// A parsed native command with the level, position, rotation and effective entity it
+    /// executes as: after `execute in/at/positioned/as/rotated/facing`, or the console's
+    /// overworld spawn corner.
     pub(super) fn native_invocation(
-        &self,
+        &mut self,
         literals: Vec<String>,
         arguments: Vec<CommandArgument>,
     ) -> CommandInvocation {
-        CommandInvocation::new(
+        let mut invocation = CommandInvocation::new(
             literals,
             arguments,
             self.native_level_key(),
             self.source_position(),
         )
+        .with_rotation(self.source_rotation());
+        if let Some(target) = self.source_entity() {
+            if let Some(player) = self.native_command_player_target(target) {
+                invocation = invocation.with_player(player);
+            } else if let Some(entity) = self.native_command_entity_target(target) {
+                invocation = invocation.with_entity(entity);
+            }
+        }
+        invocation
     }
 
     /// `ServerPlayer.getGameProfile`: the name `player_name` reads, and the properties the

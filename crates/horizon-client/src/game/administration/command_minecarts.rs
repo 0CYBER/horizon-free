@@ -139,7 +139,13 @@ impl Game<'_> {
     /// `CommandSourceStack.sendSuccess` from a command minecart: its output
     /// when `send_command_feedback`, and `broadcastToAdmins` when
     /// `command_block_output`.
-    pub(super) fn cart_command_success(&mut self, id: u32, message: Text, broadcast: bool) {
+    pub(super) fn cart_command_success(
+        &mut self,
+        id: u32,
+        message: Text,
+        broadcast: bool,
+        entity_name: Option<Text>,
+    ) {
         let Some(name) = self
             .carts
             .iter()
@@ -156,13 +162,12 @@ impl Game<'_> {
             self.cart_command_output(id, message.clone());
         }
         if broadcast
-            && feedback
             && self
                 .ui
                 .rules
                 .bool_at(horizon_client::gamerules::vanilla::COMMAND_BLOCK_OUTPUT)
         {
-            self.broadcast_source_to_admins(name, message);
+            self.broadcast_source_to_admins(entity_name.unwrap_or(name), message);
         }
     }
 

@@ -20,6 +20,9 @@ pub enum CustomArgumentKind {
     Greedy,
     /// One token: every character up to the next space or the end of the line, at least one.
     Token,
+    /// One word or one quoted phrase (`"..."` / `'...'`), as Brigadier's `string()`
+    /// (`QUOTABLE_PHRASE`).
+    Quotable,
 }
 
 /// One completion a registered custom argument offers.
@@ -1971,6 +1974,7 @@ impl ArgType {
                         }
                         token
                     }
+                    CustomArgumentKind::Quotable => reader.read_string()?,
                 };
                 match (custom.parse)(&text) {
                     Ok(value) => Arg::Custom {

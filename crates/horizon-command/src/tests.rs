@@ -1713,6 +1713,161 @@ fn a_token_custom_argument_takes_one_space_free_token_and_the_arguments_after_it
         );
         assert_eq!(context.get("amount"), Some(&Arg::Int(5)), "{line}");
     }
+}
+
+#[test]
+fn a_quotable_custom_argument_reads_a_word_or_a_quoted_phrase_before_the_next_argument() {
+    let argument = ArgType::Custom(CustomArgument::new(
+        "example:quest",
+        CustomArgumentKind::Quotable,
+        |input| Ok(input.to_owned()),
+        |_, _| Vec::new(),
+    ));
+    let mut dispatcher = Dispatcher::new();
+    let quests = dispatcher.literal(0, "quests");
+    let open = dispatcher.literal(quests, "open");
+    let object = dispatcher.argument(open, "object", argument);
+    let count = dispatcher.argument(
+        object,
+        "count",
+        ArgType::Integer {
+            min: 0,
+            max: i32::MAX,
+        },
+    );
+    dispatcher.executes(count, "test");
+
+    let registries = reg();
+    for (line, expected) in [
+        ("quests open 0A1B2C 7", "0A1B2C"),
+        ("quests open a_b-c.d+1 7", "a_b-c.d+1"),
+        (r##"quests open "#chapter_one" 7"##, "#chapter_one"),
+        (r#"quests open "Some Title" 7"#, "Some Title"),
+        (r#"quests open 'say "hi"' 7"#, r#"say "hi""#),
+        (r#"quests open "it's" 7"#, "it's"),
+        (r#"quests open "a \"b\" \\ c" 7"#, r#"a "b" \ c"#),
+        (r#"quests open 'it\'s' 7"#, "it's"),
+        (r#"quests open "" 7"#, ""),
+        ("quests open '' 7", ""),
+        (r#"quests open "Глава один" 7"#, "Глава один"),
+    ] {
+        let parsed = dispatcher.parse(line, &registries);
+        let (context, _) = parsed
+            .executable()
+            .unwrap_or_else(|e| panic!("{line}: {e:?}"));
+        assert_eq!(
+            context.get("object"),
+            Some(&Arg::Custom {
+                kind: "example:quest".into(),
+                value: expected.into(),
+            }),
+            "{line}"
+        );
+        assert_eq!(context.get("count"), Some(&Arg::Int(7)), "{line}");
+    }
+}
+
+#[test]
+fn a_quotable_custom_argument_refuses_a_bad_quote_with_brigadiers_cursor_errors() {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let called = calls.clone();
+    let argument = ArgType::Custom(CustomArgument::new(
+        "example:quest",
+        CustomArgumentKind::Quotable,
+        move |input| {
+            called.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(input.to_owned())
+        },
+        |_, _| Vec::new(),
+    ));
+    let mut dispatcher = Dispatcher::new();
+    let quests = dispatcher.literal(0, "quests");
+    let object = dispatcher.argument(quests, "object", argument);
+    let count = dispatcher.argument(
+        object,
+        "count",
+        ArgType::Integer {
+            min: 0,
+            max: i32::MAX,
+        },
+    );
+    dispatcher.executes(count, "test");
+
+    let registries = reg();
+    let unclosed = dispatcher
+        .parse(r#"quests "unclosed"#, &registries)
+        .executable()
+        .unwrap_err();
+    assert_eq!(
+        unclosed.message.translation_key(),
+        Some("parsing.quote.expected.end")
+    );
+    assert_eq!(unclosed.cursor, r#"quests "unclosed"#.len());
+
+    for bad in [r#"quests "\q" 1"#, r#"quests '\"' 1"#, r#"quests "\'" 1"#] {
+        let err = dispatcher.parse(bad, &registries).executable().unwrap_err();
+        assert_eq!(
+            err.message.translation_key(),
+            Some("parsing.quote.escape"),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "mod parser must not run when quote lexing fails"
+    );
+
+    assert!(
+        dispatcher
+            .parse(r#"quests "a"b 1"#, &registries)
+            .executable()
+            .is_err()
+    );
+}
+
+#[test]
+fn a_quotable_custom_completion_replaces_the_partly_quoted_prefix() {
+    let argument = ArgType::Custom(CustomArgument::new(
+        "example:quest",
+        CustomArgumentKind::Quotable,
+        |input| Ok(input.to_owned()),
+        |_, prefix| {
+            let typed = prefix.trim_start_matches(['"', '\'']);
+            if "Getting Started".starts_with(typed) {
+                vec![CustomSuggestion {
+                    text: "\"Getting Started\"".into(),
+                    tooltip: None,
+                    replace_start: None,
+                }]
+            } else {
+                Vec::new()
+            }
+        },
+    ));
+    let mut dispatcher = Dispatcher::new();
+    let quests = dispatcher.literal(0, "quests");
+    let open = dispatcher.literal(quests, "open");
+    let object = dispatcher.argument(open, "object", argument);
+    dispatcher.executes(object, "test");
+
+    let registries = reg();
+    let typed = r#"quests open "Getting St"#;
+    let parse = dispatcher.parse(typed, &registries);
+    let (range, suggestions) = dispatcher.suggestions(&parse, typed.len(), &registries);
+    assert_eq!(range, (12, typed.len()));
+    assert_eq!(suggestions.len(), 1);
+    let completed = suggestions[0].apply(typed);
+    assert_eq!(completed, r#"quests open "Getting Started""#);
+    let parsed = dispatcher.parse(&completed, &registries);
+    let (context, _) = parsed.executable().unwrap();
+    assert_eq!(
+        context.get("object"),
+        Some(&Arg::Custom {
+            kind: "example:quest".into(),
+            value: "Getting Started".into(),
+        })
+    );
     // A missing token is not a command.
     assert!(
         dispatcher
