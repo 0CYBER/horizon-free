@@ -5708,6 +5708,51 @@ def sulfur_cube_size_attributes():
     return ops
 
 
+def sulfur_cube_pickup_reach():
+    """Mob.aiStep queries item boxes, including a wool item whose centre is outside."""
+    ops = setup(
+        '/gamerule mob_griefing true',
+        '/forceload add 0 0 15 15',
+        '/fill 0 209 0 15 209 15 minecraft:stone',
+    )
+    cases = [
+        ('edge', 2.5, 3.5, 1.55, True),
+        ('outside', 8.5, 3.5, 1.75, False),
+        ('near', 2.5, 10.5, 0.75, True),
+    ]
+    for tag, x, z, gap, _ in cases:
+        ops.extend(setup(
+            f'/summon minecraft:sulfur_cube {x:.2f} 210 {z:.2f} '
+            f'{{NoAI:1b,NoGravity:1b,Size:1,PersistenceRequired:1b,Tags:["pickup_cube_{tag}"]}}',
+            f'/summon minecraft:item {x + gap:.2f} 210 {z:.2f} '
+            f'{{NoGravity:1b,PickupDelay:0s,Item:{{id:"minecraft:white_wool",count:1}},Tags:["pickup_wool_{tag}"]}}',
+        ))
+    # The edge cube has a closer item above its pickup box. The near
+    # cube has a second, closer item that comes later in the query.
+    ops += setup(
+        '/summon minecraft:item 2.5 211.25 3.5 '
+        '{NoGravity:1b,PickupDelay:0s,Item:{id:"minecraft:red_wool",count:1},Tags:["pickup_above"]}',
+        '/summon minecraft:item 2.75 210 10.5 '
+        '{NoGravity:1b,PickupDelay:0s,Item:{id:"minecraft:red_wool",count:1},Tags:["pickup_later"]}',
+    )
+    ops.append({'op': 'tick', 'n': 5})
+    for tag, _, _, _, swallowed in cases:
+        body = 'if' if swallowed else 'unless'
+        item = 'unless' if swallowed else 'if'
+        ops += [
+            cmd(f'/execute {body} data entity @e[tag=pickup_cube_{tag},limit=1] equipment.body',
+                expect_result=1),
+            cmd(f'/execute {item} entity @e[type=minecraft:item,tag=pickup_wool_{tag}]',
+                expect_result=1),
+        ]
+    ops += [
+        cmd('/execute if entity @e[type=minecraft:item,tag=pickup_above]', expect_result=1),
+        cmd('/execute if entity @e[type=minecraft:item,tag=pickup_later]', expect_result=1),
+    ]
+    ops += setup('/fill 0 209 0 15 209 15 minecraft:air', '/forceload remove 0 0 15 15')
+    return ops
+
+
 def sulfur_cube_size_ticks():
     # SulfurCube.ageBoundaryReached grows a cube to size 2 only where setAge crosses
     # the baby boundary (#14916). Cubes with their AI on: an adult loaded at size 1
@@ -9226,6 +9271,7 @@ def groups():
         ('sulfur cube loaded health', sulfur_cube_loaded_health()),
         ('sulfur cube size attributes', sulfur_cube_size_attributes()),
         ('sulfur cube size ticks', sulfur_cube_size_ticks()),
+        ('sulfur cube pickup reach', sulfur_cube_pickup_reach()),
         ('function return feedback', function_return_feedback()),
         ('fork function feedback', fork_function_feedback_cases()),
         ('function condition fallthrough', function_condition_fallthrough()),

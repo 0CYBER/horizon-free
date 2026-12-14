@@ -317,32 +317,36 @@ impl Game<'_> {
             let reach = m
                 .bounds()
                 .inflate(horizon_core::geometry::Vec3::new(8.0, 8.0, 8.0));
-            let pos = m.position;
-            let best = self
-                .dropped
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| {
-                    e.pickup_delay == 0
-                        && reach.contains(e.position)
-                        && sulfur_cube::swallowable(m, &e.stack.item)
-                })
-                .map(|(j, e)| (j, e.position.distance_squared(pos)))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            let Some((j, _)) = best else {
-                self.mobs[i].extra.point = None;
-                continue;
-            };
-            // Mob.aiStep: items within the box grown by (1, 0, 1).
             let touch = m
                 .bounds()
                 .inflate(horizon_core::geometry::Vec3::new(1.0, 0.0, 1.0));
-            let e = &self.dropped[j];
-            let close = touch.contains(e.position);
-            self.mobs[i].extra.point = Some([e.position.x, e.position.y, e.position.z]);
-            if !griefing || !close {
-                continue;
+            // Mob.aiStep tries every item box in reach. The first swallow fills
+            // the body slot. Only the search goal needs the nearest target.
+            let mut pickup = None;
+            let mut nearest = None;
+            let mut nearest_distance = f64::INFINITY;
+            for (j, e) in self.dropped.iter().enumerate() {
+                if e.pickup_delay != 0
+                    || !reach.contains(e.position)
+                    || !sulfur_cube::swallowable(m, &e.stack.item)
+                {
+                    continue;
+                }
+                if griefing && touch.intersects(e.bounds()) {
+                    pickup = Some(j);
+                    break;
+                }
+                let distance = e.position.distance_squared(m.position);
+                if distance < nearest_distance {
+                    nearest_distance = distance;
+                    nearest = Some([e.position.x, e.position.y, e.position.z]);
+                }
             }
+            let Some(j) = pickup else {
+                self.mobs[i].extra.point = nearest;
+                continue;
+            };
+            let e = &self.dropped[j];
             let mut swallowed = e.stack.clone();
             swallowed.count = 1;
             let (taken_item, id) = (e.clone(), self.mobs[i].id);
