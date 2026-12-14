@@ -305,3 +305,31 @@ capture at its uncompressed size after the hook (4 bytes a pixel, 6 for an HDR c
 the PNGs, and at least 1 MiB: about 500 screenshots at 1920 by 1080, 120 at 3840 by 2160, and never more
 than 4096. A capture that would pass the budget once the hook has run is not written, and the chat line
 reports the failure. The budget is reset when the game restarts. F2 itself is never limited.
+
+## Files dropped onto the window
+
+`Hooks::screen_files_dropped` delivers files dropped onto the game window to the currently open
+screen (vanilla's `Screen.onFilesDrop`). Because the windowing layer emits one event per file, the
+game collects all paths dropped during a single event-loop pass in delivery order and fires
+`screen_files_dropped` once at the end of that pass (`about_to_wait`) with the full slice
+(`&[PathBuf]`).
+
+```rust,ignore
+fn screen_files_dropped(
+    &self,
+    _: &dyn ClientHost,
+    event: &mut ScreenFilesDroppedEvent<'_>,
+) {
+    if event.screen.id == "mod" {
+        for path in event.paths {
+            self.import(path);
+        }
+    }
+}
+```
+
+The hook is observe-only: it has no cancel or handled flag, so built-in pack-drop handling on the
+resource-pack and Create New World screens continues to run unchanged. Paths are passed through as
+OS `PathBuf`s without UTF-8 conversion; the engine reads no dropped file and sends no packet.
+Nothing is collected when no mod listens, and drops while no screen is open (or on connect,
+loading, or modal prompt screens) fire nothing.

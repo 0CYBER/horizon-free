@@ -1,0 +1,2 @@
+# Screen files dropped hook integration uses prepared game resources.
+horizon-client game::window_handler::tests::dropped_files_reach_a_mod_screen_whole_and_in_order lib daily resources

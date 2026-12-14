@@ -1,0 +1,3 @@
+ids = ["hook:screen_files_dropped", "type:ScreenFilesDroppedEvent"]
+why = "Lets client mods observe files dropped onto the game window while a screen (vanilla's or a mod's) is open, delivering the full path list once per event-loop pass as `PathBuf`s without consuming built-in pack drops."
+migrate = "Nothing to change: additive. With no listener nothing is collected and built-in pack-drop handling is unchanged."

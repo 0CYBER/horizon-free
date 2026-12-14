@@ -429,6 +429,21 @@ impl Game<'_> {
         }
     }
 
+    /// Delivers the file paths dropped during this event-loop pass once to the
+    /// open screen (`Screen.onFilesDrop`), clearing the batch either way.
+    pub(super) fn flush_dropped_files(&mut self) {
+        if self.pending_dropped_files.is_empty() {
+            return;
+        }
+        let paths = std::mem::take(&mut self.pending_dropped_files);
+        if !mod_api::__private::listened(mod_api::HookId::ScreenFilesDropped) {
+            return;
+        }
+        if let Some(screen) = self.screen_view_now() {
+            self.native_screen_files_dropped(&screen, &paths);
+        }
+    }
+
     /// winit's `about_to_wait`: what happens between frames (stop requests, the closing
     /// save, world entry, the control socket, pads), then the next frame.
     pub(super) fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
@@ -449,6 +464,7 @@ impl Game<'_> {
         // Also runs without a redraw, so a hidden window still handles a server crash.
         self.exit_after_server_crash();
         if self.pending_save.is_some() {
+            self.pending_dropped_files.clear();
             if self
                 .pending_save
                 .as_ref()
@@ -512,8 +528,10 @@ impl Game<'_> {
         }
         horizon_client::spans::time("control", || self.poll_control(event_loop));
         if self.pending_save.is_some() {
+            self.pending_dropped_files.clear();
             return;
         }
+        self.flush_dropped_files();
         self.input_frame();
         horizon_client::spans::time("pads", || self.poll_pads(event_loop));
         self.settle_after_run(event_loop);
@@ -1259,5 +1277,102 @@ mod tests {
             assert_eq!(held_focus(InputOrigin::User, false, &event), None);
             assert!(!locks_out(InputOrigin::User, true, &event));
         }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn dropped_files_reach_a_mod_screen_whole_and_in_order() {
+        use crate::game::native_entity_refs::tests::{run_fresh_cases, with_client_game};
+        use crate::game::native_hooks::particle_count_tests::frame_scene;
+        use mod_api::{ClientHost, Hooks, ModEntry, ScreenFilesDroppedEvent};
+        use std::sync::Mutex;
+
+        let name = concat!(
+            module_path!(),
+            "::dropped_files_reach_a_mod_screen_whole_and_in_order"
+        )
+        .split_once("::")
+        .unwrap()
+        .1;
+        if run_fresh_cases(name, "HORIZON_SCREEN_FILES_DROPPED_CHILD", &["run"]) {
+            return;
+        }
+
+        const PROBE: &str = "drop_probe";
+        struct DropListener(Arc<Mutex<Vec<(String, Vec<PathBuf>)>>>);
+        #[mod_api::__subscriptions]
+        impl Hooks for DropListener {
+            fn screen_files_dropped(
+                &self,
+                _: &dyn ClientHost,
+                event: &mut ScreenFilesDroppedEvent<'_>,
+            ) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((event.screen.id.to_owned(), event.paths.to_vec()));
+            }
+        }
+
+        #[cfg(unix)]
+        let second_path = {
+            use std::ffi::OsString;
+            use std::os::unix::ffi::OsStringExt;
+            PathBuf::from(OsString::from_vec(b"/tmp/a\xff.png".to_vec()))
+        };
+        #[cfg(not(unix))]
+        let second_path = PathBuf::from("second.png");
+        let first_path = PathBuf::from("/tmp/first.zip");
+        let expected = vec![first_path.clone(), second_path.clone()];
+
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mods: mod_api::Mods =
+            vec![ModEntry::new(PROBE, Box::new(DropListener(heard.clone())))].into();
+        mod_platform::testing::with_mods(mods, || {
+            with_client_game(|game| {
+                let _event_loop = frame_scene(game);
+                game.title = None;
+                game.native_mod_screen = Some(PROBE.into());
+                game.screen = Screen::Mod;
+
+                let loop_ctl = TestLoop::default();
+                game.handle_window_event_inner(
+                    &loop_ctl,
+                    WindowEvent::DroppedFile(first_path.clone()),
+                );
+                game.handle_window_event_inner(
+                    &loop_ctl,
+                    WindowEvent::DroppedFile(second_path.clone()),
+                );
+                // Nothing delivered until the event-loop pass ends.
+                assert!(heard.lock().unwrap().is_empty());
+
+                game.idle(&loop_ctl);
+                assert_eq!(game.screen, Screen::Mod);
+                assert_eq!(
+                    std::mem::take(&mut *heard.lock().unwrap()),
+                    vec![("mod".to_owned(), expected.clone())]
+                );
+
+                // A second pass with no new drops fires nothing.
+                game.idle(&loop_ctl);
+                assert!(heard.lock().unwrap().is_empty());
+
+                // With no screen open, drops fire nothing and do not leak to a later screen.
+                game.close_mod_screen();
+                assert_eq!(game.screen, Screen::Playing);
+                game.handle_window_event_inner(
+                    &loop_ctl,
+                    WindowEvent::DroppedFile(first_path.clone()),
+                );
+                game.idle(&loop_ctl);
+                assert!(heard.lock().unwrap().is_empty());
+
+                game.native_mod_screen = Some(PROBE.into());
+                game.screen = Screen::Mod;
+                game.idle(&loop_ctl);
+                assert!(heard.lock().unwrap().is_empty());
+            });
+        });
     }
 }
