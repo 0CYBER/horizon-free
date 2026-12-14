@@ -113,6 +113,7 @@ pub fn main() -> horizon_client::Result<()> {
         can_equip: None,
         known_recipes: None,
         slot_rules: None,
+        item_names: None,
     };
     let mut out = String::new();
     for line in input.lines() {

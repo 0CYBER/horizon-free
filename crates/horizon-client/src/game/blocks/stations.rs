@@ -661,8 +661,7 @@ impl Game<'_> {
     pub(super) fn anvil_item_name(&self, s: &Station) -> String {
         match &s.inputs[0] {
             Some(input)
-                if input.custom_name().is_none()
-                    && s.name == self.pack.names.display_item(&input.item) =>
+                if input.custom_name().is_none() && s.name == self.stack_hover_name(input) =>
             {
                 String::new()
             }
@@ -733,7 +732,7 @@ impl Game<'_> {
                 let name = self.anvil_item_name(&s);
                 let hover = s.inputs[0]
                     .as_ref()
-                    .map(|i| stations::hover_name(&self.pack.names, i))
+                    .map(|i| self.stack_hover_name(i))
                     .unwrap_or_default();
                 s.anvil = stations::anvil_result(
                     &enchantments,
@@ -1218,17 +1217,21 @@ impl Game<'_> {
     }
     /// Recompute after slot changes; the anvil box follows its input item.
     fn station_after_input(&mut self) {
-        let Some(s) = self.station.as_mut() else {
-            return;
-        };
-        if s.kind == Kind::Anvil && s.inputs[0] != s.anvil_last {
+        let anvil_input = self
+            .station
+            .as_ref()
+            .filter(|s| s.kind == Kind::Anvil && s.inputs[0] != s.anvil_last)
+            .map(|s| s.inputs[0].clone());
+        if let Some(input) = anvil_input {
             // AnvilScreen.slotChanged: the box follows its input item.
-            s.anvil_last = s.inputs[0].clone();
-            let name = s.inputs[0]
+            let name = input
                 .as_ref()
-                .map(|i| stations::hover_name(&self.pack.names, i))
+                .map(|i| self.stack_hover_name(i))
                 .unwrap_or_default();
-            anvil::input_changed(s, name);
+            if let Some(s) = self.station.as_mut() {
+                s.anvil_last = input;
+                anvil::input_changed(s, name);
+            }
         }
         self.station_changed();
     }
@@ -1543,33 +1546,60 @@ impl Game<'_> {
             _ => u32::MAX,
         }
     }
-    /// `ItemStack.getHoverName`: the custom name, a potion's or tipped
-    /// arrow's contents, a written book's title, the item name component,
-    /// else the item's name.
-    fn stack_hover_name(&self, stack: &ItemStack) -> String {
-        if let Some(n) = stack.custom_name() {
-            n.to_owned()
-        } else if let Some(key) = brewing::contents_name_key(stack) {
-            self.pack
-                .names
-                .display_get(&key)
-                .unwrap_or_else(|| self.pack.names.display_item(&stack.item))
-        } else if let Some(title) = stack
-            .data()
-            .and_then(|d| d.written.as_ref())
-            .map(|w| w.title.as_str())
-            .filter(|t| !horizon_core::java_character::is_blank(t))
-        {
-            title.to_owned()
-        } else if let Some(n) = stack.item_name() {
-            n
-        } else if stack.data().is_some_and(|d| d.ominous_banner) {
-            self.translate_with_fallback("block.minecraft.ominous_banner", "Ominous Banner")
-        } else if let Some(head) = horizon_client::item_tooltip::player_head_name(stack) {
-            head.title(&|key| self.pack.names.display_get(key))
-        } else {
-            self.pack.names.display_item(&stack.item)
+}
+
+impl horizon_client::menu::ItemNames for Game<'_> {
+    fn hover_name(&self, stack: &ItemStack) -> String {
+        self.stack_hover_name(stack)
+    }
+}
+
+impl Game<'_> {
+    /// `ItemPart::item_name` (`Item.getName(ItemStack)`): a part-supplied name
+    /// for `stack`, or `None` to keep the default (`minecraft:item_name`, else
+    /// the item's own name). Costs one lookup when no part listens for the item.
+    pub(in crate::game) fn part_item_name(
+        &self,
+        stack: &ItemStack,
+    ) -> Option<horizon_client::text::Text> {
+        if !mod_api::__private::item_listens(mod_api::HookId::ItemName, &stack.item) {
+            return None;
         }
+        let mut name = None;
+        self.native_item_name(stack, &mut name);
+        name
+    }
+    /// `ItemStack.getHoverName` as plain text: the custom name, a part's
+    /// `item_name`, else vanilla's hover name (potion/tipped arrow contents,
+    /// written book title, player head, `item_name` component, ominous banner,
+    /// or the item's name).
+    pub(in crate::game) fn stack_hover_name(&self, stack: &ItemStack) -> String {
+        if let Some(n) = stack.custom_name() {
+            return n;
+        }
+        if let Some(name) = self.part_item_name(stack) {
+            return name.plain();
+        }
+        stations::hover_name(&self.pack.names, stack)
+    }
+    /// `ItemStack.getStyledHoverName`: the custom name in italics, a part's
+    /// `item_name` with its own style, else vanilla's styled hover name.
+    pub(in crate::game) fn styled_stack_name(
+        &self,
+        stack: &ItemStack,
+    ) -> horizon_client::text::Text {
+        if let Some(component) = stack.data().and_then(|d| d.custom_name.as_ref()) {
+            return horizon_client::entity_nbt::name_text(component).with_style(
+                &horizon_client::text::Style {
+                    italic: Some(true),
+                    ..Default::default()
+                },
+            );
+        }
+        if let Some(name) = self.part_item_name(stack) {
+            return name;
+        }
+        horizon_client::item_tooltip::styled_name(stack, || self.stack_hover_name(stack))
     }
     /// `ItemStack.getTooltipLines`. A `nested` stack is a crossbow's
     /// projectile: `ChargedProjectiles.addProjectileTooltip` takes its details
@@ -1634,8 +1664,7 @@ impl Game<'_> {
         }
         let shown = !nested;
         if shown {
-            let name =
-                horizon_client::item_tooltip::styled_name(stack, || self.stack_hover_name(stack));
+            let name = self.styled_stack_name(stack);
             lines.push((name, color));
         }
         let translate = |k: &str| self.pack.names.display_get(k);
@@ -2354,8 +2383,7 @@ impl Game<'_> {
         let Some((_, stack)) = layout.selected.and_then(|i| layout.slots.get(i)) else {
             return;
         };
-        let name =
-            horizon_client::item_tooltip::styled_name(stack, || self.stack_hover_name(stack));
+        let name = self.styled_stack_name(stack);
         let lines = Self::resolved(&[(name, self.rarity_color(stack))]);
         let atlas = &self.gui.atlas;
         let tw = atlas.font.width_text(&lines[0].0);
@@ -3325,6 +3353,7 @@ mod tests {
             limited_crafting: false,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         let mut s = Station::new(Kind::Stonecutter, [0, 0, 0]);
         let input = ItemStack::new("minecraft:stone", 99);

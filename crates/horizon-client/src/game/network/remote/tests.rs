@@ -5678,6 +5678,7 @@ fn a_predicted_throw_from_a_slot_swings_the_hand() {
         can_equip: None,
         known_recipes: None,
         slot_rules: None,
+        item_names: None,
     };
     let mut menu = Menu::new(Kind::Inventory);
     let cobblestone = ItemStack {

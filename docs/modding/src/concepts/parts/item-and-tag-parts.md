@@ -179,6 +179,23 @@ lookup.
   left out). `false` keeps the break and its progress; `true` sends the abort and a new start, from 0. It is asked on
   each tick of a break of the same block, in single player and on a server's client. A `true` for an unchanged stack
   restarts the break every tick, so it never finishes.
+- `ItemPart::item_name` is vanilla's `Item.getName(ItemStack)`: the display name of a stack computed from its
+  components on both sides, read across hover names (`Host::hover_name`), tooltips, the hotbar highlight, command
+  feedback, and anvil rename comparisons. `event.name` starts as `None`, which keeps the default
+  (`minecraft:item_name` or the item's own name); setting `Some(text)` replaces that default. `minecraft:custom_name`
+  still wins over both everywhere. Only parts attached to the stack's item are asked, with a read-only `Host`.
+
+```rust,ignore
+#[mod_api::horizon_part]
+impl ItemPart for DataModel {
+    fn item_name(&self, _: &dyn mod_api::Host, event: &mut mod_api::ItemNameEvent<'_>) {
+        if event.stack.count() > 1 {
+            *event.name = Some(mod_api::Text::literal("Zombie Data Model"));
+        }
+    }
+}
+```
+
 - `ItemPart::highlight_tip` is `IItemExtension.getHighlightTip`: the name drawn above the hotbar for the selected
   stack. `event.name` arrives as vanilla draws it (the hover name in its rarity colour, italic when renamed), and the
   text the part leaves is drawn at the same place and fade. It is asked once a client tick while the name shows. The

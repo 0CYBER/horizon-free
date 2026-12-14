@@ -1,0 +1,2 @@
+# ItemPart::item_name across hover name, tooltips, hotbar, commands, and anvil.
+horizon-client game::item_name_tests::a_part_names_its_stacks_everywhere_the_game_names_them lib daily resources

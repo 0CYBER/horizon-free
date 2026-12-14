@@ -190,6 +190,7 @@ impl Game<'_> {
             can_equip: None,
             known_recipes: Some(&self.level.recipe_book),
             slot_rules: Some(self),
+            item_names: Some(self),
         }
     }
 

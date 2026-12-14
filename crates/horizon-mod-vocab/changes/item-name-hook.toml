@@ -1,0 +1,3 @@
+ids = ["hook:item_name", "method:ItemPart::item_name", "type:ItemNameEvent"]
+why = "Adds the both-sides ItemPart::item_name hook (vanilla Item.getName(ItemStack)) so one item can compute each stack's display name from its components across hover names, tooltips, hotbar highlight, command feedback, and anvil comparisons."
+migrate = "Additive. Implement ItemPart::item_name on an item's part and set *event.name = Some(text) to replace the default item name; leave None to keep minecraft:item_name or the item's own name. minecraft:custom_name still wins over both everywhere."

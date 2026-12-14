@@ -137,6 +137,17 @@ pub struct Env<'a> {
     /// The mods' `menu_slot_rules`, lent by the game with the read-only `Host` behind it (none
     /// keeps every slot's own answer: a data-only consumer, or a click made without the game).
     pub slot_rules: Option<&'a dyn SlotRules>,
+    /// `ItemPart::item_name`, lent by the game with the read-only `Host` behind it so
+    /// `AnvilMenu.createResult` compares the rename box against the same hover name the client
+    /// and commands show (none keeps the data-only hover name).
+    pub item_names: Option<&'a dyn ItemNames>,
+}
+
+/// `ItemPart::item_name` inside a menu, which cannot reach the game: the game lends the menu
+/// itself as [`Env::item_names`], with the read-only `Host` behind it.
+pub trait ItemNames {
+    /// `ItemStack.getHoverName` as plain text, consulting `ItemPart::item_name`.
+    fn hover_name(&self, stack: &ItemStack) -> String;
 }
 
 impl<'a> Env<'a> {
@@ -144,6 +155,14 @@ impl<'a> Env<'a> {
     pub fn stonecutting(&self) -> &'a [crate::stations::Stonecutting] {
         self.stonecutting
             .map_or(&self.station_recipes.stonecutting, |table| table)
+    }
+    /// `ItemStack.getHoverName` as plain text: the game's (with `ItemPart::item_name`), else
+    /// the data-only hover name.
+    pub fn hover_name(&self, stack: &ItemStack) -> String {
+        self.item_names.map_or_else(
+            || crate::stations::hover_name(self.names, stack),
+            |names| names.hover_name(stack),
+        )
     }
 }
 
@@ -1346,7 +1365,7 @@ impl Menu {
         self.touch();
         let hover = self.state.containers[MAIN][0]
             .as_ref()
-            .map(|i| crate::stations::hover_name(env.names, i))
+            .map(|i| env.hover_name(i))
             .unwrap_or_default();
         let out = crate::stations::anvil_result(
             env.enchantments,
@@ -3273,6 +3292,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         let mut menu = Menu::new(kind);
         menu.creative = true;
@@ -3445,6 +3465,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         let mut fuel = ItemStack::new("minecraft:stone", 2);
         fuel.data_mut().set_loot_component(
@@ -3506,6 +3527,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         let mut menu = Menu::new(Kind::Furnace("smelting"));
         menu.creative = false;
@@ -3568,6 +3590,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         for (input, payment) in [
             (Input::Pickup, 8),
@@ -3654,6 +3677,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         for input in [Input::Pickup, Input::QuickMove] {
             let offer = crate::merchant::MerchantOffer {
@@ -3888,6 +3912,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: Some(&rules),
+            item_names: None,
         });
     }
 
@@ -4993,6 +5018,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         // Both a pick-up onto the cursor and a shift-click into the inventory.
         for input in [Input::Pickup, Input::QuickMove] {
@@ -5085,6 +5111,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         let menu = &mut Menu::new(mod_menu());
         {
@@ -5497,6 +5524,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
 
         let mut menu = Menu::new(Kind::Inventory);
@@ -5554,6 +5582,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: Some(&known),
             slot_rules: None,
+            item_names: None,
         };
 
         let mut menu = Menu::new(Kind::Inventory);
@@ -5611,6 +5640,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: Some(&known),
             slot_rules: None,
+            item_names: None,
         };
 
         let mut menu = Menu::new(Kind::Inventory);
@@ -5690,6 +5720,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: Some(&known),
             slot_rules: None,
+            item_names: None,
         };
 
         let mut menu = Menu::new(Kind::Inventory);
@@ -5751,6 +5782,7 @@ pub(crate) mod tests {
             can_equip: None,
             known_recipes: None,
             slot_rules: None,
+            item_names: None,
         };
         let potion = ItemStack::new("minecraft:potion", 1);
         let mut seen = Vec::new();

@@ -137,6 +137,7 @@ pub fn main() -> horizon_client::Result<()> {
         can_equip: None,
         known_recipes: None,
         slot_rules: None,
+        item_names: None,
     };
     // The mob effects' network ids (BeaconMenu.encodeEffect).
     let builtin = horizon_protocol::registry::Builtin::find(root)
