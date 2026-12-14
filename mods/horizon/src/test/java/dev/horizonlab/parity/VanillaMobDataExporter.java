@@ -79,6 +79,7 @@ public final class VanillaMobDataExporter {
             if (state.isFaceSturdy(empty, BlockPos.ZERO, Direction.UP)) flags |= 256;
             if (state.isSolid()) flags |= 512;
             if (state.isSolidRender()) flags |= 1024;
+            if (state.isSignalSource()) flags |= 2048;
             o.add(flags);
             o.add(shape.isEmpty() ? 0.0 : shape.max(Direction.Axis.Y));
             out.add(o);

@@ -40,6 +40,8 @@ pub const STURDY_TOP: u16 = 256;
 /// BlockState.isSolid
 pub const SOLID: u16 = 512;
 pub const SOLID_RENDER: u16 = 1024;
+/// `BlockState.isSignalSource`.
+pub const SIGNAL_SOURCE: u16 = 2048;
 
 /// The path flag bit of `kind`.
 fn path_bit(kind: PathComputationType) -> u16 {

@@ -305,6 +305,17 @@ pub fn main() -> horizon_client::Result<()> {
             unobstructed: !get("unobstructed", "1").eq("0"),
             structure_spawns: StructureSpawns::default(),
         };
+        if c.get("mode") == Some(&"empty_spawn") {
+            let s = kind.species;
+            let empty = spawn_rules::is_valid_empty_spawn(s, &level, x0, y, z0);
+            let state = level.state(x0, y, z0);
+            let signal = data
+                .states
+                .get(state.0 as usize)
+                .is_some_and(|s| s.flags & horizon_client::mobs::data::SIGNAL_SOURCE != 0);
+            let _ = writeln!(out, "{name} empty={empty} signal={signal}");
+            continue;
+        }
         if c.get("mode") == Some(&"obstruction") {
             let s = kind.species;
             let bounds = spawn_aabb(

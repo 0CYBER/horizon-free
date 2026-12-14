@@ -230,6 +230,7 @@ pub fn is_valid_empty_spawn<L: SpawnLevel>(s: Species, l: &L, x: i32, y: i32, z:
     let dangerous = !immune && (burning && !fire_immune(s) || other);
     !dangerous
         && !f.full_collision
+        && flags(l, x, y, z) & data::SIGNAL_SOURCE == 0
         && f.fluid == Fluid::None
         && !l.block_tag("minecraft:prevent_mob_spawning_inside", block)
 }
@@ -872,6 +873,7 @@ mod mod_spawn_rule_tests {
     const AIR: BlockStateId = BlockStateId(0);
     const GRASS: BlockStateId = BlockStateId(1);
     const STONE: BlockStateId = BlockStateId(2);
+    const TORCH: BlockStateId = BlockStateId(3);
 
     fn state(name: &str, full: bool) -> StateFacts {
         let sound: Arc<str> = Arc::from("");
@@ -940,6 +942,7 @@ mod mod_spawn_rule_tests {
                     state("minecraft:air", false),
                     state("minecraft:grass_block", true),
                     state("minecraft:stone", true),
+                    state("minecraft:redstone_torch", false),
                 ],
                 air: AIR,
                 woods: Default::default(),
@@ -975,6 +978,7 @@ mod mod_spawn_rule_tests {
     impl SpawnLevel for Flat {
         fn state(&self, x: i32, y: i32, _: i32) -> BlockStateId {
             match (x, y) {
+                (9, _) => TORCH,
                 (5, ..=1) => STONE,
                 (_, 0) => GRASS,
                 _ => AIR,
@@ -987,7 +991,10 @@ mod mod_spawn_rule_tests {
             &self.data
         }
         fn block_tag(&self, tag: &str, block: &str) -> bool {
-            tag == "test:ghoul_ground" && block == "minecraft:grass_block"
+            (tag == "test:ghoul_ground" && block == "minecraft:grass_block")
+                // The torch is in the fire tag so a fire-immune species reaches
+                // the slow path's last checks (see the signal-source test).
+                || (tag == "minecraft:fire" && block == "minecraft:redstone_torch")
         }
         fn biome_tag(&self, tag: &str, _: i32, _: i32, _: i32) -> bool {
             self.biome_tags.contains(&tag)
@@ -1132,5 +1139,19 @@ mod mod_spawn_rule_tests {
             level.data.heightmap("ruby:undeclared"),
             "MOTION_BLOCKING_NO_LEAVES"
         );
+    }
+
+    /// `NaturalSpawner.isValidEmptySpawnBlock` also rejects a signal source.
+    /// The torch cell carries the export's encoding (the signal bit set, the
+    /// zombie's empty-spawn bit clear) and, in this fixture, the fire tag, so
+    /// the slow path reaches its last checks for a fire-immune blaze: only
+    /// the signal-source conjunct refuses it. Plain air is accepted.
+    #[test]
+    fn a_lit_torch_cell_is_not_an_empty_spawn_but_air_is() {
+        let mut level = Flat::new(&[]);
+        let torch = &mut level.data.states[TORCH.0 as usize];
+        torch.flags = (torch.flags & !data::VALID_EMPTY_SPAWN) | data::SIGNAL_SOURCE;
+        assert!(!is_valid_empty_spawn(Species::Blaze, &level, 9, 2, 0));
+        assert!(is_valid_empty_spawn(Species::Blaze, &level, 0, 2, 0));
     }
 }
