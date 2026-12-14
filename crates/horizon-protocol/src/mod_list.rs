@@ -81,6 +81,10 @@ pub fn decode(data: &[u8]) -> Result<Vec<Entry>> {
         .map(|_| {
             let id = r.string(MAX_TEXT)?;
             let version = r.string(MAX_TEXT)?;
+            // These end up in the server's log: a line break would make lines of its own.
+            if id.chars().chain(version.chars()).any(char::is_control) {
+                return Err(Error::new("mod list: control character"));
+            }
             if id.is_empty() || version.is_empty() || !ids.insert(id.clone()) {
                 return Err(Error::new("mod list: empty identity or duplicate id"));
             }
@@ -155,6 +159,19 @@ mod tests {
             version: version.into(),
             side,
         }
+    }
+
+    #[test]
+    fn a_line_break_in_a_mod_list_is_refused() {
+        let forged = "x\n[12:00:00] [Server thread/INFO]: Stopping server";
+        for (id, version) in [
+            (forged, "1.0"),
+            ("ruby", "1.0\r\nop Kim"),
+            ("ruby", "1\u{7}"),
+        ] {
+            assert!(decode(&encode(&[entry(id, version, Side::Both)])).is_err());
+        }
+        assert!(decode(&encode(&[entry("ruby", "1.0-β", Side::Both)])).is_ok());
     }
 
     #[test]
