@@ -36,7 +36,13 @@ fn resolve(display: &Value, items: &Items) -> Option<Vec<ItemStack>> {
                 .filter(|stack| stack.carries_component(items.get(&stack.item), component))
                 .collect()
         }
-        "minecraft:dyed" => resolve(display.get("target")?, items)?,
+        "minecraft:dyed" => {
+            let targets = resolve(display.get("target")?, items)?;
+            let dyes = resolve(display.get("dye")?, items)?;
+            crate::recipe_book::dyed_preview_stacks(&targets, &dyes, |id| {
+                items.get(id).and_then(|info| info.dye.as_deref())
+            })
+        }
         "minecraft:smithing_trim" => resolve(display.get("base")?, items)?,
         "minecraft:with_remainder" => resolve(display.get("input")?, items)?,
         _ => return None,

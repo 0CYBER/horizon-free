@@ -46,13 +46,16 @@ impl Game<'_> {
                         .map(str::to_owned)
                 };
                 let tag = |name: &str| items.item_tag_order.get(name).cloned().unwrap_or_default();
+                let dye = |id: &str| items.get(id).and_then(|i| i.dye.as_deref());
+                let stack =
+                    |sent: &horizon_protocol::item::Stack| self.to_stack(&Some(sent.clone()));
                 let names = horizon_client::recipe_book::PacketNames {
                     item: &item,
                     category: &|_| None,
                     tag: &tag,
+                    dye: Some(&dye),
+                    stack: Some(&stack),
                 };
-                let stack =
-                    |sent: &horizon_protocol::item::Stack| self.to_stack(&Some(sent.clone()));
                 properties.stonecutting_table(&r.registries, &names, &stack)
             }
             _ => None,

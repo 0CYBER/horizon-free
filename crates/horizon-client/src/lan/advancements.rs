@@ -2065,25 +2065,20 @@ mod tests {
             }
         }
         assert!(sent.len() > 1000, "{} entries sent", sent.len());
-        let item = |id: i32| {
+        let by_id = |reg: &str, id: i32| {
             sync.builtin
-                .get("minecraft:item")
+                .get(reg)
                 .and_then(|i| i.name(id))
                 .map(str::to_owned)
         };
-        let category = |id: i32| {
-            sync.builtin
-                .get("minecraft:recipe_book_category")
-                .and_then(|i| i.name(id))
-                .map(str::to_owned)
-        };
-        let tag = |name: &str| items.item_tag_order.get(name).cloned().unwrap_or_default();
         book.use_server_entries(
             &sent,
             &PacketNames {
-                item: &item,
-                category: &category,
-                tag: &tag,
+                item: &|id| by_id("minecraft:item", id),
+                category: &|id| by_id("minecraft:recipe_book_category", id),
+                tag: &|name| items.item_tag_order.get(name).cloned().unwrap_or_default(),
+                dye: Some(&|id| items.get(id).and_then(|i| i.dye.as_deref())),
+                stack: None,
             },
         );
         let after: Vec<(String, i32, Option<String>)> = book

@@ -342,6 +342,8 @@ pub fn remote_stonecutting(
         item: &name,
         category: &|_| None,
         tag: &tag,
+        dye: None,
+        stack: None,
     };
     let sent: Vec<_> = choices
         .iter()

@@ -577,6 +577,8 @@ fn tab_after(packet: &RecipeBookAdd, category: Category) -> Vec<String> {
             item: &item_name,
             category: &category_name,
             tag: &tags,
+            dye: None,
+            stack: None,
         },
     );
     let mut client = ClientBook::default();
@@ -622,6 +624,8 @@ fn names<'a>(tags: &'a dyn Fn(&str) -> Vec<String>) -> PacketNames<'a> {
         item: &item_name,
         category: &category_name,
         tag: tags,
+        dye: None,
+        stack: None,
     }
 }
 #[test]
@@ -864,6 +868,8 @@ fn an_entry_of_a_category_this_client_lacks_changes_nothing() {
             item: &item_name,
             category: &no_category,
             tag: &tags,
+            dye: None,
+            stack: None,
         },
     );
     assert_eq!(book.entries.len(), 3);
@@ -1164,5 +1170,157 @@ fn an_undecodable_stonecutter_result_shows_its_item() {
     assert_eq!(
         (&*table[0].result.item, table[0].result.count),
         ("minecraft:stick", 3)
+    );
+}
+
+#[test]
+fn dyed_slot_display_colours_preview_from_effective_dye_component() {
+    use horizon_protocol::item::Stack;
+    let item = |id: i32| match id {
+        0 => Some("minecraft:leather_helmet".to_owned()),
+        1 => Some("test:crimson_pigment".to_owned()),
+        2 => Some("minecraft:stick".to_owned()),
+        3 => Some("minecraft:red_dye".to_owned()),
+        _ => None,
+    };
+    let dye = |id: &str| match id {
+        "test:crimson_pigment" | "minecraft:red_dye" => Some("red"),
+        _ => None,
+    };
+    // Stack 10: stick patched with minecraft:dye = "blue";
+    // Stack 11: red_dye with !minecraft:dye removal patch.
+    let stack = |sent: &Stack| match sent.item {
+        10 => {
+            let mut s = ItemStack::new("minecraft:stick", 1);
+            s.data_mut()
+                .set_other("minecraft:dye", Some(Tag::String("blue".into())));
+            Some(s)
+        }
+        11 => {
+            let mut s = ItemStack::new("minecraft:red_dye", 1);
+            s.data_mut()
+                .set_other("!minecraft:dye", Some(Tag::Compound(Default::default())));
+            Some(s)
+        }
+        _ => None,
+    };
+    let tags = |_: &str| Vec::new();
+    let packet_names = PacketNames {
+        item: &item,
+        category: &category_name,
+        tag: &tags,
+        dye: Some(&dye),
+        stack: Some(&stack),
+    };
+    let dye_display = SlotDisplay::Composite(vec![
+        SlotDisplay::Item(1),                      // unusually named dye -> red
+        SlotDisplay::ItemStack(Stack::new(10, 1)), // patched dye -> blue
+        SlotDisplay::ItemStack(Stack::new(11, 1)), // removed dye -> white
+        SlotDisplay::Item(2),                      // no dye component -> white
+    ]);
+    let entry = RecipeBookEntry {
+        id: 42,
+        display: RecipeDisplay::Shapeless {
+            ingredients: vec![SlotDisplay::Item(0), dye_display.clone()],
+            result: SlotDisplay::Dyed {
+                dye: Box::new(dye_display),
+                target: Box::new(SlotDisplay::Item(0)),
+            },
+            station: SlotDisplay::Item(0),
+        },
+        group: 0,
+        category: 1,
+        requirements: None,
+        flags: 0,
+    };
+    let FromPacket::Shown(shown, _) = entry_from_packet(&entry, &packet_names) else {
+        panic!("expected dyed entry to be shown");
+    };
+    let colors: Vec<Option<i32>> = shown
+        .results()
+        .iter()
+        .map(|s| s.data().and_then(|d| d.dyed_color))
+        .collect();
+    assert_eq!(
+        colors,
+        vec![
+            Some(0xB02E26), // red (from default component on unusually named item)
+            Some(0x3C44AA), // blue (from minecraft:dye patch)
+            Some(0xF9FFFE), // white (!minecraft:dye removal patch)
+            Some(0xF9FFFE), // white (absent minecraft:dye component)
+        ]
+    );
+}
+
+#[test]
+fn special_dye_book_display_reads_effective_dye_component() {
+    use crate::crafting::{Special, Template};
+    use crate::items::ItemInfo;
+
+    let mut items = Items::empty();
+    let infos = std::sync::Arc::make_mut(&mut items.items);
+    infos.insert(
+        "test:crimson_pigment".into(),
+        ItemInfo {
+            dye: Some("red".into()),
+            ..ItemInfo::default()
+        },
+    );
+    infos.insert(
+        "minecraft:red_dye".into(),
+        ItemInfo {
+            dye: Some("red".into()),
+            ..ItemInfo::default()
+        },
+    );
+
+    let mut patched_blue = ItemStack::new("minecraft:stick", 1);
+    patched_blue
+        .data_mut()
+        .set_other("minecraft:dye", Some(Tag::String("blue".into())));
+    let mut removed_dye = ItemStack::new("minecraft:red_dye", 1);
+    removed_dye
+        .data_mut()
+        .set_other("!minecraft:dye", Some(Tag::Compound(Default::default())));
+
+    let mut dye_ingredient = Ingredient::of(vec![
+        "test:crimson_pigment".into(),
+        "minecraft:stick".into(),
+        "minecraft:red_dye".into(),
+        "minecraft:feather".into(),
+    ]);
+    dye_ingredient.shown = Some(vec![
+        ItemStack::new("test:crimson_pigment", 1),
+        patched_blue,
+        removed_dye,
+        ItemStack::new("minecraft:feather", 1),
+    ]);
+
+    let special = Special::Dye {
+        target: Ingredient::of(vec!["minecraft:leather_helmet".into()]),
+        dye: dye_ingredient,
+        result: Template {
+            item: Some("minecraft:leather_helmet".into()),
+            count: 1,
+            damage: 0,
+            extra: None,
+            components: None,
+        },
+    };
+    let displays = special.book_displays(&items);
+    assert_eq!(displays.len(), 1);
+    let colors: Vec<Option<i32>> = displays[0]
+        .variants
+        .iter()
+        .map(|s| s.data().and_then(|d| d.dyed_color))
+        .collect();
+    assert_eq!(
+        colors,
+        vec![
+            Some(0xB02E26), // red (unusually named dye item)
+            Some(0x3C44AA), // blue (minecraft:dye patch)
+            Some(0xF9FFFE), // white (!minecraft:dye removal patch)
+            Some(0xF9FFFE), // white (no minecraft:dye component)
+        ]
     );
 }

@@ -392,7 +392,7 @@ impl Book {
                 // Custom recipes are never learnable; the others show one
                 // display per material count (TransmuteRecipe.display).
                 Recipe::Special(special) => {
-                    for shown in special.book_displays() {
+                    for shown in special.book_displays(items) {
                         entries.push(Entry {
                             id: crate::crafting::qualified(name),
                             display_id: -1,
@@ -720,12 +720,72 @@ impl ClientBook {
     }
 }
 
+/// `SlotDisplay.DyedSlotDemo`: resolves target × dye pairs (targets cycling
+/// fastest, up to 16 stacks), colouring each target from the dye stack's
+/// effective `minecraft:dye` component and defaulting to white when absent.
+pub(crate) fn dyed_preview_stacks<'a>(
+    targets: &[ItemStack],
+    dyes: &[ItemStack],
+    default_dye: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<ItemStack> {
+    if targets.is_empty() || dyes.is_empty() {
+        return Vec::new();
+    }
+    (0..targets.len().saturating_mul(dyes.len()))
+        .filter_map(|i| {
+            let target = &targets[i % targets.len()];
+            if target.count == 0 {
+                return None;
+            }
+            let mut stack = target.clone();
+            let dye = &dyes[i / targets.len()];
+            let color = crate::mobs::sheep_dye::dye_color(dye, default_dye(&dye.item)).unwrap_or(0)
+                as usize;
+            let current = stack.data().and_then(|d| d.dyed_color);
+            stack.data_mut().dyed_color = Some(crate::crafting::apply_dyes(current, &[color]));
+            Some(stack)
+        })
+        .take(16)
+        .collect()
+}
+
+/// Resolves a `crafting_dye` recipe's target and dye ingredients into preview stacks.
+pub(crate) fn dyed_recipe_preview(
+    target: &Ingredient,
+    dye: &Ingredient,
+    result: &crate::crafting::Template,
+    items: &Items,
+) -> Vec<ItemStack> {
+    let targets: Vec<ItemStack> = target.shown.clone().unwrap_or_else(|| {
+        target
+            .order
+            .iter()
+            .map(|id| {
+                let mut made = result.create();
+                made.item = std::sync::Arc::from(id.as_str());
+                made
+            })
+            .collect()
+    });
+    let dyes: Vec<ItemStack> = dye
+        .shown
+        .clone()
+        .unwrap_or_else(|| dye.order.iter().map(|id| ItemStack::new(id, 1)).collect());
+    dyed_preview_stacks(&targets, &dyes, |id| {
+        items.get(id).and_then(|info| info.dye.as_deref())
+    })
+}
+
 /// How a server's packet names things: an item by its registry id, a recipe
 /// book category by its id, and the items of a tag.
 pub struct PacketNames<'a> {
     pub item: &'a dyn Fn(i32) -> Option<String>,
     pub category: &'a dyn Fn(i32) -> Option<String>,
     pub tag: &'a dyn Fn(&str) -> Vec<String>,
+    /// Default `minecraft:dye` colour name of an item id, when known.
+    pub dye: Option<&'a dyn Fn(&str) -> Option<&'a str>>,
+    /// Decodes a `SlotDisplay::ItemStack` with its component patch, when known.
+    pub stack: Option<&'a dyn Fn(&horizon_protocol::item::Stack) -> Option<ItemStack>>,
 }
 impl PacketNames<'_> {
     fn holder_set(&self, set: &HolderSet) -> Vec<String> {
@@ -739,22 +799,37 @@ impl PacketNames<'_> {
         }
     }
     /// The stacks a slot display shows, in order (`SlotDisplay.resolveForStacks`):
-    /// what a display builds from a component or a dye is not reproduced, it
-    /// shows its source.
+    /// dyed displays colour their targets from each dye stack's effective
+    /// `minecraft:dye` component; potion and trim displays show their source.
     fn stacks(&self, display: &SlotDisplay, out: &mut Vec<ItemStack>) {
         match display {
             SlotDisplay::Empty | SlotDisplay::AnyFuel => {}
             SlotDisplay::Item(id) => out.extend((self.item)(*id).map(|n| ItemStack::new(&n, 1))),
-            SlotDisplay::ItemStack(stack) => out.extend(
-                (self.item)(stack.item).map(|n| ItemStack::new(&n, stack.count.max(1) as u32)),
-            ),
+            SlotDisplay::ItemStack(stack) => {
+                if let Some(decoded) = self.stack.and_then(|decode| decode(stack)) {
+                    out.push(decoded);
+                } else {
+                    out.extend(
+                        (self.item)(stack.item)
+                            .map(|n| ItemStack::new(&n, stack.count.max(1) as u32)),
+                    );
+                }
+            }
             SlotDisplay::Tag(set) => {
                 out.extend(self.holder_set(set).iter().map(|n| ItemStack::new(n, 1)))
             }
             SlotDisplay::WithAnyPotion(source) | SlotDisplay::OnlyWithComponent(source, _) => {
                 self.stacks(source, out)
             }
-            SlotDisplay::Dyed { target, .. } => self.stacks(target, out),
+            SlotDisplay::Dyed { dye, target } => {
+                let mut targets = Vec::new();
+                let mut dyes = Vec::new();
+                self.stacks(target, &mut targets);
+                self.stacks(dye, &mut dyes);
+                out.extend(dyed_preview_stacks(&targets, &dyes, |id| {
+                    self.dye.and_then(|f| f(id))
+                }));
+            }
             SlotDisplay::SmithingTrim { base, .. } => self.stacks(base, out),
             SlotDisplay::WithRemainder { input, .. } => self.stacks(input, out),
             SlotDisplay::Composite(list) => list.iter().for_each(|d| self.stacks(d, out)),
