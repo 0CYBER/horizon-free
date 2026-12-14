@@ -808,40 +808,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
         .collect::<io::Result<Vec<_>>>()?;
 
     // Fluid tags.
-    let mut fluid_definitions = TagDefinitions::default();
-    let fluid_dir = root.join("data/minecraft/tags/fluid");
-    for entry in fs::read_dir(&fluid_dir)? {
-        let path = entry?.path();
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        fluid_definitions
-            .apply_json(
-                &format!("minecraft:{stem}"),
-                "vanilla",
-                &fs::read_to_string(&path)?,
-            )
-            .map_err(|e| invalid(e.to_string()))?;
-    }
-    let fluid_built = fluid_definitions
-        .build(|name, _| FluidKind::from_name(name).and_then(FluidKind::vanilla_index))
-        .map_err(|e| invalid(e.to_string()))?;
-    let fluid_mask = |name: &str| -> u8 {
-        fluid_built
-            .tags
-            .get(name)
-            .into_iter()
-            .flatten()
-            .fold(0, |mask, kind| mask | 1 << kind)
-    };
-    let fluid_tags = FluidTags {
-        water: fluid_mask("minecraft:water"),
-        lava: fluid_mask("minecraft:lava"),
-        supports_frogspawn: fluid_mask("minecraft:supports_frogspawn"),
-        supports_lily_pad: fluid_mask("minecraft:supports_lily_pad"),
-        supports_sugar_cane_adjacently: fluid_mask("minecraft:supports_sugar_cane_adjacently"),
-        bubble_column_can_occupy: fluid_mask("minecraft:bubble_column_can_occupy"),
-    };
+    let fluid_tags = load_fluid_tags(root)?;
 
     // Item tags, read like the fluid ones from the prepared data (nested tag
     // files included). A root without them (synthetic fixtures) leaves every
@@ -1219,6 +1186,26 @@ fn build_with_gameplay<G: GameplayStateSource>(
     })
 }
 
+fn load_fluid_tags(root: &Path) -> io::Result<FluidTags> {
+    let resolved = crate::tag_layers::load(root, "fluid", |_| true)?;
+    let fluid_mask = |name: &str| -> u8 {
+        resolved
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter_map(|fluid| FluidKind::from_name(fluid).and_then(FluidKind::vanilla_index))
+            .fold(0, |mask, kind| mask | 1 << kind)
+    };
+    Ok(FluidTags {
+        water: fluid_mask("minecraft:water"),
+        lava: fluid_mask("minecraft:lava"),
+        supports_frogspawn: fluid_mask("minecraft:supports_frogspawn"),
+        supports_lily_pad: fluid_mask("minecraft:supports_lily_pad"),
+        supports_sugar_cane_adjacently: fluid_mask("minecraft:supports_sugar_cane_adjacently"),
+        bubble_column_can_occupy: fluid_mask("minecraft:bubble_column_can_occupy"),
+    })
+}
+
 pub(super) fn potted_by_content(
     blocks: &[BlockData],
     table: &StateTable,
@@ -1302,5 +1289,101 @@ impl GameplayStateSource for Value {
             .and_then(|s| s.get("id"))
             .and_then(Value::as_str)
             .unwrap_or("")
+    }
+}
+
+#[cfg(test)]
+mod fluid_tag_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
+
+    #[test]
+    fn gameplay_fluid_tags_read_every_namespace_nested_paths_and_skip_malformed_files() {
+        let root = std::env::temp_dir().join(format!(
+            "horizon-gameplay-fluid-tags-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data/minecraft/tags/fluid/nested")).unwrap();
+        fs::create_dir_all(root.join("data/minecraft/tags/fluid/empty_subdir")).unwrap();
+        fs::create_dir_all(root.join("data/c/tags/fluid")).unwrap();
+        fs::create_dir_all(root.join("data/mymod/tags/fluid/deep")).unwrap();
+
+        fs::write(
+            root.join("data/minecraft/tags/fluid/water.json"),
+            r##"{"values":["#c:water","#minecraft:nested/extra"]}"##,
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/minecraft/tags/fluid/nested/extra.json"),
+            r#"{"values":["minecraft:flowing_water"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/c/tags/fluid/water.json"),
+            r##"{"values":["#mymod:deep/cool"]}"##,
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/mymod/tags/fluid/deep/cool.json"),
+            r#"{"values":["minecraft:water","mymod:custom_fluid"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/minecraft/tags/fluid/lava.json"),
+            r#"{"values":["minecraft:lava","minecraft:flowing_lava"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/minecraft/tags/fluid/supports_lily_pad.json"),
+            r##"{"values":["#c:water"]}"##,
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/minecraft/tags/fluid/broken.json"),
+            "{not valid json",
+        )
+        .unwrap();
+
+        let tags = load_fluid_tags(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
+
+        // Vanilla FluidKind bit positions: FlowingWater = 1, Water = 2, FlowingLava = 3, Lava = 4.
+        assert_eq!(tags.water, (1 << 1) | (1 << 2));
+        assert_eq!(tags.lava, (1 << 3) | (1 << 4));
+        assert_eq!(tags.supports_lily_pad, 1 << 2);
+        assert_eq!(tags.supports_frogspawn, 0);
+    }
+
+    #[test]
+    fn cache_source_paths_include_fluid_tags_from_all_namespaces_and_nested_folders() {
+        let root = std::env::temp_dir().join(format!(
+            "horizon-cache-fluid-paths-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data/minecraft/tags/fluid/nested")).unwrap();
+        fs::create_dir_all(root.join("data/c/tags/fluid")).unwrap();
+        fs::create_dir_all(root.join("data/mymod/tags/fluid/deep")).unwrap();
+        let vanilla = root.join("data/minecraft/tags/fluid/water.json");
+        let nested = root.join("data/minecraft/tags/fluid/nested/extra.json");
+        let convention = root.join("data/c/tags/fluid/water.json");
+        let mod_deep = root.join("data/mymod/tags/fluid/deep/cool.json");
+        for path in [&vanilla, &nested, &convention, &mod_deep] {
+            fs::write(path, "{}").unwrap();
+        }
+        let paths = super::cache::source_paths(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        for expected in [&vanilla, &nested, &convention, &mod_deep] {
+            assert!(paths.contains(expected), "missing {}", expected.display());
+        }
+        assert!(
+            !paths.contains(&root.join("data/minecraft/tags/fluid/nested")),
+            "directories must not be hashed as source files"
+        );
     }
 }

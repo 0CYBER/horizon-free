@@ -4,7 +4,12 @@
 //! `replace` file drops what the lower files gave, removals included. The
 //! readers that resolve tags from JSON build each tag from these layers.
 use serde_json::Value;
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+};
 
 mod resolve;
 
@@ -150,6 +155,73 @@ impl TagLayers {
         }
         ordered.into_iter().flatten().collect()
     }
+}
+
+/// Every loose `.json` tag file of `kind` across every namespace under
+/// `root/data/<ns>/tags/<kind>` (including nested paths), in sorted path order.
+pub fn paths(root: &Path, kind: &str) -> io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    let data_dir = root.join("data");
+    if data_dir.is_dir() {
+        for namespace in crate::json_folder::namespaces(&data_dir) {
+            let dir = data_dir.join(namespace).join("tags").join(kind);
+            if dir.is_dir() {
+                out.extend(
+                    crate::json_folder::list(&dir)?
+                        .into_iter()
+                        .map(|(_, path)| path),
+                );
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Load and resolve every tag file of `kind` (`"fluid"`, `"block"`, ...) across
+/// every namespace under `root/data/<ns>/tags/<kind>`, including nested paths
+/// and prepared `horizon-data.bin` entries. Unreadable or malformed tag files
+/// are logged and skipped instead of aborting the load (`TagLoader.load`).
+pub fn load(
+    root: &Path,
+    kind: &str,
+    known: impl Fn(&str) -> bool,
+) -> io::Result<HashMap<String, Vec<String>>> {
+    let mut raw: HashMap<String, TagLayers> = HashMap::new();
+    for namespace in crate::json_folder::namespaces(&root.join("data")) {
+        let dir = root.join("data").join(&namespace).join("tags").join(kind);
+        let folder = match crate::json_folder::read(&dir) {
+            Ok(folder) => folder,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        for file in &folder.files {
+            let bytes = match file.bytes() {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    log::warn!(
+                        "Horizon: skipping unreadable {kind} tag {namespace}:{}: {e}",
+                        file.name
+                    );
+                    continue;
+                }
+            };
+            let v: Value = match serde_json::from_slice(bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    log::warn!(
+                        "Horizon: skipping malformed {kind} tag {namespace}:{}: {e}",
+                        file.name
+                    );
+                    continue;
+                }
+            };
+            raw.entry(format!("{namespace}:{}", file.name))
+                .or_default()
+                .push(&v);
+        }
+    }
+    Ok(TagLayers::resolve_all(raw, known))
 }
 
 #[cfg(test)]
