@@ -1,0 +1,3 @@
+ids = ["type:EntityTypeDimensions", "method:prelude::ItemsHost::entity_type_dimensions"]
+why = "Additive host method entity_type_dimensions(entity_type) -> Option<EntityTypeDimensions> lets mods read an entity type's registered width, height, and eye height (EntityType.getDimensions()) on both sides without spawning an entity. This is getDimensions() without EntityType.spawnDimensionsScale; mods computing EntityType.getSpawnAABB apply spawnDimensionsScale * width / 2 on x/z and spawnDimensionsScale * height on y (4.0 for slime and magma cube, 2.0 for sulfur cube, 1.0 otherwise)."
+migrate = "Nothing to change: additive."

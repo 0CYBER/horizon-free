@@ -1,0 +1,2 @@
+# Reading registered entity-type dimensions through ItemsHost uses prepared resources.
+horizon-client game::native_item_places::tests::entity_type_dimensions_read_the_registered_size_without_spawning lib daily resources

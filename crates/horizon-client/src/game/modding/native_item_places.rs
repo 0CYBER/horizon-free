@@ -155,6 +155,19 @@ impl Game<'_> {
         let tag = horizon_client::command::args::normalize(tag);
         self.res.mob_data().entity_has(&tag, entity_type)
     }
+    /// `EntityType.getDimensions()`: the type's registered width, height, and eye height from
+    /// `entity-types.json`, before any live-entity modifiers.
+    pub(super) fn entity_type_dimensions(
+        &self,
+        entity_type: &str,
+    ) -> Option<mod_api::EntityTypeDimensions> {
+        let id = horizon_client::command::args::normalized(entity_type);
+        let [width, height, eye_height] =
+            super::entity_type_rows::entity_type_rows(&self.options.resources).dimensions(&id)?;
+        Some(mod_api::EntityTypeDimensions::new(
+            width, height, eye_height,
+        ))
+    }
     /// The stack at a player's or an item entity's place; none for an empty one, a player who
     /// isn't here or is dead, an item entity not in the level in place, any other place
     /// (`ItemPlace::stack` reads those), and on a client.
@@ -2800,6 +2813,29 @@ pub(super) mod tests {
             assert_eq!(held[0], Some(ItemStack::new("minecraft:bucket", 15)));
             let water = Some(ItemStack::new("minecraft:water_bucket", 1));
             assert!(held.contains(&water));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn entity_type_dimensions_read_the_registered_size_without_spawning() {
+        use mod_api::{EntityTypeDimensions, prelude::ItemsHost};
+        with_game(|game| {
+            assert!(game.mobs.is_empty());
+            let zombie = EntityTypeDimensions::new(0.6, 1.95, 1.74);
+            assert_eq!(
+                game.entity_type_dimensions("minecraft:zombie"),
+                Some(zombie)
+            );
+            assert_eq!(game.entity_type_dimensions("zombie"), Some(zombie));
+            let host: &dyn ItemsHost = game;
+            assert_eq!(
+                host.entity_type_dimensions("minecraft:cow"),
+                Some(EntityTypeDimensions::new(0.9, 1.4, 1.3))
+            );
+            assert_eq!(host.entity_type_dimensions("minecraft:no_such_mob"), None);
+            assert_eq!(host.entity_type_dimensions("nope:ghost"), None);
+            assert!(game.mobs.is_empty());
         });
     }
 }
