@@ -129,13 +129,15 @@ pub mod wither;
 pub mod wolf;
 
 #[cfg(test)]
+mod effect_tick_tests;
+#[cfg(test)]
 mod invisible_follow_tests;
 mod world;
 pub use world::{TargetInfo, VisualShape, single_player_pos, visual_clip, visual_shape};
 pub mod dragon_contacts;
 pub mod zombie_villager;
 /// A mob's stored active effect with its registry index resolved once at creation.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct StoredEffect {
     pub id: &'static str,
     pub duration: i32,
@@ -143,6 +145,17 @@ pub struct StoredEffect {
     pub registry_index: Option<usize>,
     /// `MobEffectInstance.showIcon`, kept apart from the particle flag: the saved `show_icon`.
     pub show_icon: bool,
+    /// Temporary slot stamp used during `tick_effects` to track this entry across callbacks.
+    pub(crate) pass_slot: Option<usize>,
+}
+impl PartialEq for StoredEffect {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.duration == other.duration
+            && self.amplifier == other.amplifier
+            && self.registry_index == other.registry_index
+            && self.show_icon == other.show_icon
+    }
 }
 impl StoredEffect {
     /// `new MobEffectInstance(effect, duration, amplifier)`: its icon shows.
@@ -153,6 +166,7 @@ impl StoredEffect {
             amplifier,
             registry_index: horizon_client_core::potions::effect(id).map(|def| def.index),
             show_icon: true,
+            pass_slot: None,
         }
     }
     /// Copy a registered instance after an update or hidden-effect promotion, without resolving again.
@@ -163,6 +177,7 @@ impl StoredEffect {
             amplifier: instance.amplifier,
             registry_index: instance.registry_index,
             show_icon: instance.show_icon,
+            pass_slot: None,
         }
     }
 }
@@ -1711,6 +1726,10 @@ pub struct Mob {
     pub invisible: bool,
     /// Effects changed and need a shared flag update on the next tick.
     pub effects_dirty: bool,
+    /// Monotonic counter bumped on structural edits to `extra.effects` (add,
+    /// remove, retain, load, hidden-chain promotion), used by `tick_effects` to
+    /// stop the pass after a structural edit during a tick callback.
+    pub(crate) effects_revision: u64,
     pub random: EntityRandom,
     pub ai: Box<ai::Ai>,
     pub extra: Extra,
@@ -4102,6 +4121,7 @@ impl Mob {
             name_visible: false,
             invisible: false,
             effects_dirty: true,
+            effects_revision: 0,
             anim: anim::AnimState::default(),
             rider: None,
             outbox: Vec::new(),
@@ -4905,6 +4925,9 @@ impl Mob {
     pub fn is_invisible(&self) -> bool {
         self.invisible
     }
+    pub(crate) fn bump_effects_revision(&mut self) {
+        self.effects_revision = self.effects_revision.wrapping_add(1);
+    }
     /// Removes effects and schedules the effect-status update when needed.
     pub fn retain_effects(&mut self, mut keep: impl FnMut(&StoredEffect) -> bool) -> bool {
         let before = self.extra.effects.len();
@@ -4923,6 +4946,7 @@ impl Mob {
         }
         let changed = self.extra.effects.len() != before;
         if changed {
+            self.bump_effects_revision();
             let effects = &self.extra.effects;
             self.extra
                 .effect_chains
@@ -4944,6 +4968,7 @@ impl Mob {
     pub fn load_effect(&mut self, effect: StoredEffect) {
         self.extra.effects.retain(|e| e.id != effect.id);
         self.extra.effects.push(effect);
+        self.bump_effects_revision();
         self.effects_dirty = true;
     }
     /// `LivingEntity.addEffect` of a `MobEffectInstance` with its flags: the effect as
@@ -5002,11 +5027,14 @@ impl Mob {
             self.extra.effect_chains.push(*hidden);
         }
         if let Some(i) = index {
+            let pass_slot = self.extra.effects[i].pass_slot;
             self.extra.effects[i] = StoredEffect::from_instance(effect, &active);
+            self.extra.effects[i].pass_slot = pass_slot;
         } else {
             self.extra
                 .effects
                 .push(StoredEffect::from_instance(effect, &active));
+            self.bump_effects_revision();
         }
         self.extra.ambient_effects.retain(|h| *h != effect);
         if active.ambient {
@@ -5139,8 +5167,12 @@ impl Mob {
             ConsumeEffect::ClearAllEffects => {
                 let had_absorption = self.has_effect("minecraft:absorption");
                 let had_boost = self.has_effect("minecraft:health_boost");
+                let had_effects = !self.extra.effects.is_empty();
                 self.extra.effect_chains.clear();
                 self.extra.effects.clear();
+                if had_effects {
+                    self.bump_effects_revision();
+                }
                 if had_absorption {
                     self.absorption = self.absorption.min(armor::max_absorption(self));
                 }
@@ -5151,11 +5183,15 @@ impl Mob {
             ConsumeEffect::RemoveEffects(ids) => {
                 let had_absorption = self.has_effect("minecraft:absorption");
                 let had_boost = self.has_effect("minecraft:health_boost");
+                let before = self.extra.effects.len();
                 self.extra.effects.retain(|e| {
                     let held = e.id.trim_start_matches("minecraft:");
                     !ids.iter()
                         .any(|id| id.trim_start_matches("minecraft:") == held)
                 });
+                if self.extra.effects.len() != before {
+                    self.bump_effects_revision();
+                }
                 self.extra
                     .effect_chains
                     .retain(|h| self.extra.effects.iter().any(|e| e.id == h.id));

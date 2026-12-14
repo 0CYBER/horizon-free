@@ -1778,7 +1778,9 @@ fn apply_entity_write(
                     amplifier: i32::from(amplifier),
                     registry_index: None,
                     show_icon: true,
+                    pass_slot: None,
                 });
+                m.bump_effects_revision();
             }
         }
     }
@@ -4276,8 +4278,14 @@ pub(crate) fn tick_effects(
     // still in place: the damage a Poison or Wither tick deals reads the
     // list it finds (Resistance softens the hit, Infested spawns silverfish,
     // a totem adds its effects to it). An effect a tick appends ticks from
-    // the next tick on.
+    // the next tick on, and any structural edit during a tick callback stops
+    // the rest of the pass after the current entry counts down (matching
+    // Java's ConcurrentModificationException catch).
     let first = m.extra.effects.len();
+    for (slot, entry) in m.extra.effects.iter_mut().enumerate() {
+        entry.pass_slot = Some(slot);
+    }
+    let mut revision = m.effects_revision;
     let old_max_absorption = super::armor::max_absorption(m);
     let old_boost_amp = m
         .extra
@@ -4285,22 +4293,28 @@ pub(crate) fn tick_effects(
         .iter()
         .find(|e| e.id == "minecraft:health_boost")
         .map(|e| e.amplifier);
-    let mut i = 0;
-    while i < m.extra.effects.len() && i < first {
-        let (effect, amp) = (m.extra.effects[i].id, m.extra.effects[i].amplifier);
+    for slot in 0..first {
+        let Some(pos) = m
+            .extra
+            .effects
+            .iter()
+            .position(|e| e.pass_slot == Some(slot))
+        else {
+            continue;
+        };
+        let (effect, amp) = (m.extra.effects[pos].id, m.extra.effects[pos].amplifier);
         // MobEffectInstance.tickServer: an infinite (-1) effect times its
         // ticks by the mob's tickCount and never counts down.
-        let infinite = m.extra.effects[i].duration == -1;
+        let infinite = m.extra.effects[pos].duration == -1;
         // MobEffectInstance.tickServer: hasRemainingDuration is false at 0, so the
         // instance ticks nothing; LivingEntity.tickEffects drops it below.
-        if !infinite && m.extra.effects[i].duration == 0 {
-            i += 1;
+        if !infinite && m.extra.effects[pos].duration == 0 {
             continue;
         }
         let count = if infinite {
             m.age as i32
         } else {
-            m.extra.effects[i].duration
+            m.extra.effects[pos].duration
         };
         let interval = |base: i32| base.wrapping_shr(amp as u32).max(1);
         // A refused mod effect is left at 0 ticks for the retain below.
@@ -4345,12 +4359,11 @@ pub(crate) fn tick_effects(
             }
             id if horizon_client_core::potions::is_mod_effect(id) => {
                 // tickServer: one with no ticks left goes unasked.
-                if !infinite && m.extra.effects[i].duration <= 0 {
-                    i += 1;
+                if !infinite && m.extra.effects[pos].duration <= 0 {
                     continue;
                 }
                 if let Some(mods) = mods
-                    && let Some(index) = m.extra.effects[i].registry_index
+                    && let Some(index) = m.extra.effects[pos].registry_index
                 {
                     // Removed before it counts down.
                     expired = !mods.tick_mod_effect(level, index, m, count, amp);
@@ -4359,26 +4372,37 @@ pub(crate) fn tick_effects(
             }
             _ => {}
         }
-        if m.extra.effects.get(i).is_some_and(|e| e.id == effect) {
+        let structural_edit = m.effects_revision != revision;
+        if let Some(pos) = m
+            .extra
+            .effects
+            .iter()
+            .position(|e| e.pass_slot == Some(slot))
+        {
             if !expired {
                 if let Some(hidden) = m.extra.effect_chains.iter_mut().find(|e| e.id == effect) {
                     hidden.tick_down();
                 }
-                if !infinite {
-                    m.extra.effects[i].duration -= 1;
+                if m.extra.effects[pos].duration != -1 {
+                    m.extra.effects[pos].duration -= 1;
                 }
             } else {
-                m.extra.effects[i].duration = 0;
+                m.extra.effects[pos].duration = 0;
             }
             if !expired
-                && m.extra.effects[i].duration == 0
+                && m.extra.effects[pos].duration == 0
                 && let Some(chain) = m.extra.effect_chains.iter().position(|e| e.id == effect)
             {
                 let mut hidden = m.extra.effect_chains.remove(chain);
                 if effect == "minecraft:absorption" {
                     m.absorption = m.absorption.min(4.0 * (hidden.amplifier + 1) as f32);
                 }
-                m.extra.effects[i] = super::StoredEffect::from_instance(effect, &hidden);
+                m.extra.effects[pos] = super::StoredEffect::from_instance(effect, &hidden);
+                m.extra.effects[pos].pass_slot = Some(slot);
+                m.bump_effects_revision();
+                if !structural_edit {
+                    revision = m.effects_revision;
+                }
                 if effect == "minecraft:health_boost" {
                     super::finalize::health_boost_changed(m);
                 }
@@ -4395,16 +4419,18 @@ pub(crate) fn tick_effects(
                 }
                 m.effects_dirty = true;
             }
+            // LivingEntity.tickEffects refreshes a surviving effect every 600 ticks.
+            let current = &m.extra.effects[pos];
+            if current.duration > 0 && current.duration % 600 == 0 {
+                m.effects_dirty = true;
+            }
         }
-        // LivingEntity.tickEffects refreshes a surviving effect every 600 ticks.
-        if m.extra
-            .effects
-            .get(i)
-            .is_some_and(|e| e.id == effect && e.duration > 0 && e.duration % 600 == 0)
-        {
-            m.effects_dirty = true;
+        if structural_edit {
+            break;
         }
-        i += 1;
+    }
+    for entry in &mut m.extra.effects {
+        entry.pass_slot = None;
     }
     let mob_id = m.id;
     m.retain_effects(|e| {

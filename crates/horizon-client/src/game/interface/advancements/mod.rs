@@ -3640,13 +3640,9 @@ mod tests {
         let speed_two = serde_json::json!({"minecraft:speed": {"amplifier": 2}});
         assert!(!matches(&game, 32300, speed_two.clone()));
         game.mobs[0].add_effect_with("minecraft:speed", -1, 2, false, false);
-        assert_eq!(
-            game.mobs[0].extra.effects,
-            vec![horizon_client::mobs::StoredEffect {
-                show_icon: false,
-                ..horizon_client::mobs::StoredEffect::new("minecraft:speed", -1, 2)
-            }]
-        );
+        let mut expected = horizon_client::mobs::StoredEffect::new("minecraft:speed", -1, 2);
+        expected.show_icon = false;
+        assert_eq!(game.mobs[0].extra.effects, vec![expected]);
         assert_eq!(
             game.entity_view_of(Target::Mob(32300)).effects,
             vec![adv::EffectView {
