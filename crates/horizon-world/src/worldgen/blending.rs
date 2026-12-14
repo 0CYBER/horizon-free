@@ -561,7 +561,9 @@ impl Blender {
             return noise;
         }
         let cell_x = block_x >> 2;
-        let cell_y = block_y.div_euclid(8);
+        // Java's `blockY / 8` rounds toward zero (Y = -4 is cell 0), unlike the
+        // floor division `getDensityColumn` uses.
+        let cell_y = block_y / 8;
         let cell_z = block_z >> 2;
         let fixed = self.blending_value(cell_x, cell_y, cell_z, BlendingData::density);
         if fixed != NO_VALUE {
@@ -1034,5 +1036,34 @@ mod tests {
         );
         assert_eq!(blender.blend_density(1, 2, 3, 0.25), 0.25);
         assert!(blender.blend_biome(1, 2, 3).is_none());
+    }
+
+    /// One old chunk at (0, 0) whose old generation starts at Y = 0, its border
+    /// columns not calculated.
+    struct OneOldChunk;
+    impl OldWorld for OneOldChunk {
+        fn is_old_chunk_around(&self, _: ChunkPos, _: i32) -> bool {
+            true
+        }
+        fn blending(&self, x: i32, z: i32) -> Option<Arc<BlendingData>> {
+            ((x, z) == (0, 0)).then(|| Arc::new(BlendingData::unpack(0, 16, None).unwrap()))
+        }
+        fn old_biomes(
+            &self,
+            _: i32,
+            _: i32,
+        ) -> Option<Arc<crate::worldgen::biome_chunk::BiomeChunk<BiomeId>>> {
+            None
+        }
+    }
+
+    #[test]
+    fn blend_density_truncates_the_cell_y_toward_zero() {
+        let blender = Blender::of(&OneOldChunk, ChunkPos::new(0, 0));
+        // Vanilla's cell -4 / 8 = 0 is the old area's lowest cell (`getMinY`,
+        // min section 0 * 2), whose density is fixed at 0.1.
+        assert_eq!(blender.blend_density(5, -4, 5, 0.7), 0.1);
+        // -8 / 8 = -1 is below it: no old value, so the noise stands.
+        assert_eq!(blender.blend_density(5, -8, 5, 0.7), 0.7);
     }
 }
