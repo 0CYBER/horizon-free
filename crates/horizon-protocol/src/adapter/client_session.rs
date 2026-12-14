@@ -769,13 +769,19 @@ impl ClientSession {
             None => payload,
         };
         // 1.21.1 has no entity_position_sync: the teleport it stands in for is sent under teleport_entity's id.
+        // It has no set_cursor_item or set_player_inventory either: its container_set_slot (window -1 and -2) did
+        // that.
         let synced = if self.version.at_most(ServerVersion::V1_21_1) {
-            step_1_21_1::entity_position_sync(state, id, payload)?
+            match step_1_21_1::entity_position_sync(state, id, payload)? {
+                Some(p) => Some((packet_ids::play::clientbound::TELEPORT_ENTITY, p)),
+                None => step_1_21_1::slot_sync(state, id, payload)?
+                    .map(|p| (packet_ids::play::clientbound::CONTAINER_SET_SLOT, p)),
+            }
         } else {
             None
         };
         let (id, payload) = match &synced {
-            Some(p) => (packet_ids::play::clientbound::TELEPORT_ENTITY, &p[..]),
+            Some((id, p)) => (*id, &p[..]),
             None => (id, payload),
         };
         // 26.2 has no swing_animation: its hands swing through animate (world.rs).
@@ -957,6 +963,15 @@ impl ClientSession {
             )
         {
             return Ok(None);
+        }
+        // 1.21.1 reads a cooldown's item as a registry id, where 1.21.2 sends the group's identifier.
+        if v.at_most(ServerVersion::V1_21_1)
+            && (state, id) == (State::Play, packet_ids::play::clientbound::COOLDOWN)
+        {
+            match step_1_21_1::cooldown(v, &payload)? {
+                Some(next) => payload = next,
+                None => return Ok(None),
+            }
         }
         // 1.21.11 has world clocks in no registry (26.1 synced them): its client is not sent that one.
         if v.at_most(ServerVersion::V1_21_11)
@@ -4576,5 +4591,204 @@ mod tests {
         assert!(s.clientbound_all(&add).unwrap().is_empty());
         assert_eq!(s.clientbound_all(&data(99, 1)).unwrap().len(), 1);
         assert_eq!(s.clientbound_all(&data(41, 7)).unwrap(), [orb(7)]);
+    }
+
+    /// A 1.20.5 to 1.21.1 client in the play state.
+    fn old_in_play(version: ServerVersion) -> ClientSession {
+        let s = ClientSession::new(version);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        s
+    }
+
+    /// `ClientboundCooldownPacket` is `ByteBufCodecs.registry(Registries.ITEM)` and a VarInt in 1.20.5 to
+    /// 1.21.1 (an `Item`), and a `ResourceLocation` only from 1.21.2: the pinned group (the item's name) reaches
+    /// the client as that release's own item id.
+    #[test]
+    fn a_cooldown_group_reaches_a_1_21_1_client_as_its_item_id() {
+        use crate::adapter::{v1_20_6_ids, v1_21_1_ids};
+        for (version, names) in [
+            (ServerVersion::V1_21_1, v1_21_1_ids::ITEM_NAMES),
+            (ServerVersion::V1_20_6, v1_20_6_ids::ITEM_NAMES),
+        ] {
+            let s = old_in_play(version);
+            let sent = s
+                .clientbound(
+                    &play::Clientbound::Cooldown(play::Cooldown {
+                        group: "minecraft:ender_pearl".into(),
+                        duration: 20,
+                    })
+                    .encode(),
+                )
+                .unwrap()
+                .unwrap();
+            let mut r = Reader::new(&sent);
+            let id = version
+                .clientbound_id_down(State::Play, packet_ids::play::clientbound::COOLDOWN)
+                .unwrap();
+            assert_eq!(r.varint().unwrap(), id, "{version:?}");
+            let item = names.iter().position(|n| *n == "minecraft:ender_pearl");
+            assert_eq!(Some(r.varint().unwrap() as usize), item, "{version:?}");
+            assert_eq!(r.varint().unwrap(), 20, "{version:?}");
+            assert_eq!(r.remaining(), 0, "{version:?}");
+        }
+    }
+
+    /// A cooldown group that names no item (a `use_cooldown` group of a data pack) has no id a 1.21.1 client
+    /// could read: it is not sent, rather than the client dropping the connection over a string.
+    #[test]
+    fn a_cooldown_group_that_is_no_item_is_not_sent_to_a_1_21_1_client() {
+        for version in [ServerVersion::V1_21_1, ServerVersion::V1_20_6] {
+            let s = old_in_play(version);
+            let sent = s
+                .clientbound(
+                    &play::Clientbound::Cooldown(play::Cooldown {
+                        group: "mypack:grapple".into(),
+                        duration: 20,
+                    })
+                    .encode(),
+                )
+                .unwrap();
+            assert_eq!(sent, None, "{version:?}");
+        }
+    }
+
+    /// 1.21.1's `ServerPlayer` synchroniser sent the carried stack as `ClientboundContainerSetSlotPacket(-1,
+    /// stateId, -1, stack)` (the client's `containerMenu.setCarried`); 1.21.2's set_cursor_item replaced it.
+    #[test]
+    fn the_cursor_reaches_a_1_21_1_client_as_container_set_slot_minus_one() {
+        for version in [ServerVersion::V1_21_1, ServerVersion::V1_20_6] {
+            let s = old_in_play(version);
+            let table = crate::adapter::pinned_ids::item::CRAFTING_TABLE;
+            let old_item = version.ids().unwrap().item.down(table).unwrap();
+            let sent = s
+                .clientbound(
+                    &play::Clientbound::SetCursorItem(play::SetCursorItem {
+                        item: Some(crate::item::Stack::new(table, 3)),
+                    })
+                    .encode(),
+                )
+                .unwrap()
+                .unwrap();
+            let mut r = Reader::new(&sent);
+            let id = version
+                .clientbound_id_down(
+                    State::Play,
+                    packet_ids::play::clientbound::CONTAINER_SET_SLOT,
+                )
+                .unwrap();
+            assert_eq!(r.varint().unwrap(), id, "{version:?}");
+            assert_eq!(r.i8().unwrap(), -1, "{version:?}");
+            let _state = r.varint().unwrap();
+            assert_eq!(r.i16().unwrap(), -1, "{version:?}");
+            assert_eq!(r.varint().unwrap(), 3, "{version:?}");
+            assert_eq!(r.varint().unwrap(), old_item, "{version:?}");
+            // An empty cursor is sent too: the client's cursor is cleared by it.
+            let empty = s
+                .clientbound(
+                    &play::Clientbound::SetCursorItem(play::SetCursorItem { item: None }).encode(),
+                )
+                .unwrap()
+                .unwrap();
+            let mut r = Reader::new(&empty);
+            assert_eq!(r.varint().unwrap(), id, "{version:?}");
+            assert_eq!(r.i8().unwrap(), -1, "{version:?}");
+            r.varint().unwrap();
+            assert_eq!(r.i16().unwrap(), -1, "{version:?}");
+            assert_eq!(r.varint().unwrap(), 0, "{version:?}");
+            assert_eq!(r.remaining(), 0, "{version:?}");
+        }
+    }
+
+    /// 1.21.1's `Inventory` sent a changed slot as `ClientboundContainerSetSlotPacket(-2, 0, slot, stack)`, which
+    /// the client puts into its own inventory by index (the same index as 1.21.2's set_player_inventory).
+    #[test]
+    fn an_inventory_slot_reaches_a_1_21_1_client_as_container_set_slot_minus_two() {
+        for version in [ServerVersion::V1_21_1, ServerVersion::V1_20_6] {
+            let s = old_in_play(version);
+            let table = crate::adapter::pinned_ids::item::CRAFTING_TABLE;
+            let old_item = version.ids().unwrap().item.down(table).unwrap();
+            let sent = s
+                .clientbound(
+                    &play::Clientbound::SetPlayerInventory(play::SetPlayerInventory {
+                        slot: 40,
+                        item: Some(crate::item::Stack::new(table, 2)),
+                    })
+                    .encode(),
+                )
+                .unwrap()
+                .unwrap();
+            let mut r = Reader::new(&sent);
+            let id = version
+                .clientbound_id_down(
+                    State::Play,
+                    packet_ids::play::clientbound::CONTAINER_SET_SLOT,
+                )
+                .unwrap();
+            assert_eq!(r.varint().unwrap(), id, "{version:?}");
+            assert_eq!(r.i8().unwrap(), -2, "{version:?}");
+            assert_eq!(r.varint().unwrap(), 0, "{version:?}");
+            assert_eq!(r.i16().unwrap(), 40, "{version:?}");
+            assert_eq!(r.varint().unwrap(), 2, "{version:?}");
+            assert_eq!(r.varint().unwrap(), old_item, "{version:?}");
+        }
+    }
+
+    /// An enchanted stack sent as the cursor or an inventory slot reaches a 1.21.1 client with its enchantments
+    /// renumbered once: `slot_sync` copies the stack bytes and `down` renumbers them, so mending (the client's 1,
+    /// 26.3's 2) is neither dropped as the pinned 1 nor sent as another enchantment.
+    #[test]
+    fn an_enchanted_cursor_and_inventory_slot_keep_their_enchantments() {
+        use crate::item::{Component, Stack, component};
+        let s = with_enchantments(ServerVersion::V1_21_1);
+        let sword = || {
+            let mut sword = Stack::new(1050, 1);
+            sword.added.push((
+                component::ENCHANTMENTS,
+                Component::Enchantments(vec![(2, 3)]),
+            ));
+            sword
+        };
+        let sent = [
+            s.clientbound(
+                &play::Clientbound::SetCursorItem(play::SetCursorItem {
+                    item: Some(sword()),
+                })
+                .encode(),
+            )
+            .unwrap()
+            .unwrap(),
+            s.clientbound(
+                &play::Clientbound::SetPlayerInventory(play::SetPlayerInventory {
+                    slot: 40,
+                    item: Some(sword()),
+                })
+                .encode(),
+            )
+            .unwrap()
+            .unwrap(),
+        ];
+        for (sent, container) in sent.iter().zip([-1, -2]) {
+            let mut r = Reader::new(sent);
+            let id = ServerVersion::V1_21_1
+                .clientbound_id_down(
+                    State::Play,
+                    packet_ids::play::clientbound::CONTAINER_SET_SLOT,
+                )
+                .unwrap();
+            assert_eq!(r.varint().unwrap(), id);
+            assert_eq!(r.i8().unwrap(), container);
+            r.varint().unwrap();
+            r.i16().unwrap();
+            let stack = {
+                let _up = ids::renumbering(ServerVersion::V1_21_1.ids().unwrap(), Way::Up);
+                crate::item::Slot::read(&mut r).unwrap().unwrap()
+            };
+            assert_eq!(
+                stack.component(component::ENCHANTMENTS),
+                Some(&Component::Enchantments(vec![(1, 3)])),
+                "window {container}"
+            );
+        }
     }
 }

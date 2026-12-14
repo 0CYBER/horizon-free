@@ -22,8 +22,10 @@
 //! - recipe_book_add, recipe_book_remove, recipe_book_settings, update_recipes, place_ghost_recipe, and the
 //!   1.21.1 `recipe` packet which 1.21.2 dropped: the recipe book was reworked. 1.21.2 sends recipe displays, not
 //!   the ids 1.21.1 knows. Needs a drop (`Out::Dropped`-style) answer and the recipe data.
-//! - set_cursor_item and set_player_inventory (1.21.2): no 1.21.1 packet, so the id tables drop them. The client's
-//!   cursor and inventory slots are not updated for it until they are sent as container_set_slot.
+//! - cooldown: 1.21.1 reads the cooldown's item as a registry id (`ByteBufCodecs.registry(Registries.ITEM)`), 1.21.2
+//!   an identifier: [`cooldown`] writes the group as the client's item id, and drops one that is no item.
+//! - set_cursor_item and set_player_inventory (1.21.2): no 1.21.1 packet; [`slot_sync`] sends them as 1.21.1's
+//!   container_set_slot, window -1 (the carried stack) and window -2 (a slot of the player's own inventory).
 //! - entity_position_sync (1.21.2's position sync): no 1.21.1 packet; 1.21.1's teleport_entity is its equal, but the
 //!   id tables drop it and client_session's id mapping would have to point it at teleport_entity.
 //! - Entity data: the serializer list of 1.21.1 is 1.21.4's (checked on the wiki's 1.21.4 metadata page: the same
@@ -502,6 +504,60 @@ pub(super) fn entity_position_sync(
     w.f32(sync.pitch);
     w.i32(0);
     w.bool(sync.on_ground);
+    Ok(Some(w.data))
+}
+
+/// 1.21.2's set_cursor_item and set_player_inventory as the container_set_slot 1.21.1 sent for them (still 1.21.2's
+/// layout, which `window_down` then writes as 1.21.1's): window -1, slot -1 for the carried stack
+/// (`ServerPlayer`'s synchroniser, `ClientboundContainerSetSlotPacket(-1, stateId, -1, stack)`), and window -2 for
+/// a slot of the player's inventory by its index (`Inventory`, `ClientboundContainerSetSlotPacket(-2, 0, slot,
+/// stack)`). The client ignores the state id of both. The stack's bytes pass unchanged: `down` renumbers the stack
+/// when it rewrites this packet, so writing it here under the synchronised map would renumber its enchantments
+/// twice (mending, the client's 1, sent as the pinned 1 it is not).
+pub(super) fn slot_sync(state: State, id: i32, payload: &[u8]) -> Result<Option<Vec<u8>>> {
+    use packet_ids::play::clientbound as cb;
+    if state != State::Play {
+        return Ok(None);
+    }
+    let mut r = Reader::new(payload);
+    let (container, slot) = match id {
+        cb::SET_CURSOR_ITEM => (-1, -1),
+        cb::SET_PLAYER_INVENTORY => {
+            let slot = i16::try_from(r.varint()?)
+                .map_err(|_| Error::new("set_player_inventory slot out of range"))?;
+            (-2, slot)
+        }
+        _ => return Ok(None),
+    };
+    let stack = r.position();
+    crate::item::Slot::read(&mut r)?;
+    let mut w = Writer::new();
+    w.varint(container);
+    w.varint(0);
+    w.i16(slot);
+    w.bytes(&payload[stack..r.position()]);
+    Ok(Some(w.data))
+}
+
+/// 1.21.2's cooldown (the group as an identifier) as 1.21.1's: the item's registry id of the client's release. A
+/// group that is no item of that release has no id to be sent as: `None`, and the packet is not sent.
+pub(super) fn cooldown(
+    version: crate::adapter::ServerVersion,
+    payload: &[u8],
+) -> Result<Option<Vec<u8>>> {
+    use crate::adapter::{v1_20_6_ids, v1_21_1_ids};
+    let cooldown = play::Cooldown::read(&mut Reader::new(payload))?;
+    let names = if version.at_most(crate::adapter::ServerVersion::V1_20_6) {
+        v1_20_6_ids::ITEM_NAMES
+    } else {
+        v1_21_1_ids::ITEM_NAMES
+    };
+    let Some(item) = names.iter().position(|name| *name == cooldown.group) else {
+        return Ok(None);
+    };
+    let mut w = Writer::new();
+    w.varint(item as i32);
+    w.varint(cooldown.duration);
     Ok(Some(w.data))
 }
 

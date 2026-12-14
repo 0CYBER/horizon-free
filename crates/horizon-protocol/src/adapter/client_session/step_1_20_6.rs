@@ -3,7 +3,9 @@
 //! when inline (both releases write the holder: 0, then the sound event), a registry holder becomes the inline generic
 //! explosion sound, projectile_power sends a zero vector (1.21 sends only the power), and
 //! merchant_offers pass as they are (1.20.5 and 1.20.6 read a trade like 1.21: an ItemCost, the result ItemStack, an
-//! optional ItemCost, checked in the 1.20.6 client jar; turning the costs into stacks kicked the client). Serverbound, a 1.20.6
+//! optional ItemCost, checked in the 1.20.6 client jar; turning the costs into stacks kicked the client), player_chat and
+//! disguised_chat carry the chat type as a bare registry id (not 1.21's id + 1), and mount_screen_open sends the
+//! container's size, not the columns. Serverbound, a 1.20.6
 //! client's use_item gets the head's yaw and pitch, which 1.21 reads and 1.20.6 does not send.
 //!
 //! The pinned ids are renumbered down before this step.
@@ -30,8 +32,70 @@ pub(super) fn clientbound(
         cb::EXPLODE => Some(explode(payload)?),
         cb::PROJECTILE_POWER => Some(projectile_power(payload)?),
         cb::UPDATE_ATTRIBUTES => Some(update_attributes(payload)?),
+        cb::PLAYER_CHAT | cb::DISGUISED_CHAT => Some(chat_type_id(id, payload)?),
+        cb::MOUNT_SCREEN_OPEN => Some(mount_screen_open(payload)?),
         _ => None,
     })
+}
+
+/// player_chat and disguised_chat (`payload` in 1.21.1's layout, the global index already gone): 1.20.5 and 1.20.6
+/// read `ChatType.Bound.chatType` with `ByteBufCodecs.holderRegistry`, the registry id as it is, where 1.21 reads
+/// `ByteBufCodecs.holder`, the id plus one with 0 for an inline value. The pinned packets write the latter, so one
+/// is taken off. An inline chat type (0) has no registry id and cannot be expressed to this client; the pinned
+/// packets never write one (`HolderId` refuses it), so it is an error and not another chat type.
+fn chat_type_id(id: i32, payload: &[u8]) -> Result<Vec<u8>> {
+    use crate::buf::Codec;
+    use crate::packets::play::{FilterMask, PackedSignature, Signature};
+    use packet_ids::play::clientbound as cb;
+    let mut r = Reader::new(payload);
+    if id == cb::PLAYER_CHAT {
+        r.uuid()?;
+        r.varint()?; // the sender's message index
+        if r.bool()? {
+            Signature::read(&mut r)?;
+        }
+        r.string(256)?;
+        r.i64()?;
+        r.i64()?;
+        for _ in 0..r.count(65536)? {
+            PackedSignature::read(&mut r)?;
+        }
+        if r.bool()? {
+            r.nbt()?;
+        }
+        FilterMask::read(&mut r)?;
+    } else {
+        r.nbt()?; // the disguised message
+    }
+    let prefix = r.position();
+    let holder = r.varint()?;
+    let tail = r.position();
+    if holder <= 0 {
+        return Err(crate::Error::new("an inline chat type has no registry id"));
+    }
+    let mut w = Writer::new();
+    w.bytes(&payload[..prefix]);
+    w.varint(holder - 1);
+    w.bytes(&payload[tail..]);
+    Ok(w.data)
+}
+
+/// mount_screen_open: 1.20.5 and 1.20.6 read the second field as the container's size, where 1.21 sends the
+/// inventory columns. The saddle takes one slot, so a horse (0 columns) has 1 and a chested donkey, mule or llama
+/// `1 + 3 * columns`: the mirror of `translate`'s `v1_20_5`. The window id is a byte by now (`step_1_21_1`).
+fn mount_screen_open(payload: &[u8]) -> Result<Vec<u8>> {
+    let mut r = Reader::new(payload);
+    let container = r.u8()?;
+    let columns = r.varint()?;
+    let entity = r.i32()?;
+    if !(0..=5).contains(&columns) {
+        return Err(crate::Error::new("invalid horse inventory columns"));
+    }
+    let mut w = Writer::new();
+    w.u8(container);
+    w.varint(columns * 3 + 1);
+    w.i32(entity);
+    Ok(w.data)
 }
 
 /// 1.21's update_attributes as 1.20.6's: a modifier is named by a UUID, not an identifier (vanilla's own
@@ -352,6 +416,85 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// A signed-less player_chat in 1.21.1's layout (the global index is gone by now) whose chat type is the pinned
+    /// holder `holder`, followed by a name and a target.
+    fn chat_bytes(player: bool, holder: i32) -> Vec<u8> {
+        let mut w = Writer::new();
+        if player {
+            w.uuid(1);
+            w.varint(3); // the sender's message index
+            w.bool(false); // no signature
+            w.string("Wire message");
+            w.i64(12345);
+            w.i64(99);
+            w.varint(0); // no last-seen messages
+            w.bool(false); // no unsigned content
+            w.varint(0); // the filter mask passes
+        } else {
+            w.nbt(&horizon_core::nbt::Tag::String("Wire message".into()));
+        }
+        w.varint(holder);
+        w.nbt(&horizon_core::nbt::Tag::String("Wire".into()));
+        w.bool(true);
+        w.nbt(&horizon_core::nbt::Tag::String("Target".into()));
+        w.data
+    }
+
+    /// 1.20.5 and 1.20.6 read `ChatType.Bound.chatType` with `ByteBufCodecs.holderRegistry` (the registry id as it
+    /// is), where 1.21 reads `ByteBufCodecs.holder` (id + 1, 0 for an inline value), and the pinned packets write
+    /// the latter. Sent as it was, plain chat (`minecraft:chat`, id 0) arrived as `minecraft:emote_command`.
+    #[test]
+    fn a_1_20_6_chat_type_is_the_registry_id_not_the_holder_id() {
+        use packet_ids::play::clientbound as cb;
+        let ids = ServerVersion::V1_20_6.ids().unwrap();
+        for id in [cb::PLAYER_CHAT, cb::DISGUISED_CHAT] {
+            for chat_type in [0, 1, 2, 5] {
+                let player = id == cb::PLAYER_CHAT;
+                let down = clientbound(State::Play, id, &chat_bytes(player, chat_type + 1), ids)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(down, chat_bytes(player, chat_type), "chat type {chat_type}");
+            }
+        }
+    }
+
+    /// Only a registry entry can be written for 1.20.6's `holderRegistry`: an inline chat type (holder 0, which the
+    /// pinned packets never write) is refused, not sent as some other type.
+    #[test]
+    fn a_1_20_6_chat_with_an_inline_chat_type_is_refused() {
+        use packet_ids::play::clientbound as cb;
+        let ids = ServerVersion::V1_20_6.ids().unwrap();
+        for id in [cb::PLAYER_CHAT, cb::DISGUISED_CHAT] {
+            let player = id == cb::PLAYER_CHAT;
+            assert!(clientbound(State::Play, id, &chat_bytes(player, 0), ids).is_err());
+        }
+    }
+
+    /// 1.20.5 and 1.20.6 read `ClientboundHorseScreenOpenPacket`'s second field as the container's size
+    /// (`new SimpleContainer(size)`, 1 for a horse, `1 + 3 * columns` for a chested donkey, mule or llama), where
+    /// 1.21 sends the columns. Sent as they were, a donkey's menu got a 5-slot container.
+    #[test]
+    fn a_1_20_6_horse_screen_gets_the_container_size_and_not_the_columns() {
+        let ids = ServerVersion::V1_20_6.ids().unwrap();
+        let id = packet_ids::play::clientbound::MOUNT_SCREEN_OPEN;
+        let bytes = |columns: i32| {
+            let mut w = Writer::new();
+            w.u8(7); // the window, a byte since the 1.21.1 step
+            w.varint(columns);
+            w.i32(42);
+            w.data
+        };
+        for (columns, size) in [(0, 1), (1, 4), (3, 10), (5, 16)] {
+            let down = clientbound(State::Play, id, &bytes(columns), ids)
+                .unwrap()
+                .unwrap();
+            assert_eq!(down, bytes(size), "{columns} columns");
+        }
+        assert!(clientbound(State::Play, id, &bytes(-1), ids).is_err());
+        assert!(clientbound(State::Play, id, &bytes(6), ids).is_err());
+        assert!(clientbound(State::Play, id, &bytes(5)[..5], ids).is_err());
     }
 
     #[test]
