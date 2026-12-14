@@ -647,8 +647,9 @@ impl ClientSession {
                 return Ok((sent, extra));
             }
         }
-        // Up to 1.21.4 a horse's, donkey's, mule's and camel's saddle is a bit of its flags byte, not a slot: the flags
-        // follow the set_equipment, whose saddle slot those clients never read.
+        // Up to 1.21.4 a saddle is not a slot. A pig's or strider's is a boolean of its entity data (step_1_21_4::saddle_data);
+        // a horse's, donkey's, mule's and camel's is a bit of its flags byte. Either follows the set_equipment, whose
+        // saddle slot those clients never read.
         if id == cb::SET_EQUIPMENT
             && self.version.at_most(ServerVersion::V1_21_4)
             && let Some(ids) = self.version.ids()
@@ -661,6 +662,12 @@ impl ClientSession {
                 .unwrap()
                 .get(&entity)
                 .map(|&(kind, _)| kind);
+            if let Some(data) = step_1_21_4::saddle_data(ids, kind, payload) {
+                let mut w = Writer::new();
+                w.varint(mapped);
+                w.bytes(&data);
+                return Ok((self.clientbound_in(state, body)?, vec![w.data]));
+            }
             if step_1_21_4::is_saddled_by_flags(kind)
                 && let Some((horse, saddled)) = step_1_21_4::saddle_slot(payload)
             {
@@ -2954,6 +2961,46 @@ mod tests {
             stack.component(component::ENCHANTMENTS),
             Some(&Component::Enchantments(vec![(2, 3)]))
         );
+    }
+
+    /// A pig's saddle reaches a client through 1.21.4 as the boolean that release reads (17), after the set_equipment
+    /// whose only slot, the saddle, it has no slot for (so nothing else is sent). A 1.21.5 client gets the slot itself.
+    #[test]
+    fn a_saddle_reaches_a_client_through_1_21_4_as_the_boolean_it_reads() {
+        use crate::adapter::pinned_ids::entity_type as entity;
+        use crate::item::Stack;
+        let add = play::Clientbound::AddEntity(play::AddEntity {
+            id: 42,
+            uuid: 7,
+            kind: entity::PIG,
+            position: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        });
+        let saddle = play::Clientbound::SetEquipment(play::SetEquipment {
+            id: 42,
+            slots: vec![(7, Some(Stack::new(1, 1)))],
+        });
+        let s = ClientSession::new(ServerVersion::V1_21_4);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        s.clientbound(&add.encode()).unwrap().unwrap();
+        // Entity 42 as a VarInt, boolean 17 (serializer 8) set to true, the end of the list.
+        let mapped = ServerVersion::V1_21_4
+            .clientbound_id_down(State::Play, packet_ids::play::clientbound::SET_ENTITY_DATA)
+            .unwrap();
+        assert_eq!(
+            s.clientbound_all(&saddle.encode()).unwrap(),
+            [body(mapped, &[0x2a, 0x11, 0x08, 0x01, 0xff])]
+        );
+        let s = ClientSession::new(ServerVersion::V1_21_5);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        s.clientbound(&add.encode()).unwrap().unwrap();
+        assert_eq!(s.clientbound_all(&saddle.encode()).unwrap().len(), 1);
     }
 
     /// A horse's saddle reaches a client through 1.21.4 as bit 4 of its flags byte (index 17), after the set_equipment

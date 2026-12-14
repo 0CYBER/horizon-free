@@ -270,6 +270,29 @@ pub(super) fn horse_flags_data(ids: &'static Ids, entity: i32, flags: i8) -> Vec
     super::encode_down(ids, &data)
 }
 
+/// The entity data a client through 1.21.4 reads for a pig's or strider's saddle, from a set_equipment in 26.3's layout
+/// (`payload`, for an entity of `kind`). Clients 1.20.2 to 1.21.4 keep the saddle in a boolean (`DATA_SADDLE_ID`): index
+/// 17 on a pig and 19 on a strider (counted by hierarchy, the same in those releases). It is set while the saddle slot
+/// holds an item. The body is without the packet id, in the client's numbering. `None` when the packet has no saddle
+/// slot or the entity has no such boolean.
+pub(super) fn saddle_data(ids: &'static Ids, kind: Option<i32>, payload: &[u8]) -> Option<Vec<u8>> {
+    let index: u8 = match kind? {
+        translate::client_layout_v1_21_4::PIG => 17,
+        translate::client_layout_v1_21_4::STRIDER => 19,
+        _ => return None,
+    };
+    let equipment = play::SetEquipment::read(&mut Reader::new(payload)).ok()?;
+    let (_, saddle) = equipment
+        .slots
+        .iter()
+        .find(|(slot, _)| *slot == SADDLE_SLOT)?;
+    let data = play::Clientbound::SetEntityData(play::SetEntityData {
+        id: equipment.id,
+        values: vec![(index, serializer::BOOLEAN, Value::Bool(saddle.is_some()))],
+    });
+    Some(super::encode_down(ids, &data))
+}
+
 /// A paletted container as 1.21.5 sends it, back to 1.21.4's: its data array's length (a VarInt) comes before
 /// the longs, computed from the bits per entry (`storage_len`, with a block palette stored in at least 4 bits).
 fn paletted_down(r: &mut Reader, w: &mut Writer, blocks: bool) -> Result<()> {
@@ -1197,6 +1220,35 @@ mod tests {
         let (newer, back) = up_then_down(translate::client_layout_v1_21_4::PIG, older);
         assert_eq!(newer, vec![(17, serializer::INT, Value::Int(7))]);
         assert_eq!(back, vec![(18, serializer::INT, Value::Int(7))]);
+    }
+
+    #[test]
+    fn a_saddle_slot_is_the_boolean_a_pig_or_strider_reads_up_to_1_21_4() {
+        let ids = ServerVersion::V1_21_4.ids().unwrap();
+        let equipment = |slots: Vec<(u8, Option<Stack>)>| {
+            let mut w = Writer::new();
+            play::SetEquipment::write(&play::SetEquipment { id: 42, slots }, &mut w);
+            w.data
+        };
+        // Entity 42 (VarInt 0x2A), the pig's boolean 17 (serializer 8) set to true, then the end of the list (0xFF).
+        let saddled = equipment(vec![(SADDLE_SLOT, Some(Stack::new(1, 1)))]);
+        assert_eq!(
+            saddle_data(ids, Some(translate::client_layout_v1_21_4::PIG), &saddled),
+            Some(vec![0x2a, 0x11, 0x08, 0x01, 0xff])
+        );
+        // A strider's boolean is 19; an empty saddle slot sets it to false.
+        let empty = equipment(vec![(SADDLE_SLOT, None)]);
+        assert_eq!(
+            saddle_data(ids, Some(translate::client_layout_v1_21_4::STRIDER), &empty),
+            Some(vec![0x2a, 0x13, 0x08, 0x00, 0xff])
+        );
+        // No saddle slot in the packet, or an entity without that boolean: nothing is sent.
+        let helmet = equipment(vec![(0, Some(Stack::new(1, 1)))]);
+        assert_eq!(
+            saddle_data(ids, Some(translate::client_layout_v1_21_4::PIG), &helmet),
+            None
+        );
+        assert_eq!(saddle_data(ids, None, &empty), None);
     }
 
     #[test]
