@@ -56,6 +56,35 @@ once per loop iteration next to winit's events.
 - The pad last touched is the active one. Several pads are not merged.
 - `horizon-ctl pad ...` injects a virtual pad (buttons, sticks, triggers) into
   a running game, for tests without hardware.
+- **The log says what the reader saw**, so a player's `logs/latest.log` is
+  enough to read a "my controller does nothing" report:
+  - `Controller reader started: N connected` when gilrs opens (the Gamepad
+    option is on and this build has controllers). Without it, the game never
+    looked for a pad; `Controller reader unavailable` says gilrs has no backend
+    on that system.
+  - `Controller connected: <name> (<vendor>:<product>, mapping sdl|driver|none,
+    uuid <id>)` for each pad there at that moment and each one that connects
+    later: what `horizon-ctl pad status` lists. `mapping` is where the layout
+    came from (an SDL row, the driver's own, or nothing), `uuid` the id an SDL
+    mapping row for this pad starts with, and `listed as <name>` follows when
+    the row gave the pad another name than the system's. Without this line,
+    the system (or gilrs) never handed the pad over.
+  - `Controller first input: <the same>` once per pad, at its first press or
+    the first stick or trigger pushed far enough to make a pad the active one,
+    from splitscreen's reader too. A stick or trigger moved only a little can
+    work without it, so press a button. With the line before and, after a
+    press, not this one, the pad is listed and its input doesn't reach the
+    game.
+- `HORIZON_CONTROLLER_OUTPUT=0` in the environment turns off Horizon's own
+  output to the pads: no HID handle to a DualSense, an Xbox One pad or a
+  DualShock 4 is opened and no report is written to one ("DualSense output"
+  and "Xbox One and DualShock 4 output" below). The log says `Controller
+  output off` when the reader starts. Gilrs' force feedback is not part of
+  it: vibration still plays through the system's driver, and the Vibration
+  option turns that off. It is for a pad whose input stops after a press or
+  two: with the switch set and Vibration off the game only reads the pad, so
+  a pad that then keeps working was stopped by the game's writes, and one
+  that still stops was not.
 
 ## Default mapping
 
@@ -850,6 +879,12 @@ shared, so gilrs keeps reading the same pad), the HID API on Windows.
   pad reconnects. It opens the pad once this window has the pad in hand (the
   pad is active and the window has focus), and looks again whenever gilrs
   sees a controller come or go.
+- **A pad that fails as it opens.** A handle hidapi fails on is dropped, and
+  the thread looks for the pad again. One that failed within a second of
+  opening is opened again a second later, and after five of those in a row the
+  thread stops (`the DualSense opens for output and fails at once` in the log)
+  until gilrs sees a controller come or go; one that worked longer is looked
+  for at once (`retry.rs`, #21990). The Xbox writer follows the same rule.
 - **Off-safe.** Quitting (and the thread ending any other way) frees the
   triggers and stops the motors before the pad is closed. Another game on the
   same pad is left alone: nothing is written while this window is unfocused.
@@ -1207,7 +1242,9 @@ ids.
 - **Failures.** A failed write drops the handle and the thread scans again
   after the usual second: a pad that refuses every report is not opened and
   dropped thousands of times a second, which is what a report ID its Bluetooth
-  collection doesn't declare (above) used to do. The writer does *not* probe
+  collection doesn't declare (above) used to do, and after five failures in a
+  row within a second of opening it is left alone until a controller comes or
+  goes (`retry.rs`). The writer does *not* probe
   with a zero-timeout read first: on Windows hidapi's overlapped read answers
   `ERROR_BUSY` (0xAA) whenever no input report is waiting, which closed the link
   on the first vibration over Bluetooth. A handle the launcher holds makes the

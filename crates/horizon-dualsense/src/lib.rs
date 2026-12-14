@@ -26,6 +26,7 @@ pub mod trigger;
 pub mod xbox;
 
 pub use device::{Link, Transport};
+use std::ffi::OsStr;
 
 /// Sony's vendor ID and the DualSense's product IDs (the plain pad and the Edge).
 pub const SONY: u16 = 0x054c;
@@ -35,6 +36,22 @@ pub const DUALSENSE_EDGE: u16 = 0x0df2;
 /// Whether a USB vendor / product pair is a DualSense.
 pub fn is_dualsense(vendor: u16, product: u16) -> bool {
     vendor == SONY && matches!(product, DUALSENSE | DUALSENSE_EDGE)
+}
+
+/// The environment switch that keeps this crate from writing to any pad.
+pub const OUTPUT_SWITCH: &str = "HORIZON_CONTROLLER_OUTPUT";
+
+/// Whether the game may open a pad to write to it. `HORIZON_CONTROLLER_OUTPUT=0` says no: both
+/// links ([`Link`], [`xbox::Link`]) stay closed, so no HID handle to a DualSense, an Xbox One pad
+/// or a DualShock 4 is opened and this crate writes nothing to one. It is only this crate's own
+/// output: gilrs keeps reading the pads, and the game still plays vibration through gilrs' force
+/// feedback, which the Vibration option turns off (docs/controllers.md "Input layer").
+pub fn output_allowed() -> bool {
+    !output_off(std::env::var_os(OUTPUT_SWITCH).as_deref())
+}
+
+fn output_off(switch: Option<&OsStr>) -> bool {
+    switch.is_some_and(|value| value == "0")
 }
 
 pub const USB_REPORT_ID: u8 = 0x02;
@@ -236,6 +253,14 @@ mod tests {
 
     fn crc32(data: &[u8]) -> u32 {
         !data.iter().fold(!0, |crc, b| crc32_update(crc, *b))
+    }
+
+    /// Unset, the pads' output is on; only `0` turns it off.
+    #[test]
+    fn the_output_switch_is_off_at_zero_only() {
+        assert!(output_off(Some(OsStr::new("0"))));
+        assert!(!output_off(None));
+        assert!(!output_off(Some(OsStr::new("1"))));
     }
 
     #[test]

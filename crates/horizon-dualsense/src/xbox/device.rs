@@ -579,9 +579,13 @@ pub struct Link {
 }
 
 impl Link {
-    /// Start the thread and look for the pad `target` names.
+    /// Start the thread and look for the pad `target` names. Where the output is turned off
+    /// ([`crate::output_allowed`]) no thread starts and the Link stays closed.
     #[cfg(not(target_os = "ios"))]
     pub fn start(target: Target) -> Link {
+        if !crate::output_allowed() {
+            return Link::closed();
+        }
         let (tx, rx) = mpsc::channel();
         let open = Arc::new(AtomicU8::new(0));
         let shown = open.clone();
@@ -600,6 +604,11 @@ impl Link {
     /// No output on iOS: hidapi has no backend there. The Link never opens.
     #[cfg(target_os = "ios")]
     pub fn start(_target: Target) -> Link {
+        Link::closed()
+    }
+
+    /// A Link with no thread: it never opens a pad, and what it is told goes nowhere.
+    fn closed() -> Link {
         Link {
             tx: None,
             open: Arc::new(AtomicU8::new(0)),
@@ -859,6 +868,10 @@ impl Writer {
             self.next_scan = next_scan;
         } else {
             self.scans_left = 0;
+            log::warn!(
+                "Horizon: the pad opens for output and fails at once; \
+                 it is left alone until a controller comes or goes"
+            );
         }
     }
 }
