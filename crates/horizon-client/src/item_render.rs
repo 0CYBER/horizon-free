@@ -1268,6 +1268,20 @@ impl ItemRenderer {
             renderer.bake_entry(&name);
         }
     }
+    /// [`Self::bake_ahead`] on an "Item models" worker, when the pack has models of its own. The
+    /// worker holds the renderer weakly, so an unloaded pack stops it. A mod's code-made model
+    /// (a wasm model loader) runs its guest there, so the worker gets the guest stack.
+    pub fn start_bake_ahead(self: &Arc<Self>) -> Option<std::thread::JoinHandle<()>> {
+        let names = self.pack_model_names();
+        if names.is_empty() {
+            return None;
+        }
+        let ahead = Arc::downgrade(self);
+        horizon_guest_stack::spawn("Item models".into(), move || {
+            Self::bake_ahead(&ahead, names)
+        })
+        .ok()
+    }
     /// `ModelBakery` item baking, cached per model.
     pub fn bake(&self, model: &str) -> Arc<BakedItemModel> {
         self.bake_entry(model).model
@@ -1877,7 +1891,7 @@ mod tests {
 
     /// A pack's own item models, nested in conditions too, are baked with their corners before
     /// anything draws them, as vanilla bakes every model when it loads the pack; the `minecraft`
-    /// namespace's aren't.
+    /// namespace's aren't. The baking worker runs on the guest stack.
     #[test]
     fn a_packs_own_item_models_are_baked_ahead() {
         let root = std::env::temp_dir().join(format!("horizon-bake-ahead-{}", std::process::id()));
@@ -1925,7 +1939,8 @@ mod tests {
         let data = crate::test_resources::item_data(&root, DataLoadOrigin::ClientPreload).unwrap();
         let renderer =
             Arc::new(ItemRenderer::load(&ResourceRoot::directory(root.clone()), &data).unwrap());
-        ItemRenderer::bake_ahead(&Arc::downgrade(&renderer), renderer.pack_model_names());
+        // The worker debug-asserts it starts on the guest stack: a mod's model may run its guest.
+        renderer.start_bake_ahead().unwrap().join().unwrap();
         let baked = renderer.baked.read().unwrap();
         assert_eq!(baked["track:item/rail"].model.quads.len(), 1);
         assert_eq!(baked["track:item/signal_on"].model.quads.len(), 2);
