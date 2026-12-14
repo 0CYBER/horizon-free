@@ -350,6 +350,33 @@ pub mod tests {
             entity.data.len()
         };
         // The tick is asked by the entity's type, which differs from its block's id.
+        assert!(crate::__private::block_entity_part_hooked(
+            HookId::BlockEntityTick,
+            "block_entity_tick",
+            "doubler:press_entity",
+        ));
+        assert!(!crate::__private::block_entity_part_hooked(
+            HookId::BlockEntityTick,
+            "block_entity_tick",
+            "test:press",
+        ));
+        assert!(!crate::__private::block_entity_part_hooked(
+            HookId::BlockEntityTick,
+            "block_entity_tick",
+            "test:other",
+        ));
+        assert!(crate::__private::set_mod_enabled("doubler", false));
+        assert!(!crate::__private::block_entity_part_hooked(
+            HookId::BlockEntityTick,
+            "block_entity_tick",
+            "doubler:press_entity",
+        ));
+        assert!(crate::__private::set_mod_enabled("doubler", true));
+        assert!(crate::__private::block_entity_part_hooked(
+            HookId::BlockEntityTick,
+            "block_entity_tick",
+            "doubler:press_entity",
+        ));
         assert_eq!(tick("doubler:press_entity"), 1);
         assert_eq!(tick("test:press"), 0);
         // The view distance is asked by block, as the ticker is.

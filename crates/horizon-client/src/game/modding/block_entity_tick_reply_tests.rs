@@ -246,3 +246,150 @@ fn native_and_compiled_wasm_tick_reply_matrix() {
         });
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn unsubscribed_block_entity_tick_skips_snapshot_and_writeback() {
+    struct ChangedTicker;
+    #[mod_api::horizon_part]
+    impl mod_api::BlockPart for ChangedTicker {}
+    #[mod_api::horizon_part]
+    impl mod_api::BlockEntityPart for ChangedTicker {
+        fn block_entity_tick(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::BlockEntityTickEvent<'_>,
+        ) {
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+
+    struct Subscribers;
+    #[mod_api::__subscriptions]
+    impl Hooks for Subscribers {
+        fn register(&self, registrar: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+            let subscribed = registrar.block_entity_type("subscribed").build();
+            registrar
+                .block_entity_part(&subscribed, ChangedTicker)
+                .unwrap();
+            let _unsubscribed = registrar.block_entity_type("unsubscribed").build();
+        }
+    }
+
+    let effects = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
+    let mods: mod_api::Mods = vec![
+        mod_api::ModEntry::new("tick_skip", Box::new(Subscribers)),
+        mod_api::ModEntry::new("tick_effects", Box::new(Effects(effects.clone()))),
+    ]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        super::native_entity_refs::tests::with_game(|game| {
+            mod_api::__private::resolve_block_entity_types(
+                ["tick_skip:subscribed", "tick_skip:unsubscribed"],
+                |_| Some(()),
+            )
+            .unwrap();
+            game.options.dedicated = Some(Vec::new());
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            let glass = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:glass")
+                .unwrap();
+            game.world.set(1, 64, 1, stone).unwrap();
+            game.world.set(1, 64, 2, glass).unwrap();
+            let state = game.world.block(1, 64, 1).0;
+            game.world.block_entities.set_mod_containers(
+                [(
+                    state,
+                    Arc::new(horizon_client::containers::ModContainer {
+                        slots: 3,
+                        ..Default::default()
+                    }),
+                )]
+                .into_iter()
+                .collect(),
+            );
+
+            let make_entity = |id: &str| {
+                ModBlockEntity::new(
+                    id.into(),
+                    horizon_client::containers::ModBlockEntityFields {
+                        nbt: horizon_core::nbt::Compound::from([(
+                            "count".into(),
+                            horizon_core::nbt::Tag::Int(7),
+                        )]),
+                        items: vec![Some(horizon_client::items::ItemStack::new(
+                            "minecraft:stone",
+                            2,
+                        ))],
+                        data: vec![11, 22],
+                    },
+                )
+            };
+
+            // Unsubscribed type: items stay shorter than container slots, nbt/data/revision
+            // stay identical, and neither chunk dirty flags nor neighbor hooks fire.
+            let unsubscribed = make_entity("tick_skip:unsubscribed");
+            let unsub_revision = unsubscribed.revision();
+            let expected_items = unsubscribed.items.clone();
+            let expected_nbt = unsubscribed.nbt.clone();
+            let expected_data = unsubscribed.data.clone();
+            game.world
+                .block_entities
+                .insert((1, 64, 1), BlockEntity::Mod(Box::new(unsubscribed)));
+            game.world.modified.clear();
+            for counter in effects.iter() {
+                counter.store(0, Ordering::Relaxed);
+            }
+            for _ in 0..4 {
+                game.tick_mod_block_entity((1, 64, 1));
+            }
+            let Some(BlockEntity::Mod(current)) = game.world.block_entities.get(&(1, 64, 1)) else {
+                panic!("unsubscribed entity lost");
+            };
+            assert_eq!(current.items, expected_items);
+            assert_eq!(current.items.len(), 1);
+            assert_eq!(current.nbt, expected_nbt);
+            assert_eq!(current.data, expected_data);
+            assert_eq!(current.revision(), unsub_revision);
+            assert!(!game.world.modified.contains(&(0, 0)));
+            for counter in effects.iter() {
+                assert_eq!(counter.load(Ordering::Relaxed), 0);
+            }
+
+            // Subscribed type answering Changed: still pads/normalizes items and writes back.
+            let subscribed = make_entity("tick_skip:subscribed");
+            let sub_revision = subscribed.revision();
+            game.world
+                .block_entities
+                .insert((1, 64, 1), BlockEntity::Mod(Box::new(subscribed)));
+            game.world.modified.clear();
+            for counter in effects.iter() {
+                counter.store(0, Ordering::Relaxed);
+            }
+            game.tick_mod_block_entity((1, 64, 1));
+            let Some(BlockEntity::Mod(current)) = game.world.block_entities.get(&(1, 64, 1)) else {
+                panic!("subscribed entity lost");
+            };
+            assert_eq!(current.items.len(), 3);
+            assert_eq!(current.items[0], expected_items[0]);
+            assert!(current.items[1].is_none());
+            assert!(current.items[2].is_none());
+            assert_eq!(current.nbt, expected_nbt);
+            assert_eq!(current.data, expected_data);
+            assert_eq!(current.revision().identity(), sub_revision.identity());
+            assert!(current.revision().changes() > sub_revision.changes());
+            assert!(game.world.modified.contains(&(0, 0)));
+        });
+    });
+}
