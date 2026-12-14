@@ -3,8 +3,8 @@
 //! pack's files to build a stage: the prelude before (the inputs and the
 //! resources), the entry points after.
 use crate::inputs::{
-    COMPUTE_INPUT, DISPLACEMENT_INPUT, ENTITY_INPUT, Frame, MATERIAL_INPUT, POST_INPUT, SKY_INPUT,
-    SURFACE, Struct, TONEMAP_INPUT, VERTEX_INPUT, WEATHER_INPUT, ray_hit,
+    COMPUTE_INPUT, DISPLACEMENT_INPUT, ENTITY_INPUT, Frame, MATERIAL_INPUT, OptionalFrameFields,
+    POST_INPUT, SKY_INPUT, SURFACE, Struct, TONEMAP_INPUT, VERTEX_INPUT, WEATHER_INPUT, ray_hit,
 };
 use crate::package::Pack;
 
@@ -1756,8 +1756,23 @@ impl StageKind {
                 | StageKind::BeforeWorld
         );
         self.prelude_rays(
-            tracing, rays, false, false, false, false, false, false, false, false, false, false,
-            false, false, false, false, false, false,
+            tracing,
+            rays,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            OptionalFrameFields::default(),
+            false,
+            false,
+            false,
+            false,
         )
     }
 
@@ -1774,8 +1789,9 @@ impl StageKind {
     /// `darkness_factor`, for a pack whose files name one of them (`names_full_lightmap`). `jitter`: the frame's `jitter` and `previous_jitter`, for a pack
     /// whose files name one of them (`names_jitter`). `world`: the frame's `WORLD_FIELDS` (the
     /// camera's block, the world's heights, skylight and ceiling), for a pack whose files name
-    /// one of them (`names_world`). `end_flash`: the flash fields, when a file names either one.
-    /// `lightning`: the nearest bolt, when a file names it.
+    /// one of them (`names_world`). `optional`: the `Frame`'s optional trailing fields
+    /// (`OptionalFrameFields`): the flash fields, when a file names either one, the nearest
+    /// bolt, when a file names it, and the boss bar field, when a file names `boss_battle`.
     /// `looks`: a terrain hit reads its quad's look (`RAY_LOOKS`), for a stage that
     /// reads one (`check::RAY_LOOK_FIELDS`). With `lights` (the pack's files name the light
     /// functions, `names_lights`) the light sources are there. With `step` (the pack has
@@ -1796,8 +1812,7 @@ impl StageKind {
         full_lightmap: bool,
         jitter: bool,
         world: bool,
-        end_flash: bool,
-        lightning: bool,
+        optional: OptionalFrameFields,
         lit: bool,
         looks: bool,
         lights: bool,
@@ -1820,7 +1835,7 @@ impl StageKind {
             full_lightmap,
             jitter,
             world,
-            [end_flash, lightning],
+            optional,
         );
         if kept {
             out += &crate::kept::reasons_wgsl();
@@ -2541,6 +2556,7 @@ pub(crate) fn compose_traced(
     let world = names_world(pack);
     let end_flash = files_name(pack, &["end_flash", "end_flash_direction"]);
     let lightning = files_name(pack, &["lightning"]);
+    let boss_battle = files_name(pack, &["boss_battle"]);
     let lit = names_lit_tint(pack);
     // Only the stages whose own files name them: a pass that doesn't has no binding 80.
     let lights = rays && lights_on(pack) && names_lights(files.iter().map(source));
@@ -2562,8 +2578,11 @@ pub(crate) fn compose_traced(
         full_lightmap,
         jitter,
         world,
-        end_flash,
-        lightning,
+        OptionalFrameFields {
+            end_flash,
+            lightning,
+            boss_battle,
+        },
         lit,
         looks,
         lights,

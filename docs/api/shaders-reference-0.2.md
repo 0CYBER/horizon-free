@@ -901,6 +901,7 @@ The frame, as `frame` in every stage. Positions and directions are in world axes
 | `end_flash_direction` | `vec3<f32>` | 912 | Unit world-space direction toward the End flash, or zero while there is no flash. |
 | `end_flash` | `f32` | 924 | The End flash's strength, from 0 to 1. Zero while there is no flash. |
 | `lightning` | `vec4<f32>` | 928 | The nearest active lightning bolt's foot relative to the camera, in world axes. `w` is 1 while a bolt is present. All four components are zero without a bolt. |
+| `boss_battle` | `u32` | 944 | Which boss bar shows: 0 none, 1 the ender dragon, 2 the Wither, 3 a raid, 4 another. Mapped from Horizon's boss bar classification (`BossOverlay::boss_battle`: dragon over wither over raid over other). Only a pack whose files name `boss_battle` has this field. |
 
 ## Anti-aliasing
 

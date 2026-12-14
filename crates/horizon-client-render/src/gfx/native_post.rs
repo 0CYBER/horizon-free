@@ -1974,6 +1974,20 @@ pub fn frame_inputs(
             .map_or([0.0; 4], |(_, offset)| {
                 offset.as_vec3().extend(1.0).to_array()
             }),
+        boss_battle: boss_battle(pack.boss_battle),
+        boss_battle_padding: [0; 3],
+    }
+}
+
+/// Maps Iris's `bossBattle` code (`0` none, `1` custom, `2` dragon, `3` wither, `4` raid)
+/// to Shader API 0.2's `frame.boss_battle` (`0` none, `1` dragon, `2` wither, `3` raid, `4` other).
+fn boss_battle(iris_kind: i32) -> u32 {
+    match iris_kind {
+        0 => 0,
+        2 => 1,
+        3 => 2,
+        4 => 3,
+        _ => 4,
     }
 }
 
@@ -2299,6 +2313,18 @@ mod tests {
         let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
         assert_eq!(inputs.end_flash, 0.0);
         assert_eq!(inputs.end_flash_direction, [0.0; 3]);
+    }
+
+    #[test]
+    fn boss_battle_maps_iris_codes_to_shader_api_codes() {
+        let hud = crate::hud::HudBatch::scratch([4, 4]);
+        let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        for (iris, expected) in [(0, 0), (2, 1), (3, 2), (4, 3), (1, 4)] {
+            frame.pack.boss_battle = iris;
+            let inputs =
+                super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
+            assert_eq!(inputs.boss_battle, expected, "iris bossBattle={iris}");
+        }
     }
 
     #[test]
