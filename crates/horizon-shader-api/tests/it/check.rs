@@ -214,6 +214,28 @@ file = "post.wgsl"
 }
 
 #[test]
+fn a_pack_can_read_lightning_without_requesting_end_flash() {
+    let manifest = r#"
+schema = 1
+id = "lightning"
+name = "Lightning"
+version = "1"
+api = "0.2"
+[[post]]
+file = "post.wgsl"
+"#;
+    let post = "fn post(input: PostInput) -> vec4<f32> { return frame.lightning; }";
+    let files = [(MANIFEST, manifest), ("post.wgsl", post)]
+        .map(|(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+        .into();
+    let pack = Pack::from_files(files).unwrap();
+    check(&pack).unwrap();
+    let composed = horizon_shader_api::compose(&pack, StageKind::Post, "post.wgsl").text;
+    assert!(composed.contains("lightning: vec4<f32>"));
+    assert!(!composed.contains("end_flash: f32"));
+}
+
+#[test]
 fn overrides_match_the_options() {
     let post = "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n";
     one(
