@@ -1,0 +1,10 @@
+ids = [
+    "trait:PatternWorld",
+    "type:CellMatcher",
+    "type:Legend",
+    "type:Pattern",
+    "type:PatternError",
+    "type:PatternMatch",
+    "type:PatternPlacement",
+]
+why = "Adds a pure, read-only layered multiblock pattern validator to horizon-mod-vocab (re-exported by horizon-mod-api): Pattern compiles bottom-to-top character layers against a Legend of CellMatcher predicates and optional role names, matches against either LevelRef + Host (matches_level) or a host-free PatternWorld (matches) without loading chunks or allocating, supports horizontal StructureRotation and mirroring via PatternPlacement (Wire), and reports matched role positions through PatternMatch."
