@@ -3608,6 +3608,38 @@ mod tests {
     /// A reinstall that can neither move its new folder in nor put the old one back keeps the old
     /// version whole in its staging folder, and the error names it.
     #[test]
+    fn a_reinstall_that_fails_to_publish_restores_the_old_version() {
+        if !in_own_home(
+            "native_mods::tests::a_reinstall_that_fails_to_publish_restores_the_old_version",
+        ) {
+            return;
+        }
+        let tag = "v2026.12.10";
+        install_release(tag, "first").unwrap();
+        on_step(|step| {
+            if step == "publish" {
+                return Err("publish failed".into());
+            }
+            Ok(())
+        });
+        let error = install_release(tag, "second").unwrap_err();
+        on_step(|_| Ok(()));
+        assert!(error.contains("publish failed"), "{error}");
+        assert!(
+            backend::is_installed(tag),
+            "the old version is installed again"
+        );
+        let target = backend::version_dir(tag);
+        for name in FILES {
+            assert_eq!(
+                fs::read_to_string(target.join(name)).unwrap(),
+                "first",
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_reinstall_that_cant_put_the_old_version_back_keeps_it() {
         if !in_own_home(
             "native_mods::tests::a_reinstall_that_cant_put_the_old_version_back_keeps_it",

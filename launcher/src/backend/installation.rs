@@ -196,8 +196,20 @@ pub(crate) fn install_as(
         }
         return Err(e);
     }
-    crate::run_leases::publish(&target).map_err(crate::native_mods::cache_error)?;
-    fs::write(target.join(COMPLETE), "").map_err(|e| e.to_string())?;
+    // Publishing or marking the new folder can fail too: put the old one back whole
+    // rather than lose the only working copy with the staging folder.
+    let published = step("publish")
+        .and_then(|()| crate::run_leases::publish(&target).map_err(crate::native_mods::cache_error))
+        .and_then(|()| step("complete"))
+        .and_then(|()| fs::write(target.join(COMPLETE), "").map_err(|e| e.to_string()));
+    if let Err(e) = published {
+        let _ = fs::remove_dir_all(&target);
+        if had && fs::rename(&aside, &target).is_err() {
+            let kept = staging.keep().join(REPLACED);
+            return Err(format!("{e} (the old version is in {})", kept.display()));
+        }
+        return Err(e);
+    }
     drop(replacing);
     drop(staging);
     reuse_prepared_for(tag);
