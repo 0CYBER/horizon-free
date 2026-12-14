@@ -635,6 +635,12 @@ impl Game<'_> {
             }
             c.fall_distance = 0.0;
             step_start = c.position;
+            // `NewMinecartBehavior.moveAlongTrack` calls `setOldPosAndRot`
+            // before each step, rotation half included: the yaw and pitch the
+            // last step recorded become the old ones this step interpolates
+            // from, not the tick's first.
+            c.previous_yaw = c.yaw;
+            c.previous_pitch = c.pitch;
             self.note_cart_pass(c, pos);
             if &*rail.name == "minecraft:activator_rail" {
                 self.activate_cart(c, rail.powered);
@@ -910,6 +916,8 @@ impl Game<'_> {
         }
 
         c.tick_count += 1;
+        // The tick-end lava pass reads this after the tick clears the flag.
+        c.first_tick_now = c.first_tick;
         c.last_tick = Some(self.ticks);
         c.previous = c.position;
         c.previous_yaw = c.yaw;
@@ -1023,10 +1031,11 @@ impl Game<'_> {
             }
             CartKind::Tnt => {
                 // MinecartTNT.causeFallDamage ran inside the move.
-                if let Some(speed_sqr) = c.fall_blast.take()
-                    && self.explode_cart(c, speed_sqr)
-                {
-                    return false;
+                if let Some(speed_sqr) = c.fall_blast.take() {
+                    let ignition = c.ignition.clone();
+                    if self.explode_cart(c, speed_sqr, ignition) {
+                        return false;
+                    }
                 }
                 // MinecartTNT.tick: the fuse and the collision check are separate.
                 if c.fuse > 0 {
@@ -1038,7 +1047,8 @@ impl Game<'_> {
                     // explode(horizontalDistanceSqr()): a rising cart's
                     // vertical speed adds nothing.
                     let speed = c.velocity.x * c.velocity.x + c.velocity.z * c.velocity.z;
-                    if self.explode_cart(c, speed) {
+                    let ignition = c.ignition.clone();
+                    if self.explode_cart(c, speed, ignition) {
                         return false;
                     }
                 }
@@ -1048,10 +1058,11 @@ impl Game<'_> {
                 // them back: a head-on stop leaves nothing, a diagonal one keeps
                 // the free axis (#11380).
                 let speed = c.velocity.horizontal_distance_squared();
-                if tnt_ignites_by_collision(c.horizontal_collision, speed)
-                    && self.explode_cart(c, speed)
-                {
-                    return false;
+                if tnt_ignites_by_collision(c.horizontal_collision, speed) {
+                    let ignition = c.ignition.clone();
+                    if self.explode_cart(c, speed, ignition) {
+                        return false;
+                    }
                 }
             }
             // MinecartSpawner.tick: `BaseSpawner.serverTick` at the cart's block.
@@ -1104,7 +1115,7 @@ impl Game<'_> {
                     c.damage = 50.0;
                 }
             }
-            CartKind::Tnt if powered && c.fuse < 0 => self.prime_cart(c),
+            CartKind::Tnt if powered && c.fuse < 0 => self.prime_cart(c, None),
             CartKind::Hopper => c.enabled = !powered,
             // MinecartCommandBlock.activateMinecart: the command runs at most
             // every ACTIVATION_DELAY ticks.
@@ -1118,8 +1129,11 @@ impl Game<'_> {
     /// `MinecartTNT.primeFuse`: fuse 80, then `Level.broadcastEntityEvent`
     /// (`EntityEvent.TNT_PRIME`, 70) and, unless the cart is silent,
     /// `SoundEvents.TNT_PRIMED` on `SoundSource.BLOCKS`. A client that
-    /// receives 70 only sets the fuse (`handleEntityEvent`).
-    pub(super) fn prime_cart(&mut self, c: &mut Minecart) {
+    /// receives 70 only sets the fuse (`handleEntityEvent`). `source` is the
+    /// `DamageSource` lighting the cart (an activator rail and a mod's
+    /// `primeFuse` pass none): the first source to carry a causing entity
+    /// records it as the cart's ignition, for the blast it makes later.
+    pub(super) fn prime_cart(&mut self, c: &mut Minecart, source: Option<CartHit>) {
         if !self
             .ui
             .rules
@@ -1128,6 +1142,13 @@ impl Game<'_> {
             return;
         }
         c.fuse = 80;
+        if c.ignition.is_none()
+            && let Some(hit) = source
+            && let Some(by) = hit.by
+            && let Some(ignition) = self.cart_ignition(by)
+        {
+            c.ignition = Some(ignition);
+        }
         let at = [c.position.x, c.position.y, c.position.z];
         let id = c.id as i32;
         self.lan_entity_event(id, TNT_PRIME_EVENT, at);
@@ -1153,8 +1174,9 @@ impl Game<'_> {
     }
     /// `AbstractMinecart.push` from each player walking into a cart
     /// (`LivingEntity.pushEntities`): the window's player and every server
-    /// player (single player's own on its server thread, LAN guests). A
-    /// player in a vehicle pushes nothing here. The quarter push the player
+    /// player (single player's own on its server thread, LAN guests). The
+    /// guard is `hasPassenger` on the cart being pushed: a rider pushes
+    /// every cart but its own. The quarter push the player
     /// gets back only moves the server's copy of it (`Entity.push` marks
     /// `needsSync`, which `ServerEntity` sends to the other players only),
     /// so no player feels it.
@@ -1164,12 +1186,10 @@ impl Game<'_> {
         }
         let cells =
             horizon_client::mobs::seen_grid::SeenGrid::new(self.carts.iter().map(Minecart::bounds));
-        // (feet, box)
-        let mut pushers: Vec<(Vec3, Aabb)> = Vec::new();
-        if self.riding.is_none()
-            && let Some(p) = self.player.as_ref()
-        {
-            pushers.push((p.position, p.bounds()));
+        // (feet, box, the cart the pusher rides, if any)
+        let mut pushers: Vec<(Vec3, Aabb, Option<u32>)> = Vec::new();
+        if let Some(p) = self.player.as_ref() {
+            pushers.push((p.position, p.bounds(), self.riding));
         }
         if let Some(host) = self.lan.as_ref() {
             // A player no cart is near is not looked at: its box is worked out only for a place a cart's
@@ -1181,9 +1201,12 @@ impl Game<'_> {
             let prefilter_off = false;
             let carts = self.carts.len();
             let prefilter = !prefilter_off && carts <= CART_PREFILTER_MAX;
-            for g in host.hub.guests.iter().filter(|g| {
-                host.hub.here(g) && g.loaded && !g.dead && !g.spectator() && g.vehicle.is_none()
-            }) {
+            for g in host
+                .hub
+                .guests
+                .iter()
+                .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.spectator())
+            {
                 if prefilter && !player_may_meet_a_cart(&cells, carts as u32, g.position) {
                     #[cfg(debug_assertions)]
                     {
@@ -1196,18 +1219,19 @@ impl Game<'_> {
                     continue;
                 }
                 let [x, y, z] = g.position;
-                pushers.push((Vec3::new(x, y, z), g.bounds()));
+                pushers.push((Vec3::new(x, y, z), g.bounds(), g.vehicle));
             }
         }
         let mut near = Vec::new();
-        for (feet, bb) in pushers {
+        for (feet, bb, vehicle) in pushers {
             if !cells.candidates(bb, &mut near) {
                 near.extend(0..self.carts.len() as u32);
             }
             for &k in &near {
                 let k = k as usize;
                 self.carts.update(k, |c| {
-                    if !bb.intersects(c.bounds()) {
+                    // `hasPassenger(pusher)`: a rider never pushes its own cart.
+                    if vehicle == Some(c.id) || !bb.intersects(c.bounds()) {
                         return;
                     }
                     let (mut xa, mut za) = (feet.x - c.position.x, feet.z - c.position.z);
@@ -1743,7 +1767,12 @@ impl Game<'_> {
                 if ticking(p.x.floor() as i32, p.z.floor() as i32) {
                     self.cart_fire_tick(id, i);
                     self.cart_cactus_tick(id, i);
-                    self.cart_lava_tick(id, i);
+                    // `Entity.isInLava` is false while `firstTick` stands.
+                    // The tick recorded whether it was the cart's first
+                    // (`first_tick_now`), on the server and rider paths
+                    // alike, before clearing the flag itself.
+                    let first_tick = self.carts[i].first_tick_now;
+                    self.cart_lava_tick(id, i, first_tick);
                 }
             }
         }
@@ -1752,9 +1781,11 @@ impl Game<'_> {
     /// behaviour's `applyEffectsFromBlocks`, then from `AbstractMinecart.tick`'s
     /// own `isInLava`. The second breaks the cart, or primes a TNT minecart
     /// (`MinecartTNT.destroy` for a fire source). A cart has no `baseTick`,
-    /// so the fire `lavaIgnite` lights never burns it.
-    fn cart_lava_tick(&mut self, id: u32, slot: usize) {
-        for _ in 0..2 {
+    /// so the fire `lavaIgnite` lights never burns it. On the cart's first
+    /// tick `isInLava` is false (`Entity.firstTick`): no second hurt, and no
+    /// halving of the fall distance the tick's branch does after its hurt.
+    fn cart_lava_tick(&mut self, id: u32, slot: usize, first_tick: bool) {
+        for _ in 0..if first_tick { 1 } else { 2 } {
             let Some(i) = cart_at(&self.carts, id, slot) else {
                 return;
             };
@@ -1774,6 +1805,12 @@ impl Game<'_> {
                 self.hurt_cart(i, 4.0, false, true, CartHit::default());
             }
             self.lava_hurt_sound([p.x, p.y, p.z]);
+        }
+        if !first_tick
+            && let Some(i) = cart_at(&self.carts, id, slot)
+            && self.in_lava(self.carts[i].bounds())
+        {
+            self.carts.update(i, |c| c.fall_distance *= 0.5);
         }
     }
     /// `ClientPacketListener.postAddEntitySoundInstance` for the carts that
@@ -2238,7 +2275,9 @@ impl Game<'_> {
     }
     /// An arrow hit cart `i` (`MinecartTNT.hurtServer`, then
     /// `VehicleEntity.hurtServer`): a burning arrow sets off a TNT minecart.
-    /// `owner` is `AbstractArrow.getOwner`, the hit's `DamageSource.getEntity`;
+    /// `owner` is `AbstractArrow.getOwner`; with none, the hit's
+    /// `DamageSource.getEntity` is the arrow itself (`arrow_id`), as
+    /// `AbstractArrow.onHitEntity` falls back to `this`.
     pub(super) fn arrow_hits_cart(
         &mut self,
         i: usize,
@@ -2248,17 +2287,25 @@ impl Game<'_> {
         creative: bool,
         owner: Option<Who>,
         guest: Option<u32>,
+        arrow_id: u32,
     ) {
         if i >= self.carts.len() {
             return;
         }
         if burning && self.carts[i].kind == CartKind::Tnt {
             let mut c = self.carts[i].clone();
-            if self.explode_cart(&mut c, arrow_velocity.length_squared()) {
+            // `MinecartTNT.hurtServer`: a burning arrow sets the cart off with
+            // a fresh `explosion(this, source.getEntity())`, not its recorded
+            // ignition.
+            let igniter = match owner {
+                Some(who) => self.cart_ignition_who(who, guest),
+                None => self.cart_ignition(crate::game::commands::Target::Projectile(arrow_id)),
+            };
+            if self.explode_cart(&mut c, arrow_velocity.length_squared(), igniter) {
                 return;
             }
         }
-        let hit = CartHit::projectile(owner, guest);
+        let hit = CartHit::arrow(owner, guest, arrow_id);
         self.hurt_cart(i, damage, creative, false, hit);
     }
     /// `Containers.dropContents(level, entity, container)` at a vehicle's

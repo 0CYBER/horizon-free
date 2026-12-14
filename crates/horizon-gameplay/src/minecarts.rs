@@ -3,7 +3,7 @@
 //! the save and load of a cart. The parts that need `Game` stay in horizon-client.
 use horizon_client::fast_hash::FxHashSet;
 use horizon_client::join_seq::{JoinList, ListStamp};
-use horizon_client::mobs::{Mob, seen_grid::SeenGrid};
+use horizon_client::mobs::{Mob, Who, seen_grid::SeenGrid};
 use horizon_client::{
     items::{ItemStack, Items},
     mobs::{Part, Species},
@@ -127,6 +127,24 @@ impl NearCarts {
     }
 }
 
+/// `MinecartTNT.ignitionSource`'s causing entity (`DamageSource.getEntity()`
+/// of the source that lit the cart): who lit it, kept in memory only, never
+/// saved, like vanilla's field. The first source to light the cart wins.
+#[derive(Clone, Debug)]
+pub struct CartIgnition {
+    /// The player or mob that lit the cart.
+    pub who: Who,
+    /// The igniter's connection when it is a guest player.
+    pub guest: Option<u32>,
+    /// Its entity id, captured when the cart was lit.
+    pub entity: u32,
+    /// Its display name then, kept for the blast's death message if it is
+    /// gone (or renamed) by the time the blast goes off.
+    pub name: horizon_client::text::Text,
+    /// A mob igniter's species, as the blast's cause reads it.
+    pub species: Option<Species>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Minecart {
     pub attachment_lifetime: horizon_mod_runtime::attachments::AttachmentLifetime,
@@ -181,6 +199,10 @@ pub struct Minecart {
     /// blast's power at rest and its gain with the cart's speed.
     pub explosion_power: f32,
     pub explosion_speed_factor: f32,
+    /// TNT minecarts: `MinecartTNT.ignitionSource`'s causing entity, set by
+    /// the first hit or prime that carries one and read by every blast the
+    /// cart makes (fuse out, collision, fall).
+    pub ignition: Option<CartIgnition>,
     /// Hopper minecarts: an unpowered activator rail enables them.
     pub enabled: bool,
     /// Chest minecarts: the loot table rolled into `items` on load, saved
@@ -188,6 +210,10 @@ pub struct Minecart {
     pub loot: Option<horizon_client::save::PendingContainerLoot>,
     /// `Entity.firstTick`: not ticked yet (saved as `HasTicked`).
     pub first_tick: bool,
+    /// `first_tick` as it stood when the cart last ticked, kept for the
+    /// tick-end lava pass that runs after the tick cleared the flag itself.
+    /// Set at every tick's entry, on the server and rider paths alike.
+    pub first_tick_now: bool,
     /// Where the cart stood right after the move of this tick (the old
     /// behavior's `AbstractMinecart.move` runs `applyEffectsFromBlocks` there);
     /// taken by the fire pass.
@@ -603,9 +629,11 @@ impl Minecart {
             fuse: -1,
             explosion_power: DEFAULT_EXPLOSION_POWER,
             explosion_speed_factor: DEFAULT_EXPLOSION_SPEED_FACTOR,
+            ignition: None,
             enabled: true,
             loot: None,
             first_tick: true,
+            first_tick_now: false,
             fire_move_at: None,
             in_water: false,
             command: horizon_client::command_block::CommandBlock::default(),

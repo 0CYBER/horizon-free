@@ -199,7 +199,7 @@ impl Game<'_> {
             return false;
         }
         let mut primed = self.carts[index].clone();
-        self.prime_cart(&mut primed);
+        self.prime_cart(&mut primed, None);
         self.native_minecart_edit(cart, Some(CartKind::Tnt), |c| c.fuse = primed.fuse)
     }
 

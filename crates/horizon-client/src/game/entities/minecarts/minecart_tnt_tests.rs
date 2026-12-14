@@ -3,7 +3,7 @@
 //! `primeFuse` plays `entity.tnt.primed` on the blocks source only when the
 //! cart is not silent.
 use super::super::*;
-use super::{CartKind, Minecart};
+use super::{CartHit, CartKind, Minecart};
 use crate::game::game_tests::tests::server_game;
 use horizon_client::items::ItemStack;
 
@@ -84,4 +84,325 @@ fn a_silent_tnt_cart_primes_without_its_sound() {
     assert_eq!(sound.volume, 1.0);
     assert_eq!(sound.pitch, 1.0);
     assert_eq!(sound.source, 4, "SoundSource.BLOCKS");
+}
+
+/// A fresh victim player at (8.5, 64, 8.5) for a blast case, and the blow it
+/// took from its last explosion.
+fn victim(game: &mut Game<'_>) {
+    game.combat = Default::default();
+    game.player = Some(
+        horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)).unwrap(),
+    );
+}
+
+fn last_blow(game: &mut Game<'_>) -> (String, u32) {
+    let events = std::mem::take(&mut game.player.as_mut().unwrap().events);
+    game.record_combat(&events);
+    let (kind, id) = game.combat.last_blow().expect("the blast hit the player");
+    (kind.to_owned(), id)
+}
+
+/// `MinecartTNT.primeFuse` records `explosion(this, source.getEntity())` as
+/// the cart's ignition when a hit lights it, and the blast that cart later
+/// makes (fuse out here) lands as that player's `player_explosion`. A cart
+/// an activator rail primes carries none and blasts ownerless, a burning
+/// arrow sets its cart off with the shooter's explosion at once, and an
+/// ownerless arrow is its own causing entity, at the hit and at a
+/// destroying prime alike.
+#[test]
+fn a_tnt_cart_blasts_as_whoever_lit_it() {
+    use horizon_client::mobs::Who;
+    let mut resources = None;
+    let Some(mut game) = server(&mut resources) else {
+        return;
+    };
+    game.world.chunks.insert(
+        (0, 0),
+        std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+    );
+    game.set_allow_commands(true);
+    // Lit by the player's own fire hit (`MinecartTNT.destroy` primes with the
+    // hit's source): the player is the blast's causing entity.
+    victim(&mut game);
+    let player_id = game.player.as_ref().unwrap().entity_id as u32;
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(42, CartKind::Tnt, Vec3::new(9.5, 64.0, 8.5)));
+    assert!(game.hurt_cart_result(0, 100.0, false, true, CartHit::player()));
+    assert!(game.carts[0].fuse >= 0, "the hit primed the cart");
+    assert_eq!(
+        game.carts[0].ignition.as_ref().map(|i| i.who),
+        Some(Who::Player),
+        "the player's hit is the cart's ignition"
+    );
+    // The fuse-out tick blast reads the recorded ignition itself.
+    game.carts.update(0, |c| c.fuse = 0);
+    game.tick_carts();
+    assert!(game.carts.is_empty(), "the cart went off");
+    assert_eq!(
+        last_blow(&mut game),
+        ("minecraft:player_explosion".to_owned(), player_id),
+        "the blast lands as the igniter player's"
+    );
+    // An activator rail primes with no source: an ownerless blast.
+    victim(&mut game);
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(43, CartKind::Tnt, Vec3::new(9.5, 64.0, 8.5)));
+    let mut primed = game.carts[0].clone();
+    game.activate_cart(&mut primed, true);
+    assert_eq!(primed.fuse, 80);
+    assert!(primed.ignition.is_none(), "the rail carries no igniter");
+    let ignition = primed.ignition.clone();
+    assert!(game.explode_cart(&mut primed, 0.0, ignition));
+    assert_eq!(
+        last_blow(&mut game),
+        ("minecraft:explosion".to_owned(), 0),
+        "an ownerless cart blast is a plain explosion"
+    );
+    // A burning arrow: `hurtServer` explodes the cart at once with the
+    // shooter's explosion, a skeleton's here.
+    victim(&mut game);
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(44, CartKind::Tnt, Vec3::new(9.5, 64.0, 8.5)));
+    let skeleton_kind = game
+        .res
+        .mob_types()
+        .get("minecraft:skeleton")
+        .unwrap()
+        .clone();
+    game.mobs.push(horizon_client::mobs::Mob::new(
+        99,
+        skeleton_kind,
+        Vec3::new(12.5, 64.0, 8.5),
+        0.0,
+    ));
+    let skeleton = 99;
+    game.arrow_hits_cart(
+        0,
+        0.0,
+        Vec3::new(0.0, 0.0, 1.0),
+        true,
+        false,
+        Some(Who::Mob(skeleton)),
+        None,
+        451,
+    );
+    assert!(game.carts.is_empty(), "the burning arrow set the cart off");
+    assert_eq!(
+        last_blow(&mut game),
+        ("minecraft:player_explosion".to_owned(), skeleton),
+        "the blast lands as the shooter's"
+    );
+    // An ownerless (dispenser) burning arrow: `AbstractArrow.onHitEntity`
+    // falls back to the arrow itself as the causing entity.
+    victim(&mut game);
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(45, CartKind::Tnt, Vec3::new(9.5, 64.0, 8.5)));
+    game.arrow_hits_cart(
+        0,
+        0.0,
+        Vec3::new(0.0, 0.0, 1.0),
+        true,
+        false,
+        None,
+        None,
+        555,
+    );
+    assert!(game.carts.is_empty(), "the burning arrow set the cart off");
+    assert_eq!(
+        last_blow(&mut game),
+        ("minecraft:player_explosion".to_owned(), 555),
+        "an ownerless arrow's blast is credited to the arrow itself"
+    );
+    // The same fallback primes a fast cart the hit destroys: the recorded
+    // ignition is the arrow, and its fuse-out blast credits the arrow.
+    victim(&mut game);
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(46, CartKind::Tnt, Vec3::new(9.5, 64.0, 8.5)));
+    game.carts
+        .update(0, |c| c.velocity = Vec3::new(0.5, 0.0, 0.0));
+    game.arrow_hits_cart(
+        0,
+        100.0,
+        Vec3::new(0.0, 0.0, 1.0),
+        false,
+        false,
+        None,
+        None,
+        556,
+    );
+    assert!(game.carts[0].fuse >= 0, "the destroying hit primed the cart");
+    assert_eq!(
+        game.carts[0].ignition.as_ref().map(|i| i.entity),
+        Some(556),
+        "the ownerless arrow is the cart's ignition"
+    );
+    let mut primed = game.carts[0].clone();
+    let ignition = primed.ignition.clone();
+    assert!(game.explode_cart(&mut primed, 0.0, ignition));
+    assert_eq!(
+        last_blow(&mut game),
+        ("minecraft:player_explosion".to_owned(), 556),
+        "the primed cart's blast lands as the arrow's"
+    );
+}
+
+/// Lava on a cart's first tick: `Entity.isInLava` is false while `firstTick`
+/// stands, so only `LavaFluid.entityInside`'s hurt lands (40 damage, priming
+/// a TNT cart) and the fall distance is not halved. The next tick takes both
+/// hurts and the halving (`AbstractMinecart.tick`'s branch).
+#[test]
+fn lava_hurts_a_cart_once_on_its_first_tick() {
+    let mut resources = None;
+    let Some(mut game) = server(&mut resources) else {
+        return;
+    };
+    game.world.chunks.insert(
+        (0, 0),
+        std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+    );
+    let lava = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:lava")
+        .unwrap();
+    game.world.set(8, 64, 8, lava).unwrap();
+    let still = |game: &Game<'_>, id: u32| {
+        game.carts
+            .iter()
+            .find(|c| c.id == id)
+            .expect("the primed cart is still there")
+            .clone()
+    };
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(42, CartKind::Tnt, Vec3::new(8.5, 64.0, 8.5)));
+    game.carts.update(0, |c| c.fall_distance = 4.0);
+    game.cart_lava_tick(42, 0, true);
+    let cart = still(&game, 42);
+    assert_eq!(cart.damage, 40.0, "one lava hurt on the first tick");
+    assert!(cart.fuse >= 0, "the hurt primed the TNT cart");
+    assert_eq!(cart.fall_distance, 4.0, "no halving on the first tick");
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(43, CartKind::Tnt, Vec3::new(8.5, 64.0, 8.5)));
+    game.carts.update(0, |c| c.fall_distance = 4.0);
+    game.cart_lava_tick(43, 0, false);
+    let cart = still(&game, 43);
+    assert_eq!(cart.damage, 80.0, "both lava hurts on a later tick");
+    assert_eq!(cart.fall_distance, 2.0, "the tick's branch halves the fall");
+}
+
+/// The same first-tick lava gate through the unridden server loop: the tick
+/// records `first_tick_now` before clearing `first_tick`, and the tick-end
+/// lava pass reads it (`tick_carts_now`), rather than a caller passing it.
+#[test]
+fn an_unridden_carts_first_tick_in_lava_hurts_once() {
+    let mut resources = None;
+    let Some(mut game) = server(&mut resources) else {
+        return;
+    };
+    game.world.chunks.insert(
+        (0, 0),
+        std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+    );
+    let lava = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:lava")
+        .unwrap();
+    game.world.set(8, 64, 8, lava).unwrap();
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(42, CartKind::Tnt, Vec3::new(8.5, 64.0, 8.5)));
+    game.carts.update(0, |c| c.fall_distance = 4.0);
+    game.tick_carts();
+    let cart = &game.carts[0];
+    assert_eq!(cart.damage, 40.0, "one lava hurt on the first tick");
+    assert!(cart.fuse >= 0, "the hurt primed the TNT cart");
+    assert!(
+        (4.0..4.2).contains(&cart.fall_distance),
+        "no halving on the first tick: {}",
+        cart.fall_distance
+    );
+    // Keep the random fuse from going out on the second tick.
+    game.carts.update(0, |c| c.fuse = 80);
+    game.tick_carts();
+    let cart = &game.carts[0];
+    assert_eq!(cart.damage, 119.0, "both lava hurts on the second tick");
+    assert!(
+        (2.0..2.2).contains(&cart.fall_distance),
+        "the second tick halves the fall: {}",
+        cart.fall_distance
+    );
+}
+
+/// A cart lit by an ownerless arrow blasts as the arrow, and that blast
+/// primes the next cart with the arrow too: the blast's kill credit keeps
+/// the causing entity a projectile, so the second cart records it instead
+/// of looking the arrow up among the mobs and finding none.
+#[test]
+fn a_blast_from_an_ownerless_arrow_lit_cart_primes_the_next_cart_as_the_arrow() {
+    use horizon_client::mobs::Who;
+    let mut resources = None;
+    let Some(mut game) = server(&mut resources) else {
+        return;
+    };
+    game.world.chunks.insert(
+        (0, 0),
+        std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+    );
+    game.set_allow_commands(true);
+    victim(&mut game);
+    game.carts.clear();
+    game.carts
+        .push(Minecart::new(46, CartKind::Tnt, Vec3::new(9.5, 64.0, 8.5)));
+    game.carts
+        .push(Minecart::new(47, CartKind::Tnt, Vec3::new(10.5, 64.0, 8.5)));
+    game.carts
+        .update(0, |c| c.velocity = Vec3::new(0.5, 0.0, 0.0));
+    game.arrow_hits_cart(
+        0,
+        100.0,
+        Vec3::new(0.0, 0.0, 1.0),
+        false,
+        false,
+        None,
+        None,
+        557,
+    );
+    assert_eq!(
+        game.carts[0].ignition.as_ref().map(|i| i.entity),
+        Some(557),
+        "the destroying hit primed the first cart as the arrow"
+    );
+    // The fuse-out tick blast primes the neighbouring cart.
+    game.carts.update(0, |c| c.fuse = 0);
+    game.tick_carts();
+    assert_eq!(game.carts.len(), 1, "only the primed neighbour remains");
+    let ignition = game.carts[0].ignition.clone().expect("the blast primed it");
+    assert_eq!(ignition.entity, 557, "the neighbour took the arrow as igniter");
+    assert_eq!(ignition.who, Who::Mob(557), "the species-less carrier");
+    assert_eq!(ignition.species, None, "no mob species for an arrow");
+    assert_eq!(
+        last_blow(&mut game),
+        ("minecraft:player_explosion".to_owned(), 557),
+        "the first blast lands as the arrow's"
+    );
+    // And the neighbour's own fuse-out blast lands as the arrow's too.
+    victim(&mut game);
+    game.carts.update(0, |c| c.fuse = 0);
+    game.tick_carts();
+    assert!(game.carts.is_empty(), "the neighbour went off");
+    assert_eq!(
+        last_blow(&mut game),
+        ("minecraft:player_explosion".to_owned(), 557),
+        "the primed neighbour's blast lands as the arrow's"
+    );
 }

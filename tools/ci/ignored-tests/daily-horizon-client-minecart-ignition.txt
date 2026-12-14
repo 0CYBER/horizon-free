@@ -1,0 +1,4 @@
+# TNT minecart ignition, per-step old rotation and rider pushes; the fixtures boot a game with prepared resources.
+horizon-client game::minecarts::push_walk_tests::a_guest_ridden_carts_first_tick_in_lava_hurts_once lib daily resources
+horizon-client game::minecarts::push_walk_tests::a_rider_pushes_the_neighbouring_cart_but_not_its_own lib daily resources
+horizon-client game::minecarts::tests::an_experimental_cart_records_each_steps_old_rotation lib daily resources

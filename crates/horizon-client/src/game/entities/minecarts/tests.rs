@@ -55,6 +55,58 @@ fn a_furnace_cart_is_capped_at_half_the_rule_speed_under_the_new_physics() {
     });
 }
 
+/// `NewMinecartBehavior.moveAlongTrack` calls `setOldPosAndRot` before each
+/// track step: on a tick that steps over more than one rail, the old yaw and
+/// pitch are the ones the previous step recorded, not the tick's first.
+#[test]
+#[ignore = "daily"]
+fn an_experimental_cart_records_each_steps_old_rotation() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        let mut features = game.level.enabled_features.to_vec();
+        features.push("minecraft:minecart_improvements".into());
+        game.level.enabled_features = features.into();
+        game.ui.rules =
+            horizon_client::gamerules::GameRules::with_features(&game.level.enabled_features);
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        let rail = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:rail")
+            .unwrap();
+        for z in 0..16 {
+            game.world.set(0, 64, z, rail).unwrap();
+        }
+        // Near the end of its block at speed: the tick steps onto the next
+        // rail and steps again. Moving +z, each step records yaw 90
+        // (180 - atan2(dz, dx)) whatever the cart started the tick facing.
+        let mut cart = Minecart::new(1, CartKind::Rideable, Vec3::new(0.5, 64.0625, 2.95));
+        cart.velocity = Vec3::new(0.0, 0.0, 0.4);
+        cart.on_rails = true;
+        cart.first_tick = false;
+        cart.yaw = 123.0;
+        cart.pitch = 7.0;
+        game.tick_cart(&mut cart, [0.0; 2], 0, &mut CartIndex::default());
+        assert!(
+            (cart.previous_yaw - 90.0).abs() < 0.001,
+            "old yaw is the first step's, got {} (started at 123)",
+            cart.previous_yaw
+        );
+        assert_ne!(
+            cart.previous_pitch, 7.0,
+            "old pitch is not the tick's first"
+        );
+        assert!(
+            cart.position.z > 3.0,
+            "the cart stepped onto the next rail: {}",
+            cart.position.z
+        );
+    });
+}
+
 /// The cart index hands a moved cart every cart a scan finds in its box,
 /// as the carts move one by one, after one is gone, and after a command
 /// (which forgets the index) put another cart in a slot.

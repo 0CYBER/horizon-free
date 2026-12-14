@@ -4,7 +4,16 @@ use super::*;
 impl Game<'_> {
     /// `MinecartTNT.explode`: with explosions disabled, only a primed cart is
     /// discarded. An unprimed cart survives, including its current tick.
-    pub(super) fn explode_cart(&mut self, c: &mut Minecart, speed_sqr: f64) -> bool {
+    /// `igniter` is the blast's causing entity (`DamageSource.getEntity()`):
+    /// the cart's recorded ignition for its own blasts, or a burning arrow's
+    /// owner for `hurtServer`'s. None is an ownerless blast, as vanilla's
+    /// `explosion(this, null)`.
+    pub(super) fn explode_cart(
+        &mut self,
+        c: &mut Minecart,
+        speed_sqr: f64,
+        igniter: Option<CartIgnition>,
+    ) -> bool {
         let explodes = self
             .ui
             .rules
@@ -77,8 +86,27 @@ impl Game<'_> {
         self.combat.rail_proof_blast = c.fuse >= 0;
         self.combat.explosion_in_water = self.bounds_in_water(c.bounds());
         self.combat.explosion_direct = Some(c.id);
+        // `ServerLevel.explode(this, damageSource, ...)`: the cart's blast is
+        // an explicit explosion source, its causing entity the igniter's (or
+        // none), never the cart's own.
+        let cause = igniter.as_ref().map(|igniter| {
+            let (entity, name) = match igniter.who {
+                horizon_client::mobs::Who::Player => (igniter.entity, igniter.name.clone()),
+                horizon_client::mobs::Who::Mob(id) => (
+                    id,
+                    self.mob_display_name(id)
+                        .unwrap_or_else(|| igniter.name.clone()),
+                ),
+            };
+            super::super::explosion::ExplosionCause {
+                entity: (entity, name),
+                player: igniter.who == horizon_client::mobs::Who::Player,
+                guest: igniter.guest,
+                species: igniter.species,
+            }
+        });
         let _ = self.with_hive_emptying_blast(|g| {
-            g.server_explode_from(
+            g.server_explode_from_cause(
                 at,
                 power,
                 interaction,
@@ -86,6 +114,7 @@ impl Game<'_> {
                 super::super::explosion::ExplosionSource::default()
                     .with_silence(silent)
                     .with_entity(c.id, "minecraft:tnt_minecart"),
+                Some(cause),
             )
         });
         self.combat.explosion_direct = None;
@@ -145,7 +174,7 @@ impl Game<'_> {
                 let mut c = self.carts.extract(self.carts[i].join).unwrap();
                 // MinecartTNT.destroy: prime instead of breaking.
                 if c.fuse < 0 {
-                    self.prime_cart(&mut c);
+                    self.prime_cart(&mut c, Some(hit));
                     c.fuse = c.random.next_int_bound(20).unwrap_or(0)
                         + c.random.next_int_bound(20).unwrap_or(0);
                 }

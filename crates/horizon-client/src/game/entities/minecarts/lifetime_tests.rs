@@ -92,7 +92,7 @@ fn exploding_a_cart_removes_only_its_owner_and_keeps_a_bound_survivor() {
         let key = ("test".into(), "cart_lifetime".into());
         let retained = index.lock().unwrap().snapshot(&key);
         assert_eq!(retained.len(), 1);
-        game.explode_cart(&mut doomed, 0.0);
+        game.explode_cart(&mut doomed, 0.0, None);
         assert_eq!(
             game.carts.iter().map(|cart| cart.id).collect::<Vec<_>>(),
             [71]
@@ -309,7 +309,7 @@ fn disabled_tnt_rule_discards_primed_carts_but_keeps_unprimed_ticks() {
                     // A burning arrow cannot explode this unprimed cart, but
                     // MinecartTNT.hurtServer still forwards its ordinary damage.
                     let before = game.carts[0].damage;
-                    game.arrow_hits_cart(0, 1.0, Vec3::ZERO, true, false, None, None);
+                    game.arrow_hits_cart(0, 1.0, Vec3::ZERO, true, false, None, None, 951);
                     assert_eq!(game.carts[0].damage, before + 10.0);
                 }
             });
@@ -385,7 +385,7 @@ fn destroyed_carts_retain_authoritative_state_and_retire_their_registration() {
 
                 match mode {
                     0 => game.tick_carts(),
-                    1 => game.arrow_hits_cart(0, 1.0, Vec3::ZERO, true, false, None, None),
+                    1 => game.arrow_hits_cart(0, 1.0, Vec3::ZERO, true, false, None, None, 951),
                     _ => game.hurt_cart(
                         0,
                         5.0,
