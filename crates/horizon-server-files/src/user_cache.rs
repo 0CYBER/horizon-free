@@ -4,10 +4,11 @@
 //! it was added; the file keeps the 1000 most recently used.
 use crate::{
     json::{self, Json},
+    local_zone::offset_in,
     profiles::valid_player_name,
     user_lists::{NameAndId, format_date, parse_date, read_saved, read_utf8},
 };
-use horizon_java_properties::{civil_from_days, days_from_civil, now_millis};
+use horizon_java_properties::now_millis;
 use std::{collections::HashMap, path::PathBuf};
 
 const MRU_LIMIT: usize = 1000;
@@ -19,20 +20,33 @@ struct Info {
     last_access: u64,
 }
 
-/// Adding one month on a UTC time: the same day and time a month
-/// later, the day clamped to the end of a shorter month.
+/// `Calendar.getInstance()` plus `add(Calendar.MONTH, 1)`: the same day and time a month later on the
+/// server machine's calendar, the day clamped to the end of a shorter month.
 pub fn one_month_later(millis: i64) -> i64 {
-    let days = millis.div_euclid(86_400_000);
-    let time = millis.rem_euclid(86_400_000);
-    let (y, m, d) = civil_from_days(days);
-    let (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
-    let last = days_from_civil(
-        if m == 12 { y + 1 } else { y },
-        if m == 12 { 1 } else { m + 1 },
-        1,
-    ) - days_from_civil(y, m, 1);
-    let d = d.min(last as u32);
-    days_from_civil(y, m, d) * 86_400_000 + time
+    one_month_later_in(&chrono::Local, millis)
+}
+/// That month on `zone`'s calendar. `GregorianCalendar` keeps the wall-clock time and resolves it in the
+/// zone again: a time the clocks skip takes the offset in force before the skip (02:30 on the day summer
+/// time starts is 03:30 summer time), and a time they repeat is its later, second occurrence.
+pub fn one_month_later_in<Tz: chrono::TimeZone>(zone: &Tz, millis: i64) -> i64 {
+    use chrono::{MappedLocalTime, Offset};
+    let Some(next) = chrono::DateTime::from_timestamp_millis(millis).and_then(|at| {
+        at.with_timezone(zone)
+            .naive_local()
+            .checked_add_months(chrono::Months::new(1))
+    }) else {
+        return millis;
+    };
+    let at = |offset: i32| next.and_utc().timestamp_millis() - i64::from(offset) * 1000;
+    match zone.offset_from_local_datetime(&next) {
+        MappedLocalTime::Single(offset) => at(offset.fix().local_minus_utc()),
+        MappedLocalTime::Ambiguous(a, b) => {
+            at(a.fix().local_minus_utc()).max(at(b.fix().local_minus_utc()))
+        }
+        // In the skipped hour: the offset a day earlier, before the change (a zone changes its offset
+        // months apart, not twice in a day).
+        MappedLocalTime::None => at(offset_in(zone, at(0) - 86_400_000)),
+    }
 }
 
 pub struct UserCache {
@@ -265,6 +279,8 @@ impl UserCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::user_lists::format_date_at;
+    use horizon_java_properties::days_from_civil;
 
     const DAY: i64 = 86_400_000;
 
@@ -309,20 +325,86 @@ mod tests {
 
     #[test]
     fn months() {
+        let month = |at: i64| format_date_at(one_month_later_in(&chrono::Utc, at), 0);
         let jan31 = days_from_civil(2026, 1, 31) * DAY + 3_723_000;
-        assert_eq!(
-            format_date(one_month_later(jan31)),
-            "2026-02-28 01:02:03 +0000"
-        );
+        assert_eq!(month(jan31), "2026-02-28 01:02:03 +0000");
         let dec15 = days_from_civil(2026, 12, 15) * DAY;
-        assert_eq!(
-            format_date(one_month_later(dec15)),
-            "2027-01-15 00:00:00 +0000"
-        );
+        assert_eq!(month(dec15), "2027-01-15 00:00:00 +0000");
         let jan31_leap = days_from_civil(2028, 1, 31) * DAY;
+        assert_eq!(month(jan31_leap), "2028-02-29 00:00:00 +0000");
+    }
+
+    /// Central European time for 2026-27, as the zone data has it: summer time from 2026-03-29 01:00 UTC
+    /// to 2026-10-25 01:00 UTC, and again from 2027-03-28 01:00 UTC.
+    #[derive(Clone, Copy, Debug)]
+    struct Berlin;
+    impl Berlin {
+        const SUMMER: i32 = 7200;
+        const WINTER: i32 = 3600;
+    }
+    impl chrono::TimeZone for Berlin {
+        type Offset = chrono::FixedOffset;
+        fn from_offset(_: &chrono::FixedOffset) -> Self {
+            Berlin
+        }
+        fn offset_from_utc_datetime(&self, utc: &chrono::NaiveDateTime) -> chrono::FixedOffset {
+            let at = utc.and_utc().timestamp();
+            let summer = (1_774_746_000..1_792_890_000).contains(&at) || at >= 1_806_195_600;
+            chrono::FixedOffset::east_opt(if summer { Self::SUMMER } else { Self::WINTER }).unwrap()
+        }
+        fn offset_from_utc_date(&self, utc: &chrono::NaiveDate) -> chrono::FixedOffset {
+            self.offset_from_utc_datetime(&utc.and_time(chrono::NaiveTime::MIN))
+        }
+        fn offset_from_local_datetime(
+            &self,
+            local: &chrono::NaiveDateTime,
+        ) -> chrono::MappedLocalTime<chrono::FixedOffset> {
+            let fits = |offset: i32| {
+                let offset = chrono::FixedOffset::east_opt(offset).unwrap();
+                (self.offset_from_utc_datetime(&(*local - offset)) == offset).then_some(offset)
+            };
+            match (fits(Self::SUMMER), fits(Self::WINTER)) {
+                (Some(summer), Some(winter)) => chrono::MappedLocalTime::Ambiguous(summer, winter),
+                (Some(only), None) | (None, Some(only)) => chrono::MappedLocalTime::Single(only),
+                (None, None) => chrono::MappedLocalTime::None,
+            }
+        }
+        fn offset_from_local_date(
+            &self,
+            local: &chrono::NaiveDate,
+        ) -> chrono::MappedLocalTime<chrono::FixedOffset> {
+            self.offset_from_local_datetime(&local.and_time(chrono::NaiveTime::MIN))
+        }
+    }
+
+    /// `Calendar.add(MONTH, 1)` counts on the server's own calendar. Each expected value is what Java 25
+    /// gave with `TZ=Europe/Berlin` (the zone above).
+    #[test]
+    fn a_month_is_counted_on_the_machines_calendar() {
+        let month = |start: &str| {
+            let next = one_month_later_in(&Berlin, parse_date(start).unwrap());
+            format_date_at(next, offset_in(&Berlin, next))
+        };
+        // Just after midnight on January 31st, which is still the 30th in UTC: a month later is the
+        // 28th of February in Berlin. A UTC calendar gives the 28th at 23:30 UTC, March 1st in Berlin.
         assert_eq!(
-            format_date(one_month_later(jan31_leap)),
-            "2028-02-29 00:00:00 +0000"
+            month("2026-01-31 00:30:00 +0100"),
+            "2026-02-28 00:30:00 +0100"
+        );
+        // The same wall-clock time across a change of offset.
+        assert_eq!(
+            month("2026-10-01 12:00:00 +0200"),
+            "2026-11-01 12:00:00 +0100"
+        );
+        // Into the hour summer time skips: the offset before it.
+        assert_eq!(
+            month("2027-02-28 02:30:00 +0100"),
+            "2027-03-28 03:30:00 +0200"
+        );
+        // Into the hour winter time repeats: its second occurrence.
+        assert_eq!(
+            month("2026-09-25 02:30:00 +0200"),
+            "2026-10-25 02:30:00 +0100"
         );
     }
 
@@ -352,9 +434,13 @@ mod tests {
                 {"uuid":"61699b2e-d327-4a01-9f1e-0ea8c3f06bc6","name":"Alex","expiresOn":"2099-01-01 00:00:00 +0000"}]"#,
         );
         assert_eq!(warnings, vec!["Failed to parse date soon".to_owned()]);
+        // Written back in the machine's zone.
+        let date = format_date(parse_date("2099-01-01 00:00:00 +0000").unwrap());
         assert_eq!(
             c.to_json(),
-            r#"[{"uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5","name":"Notch","expiresOn":"2099-01-01 00:00:00 +0000"},{"uuid":"61699b2e-d327-4a01-9f1e-0ea8c3f06bc6","name":"Alex","expiresOn":"2099-01-01 00:00:00 +0000"}]"#
+            format!(
+                r#"[{{"uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5","name":"Notch","expiresOn":"{date}"}},{{"uuid":"61699b2e-d327-4a01-9f1e-0ea8c3f06bc6","name":"Alex","expiresOn":"{date}"}}]"#
+            )
         );
     }
 
@@ -443,6 +529,7 @@ mod tests {
             .map(|s| s.split('"').next().unwrap())
             .collect();
         assert_eq!(names, ["Steve", "a b", "old", "Notch"]);
-        assert!(json.contains(r#""name":"Steve","expiresOn":"2026-11-17 00:00:00 +0000"}"#));
+        let expires = format_date(one_month_later(now));
+        assert!(json.contains(&format!(r#""name":"Steve","expiresOn":"{expires}"}}"#)));
     }
 }

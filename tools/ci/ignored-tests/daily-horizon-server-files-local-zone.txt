@@ -1,0 +1,4 @@
+# The daily tests of horizon-server-files' machine-zone wiring: each is #[ignore = "daily"] in its source and runs
+# once a day in the daily run, where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted;
+# tools/ci/move_to_daily.py writes them.
+horizon-server-files user_lists::tests::the_machine_zone_entrypoints_use_the_process_zone lib daily child-process

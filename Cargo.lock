@@ -3393,11 +3393,13 @@ name = "horizon-server-files"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "getrandom 0.3.4",
  "horizon-core",
  "horizon-java-properties",
  "horizon-protocol",
  "horizon-world",
+ "iana-time-zone",
  "log",
  "serde",
  "toml",

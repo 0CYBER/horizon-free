@@ -10,6 +10,7 @@ pub mod durable;
 pub mod duration;
 pub mod eula;
 pub mod json;
+pub mod local_zone;
 pub mod mod_http;
 pub mod old_users;
 pub mod private_file;

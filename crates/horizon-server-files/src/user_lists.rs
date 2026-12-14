@@ -53,16 +53,54 @@ impl NameAndId {
     }
 }
 
-/// BanListEntry.DATE_FORMAT ("yyyy-MM-dd HH:mm:ss Z"), written in UTC.
+/// `BanListEntry.DATE_FORMAT` (`"yyyy-MM-dd HH:mm:ss Z"`, `Locale.ROOT`), also usercache.json's
+/// `CachedUserNameToIdResolver.createDateFormat`: a `SimpleDateFormat` with no zone set, so it writes in
+/// the server machine's zone.
 pub fn format_date(millis: i64) -> String {
-    let secs = millis.div_euclid(1000);
+    format_date_at(millis, crate::local_zone::offset_at(millis))
+}
+/// That format at `offset` seconds east of UTC. `Z` is the offset in whole minutes, `+hhmm` / `-hhmm`.
+pub fn format_date_at(millis: i64, offset: i32) -> String {
+    let (date, time) = wall_clock(millis, offset);
+    let minutes = offset / 60;
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let minutes = minutes.abs();
+    format!("{date} {time} {sign}{:02}{:02}", minutes / 60, minutes % 60)
+}
+/// `PlayerList.BAN_DATE_FORMAT` (`"yyyy-MM-dd 'at' HH:mm:ss z"`, `Locale.ROOT`), a ban's expiry on the
+/// kick screen (`PlayerList.canPlayerLogin`), in the server machine's zone.
+pub fn format_ban_date(millis: i64) -> String {
+    format_ban_date_at(
+        millis,
+        crate::local_zone::offset_at(millis),
+        crate::local_zone::is_utc(),
+    )
+}
+/// That format at `offset` seconds east of UTC. Java 25's root-locale `z` names no zone by its
+/// abbreviation (Berlin is `GMT+01:00`, not `CET`): it is `UTC` for the UTC zones (`utc_zone`), `GMT`
+/// for any other zone at offset 0, else `GMT+hh:mm` / `GMT-hh:mm`.
+pub fn format_ban_date_at(millis: i64, offset: i32, utc_zone: bool) -> String {
+    let (date, time) = wall_clock(millis, offset);
+    let minutes = offset / 60;
+    let zone = if utc_zone {
+        "UTC".to_owned()
+    } else if minutes == 0 {
+        "GMT".to_owned()
+    } else {
+        let sign = if minutes < 0 { '-' } else { '+' };
+        let minutes = minutes.abs();
+        format!("GMT{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+    };
+    format!("{date} at {time} {zone}")
+}
+/// `yyyy-MM-dd` and `HH:mm:ss` of `millis` on a clock `offset` seconds east of UTC.
+fn wall_clock(millis: i64, offset: i32) -> (String, String) {
+    let secs = millis.div_euclid(1000) + i64::from(offset);
     let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
     let rem = secs.rem_euclid(86_400);
-    format!(
-        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} +0000",
-        rem / 3600,
-        rem / 60 % 60,
-        rem % 60
+    (
+        format!("{y:04}-{m:02}-{d:02}"),
+        format!("{:02}:{:02}:{:02}", rem / 3600, rem / 60 % 60, rem % 60),
     )
 }
 /// The lenient SimpleDateFormat parse of that pattern: fields may overflow
@@ -977,10 +1015,151 @@ mod tests {
             parse_date("2026-10-12 08:00:00 +0000")
         );
         assert_eq!(
-            format_date(parse_date("2026-10-12 08:00:00 +0000").unwrap()),
+            format_date_at(parse_date("2026-10-12 08:00:00 +0000").unwrap(), 0),
             "2026-10-12 08:00:00 +0000"
         );
         assert_eq!(parse_date("forever"), None);
+    }
+
+    /// `BanListEntry.DATE_FORMAT` and `PlayerList.BAN_DATE_FORMAT` on a machine in another zone: each
+    /// expected value is what Java 25 printed for 2026-11-18 15:00:00 UTC with `TZ` set to that zone.
+    #[test]
+    fn dates_are_written_in_the_machines_zone() {
+        let at = 1_795_014_000_000;
+        for (zone, offset, utc, file, kick) in [
+            (
+                "Europe/Berlin",
+                3600,
+                false,
+                "2026-11-18 16:00:00 +0100",
+                "2026-11-18 at 16:00:00 GMT+01:00",
+            ),
+            (
+                "America/New_York",
+                -5 * 3600,
+                false,
+                "2026-11-18 10:00:00 -0500",
+                "2026-11-18 at 10:00:00 GMT-05:00",
+            ),
+            (
+                "Asia/Kathmandu",
+                20_700,
+                false,
+                "2026-11-18 20:45:00 +0545",
+                "2026-11-18 at 20:45:00 GMT+05:45",
+            ),
+            (
+                "America/St_Johns",
+                -12_600,
+                false,
+                "2026-11-18 11:30:00 -0330",
+                "2026-11-18 at 11:30:00 GMT-03:30",
+            ),
+            (
+                "Asia/Tokyo",
+                9 * 3600,
+                false,
+                "2026-11-19 00:00:00 +0900",
+                "2026-11-19 at 00:00:00 GMT+09:00",
+            ),
+            (
+                "Europe/London",
+                0,
+                false,
+                "2026-11-18 15:00:00 +0000",
+                "2026-11-18 at 15:00:00 GMT",
+            ),
+            (
+                "UTC",
+                0,
+                true,
+                "2026-11-18 15:00:00 +0000",
+                "2026-11-18 at 15:00:00 UTC",
+            ),
+        ] {
+            assert_eq!(format_date_at(at, offset), file, "{zone}");
+            assert_eq!(parse_date(file), Some(at), "{zone}");
+            assert_eq!(format_ban_date_at(at, offset, utc), kick, "{zone}");
+        }
+    }
+
+    /// The entrypoints that read the machine's zone (`format_date`, `format_ban_date`,
+    /// `one_month_later`) really do: each case runs this test alone in a fresh process with `TZ`
+    /// set, against the strings Java 25 printed in that zone. The explicit-offset test above cannot
+    /// catch a broken `Local`/`is_utc` wiring, so this one pins it (Berlin's month crosses the end
+    /// of summer time; London at offset 0 is `GMT`, where UTC itself is `UTC`).
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "daily"]
+    fn the_machine_zone_entrypoints_use_the_process_zone() {
+        use crate::user_cache::one_month_later;
+        const CHILD: &str = "HORIZON_TEST_MACHINE_ZONE_CHILD";
+        /// (the `TZ` the child runs under, `format_date` and `format_ban_date` at 2026-11-18
+        /// 15:00:00 UTC, the October instant a month is counted from, that month later in the zone)
+        const CASES: [(&str, &str, &str, &str, &str); 4] = [
+            (
+                "Europe/Berlin",
+                "2026-11-18 16:00:00 +0100",
+                "2026-11-18 at 16:00:00 GMT+01:00",
+                "2026-10-01 12:00:00 +0200",
+                "2026-11-01 12:00:00 +0100",
+            ),
+            (
+                "Europe/London",
+                "2026-11-18 15:00:00 +0000",
+                "2026-11-18 at 15:00:00 GMT",
+                "2026-10-01 12:00:00 +0100",
+                "2026-11-01 12:00:00 +0000",
+            ),
+            (
+                "UTC",
+                "2026-11-18 15:00:00 +0000",
+                "2026-11-18 at 15:00:00 UTC",
+                "2026-10-01 12:00:00 +0000",
+                "2026-11-01 12:00:00 +0000",
+            ),
+            (
+                "posix/Etc/UTC",
+                "2026-11-18 15:00:00 +0000",
+                "2026-11-18 at 15:00:00 UTC",
+                "2026-10-01 12:00:00 +0000",
+                "2026-11-01 12:00:00 +0000",
+            ),
+        ];
+        if std::env::var_os(CHILD).is_none() {
+            let module = module_path!().split_once("::").unwrap().1;
+            for (zone, ..) in CASES {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--include-ignored",
+                        "--exact",
+                        &format!("{module}::the_machine_zone_entrypoints_use_the_process_zone"),
+                        "--nocapture",
+                    ])
+                    .env(CHILD, "1")
+                    .env("TZ", zone)
+                    .output()
+                    .unwrap();
+                assert!(
+                    String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+                    "machine-zone child for {zone} did not run: {}",
+                    String::from_utf8_lossy(&output.stdout)
+                );
+                assert!(
+                    output.status.success(),
+                    "{zone}\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            return;
+        }
+        let tz = std::env::var("TZ").unwrap();
+        let case = CASES.iter().find(|case| case.0 == tz).unwrap();
+        let at = 1_795_014_000_000;
+        assert_eq!(format_date(at), case.1, "{tz}");
+        assert_eq!(format_ban_date(at), case.2, "{tz}");
+        let month_from = parse_date(case.3).unwrap();
+        assert_eq!(format_date(one_month_later(month_from)), case.4, "{tz}");
     }
 
     /// `SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.ROOT).parse`, as `BanListEntry` and
