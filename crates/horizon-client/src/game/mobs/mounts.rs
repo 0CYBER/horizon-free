@@ -249,7 +249,7 @@ impl Game<'_> {
     fn interact_steerable(&mut self, index: usize, item: &str) -> bool {
         let held = self.held().cloned();
         let m = &mut self.mobs[index];
-        if m.is_baby() || !m.alive() || Some(m.id) == self.riding {
+        if m.is_baby() || !m.alive() {
             return false;
         }
         let at = m.center();
@@ -275,21 +275,18 @@ impl Game<'_> {
             return true;
         }
         // Pig.mobInteract: held food goes to Animal.mobInteract, not a ride.
-        let food = m.kind.food.iter().any(|f| f.as_str() == item);
-        if !m.extra.saddled() || food || self.keys.held(Action::Sneak) {
+        let (id, species, eye_in_lava) = (m.id, m.species(), m.fluids.eye_in_lava);
+        if !m.extra.saddled()
+            || m.kind.food.iter().any(|f| f.as_str() == item)
+            || self.keys.held(Action::Sneak)
+            || Some(id) == self.riding
+            || self.mount_passenger_count(id) >= Self::mount_capacity(species)
+        {
             return false;
         }
         // `Strider.canAddPassenger`: a strider whose eyes are in lava has no
         // seat, though the click still counts as used.
-        if m.species() == Species::Strider && m.fluids.eye_in_lava {
-            return true;
-        }
-        let id = m.id;
-        let species = m.species();
-        if self.mount_passenger_count(id) >= Self::mount_capacity(species) {
-            return false;
-        }
-        if !self.native_may_board(id) {
+        if (species == Species::Strider && eye_in_lava) || !self.native_may_board(id) {
             return true;
         }
         self.start_riding(id);

@@ -94,13 +94,15 @@ impl Game<'_> {
                 !baby
             }
             // Pig / Strider.mobInteract: a saddled one nobody rides is ridden
-            // (`!isVehicle()`).
-            Species::Pig | Species::Strider => {
-                m.extra.saddled()
-                    && !sneaking
-                    && self.riding != Some(m.id)
-                    && !self.mobs.iter().any(|o| o.extra.mount == Some(m.id))
-            }
+            // (`!isVehicle()`). An unsaddled adult takes a saddle even while
+            // occupied (`Equippable.equipOnTarget`).
+            Species::Pig | Species::Strider => steerable_takes(
+                baby,
+                m.extra.saddled(),
+                self.remote_mob_is_vehicle(m),
+                sneaking,
+                item,
+            ),
             // HappyGhast.mobInteract: a harnessed adult is ridden.
             Species::HappyGhast => !baby && m.extra.body_id().is_some(),
             // Wolf, Cat and Parrot.mobInteract: a tame pet answers its owner
@@ -217,6 +219,22 @@ impl Game<'_> {
             _ => false,
         }
     }
+    /// `Entity.isVehicle` on a remote client: the local player, a recorded
+    /// rider or passenger from `SetPassengers`, or any live mob mounted on `m`.
+    fn remote_mob_is_vehicle(&self, m: &Mob) -> bool {
+        let passenger_vehicles = self
+            .remote
+            .as_ref()
+            .into_iter()
+            .flat_map(|r| r.passenger_vehicles.values().copied());
+        mob_has_remote_passenger(
+            m.id,
+            self.riding,
+            m.extra.rider,
+            passenger_vehicles,
+            &self.mobs,
+        )
+    }
     /// `TamableAnimal.isOwnedBy` for this client's player: the synched
     /// `DATA_OWNERUUID_ID` against the profile it logged in with.
     fn remote_owns(&self, m: &Mob) -> bool {
@@ -273,6 +291,30 @@ impl Game<'_> {
             horizon_client::particles::Burst::HORSE_EATING,
         );
     }
+}
+
+/// `Pig` / `Strider.mobInteract` on a client: an unsaddled adult takes a
+/// saddle even while occupied (`Equippable.equipOnTarget`); a saddled one
+/// nobody rides is mounted when not sneaking (`!isVehicle()`).
+fn steerable_takes(baby: bool, saddled: bool, occupied: bool, sneaking: bool, item: &str) -> bool {
+    (!baby && !saddled && item == "minecraft:saddle") || (saddled && !sneaking && !occupied)
+}
+
+/// `Entity.isVehicle` on a remote client: the local player, a recorded rider
+/// or `SetPassengers` entry, or any live mob mounted on `mount_id`.
+fn mob_has_remote_passenger(
+    mount_id: u32,
+    riding: Option<u32>,
+    recorded_rider: Option<u32>,
+    passenger_vehicles: impl IntoIterator<Item = u32>,
+    mobs: &[Mob],
+) -> bool {
+    riding == Some(mount_id)
+        || recorded_rider.is_some()
+        || passenger_vehicles.into_iter().any(|v| v == mount_id)
+        || mobs
+            .iter()
+            .any(|o| o.alive() && !o.removed && o.extra.mount == Some(mount_id))
 }
 
 /// `AbstractNautilus.mobInteract` on a client: its food is answered while the
@@ -712,5 +754,128 @@ mod tests {
         assert!(!ages_on_food(&tadpole, "minecraft:wheat"), "not frog food");
         tadpole.extra.age_locked = true;
         assert!(!ages_on_food(&tadpole, "minecraft:slime_ball"), "locked");
+    }
+
+    /// `Pig` / `Strider.mobInteract` (#23111): an occupied mount (by local
+    /// player, another player from `SetPassengers` / `extra.rider`, or a live
+    /// mob passenger) refuses another rider while still allowing saddling on
+    /// an unsaddled adult.
+    #[test]
+    fn occupied_pig_and_strider_refuse_second_rider_but_allow_saddling() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("entity-types.json"),
+            r#"{"minecraft:pig":{},"minecraft:strider":{}}"#,
+        )
+        .unwrap();
+        let catalog = horizon_world::attributes::entity::Catalog::from_json(&serde_json::json!({
+            "data_version": horizon_world::DATA_VERSION, "attributes": [], "entities": {}
+        }))
+        .unwrap();
+        let mut types =
+            horizon_client::mobs::MobTypes::load_for_server(dir.path(), &catalog).unwrap();
+        let pig_kind = Arc::new(types.types.remove("minecraft:pig").unwrap());
+        let strider_kind = Arc::new(types.types.remove("minecraft:strider").unwrap());
+
+        for (mount_id, kind) in [(10, pig_kind.clone()), (11, strider_kind)] {
+            let mount = Mob::new(mount_id, kind, horizon_core::geometry::Vec3::ZERO, 0.0);
+            let no_vehicles = std::iter::empty::<u32>();
+
+            // Unoccupied saddled mount accepts boarding when not sneaking.
+            assert!(!mob_has_remote_passenger(
+                mount.id,
+                None,
+                None,
+                no_vehicles.clone(),
+                std::slice::from_ref(&mount)
+            ));
+            assert!(steerable_takes(false, true, false, false, ""));
+            assert!(
+                !steerable_takes(false, true, false, true, ""),
+                "sneaking passes"
+            );
+
+            // Occupied by another player via recorded rider (`m.extra.rider`).
+            assert!(mob_has_remote_passenger(
+                mount.id,
+                None,
+                Some(99),
+                no_vehicles.clone(),
+                std::slice::from_ref(&mount)
+            ));
+            // Occupied by another player via `SetPassengers` (`passenger_vehicles`).
+            assert!(mob_has_remote_passenger(
+                mount.id,
+                None,
+                None,
+                [mount.id],
+                std::slice::from_ref(&mount)
+            ));
+            // Occupied by local player (`self.riding`).
+            assert!(mob_has_remote_passenger(
+                mount.id,
+                Some(mount.id),
+                None,
+                no_vehicles.clone(),
+                std::slice::from_ref(&mount)
+            ));
+
+            // Occupied by a live mob passenger; a dead or removed mob does not occupy it.
+            let mut rider_mob = Mob::new(
+                mount_id + 100,
+                pig_kind.clone(),
+                horizon_core::geometry::Vec3::ZERO,
+                0.0,
+            );
+            rider_mob.extra.mount = Some(mount.id);
+            assert!(mob_has_remote_passenger(
+                mount.id,
+                None,
+                None,
+                no_vehicles.clone(),
+                &[mount.clone(), rider_mob.clone()]
+            ));
+            rider_mob.removed = true;
+            assert!(!mob_has_remote_passenger(
+                mount.id,
+                None,
+                None,
+                no_vehicles.clone(),
+                &[mount.clone(), rider_mob]
+            ));
+
+            // Occupied saddled mount refuses another rider and refuses another saddle.
+            assert!(!steerable_takes(false, true, true, false, ""));
+            assert!(!steerable_takes(
+                false,
+                true,
+                true,
+                false,
+                "minecraft:saddle"
+            ));
+
+            // Occupied unsaddled adult still takes a saddle (even while sneaking); baby does not.
+            assert!(steerable_takes(
+                false,
+                false,
+                true,
+                false,
+                "minecraft:saddle"
+            ));
+            assert!(steerable_takes(
+                false,
+                false,
+                true,
+                true,
+                "minecraft:saddle"
+            ));
+            assert!(!steerable_takes(
+                true,
+                false,
+                true,
+                false,
+                "minecraft:saddle"
+            ));
+        }
     }
 }

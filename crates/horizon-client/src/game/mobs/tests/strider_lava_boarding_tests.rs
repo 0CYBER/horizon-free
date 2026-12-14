@@ -81,3 +81,41 @@ fn a_strider_with_its_eyes_in_lava_refuses_a_rider() {
     assert!(game.interact_mount(0, ""));
     assert_eq!(game.riding, Some(42));
 }
+
+#[test]
+fn occupied_pig_and_strider_refuse_second_rider_but_allow_saddling() {
+    let mut resources = None;
+    let Some(mut game) = server_game(&mut resources) else {
+        return;
+    };
+    for (id, kind) in [(70, "minecraft:pig"), (71, "minecraft:strider")] {
+        let mob_type = game.res.mob_types().get(kind).unwrap().clone();
+        let mut mount = Mob::new(id, mob_type, Vec3::new(0.5, 64.0, 0.5), 0.0);
+        if kind == "minecraft:strider" {
+            mount.fluids.eye_in_lava = true;
+        }
+        game.mobs.clear();
+        game.mobs.push(mount);
+
+        // Rider on an unsaddled mount can still saddle it; once saddled, occupied mount refuses boarding.
+        game.riding = Some(id);
+        *game.held_mut() = Some(ItemStack::new("minecraft:saddle", 1));
+        assert!(game.interact_mount(0, "minecraft:saddle"));
+        assert!(game.mobs[0].extra.saddled());
+        *game.held_mut() = None;
+        assert!(!game.interact_mount(0, ""));
+
+        // Mob passenger occupies the mount: refuses boarding (even strider in lava), allows saddling when unsaddled.
+        game.riding = None;
+        let passenger_type = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        let mut passenger = Mob::new(id + 100, passenger_type, Vec3::new(0.5, 64.0, 0.5), 0.0);
+        passenger.extra.mount = Some(id);
+        game.mobs.push(passenger);
+        assert!(!game.interact_mount(0, ""));
+        assert_eq!(game.riding, None);
+        game.mobs[0].set_saddle(None);
+        *game.held_mut() = Some(ItemStack::new("minecraft:saddle", 1));
+        assert!(game.interact_mount(0, "minecraft:saddle"));
+        assert!(game.mobs[0].extra.saddled());
+    }
+}
