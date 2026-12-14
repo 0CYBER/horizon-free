@@ -53,10 +53,25 @@ impl Trader {
             o.update_demand();
         }
     }
+    /// `Villager.shouldRestock`'s new-day test, before `lastRestockCheckDay`
+    /// is stamped.
+    pub fn restock_is_new_day(&self, game_time: i64, day: i64) -> bool {
+        game_time > self.last_restock + 12000 || (self.check_day > 0 && day > self.check_day)
+    }
+    /// `Villager.allowedToRestock`.
+    pub fn allowed_to_restock(&self, game_time: i64) -> bool {
+        self.restocks_today == 0 || self.restocks_today < 2 && game_time > self.last_restock + 2400
+    }
+    /// Whether `shouldRestock` asks for the offers (`getOffers`, rolling a
+    /// not-yet-made list): catch-up demand on a new day, or `needsToRestock`
+    /// when restocking is allowed. When neither holds it returns without
+    /// asking, so a never-traded villager's offers stay unrolled.
+    pub fn restock_rolls_offers(&self, game_time: i64, day: i64) -> bool {
+        self.restock_is_new_day(game_time, day) || self.allowed_to_restock(game_time)
+    }
     /// `Villager.shouldRestock`.
     pub fn should_restock(&mut self, game_time: i64, day: i64) -> bool {
-        let mut new_day = game_time > self.last_restock + 12000;
-        new_day |= self.check_day > 0 && day > self.check_day;
+        let new_day = self.restock_is_new_day(game_time, day);
         self.check_day = day;
         if new_day {
             self.last_restock = game_time;
@@ -72,9 +87,7 @@ impl Trader {
             }
             self.restocks_today = 0;
         }
-        let allowed = self.restocks_today == 0
-            || self.restocks_today < 2 && game_time > self.last_restock + 2400;
-        allowed && self.offers.iter().any(|o| o.uses > 0)
+        self.allowed_to_restock(game_time) && self.offers.iter().any(|o| o.uses > 0)
     }
     /// `Villager.restock`.
     pub fn restock(&mut self, game_time: i64) {

@@ -416,6 +416,61 @@ impl Game<'_> {
             self.ensure_offers(i);
         }
     }
+    /// `WorkAtPoi.start`'s restock asked before the offers exist:
+    /// `shouldRestock`'s `getOffers` rolls them here, then its counters,
+    /// catch-up demand and `restock` run on the new offers.
+    pub(super) fn merchant_restock_offers(&mut self, mob: u32) {
+        let Some(index) = self.mobs.iter().position(|m| m.id == mob) else {
+            return;
+        };
+        let (game_time, day) = (
+            self.world.game_time,
+            self.world.day_time.div_euclid(24000),
+        );
+        // Vanilla `shouldRestock` rolls a not-yet-made offer list only when
+        // it asks for the offers: catch-up demand on a new day, or
+        // `needsToRestock` when restocking is allowed. Otherwise the offers
+        // stay unrolled; only the check day is stamped.
+        let rolls = self.mobs[index].extra.trade.as_ref().map_or_else(
+            || merchant::Trader::default().restock_rolls_offers(game_time, day),
+            |t| t.restock_rolls_offers(game_time, day),
+        );
+        if !rolls {
+            match &mut self.mobs[index].extra.trade {
+                Some(t) => t.check_day = day,
+                None => {
+                    self.mobs[index].extra.trade = Some(Box::new(merchant::Trader {
+                        unset: true,
+                        check_day: day,
+                        ..Default::default()
+                    }));
+                }
+            }
+            return;
+        }
+        self.ensure_offers(index);
+        let Some(t) = self.mobs[index]
+            .extra
+            .trade
+            .as_mut()
+            .filter(|t| !t.unset)
+        else {
+            return;
+        };
+        let before = t.offers.clone();
+        let before_restock = (t.last_restock, t.restocks_today);
+        let restock = t.should_restock(game_time, day);
+        if restock {
+            t.restock(game_time);
+        }
+        // shouldRestock also catches up missed demand on a new day.
+        if restock
+            || t.offers != before
+            || (t.last_restock, t.restocks_today) != before_restock
+        {
+            self.merchant_restocked(mob);
+        }
+    }
     /// `Villager.updateSpecialPrices` after restock: the live offers, result
     /// slot and offer packet all change before the trading player's next click.
     pub(super) fn merchant_restocked(&mut self, id: u32) {

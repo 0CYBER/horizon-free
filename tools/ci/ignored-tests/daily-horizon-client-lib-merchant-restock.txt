@@ -1,4 +1,7 @@
 # Prepared-resource tests for merchant restocking.
 # PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
 horizon-client game::lan::merchant_restock_tests::restock_refreshes_the_open_guest_menu_and_survives_close lib daily resources
+horizon-client game::villager_professions::tests::villager_restock_dispatch_rolls_offers_only_when_should_restock_asks_for_them lib daily resources
+horizon-client game::villager_professions::tests::villager_work_restock_rolls_offers_and_catches_up_demand_for_a_never_traded_villager lib daily resources
+horizon-client-lib mobs::villager_brain::restock::tests::work_site_asks_the_level_to_roll_a_never_traded_villagers_offers lib daily resources
 horizon-client-lib mobs::villager_brain::restock::tests::work_site_refreshes_real_restock_and_counter_only_catchup lib daily resources

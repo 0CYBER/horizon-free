@@ -103,5 +103,41 @@ def cases():
     action('open', uuid=uuid)
     menu('catchup-reopened', merchant=2, window=4, uses=0, special=-1, cost=3, payment=False)
     action('close')
+    # A villager that has never been traded with has no Offers at all:
+    # WorkAtPoi's shouldRestock asks getOffers, rolling them on the work
+    # tick and catching up demand on the fresh offers (RestocksToday stays
+    # 0: nothing was used, so restock itself is not called). A repeated
+    # work check does not catch up twice. No menu is opened for this
+    # villager, which would roll the offers itself. The uses/demand reads
+    # carry no expected value: the strict record compares them directly.
+    c('/effect clear @s hero_of_the_village')
+    c('/tp @s 24.5 200 5.5 0 0')
+    c('/setblock 24 200 8 brewing_stand')
+    unrolled = (nbt.replace('[I;113,1,0,1]', '[I;113,1,0,3]')
+                .replace('restock_witness', 'unrolled_witness')
+                .replace('pos:[I;8,200,8]', 'pos:[I;24,200,8]')
+                .replace('level:2', 'level:1')
+                .replace('Xp:20', 'Xp:0')
+                .replace(',Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:4},'
+                         'sell:{id:"minecraft:glass",count:3},uses:12,maxUses:12,'
+                         'rewardExp:0b,xp:1,priceMultiplier:0.05f,demand:0,specialPrice:0}]}}', '}'))
+    uuid = '00000071-0000-0001-0000-000000000003'
+    c(f'/summon villager 24.5 200 7.5 {unrolled}')
+    c(f'/execute if entity @e[tag=unrolled_witness,nbt={{UUID:[I;113,1,0,3],Health:20f,Pos:[24.5d,200d,7.5d],RestocksToday:0}}]', 1)
+    c(f'/data get entity {uuid} Brain.memories."minecraft:job_site".value.pos', 3)
+    c(f'/execute unless data entity {uuid} Offers', 1)
+    c('/tick step 800')
+    ops.append({'op': 'tick', 'n': 800})
+    c('/tick freeze')
+    c(f'/execute if entity @e[tag=unrolled_witness,nbt={{Pos:[24.5d,200d,7.5d],RestocksToday:0}}]', 1)
+    c(f'/execute if data entity {uuid} Offers', 1)
+    c(f'/data get entity {uuid} Offers.Recipes[0].uses')
+    c(f'/data get entity {uuid} Offers.Recipes[0].demand')
+    c('/tick step 800')
+    ops.append({'op': 'tick', 'n': 800})
+    c('/tick freeze')
+    c(f'/execute if entity @e[tag=unrolled_witness,nbt={{Pos:[24.5d,200d,7.5d],RestocksToday:0}}]', 1)
+    c(f'/data get entity {uuid} Offers.Recipes[0].uses')
+    c(f'/data get entity {uuid} Offers.Recipes[0].demand')
     ops.append({'op': 'merchant_save'})
     return ops

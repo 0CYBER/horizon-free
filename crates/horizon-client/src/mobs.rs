@@ -2697,6 +2697,13 @@ pub enum MobEvent {
     VillagerOffers {
         mob: u32,
     },
+    /// `WorkAtPoi.start`'s restock for a villager whose offers are not made
+    /// yet: vanilla's `shouldRestock` asks `getOffers` first, so the level
+    /// rolls them and runs the restock counters and catch-up demand there,
+    /// all within the tick.
+    VillagerRestock {
+        mob: u32,
+    },
     /// `Villager.restock` / `catchUpDemand`: refresh the trading player.
     VillagerRestocked {
         mob: u32,
