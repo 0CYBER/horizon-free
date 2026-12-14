@@ -1,0 +1,1 @@
+horizon-client game::scoreboard::selector_option_tests::type_tag_follows_nested_tags lib daily resources

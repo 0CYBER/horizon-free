@@ -1043,18 +1043,18 @@ impl Game<'_> {
         self.enter_command_level(back);
         Some(result)
     }
+    /// `EntityType.is(TagKey)`: whether entity type `ty` is in entity type tag `tag` as this
+    /// world binds it, nested tags flattened and data packs applied (the selector's
+    /// `type=#tag` in `EntitySelectorOptions`, `Entity.isInvulnerableToBase`'s
+    /// `#fall_damage_immune`). A tag id without a namespace is `minecraft:`'s.
     pub(in crate::game) fn entity_tag_matches(&self, tag: &str, ty: &str) -> bool {
-        let path = self.options.resources.join(format!(
-            "data/minecraft/tags/entity_type/{}.json",
-            tag.trim_start_matches("minecraft:")
-        ));
-        serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap_or_default())
-            .ok()
-            .is_some_and(|v| {
-                v["values"]
-                    .as_array()
-                    .is_some_and(|a| a.iter().any(|e| e.as_str() == Some(ty)))
-            })
+        let tags = self.entity_type_tags();
+        let members = if tag.contains(':') {
+            tags.get(tag)
+        } else {
+            tags.get(&format!("minecraft:{tag}"))
+        };
+        members.is_some_and(|m| m.contains(ty))
     }
     /// EntityArgument.getEntities / getPlayers / getEntity / getPlayer.
     pub(super) fn entities(&mut self, ctx: &Context, name: &str, players: bool) -> R<Vec<Target>> {

@@ -134,3 +134,22 @@ fn predicate_reads_the_players_food_and_level() {
         game.run_command("execute if entity @a[predicate=h20743:food,predicate=h20743:level5]")
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn type_tag_follows_nested_tags() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    // Vanilla's `#undead` lists `#zombies` and `#skeletons` rather than the zombie itself
+    // (`EntityTypeTagsProvider`), and has no cow in any of them. Peaceful refuses to summon
+    // a monster.
+    assert!(game.run_command("difficulty easy"));
+    assert!(game.run_command("summon zombie 4.5 64 4.5 {UUID:[I;272,0,0,1],NoAI:1b,NoGravity:1b}"));
+    assert!(game.run_command("summon cow 8.5 64 4.5 {UUID:[I;272,0,0,2],NoAI:1b,NoGravity:1b}"));
+    let zombie = game.target_with_uuid([272, 0, 0, 1]).unwrap();
+    assert!(game.target_with_uuid([272, 0, 0, 2]).is_some());
+    assert_eq!(
+        select(&mut game, "@e[type=#minecraft:undead]"),
+        HashSet::from([zombie])
+    );
+}
