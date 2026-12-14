@@ -9,7 +9,9 @@
    "python": "/opt/homebrew/bin/python3.13",
    "rsync": "/opt/homebrew/bin/rsync",
    "jobs": 14,
-   "exclude": {}
+   "exclude": {
+    "tab_drop": "the hidden-window client fixture runs on Linux and Windows"
+   }
   },
   "playhorizon": {
    "ssh": "ludovic@playhorizon",

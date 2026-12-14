@@ -1,0 +1,2 @@
+# Focus navigation and a drop mapping share one Tab press (#21430).
+horizon-client game::pad_menu::tab_drop_tests::tab_bound_to_drop_keeps_the_hovered_slot_while_focus_moves lib daily resources

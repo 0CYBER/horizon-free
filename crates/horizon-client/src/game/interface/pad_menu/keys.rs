@@ -8,6 +8,7 @@ use super::super::{
 };
 use horizon_client::{
     gamepad::Rect,
+    keybinds,
     screen_narrator::InputType,
     widgets::{self, Kind, Target},
 };
@@ -120,6 +121,12 @@ impl Game<'_> {
         if act == Act::Pass {
             return false;
         }
+        // Vanilla moves keyboard focus without changing the hovered slot.
+        // A Tab bound to Drop still throws from the slot under the pointer.
+        let drop_with_tab = self.title.is_none()
+            && self.screen == Screen::Inventory
+            && key == KeyCode::Tab
+            && keybinds::key_name(key) == Some(self.settings.keys.get("key.drop"));
         if !self.pad.menu.keyboard {
             self.pad.menu.key_screen = self.key_screen();
             self.pad.menu.key_restart = None;
@@ -134,7 +141,12 @@ impl Game<'_> {
         }
         self.key_focus_sends(|game| match (act, focus) {
             (Act::Focus(i), _) => {
-                game.pad_focus_on(event_loop, targets[i]);
+                let hovered = game.cursor;
+                game.focus_on(event_loop, targets[i], !drop_with_tab);
+                // Focusing a text field may synthesize a click at its caret.
+                if drop_with_tab && game.cursor != hovered {
+                    game.pad_pointer_to(event_loop, hovered);
+                }
                 game.pad.menu.slider_edit = key_focus::slider_edit_on_focus(nav);
             }
             (Act::Step(button), Some(focus)) => {
