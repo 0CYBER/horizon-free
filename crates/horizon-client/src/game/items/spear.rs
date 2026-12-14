@@ -260,9 +260,12 @@ impl Game<'_> {
                             .extend(self.queue_player_stab(k, amount, damages, pushes, dismounts));
                     }
                 }
-            } else {
-                self.stabbed.insert(key, now);
             }
+            // A contact whose speed meets no condition is no stab: it
+            // does not start the contact cooldown, so the same target
+            // can still be charged a tick later at full speed (#21285).
+            // On horseback the first contact is the accelerating mount's,
+            // and marking it let the rider gallop past undamaged.
         }
         if affected {
             self.spear_hit_feedback(&kinetic);
