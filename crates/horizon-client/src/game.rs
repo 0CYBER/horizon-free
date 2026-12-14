@@ -5362,6 +5362,7 @@ impl Game<'_> {
         }
         self.settle_title_toasts();
         if let Some(title) = &mut self.title {
+            title.mods = self.settings.mods.installed.len();
             if std::mem::take(&mut title.onboarding_finished) {
                 // Options.onboardingAccessibilityFinished.
                 self.settings.file.set(

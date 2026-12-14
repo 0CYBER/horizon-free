@@ -48,6 +48,7 @@ pub fn main_with(
     };
     mod_render::render::install();
     horizon_antidupe::install();
+    crate::mods_button::register();
     horizon_client::entry::start(
         native,
         |native, launch| {

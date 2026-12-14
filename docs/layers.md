@@ -476,6 +476,28 @@ pub trait Layer: Sync {
 - Sprites, items and the player's state come with their platform API (M6). They are not in this first
   version.
 
+### Title screen buttons (`horizon_platform::title`)
+
+Full-width buttons a crate above the engine adds to the main title screen below Minecraft Realms, without the
+engine naming the feature itself (the mod host registers the Mods entry here).
+
+```rust
+#[non_exhaustive]
+pub struct Title { pub mods: usize }
+#[non_exhaustive]
+pub enum Opens { Mods }
+pub trait Button: Sync {
+    fn label(&self) -> &'static str;               // translation key
+    fn shown(&self, title: &Title) -> bool { true }
+    fn opens(&self) -> Opens;
+}
+pub fn register(button: &'static dyn Button) -> Result<(), TooLate>;
+```
+
+- Each shown registered button takes a full-width row below Minecraft Realms; the icon row, Options... and Quit
+  Game move down a row per shown button and lift on short screens so they stay clear of the copyright line.
+- With no button shown, the title screen keeps vanilla's exact layout.
+
 ### Look (`horizon_platform::look`)
 
 What the engine draws differently for a crate above, as plain data: PvP & HUD's knobs today (#14217).

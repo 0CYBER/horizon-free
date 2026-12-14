@@ -1428,6 +1428,7 @@ impl Loading {
                 .options
                 .draw_overlays(batch, &gui.atlas, self.menu.cursor);
         } else if let Some(title) = &mut self.menu.title {
+            title.mods = self.settings.mods.installed.len();
             title.poll_backup();
             if std::mem::take(&mut title.onboarding_finished) {
                 // Options.onboardingAccessibilityFinished.
@@ -1507,7 +1508,7 @@ impl Loading {
 
 /// The Mods screen before a game exists lists the installed packages as `Game::start_mods`
 /// does, without what loading finds out (refusals, the native mods built in).
-fn list_menu_mods(mods: &mut horizon_client::mod_list::ModList) {
+pub(super) fn list_menu_mods(mods: &mut horizon_client::mod_list::ModList) {
     use horizon_client::mod_list::{DIR, Installed, ModInfo};
     mods.installed.clear();
     mods.info.clear();

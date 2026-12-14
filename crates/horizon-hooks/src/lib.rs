@@ -30,6 +30,7 @@ pub mod perf;
 pub mod players;
 mod registry;
 pub mod settings;
+pub mod title;
 pub mod tunnel;
 
 use registry::Registry;
@@ -275,6 +276,7 @@ pub mod engine {
         crate::pages::engine::all();
         crate::hud::engine::all();
         crate::lang::all();
+        crate::title::engine::all();
     }
 
     /// [`Hooks::started`].

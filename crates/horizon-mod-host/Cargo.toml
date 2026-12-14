@@ -15,6 +15,7 @@ horizon-engine-slots = { path = "../horizon-engine-slots" }
 # ships `mod_points`, which launchers released before then link into every native mod.
 mod-points = { package = "horizon-mod-points", path = "../horizon-mod-points" }
 horizon-guest-stack = { path = "../horizon-guest-stack" }
+horizon-hooks = { path = "../horizon-hooks" }
 horizon-client = { path = "../horizon-client", default-features = false }
 
 horizon-mod-package = { path = "../horizon-mod-package", default-features = false, features = ["index"] }

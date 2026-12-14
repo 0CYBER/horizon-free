@@ -218,6 +218,7 @@ impl Loading {
             .options
             .as_ref()
             .map_or_else(Vec::new, |options| pack_finders::data_packs(&options.mods));
+        super::startup_menu::list_menu_mods(&mut self.settings.mods);
         self.menu
             .set_root(root, &self.settings, additional.into(), &gui.splashes);
         self.gui = Some(gui);

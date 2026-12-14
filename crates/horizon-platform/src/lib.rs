@@ -106,6 +106,11 @@ pub mod hud {
     pub use horizon_hooks::hud::{Canvas, Corner, Layer, register};
 }
 
+/// Buttons a crate adds to the title screen (docs/layers.md, "Platform registries").
+pub mod title {
+    pub use horizon_hooks::title::{Button, Opens, Title, register};
+}
+
 /// The multiplayer server list as vanilla stores it (`servers.dat`): read, write, add, remove,
 /// and the lock held while it is read and written back.
 #[cfg(feature = "protocol")]
