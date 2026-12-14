@@ -96,7 +96,7 @@ macro_rules! scalar_values {
         }
     )* };
 }
-scalar_values!(u32, i32, bool, (), mod_api::EntityRef);
+scalar_values!(u32, i32, f32, bool, (), mod_api::EntityRef);
 
 impl TryIntoApi for String {
     type Api = Self;

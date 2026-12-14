@@ -1,0 +1,2 @@
+ids = ["handle:MenuRef::creative_catalog"]
+why = "Client mods can read the open creative screen's 45 catalog cell boxes and scrolled stacks via MenuRef::creative_catalog (#22838)."

@@ -104,10 +104,11 @@ impl Game<'_> {
             search.move_cursor_to_end(false);
             search.highlight = 0;
         }
-        let first = self.creative_screen.first_row(&self.pack.names);
         let shown = self
             .creative_screen
-            .shown(&self.pack.names, first * 9 + slot - Creative::DISPLAY);
+            .display_window(&self.pack.names)
+            .stack(slot)
+            .cloned();
         let catalog = world_items!(self);
         // `ItemStack.getMaxStackSize`: the stack's own component before the item's,
         // so a stack that says 16 is taken 16 at a time.

@@ -190,6 +190,9 @@ struct Shown {
     language_generation: u64,
     items: Arc<[ItemStack]>,
 }
+
+mod display_window;
+pub use display_window::DisplayWindow;
 /// Display names from the pinned en_us language file.
 #[derive(Default)]
 pub struct Names {
@@ -308,23 +311,6 @@ impl Creative {
     /// Game slot id of an item tab's first display slot (ItemPickerMenu's
     /// `CustomCreativeSlot`s, 9 by 5); its hotbar row keeps ids 0..9.
     pub const DISPLAY: usize = 900;
-
-    /// Visible slots of an item tab (game slot ids).
-    pub fn tab_slots() -> impl Iterator<Item = usize> {
-        (Self::DISPLAY..Self::DISPLAY + 45).chain(0..9)
-    }
-
-    /// ItemPickerMenu's slot positions.
-    pub fn tab_slot_position(slot: usize) -> Option<(f32, f32)> {
-        match slot {
-            0..9 => Some((9.0 + slot as f32 * 18.0, 112.0)),
-            _ if (Self::DISPLAY..Self::DISPLAY + 45).contains(&slot) => {
-                let i = slot - Self::DISPLAY;
-                Some((9.0 + (i % 9) as f32 * 18.0, 18.0 + (i / 9) as f32 * 18.0))
-            }
-            _ => None,
-        }
-    }
     /// The scrollbar track (insideScrollbar), relative to the screen origin.
     pub const SCROLL_X: f32 = 175.0;
     pub const SCROLL_Y: f32 = 18.0;
@@ -903,14 +889,6 @@ impl Creative {
         });
         items
     }
-    /// The stack in grid cell `index` (row-major from the tab's top), None
-    /// for an empty cell: a saved toolbar's empty slot, or past the end.
-    pub fn shown(&self, names: &Names, index: usize) -> Option<ItemStack> {
-        self.items(names)
-            .get(index)
-            .filter(|s| s.count > 0)
-            .cloned()
-    }
     /// `CreativeModeInventoryScreen.selectTab` for the HOTBAR tab: the nine
     /// saved rows of `HotbarManager` as the tab's items, an empty stack (count
     /// 0) for an empty slot.
@@ -932,9 +910,13 @@ impl Creative {
     fn hidden_rows(&self, names: &Names) -> i32 {
         self.rows(names) as i32 - 5
     }
+    fn first_row_for(scroll: f32, len: usize) -> usize {
+        let hidden = len.div_ceil(9) as i32 - 5;
+        ((scroll * hidden as f32 + 0.5) as i32).max(0) as usize
+    }
     /// First visible grid row for the scroll position (getRowIndexForScroll).
     pub fn first_row(&self, names: &Names) -> usize {
-        ((self.scroll * self.hidden_rows(names) as f32 + 0.5) as i32).max(0) as usize
+        Self::first_row_for(self.scroll, self.items(names).len())
     }
     /// CreativeModeInventoryScreen.canScroll: more than five rows, on a tab with a scrollbar.
     pub fn can_scroll(&self, names: &Names) -> bool {
@@ -1942,10 +1924,14 @@ mod tests {
         let names = Names {
             map: HashMap::new(),
         };
-        assert_eq!(c.shown(&names, 0), Some(stack("diamond_sword", 1)));
-        assert_eq!(c.shown(&names, 1), None);
-        assert_eq!(c.shown(&names, 3), None);
-        let hint = c.shown(&names, 2).unwrap();
+        let window = c.display_window(&names);
+        assert_eq!(
+            window.stack(Creative::DISPLAY).cloned(),
+            Some(stack("diamond_sword", 1))
+        );
+        assert_eq!(window.stack(Creative::DISPLAY + 1), None);
+        assert_eq!(window.stack(Creative::DISPLAY + 3), None);
+        let hint = window.stack(Creative::DISPLAY + 2).unwrap().clone();
         assert!(slot_locked(&hint));
         assert!(!slot_locked(&stack("diamond_sword", 1)));
         // CustomCreativeSlot.mayPickup: the hint is never taken, and a carried

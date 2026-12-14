@@ -1,0 +1,2 @@
+# Creative catalog grid read (MenuRef::creative_catalog, #22838).
+horizon-client game::native_menu_refs::tests::creative_catalog_shows_the_scrolled_list lib daily resources
