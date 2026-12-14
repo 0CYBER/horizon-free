@@ -638,6 +638,57 @@ pub enum DragonPhase {
     Hover,
 }
 
+/// A stage of the ender dragon respawn sequence (`DragonRespawnStage`), in vanilla's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum DragonRespawnStage {
+    /// The four portal crystals start the sequence (`START`).
+    Start,
+    /// Charging above the podium before rebuilding the pillars (`PREPARING_TO_SUMMON_PILLARS`).
+    PreparingToSummonPillars,
+    /// Rebuilding each obsidian pillar and its crystal (`SUMMONING_PILLARS`).
+    SummoningPillars,
+    /// Final countdown before the new dragon spawns (`SUMMONING_DRAGON`).
+    SummoningDragon,
+    /// The respawn finishes and the new dragon flies (`END`).
+    End,
+}
+
+/// Snapshot of the End's dragon fight (`EnderDragonFight`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct DragonFightState {
+    /// Whether the current fight has been won (`EnderDragonFight.dragonKilled`).
+    pub dragon_killed: bool,
+    /// Whether a dragon of this fight was ever killed (`EnderDragonFight.hasPreviouslyKilledDragon`).
+    pub previously_killed: bool,
+    /// The respawn stage running now, or `None` when no respawn is in progress.
+    pub respawn_stage: Option<DragonRespawnStage>,
+    /// The crystals left on the obsidian pillars from the last scan (`EnderDragonFight.getCrystalsAlive`).
+    pub alive_crystals: i32,
+}
+
+impl DragonFightState {
+    /// Construct a snapshot for the game.
+    // hidden: a game-side helper, not part of the mod surface
+    #[doc(hidden)]
+    pub fn new(
+        dragon_killed: bool,
+        previously_killed: bool,
+        respawn_stage: Option<DragonRespawnStage>,
+        alive_crystals: i32,
+    ) -> Self {
+        Self {
+            dragon_killed,
+            previously_killed,
+            respawn_stage,
+            alive_crystals,
+        }
+    }
+}
+
 impl DragonPhase {
     const ALL: [Self; 11] = [
         Self::HoldingPattern,

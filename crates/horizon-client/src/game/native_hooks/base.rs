@@ -726,6 +726,34 @@ impl Game<'_> {
     pub(in crate::game) fn native_level_tick_post(&mut self, level: LevelRef) {
         self.fire_level_tick_post(level);
     }
+    /// Before one tick of the End's dragon fight (`EnderDragonFight.tick`). Set `canceled`
+    /// to skip the fight tick; the dragon and crystals still tick as entities. Server-side.
+    pub(in crate::game) fn native_dragon_fight_tick(
+        &mut self,
+        level: LevelRef,
+        canceled: &mut bool,
+    ) {
+        self.fire_dragon_fight_tick(level, canceled);
+    }
+    /// The End's dragon fight entered a respawn stage (`EnderDragonFight.setRespawnStage`
+    /// and `respawnDragon`'s start). Server-side.
+    pub(in crate::game) fn native_dragon_respawn_stage(
+        &mut self,
+        level: LevelRef,
+        stage: mod_api::DragonRespawnStage,
+    ) {
+        self.fire_dragon_respawn_stage(level, stage);
+    }
+    /// An end crystal in the End was destroyed (`EnderDragonFight.onCrystalDestroyed`),
+    /// after the fight reacted. Server-side.
+    pub(in crate::game) fn native_end_crystal_destroyed(
+        &mut self,
+        level: LevelRef,
+        pos: [f64; 3],
+        respawn_crystal: bool,
+    ) {
+        self.fire_end_crystal_destroyed(level, pos, respawn_crystal);
+    }
     /// Before one of vanilla's HUD layers is drawn (`RenderGuiLayerEvent.Pre`):
     /// draw here to put something below the layer, or set `canceled` to hide
     /// it. `layer` is the layer's id, in the order Horizon draws them:

@@ -1,0 +1,3 @@
+# End dragon fight hooks and LevelRef fight reads/writes: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::dragon::fight_hooks_tests::end_fight_hooks_cancel_track_stages_crystals_and_level_reads lib daily resources

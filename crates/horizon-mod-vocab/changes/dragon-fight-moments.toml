@@ -1,0 +1,11 @@
+ids = [
+    "hook:dragon_fight_tick",
+    "hook:dragon_respawn_stage",
+    "hook:end_crystal_destroyed",
+    "type:DragonFightState",
+    "type:DragonRespawnStage",
+    "handle:LevelRef::dragon_fight",
+    "handle:LevelRef::dragon_fight_try_respawn",
+    "handle:LevelRef::dragon_fight_reset_spike_crystals",
+]
+why = "Add End dragon fight lifecycle hooks (dragon_fight_tick, dragon_respawn_stage, end_crystal_destroyed), DragonFightState and DragonRespawnStage types, and LevelRef fight reads/writes (dragon_fight, dragon_fight_try_respawn, dragon_fight_reset_spike_crystals)."

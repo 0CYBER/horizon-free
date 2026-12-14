@@ -5,7 +5,7 @@ use super::{
     commands::Target,
     dragon::{Dragon, Fight},
 };
-use mod_api::{DragonPhase, DragonRef, EntityRef, LivingRef, MobRef};
+use mod_api::{DragonFightState, DragonPhase, DragonRef, EntityRef, LevelRef, LivingRef, MobRef};
 
 impl Game<'_> {
     /// The dragon an entity handle names now.
@@ -67,6 +67,48 @@ impl Game<'_> {
     /// `alive_crystals` is.
     pub(super) fn dragon_previously_killed(&self, dragon: DragonRef) -> Option<bool> {
         Some(self.native_dragon_fight(dragon)?.previously_killed)
+    }
+
+    /// Snapshot of the End's dragon fight (`EnderDragonFight`), whether or not the dragon
+    /// is alive and while the End is parked. None for a stale handle, a client, a level
+    /// other than the End, or before the fight's first tick.
+    pub(super) fn level_dragon_fight(&self, level: LevelRef) -> Option<DragonFightState> {
+        self.native_level_world(level)?;
+        if level.dimension() != Dim::End.key() || !self.fight.loaded {
+            return None;
+        }
+        Some(DragonFightState::new(
+            self.fight.killed,
+            self.fight.previously_killed,
+            self.fight.respawn_stage(),
+            self.fight.alive_crystals,
+        ))
+    }
+
+    /// `EnderDragonFight.tryRespawn`: attempt to start the respawn sequence when the End
+    /// is in place on a logical server. Loads the fight first if needed.
+    pub(super) fn level_dragon_fight_try_respawn(&mut self, level: LevelRef) -> bool {
+        if self.native_level_world(level).is_none()
+            || level.dimension() != Dim::End.key()
+            || self.dim != Dim::End
+        {
+            return false;
+        }
+        self.try_respawn()
+    }
+
+    /// `EnderDragonFight.resetSpikeCrystals`: clear beams and invulnerability from spike
+    /// crystals when the End is in place on a logical server. Loads the fight first if needed.
+    pub(super) fn level_dragon_fight_reset_spike_crystals(&mut self, level: LevelRef) -> bool {
+        if self.native_level_world(level).is_none()
+            || level.dimension() != Dim::End.key()
+            || self.dim != Dim::End
+        {
+            return false;
+        }
+        self.load_fight();
+        self.reset_spike_crystals();
+        true
     }
 
     /// `EnderDragon.canAttack` (`canBeSeenAsEnemy`) and `Mob.asValidTarget`
