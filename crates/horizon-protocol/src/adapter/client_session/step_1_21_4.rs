@@ -81,7 +81,9 @@ pub(super) fn clientbound(state: State, id: i32, payload: &[u8]) -> Result<Optio
             }
         }
         cb::SET_PLAYER_TEAM => team_down(payload)?,
-        // The show flag is the last field; 1.21.4 has none.
+        // The show flag is the last field; 1.21.4 has none. (The display text was
+        // already converted by `layout_26_2::advancements`, which rewrites this packet
+        // before the step sees it.)
         cb::UPDATE_ADVANCEMENTS => payload[..payload.len().saturating_sub(1)].to_vec(),
         cb::LEVEL_CHUNK_WITH_LIGHT => chunk_down(payload)?,
         cb::BLOCK_ENTITY_DATA => block_entity_data_down(payload)?,
@@ -98,6 +100,10 @@ fn chat_type_styles_down(holder: &mut play::ChatTypeHolder) {
         text::component_down(&mut inline.narration.style);
     }
 }
+
+// An advancement update in 1.21.4's form: display titles and descriptions in its event
+// spelling, and no trailing show flag (1.21.4 has none). A packet this step cannot read
+// keeps the raw flag strip.
 
 /// A packet that carries text components, with their click and hover events in 1.21.4's form: `None` for any
 /// other packet. Not converted yet: books, server links and the item components of a `show_item` hover.

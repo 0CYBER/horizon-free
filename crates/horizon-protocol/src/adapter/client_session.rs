@@ -2444,6 +2444,72 @@ mod tests {
     }
 
     #[test]
+    fn a_1_21_4_advancement_title_takes_the_old_spelling_through_the_session() {
+        use horizon_core::nbt::Tag;
+        let s = ClientSession::new(ServerVersion::V1_21_4);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        let styled = Tag::compound([
+            ("text", Tag::String("goal".into())),
+            (
+                "click_event",
+                Tag::compound([
+                    ("action", Tag::String("open_url".into())),
+                    ("url", Tag::String("https://example.com".into())),
+                ]),
+            ),
+        ]);
+        let mut w = Writer::new();
+        w.bool(true);
+        w.varint(1);
+        w.string("minecraft:a");
+        w.bool(false);
+        w.bool(true);
+        w.nbt(&styled);
+        w.nbt(&Tag::String("D".into()));
+        crate::item::Template::write(&crate::item::Stack::new(1, 1), &mut w);
+        w.varint(0);
+        w.i32(0);
+        w.varint(0);
+        w.bool(false);
+        w.f32(0.0);
+        w.f32(0.0);
+        w.varint(0);
+        w.varint(0);
+        w.bool(true);
+        let out = s
+            .clientbound(&body(
+                packet_ids::play::clientbound::UPDATE_ADVANCEMENTS,
+                &w.data,
+            ))
+            .unwrap()
+            .unwrap();
+        let mut r = Reader::new(&out);
+        r.varint().unwrap();
+        r.bool().unwrap();
+        r.varint().unwrap();
+        r.string(64).unwrap();
+        r.bool().unwrap();
+        r.bool().unwrap();
+        let title = r.nbt().unwrap();
+        assert!(title.get("clickEvent").is_some(), "{title:?}");
+        assert!(title.get("click_event").is_none(), "{title:?}");
+        r.nbt().unwrap();
+        // The icon template: count, item, added and removed component counts.
+        for _ in 0..4 {
+            r.varint().unwrap();
+        }
+        r.varint().unwrap();
+        r.i32().unwrap();
+        r.f32().unwrap();
+        r.f32().unwrap();
+        r.varint().unwrap();
+        r.bool().unwrap();
+        r.varint().unwrap();
+        r.varint().unwrap();
+        assert_eq!(r.remaining(), 0, "the show flag is stripped");
+    }
+
+    #[test]
     fn an_effect_an_older_client_lacks_is_not_sent() {
         let s = ClientSession::new(ServerVersion::V1_21_1);
         s.writing.store(to_u8(State::Play), Ordering::Release);

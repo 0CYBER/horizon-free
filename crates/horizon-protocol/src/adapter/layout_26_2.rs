@@ -135,8 +135,15 @@ pub(super) fn advancements(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>>
         let mut display = None;
         if r.bool()? {
             let mut d = Writer::new();
-            d.nbt(&r.nbt()?);
-            d.nbt(&r.nbt()?);
+            // Title and description take the pre-1.21.5 event spelling for those clients
+            // (the 1.21.4 step's text conversion never sees this packet: it is rewritten here).
+            for _ in 0..2 {
+                let mut text = r.nbt()?;
+                if ids.quirks.components_before_1_21_5 {
+                    crate::adapter::client_session::text_down::component_down(&mut text);
+                }
+                d.nbt(&text);
+            }
             let mut icon = crate::item::Template::read(&mut r)?;
             // An icon the client has no item for, nor a stand-in, would be written as an empty stack, which
             // the clients through 1.21.1 refuse: a barrier, which every release has.
