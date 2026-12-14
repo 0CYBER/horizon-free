@@ -187,6 +187,7 @@ public final class FactsExporter {
                 json.name("speed_factor").value(block.getSpeedFactor());
                 json.name("jump_factor").value(block.getJumpFactor());
                 blockSetType(block);
+                xpRange(block);
                 json.name("states");
                 json.beginObject();
                 for (BlockState state : block.getStateDefinition().getPossibleStates()) {
@@ -287,6 +288,34 @@ public final class FactsExporter {
                 if (face != Direction.UP) level.setBlock(clicked, Blocks.AIR.defaultBlockState(), 3);
             }
             json.endObject();
+        }
+
+        /**
+         * A DropExperienceBlock's own {@code xpRange} (ores, sculk): the experience it drops when
+         * broken without Silk Touch, as [min, max]: the first IntProvider field from the block's own
+         * class up, so a subclass keeping its own range exports that one, and any other exports the
+         * range it passed to DropExperienceBlock. Left out for any other block.
+         */
+        void xpRange(Block block) throws IOException {
+            if (!(block instanceof net.minecraft.world.level.block.DropExperienceBlock)) return;
+            for (Class<?> c = block.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (var f : c.getDeclaredFields()) {
+                    if (f.getType() != net.minecraft.util.valueproviders.IntProvider.class) continue;
+                    try {
+                        f.setAccessible(true);
+                        var range = (net.minecraft.util.valueproviders.IntProvider) f.get(block);
+                        if (range == null) continue;
+                        json.name("xp_range");
+                        json.beginArray();
+                        json.value(range.getMinValue());
+                        json.value(range.getMaxValue());
+                        json.endArray();
+                        return;
+                    } catch (ReflectiveOperationException | RuntimeException e) {
+                        // Not readable: left out.
+                    }
+                }
+            }
         }
 
         /** The BlockSetType (doors, trapdoors, buttons, plates) and WoodType (fence gates) a block keeps. */

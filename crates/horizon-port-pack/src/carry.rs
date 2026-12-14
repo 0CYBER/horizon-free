@@ -1683,6 +1683,10 @@ pub fn carry(
                 continue;
             };
             let mut v = json!({"template": choice.template, "properties": choice.properties});
+            if !choice.state_properties.is_empty() {
+                v["state_properties"] = json!(choice.state_properties);
+                v["default_state"] = json!(choice.default_state);
+            }
             if block.item == "minecraft:air" {
                 v["item"] = json!(false);
             } else if block.item != *full {
