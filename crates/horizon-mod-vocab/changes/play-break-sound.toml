@@ -1,0 +1,3 @@
+ids = ["hook:play_break_sound", "type:PlayBreakSoundEvent"]
+why = "Adds the client block-part cancel hook `play_break_sound` (`IClientBlockExtensions.playBreakSound`), fired before a block's break sound on both level event 2001 and client-predicted breaks (never for air or on the server thread), so a block part can play its own break sound through `ClientHost` or silence vanilla's while leaving destroy particles intact."
+migrate = "Additive. Implement `BlockPart::play_break_sound` on the client and return `Flow::Cancel` to suppress vanilla's break sound."

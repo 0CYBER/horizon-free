@@ -1,0 +1,4 @@
+# Client block-part play_break_sound hook tests need prepared resources.
+horizon-client game::native_hooks::play_break_sound_tests::a_cancelling_part_silences_level_event_2001_and_keeps_the_debris lib daily resources
+horizon-client game::native_hooks::play_break_sound_tests::predicted_break_cancels_and_plays_replacement_sound lib daily resources
+horizon-client game::native_hooks::play_break_sound_tests::the_server_thread_never_asks_a_part lib daily resources

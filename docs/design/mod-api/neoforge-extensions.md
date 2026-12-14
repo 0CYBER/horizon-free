@@ -356,6 +356,7 @@ These checks require prepared resources; they are not ordinary resource-free uni
 | Method | Verdict | Horizon route |
 | --- | --- | --- |
 | `IClientBlockExtensions.playHitSound` | **Covered** | Client `BlockPart::play_hit_sound`, with state, position, face and `ClientHost`. Returning `Flow::Cancel` handles the hit and suppresses the default sound. Both local mining ticks and `ClientLevel.addBreakingBlockEffects` use the same sound helper. Sculk growth is outside this hook. |
+| `IClientBlockExtensions.playBreakSound` | **Covered** | Client `BlockPart::play_break_sound`, with state, position and `ClientHost`. Returning `Flow::Cancel` handles the break sound (playing its own via `ClientHost` or staying silent) and suppresses the default break sound. Both level event 2001 and client-predicted breaks go through `Game::play_break_sound` on the client window (never for air or on the server thread); destroy particles are unaffected. |
 
 ## Client chunk events
 

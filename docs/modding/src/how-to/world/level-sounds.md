@@ -38,6 +38,14 @@ instance across those calls. At an update only volume and pitch edits apply;
 (non-positive or non-finite) refuses that refresh. Updates do not replay the sound,
 resolve a different source, or modify the instance's stored settings.
 
+## Block break sounds
+
+Implement a client `BlockPart::play_break_sound` to play a custom break sound through `ClientHost`
+or suppress vanilla's break sound when a block breaks (corresponding to NeoForge's
+`IClientBlockExtensions.playBreakSound`). It fires on both level event 2001 and client-predicted
+breaks, only on the client window (never on the server thread and never for air). Return
+`Flow::Cancel` to skip the vanilla break sound; destroy particles are unaffected.
+
 ## Sounds of viewed levels
 
 A client mod that shows another level, as Immersive Portals shows a portal's far side, hears it
