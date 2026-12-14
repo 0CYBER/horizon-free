@@ -1,0 +1,1 @@
+horizon-client game::native_hooks::tests::a_servers_synced_enchantment_reaches_the_registry_reads lib daily resources

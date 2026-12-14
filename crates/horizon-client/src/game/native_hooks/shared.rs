@@ -4116,18 +4116,86 @@ mod tests {
         super::super::native_entity_refs::tests::with_game(|game| {
             let all = game.enchantments();
             let sharpness = all.iter().find(|e| e.id == "minecraft:sharpness").unwrap();
-            assert_eq!((sharpness.max_level, sharpness.curse), (5, false));
+            assert_eq!(
+                (
+                    sharpness.max_level,
+                    sharpness.weight,
+                    sharpness.anvil_cost,
+                    sharpness.curse,
+                ),
+                (5, 10, 1, false)
+            );
             let binding = all
                 .iter()
                 .find(|e| e.id == "minecraft:binding_curse")
                 .unwrap();
-            assert!(binding.curse);
+            assert_eq!(
+                (
+                    binding.max_level,
+                    binding.weight,
+                    binding.anvil_cost,
+                    binding.curse,
+                ),
+                (1, 1, 8, true)
+            );
+            let mending = all.iter().find(|e| e.id == "minecraft:mending").unwrap();
+            assert_eq!(
+                (
+                    mending.max_level,
+                    mending.weight,
+                    mending.anvil_cost,
+                    mending.curse,
+                ),
+                (1, 2, 4, false)
+            );
             assert!(
                 game.enchantment_min_cost("minecraft:sharpness", 1)
                     .is_some()
             );
             assert_eq!(game.enchantment_min_cost("missing:unknown", 1), None);
         });
+    }
+    #[test]
+    #[ignore = "daily"]
+    fn a_servers_synced_enchantment_reaches_the_registry_reads() {
+        use crate::game::{execution_role::ExecutionRole, game_tests::tests::server_game};
+        use horizon_protocol::connection::Pipe;
+        use std::sync::Arc;
+
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        game.options.execution_role = ExecutionRole::Client;
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "EnchantReadTest").unwrap();
+        let definition = serde_json::json!({
+            "description": "Drill",
+            "supported_items": "minecraft:diamond_pickaxe",
+            "weight": 3,
+            "max_level": 3,
+            "min_cost": { "base": 11, "per_level_above_first": 7 },
+            "max_cost": { "base": 30, "per_level_above_first": 7 },
+            "anvil_cost": 4,
+            "slots": ["mainhand"],
+            "effects": {}
+        });
+        let synced = game
+            .stations()
+            .enchantments
+            .with_entries([("fixture:drill", &definition)])
+            .expect("fixture:drill is a valid enchantment")
+            .expect("the game's own table lacks fixture:drill");
+        game.remote.as_mut().unwrap().enchantments = Some(Arc::new(synced));
+
+        let all = game.enchantments();
+        let drill = all
+            .iter()
+            .find(|e| e.id == "fixture:drill")
+            .expect("synced enchantment must appear in enchantments()");
+        assert_eq!(
+            (drill.max_level, drill.weight, drill.anvil_cost, drill.curse),
+            (3, 3, 4, false)
+        );
+        assert_eq!(game.enchantment_min_cost("fixture:drill", 2), Some(18));
     }
     #[test]
     #[ignore = "daily"]

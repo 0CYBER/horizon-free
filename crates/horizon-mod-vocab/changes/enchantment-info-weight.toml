@@ -1,0 +1,3 @@
+ids = ["type:EnchantmentInfo", "handle:EnchantmentInfo::new", "call:ClientHost::enchantments"]
+why = "EnchantmentInfo now carries weight (Enchantment.getWeight) and anvil_cost (Enchantment.getAnvilCost) so recipe viewers and client mods can read enchantment selection weight and anvil cost (#22792), and client enchantment reads consult the server-synced enchantment table when connected."
+migrate = "Pass weight and anvil_cost after max_level in EnchantmentInfo::new(id, max_level, weight, anvil_cost, curse) and rebuild against this SDK."

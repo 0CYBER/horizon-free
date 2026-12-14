@@ -58,16 +58,22 @@ pub struct EnchantmentInfo {
     pub id: String,
     /// Largest supported level.
     pub max_level: u32,
+    /// Selection weight (`Enchantment.getWeight`, 1 to 1024).
+    pub weight: u32,
+    /// Anvil cost multiplier (`Enchantment.getAnvilCost`).
+    pub anvil_cost: u32,
     /// Whether the enchantment is in the curse tag.
     pub curse: bool,
 }
 
 impl EnchantmentInfo {
     /// Construct registry facts for an enchantment.
-    pub fn new(id: String, max_level: u32, curse: bool) -> Self {
+    pub fn new(id: String, max_level: u32, weight: u32, anvil_cost: u32, curse: bool) -> Self {
         Self {
             id,
             max_level,
+            weight,
+            anvil_cost,
             curse,
         }
     }
