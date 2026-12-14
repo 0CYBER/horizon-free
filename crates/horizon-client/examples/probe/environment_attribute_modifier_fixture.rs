@@ -63,8 +63,9 @@ fn registry(output: &mut String) -> std::fmt::Result {
         // `Kind::Other` types are not ported (their modifiers are not), so they
         // read "unported" however much of a default is known -- `moon_phase`'s
         // name, say -- matching the oracle's PORTED gate in
-        // VanillaEnvironmentAttributeModifierOracle.
-        let ported = !matches!(a.kind, Kind::Other);
+        // VanillaEnvironmentAttributeModifierOracle. The one exception on both
+        // sides is `audio/ambient_sounds`, whose empty-object default is ported.
+        let ported = !matches!(a.kind, Kind::Other) || a.id == "audio/ambient_sounds";
         let default = if ported {
             default.map_or("unported".into(), |v| format(&v))
         } else {

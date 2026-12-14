@@ -208,6 +208,7 @@ impl Game<'_> {
                 .darken_amount(self.clock.fraction() as f32),
             boss_world_fog: self.boss_overlay.should_create_world_fog(),
             spectator: self.spectator(),
+            camera_is_local_player: self.camera_is_local_player(),
             fire_resistance: self.potions.effects.get("fire_resistance").is_some()
                 || self.pvp_clear_fluids().0,
             full_water_vision: self.pvp_clear_fluids().1,

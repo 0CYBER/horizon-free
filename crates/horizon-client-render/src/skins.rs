@@ -1173,8 +1173,53 @@ pub enum Kind {
 pub fn lookup(
     textures: &Textures,
     require_secure: bool,
-    mut download: impl FnMut(Kind, &str) -> Download,
+    download: impl FnMut(Kind, &str) -> Download,
 ) -> Option<Option<String>> {
+    lookup_with(
+        textures,
+        require_secure,
+        download,
+        debug_default_skin_override(),
+    )
+}
+
+/// `SharedConstants.DEBUG_DEFAULT_SKIN_OVERRIDE` as the launcher's process environment
+/// carries the JVM system properties vanilla reads: `MC_DEBUG_ENABLED` gates
+/// `MC_DEBUG_DEFAULT_SKIN_OVERRIDE`. Read once, as vanilla's static final is.
+pub fn debug_default_skin_override() -> bool {
+    static OVERRIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OVERRIDE.get_or_init(|| {
+        debug_flag(
+            std::env::var("MC_DEBUG_ENABLED").ok().as_deref(),
+            std::env::var("MC_DEBUG_DEFAULT_SKIN_OVERRIDE")
+                .ok()
+                .as_deref(),
+        )
+    })
+}
+
+/// `SharedConstants.debugFlag` over `booleanProperty`: debug must be enabled, and the
+/// flag's property is present and (empty or `true`), as Java's `Boolean.parseBoolean`.
+fn debug_flag(enabled: Option<&str>, flag: Option<&str>) -> bool {
+    fn boolean_property(value: Option<&str>) -> bool {
+        value.is_some_and(|v| v.is_empty() || v.eq_ignore_ascii_case("true"))
+    }
+    boolean_property(enabled) && boolean_property(flag)
+}
+
+fn lookup_with(
+    textures: &Textures,
+    require_secure: bool,
+    mut download: impl FnMut(Kind, &str) -> Download,
+    default_override: bool,
+) -> Option<Option<String>> {
+    // `SkinManager.createLookup`'s and `SkinManager.get`'s early return under
+    // `DEBUG_DEFAULT_SKIN_OVERRIDE`: the profile's whole default skin, no download of
+    // its skin, cape or elytra consulted. `None` is that path here: callers show the
+    // default `PlayerSkin` whole for it.
+    if default_override {
+        return None;
+    }
     let mut skin = None;
     let mut state = Download::Ready;
     let urls = [
@@ -2766,6 +2811,35 @@ mod tests {
         assert_eq!(
             super::lookup(&bad_cape_url, true, |_, _| super::Download::Ready),
             None
+        );
+    }
+
+    /// `SharedConstants.DEBUG_DEFAULT_SKIN_OVERRIDE`: gated on debug being enabled
+    /// (`MC_DEBUG_ENABLED`), the flag property present and empty or `true` as
+    /// `Boolean.parseBoolean` reads it; under it the lookup shows the whole default
+    /// skin even with every download ready.
+    #[test]
+    fn the_debug_default_skin_override_forces_the_default_skin() {
+        assert!(!super::debug_flag(None, Some("true")));
+        assert!(!super::debug_flag(Some("false"), Some("true")));
+        assert!(super::debug_flag(Some("true"), Some("")));
+        assert!(super::debug_flag(Some("TRUE"), Some("True")));
+        assert!(!super::debug_flag(Some("true"), Some("false")));
+        assert!(!super::debug_flag(Some("true"), None));
+        let textures = super::Textures {
+            skin: Some("https://textures.minecraft.net/texture/skin1".into()),
+            cape: Some("https://textures.minecraft.net/texture/cape1".into()),
+            signed: true,
+            slim: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::lookup_with(&textures, true, |_, _| super::Download::Ready, true),
+            None
+        );
+        assert_eq!(
+            super::lookup_with(&textures, true, |_, _| super::Download::Ready, false),
+            Some(Some(super::skin_location("skin1")))
         );
     }
 

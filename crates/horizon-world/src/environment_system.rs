@@ -366,6 +366,14 @@ impl System {
         }
     }
 
+    /// Whether a timeline layer evaluates this attribute: `addDynamicLayers`' timeline
+    /// tracks are the only layers whose value changes with a clock.
+    pub fn has_timeline_layer(&self, attribute: &Attribute) -> bool {
+        self.samplers
+            .get(attribute.id)
+            .is_some_and(|s| s.layers.iter().any(|l| matches!(l, Layer::Track { .. })))
+    }
+
     /// `getDimensionValue`: positional layers are skipped.
     pub fn dimension_value(&self, attribute: &Attribute, conditions: &Conditions) -> Option<Value> {
         match self.samplers.get(attribute.id) {
@@ -435,4 +443,63 @@ pub fn weather_maps() -> (AttributeMap, AttributeMap) {
         map((0.6, 0.75), 0.5, 0.6, (0.24, 0.5), 0.3125),
         map((0.24, 0.94), 0.25, 0.3, (0.095, 0.94), 0.527_343_75),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::environment_attributes::attribute;
+
+    /// `EnvironmentAttributeSystem.addDynamicLayers`: a dimension timeline's track for
+    /// `audio/ambient_sounds` evaluates after the dimension and biome layers, stepping
+    /// between keyframes (`AttributeType.ofNotInterpolated`), so a pack timeline
+    /// keyframing it replaces the loop sound from its first keyframe on.
+    #[test]
+    fn a_timeline_track_replaces_the_ambient_sounds_from_its_keyframes() {
+        let ambient = attribute("minecraft:audio/ambient_sounds").unwrap();
+        let dimension = AttributeMap::parse(
+            &serde_json::json!({"minecraft:audio/ambient_sounds": {"loop": "minecraft:nether"}}),
+        )
+        .unwrap();
+        let timeline = Timeline::parse(&serde_json::json!({
+            "clock": "minecraft:overworld",
+            "period_ticks": 200,
+            "tracks": {"minecraft:audio/ambient_sounds": {"keyframes": [
+                {"ticks": 0, "value": {"loop": "minecraft:base"}},
+                {"ticks": 100, "value": {"loop": "minecraft:later"}}
+            ]}}
+        }))
+        .unwrap();
+        let build = |timed: bool| {
+            let mut builder = Builder::default();
+            builder.constant_layer(&dimension);
+            if timed {
+                builder.timeline_layer(&timeline);
+            }
+            builder.build()
+        };
+        let loop_at = |system: &System, ticks: i64| {
+            let conditions = Conditions {
+                rain: 0.0,
+                thunder: 0.0,
+                blend: None,
+                biome: &|_| None,
+                clock: &|_| ticks,
+                post_blend: None,
+                post_biome: None,
+            };
+            match system.value(ambient, &conditions) {
+                Some(Value::Other(json)) => json["loop"].as_str().map(str::to_owned),
+                other => panic!("ambient value: {other:?}"),
+            }
+        };
+        let plain = build(false);
+        assert!(!plain.has_timeline_layer(ambient));
+        assert_eq!(loop_at(&plain, 0).as_deref(), Some("minecraft:nether"));
+        let timed = build(true);
+        assert!(timed.has_timeline_layer(ambient));
+        assert_eq!(loop_at(&timed, 0).as_deref(), Some("minecraft:base"));
+        assert_eq!(loop_at(&timed, 99).as_deref(), Some("minecraft:base"));
+        assert_eq!(loop_at(&timed, 100).as_deref(), Some("minecraft:later"));
+    }
 }

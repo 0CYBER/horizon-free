@@ -86,6 +86,8 @@ enum Default {
     Argb(i32),
     /// An `Other` type's serialized default name (`MoonPhase.FULL_MOON`).
     Other(&'static str),
+    /// An `Other` type's empty-object default (`AmbientSounds.EMPTY`, kept as its JSON).
+    Object,
     Unported,
 }
 
@@ -213,7 +215,7 @@ pub static ATTRIBUTES: [Attribute; 51] = {
         a("visual/ambient_particles", Other, D::Unported, Range::Any),
         a("audio/background_music", Other, D::Unported, Range::Any),
         a("audio/music_volume", Float, D::Float(1.0), UNIT),
-        a("audio/ambient_sounds", Other, D::Unported, Range::Any),
+        a("audio/ambient_sounds", Other, D::Object, Range::Any),
         a(
             "audio/firefly_bush_sounds",
             Boolean,
@@ -398,6 +400,7 @@ impl Attribute {
             }
             Default::Argb(c) => Value::Argb(channels(c)),
             Default::Other(name) => Value::Other(Json::String(name.to_owned())),
+            Default::Object => Value::Other(Json::Object(serde_json::Map::new())),
             Default::Unported => return None,
         })
     }

@@ -3155,6 +3155,15 @@ fn client_camera_entity_returns_to_player_after_removal() {
         .unwrap();
         game.remote_set_camera(31);
         assert!(!game.controls_camera());
+        assert!(!game.camera_is_local_player());
+        // The spectated entity expiring locally (no removal packet yet):
+        // `Minecraft.cameraEntity` keeps the object, so the retained view is
+        // still the selected camera and the fog follows it, not the local player.
+        let creeper_mob = game.mobs.iter().find(|m| m.id == 31).unwrap().clone();
+        game.mobs.retain(|m| m.id != 31);
+        assert!(!game.camera_is_local_player());
+        assert!(!game.controls_camera(), "the stored camera id is still set");
+        game.mobs.push(creeper_mob);
         game.view.detached = true;
         assert!(
             !game.hides_as_camera(31),

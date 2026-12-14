@@ -222,6 +222,9 @@ def main():
     parser.add_argument('--count', type=int, default=1000)
     parser.add_argument('--detail', type=int, default=3)
     parser.add_argument('--images', type=int, default=400)
+    parser.add_argument('--override-cases', type=int, default=40,
+                        help='cases replayed with MC_DEBUG_ENABLED + MC_DEBUG_DEFAULT_SKIN_OVERRIDE set '
+                             '(tools/test_debug_skin_override_parity.py covers the flag itself)')
     args = parser.parse_args()
     lock, jars, _ = base.verify_artifacts()
     libraries = baking.client_libraries()
@@ -232,9 +235,12 @@ def main():
     classes = build / 'classes'; classes.mkdir(exist_ok=True)
     dependencies = os.pathsep.join(map(str, [jars['client'], *libraries]))
 
-    def run(command, name):
+    def run(command, name, env=None, java_props=()):
+        command = list(map(str, command))
+        if java_props and command[0] == 'java':
+            command[1:1] = [f'-D{p}' for p in java_props]
         with (build / (name + '.log')).open('w') as log:
-            result = subprocess.run(list(map(str, command)), cwd=lab.ROOT, timeout=3600, stdout=log, stderr=subprocess.STDOUT)
+            result = subprocess.run(command, cwd=lab.ROOT, timeout=3600, stdout=log, stderr=subprocess.STDOUT, env=env)
         if result.returncode:
             print((build / (name + '.log')).read_text()[-4000:]); sys.exit(f'{name} failed')
     run(['javac', '--release', lock['minecraft']['java_major'], '-proc:none', '-nowarn', '-cp', dependencies, '-d', classes,
@@ -243,6 +249,19 @@ def main():
          inputs, build / 'vanilla.jsonl', resources / 'assets'], 'vanilla')
     run(['cargo', 'run', '--quiet', '--profile', 'fast', '-p', 'horizon-client-lib', '--example', 'client_probe', '--',
          'tab_list_fixture', resources, inputs, build / 'rust.jsonl'], 'rust')
+    if args.override_cases:
+        # Replay a subset with the debug default-skin override on, in fresh processes
+        # on both sides (both cache the flag): every face must ignore its profile's
+        # textures and show the whole default skin, through the real SkinManager.
+        oinputs = build / 'inputs-override.jsonl'
+        oinputs.write_text(''.join(json.dumps(c) + '\n' for c in chosen[:args.override_cases]))
+        props = ['MC_DEBUG_ENABLED=true', 'MC_DEBUG_DEFAULT_SKIN_OVERRIDE=true']
+        run(['java', '-Xmx2G', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.VanillaTabListOracle',
+             oinputs, build / 'vanilla-override.jsonl', resources / 'assets'], 'vanilla-override', java_props=props)
+        env = dict(os.environ)
+        env.update({'MC_DEBUG_ENABLED': 'true', 'MC_DEBUG_DEFAULT_SKIN_OVERRIDE': 'true'})
+        run(['cargo', 'run', '--quiet', '--profile', 'fast', '-p', 'horizon-client-lib', '--example', 'client_probe', '--',
+             'tab_list_fixture', resources, oinputs, build / 'rust-override.jsonl'], 'rust-override', env=env)
     images = build / 'skins.txt'; images.write_text(''.join(i + '\n' for i in skin_images(args.images)))
     run(['java', '-Xmx1G', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.VanillaSkinImageOracle',
          images, build / 'vanilla-skins.txt'], 'vanilla-skins')
@@ -262,28 +281,36 @@ def main():
             print(f'SKIN MISMATCH image {i}: pixel ({k % 64}, {k // 64}) vanilla {a[k*4:k*4+4].hex()} horizon {b[k*4:k*4+4].hex()}')
     print(f'{args.images - len(skin_bad)}/{args.images} processed skin images match '
           f'({sum(v == "refused" for v in vanilla_skins)} refused)')
-    vanilla = [json.loads(l) for l in (build / 'vanilla.jsonl').read_text().splitlines()]
-    rust = [json.loads(l) for l in (build / 'rust.jsonl').read_text().splitlines()]
-    assert len(vanilla) == len(rust)
-    errors, bad, frames, calls = [], [], 0, 0
-    for v, r in zip(vanilla, rust):
-        if 'error' in v:
-            errors.append(v['error']); continue
-        for i, (a, b) in enumerate(zip(v['frames'], r['frames'])):
-            frames += 1
-            calls += len(a)
-            if a != b:
-                first = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-                bad.append((v['case'], i, first, a[first:first + 2], b[first:first + 2], len(a), len(b)))
-                break
-    for e in sorted(set(errors))[:5]:
-        print('ORACLE ERROR', e)
-    for case, i, k, a, b, la, lb in bad[:args.detail]:
-        print('MISMATCH', json.dumps(case)[:3000])
-        print(f'   frame {i}, call {k} ({la} vanilla, {lb} Horizon calls)\n   vanilla {a}\n   horizon {b}')
-    print(f'{len(vanilla) - len(bad) - len(errors)}/{len(vanilla)} player lists match ({frames} frames, {calls} calls); '
-          f'{len(errors)} oracle errors')
-    if bad or errors or skin_bad:
+    def compare_lists(vanilla_name, rust_name, label):
+        vanilla = [json.loads(l) for l in (build / vanilla_name).read_text().splitlines()]
+        rust = [json.loads(l) for l in (build / rust_name).read_text().splitlines()]
+        assert len(vanilla) == len(rust), label
+        errors, bad, frames, calls = [], [], 0, 0
+        for v, r in zip(vanilla, rust):
+            if 'error' in v:
+                errors.append(v['error']); continue
+            for i, (a, b) in enumerate(zip(v['frames'], r['frames'])):
+                frames += 1
+                calls += len(a)
+                if a != b:
+                    first = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                    bad.append((v['case'], i, first, a[first:first + 2], b[first:first + 2], len(a), len(b)))
+                    break
+        for e in sorted(set(errors))[:5]:
+            print('ORACLE ERROR', e)
+        for case, i, k, a, b, la, lb in bad[:args.detail]:
+            print('MISMATCH', json.dumps(case)[:3000])
+            print(f'   frame {i}, call {k} ({la} vanilla, {lb} Horizon calls)\n   vanilla {a}\n   horizon {b}')
+        print(f'{label}: {len(vanilla) - len(bad) - len(errors)}/{len(vanilla)} player lists match ({frames} frames, {calls} calls); '
+              f'{len(errors)} oracle errors')
+        return bad, errors
+
+    bad, errors = compare_lists('vanilla.jsonl', 'rust.jsonl', 'tab list')
+    override_bad = override_errors = [], []
+    if args.override_cases:
+        override_bad, override_errors = compare_lists('vanilla-override.jsonl', 'rust-override.jsonl',
+                                                      'tab list (debug default-skin override)')
+    if bad or errors or skin_bad or override_bad or override_errors:
         sys.exit(1)
     print('tab list parity ok')
 

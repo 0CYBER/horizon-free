@@ -23,6 +23,40 @@ fn format(value: &Value) -> String {
     }
 }
 
+/// `audio/ambient_sounds` as the evaluated `AmbientSounds` the handlers read, in the
+/// oracle's canonical form (loop, mood, additions), not the raw JSON a keyframe carried.
+fn format_ambient(value: &Value) -> String {
+    let Value::Other(json) = value else {
+        return format(value);
+    };
+    let sounds = horizon_client::ambience::AmbientSounds::parse(json);
+    let mood = sounds.mood.as_ref().map_or("-".to_owned(), |m| {
+        format!(
+            "{},{},{},{:016x}",
+            m.sound,
+            m.tick_delay,
+            m.block_search_extent,
+            m.offset.to_bits()
+        )
+    });
+    let additions = if sounds.additions.is_empty() {
+        "-".to_owned()
+    } else {
+        sounds
+            .additions
+            .iter()
+            .map(|(sound, chance)| format!("{sound},{chance:016x}", chance = chance.to_bits()))
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    format!(
+        "loop={} mood={} additions={}",
+        sounds.r#loop.as_deref().unwrap_or("-"),
+        mood,
+        additions
+    )
+}
+
 fn ease(json: &str, x: f32) -> Result<String, Box<dyn Error>> {
     Ok(match Easing::parse(&serde_json::from_str(json)?) {
         Ok(easing) => bits(easing.apply(x)),
@@ -58,7 +92,16 @@ fn track(
     let sampler = track.sampler(period);
     let values: Vec<String> = ticks
         .split(',')
-        .map(|t| t.parse::<i64>().map(|t| format(&sampler.apply(&base, t))))
+        .map(|t| {
+            t.parse::<i64>().map(|t| {
+                let value = sampler.apply(&base, t);
+                if attribute.id == "audio/ambient_sounds" {
+                    format_ambient(&value)
+                } else {
+                    format(&value)
+                }
+            })
+        })
         .collect::<Result<_, _>>()?;
     Ok(values.join(";"))
 }

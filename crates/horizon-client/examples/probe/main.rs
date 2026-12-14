@@ -109,6 +109,7 @@ mod server_files_probe;
 mod sheep_dye_fixture;
 mod shulker_bullet_probe;
 mod situational_music_fixture;
+mod skin_debug_override_fixture;
 mod skin_image_fixture;
 mod sound_engine_fixture;
 mod sound_event_fixture;
@@ -228,6 +229,7 @@ probes! {
     section_mesh_fixture,
     server_files_probe,
     situational_music_fixture,
+    skin_debug_override_fixture,
     skin_image_fixture,
     late_entity_pair_fixture,
     sheep_dye_fixture,

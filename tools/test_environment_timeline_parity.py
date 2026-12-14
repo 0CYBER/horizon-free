@@ -21,7 +21,13 @@ BAD_EASINGS = ['"in_out_nope"', '{"cubic_bezier": [1.5, 0, 0, 1]}', '{"cubic_bez
 
 # Bases for each attribute a track can change.
 BASES = {'float': [1.0, 0.25], 'wide': [1.0, 15.0, 0.25, -3.0], 'rgb': ['#c0d8ff', '#000000', [1.5, 0.2, 0.9]],
-         'argb': ['#ccffffff', '#00000000'], 'bool': [True, False]}
+         'argb': ['#ccffffff', '#00000000'], 'bool': [True, False],
+         'other': [{'loop': 'minecraft:ambient.cave'},
+                   {'loop': {'sound_id': 'minecraft:ambient.basalt_deltas.loop', 'range': 16},
+                    'mood': {'sound': 'minecraft:ambient.cave', 'tick_delay': 6000, 'block_search_extent': 8,
+                             'offset': 2.0},
+                    'additions': {'sound': 'minecraft:ambient.basalt_deltas.additions', 'tick_chance': 0.0111}},
+                   {}]}
 KINDS = {
     'minecraft:visual/sky_light_factor': 'float', 'minecraft:gameplay/sky_light_level': 'float',
     'minecraft:visual/star_brightness': 'float', 'minecraft:visual/sun_angle': 'wide',
@@ -30,7 +36,8 @@ KINDS = {
     'minecraft:gameplay/surface_slime_spawn_chance': 'float', 'minecraft:visual/cloud_height': 'wide',
     'minecraft:visual/fog_color': 'rgb', 'minecraft:visual/sky_color': 'rgb', 'minecraft:visual/sky_light_color': 'rgb',
     'minecraft:visual/cloud_color': 'argb', 'minecraft:visual/sunrise_sunset_color': 'argb',
-    'minecraft:audio/firefly_bush_sounds': 'bool', 'minecraft:gameplay/bees_stay_in_hive': 'bool',
+    'minecraft:audio/firefly_bush_sounds': 'bool', 'minecraft:audio/ambient_sounds': 'other',
+    'minecraft:gameplay/bees_stay_in_hive': 'bool',
     'minecraft:gameplay/creaking_active': 'bool', 'minecraft:gameplay/monsters_burn': 'bool',
     'minecraft:gameplay/can_pillager_patrol_spawn': 'bool',
 }
@@ -94,6 +101,18 @@ def cases(build):
             {'ticks': 0, 'value': '#80ffffff'}, {'ticks': 1000, 'value': '#ff102030'}]}),
         ('minecraft:audio/firefly_bush_sounds', {'modifier': 'xor', 'keyframes': [
             {'ticks': 0, 'value': True}, {'ticks': 100, 'value': False}, {'ticks': 900, 'value': True}]}),
+        # `audio/ambient_sounds` is ofNotInterpolated: a timeline track steps between its
+        # keyframed AmbientSounds values (string and inline-holder loops, mood, additions).
+        ('minecraft:audio/ambient_sounds', {'keyframes': [
+            {'ticks': 0, 'value': {'loop': 'minecraft:ambient.cave',
+                                   'mood': {'sound': 'minecraft:ambient.cave', 'tick_delay': 6000,
+                                            'block_search_extent': 8, 'offset': 2.0}}},
+            {'ticks': 100, 'value': {'loop': {'sound_id': 'minecraft:ambient.basalt_deltas.loop', 'range': 16},
+                                     'mood': {'sound': 'minecraft:ambient.basalt_deltas.mood', 'tick_delay': 6000,
+                                              'block_search_extent': 8, 'offset': 2.0},
+                                     'additions': {'sound': 'minecraft:ambient.basalt_deltas.additions',
+                                                   'tick_chance': 0.0111}}},
+            {'ticks': 200, 'value': {'loop': 'minecraft:ambient.crimson_forest.loop'}}]}),
         # Invalid tracks.
         ('minecraft:visual/cloud_height', {'keyframes': []}),
         ('minecraft:visual/cloud_height', {'keyframes': [{'ticks': 5, 'value': 1}, {'ticks': 2, 'value': 1}]}),
@@ -120,4 +139,5 @@ if __name__ == '__main__':
         'EasingType and Ease, AttributeTrack codec and validatePeriod, KeyframeTrack validation, '
         'KeyframeTrackSampler segments and sampling, argumentKeyframeLerp and the modifiers',
         sources=[lab.ROOT / 'crates/horizon-world/src/environment_attributes.rs',
-                 lab.ROOT / 'crates/horizon-world/src/environment_timeline.rs'])
+                 lab.ROOT / 'crates/horizon-world/src/environment_timeline.rs',
+                 lab.ROOT / 'crates/horizon-client/src/ambience.rs'])

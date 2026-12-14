@@ -62,8 +62,18 @@ public final class VanillaEnvironmentAttributeModifierOracle {
             String range = attribute.defaultValue() instanceof Float
                 ? format(attribute.sanitizeValue(Float.NEGATIVE_INFINITY)) + " " + format(attribute.sanitizeValue(Float.POSITIVE_INFINITY))
                 : "-";
-            output.add(BuiltInRegistries.ENVIRONMENT_ATTRIBUTE.getKey(raw) + "\t" + (ported ? type : "other") + "\t"
-                + (ported ? format(attribute.defaultValue()) : "unported") + "\t" + range);
+            var id = BuiltInRegistries.ENVIRONMENT_ATTRIBUTE.getKey(raw).toString();
+            String defaultText;
+            if (ported) {
+                defaultText = format(attribute.defaultValue());
+            } else if (id.equals("minecraft:audio/ambient_sounds")) {
+                // `AmbientSounds.EMPTY`: the one `other` default Horizon's registry
+                // ports (its empty-object JSON), encoded through the value codec.
+                defaultText = attribute.valueCodec().encodeStart(JsonOps.INSTANCE, attribute.defaultValue()).getOrThrow().toString();
+            } else {
+                defaultText = "unported";
+            }
+            output.add(id + "\t" + (ported ? type : "other") + "\t" + defaultText + "\t" + range);
         }
     }
 

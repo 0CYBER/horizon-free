@@ -218,6 +218,11 @@ pub struct FogInputs<'a> {
     pub boss_world_fog: bool,
     /// The camera entity is a spectator (`LavaFogEnvironment`).
     pub spectator: bool,
+    /// The camera entity is the local player itself (`FogRenderer.computeFogColor` and
+    /// `WaterFogEnvironment.setupFog` test `camera.entity() instanceof LocalPlayer`): a
+    /// spectated other entity's water brightens fully at once and its fog ends at the full
+    /// distance, while the local player's own vision ramps up over 600 ticks.
+    pub camera_is_local_player: bool,
     /// The camera entity has Fire Resistance (`LavaFogEnvironment`), or PvP & HUD's clear lava
     /// asks for its fog.
     pub fire_resistance: bool,
@@ -237,7 +242,12 @@ pub fn setup_fog(tables: &FogTables, state: &FogState, input: &FogInputs) -> Fog
     let rd = input.render_distance_chunks as f32 * 16.0;
     let sky = input.sky;
     let eye_in_water = input.fog_type == FogType::Water;
-    let water_vision = if input.full_water_vision && eye_in_water {
+    let water_vision = if eye_in_water && !input.camera_is_local_player {
+        // `FogRenderer.computeFogColor`'s brightenFactor and
+        // `WaterFogEnvironment.setupFog`'s end multiplier for a camera that is not the
+        // local player.
+        1.0
+    } else if input.full_water_vision && eye_in_water {
         1.0
     } else {
         state.water_vision(eye_in_water)
@@ -306,6 +316,8 @@ pub fn setup_fog(tables: &FogTables, state: &FogState, input: &FogInputs) -> Fog
     let env = &input.environment;
     let brighten = if eye_in_water && input.full_water_vision {
         water_vision
+    } else if eye_in_water && !input.camera_is_local_player {
+        env.water_fog_brightening
     } else if eye_in_water {
         state.water_vision_over(true, env.water_fog_brightening_time) * env.water_fog_brightening
     } else {
@@ -506,6 +518,7 @@ mod tests {
             darken_world: 0.0,
             boss_world_fog: false,
             spectator: false,
+            camera_is_local_player: true,
             fire_resistance: false,
             full_water_vision: false,
             night_vision: 0.0,
@@ -825,6 +838,38 @@ mod tests {
         }
         assert_eq!(s.water_vision(true), 1.0);
         assert_eq!(s.water_vision(false), 0.0);
+    }
+    #[test]
+    fn spectating_another_entity_starts_with_full_water_vision() {
+        // `FogRenderer.computeFogColor` / `WaterFogEnvironment.setupFog`: a camera that is
+        // not the local player gets brightenFactor 1.0 and the full fog end at once, while
+        // the local player's (even a spectator's own eye) ramps from 0.
+        let sky = Sky::default();
+        let tables = FogTables {
+            water_fog_end: vec![1.0],
+        };
+        let mut input = inputs(&sky);
+        input.fog_type = FogType::Water;
+        input.water_fog_color = [0.1, 0.2, 0.4];
+        let mut state = FogState::default();
+        state.tick(true, false);
+        let own = setup_fog(&tables, &state, &input);
+        assert_eq!(own.environmental_end, 24.0);
+        input.camera_is_local_player = false;
+        let spectated = setup_fog(&tables, &state, &input);
+        assert_eq!(spectated.environmental_end, 96.0);
+        // The washed-out colour of 600 ticks under water, reached at once.
+        let mut settled = FogState::default();
+        for _ in 0..600 {
+            settled.tick(true, false);
+        }
+        let mut own_input = inputs(&sky);
+        own_input.fog_type = FogType::Water;
+        own_input.water_fog_color = [0.1, 0.2, 0.4];
+        assert_eq!(
+            setup_fog(&tables, &settled, &own_input).color,
+            spectated.color
+        );
     }
     #[test]
     fn clear_water_sees_as_far_as_after_thirty_seconds_under_water() {
