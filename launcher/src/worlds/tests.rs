@@ -187,6 +187,28 @@ fn a_backup_is_named_and_laid_out_as_vanillas() {
     fs::remove_dir_all(&home).unwrap();
 }
 
+/// A dangling symlink at the first candidate name is occupied, not free:
+/// the backup takes the next name and nothing is written through the link.
+#[cfg(unix)]
+#[test]
+fn a_dangling_symlink_is_not_a_free_backup_name() {
+    let home = scratch("backup-link");
+    world(&home, "World", vec![("LevelName", name("World"))]);
+    let w = find(&home, "World").unwrap();
+    let at = chrono::Local
+        .with_ymd_and_hms(2026, 10, 27, 1, 2, 3)
+        .unwrap();
+    let backups = home.join("backups");
+    fs::create_dir_all(&backups).unwrap();
+    let target = home.join("elsewhere.zip");
+    std::os::unix::fs::symlink(&target, backups.join("2026-10-27_01-02-03_World.zip")).unwrap();
+    let made = backup_at(&home, &w, at).unwrap();
+    assert_eq!(made, backups.join("2026-10-27_01-02-03_World (1).zip"));
+    assert!(made.is_file());
+    assert!(!target.exists(), "nothing was written through the link");
+    fs::remove_dir_all(&home).unwrap();
+}
+
 #[test]
 fn a_copy_gets_the_next_free_name_in_its_folder_and_level_dat() {
     let home = scratch("copy");

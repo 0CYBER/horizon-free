@@ -246,7 +246,9 @@ fn free_name(dir: &Path, base: &str, suffix: &str, first: u32) -> String {
             0 => format!("{safe}{suffix}"),
             n => format!("{safe} ({n}){suffix}"),
         })
-        .find(|name| !dir.join(name).exists())
+        // `symlink_metadata`, not `exists`: a dangling symlink is occupied
+        // (creating through it would land outside `dir`).
+        .find(|name| fs::symlink_metadata(dir.join(name)).is_err())
         .unwrap()
 }
 
