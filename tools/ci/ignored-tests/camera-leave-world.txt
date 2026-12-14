@@ -1,0 +1,1 @@
+horizon-client game::native_hooks::camera_read::camera_read_tests::camera_and_project_clear_when_leaving_a_world_and_refresh_in_a_new_world lib daily resources
