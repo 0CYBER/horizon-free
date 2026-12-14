@@ -1218,6 +1218,8 @@ fn validate_components(
 }
 
 /// An item's component patch on its entry; `known` holds every type a vanilla item has, so typos fail.
+/// A type no vanilla item has by default but the engine decodes (`minecraft:unbreakable`,
+/// `minecraft:dyed_color`, `minecraft:base_color`...) is a real vanilla type and counts too.
 fn patch_components(
     entry: &mut J,
     patch: &[(String, J)],
@@ -1225,7 +1227,10 @@ fn patch_components(
 ) -> std::result::Result<(), String> {
     for (key, value) in patch {
         let kind = key.strip_prefix('!').unwrap_or(key);
-        if !known.contains(kind) && horizon_protocol::item::custom::id(kind).is_none() {
+        if !known.contains(kind)
+            && !horizon_command::item::DECODED_COMPONENTS.contains(&kind)
+            && horizon_protocol::item::custom::id(kind).is_none()
+        {
             return Err(format!("{kind} is not a known component type"));
         }
         if kind == key {

@@ -746,6 +746,24 @@ fn item_components_patch_the_template_entry() {
     }
 }
 
+/// A vanilla type no vanilla item carries by default (a mod's unbreakable tool, its item
+/// with a base colour) is still a known type.
+#[test]
+fn item_components_accept_decoded_types_no_vanilla_item_has() {
+    let J::Obj(patch) = serde_json::from_str(
+        r#"{"minecraft:unbreakable": {}, "minecraft:base_color": "red", "minecraft:dyed_color": 255}"#,
+    )
+    .unwrap() else {
+        unreachable!()
+    };
+    let mut entry = J::Obj(Vec::new());
+    patch_components(&mut entry, &patch, &BTreeSet::new()).unwrap();
+    assert_eq!(
+        serde_json::to_string(&entry).unwrap(),
+        r#"{"minecraft:unbreakable":{},"minecraft:base_color":"red","minecraft:dyed_color":255}"#
+    );
+}
+
 #[test]
 fn creative_tabs_keep_vanilla_items_missing_from_search() {
     let tab = horizon_mod_package::content::CreativeTab {
