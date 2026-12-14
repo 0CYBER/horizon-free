@@ -354,7 +354,7 @@ pub(super) fn start_game<'a>(
     if pack_error.is_some() {
         // Minecraft.clearResourcePacksOnError: the selection is cleared and
         // saved, so the next launch starts without the packs.
-        game.settings.resource_packs.clear();
+        game.settings.set_resource_packs(Vec::new());
         game.settings.save(&Game::options_path());
     }
     if game.options.benchmark.is_some() {

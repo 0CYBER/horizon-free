@@ -379,6 +379,14 @@ fn put_s(f: &mut OptionsFile, key: &str, v: &str) {
     }
 }
 impl Settings {
+    /// `PackSelectionModel.commit`: the High Contrast option is that pack
+    /// (vanilla has no separate switch), so this keeps the two from
+    /// disagreeing when the pack list is changed elsewhere.
+    pub fn set_resource_packs(&mut self, ids: Vec<String>) {
+        self.high_contrast = ids.iter().any(|id| id == "high_contrast");
+        self.resource_packs = ids;
+    }
+
     /// The saved preference; the active pack determines whether `Auto` enables Better Grass.
     pub fn better_grass_mode(&self) -> BetterGrassMode {
         self.better_grass
@@ -1367,6 +1375,25 @@ mod tests {
                 assert_eq!(saved.gui_scale, requested);
             }
         }
+    }
+
+    /// The High Contrast option is the pack: the Resource Packs screen's commit
+    /// keeps the two in step in both directions, so Accessibility never reads
+    /// on while the pack's textures are not loaded (or the other way round).
+    #[test]
+    fn the_high_contrast_option_follows_the_pack_list() {
+        let mut s = Settings {
+            high_contrast: true,
+            resource_packs: vec!["vanilla".into(), "high_contrast".into()],
+            ..Settings::default()
+        };
+        s.set_resource_packs(vec!["vanilla".into()]);
+        assert!(!s.high_contrast);
+        assert_eq!(s.resource_packs, ["vanilla"]);
+        s.set_resource_packs(vec!["vanilla".into(), "high_contrast".into()]);
+        assert!(s.high_contrast);
+        let saved = Settings::parse(&s.serialize());
+        assert!(saved.high_contrast);
     }
 
     #[test]

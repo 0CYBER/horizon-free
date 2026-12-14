@@ -4109,7 +4109,9 @@ impl OptionsUi {
                         // `PackSelectionModel.commit` already drops `server/…`
                         // ids; keep the same filter if the screen is rebuilt.
                         let ids = crate::packs::player_pack_ids(ids);
-                        s.resource_packs = ids.clone();
+                        // The High Contrast option follows this list: a pack
+                        // removed here must not leave the option reading on.
+                        s.set_resource_packs(ids.clone());
                         self.pack_selection = ids.clone();
                         events.push(Event::Packs(ids));
                     }
