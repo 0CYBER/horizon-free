@@ -586,6 +586,7 @@ impl Launcher {
         }
         self.client_error = None;
         self.crash = None;
+        self.client_stop_pressed = false;
         self.prepare_log.clear();
         self.client_started =
             Some(std::time::SystemTime::now() - std::time::Duration::from_secs(2));
@@ -731,6 +732,14 @@ impl Launcher {
         true
     }
 
+    /// Stops the running game process on user request.
+    pub(crate) fn stop_client(&mut self) {
+        if let Some(client) = &self.client {
+            self.client_stop_pressed = true;
+            client.kill();
+        }
+    }
+
     /// Starts the game: the session first (a network round trip when the token needs
     /// renewing), then `drain` starts the process when it arrives.
     pub(crate) fn start_client(&mut self, tag: String, instance_id: Option<String>) {
@@ -761,6 +770,7 @@ impl Launcher {
         self.starting_work = work;
         self.client_error = None;
         self.crash = None;
+        self.client_stop_pressed = false;
         self.prepare_log.clear();
         // A little earlier than the spawn: file times can be coarse.
         self.client_started =

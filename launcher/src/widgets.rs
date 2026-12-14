@@ -355,12 +355,9 @@ pub(crate) fn copied_message(text: &str) -> String {
 }
 
 /// Copies to the clipboard, or into `HORIZON_LAUNCHER_CLIPBOARD` when a test run sets it
-/// (`horizon_launcher::desktop_seams`).
-pub(crate) fn copy_to_clipboard(cx: &mut App, item: gpui::ClipboardItem) {
-    match item.text() {
-        Some(text) => glass_toast::say(copied_message(&text)),
-        None => glass_toast::say(tr("Copied the picture")),
-    }
+/// (`horizon_launcher::desktop_seams`), without raising a toast. Use this when the button itself
+/// shows confirmation.
+pub(crate) fn copy_to_clipboard_quietly(cx: &mut App, item: gpui::ClipboardItem) {
     if let Some(file) = horizon_launcher::desktop_seams::clipboard_file() {
         let bytes = match item.entries().first() {
             Some(gpui::ClipboardEntry::Image(image)) => image.bytes.clone(),
@@ -376,6 +373,16 @@ pub(crate) fn copy_to_clipboard(cx: &mut App, item: gpui::ClipboardItem) {
     if let Some(text) = item.text() {
         sync_system_clipboard(text);
     }
+}
+
+/// Copies to the clipboard, or into `HORIZON_LAUNCHER_CLIPBOARD` when a test run sets it
+/// (`horizon_launcher::desktop_seams`).
+pub(crate) fn copy_to_clipboard(cx: &mut App, item: gpui::ClipboardItem) {
+    match item.text() {
+        Some(text) => glass_toast::say(copied_message(&text)),
+        None => glass_toast::say(tr("Copied the picture")),
+    }
+    copy_to_clipboard_quietly(cx, item);
 }
 
 /// GPUI's Wayland clipboard sends the last key press's serial, which a compositor ignores

@@ -24,6 +24,20 @@ pub(super) struct Console {
     confirm_share: bool,
     sharing: bool,
     shared: Option<Result<Shared, String>>,
+    /// When Copy was last pressed and the log view it copied; while fresh and matching, the button
+    /// shows "Copied" in place instead of a separate toast.
+    copied: Option<(std::time::Instant, CopyStamp)>,
+}
+
+/// How long the Copy button keeps its "Copied" label before returning to "Copy".
+const COPY_CONFIRM: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CopyStamp {
+    revision: u64,
+    count: usize,
+    search: String,
+    level: Level,
 }
 
 impl Default for Console {
@@ -39,8 +53,54 @@ impl Default for Console {
             confirm_share: false,
             sharing: false,
             shared: None,
+            copied: None,
         }
     }
+}
+
+impl Console {
+    fn mark_copied(&mut self, stamp: CopyStamp, now: std::time::Instant) {
+        self.copied = Some((now, stamp));
+    }
+
+    fn is_copied(&self, stamp: &CopyStamp, now: std::time::Instant) -> bool {
+        self.copied.as_ref().is_some_and(|(at, copied_stamp)| {
+            copied_stamp == stamp && now.saturating_duration_since(*at) < COPY_CONFIRM
+        })
+    }
+
+    /// Clears an expired Copy confirmation and reports whether the button label changed.
+    pub(super) fn tick_copy(&mut self, now: std::time::Instant) -> bool {
+        if self
+            .copied
+            .as_ref()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= COPY_CONFIRM)
+        {
+            self.copied = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Enables Follow and forces the next draw to scroll to the newest line.
+    pub(super) fn jump_to_newest(&mut self) {
+        self.follow = true;
+        self.seen.0 = u64::MAX;
+        self.scroll.handle.scroll_to_bottom();
+    }
+}
+
+/// Whether a game exit should open the Console/Log tab: only when the run ended in a crash
+/// (an error or a crash report), not on a clean exit, not when Stop was pressed, and not on a
+/// start-crash renderer fallback.
+pub(super) fn should_open_logs_on_exit(
+    start_crash: bool,
+    has_error: bool,
+    has_report: bool,
+    stop_pressed: bool,
+) -> bool {
+    !start_crash && (has_error || has_report) && !stop_pressed
 }
 
 /// A file's length and modification time: a change in either means it is read again.
@@ -143,6 +203,15 @@ fn severity(line: &str) -> u8 {
 }
 
 impl Launcher {
+    /// Shows Home's Console/Log tab at the newest line once after a crash.
+    pub(super) fn open_logs_after_crash(&mut self) {
+        if self.page != Page::Play {
+            self.go(Page::Play);
+        }
+        self.home_tab = home_tabs::HomeTab::Console;
+        self.console.jump_to_newest();
+    }
+
     /// What Share log sends: this run's lines, else the selected instance's latest.log.
     fn log_to_share(&self) -> (Result<String, std::path::PathBuf>, Vec<std::path::PathBuf>) {
         let home = self
@@ -178,7 +247,7 @@ impl Launcher {
                             "Could not read the log: {error}",
                             &[("error", &plain_error(&e))],
                         )
-                        .to_string())
+                        .to_string());
                     }
                 },
             };
@@ -251,6 +320,15 @@ impl Launcher {
             .filter(|l| game_log::matches(l, &search))
             .cloned()
             .collect();
+        let copy_stamp = CopyStamp {
+            revision: self.log_revision,
+            count,
+            search: search.clone(),
+            level: Level::All,
+        };
+        let copy_confirmed = self
+            .console
+            .is_copied(&copy_stamp, std::time::Instant::now());
         let now = (self.log_revision, count, search);
         if self.console.follow && now != self.console.seen {
             self.console.scroll.handle.scroll_to_bottom();
@@ -283,13 +361,19 @@ impl Launcher {
             .child(follow)
             .child(div().flex_1())
             .child(
-                button("console-copy", "Copy", Kind::Ghost, &t).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        copy_to_clipboard(cx, ClipboardItem::new_string(copied.clone()));
-                        this.console.shared = None;
-                        cx.notify();
-                    },
-                )),
+                button(
+                    "console-copy",
+                    if copy_confirmed { "Copied" } else { "Copy" },
+                    Kind::Ghost,
+                    &t,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    copy_to_clipboard_quietly(cx, ClipboardItem::new_string(copied.clone()));
+                    this.console
+                        .mark_copied(copy_stamp.clone(), std::time::Instant::now());
+                    this.console.shared = None;
+                    cx.notify();
+                })),
             )
             .child({
                 let b = button("console-share", "Share log…", Kind::Ghost, &t);
@@ -534,14 +618,20 @@ impl Launcher {
             .filter(|l| severity(l) >= floor && game_log::matches(l, &search))
             .cloned()
             .collect();
-        let now = (
-            match from_file {
-                true => file_revision,
-                false => self.log_revision,
-            },
+        let revision = match from_file {
+            true => file_revision,
+            false => self.log_revision,
+        };
+        let copy_stamp = CopyStamp {
+            revision,
             count,
-            search,
-        );
+            search: search.clone(),
+            level,
+        };
+        let copy_confirmed = self
+            .console
+            .is_copied(&copy_stamp, std::time::Instant::now());
+        let now = (revision, count, search);
         if self.console.follow && now != self.console.seen {
             self.console.scroll.handle.scroll_to_bottom();
         }
@@ -625,13 +715,23 @@ impl Launcher {
             ))
             .child(div().flex_1())
             .child(inert(
-                ui::quiet("console-copy", tr("Copy"), 36., &t).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        copy_to_clipboard(cx, ClipboardItem::new_string(copied.clone()));
-                        this.console.shared = None;
-                        cx.notify();
+                ui::quiet(
+                    "console-copy",
+                    if copy_confirmed {
+                        tr("Copied")
+                    } else {
+                        tr("Copy")
                     },
-                )),
+                    36.,
+                    &t,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    copy_to_clipboard_quietly(cx, ClipboardItem::new_string(copied.clone()));
+                    this.console
+                        .mark_copied(copy_stamp.clone(), std::time::Instant::now());
+                    this.console.shared = None;
+                    cx.notify();
+                })),
                 nothing_to_act_on,
             ))
             .child(inert(share, nothing_to_act_on))
@@ -882,5 +982,59 @@ mod tests {
             load_tail(&folder, None),
             Some((None, Tail::Failed(_)))
         ));
+    }
+
+    #[test]
+    fn copy_confirmation_resets_on_expiry_or_log_change() {
+        let mut console = Console::default();
+        let start = std::time::Instant::now();
+        let stamp = CopyStamp {
+            revision: 4,
+            count: 4,
+            search: String::new(),
+            level: Level::All,
+        };
+
+        assert!(!console.is_copied(&stamp, start));
+        console.mark_copied(stamp.clone(), start);
+        assert!(console.is_copied(&stamp, start + std::time::Duration::from_millis(500)));
+
+        // A new log line, search change, or level filter change returns the button to "Copy".
+        let next_line = CopyStamp {
+            revision: 5,
+            count: 5,
+            ..stamp.clone()
+        };
+        assert!(!console.is_copied(&next_line, start + std::time::Duration::from_millis(500)));
+        let filtered = CopyStamp {
+            level: Level::Errors,
+            ..stamp.clone()
+        };
+        assert!(!console.is_copied(&filtered, start + std::time::Duration::from_millis(500)));
+
+        // Still active before the confirmation window ends; tick clears it once elapsed.
+        assert!(!console.tick_copy(start + std::time::Duration::from_secs(1)));
+        assert!(console.tick_copy(start + COPY_CONFIRM));
+        assert!(!console.is_copied(&stamp, start + COPY_CONFIRM));
+        assert!(!console.tick_copy(start + COPY_CONFIRM));
+    }
+
+    #[test]
+    fn crash_exit_opens_logs_once_and_ignores_clean_stop_and_start_crash() {
+        assert!(should_open_logs_on_exit(false, true, false, false));
+        assert!(should_open_logs_on_exit(false, false, true, false));
+        assert!(should_open_logs_on_exit(false, true, true, false));
+        assert!(!should_open_logs_on_exit(false, false, false, false));
+        assert!(!should_open_logs_on_exit(false, true, false, true));
+        assert!(!should_open_logs_on_exit(true, true, false, false));
+
+        let mut console = Console {
+            follow: false,
+            seen: (10, 10, String::new()),
+            ..Console::default()
+        };
+        console.jump_to_newest();
+        assert!(console.follow);
+        assert_eq!(console.seen.0, u64::MAX);
     }
 }
