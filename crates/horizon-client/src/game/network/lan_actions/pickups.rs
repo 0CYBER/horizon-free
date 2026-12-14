@@ -63,111 +63,8 @@ impl Game<'_> {
             .collect();
         let mut taken = Vec::new();
         for item_id in near.into_iter().rev() {
-            let Some(mut i) = self.dropped.iter().position(|d| d.id == item_id) else {
-                continue;
-            };
-            let answer = if listens {
-                let answer = self
-                    .as_guest(conn, |g| g.native_pickup_answer(item_id))
-                    .unwrap_or_default();
-                // Only a dispatched callback can invalidate the original index.
-                let Some(at) = self.dropped.iter().position(|d| d.id == item_id) else {
-                    continue;
-                };
-                i = at;
-                answer
-            } else {
-                mod_api::TriState::Default
-            };
-            let d = &mut self.dropped[i];
-            if !Self::pickup_decision(&mut d.pickup_delay, d.target, uuid, answer) {
-                continue;
-            }
-            let observation = self.provenance_player_before(conn, Some(item_id));
-            let stack = self.dropped[i].stack.clone();
-            let before = stack.count;
-            let kind = stack.item.clone();
-            let thrower = self.dropped[i].thrower;
-            let Some(rest) = self.as_guest(conn, |g| g.native_pickup_insert(&stack)) else {
-                continue;
-            };
-            // Where the entity is and what it holds once the pickup is told: `None` when a mod
-            // removed it.
-            let after = match rest {
-                Some(rest) if rest.count >= before => continue,
-                // `item_picked_up_partial`: the remainder is the entity's while mods hear it, and
-                // the count after comes from the entity.
-                Some(rest)
-                    if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPartial) =>
-                {
-                    self.dropped[i].stack = rest.clone();
-                    let told = self.as_guest(conn, |g| g.native_pickup_partial(&stack, rest));
-                    let at = self.dropped.iter().position(|d| d.id == item_id);
-                    if let (Some(at), Some(remaining)) = (at, told) {
-                        match remaining {
-                            Some(remaining) => self.dropped[at].stack = remaining,
-                            None => self.dropped[at].stack.count = 0,
-                        }
-                    }
-                    at
-                }
-                Some(rest) => {
-                    self.dropped[i].stack = rest;
-                    Some(i)
-                }
-                // ItemEntityPickupEvent.Post, only on a whole pickup: the empty remainder is the
-                // entity's while mods hear it, and the count after comes from the entity.
-                None if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost) => {
-                    self.dropped[i].stack.count = 0;
-                    let raised = self
-                        .as_guest(conn, |g| g.native_pickup_post(item_id, &stack))
-                        .flatten();
-                    let at = self.dropped.iter().position(|d| d.id == item_id);
-                    if let (Some(at), Some(raised)) = (at, raised) {
-                        self.dropped[at].stack = raised;
-                    }
-                    at
-                }
-                None => {
-                    self.dropped[i].stack.count = 0;
-                    Some(i)
-                }
-            };
-            let left = after.map_or(0, |at| self.dropped[at].stack.count);
-            let count = before.saturating_sub(left);
-            if count == 0 {
-                continue;
-            }
-            let picked = match after {
-                Some(at) if left > 0 => self.dropped[at].stack.clone(),
-                // ItemEntity.playerTouch: an emptied stack is discarded with the count taken.
-                Some(at) => {
-                    let mut picked = self.remove_dropped(at).stack;
-                    picked.count = count;
-                    picked
-                }
-                None => {
-                    let mut picked = stack;
-                    picked.count = count;
-                    picked
-                }
-            };
-            self.as_guest(conn, |g| {
-                // `ItemEntity.playerTouch` awards and tells `orgCount`, the stack
-                // before `Inventory.add`, not the amount that fit.
-                g.award_stat("picked_up", &kind, before as i32);
-                if let Some(thrower) = thrower {
-                    g.trigger_thrown_picked_up_by_player(&picked, thrower);
-                }
-            });
-            if let Some(observation) = observation {
-                self.provenance_player_after(
-                    observation,
-                    horizon_core::provenance::Cause::Pickup,
-                    None,
-                );
-            }
-            if after.is_some() {
+            let (_, take_before) = self.guest_touch_item_inner(conn, uuid, item_id, listens);
+            if let Some(before) = take_before {
                 taken.push((item_id, before));
             }
         }
@@ -178,6 +75,146 @@ impl Game<'_> {
                 host.hub.take_item(item as i32, id, count as i32, position);
             }
         }
+    }
+
+    /// `ItemEntity.playerTouch` for guest `conn` on one resident item entity `item_id`:
+    /// returns the count taken from the stack, and sends the `TakeItemEntity` packet
+    /// when the item entity was not removed by a hook.
+    pub(in crate::game) fn guest_touch_item(
+        &mut self,
+        conn: u32,
+        uuid: [i32; 4],
+        entity_id: i32,
+        position: [f64; 3],
+        item_id: u32,
+    ) -> u32 {
+        let listens = mod_api::__private::listened(mod_api::HookId::ItemPickedUp);
+        let (count, take_before) = self.guest_touch_item_inner(conn, uuid, item_id, listens);
+        if let Some(before) = take_before
+            && let Some(host) = self.lan.as_ref()
+        {
+            host.hub
+                .take_item(item_id as i32, entity_id, before as i32, position);
+        }
+        count
+    }
+
+    /// One resident item entity pickup for guest `conn`: returns `(count_taken, take_before)`
+    /// where `take_before` is `Some(before)` when the caller should send `TakeItemEntity`.
+    fn guest_touch_item_inner(
+        &mut self,
+        conn: u32,
+        uuid: [i32; 4],
+        item_id: u32,
+        listens: bool,
+    ) -> (u32, Option<u32>) {
+        let Some(mut i) = self.dropped.iter().position(|d| d.id == item_id) else {
+            return (0, None);
+        };
+        let answer = if listens {
+            let answer = self
+                .as_guest_here(conn, |g| g.native_pickup_answer(item_id))
+                .unwrap_or_default();
+            // Only a dispatched callback can invalidate the original index.
+            let Some(at) = self.dropped.iter().position(|d| d.id == item_id) else {
+                return (0, None);
+            };
+            i = at;
+            answer
+        } else {
+            mod_api::TriState::Default
+        };
+        let d = &mut self.dropped[i];
+        if !Self::pickup_decision(&mut d.pickup_delay, d.target, uuid, answer) {
+            return (0, None);
+        }
+        let observation = if self.lan_acting != Some(conn) {
+            self.provenance_player_before(conn, Some(item_id))
+        } else {
+            None
+        };
+        let stack = self.dropped[i].stack.clone();
+        let before = stack.count;
+        let kind = stack.item.clone();
+        let thrower = self.dropped[i].thrower;
+        let Some(rest) = self.as_guest_here(conn, |g| g.native_pickup_insert(&stack)) else {
+            return (0, None);
+        };
+        // Where the entity is and what it holds once the pickup is told: `None` when a mod
+        // removed it.
+        let after = match rest {
+            Some(rest) if rest.count >= before => return (0, None),
+            // `item_picked_up_partial`: the remainder is the entity's while mods hear it, and
+            // the count after comes from the entity.
+            Some(rest) if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPartial) => {
+                self.dropped[i].stack = rest.clone();
+                let told = self.as_guest_here(conn, |g| g.native_pickup_partial(&stack, rest));
+                let at = self.dropped.iter().position(|d| d.id == item_id);
+                if let (Some(at), Some(remaining)) = (at, told) {
+                    match remaining {
+                        Some(remaining) => self.dropped[at].stack = remaining,
+                        None => self.dropped[at].stack.count = 0,
+                    }
+                }
+                at
+            }
+            Some(rest) => {
+                self.dropped[i].stack = rest;
+                Some(i)
+            }
+            // ItemEntityPickupEvent.Post, only on a whole pickup: the empty remainder is the
+            // entity's while mods hear it, and the count after comes from the entity.
+            None if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost) => {
+                self.dropped[i].stack.count = 0;
+                let raised = self
+                    .as_guest_here(conn, |g| g.native_pickup_post(item_id, &stack))
+                    .flatten();
+                let at = self.dropped.iter().position(|d| d.id == item_id);
+                if let (Some(at), Some(raised)) = (at, raised) {
+                    self.dropped[at].stack = raised;
+                }
+                at
+            }
+            None => {
+                self.dropped[i].stack.count = 0;
+                Some(i)
+            }
+        };
+        let left = after.map_or(0, |at| self.dropped[at].stack.count);
+        let count = before.saturating_sub(left);
+        if count == 0 {
+            return (0, None);
+        }
+        let picked = match after {
+            Some(at) if left > 0 => self.dropped[at].stack.clone(),
+            // ItemEntity.playerTouch: an emptied stack is discarded with the count taken.
+            Some(at) => {
+                let mut picked = self.remove_dropped(at).stack;
+                picked.count = count;
+                picked
+            }
+            None => {
+                let mut picked = stack;
+                picked.count = count;
+                picked
+            }
+        };
+        self.as_guest_here(conn, |g| {
+            // `ItemEntity.playerTouch` awards and tells `orgCount`, the stack
+            // before `Inventory.add`, not the amount that fit.
+            g.award_stat("picked_up", &kind, before as i32);
+            if let Some(thrower) = thrower {
+                g.trigger_thrown_picked_up_by_player(&picked, thrower);
+            }
+        });
+        if let Some(observation) = observation {
+            self.provenance_player_after(
+                observation,
+                horizon_core::provenance::Cause::Pickup,
+                None,
+            );
+        }
+        (count, after.is_some().then_some(before))
     }
 
     /// `Player.aiStep` touching arrows in the guest's box grown by (1, 0.5, 1):
@@ -276,8 +313,7 @@ impl Game<'_> {
         let g = &host.hub.guests[gi];
         let own = g.bounds();
         let vehicle = g.vehicle;
-        let (conn, id, at, player, name) =
-            (g.conn, g.entity_id, g.position, g.uuid, g.name.clone());
+        let (conn, player, name) = (g.conn, g.uuid, g.name.clone());
         let unable = g.spectator() || g.dead || g.health <= 0.0;
         let play = host.play.entry(conn).or_default();
         let cooldown = if play.xp_delay > 0 {
@@ -320,16 +356,55 @@ impl Game<'_> {
         let Some(pick) = pick.filter(|_| !delayed) else {
             return;
         };
-        // A merged orb gives its value once per count and goes at zero.
-        let index = touching[pick as usize];
+        let orb_id = self.orbs[touching[pick as usize]].id;
+        self.guest_take_orb(conn, orb_id);
+    }
+
+    /// `ExperienceOrb.playerTouch` for guest `conn` on resident orb `orb_id`:
+    /// checks `takeXpDelay`, fires `pickup_xp`, sets `takeXpDelay = 2`, sends
+    /// the take packet and plays the pickup sound, runs Mending and
+    /// `give_experience_points`, then decrements or removes the orb. Works
+    /// both outside and inside `conn`'s own turn (`as_guest_here`).
+    pub(in crate::game) fn guest_take_orb(&mut self, conn: u32, orb_id: u32) -> bool {
+        let acting = self.lan_acting == Some(conn);
+        let delayed = if acting {
+            self.xp_delay > 0
+        } else {
+            self.lan
+                .as_ref()
+                .and_then(|host| host.play.get(&conn))
+                .is_some_and(|play| play.xp_delay > 0)
+        };
+        if delayed {
+            return false;
+        }
+        let (id, at, player, name) = if acting {
+            let Some(body) = self.player.as_ref() else {
+                return false;
+            };
+            (
+                body.entity_id,
+                [body.position.x, body.position.y, body.position.z],
+                self.native_acting_id(),
+                self.lan_acting_name.clone().unwrap_or_default(),
+            )
+        } else {
+            let Some(g) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+                return false;
+            };
+            (g.entity_id, g.position, g.uuid, g.name.clone())
+        };
+        let Some(index) = self.orbs.iter().position(|o| o.id == orb_id) else {
+            return false;
+        };
         let mut orb = self.orbs[index].clone();
         let mut canceled = false;
         // Swapping the guest in costs: only when a mod hears the pickup.
-        let listened = (self.serving.is_some() || self.options.dedicated.is_some())
-            && mod_api::__private::listened(mod_api::HookId::PickupXp);
+        let listened =
+            self.is_logical_server() && mod_api::__private::listened(mod_api::HookId::PickupXp);
         if listened {
             let dimension = self.dim.id();
-            let called = self.as_guest(conn, |game| {
+            let called = self.as_guest_here(conn, |game| {
                 let player = game.native_acting_id();
                 game.native_pickup_xp(
                     player,
@@ -341,19 +416,20 @@ impl Game<'_> {
                 );
             });
             if called.is_none() || canceled {
-                return;
+                return false;
             }
-
+            let Some(at_idx) = self.orbs.iter().position(|o| o.id == orb_id) else {
+                return false;
+            };
             orb.count = orb.count.max(1);
-            self.orbs[index].value = orb.value;
-            self.orbs[index].count = orb.count;
+            self.orbs.update(at_idx, |o| {
+                o.value = orb.value;
+                o.count = orb.count;
+            });
         }
-        if orb.count <= 1 {
-            self.remove_orb(index);
-        } else {
-            self.orbs[index].count -= 1;
-        }
-        if let Some(host) = self.lan.as_mut() {
+        if acting {
+            self.xp_delay = 2;
+        } else if let Some(host) = self.lan.as_mut() {
             host.play.entry(conn).or_default().xp_delay = 2;
         }
         self.native_player_exp_cooldown_change(player, &name, 2);
@@ -370,13 +446,21 @@ impl Game<'_> {
             0.1,
             pitch,
         );
-        let value = orb.value.max(0) as u32;
-        self.as_guest(conn, |game| {
-            let rest = game.mending(value);
+        let value = orb.points();
+        self.as_guest_here(conn, |game| {
+            let rest = if value > 0 { game.mending(value) } else { 0 };
             if rest > 0 {
                 game.give_experience_points(rest.min(i32::MAX as u32) as i32);
             }
         });
+        if let Some(at_idx) = self.orbs.iter().position(|o| o.id == orb_id) {
+            if self.orbs[at_idx].count <= 1 {
+                self.remove_orb(at_idx);
+            } else {
+                self.orbs.update(at_idx, |o| o.count -= 1);
+            }
+        }
+        true
     }
 }
 

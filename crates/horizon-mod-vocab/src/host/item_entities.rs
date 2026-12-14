@@ -89,4 +89,31 @@ pub trait ItemEntitiesBackendMut {
     /// `ItemEntity.setTarget`; None allows any player to pick it up.
     #[access(WorldOnly)]
     fn item_entity_set_target(&mut self, item: ItemEntityRef, target: Option<u128>) -> bool;
+    /// Side: server.
+    /// `ItemEntity.playerTouch` now: runs the game's own pickup for `player` and `item`,
+    /// with its pickup delay and target checks, `item_picked_up`, `item_picked_up_post`
+    /// or `item_picked_up_partial`, `Inventory.add` (what does not fit stays on the ground),
+    /// the `picked_up` statistic, the advancement criterion, and the take animation and sound.
+    /// Returns `Ok(count)` taken from the stack (`0` when refused by delay, target,
+    /// spectator mode, a `item_picked_up` veto, or a full inventory).
+    /// Not transactional: returns `Err(PickupError::InTransaction)` inside an open transaction.
+    /// Returns `Err(PickupError::Unavailable)` on a client, and `Err(PickupError::Stale)`
+    /// for a stale, dead, or other-level player or a stale/unavailable item entity.
+    #[access(WorldOnly)]
+    fn player_touch_item(
+        &mut self,
+        player: PlayerRef,
+        item: ItemEntityRef,
+    ) -> Result<u32, PickupError>;
+    /// Side: server.
+    /// `ExperienceOrb.playerTouch` now: runs the game's own experience orb pickup for
+    /// `player` and `orb` (`pickup_xp` hook, `takeXpDelay`, take animation and sound,
+    /// Mending repair, experience points, and decrementing or discarding the orb).
+    /// Returns `Ok(true)` if one count of the orb was taken, or `Ok(false)` when refused
+    /// by `takeXpDelay > 0`, spectator mode, or a `pickup_xp` veto.
+    /// Not transactional: returns `Err(PickupError::InTransaction)` inside an open transaction.
+    /// Returns `Err(PickupError::Unavailable)` on a client, and `Err(PickupError::Stale)`
+    /// for a stale, dead, or other-level player or a stale/non-orb entity.
+    #[access(WorldOnly)]
+    fn player_touch_orb(&mut self, player: PlayerRef, orb: EntityRef) -> Result<bool, PickupError>;
 }

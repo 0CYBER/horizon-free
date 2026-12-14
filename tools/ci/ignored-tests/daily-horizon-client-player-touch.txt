@@ -1,0 +1,7 @@
+# PlayerRef::touch_item and PlayerRef::touch_orb tests use prepared resources.
+horizon-client game::native_item_entity_refs::tests::a_dead_player_or_an_open_transaction_refuses_a_touch lib daily resources
+horizon-client game::native_item_entity_refs::tests::a_guest_touches_an_item_and_an_orb_through_the_game_pickup lib daily resources
+horizon-client game::native_item_entity_refs::tests::a_pickup_xp_veto_refuses_a_touched_orb_for_the_host_and_for_a_guest lib daily resources
+horizon-client game::native_item_entity_refs::tests::a_post_listener_hears_a_partial_touch_and_the_rest_stays_on_the_ground lib daily resources
+horizon-client game::native_item_entity_refs::tests::pickup_xp_hears_and_can_veto_the_host_players_own_pickup lib daily resources
+horizon-client game::native_item_entity_refs::tests::the_host_player_touches_an_item_and_an_orb_through_the_game_pickup lib daily resources

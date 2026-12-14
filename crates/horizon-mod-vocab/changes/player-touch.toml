@@ -1,0 +1,6 @@
+ids = [
+  "handle:PlayerRef::touch_item",
+  "handle:PlayerRef::touch_orb",
+  "type:PickupError",
+]
+why = "Server mods can now make a player touch an item entity (ItemEntity.playerTouch) or experience orb (ExperienceOrb.playerTouch) immediately through the game's own pickup path, including pickup hooks, statistics, advancements, take animation and sound, and Mending, with PickupError distinguishing stale/dead handles, client calls, and open transactions."

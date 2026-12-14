@@ -199,6 +199,102 @@ impl Game<'_> {
         }
     }
 
+    /// `ItemEntity.playerTouch` for the host's player on one resident item entity
+    /// `item_id` in `self.dropped`: runs `item_picked_up`, delay/target checks,
+    /// `Inventory.add`, `item_picked_up_post` or `item_picked_up_partial`, statistics,
+    /// advancement criterion, and the take animation and sound. Returns the count taken.
+    pub(in crate::game) fn host_touch_item(
+        &mut self,
+        item_id: u32,
+        feet: [f64; 3],
+        own: [i32; 4],
+    ) -> u32 {
+        let Some(mut i) = self.dropped.iter().position(|d| d.id == item_id) else {
+            return 0;
+        };
+        let answer = if mod_api::__private::listened(mod_api::HookId::ItemPickedUp) {
+            let answer = self.native_pickup_answer(item_id);
+            let Some(at) = self.dropped.iter().position(|d| d.id == item_id) else {
+                return 0;
+            };
+            i = at;
+            answer
+        } else {
+            TriState::Default
+        };
+        let d = &mut self.dropped[i];
+        if !Self::pickup_decision(&mut d.pickup_delay, d.target, own, answer) {
+            return 0;
+        }
+        let stack = self.dropped[i].stack.clone();
+        let before = stack.count;
+        let kind = stack.item.clone();
+        let thrower = self.dropped[i].thrower;
+        let rest = self.native_pickup_insert(&stack);
+        let after = match rest {
+            Some(rest) if rest.count >= before => return 0,
+            Some(rest) if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPartial) => {
+                self.dropped[i].stack = rest.clone();
+                let remaining = self.native_pickup_partial(&stack, rest);
+                let at = self.dropped.iter().position(|d| d.id == item_id);
+                if let Some(at) = at {
+                    match remaining {
+                        Some(remaining) => self.dropped[at].stack = remaining,
+                        None => self.dropped[at].stack.count = 0,
+                    }
+                }
+                at
+            }
+            Some(rest) => {
+                self.dropped[i].stack = rest;
+                Some(i)
+            }
+            None if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost) => {
+                self.dropped[i].stack.count = 0;
+                let raised = self.native_pickup_post(item_id, &stack);
+                let at = self.dropped.iter().position(|d| d.id == item_id);
+                if let (Some(at), Some(raised)) = (at, raised) {
+                    self.dropped[at].stack = raised;
+                }
+                at
+            }
+            None => {
+                self.dropped[i].stack.count = 0;
+                Some(i)
+            }
+        };
+        let left = after.map_or(0, |at| self.dropped[at].stack.count);
+        let count = before.saturating_sub(left);
+        if count == 0 {
+            return 0;
+        }
+        let (picked, take_entity) = match after {
+            Some(at) if left > 0 => (
+                self.dropped[at].stack.clone(),
+                Some(self.dropped[at].clone()),
+            ),
+            Some(at) => {
+                let removed = self.remove_dropped(at);
+                let mut picked = removed.stack.clone();
+                picked.count = count;
+                (picked, Some(removed))
+            }
+            None => {
+                let mut picked = stack;
+                picked.count = count;
+                (picked, None)
+            }
+        };
+        self.award_stat("picked_up", &kind, before as i32);
+        if let Some(thrower) = thrower {
+            self.trigger_thrown_picked_up_by_player(&picked, thrower);
+        }
+        if let Some(entity) = take_entity {
+            self.native_take_item(entity, feet);
+        }
+        count
+    }
+
     /// The take animation of `item` toward the host's player, and its sound at `feet`.
     fn native_take_item(&mut self, item: ItemEntity, feet: [f64; 3]) {
         self.add_pickup(

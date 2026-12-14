@@ -1,10 +1,26 @@
 //! Dropped-item handles for native server mods.
-use super::{Game, commands::Target};
+use super::{Game, commands::Target, native_server::PlayerRead};
 use horizon_client::{
     items::ItemStack,
     lan::playerdata::{ints_uuid, uuid_ints},
 };
-use mod_api::{EntityRef, ItemEntityRef};
+use mod_api::{EntityRef, ItemEntityRef, PickupError, PlayerRef};
+
+/// Resolved live player ready to touch an item entity or experience orb.
+enum PickupActor {
+    Host {
+        spectator: bool,
+        feet: [f64; 3],
+        uuid: [i32; 4],
+    },
+    Guest {
+        conn: u32,
+        spectator: bool,
+        position: [f64; 3],
+        entity_id: i32,
+        uuid: [i32; 4],
+    },
+}
 
 impl Game<'_> {
     fn native_item_entity_index(&self, item: ItemEntityRef) -> Option<usize> {
@@ -122,6 +138,193 @@ impl Game<'_> {
         let id = u32::try_from(self.network_entity_id(target)?).ok()?;
         self.entity(id)
     }
+
+    fn resolve_pickup_player(&self, player: PlayerRef) -> Result<PickupActor, PickupError> {
+        if !self.is_logical_server() || self.remote.is_some() {
+            return Err(PickupError::Unavailable);
+        }
+        if !self.transactions.is_empty() {
+            return Err(PickupError::InTransaction);
+        }
+        let Some(read) = self.player_handle_read(player) else {
+            return Err(PickupError::Stale);
+        };
+        match read {
+            PlayerRead::Acting { mode, body, .. } => {
+                let Some(body) = body.filter(|p| !p.health.dead_or_dying()) else {
+                    return Err(PickupError::Stale);
+                };
+                let feet = [body.position.x, body.position.y, body.position.z];
+                let uuid = uuid_ints(player.uuid());
+                let spectator = mode == 3;
+                if let Some(conn) = self.lan_acting {
+                    Ok(PickupActor::Guest {
+                        conn,
+                        spectator,
+                        position: feet,
+                        entity_id: body.entity_id,
+                        uuid,
+                    })
+                } else {
+                    Ok(PickupActor::Host {
+                        spectator,
+                        feet,
+                        uuid,
+                    })
+                }
+            }
+            PlayerRead::Guest(g) => {
+                if g.dead || g.health <= 0.0 || g.dimension != self.dim.id() {
+                    return Err(PickupError::Stale);
+                }
+                Ok(PickupActor::Guest {
+                    conn: g.conn,
+                    spectator: g.spectator(),
+                    position: g.position,
+                    entity_id: g.entity_id,
+                    uuid: uuid_ints(g.uuid),
+                })
+            }
+        }
+    }
+
+    /// `ItemEntity.playerTouch` now for `player` and `item`.
+    pub(super) fn player_touch_item(
+        &mut self,
+        player: PlayerRef,
+        item: ItemEntityRef,
+    ) -> Result<u32, PickupError> {
+        let actor = self.resolve_pickup_player(player)?;
+        let Some(index) = self.native_item_entity_index(item) else {
+            return Err(PickupError::Stale);
+        };
+        let item_id = self.dropped[index].id;
+        match actor {
+            PickupActor::Host {
+                spectator,
+                feet,
+                uuid,
+            } => {
+                if spectator {
+                    return Ok(0);
+                }
+                Ok(self.host_touch_item(item_id, feet, uuid))
+            }
+            PickupActor::Guest {
+                conn,
+                spectator,
+                position,
+                entity_id,
+                uuid,
+            } => {
+                if spectator {
+                    return Ok(0);
+                }
+                Ok(self.guest_touch_item(conn, uuid, entity_id, position, item_id))
+            }
+        }
+    }
+
+    /// `ExperienceOrb.playerTouch` now for `player` and `orb`.
+    pub(super) fn player_touch_orb(
+        &mut self,
+        player: PlayerRef,
+        orb: EntityRef,
+    ) -> Result<bool, PickupError> {
+        let actor = self.resolve_pickup_player(player)?;
+        let Some(Target::Orb(orb_id)) = self.native_entity_target(orb) else {
+            return Err(PickupError::Stale);
+        };
+        if !self.orbs.iter().any(|o| o.id == orb_id) {
+            return Err(PickupError::Stale);
+        }
+        match actor {
+            PickupActor::Host { spectator, .. } => {
+                if spectator {
+                    return Ok(false);
+                }
+                Ok(self.host_take_orb(orb_id))
+            }
+            PickupActor::Guest {
+                conn, spectator, ..
+            } => {
+                if spectator {
+                    return Ok(false);
+                }
+                Ok(self.guest_take_orb(conn, orb_id))
+            }
+        }
+    }
+
+    /// `ExperienceOrb.playerTouch` for the host's own player on a resident orb in `self.orbs`:
+    /// fires `pickup_xp`, sets `takeXpDelay = 2`, plays the take animation and sound, runs
+    /// Mending and `give_experience_points`, then decrements or removes the orb through
+    /// `remove_orb`. Returns `true` when one count of the orb was taken.
+    pub(in crate::game) fn host_take_orb(&mut self, orb_id: u32) -> bool {
+        use horizon_core::random::RandomSource;
+        if self.xp_delay > 0 {
+            return false;
+        }
+        let Some(index) = self.orbs.iter().position(|o| o.id == orb_id) else {
+            return false;
+        };
+        let mut orb = self.orbs[index].clone();
+        if self.is_logical_server() && mod_api::__private::listened(mod_api::HookId::PickupXp) {
+            let mut canceled = false;
+            let player = self.native_acting_id();
+            let dimension = self.dim.id();
+            self.native_pickup_xp(
+                player,
+                dimension,
+                orb.id,
+                &mut orb.value,
+                &mut orb.count,
+                &mut canceled,
+            );
+            if canceled {
+                return false;
+            }
+            let Some(at) = self.orbs.iter().position(|o| o.id == orb_id) else {
+                return false;
+            };
+            orb.count = orb.count.max(1);
+            self.orbs.update(at, |o| {
+                o.value = orb.value;
+                o.count = orb.count;
+            });
+        }
+        self.xp_delay = 2;
+        // ClientPacketListener.handleTakeItemEntity: every orb taken sounds
+        // at the orb, whether mending took its points or not.
+        let mut r = horizon_client::random_source::create();
+        let pitch = (r.next_float() - r.next_float()) * 0.35 + 0.9;
+        let at = [orb.position.x, orb.position.y, orb.position.z];
+        self.audio.play(
+            "minecraft:entity.experience_orb.pickup",
+            Some(at),
+            0.1,
+            pitch,
+        );
+        self.add_pickup(
+            crate::game::pickups::Taken::Orb(Box::new(orb.clone())),
+            crate::game::pickups::Collector::Player,
+        );
+        let mut gained = orb.points();
+        if gained > 0 {
+            gained = self.mending(gained);
+        }
+        if gained > 0 {
+            self.give_experience_points(gained as i32);
+        }
+        if let Some(at) = self.orbs.iter().position(|o| o.id == orb_id) {
+            if self.orbs[at].count <= 1 {
+                self.remove_orb(at);
+            } else {
+                self.orbs.update(at, |o| o.count -= 1);
+            }
+        }
+        true
+    }
 }
 
 include!("native_item_entity_refs/tick_item_read.rs");
@@ -212,5 +415,307 @@ mod tests {
             assert!(!item.set_no_pickup_delay(game));
             game.dropped = taken;
         });
+    }
+
+    fn spawn_orb(game: &mut Game<'_>, id: u32, value: i32) -> EntityRef {
+        game.orbs.push(horizon_client::entities::ExperienceOrb::new(
+            id,
+            Vec3::new(0.5, 70.0, 0.5),
+            Vec3::ZERO,
+            value,
+        ));
+        game.entity(id).unwrap()
+    }
+
+    fn host_player_ref(game: &mut Game<'_>) -> PlayerRef {
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(0.5, 70.0, 0.5))
+                .unwrap(),
+        );
+        crate::game::native_entity_refs::tests::bind_local_player(game, 20, 123);
+        game.player(123).unwrap()
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_host_player_touches_an_item_and_an_orb_through_the_game_pickup() {
+        with_game(|game| {
+            let player = host_player_ref(game);
+            let item_id = game
+                .spawn_item(
+                    ItemStack::new("minecraft:apple", 5),
+                    [0.5, 70.0, 0.5],
+                    [0.0; 3],
+                    10,
+                )
+                .unwrap();
+            let item = game.item_entity(game.entity(item_id).unwrap()).unwrap();
+
+            assert_eq!(player.touch_item(game, item), Ok(0));
+            assert!(item.set_no_pickup_delay(game));
+            assert_eq!(player.touch_item(game, item), Ok(5));
+            assert_eq!(player.touch_item(game, item), Err(PickupError::Stale));
+            assert_eq!(
+                game.inventory
+                    .iter()
+                    .flatten()
+                    .filter(|s| &*s.item == "minecraft:apple")
+                    .map(|s| s.count)
+                    .sum::<u32>(),
+                5
+            );
+
+            let orb1 = spawn_orb(game, 501, 7);
+            let orb2 = spawn_orb(game, 502, 5);
+            assert_eq!(player.touch_orb(game, orb1), Ok(true));
+            assert_eq!(game.xp_delay, 2);
+            assert_eq!(game.experience.total, 7);
+            assert_eq!(player.touch_orb(game, orb2), Ok(false));
+            assert_eq!(game.experience.total, 7);
+            assert!(game.orbs.iter().any(|o| o.id == 502));
+            assert_eq!(player.touch_orb(game, orb1), Err(PickupError::Stale));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_guest_touches_an_item_and_an_orb_through_the_game_pickup() {
+        use super::super::native_item_places::tests::{guest, open_to_lan};
+        with_game(|game| {
+            open_to_lan(game);
+            let mut g = guest(1);
+            g.loaded = true;
+            g.placed = true;
+            g.position = [0.5, 70.0, 0.5];
+            let uuid = g.uuid;
+            game.lan.as_mut().unwrap().hub.guests.push(g);
+            let player = game.player(uuid).unwrap();
+
+            let item_id = game
+                .spawn_item(
+                    ItemStack::new("minecraft:apple", 5),
+                    [0.5, 70.0, 0.5],
+                    [0.0; 3],
+                    10,
+                )
+                .unwrap();
+            let item = game.item_entity(game.entity(item_id).unwrap()).unwrap();
+
+            assert_eq!(player.touch_item(game, item), Ok(0));
+            assert!(item.set_no_pickup_delay(game));
+            assert_eq!(player.touch_item(game, item), Ok(5));
+            assert_eq!(player.touch_item(game, item), Err(PickupError::Stale));
+
+            let orb1 = spawn_orb(game, 601, 7);
+            let orb2 = spawn_orb(game, 602, 5);
+            assert_eq!(player.touch_orb(game, orb1), Ok(true));
+            assert_eq!(game.lan.as_ref().unwrap().play.get(&1).unwrap().xp_delay, 2);
+            assert_eq!(game.lan.as_ref().unwrap().hub.guests[0].xp_total, 7);
+            assert_eq!(player.touch_orb(game, orb2), Ok(false));
+            assert!(game.orbs.iter().any(|o| o.id == 602));
+            assert_eq!(player.touch_orb(game, orb1), Err(PickupError::Stale));
+
+            // Inside the guest's own turn, touch_item and touch_orb run in place.
+            let item2_id = game
+                .spawn_item(
+                    ItemStack::new("minecraft:apple", 3),
+                    [0.5, 70.0, 0.5],
+                    [0.0; 3],
+                    0,
+                )
+                .unwrap();
+            let item2 = game.item_entity(game.entity(item2_id).unwrap()).unwrap();
+            let res = game.as_guest(1, |g| {
+                g.xp_delay = 0;
+                (player.touch_item(g, item2), player.touch_orb(g, orb2))
+            });
+            assert_eq!(res, Some((Ok(3), Ok(true))));
+            assert_eq!(game.lan.as_ref().unwrap().play.get(&1).unwrap().xp_delay, 2);
+            assert_eq!(game.lan.as_ref().unwrap().hub.guests[0].xp_total, 12);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_pickup_xp_veto_refuses_a_touched_orb_for_the_host_and_for_a_guest() {
+        use super::super::native_item_places::tests::{guest, open_to_lan};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU32, Ordering},
+        };
+
+        struct Veto(Arc<AtomicU32>);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Veto {
+            fn pickup_xp(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: &mut mod_api::PickupXpEvent<'_>,
+            ) -> mod_api::Flow {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                mod_api::Flow::Cancel
+            }
+        }
+
+        let calls = Arc::new(AtomicU32::new(0));
+        let mods = vec![mod_api::ModEntry::new(
+            "veto",
+            Box::new(Veto(calls.clone())),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            with_game(|game| {
+                let host = host_player_ref(game);
+                open_to_lan(game);
+                let mut g = guest(1);
+                g.loaded = true;
+                g.placed = true;
+                let guest_uuid = g.uuid;
+                game.lan.as_mut().unwrap().hub.guests.push(g);
+                let guest_ref = game.player(guest_uuid).unwrap();
+
+                let orb = spawn_orb(game, 701, 9);
+                assert_eq!(host.touch_orb(game, orb), Ok(false));
+                assert_eq!(guest_ref.touch_orb(game, orb), Ok(false));
+                assert_eq!(calls.load(Ordering::Relaxed), 2);
+                assert!(game.orbs.iter().any(|o| o.id == 701));
+                assert_eq!(game.experience.total, 0);
+                assert_eq!(game.lan.as_ref().unwrap().hub.guests[0].xp_total, 0);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_post_listener_hears_a_partial_touch_and_the_rest_stays_on_the_ground() {
+        use std::sync::{Arc, Mutex};
+
+        struct PartialProbe(Arc<Mutex<Vec<(u32, Option<u32>)>>>);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for PartialProbe {
+            fn item_picked_up_partial(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::ItemPickedUpPartialEvent<'_>,
+            ) {
+                self.0.lock().unwrap().push((
+                    event.original.count(),
+                    event.remaining.as_ref().map(|s| s.count()),
+                ));
+            }
+        }
+
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mods = vec![mod_api::ModEntry::new(
+            "partial",
+            Box::new(PartialProbe(heard.clone())),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            with_game(|game| {
+                let player = host_player_ref(game);
+                for slot in 0..36 {
+                    game.inventory[slot] = Some(ItemStack::new("minecraft:stone", 64));
+                }
+                game.inventory[0] = Some(ItemStack::new("minecraft:apple", 62));
+                let item_id = game
+                    .spawn_item(
+                        ItemStack::new("minecraft:apple", 5),
+                        [0.5, 70.0, 0.5],
+                        [0.0; 3],
+                        0,
+                    )
+                    .unwrap();
+                let item = game.item_entity(game.entity(item_id).unwrap()).unwrap();
+
+                assert_eq!(player.touch_item(game, item), Ok(2));
+                assert_eq!(*heard.lock().unwrap(), vec![(5, Some(3))]);
+                assert_eq!(item.stack(game).unwrap().count(), 3);
+                assert_eq!(game.inventory[0].as_ref().unwrap().count, 64);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_dead_player_or_an_open_transaction_refuses_a_touch() {
+        with_game(|game| {
+            let player = host_player_ref(game);
+            let item_id = game
+                .spawn_item(
+                    ItemStack::new("minecraft:apple", 1),
+                    [0.5, 70.0, 0.5],
+                    [0.0; 3],
+                    0,
+                )
+                .unwrap();
+            let item = game.item_entity(game.entity(item_id).unwrap()).unwrap();
+            let orb = spawn_orb(game, 801, 3);
+
+            // Open transaction refuses both calls and leaves world untouched.
+            use mod_api::HostTransaction;
+            let host: &mut dyn mod_api::ServerHost = game;
+            let _ = host.transaction(|host, _| {
+                assert_eq!(
+                    player.touch_item(host, item),
+                    Err(PickupError::InTransaction)
+                );
+                assert_eq!(player.touch_orb(host, orb), Err(PickupError::InTransaction));
+                Err::<(), ()>(())
+            });
+
+            // Dead player is Stale.
+            let _ = game.player.as_mut().unwrap().set_health(0.0, false);
+            assert_eq!(player.touch_item(game, item), Err(PickupError::Stale));
+            assert_eq!(player.touch_orb(game, orb), Err(PickupError::Stale));
+
+            // Non-orb entity is Stale for touch_orb once alive again.
+            let _ = game.player.as_mut().unwrap().set_health(20.0, false);
+            assert_eq!(
+                player.touch_orb(game, item.entity()),
+                Err(PickupError::Stale)
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn pickup_xp_hears_and_can_veto_the_host_players_own_pickup() {
+        struct Listen(bool);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Listen {
+            fn pickup_xp(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: &mut mod_api::PickupXpEvent<'_>,
+            ) -> mod_api::Flow {
+                if self.0 {
+                    mod_api::Flow::Cancel
+                } else {
+                    mod_api::Flow::Continue
+                }
+            }
+        }
+
+        let host_take = || {
+            let mut out = (false, 0);
+            with_game(|game| {
+                let p = game.player.as_ref().unwrap().position;
+                game.orbs.push(horizon_client::entities::ExperienceOrb::new(
+                    42,
+                    p,
+                    Vec3::ZERO,
+                    7,
+                ));
+                game.tick_experience();
+                out = (game.orbs.iter().any(|o| o.id == 42), game.experience.total);
+            });
+            out
+        };
+        assert_eq!(host_take(), (false, 7));
+        let mods = vec![mod_api::ModEntry::new("listen", Box::new(Listen(false)))].into();
+        mod_platform::testing::with_mods(mods, || assert_eq!(host_take(), (false, 7)));
+        let mods = vec![mod_api::ModEntry::new("cancel", Box::new(Listen(true)))].into();
+        mod_platform::testing::with_mods(mods, || assert_eq!(host_take(), (true, 0)));
     }
 }
