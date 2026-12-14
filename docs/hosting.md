@@ -323,6 +323,12 @@ Already have a vanilla server? Run `horizon-server init` in its folder, or `hori
 server.properties` to write `server.toml` from it. The world, `ops.json`, `whitelist.json` and the ban lists
 keep vanilla's names and formats, so going back to vanilla works too.
 
+### Item dupes: `[antidupe]`
+
+Off by default. `enabled = true` under `[antidupe]` gives the items the server tracks an identity, follows them,
+and tells operators when one is copied, with `/antidupe` to look them up. Its settings, commands and files, and what
+to know before going back to an older engine: [antidupe.md](antidupe.md).
+
 ## Native server export
 
 A native-mods build exports a standalone engine
@@ -337,6 +343,46 @@ Use the absolute engine path printed by the build. Build on the same OS and arch
 export folder, set `engine.path` to it, restart, and keep the old folder for manual rollback. The supervisor does
 not auto-update or rebuild a pinned engine path, and there is no compatibility handshake yet (follow-up #6304).
 Native mods run unsandboxed: only build code you have read and trust.
+
+On Linux, the host's C library (glibc) must be at least as new as the one the engine was built against: an engine
+built on a newer distribution than the host's stops at once with `GLIBC_2.xx not found`. Build on the host's
+distribution release or an older one.
+
+### Server mods
+
+[horizon-mods](https://github.com/horizon-rust/horizon-mods) has these server mods under `native/`. Each README
+lists its commands, permission nodes and files; settings go in `config/` beside `server.properties`, data in
+`horizon-mod-data/<mod>/` (smp's in the world, `world/horizon-smp/`).
+
+| Mod | Does |
+|---|---|
+| `smp` | economy, market, auction house, trades, casino, spawn, homes, warps, teleport requests, claims ([smp.md](smp.md)) |
+| `staff_tools` | vanish, invsee, reports, freeze, staff chat, social spy, staff mode and a staff log |
+| `chat_guard` | filters chat, messages, signs, books and names: slurs, spam, advertising ([mutes.md](mutes.md)) |
+| `punishments` | bans, temporary bans, mutes, warnings and kicks with IDs, history and templates ([mutes.md](mutes.md)) |
+| `permissions` | roles, tracks, wildcards, temporary grants and prefixes (`/perm`) |
+| `anti_xray` | hides enclosed ores in the terrain the server sends |
+| `anti_bot` | turns bot floods away: throttles, join checks, chat limits |
+| `alts` | IP history and alt detection (`/alts`, `/iphistory`) |
+| `blocklog` | who placed, broke and took what, with lookups and rollbacks (`/co`) |
+
+Two need a step after installing:
+
+- **`permissions`** answers permission checks only once `server.toml` selects it:
+
+  ```toml
+  [properties]
+  permission-handler = "permissions"
+  ```
+
+  Until then the server's own handler answers from operator levels. With it, operator levels still grant what they
+  did; roles add to them. The first start writes the default roles (admin, mod, helper) to
+  `horizon-mod-data/permissions/permissions.toml`; nobody has one until you give it with `/perm`.
+- **`anti_bot`** does nothing until `config/anti_bot.toml` says `enabled = true`; copy the mod's
+  `examples/anti_bot.toml.example` there.
+
+`alts` and `anti_bot` go by players' addresses. Behind a proxy that doesn't forward them, every player has the
+proxy's: see each README.
 
 ### Behind a Velocity proxy
 
