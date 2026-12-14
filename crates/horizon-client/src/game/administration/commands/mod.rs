@@ -723,12 +723,9 @@ impl Game<'_> {
         match s.sort {
             Sort::Nearest => out.sort_by(|a, b| a.1.total_cmp(&b.1)),
             Sort::Furthest => out.sort_by(|a, b| b.1.total_cmp(&a.1)),
-            Sort::Random => {
-                for i in (1..out.len()).rev() {
-                    let j = self.world.random.next_int_bound(i as i32 + 1).unwrap_or(0) as usize;
-                    out.swap(i, j);
-                }
-            }
+            // EntitySelectorParser.ORDER_RANDOM: `Collections.shuffle(c)`, on the JDK's shared
+            // random, so the level random draws nothing.
+            Sort::Random => horizon_client::random_source::collections_shuffle(&mut out),
             Sort::Arbitrary => {}
         }
         out.into_iter()
@@ -6078,3 +6075,6 @@ mod item_count_predicate_tests;
 
 #[cfg(test)]
 mod fetchprofile_avatar_tests;
+
+#[cfg(test)]
+mod random_order_tests;
