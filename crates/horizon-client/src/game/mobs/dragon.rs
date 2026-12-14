@@ -923,6 +923,7 @@ impl Dragon {
     }
     /// `hurt_part` with the melee attacker's position (`DamageSource.getSourcePosition`,
     /// the direct entity's feet). `None` for a hit that is not a player's melee.
+    #[cfg(test)]
     fn hurt_part_from(
         &mut self,
         level: &mut DamageLevel<'_>,
@@ -934,12 +935,39 @@ impl Dragon {
         from: Option<Vec3>,
         invulnerability_checked: bool,
     ) -> Hurt {
+        self.hurt_part_with(
+            level,
+            part,
+            damage,
+            counts,
+            kind,
+            direct,
+            from,
+            invulnerability_checked,
+            true,
+        )
+    }
+    /// `hurt_part_from` with `apply_killing_blow` deferred to `Game` when running
+    /// `LivingEntity.die` hooks (`living_death`, `mob_died`, `living_death_post`).
+    #[allow(clippy::too_many_arguments)]
+    fn hurt_part_with(
+        &mut self,
+        level: &mut DamageLevel<'_>,
+        part: usize,
+        damage: f32,
+        counts: Option<HurtSource<'_>>,
+        kind: DamageKind,
+        direct: Option<&ProjectileKind>,
+        from: Option<Vec3>,
+        invulnerability_checked: bool,
+        apply_killing_blow: bool,
+    ) -> Hurt {
         // The game-level invulnerability hook includes the part's fire immunity in
         // vanilla's answer. Only the standalone test adapter still needs this guard.
         if is_fire(kind) && !invulnerability_checked {
             return Hurt::Refused;
         }
-        self.hurt_from(
+        self.hurt_from_with(
             level,
             part,
             damage,
@@ -947,6 +975,7 @@ impl Dragon {
             shrugs(direct),
             from,
             invulnerability_checked,
+            apply_killing_blow,
         )
     }
     /// `EnderDragon.hurt(part, source, damage)`: whether the hit landed
@@ -988,6 +1017,42 @@ impl Dragon {
         arrow: bool,
         from: Option<Vec3>,
         invulnerability_checked: bool,
+    ) -> Hurt {
+        self.hurt_from_with(
+            level,
+            part,
+            damage,
+            counts,
+            arrow,
+            from,
+            invulnerability_checked,
+            true,
+        )
+    }
+    /// `EnderDragon.handleKillingBlow`: a non-sitting dragon flies its dying
+    /// flight at health 1; a sitting dragon stays at 0 health for `tickDeath`.
+    fn handle_killing_blow(&mut self) {
+        if self.phase.sitting() {
+            self.health = 0.0;
+        } else {
+            self.health = 1.0;
+            self.request_phase(Phase::Dying {
+                target: None,
+                time: 0,
+            });
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn hurt_from_with(
+        &mut self,
+        level: &mut DamageLevel<'_>,
+        part: usize,
+        damage: f32,
+        counts: Option<HurtSource>,
+        arrow: bool,
+        from: Option<Vec3>,
+        invulnerability_checked: bool,
+        apply_killing_blow: bool,
     ) -> Hurt {
         if matches!(self.phase, Phase::Dying { .. }) || !self.alive() {
             return Hurt::Refused;
@@ -1081,15 +1146,11 @@ impl Dragon {
         }
         let full = !window;
         if self.health <= 0.0 {
-            if self.phase.sitting() {
-                self.health = 0.0;
+            if apply_killing_blow {
+                self.handle_killing_blow();
             } else {
-                // handleKillingBlow: dying flight first.
-                self.health = 1.0;
-                self.request_phase(Phase::Dying {
-                    target: None,
-                    time: 0,
-                });
+                // `LivingEntity.setHealth` clamps at 0 before `LivingEntity.die`.
+                self.health = 0.0;
             }
         }
         // `LivingEntity.hurtServer` calls `dealDefaultKnockback` (strength
@@ -2193,7 +2254,7 @@ impl Game<'_> {
         let was_down = d.down();
         let (cooldown, last_hurt) = (d.invulnerable, d.last_hurt);
         let level = super::entity::damage_level_of!(self, scoped);
-        let hurt = d.hurt_part_from(
+        let hurt = d.hurt_part_with(
             level,
             part,
             damage,
@@ -2202,8 +2263,8 @@ impl Game<'_> {
             origin.direct,
             origin.from,
             true,
+            false,
         );
-        self.settle_dragon_phases();
         let Some(d) = self.dragon.as_mut() else {
             return hurt;
         };
@@ -2216,9 +2277,12 @@ impl Game<'_> {
         {
             d.hurt_by_player = Some((who, d.ticks));
         }
-        if !was_down && d.down() {
-            self.fight.last_blow = Some((kind, by.is_some()));
-            self.credit_dragon_kill();
+        let killing_blow = !was_down && !d.alive();
+        let dragon_id = d.id;
+        if killing_blow {
+            self.finish_dragon_killing_blow(dragon_id, hit_source, kind, by);
+        } else {
+            self.settle_dragon_phases();
         }
         let silent = self.dragon_silent();
         let Some(d) = self.dragon.as_mut() else {
@@ -2249,6 +2313,53 @@ impl Game<'_> {
             }
         }
         hurt
+    }
+    /// `LivingEntity.die` for the ender dragon: fires `living_death` (and
+    /// `mob_died` if not cancelled) before kill credit and `handleKillingBlow`,
+    /// then `living_death_post` at the end. Cancelling skips credit, the dying
+    /// flight and `living_death_post`.
+    fn finish_dragon_killing_blow(
+        &mut self,
+        dragon_id: u32,
+        hit_source: HurtSource<'_>,
+        kind: DamageKind,
+        by: Option<FightWho>,
+    ) {
+        let mut cancel = false;
+        if crate::game::native_hooks::death_listened() {
+            let weapon = self
+                .combat
+                .attack()
+                .weapon_of(hit_source.direct)
+                .cloned()
+                .or_else(|| {
+                    self.attack_of(hit_source.causing)
+                        .weapon_of(hit_source.direct)
+                        .cloned()
+                })
+                .and_then(|stack| stack.try_into_api().ok());
+            self.native_living_death(
+                dragon_id,
+                "minecraft:ender_dragon",
+                &hit_source,
+                weapon.as_ref(),
+                &mut cancel,
+            );
+        }
+        if cancel {
+            self.settle_dragon_phases();
+            return;
+        }
+        self.fight.last_blow = Some((kind, by.is_some()));
+        self.credit_dragon_kill();
+        if let Some(d) = self.dragon.as_mut() {
+            d.handle_killing_blow();
+        }
+        self.settle_dragon_phases();
+        if mod_api::__private::listened(mod_api::HookId::LivingDeathPost) {
+            let attacker = u32::try_from(hit_source.causing).unwrap_or(0);
+            self.native_living_death_post(dragon_id, hit_source.damage_type, attacker);
+        }
     }
     /// `LivingEntity.die`: `getKillCredit().awardKillScore`, for the player
     /// who hurt the dragon within the last 100 ticks. A guest's kill is
@@ -5445,6 +5556,9 @@ mod walls_tests;
 mod dragon_fireball_spawn_tests {
     include!("dragon/fireball_spawn_tests.rs");
 }
+#[cfg(test)]
+#[path = "dragon/death_hooks_tests.rs"]
+mod death_hooks_tests;
 #[cfg(test)]
 #[path = "dragon/flap_event_tests.rs"]
 mod flap_event_tests;

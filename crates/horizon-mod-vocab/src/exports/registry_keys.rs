@@ -18,6 +18,7 @@ mod __private {
     pub use crate::content::registry_keys::{
         block_keys, declared_fluid_ids, effect_key, effect_key_by_index, enchantment_keys,
         entity_type_keys, fluid_id, fluid_key, fluid_key_utf16, item_key, item_key_by_identifier,
-        item_keys, menu_keys, resolve_fluids, resolve_items, world_fluid_key,
+        item_keys, menu_keys, resolve_fluids, resolve_items,
     };
+    pub use crate::content::registry_keys::world_fluid_key;
 }

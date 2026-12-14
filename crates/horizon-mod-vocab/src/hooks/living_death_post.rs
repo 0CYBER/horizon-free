@@ -10,8 +10,7 @@ pub trait Hooks {
     /// kill is credited to them, as for its experience), 0 for none. It only
     /// hears. The tail of `living_death`, a separate moment, and not fired
     /// when that hook cancelled the death. Server-side, once per death, for
-    /// every ordinary living entity. The ender dragon uses a separate death
-    /// sequence and fires neither living death hook. Armor stands, boats and other non-mob entities
+    /// mobs, the ender dragon and server players. Armor stands, boats and other non-mob entities
     /// are not told.
     #[hook(
         side = "server",

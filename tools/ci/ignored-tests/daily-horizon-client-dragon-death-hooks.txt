@@ -1,0 +1,3 @@
+# Ender dragon killing blow fires living_death, mob_died, and living_death_post (#22685), using prepared vanilla resources.
+horizon-client game::dragon::death_hooks_tests::dragon_killing_blow_fires_living_death_hooks_in_vanilla_order lib daily resources
+horizon-client game::dragon::death_hooks_tests::cancelling_dragon_living_death_skips_credit_dying_flight_and_post lib daily resources

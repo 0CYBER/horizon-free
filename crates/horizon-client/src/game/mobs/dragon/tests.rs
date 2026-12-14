@@ -1258,7 +1258,11 @@ fn a_hit_names_the_player_behind_it() {
     };
     let melee = source(DamageKind::PlayerAttack, Some(12), None);
     assert_eq!(melee, ("minecraft:player_attack", 12, 12));
-    let mut arrow = Projectile::new(ProjectileKind::Trident { critical: false }, Vec3::ZERO, None);
+    let mut arrow = Projectile::new(
+        ProjectileKind::Trident { critical: false },
+        Vec3::ZERO,
+        None,
+    );
     arrow.id = 37;
     let shot = source(DamageKind::Arrow, Some(12), Some(arrow.id as i32));
     assert_eq!(shot, ("minecraft:arrow", 12, 37));
@@ -1271,6 +1275,60 @@ fn a_hit_names_the_player_behind_it() {
     assert_eq!(blast, ("minecraft:player_explosion", 12, 0));
     let blast = source(DamageKind::Explosion, None, None);
     assert_eq!(blast, ("minecraft:explosion", 0, 0));
+}
+
+#[test]
+fn deferred_killing_blow_clamps_health_until_handle_killing_blow() {
+    let mut test_level = horizon_client::health::TestLevel::new(0);
+    let level = &mut test_level.level();
+    // Flying dragon: deferred killing blow leaves health at 0 without entering Dying,
+    // then handle_killing_blow starts the dying flight at health 1.
+    let mut d = dragon(flying());
+    d.health = 5.0;
+    assert_eq!(
+        d.hurt_part_with(
+            level,
+            0,
+            10.0,
+            HIT,
+            DamageKind::PlayerAttack,
+            None,
+            None,
+            true,
+            false
+        ),
+        Hurt::Landed { full: true }
+    );
+    assert_eq!(d.health, 0.0);
+    d.settle_phases();
+    assert!(!matches!(d.phase, Phase::Dying { .. }));
+    d.handle_killing_blow();
+    d.settle_phases();
+    assert_eq!(d.health, 1.0);
+    assert!(matches!(d.phase, Phase::Dying { .. }));
+
+    // Sitting dragon: handle_killing_blow keeps health at 0 and does not enter Dying.
+    let mut sitting = dragon(Phase::Flaming { ticks: 0 });
+    sitting.health = 5.0;
+    assert_eq!(
+        sitting.hurt_part_with(
+            level,
+            0,
+            10.0,
+            HIT,
+            DamageKind::PlayerAttack,
+            None,
+            None,
+            true,
+            false,
+        ),
+        Hurt::Landed { full: true }
+    );
+    assert_eq!(sitting.health, 0.0);
+    sitting.handle_killing_blow();
+    sitting.settle_phases();
+    assert_eq!(sitting.health, 0.0);
+    assert!(!matches!(sitting.phase, Phase::Dying { .. }));
 }
 
 #[test]

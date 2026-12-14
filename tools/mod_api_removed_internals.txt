@@ -247,6 +247,7 @@ horizon_client::game::armor_stands::Game<'_>::first_shulker_join  #22986
 horizon_client::game::remote_camera::CameraEntities<'_>::holds  #23269
 horizon_client::game::lightning::Game<'_>::tick_thunder  #11375
 horizon_client::game::campfire::Game<'_>::campfire_result_enabled  kind=method  #23371
+horizon_client::game::dragon::Dragon::hurt_part_from  cfg=  #22721
 horizon_client_render::gfx::MeshFacts<'_>::translucent  kind=field  #20493
 horizon_client::game::pick_entity::Game<'_>::entity_pick_result  #22774
 horizon_client::game::recipe_book::CHECK_REFRESHES  #22539
