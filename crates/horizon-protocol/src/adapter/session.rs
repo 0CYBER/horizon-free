@@ -169,6 +169,9 @@ impl Session {
             }
             (State::Play, ids::play::clientbound::START_CONFIGURATION) => {
                 self.set_legacy_secure_chat_enforcement(None);
+                // A reconfiguration starts a new play listener, which counts server chat from
+                // index 0 again; the synthesized index must restart with it.
+                self.chat_index.store(0, Ordering::Release);
                 self.set_reading(State::Configuration)
             }
             (State::Play, ids::play::clientbound::LOGIN) => {
@@ -225,6 +228,7 @@ impl Session {
                 self.set_writing(State::Play)
             }
             (State::Play, ids::play::serverbound::CONFIGURATION_ACKNOWLEDGED) => {
+                self.chat_index.store(0, Ordering::Release);
                 self.set_writing(State::Configuration)
             }
             _ => {}
@@ -286,6 +290,73 @@ mod tests {
         (0..256)
             .find(|&id| version.clientbound_id(State::Play, id) == Some(pinned))
             .unwrap()
+    }
+
+    #[test]
+    fn synthesized_chat_index_starts_at_zero_again_after_a_reconfiguration() {
+        use crate::buf::Codec;
+        use crate::packets::play;
+        use horizon_core::nbt::Tag;
+        let version = ServerVersion::V1_21_4;
+        let session = Session::new(version);
+        session.set_reading(State::Play);
+        session.set_writing(State::Play);
+        // A pre-1.21.5 player chat: the adapter adds the global index itself.
+        let mut old = Writer::new();
+        old.uuid(42);
+        old.varint(5);
+        old.bool(false);
+        old.string("Hello");
+        old.i64(1);
+        old.i64(2);
+        old.varint(0);
+        old.bool(false);
+        old.varint(0);
+        play::ChatTypeBound::write(
+            &play::ChatTypeBound {
+                chat_type: play::ChatTypeHolder::Registry(0),
+                name: Tag::String("Player".into()),
+                target: None,
+            },
+            &mut old,
+        );
+        let chat = |session: &Session| {
+            let (id, body) = session
+                .clientbound(
+                    old_play_id(version, ids::play::clientbound::PLAYER_CHAT),
+                    old.data.clone(),
+                )
+                .unwrap()
+                .unwrap();
+            let play::Clientbound::PlayerChat(chat) = play::Clientbound::decode(id, &body).unwrap()
+            else {
+                panic!("chat");
+            };
+            chat.global_index
+        };
+        assert_eq!(chat(&session), 0);
+        assert_eq!(chat(&session), 1);
+
+        // A proxy moves the connection to another sub-server: back to configuration and play.
+        let start = old_play_id(version, ids::play::clientbound::START_CONFIGURATION);
+        session.clientbound(start, Vec::new()).unwrap();
+        assert_eq!(session.reading(), State::Configuration);
+        let mut finish = None;
+        for id in 0..256 {
+            if version.clientbound_id(State::Configuration, id)
+                == Some(ids::configuration::clientbound::FINISH_CONFIGURATION)
+            {
+                finish = Some(id);
+                break;
+            }
+        }
+        session
+            .clientbound(finish.expect("finish configuration id"), Vec::new())
+            .unwrap();
+        assert_eq!(session.reading(), State::Play);
+
+        assert_eq!(chat(&session), 0);
+        assert_eq!(chat(&session), 1);
     }
 
     #[test]
