@@ -1407,19 +1407,28 @@ pub(crate) fn remove(tag: &str) -> Result<(), String> {
 
 /// The bytes an installed version takes on disk.
 pub fn disk_use(tag: &str) -> u64 {
+    disk_use_in(&version_dir(tag))
+}
+
+/// The bytes under `dir`, never recursing through a link (`file_type` does not
+/// follow them, as in `worlds::size`): a cyclic link ends the walk instead of
+/// recursing forever, and a link to elsewhere counts its target's length once.
+fn disk_use_in(dir: &Path) -> u64 {
     fn size(dir: &Path) -> u64 {
         fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()
-            .map(|e| match e.metadata() {
-                Ok(m) if m.is_dir() => size(&e.path()),
-                Ok(m) => m.len(),
+            .map(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => size(&e.path()),
+                // `fs::metadata` follows the link (a file link counts its
+                // target); `file_type` above is what stops the recursion.
+                Ok(_) => fs::metadata(e.path()).map_or(0, |m| m.len()),
                 Err(_) => 0,
             })
             .sum()
     }
-    size(&version_dir(tag))
+    size(dir)
 }
 
 /// The Minecraft version a Horizon build targets, from its research-lock.json.
@@ -5007,6 +5016,34 @@ mod java_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_use_does_not_recurse_through_links() {
+        let dir = std::env::temp_dir().join(format!("horizon-disk-use-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("a.txt"), vec![0u8; 100]).unwrap();
+        fs::write(dir.join("sub/b.txt"), vec![0u8; 50]).unwrap();
+        #[cfg(windows)]
+        let (dir_link, file_link) = (
+            std::os::windows::fs::symlink_dir,
+            std::os::windows::fs::symlink_file,
+        );
+        #[cfg(unix)]
+        let (dir_link, file_link) = (std::os::unix::fs::symlink, std::os::unix::fs::symlink);
+        let mut expected = 150u64;
+        if dir_link(dir.join("sub"), dir.join("dirlink")).is_ok() {
+            expected += fs::metadata(dir.join("sub")).unwrap().len();
+        }
+        if file_link(dir.join("a.txt"), dir.join("filelink")).is_ok() {
+            expected += 100;
+        }
+        if dir_link(dir.clone(), dir.join("cycle")).is_ok() {
+            expected += fs::metadata(&dir).unwrap().len();
+        }
+        assert_eq!(disk_use_in(&dir), expected);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// A releases list as a test writes it, in the shape GitHub's release JSON had: a tag per
     /// `tag_name`, its `name` as the title and each asset's name and size. Drafts were never public.
