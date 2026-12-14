@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Compare options.txt loading and saving, and the key mapping table, with the
-pinned client: every file is loaded through the real Options.load and written
-back with Options.save. The Rust probe normalizes Horizon's intentional 33..128
+"""Compare options.txt loading and saving, the key mapping table, and
+Options.percentValueLabel, with the pinned client: every file is loaded through
+the real Options.load and written back with Options.save, and every value in
+percent.txt goes through the real percentValueLabel on the oracle and Horizon's
+Opt::PanoramaSpeed label (the same percent helper the file-backed options use)
+on the probe. The Rust probe normalizes Horizon's intentional 33..128
 render-distance extension to vanilla's default; a Rust slider/persistence
 regression covers the extended range."""
 from pathlib import Path
@@ -40,6 +43,10 @@ KEY_TOKENS = [
 PLAIN_TOKENS = ['true', 'false', 'True', '1', '0', 'yes', '', ' true', 'abc', '5', '-1', '2147483648', '+3', '007', '1.0']
 STRING_TOKENS = ['en_us', 'FR_fr', '', ' a:b ', 'a:b:c', 'Ünïcode', '"quoted"', 'x' * 300]
 TAIL = 'musicFrequency:"FREQUENT"\nmodelPart_hat:false\n'  # shows whether a load was aborted
+# percentValueLabel inputs (one double per line): every hundredth in [0, 1], the
+# range the stored unit-double options are validated to -- several (0.70, 0.57,
+# ...) truncate a whole percent low if the stored double is narrowed to f32 first.
+PERCENT_VALUES = [f'{i / 100:.2f}' for i in range(101)]
 
 
 def option_keys():
@@ -174,6 +181,9 @@ def make_cases(build):
                  'fov:1 2\nfullscreenResolution:x\n', '﻿version:5023\nfov:0.5\n', 'FOV:0.5\n', ' fov:0.5\n', 'fov :0.5\n']:
         write(directory, n, f'version:{VERSION}\n{text}')
         n += 1
+    # Not an options.txt: one percentValueLabel double per line (see the oracle).
+    (directory / 'percent.txt').write_text('\n'.join(PERCENT_VALUES) + '\n')
+    n += 1
     return directory, n
 
 
@@ -183,14 +193,19 @@ def main():
              'boolean alternative, string and id enums with wrapping, clouds, fov, frame limit, scroll sensitivity), plain '
              'fields, lenient Gson parsing and syntax-error aborts, key mappings (names, scancode-number forms, unbinding), '
              'sound volumes, model parts, line endings, the OPTIONS data fixers across version boundaries, and the '
-             'KeyMapping table (order, defaults, categories, toggle mappings). Does not cover option screens or '
-             'runtime side effects of setting an option. Horizon render distances 33..128 are normalized to vanilla\'s '
-             'default by options_probe; the slider/persistence unit regression checks that intentional extension.')
+             'KeyMapping table (order, defaults, categories, toggle mappings), and '
+             'Options.percentValueLabel\'s whole-percent argument for every hundredth in [0, 1] (the validated range of '
+             'the stored unit doubles), against Horizon\'s Opt::PanoramaSpeed label from the same stored double. Does not cover '
+             'other option screens or runtime side effects of setting an option. Horizon render distances 33..128 are '
+             'normalized to vanilla\'s default by options_probe; the slider/persistence unit regression checks that '
+             'intentional extension.')
     harness.differential(
         'rust-options-parity', 'VanillaOptionsOracle', 'options_probe', make_cases, scope,
         sources=[lab.ROOT / 'crates/horizon-client-render/src/options_file.rs', lab.ROOT / 'crates/horizon-client-render/src/options_fixes.rs',
                  lab.ROOT / 'crates/horizon-client-render/src/java_text.rs', lab.ROOT / 'crates/horizon-core/src/java_number.rs', lab.ROOT / 'crates/horizon-client-input/src/key_names.rs',
-                 lab.ROOT / 'crates/horizon-client-input/src/keybinds.rs'])
+                 lab.ROOT / 'crates/horizon-client-input/src/keybinds.rs',
+                 lab.ROOT / 'crates/horizon-client-render/src/options_ui.rs', lab.ROOT / 'crates/horizon-client-render/src/options_ui_values.rs',
+                 lab.ROOT / 'crates/horizon-client-render/src/settings.rs'])
 
 
 if __name__ == '__main__':

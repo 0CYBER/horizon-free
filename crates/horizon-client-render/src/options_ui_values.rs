@@ -14,13 +14,17 @@ pub(crate) fn chat_px(caption: &str, px: f32) -> Text {
         &[tr(caption), Text::literal((px as i32).to_string())],
     )
 }
-pub(crate) fn percent(caption: &str, value: f32) -> Text {
+/// `Options.percentValueLabel`: the caption and the value as a whole
+/// percent, the double widened from the stored option (`(int)(value * 100)`).
+/// Narrowing to `f32` first would truncate some doubles a whole percent low
+/// (0.7 reads 69%).
+pub(crate) fn percent(caption: &str, value: f64) -> Text {
     Text::translate_with_fallback(
         "options.percent_value",
         "%s: %s%%",
         &[
             tr(caption),
-            Text::literal(((f64::from(value) * 100.0) as i32).to_string()),
+            Text::literal(((value * 100.0) as i32).to_string()),
         ],
     )
 }

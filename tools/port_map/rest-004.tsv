@@ -21,7 +21,7 @@ Options.loadSelectedResourcePacks	port	crates/horizon-client-render/src/packs.rs
 Options.readListOfStrings	port	crates/horizon-client-render/src/options_file.rs::read_list
 Options.dumpOptionsForReport	skip:debug		options dump for the debug report
 Options.pixelValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::chat_px	options.pixel_value of caption and the pixel count (f32 truncated to int)
-Options.percentValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::percent	options.percent_value of caption and (value*100) truncated to int; gap: minor: the value is f32 where vanilla widens a double
+Options.percentValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::percent	options.percent_value of caption and (value*100) truncated to int, the value widened as a double as vanilla does
 Options.genericValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::generic	options.generic_value of caption and value; the int overload's literal is built by the caller
 Options.percentValueOrOffLabel	port	crates/horizon-client-render/src/options_ui.rs::Opt::value_text	gap: minor: OFF text is only drawn for sound volumes
 PeriodicNotificationManager.prepare	skip:other		regional play-time notices (REGIONAL_COMPLIANCIES, country check); none ship with the 26.3 assets and Horizon has no equivalent
@@ -56,7 +56,7 @@ StringSplitter.stringWidth	port	crates/horizon-client-render/src/font.rs::Font::
 StringSplitter.plainIndexAtWidth	port	crates/horizon-client-render/src/screen_draw.rs::Measure::plain	gap: minor: measures without the style (bold widths)
 StringSplitter.plainTailByWidth	port	crates/horizon-client-render/src/screen_draw.rs::Measure::plain	gap: minor: same as plainIndexAtWidth, from the end
 StringSplitter.findLineBreak	port	crates/horizon-client-render/src/block_entity_render.rs::first_line	returns the first styled line rather than the break index; production signs use Font.split_formatted
-StringSplitter.getWordPosition	port	crates/horizon-mod-vocab/src/client/widgets_text_edit.rs::word_position	single-line word step (re-exported as crate::ui::word_position): forward past the rest of the word and its spaces, backward over spaces to the word's start; gap: minor: always strips spaces and treats '\n' as a word character — multiline_word_position is the newline-aware variant for multiline fields
+StringSplitter.getWordPosition	port	crates/horizon-mod-vocab/src/client/widgets_text_edit.rs::word_position	single-line word step (re-exported as crate::ui::word_position), which ports EditBox.getWordPosition: forward past the rest of the word and its spaces, backward over spaces to the word's start; gap: minor: StringSplitter's own step also splits at '\n' — its only client caller is TextFieldHelper's sign editing, which Horizon routes per-line through ui::EditBox's single-line step (sign_edit.rs); a sign line holds no newline (the editor navigates between lines) and single-line insertion filters tab and newline, so the space+newline rule is unreachable on that caller
 StringSplitter.FlatComponents.getRemainder	inline	crates/horizon-client-render/src/font.rs::Font::split	the remainder is produced inside split
 StringSplitter.LineBreakFinder.accept	port	crates/horizon-client-render/src/font.rs::Font::split_lines
 StringSplitter.LineComponent.visit	skip:java		visitor plumbing over FormattedText

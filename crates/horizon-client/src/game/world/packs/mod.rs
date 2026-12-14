@@ -203,6 +203,9 @@ pub(super) fn save_pack_options(
 }
 impl Game<'_> {
     pub(super) fn drop_pack_file(&mut self, path: &Path) {
+        // `MouseHandler.onDrop` logs the input with the framerate tracker, so
+        // a drop resets the inactivity limit like any other input.
+        self.last_input = std::time::Instant::now();
         let size = self.gui_size();
         // `Screen.onFilesDrop` does nothing but on a pack screen.
         if self.screen == super::Screen::Options {

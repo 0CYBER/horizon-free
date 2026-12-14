@@ -4,6 +4,8 @@
 use horizon_client::{
     Result, keybinds,
     options_file::{OptionsFile, V},
+    options_ui::Opt,
+    settings::Settings,
 };
 use std::{fs, io::Write};
 
@@ -17,6 +19,32 @@ pub fn main() -> Result<()> {
     let mut first = true;
     for path in names {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name == "percent.txt" {
+            // One stored double per line: the whole percent in Horizon's
+            // PanoramaSpeed label for it (the shared percent helper), as the
+            // percent after the label's ": " separator.
+            writeln!(out, "== percent.txt")?;
+            let bytes = fs::read(&path)?;
+            let text = String::from_utf8_lossy(&bytes);
+            for line in text.lines() {
+                let value = line.trim();
+                if !value.is_empty() {
+                    let mut settings = Settings::default();
+                    settings.file.set(
+                        "panoramaScrollSpeed",
+                        V::Double(value.parse().expect("percent case double")),
+                    );
+                    let label = Opt::PanoramaSpeed.label(&settings).plain();
+                    let percent = label
+                        .rsplit(": ")
+                        .next()
+                        .and_then(|p| p.strip_suffix('%'))
+                        .unwrap_or_else(|| panic!("no percent in label {label:?}"));
+                    writeln!(out, "{value} {percent}")?;
+                }
+            }
+            continue;
+        }
         let mut file = if name == "absent.txt" {
             OptionsFile::default()
         } else {

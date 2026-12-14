@@ -601,14 +601,14 @@ impl Opt {
             | Opt::DamageTilt
             | Opt::GlintSpeed
             | Opt::GlintStrength => {
-                let value = s.file.double(self.file_key().unwrap()) as f32;
+                let value = s.file.double(self.file_key().unwrap());
                 if value == 0.0 {
                     generic(c, tr("options.off"))
                 } else {
                     percent(c, value)
                 }
             }
-            Opt::PanoramaSpeed => percent(c, s.file.double("panoramaScrollSpeed") as f32),
+            Opt::PanoramaSpeed => percent(c, s.file.double("panoramaScrollSpeed")),
             Opt::SprintWindow => {
                 let value = if s.sprint_window == 0 {
                     tr("options.off")
@@ -632,7 +632,7 @@ impl Opt {
                 } else if s.sensitivity == 1.0 {
                     generic(c, tr("options.sensitivity.max"))
                 } else {
-                    percent(c, 2.0 * s.sensitivity)
+                    percent(c, f64::from(2.0 * s.sensitivity))
                 }
             }
             Opt::WheelSensitivity => generic(
@@ -649,7 +649,7 @@ impl Opt {
                 if v == 0.0 {
                     generic(&caption, tr("options.off"))
                 } else {
-                    percent(&caption, v)
+                    percent(&caption, f64::from(v))
                 }
             }
             Opt::GuiScale => {
@@ -674,7 +674,7 @@ impl Opt {
                 }
             }
             Opt::CloudRange => generic(c, Text::tr("options.chunks", &[&s.cloud_range])),
-            Opt::EntityDistance => percent(c, s.entity_distance),
+            Opt::EntityDistance => percent(c, f64::from(s.entity_distance)),
             Opt::BiomeBlend => generic(
                 c,
                 tr(&format!(
@@ -728,13 +728,13 @@ impl Opt {
                     generic(c, Text::literal(s.menu_blur.to_string()))
                 }
             }
-            Opt::ChatOpacity => percent(c, s.chat_opacity * 0.9 + 0.1),
-            Opt::TextBackgroundOpacity => percent(c, s.text_background_opacity),
+            Opt::ChatOpacity => percent(c, f64::from(s.chat_opacity * 0.9 + 0.1)),
+            Opt::TextBackgroundOpacity => percent(c, f64::from(s.text_background_opacity)),
             Opt::ChatScale => {
                 if s.chat_scale == 0.0 {
                     generic(c, tr("options.off"))
                 } else {
-                    percent(c, s.chat_scale)
+                    percent(c, f64::from(s.chat_scale))
                 }
             }
             Opt::ChatWidth => chat_px(c, (s.chat_width * 280.0 + 40.0).floor()),
@@ -742,7 +742,7 @@ impl Opt {
             Opt::ChatHeightUnfocused => {
                 chat_px(c, (s.chat_height_unfocused * 160.0 + 20.0).floor())
             }
-            Opt::ChatLineSpacing => percent(c, s.chat_line_spacing),
+            Opt::ChatLineSpacing => percent(c, f64::from(s.chat_line_spacing)),
             Opt::NotificationDisplayTime => generic(
                 c,
                 Text::tr(
@@ -750,9 +750,9 @@ impl Opt {
                     &[&format!("{:.1}", s.notification_display_time)],
                 ),
             ),
-            Opt::PadLookSensitivity => percent(c, 2.0 * s.controller.look_sensitivity),
-            Opt::PadPointerSpeed => percent(c, s.controller.pointer_speed),
-            Opt::PadScrollSpeed => percent(c, s.controller.scroll_speed / 12.0),
+            Opt::PadLookSensitivity => percent(c, f64::from(2.0 * s.controller.look_sensitivity)),
+            Opt::PadPointerSpeed => percent(c, f64::from(s.controller.pointer_speed)),
+            Opt::PadScrollSpeed => percent(c, f64::from(s.controller.scroll_speed / 12.0)),
             Opt::PadRepeatDelay | Opt::PadRepeatInterval => generic(
                 c,
                 Text::tr(
@@ -6974,6 +6974,30 @@ mod tests {
         s.file
             .set("textureFiltering", crate::options_file::V::Int(2));
         assert!(!grey(&s));
+    }
+
+    /// `Options.percentValueLabel` widens the stored double: 0.7 and 0.9 are
+    /// whole percents in `f64` but truncate to 69/89 through an `f32`.
+    #[test]
+    fn percent_labels_widen_the_stored_double() {
+        let mut s = Settings::default();
+        for (key, stored, shown) in [
+            ("panoramaScrollSpeed", 0.7, ": 70%"),
+            ("glintSpeed", 0.9, ": 90%"),
+            ("damageTiltStrength", 0.29, ": 28%"),
+        ] {
+            s.file.set(key, crate::options_file::V::Double(stored));
+            let opt = match key {
+                "panoramaScrollSpeed" => Opt::PanoramaSpeed,
+                "glintSpeed" => Opt::GlintSpeed,
+                _ => Opt::DamageTilt,
+            };
+            assert!(
+                opt.label(&s).plain().ends_with(shown),
+                "{key}={stored}: {}",
+                opt.label(&s).plain()
+            );
+        }
     }
 
     #[test]

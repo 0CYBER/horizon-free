@@ -120,7 +120,7 @@ Minecraft.grabPanoramixScreenshot	skip:debug		only runs with SharedConstants.DEB
 Minecraft.onTextInputFocusChange	inline	crates/horizon-client/src/game/interface/ime.rs::Game::sync_ime	the IME is synced to the focused widget each frame
 Minecraft.getTickTargetMillis	port	crates/horizon-client/src/clock.rs::TickRateManager::milliseconds_per_tick	gap: minor: the max with the default tick time is not in this fn
 MouseHandler.fillMousePositionDetails	skip:debug		crash report mouse details
-MouseHandler.onDrop	inline	crates/horizon-client/src/game/world/packs/mod.rs::Game::drop_pack_file	a DroppedFile event reaches the open screen's onFilesDrop half: only the Options (pack) screen acts, through OptionsUi::drop_pack to PackScreen::drop_file, collecting winit's per-path events into one confirmation; gap: minor: no FramerateLimitTracker input timestamp on a drop and no parse-failure toast (winit hands over PathBufs)
+MouseHandler.onDrop	inline	crates/horizon-client/src/game/world/packs/mod.rs::Game::drop_pack_file	a DroppedFile event reaches the open screen's onFilesDrop half: only the Options (pack) screen acts, through OptionsUi::drop_pack to PackScreen::drop_file, collecting winit's per-path events into one confirmation, and logs the input timestamp as MouseHandler.onDrop does; gap: minor: no parse-failure toast (winit hands over PathBufs; a rejected drop gets Horizon's pack.dropRejected alert instead)
 MouseHandler.getScaledYPos	port	crates/horizon-client-input/src/window.rs::scaled_pos
 MouseHandler.resyncMousePosition	skip:other		winit reports the cursor position; no SDL global-state resync
 MouseHandler.releaseMouse	port	crates/horizon-client/src/game/interface/pointer_capture.rs::Game::capture	release path (capture false)
