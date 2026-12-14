@@ -67,6 +67,7 @@ pub(super) fn clientbound(
     use packet_ids::play::clientbound as cb;
     Ok(match id {
         cb::LEVEL_CHUNK_WITH_LIGHT => Some(chunk(payload)?),
+        cb::CHUNKS_BIOMES => Some(chunks_biomes(payload)?),
         cb::UPDATE_ADVANCEMENTS => {
             let mut body = payload.to_vec();
             body.push(1);
@@ -112,6 +113,27 @@ fn chunk(payload: &[u8]) -> Result<Vec<u8>> {
         }
     }
     w.byte_array(&out.data);
+    w.bytes(r.rest());
+    Ok(w.data)
+}
+
+/// Chunk biomes in 1.21.5's layout from 1.21.4's (the mirror of the session step's
+/// `chunks_biomes_down`): each column's biome containers lose their data-array length.
+fn chunks_biomes(payload: &[u8]) -> Result<Vec<u8>> {
+    let mut r = Reader::new(payload);
+    let mut w = Writer::new();
+    let n = r.count(r.remaining())?;
+    w.varint(n as i32);
+    for _ in 0..n {
+        w.i64(r.i64()?);
+        let data = r.byte_array(2_097_152)?;
+        let mut sections = Reader::new(&data);
+        let mut out = Writer::new();
+        while sections.remaining() > 0 {
+            Paletted::read_prefixed(&mut sections, Strategy::Biomes, 0)?.write(&mut out);
+        }
+        w.byte_array(&out.data);
+    }
     w.bytes(r.rest());
     Ok(w.data)
 }
@@ -287,6 +309,31 @@ mod tests {
     use super::*;
     use crate::entity_data::{Value, serializer};
     use horizon_core::nbt::Tag;
+
+    #[test]
+    fn chunks_biomes_lose_their_data_array_lengths() {
+        let session = Session::new(ServerVersion::V1_21_4);
+        let mut w = Writer::new();
+        w.varint(1);
+        w.i64(0x1234);
+        // One biome container, single-valued (biome id 3), length-prefixed as <=1.21.4 sends it.
+        w.byte_array(&[0, 3, 0]);
+        let (id, body) = super::super::clientbound(
+            &session,
+            State::Play,
+            packet_ids::play::clientbound::CHUNKS_BIOMES,
+            &w.data,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(id, packet_ids::play::clientbound::CHUNKS_BIOMES);
+        let body = body.unwrap();
+        let mut r = Reader::new(&body);
+        assert_eq!(r.varint().unwrap(), 1);
+        assert_eq!(r.i64().unwrap(), 0x1234);
+        assert_eq!(r.byte_array(2_097_152).unwrap(), &[0, 3]);
+        assert_eq!(r.remaining(), 0);
+    }
 
     #[test]
     fn chat_keeps_the_message_and_ack_bits_without_the_new_checksum() {
