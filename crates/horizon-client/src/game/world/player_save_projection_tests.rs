@@ -9,6 +9,16 @@ use horizon_core::position::ChunkPos;
 use horizon_protocol::packets::configuration::ClientInformation;
 use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
+fn say(game: &mut Game<'_>, command: &str) -> (bool, String) {
+    game.chat_capture = Some(Vec::new());
+    let ok = game.run_command(command);
+    let said = game.chat_capture.take().unwrap_or_default();
+    (
+        ok,
+        said.iter().map(horizon_client::text::Text::plain).collect(),
+    )
+}
+
 fn check(tag: &Tag, grace: i32, particles: bool, phase: &str, failures: &mut Vec<String>) {
     let expected = [
         (
@@ -97,6 +107,28 @@ fn actual_player_save_tracks_mutable_body_and_keeps_guest_context() {
         );
         game.sleeping = None;
         assert_eq!(game.player_nbt().unwrap().get("sleeping_pos"), None);
+        // LivingEntity.addAdditionalSaveData writes FallFlying from the
+        // live glide flag, so a gliding player reads 1b in `/data get`
+        // and `nbt=` selectors, and 0b again once the glide ends.
+        game.player.as_mut().unwrap().fall_flying = true;
+        assert_eq!(
+            game.player_nbt().unwrap().get("FallFlying"),
+            Some(&Tag::Byte(1))
+        );
+        // The same read through the command paths players use.
+        let (ok, said) = say(game, "data get entity @s FallFlying");
+        assert!(ok && said.ends_with(": 1b"), "gliding /data get: {said}");
+        assert!(game.run_command("execute if entity @s[nbt={FallFlying:1b}]"));
+        assert!(!game.run_command("execute if entity @s[nbt={FallFlying:0b}]"));
+        game.player.as_mut().unwrap().fall_flying = false;
+        assert_eq!(
+            game.player_nbt().unwrap().get("FallFlying"),
+            Some(&Tag::Byte(0))
+        );
+        let (ok, said) = say(game, "data get entity @s FallFlying");
+        assert!(ok && said.ends_with(": 0b"), "landed /data get: {said}");
+        assert!(game.run_command("execute if entity @s[nbt={FallFlying:0b}]"));
+        assert!(!game.run_command("execute if entity @s[nbt={FallFlying:1b}]"));
         assert_eq!(live.get("h157_marker"), Some(&Tag::String("owner".into())));
         {
             let body = game.player.as_mut().unwrap();

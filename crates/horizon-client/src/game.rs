@@ -8509,6 +8509,10 @@ impl Game<'_> {
                 map.insert("attributes".into(), p.saved_attributes());
             }
             level.fall_distance = p.fall_distance;
+            // LivingEntity.addAdditionalSaveData: `putBoolean("FallFlying",
+            // isFallFlying())` reads the live glide flag, so `/data get`
+            // and `nbt=` selectors see a gliding player as 1b.
+            level.fall_flying = p.fall_flying;
             level.food = p.health.food.food;
             level.saturation = p.health.food.saturation;
             level.flying = p.flying;
