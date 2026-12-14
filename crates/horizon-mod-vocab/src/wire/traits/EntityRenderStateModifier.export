@@ -1,0 +1,1 @@
+A mod's entity render-state modifier: the game calls it before an entity renderer or layer reads the entity's state.

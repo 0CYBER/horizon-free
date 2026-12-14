@@ -193,6 +193,13 @@ impl Game<'_> {
                 "Horizon: an entity renderer is registered for {id}, which is no entity type; it is left out"
             );
         }
+        let (_, unknown_modifiers) =
+            super::native_entity_render_state_modifiers::resolve(|id| rows.contains(id));
+        for id in unknown_modifiers {
+            log::warn!(
+                "Horizon: an entity render-state modifier is registered for {id}, which is no entity type; it is left out"
+            );
+        }
         let any_living = !table.living.is_empty();
         let any_item_frame = table.item_frame.is_some() || table.glow_item_frame.is_some();
         *TABLE.write().unwrap_or_else(PoisonError::into_inner) = Some(table);

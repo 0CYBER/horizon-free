@@ -4,16 +4,112 @@
 //! A renderer draws every entity of one entity type, named by its id (`mymod:bolt`). The game
 //! keeps the registrations from start and resolves each type's renderer on every resource load, so
 //! a frame hands an entity to the renderer of its type's slot and to no other mod.
-use crate::BlockEntityDrawContext;
+use crate::{BlockEntityDrawContext, ClientHost, EntityRef};
 use crate::wire::{Reader, Wire, WireError, Writer};
 use std::{collections::BTreeMap, sync::Arc};
 
-/// One entity's frame, as `EntityRenderer.extractRenderState` fills an `EntityRenderState`:
-/// what a renderer reads to place and turn its model. Angles are in degrees, interpolated to the
-/// frame's partial tick. Plain numbers, so a frame allocates nothing, and one value for native and
-/// wasm mods alike.
+/// Values a mod adds to one entity's extracted render state.
+///
+/// Keys are owned by the registering mod. Values are NBT snapshots so native and wasm mods use
+/// the same bounded representation without exposing the game's entity objects.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+#[derive(Clone, Debug, Default, PartialEq, horizon_mod_api_macros::Wire)]
+pub struct EntityRenderStateValues {
+    values: BTreeMap<String, crate::Tag>,
+}
+
+impl EntityRenderStateValues {
+    /// The value registered under `key`, if any.
+    pub fn get(&self, key: &str) -> Option<&crate::Tag> {
+        self.values.get(key)
+    }
+
+    /// Set or replace the value registered under `key`.
+    pub fn set(&mut self, key: impl Into<String>, value: crate::Tag) {
+        self.values.insert(key.into(), value);
+    }
+
+    /// Remove and return the value registered under `key`.
+    pub fn remove(&mut self, key: &str) -> Option<crate::Tag> {
+        self.values.remove(key)
+    }
+}
+
+/// A mod's entity render-state modifier, called for each matching entity before its renderer or
+/// layers draw. Modifiers receive the client host to read entity data and add their own values to
+/// the per-frame snapshot.
+pub trait EntityRenderStateModifier: Send + Sync + 'static {
+    /// Add or replace this mod's values for `entity` before any renderer or layer reads the state.
+    fn modify(
+        &self,
+        host: &dyn ClientHost,
+        entity: EntityRef,
+        values: &mut EntityRenderStateValues,
+    ) -> Result<(), String>;
+}
+
+crate::wire::wire_handlers::handler!(dyn EntityRenderStateModifier, "EntityRenderStateModifier");
+
+/// Registrations of entity render-state modifiers, by entity type.
+pub trait EntityRenderStateModifiers {
+    /// Register `modifier` for every entity of type `entity_type` (`mymod:golem`) drawn this frame.
+    /// Several modifiers may register for one type; they are called in mod and registration order.
+    fn register(&mut self, entity_type: String, modifier: Arc<dyn EntityRenderStateModifier>);
+}
+
+/// The game's [`EntityRenderStateModifiers`]: registrations by entity type.
+#[derive(Default)]
+// exhaustive: its field is private; the game builds it
+// no wire: process-local modifier storage; modifiers run through host dispatch, not serialized.
+pub struct EntityRenderStateModifierRegistry {
+    modifiers: BTreeMap<String, Vec<(usize, Arc<dyn EntityRenderStateModifier>)>>,
+}
+
+impl EntityRenderStateModifiers for EntityRenderStateModifierRegistry {
+    fn register(&mut self, entity_type: String, modifier: Arc<dyn EntityRenderStateModifier>) {
+        let owner = crate::content::crash::current_native_mod()
+            .expect("entity render-state modifier registration inside mod dispatch");
+        let owner_index = crate::__private::mod_index(owner)
+            .expect("entity render-state modifier registered by an installed mod");
+        self.modifiers
+            .entry(entity_type)
+            .or_default()
+            .push((owner_index, modifier));
+    }
+}
+
+impl EntityRenderStateModifierRegistry {
+    /// Each entity type's modifiers with their registering mod, in registration order.
+    // hidden: exposes internal owner indices used by the game-side renderer bridge.
+    #[doc(hidden)]
+    pub fn into_owned_modifiers(
+        self,
+    ) -> BTreeMap<String, Vec<(usize, Arc<dyn EntityRenderStateModifier>)>> {
+        self.modifiers
+    }
+
+    /// Each entity type's modifiers, in registration order.
+    pub fn into_modifiers(self) -> BTreeMap<String, Vec<Arc<dyn EntityRenderStateModifier>>> {
+        self.modifiers
+            .into_iter()
+            .map(|(kind, modifiers)| {
+                (
+                    kind,
+                    modifiers
+                        .into_iter()
+                        .map(|(_, modifier)| modifier)
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+}
+
+/// One entity's frame, as `EntityRenderer.extractRenderState` fills an `EntityRenderState`:
+/// what a renderer reads to place and turn its model. Its base fields are plain numbers, while
+/// extension values use the same owned representation for native and wasm mods alike.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
 pub struct EntityRenderState {
     /// The entity's network id, as mod messages name it.
     pub id: u32,
@@ -27,12 +123,14 @@ pub struct EntityRenderState {
     pub pitch: f32,
     /// A living entity's own frame (`LivingEntityRenderState`); none for any other entity.
     pub living: Option<LivingRenderState>,
+    /// Values supplied by render-state modifiers for this entity and view.
+    pub values: EntityRenderStateValues,
 }
 
 /// What a living entity's frame adds to [`EntityRenderState`], as
 /// `LivingEntityRenderer.extractRenderState` fills a `LivingEntityRenderState`: what a model
 /// reads to pose and animate a body. Angles are in degrees, interpolated to the frame's partial
-/// tick. Plain values, so a frame allocates nothing, and one value for native and wasm mods alike.
+/// tick. Plain values shared by native and wasm mods alike.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, horizon_mod_api_macros::Wire)]
 pub struct LivingRenderState {
@@ -153,6 +251,18 @@ mod tests {
     }
 
     #[test]
+    fn render_state_values_are_addressed_by_mod_owned_key() {
+        let mut values = EntityRenderStateValues::default();
+        values.set("example:inventory", crate::Tag::Int(2));
+        assert_eq!(values.get("example:inventory"), Some(&crate::Tag::Int(2)));
+
+        values.set("example:inventory", crate::Tag::Int(3));
+        assert_eq!(values.get("example:inventory"), Some(&crate::Tag::Int(3)));
+        assert_eq!(values.remove("example:inventory"), Some(crate::Tag::Int(3)));
+        assert_eq!(values.get("example:inventory"), None);
+    }
+
+    #[test]
     fn a_later_registration_for_a_type_replaces_the_earlier_one() {
         let mut registry = EntityRendererRegistry::default();
         registry.register("mymod:bolt".into(), Arc::new(Marked(1)));
@@ -167,6 +277,7 @@ mod tests {
             yaw: 0.0,
             pitch: 0.0,
             living: None,
+            values: EntityRenderStateValues::default(),
         };
         let (mut bolt, mut dart) = (Light::default(), Light::default());
         renderers["mymod:bolt"].submit(&state, &mut bolt).unwrap();

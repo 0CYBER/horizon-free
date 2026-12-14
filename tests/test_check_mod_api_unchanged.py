@@ -473,6 +473,17 @@ class CompareTests(unittest.TestCase):
                 f'let p0: u32 = input.take()?;\nlet p1: Vec<u8> = input.take()?;\n let answer = receiver.{method}(p0, '
                 '&p1); out.put_owned(answer);  }\n')
 
+    @staticmethod
+    def handler_load(name, container):
+        return (f'if view == std::any::TypeId::of::<{container}<dyn crate :: {name}>>() '
+                f'{{ return Ok(Box::new({container}::new(crate::wire::guest::Held(id)))); }}\n')
+
+    @staticmethod
+    def held_handler_impl(name):
+        return (f'impl crate :: {name} for crate::wire::guest::Held {{\n'
+                'fn process(&self) -> u32 { let mut w = crate::wire::guest::begin(); '
+                'let r = host_import!("held::process#ab", 8u32, w); r.take().expect("wrong type") }\n}\n')
+
     def compare_handler_addition(self, head_view, head_arm, call=True):
         """The gate's status for a head that adds dragon_fight_won with `head_view` and `head_arm` beside it, and with
         a new host area's call that takes the handler when `call`; the base already has an `Existing` handler."""
@@ -493,6 +504,38 @@ class CompareTests(unittest.TestCase):
         head = {"catalog.json": json.dumps({"hooks": [old_hook, new_hook]}),
                 "wire_guest_generated.rs": edit(self.guest_dispatch(records, self.OWNED_ARM, added_name=True))}
         return self.run_compare(base, head, allow_added=True)
+
+    def test_an_added_handler_trait_with_its_held_impl_passes(self):
+        old_hook = {"name": "dimension_transition_screen_draw", "neoforge": "none"}
+        new_hook = {"name": "dragon_fight_won", "neoforge": "none"}
+        area = ('impl crate::SkinProcessors for Guest {\n'
+                'fn register(&mut self, p0: std::sync::Arc<dyn crate :: SkinProcessor>) { let r = host_import!('
+                '"SkinProcessors::register#ab", 5u32, w); }\n}\n')
+        base = {
+            "catalog.json": json.dumps({"hooks": [old_hook]}),
+            "wire_guest_generated.rs": (
+                self.handler_view("Existing") + self.handler_load("Existing", "Box")
+                + self.handler_load("Existing", "std::sync::Arc")
+                + self.held_handler_impl("Existing")
+                + self.guest_dispatch((857, 858, 862, 861))
+            ),
+        }
+        head = {
+            "catalog.json": json.dumps({"hooks": [old_hook, new_hook]}),
+            "wire_guest_generated.rs": (
+                area + self.handler_view("Existing") + self.handler_load("Existing", "Box")
+                + self.handler_load("Existing", "std::sync::Arc")
+                + self.held_handler_impl("Existing")
+                + self.handler_view("SkinProcessor") + self.handler_load("SkinProcessor", "Box")
+                + self.handler_load("SkinProcessor", "std::sync::Arc")
+                + self.held_handler_impl("SkinProcessor")
+                + self.guest_dispatch(
+                    (859, 861, 865, 864), self.handler_arm("SkinProcessor"), added_name=True
+                )
+            ),
+        }
+        status, text = self.run_compare(base, head, allow_added=True)
+        self.assertEqual(status, 0, text)
 
     def test_an_added_handler_trait_with_the_call_that_takes_it_passes(self):
         # register_skin_processors: SkinProcessors::register takes an `Arc<dyn SkinProcessor>`, which brings the

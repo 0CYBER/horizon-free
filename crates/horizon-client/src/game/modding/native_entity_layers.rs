@@ -9,7 +9,7 @@ use super::{
     Game,
     entity_type_rows::EntityTypeRows,
     native_entity_renderers::Resolved,
-    native_mob_draw::{entity_render_state, mob_pose},
+    native_mob_draw::mob_pose,
 };
 use glam::{DVec3, Mat4};
 use horizon_client::{
@@ -231,7 +231,7 @@ impl Game<'_> {
         light: u32,
         out: &mut Vec<Vertex>,
     ) {
-        let entity = entity_render_state(mob, id, partial);
+        let entity = self.modified_entity_render_state(mob, id, partial);
         let feet = mob.previous.lerp(mob.position, f64::from(partial));
         let feet = DVec3::new(feet.x, feet.y, feet.z);
         let pose = mob_pose(

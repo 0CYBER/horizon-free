@@ -1003,7 +1003,7 @@ impl Game<'_> {
                 let c = center(f);
                 let partial = self.frame_partial_ticks().0;
                 let pitch = -90.0 * f.step()[1] as f32;
-                let entity: mod_api::EntityRenderState =
+                let mut entity: mod_api::EntityRenderState =
                     mod_api::__private::built::EntityRenderState {
                         id: f.id,
                         partial,
@@ -1011,8 +1011,17 @@ impl Game<'_> {
                         yaw: visual_rotation_y_degrees(f),
                         pitch,
                         living: None,
+                        values: Default::default(),
                     }
                     .into();
+                if let Some(entity_ref) = self.entity(f.id) {
+                    super::native_entity_render_state_modifiers::apply(
+                        self,
+                        entity_ref,
+                        f.kind(),
+                        &mut entity,
+                    );
+                }
                 if self.mod_entity_renderer_geometry(
                     &resolved,
                     &entity,

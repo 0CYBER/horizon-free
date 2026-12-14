@@ -1,3 +1,5 @@
 pub use client::entity_renderers::{
-    EntityRenderState, EntityRenderer, EntityRendererRegistry, EntityRenderers, LivingRenderState,
+    EntityRenderState, EntityRenderStateModifier, EntityRenderStateModifierRegistry,
+    EntityRenderStateModifiers, EntityRenderStateValues, EntityRenderer, EntityRendererRegistry,
+    EntityRenderers, LivingRenderState,
 };
