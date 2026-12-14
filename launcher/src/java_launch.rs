@@ -68,12 +68,17 @@ impl Launch<'_> {
 /// `host:port` as the game's arguments before 1.20 take it: `--server host --port port`
 /// (25565 when none is given; an IPv6 address keeps its own colons).
 fn host_and_port(address: &str) -> (&str, u16) {
+    // A bracketed IPv6 with no port keeps its brackets off the game arguments.
+    let bare = address
+        .strip_prefix('[')
+        .and_then(|a| a.strip_suffix(']'))
+        .unwrap_or(address);
     match address.rsplit_once(':') {
         Some((host, port)) if !host.contains(':') || host.ends_with(']') => match port.parse() {
             Ok(port) => (host.trim_matches(['[', ']']), port),
-            Err(_) => (address, 25565),
+            Err(_) => (bare, 25565),
         },
-        _ => (address, 25565),
+        _ => (bare, 25565),
     }
 }
 

@@ -406,6 +406,7 @@ fn server_addresses_split_into_host_and_port() {
     );
     assert_eq!(host_and_port("[2001:db8::1]:25570"), ("2001:db8::1", 25570));
     assert_eq!(host_and_port("2001:db8::1"), ("2001:db8::1", 25565));
+    assert_eq!(host_and_port("[2001:db8::1]"), ("2001:db8::1", 25565));
     assert_eq!(
         host_and_port("mc.example.org:x"),
         ("mc.example.org:x", 25565)
