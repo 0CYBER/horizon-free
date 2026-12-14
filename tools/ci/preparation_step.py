@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 import subprocess
 
-STEPS = ("preparer-build", "resource-export", "seed-extras")
+STEPS = ("preparer-build", "resource-export", "seed-extras", "download-extras", "copy-extras")
 # These are diagnostic hints, not a claim about the root cause. Never interpolate matches.
 REASONS = (
     ("no space left on device", "disk-full"),

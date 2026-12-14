@@ -1,5 +1,6 @@
 """Observable preparation diagnostics without executing Cargo, Java or the preparer."""
 import os
+import hashlib
 import json
 import shutil
 import subprocess
@@ -9,6 +10,29 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "tools/ci/preparation_step.py"
+
+
+def add_vanilla_inputs(root):
+    source = root / "source/minecraft/26.3"
+    cache = root / "cache/launcher-assets/26.3/assets"
+    data = {
+        "minecraft/sounds.json": b"{}",
+        "minecraft/sounds/fixture.ogg": b"sound",
+        "minecraft/lang/fr_fr.json": b"language",
+        "pack.mcmeta": b"pack",
+    }
+    sha1 = lambda value: hashlib.sha1(value).hexdigest()
+    objects = {name: {"hash": sha1(value)} for name, value in data.items()}
+    index = json.dumps({"objects": objects}).encode()
+    source.joinpath("manifest.json").write_text(json.dumps({
+        "assetIndex": {"id": "34", "sha1": sha1(index), "url": "https://example.invalid/index"},
+    }))
+    (cache / "indexes").mkdir(parents=True, exist_ok=True)
+    (cache / "indexes/34.json").write_bytes(index)
+    for value in data.values():
+        destination = cache / "objects" / sha1(value)[:2] / sha1(value)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(value)
 
 
 class PreparationStepTests(unittest.TestCase):
@@ -88,11 +112,12 @@ class PreparationStepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "tools/ci").mkdir(parents=True)
-            for name in ("vanilla-data.sh", "preparation_step.py"):
+            for name in ("vanilla-data.sh", "preparation_step.py", "prepare_vanilla_extras.py"):
                 shutil.copy(SCRIPT.parent / name, root / "tools/ci" / name)
             (root / "research-lock.json").write_text('{"version": "26.3"}\n')
             (root / "source/minecraft/26.3").mkdir(parents=True)
             (root / "source/minecraft/26.3/prepared.json").write_text('{}')
+            add_vanilla_inputs(root)
             (root / "bin").mkdir()
             cargo = root / "bin/cargo"
             cargo.write_text('#!/bin/sh\nexit 0\n')
@@ -127,11 +152,12 @@ class PreparationStepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "tools/ci").mkdir(parents=True)
-            for name in ("vanilla-data.sh", "preparation_step.py"):
+            for name in ("vanilla-data.sh", "preparation_step.py", "prepare_vanilla_extras.py"):
                 shutil.copy(SCRIPT.parent / name, root / "tools/ci" / name)
             (root / "research-lock.json").write_text('{"version": "26.3"}\n')
             (root / "source/minecraft/26.3").mkdir(parents=True)
             (root / "source/minecraft/26.3/prepared.json").write_text('{}')
+            add_vanilla_inputs(root)
             (root / "bin").mkdir()
             cargo = root / "bin/cargo"
             cargo.write_text(f'#!/bin/sh\ntouch "{(root / "cargo-ran").as_posix()}"\nexit 1\n')
@@ -159,13 +185,20 @@ class PreparationStepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "tools/ci").mkdir(parents=True)
-            for name in ("vanilla-data.sh", "preparation_step.py", "seed_prepared_extras.py"):
+            for name in ("vanilla-data.sh", "preparation_step.py", "prepare_vanilla_extras.py", "seed_prepared_extras.py"):
                 shutil.copy(SCRIPT.parent / name, root / "tools/ci" / name)
             shutil.copy(SCRIPT.parents[1] / "prepare_output.py", root / "tools/prepare_output.py")
             (root / "research-lock.json").write_text('{"version": "26.3"}\n')
             (root / "source/minecraft/26.3").mkdir(parents=True)
             (root / "source/minecraft/26.3/prepared.json").write_text('{}')
+            add_vanilla_inputs(root)
             (root / "source/horizon-client/26.3").mkdir(parents=True)
+            (root / "source/horizon-client/26.3/assets/minecraft/sounds").mkdir(parents=True)
+            (root / "source/horizon-client/26.3/assets/minecraft/sounds.json").write_text('{}')
+            (root / "source/horizon-client/26.3/assets/minecraft/sounds/fixture.ogg").write_text('sound')
+            (root / "source/horizon-client/26.3/assets/minecraft/lang").mkdir(parents=True)
+            (root / "source/horizon-client/26.3/assets/minecraft/lang/fr_fr.json").write_text('language')
+            (root / "source/horizon-client/26.3/assets/pack.mcmeta").write_text('pack')
             (root / "bin").mkdir()
             cargo = root / "bin/cargo"
             cargo.write_text('#!/bin/sh\nexit 0\n')
@@ -173,7 +206,7 @@ class PreparationStepTests(unittest.TestCase):
             (root / "target/release").mkdir(parents=True)
             prepare = root / "target/release/horizon-prepare"
             prepare.write_text('#!/bin/sh\nmkdir -p .local/horizon-client/26.3\necho one > .local/horizon-client/26.3/a\n'
-                               'echo "prepared" >> "$PREPARED_RUNS"\n')
+                               'if [ "$1" != sounds ] && [ "$1" != languages ]; then echo "prepared" >> "$PREPARED_RUNS"; fi\n')
             prepare.chmod(0o755)
             env = dict(os.environ, HORIZON_PERSISTENT_CACHE="true", HORIZON_PREPARED_CACHE=str(root / "cache"),
                        HORIZON_SHARED_SOURCE=str(root / "source"), HORIZON_PREPARE_KEY="0123456789abcdef",

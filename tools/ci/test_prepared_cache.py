@@ -1,5 +1,7 @@
 """The persistent preparation cache (HORIZON_PERSISTENT_CACHE) reuses keys and recovers its lock after a killed job."""
 import os
+import hashlib
+import json
 from pathlib import Path
 import signal
 import shutil
@@ -22,6 +24,28 @@ class PreparedCacheTest(unittest.TestCase):
             for path in (source / "minecraft/26.3", source / "horizon-client/26.3", source / "tools", cache, work, tmp):
                 path.mkdir(parents=True)
             (source / "minecraft/26.3/prepared.json").write_text("{}")
+            sound_data = b"sound fixture"
+            language_data = b"language fixture"
+            pack_data = b"pack fixture"
+            checksum = lambda data: hashlib.sha1(data).hexdigest()
+            asset_objects = {
+                "minecraft/sounds.json": {"hash": checksum(sound_data)},
+                "minecraft/sounds/fixture.ogg": {"hash": checksum(sound_data)},
+                "minecraft/lang/fr_fr.json": {"hash": checksum(language_data)},
+                "pack.mcmeta": {"hash": checksum(pack_data)},
+            }
+            asset_index = json.dumps({"objects": asset_objects}).encode()
+            asset_index_hash = checksum(asset_index)
+            (source / "minecraft/26.3/manifest.json").write_text(json.dumps({
+                "assetIndex": {"id": "34", "sha1": asset_index_hash, "url": "https://example.invalid/index"},
+            }))
+            asset_root = cache / "launcher-assets/26.3/assets"
+            (asset_root / "indexes").mkdir(parents=True)
+            (asset_root / "indexes/34.json").write_bytes(asset_index)
+            for data in (sound_data, language_data, pack_data):
+                object_path = asset_root / "objects" / checksum(data)[:2] / checksum(data)
+                object_path.parent.mkdir(parents=True, exist_ok=True)
+                object_path.write_bytes(data)
             (source / "horizon-client/26.3/extra").write_text("shared")
             (source / "horizon-client/26.3/generated").write_text("old")
             sounds = source / "horizon-client/26.3/assets/minecraft/sounds"
@@ -33,10 +57,25 @@ class PreparedCacheTest(unittest.TestCase):
             shutil.copyfile(ROOT / "tools/prepare_output.py", work / "tools/prepare_output.py")
             shutil.copyfile(ROOT / "tools/ci/seed_prepared_extras.py", work / "tools/ci/seed_prepared_extras.py")
             shutil.copyfile(ROOT / "tools/ci/preparation_step.py", work / "tools/ci/preparation_step.py")
+            shutil.copyfile(ROOT / "tools/ci/prepare_vanilla_extras.py", work / "tools/ci/prepare_vanilla_extras.py")
             target = work / "target/release"
             target.mkdir(parents=True)
             prepare = target / "horizon-prepare"
-            prepare.write_text('#!/bin/sh\nmkdir -p .local/horizon-client/26.3 .local/datagen\nprintf new > .local/horizon-client/26.3/generated\nprintf "{}" > .local/horizon-client/26.3/horizon-resources.json\n')
+            prepare.write_text('''#!/bin/sh
+mkdir -p .local/horizon-client/26.3 .local/datagen
+printf new > .local/horizon-client/26.3/generated
+printf "{}" > .local/horizon-client/26.3/horizon-resources.json
+if [ "$1" = sounds ]; then
+  mkdir -p .local/horizon-client/26.3/assets/minecraft/sounds
+  printf "{}" > .local/horizon-client/26.3/assets/minecraft/sounds.json
+  printf 'sound fixture' > .local/horizon-client/26.3/assets/minecraft/sounds/fixture.ogg
+fi
+if [ "$1" = languages ]; then
+  mkdir -p .local/horizon-client/26.3/assets/minecraft/lang
+  printf pack > .local/horizon-client/26.3/assets/pack.mcmeta
+  printf language > .local/horizon-client/26.3/assets/minecraft/lang/fr_fr.json
+fi
+''')
             prepare.chmod(0o755)
             binary = work / "bin"
             binary.mkdir()

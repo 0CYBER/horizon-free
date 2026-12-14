@@ -14,14 +14,16 @@ shared="${HORIZON_PREPARED_CACHE:-${RUNNER_WORKSPACE:?}/shared-local}"
 source="${HORIZON_SHARED_SOURCE:-$HOME/code/horizon-parity/shared-local}"
 persistent="${HORIZON_PERSISTENT_CACHE:-false}"
 version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' research-lock.json | head -1)
+version_json="$source/minecraft/$version/manifest.json"
 if [ ! -f "$shared/minecraft/$version/prepared.json" ]; then
   [ -f "$source/minecraft/$version/prepared.json" ] || { echo "::error::no imported Minecraft $version"; exit 1; }
 fi
+[ -f "$version_json" ] || { echo "::error::no imported Minecraft version metadata"; exit 1; }
 mkdir -p .local "$shared/prepared"
 
 # HORIZON_PREPARE_KEY: the same key, computed where the Git history is (tools/pr_ready.py on another machine).
 sha256() { if command -v shasum > /dev/null; then shasum -a 256; else sha256sum; fi; }
-key=${HORIZON_PREPARE_KEY:-$(git ls-files -s crates/horizon-prepare mods/horizon/src/test/java research-lock.json tools/ci/vanilla-data.sh tools/ci/seed_prepared_extras.py tools/prepare_output.py | sha256 | cut -c1-16)}
+key=${HORIZON_PREPARE_KEY:-$(git ls-files -s crates/horizon-prepare mods/horizon/src/test/java research-lock.json tools/ci/vanilla-data.sh tools/ci/seed_prepared_extras.py tools/ci/prepare_vanilla_extras.py tools/ci/preparation_step.py tools/prepare_output.py | sha256 | cut -c1-16)}
 prepared="$shared/prepared/$key"
 # .entries stores output names only, not a digest of the preparation that made them.
 # The directory name is the expected lookup key, not independent found-key evidence.
@@ -52,6 +54,14 @@ file_digests() {
   (cd "$1" && find . -type f ! -name '.manifest*' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
 }
 digest() { file_digests "$1" | sha256 | cut -c1-16; }
+extra_resources_ready() {
+  local resources="$1"
+  [ -s "$resources/assets/minecraft/sounds.json" ] &&
+    [ -d "$resources/assets/minecraft/sounds" ] &&
+    [ -s "$resources/assets/pack.mcmeta" ] &&
+    find "$resources/assets/minecraft/lang" -type f -print -quit 2>/dev/null | grep -q .
+}
+asset_store="$shared/launcher-assets/$version"
 # The job's own copy (reflinks where the file system has them): what tests write stays out of the kept tree.
 use_private_copy() {
   local work="$shared/job"
@@ -64,7 +74,7 @@ use_private_copy() {
 if [ "$persistent" = true ] && [ -f "$prepared/.entries" ] && grep -qx horizon-client "$prepared/.entries"; then
   expected=$(cat "$prepared/.manifest" 2>/dev/null || echo none)
   found=$(digest "$prepared")
-  if [ "$found" = "$expected" ]; then
+  if [ "$found" = "$expected" ] && extra_resources_ready "$prepared/horizon-client/$version"; then
     echo "prepared key $key fresh (manifest $found)"
     use_private_copy
     report_prepared
@@ -82,6 +92,15 @@ if [ "$persistent" = true ] && [ -f "$prepared/.entries" ] && grep -qx horizon-c
     echo "prepared key $key: files added $added, removed $removed, changed $changed since its preparation"
   fi
   rm -rf "$prepared"
+fi
+
+if python3 tools/ci/preparation_step.py download-extras "$RUNNER_TEMP/vanilla-extras.log" \
+  python3 tools/ci/prepare_vanilla_extras.py --version-json "$version_json" --assets-dir "$asset_store/assets"; then
+  :
+else
+  status=$?
+  rm -rf "$prepared"
+  exit "$status"
 fi
 if [ "$persistent" = true ]; then
   echo "prepared key $key stale"
@@ -152,14 +171,27 @@ if [ ! -f "$prepared/.entries" ]; then
     rm -rf "$prepared"
     exit "$status"
   fi
+  for kind in sounds languages; do
+    if python3 tools/ci/preparation_step.py copy-extras "$RUNNER_TEMP/prepare-$kind.log" \
+      "$preparer" "$kind" --root "$PWD" --version-json "$version_json" \
+      --assets-dir "$asset_store/assets" --output ".local/horizon-client/$version"; then
+      :
+    else
+      status=$?
+      LC_ALL=C comm -13 <(echo "$before") <(ls -1A .local | LC_ALL=C sort) |
+        while read -r name; do rm -rf ".local/${name:?}"; done
+      rm -rf "$prepared"
+      exit "$status"
+    fi
+  done
   LC_ALL=C comm -13 <(echo "$before") <(ls -1A .local | LC_ALL=C sort) > "$RUNNER_TEMP/prepared-entries"
   while read -r name; do mv ".local/$name" "$prepared/$name"; done < "$RUNNER_TEMP/prepared-entries"
   if [ "$persistent" = true ]; then
-    # Optional dispatch-only measurement before shared extras can affect the output.
+    # Optional dispatch-only measurement of the preparer's output.
     if [ -n "${HORIZON_PREPARE_EXPORT_DIGEST:-}" ]; then
       python3 tools/prepare_output.py digest "$prepared/horizon-client/$version" > "$HORIZON_PREPARE_EXPORT_DIGEST" 2> "$RUNNER_TEMP/export-digest.log" || { echo "::error::export digest unavailable"; exit 1; }
     fi
-    # Only sounds, languages and their metadata may come from the shared preparation.
+    # Recover launcher-owned files left by an older trusted preparation without importing runtime output.
     python3 tools/ci/preparation_step.py seed-extras "$RUNNER_TEMP/seed-extras.log" python3 -m tools.ci.seed_prepared_extras "$source/horizon-client/$version" "$prepared/horizon-client/$version/"
   fi
   mv "$RUNNER_TEMP/prepared-entries" "$prepared/.entries"
@@ -180,39 +212,6 @@ while read -r name; do
   if [ -L ".local/$name" ] || [ ! -e ".local/$name" ]; then ln -sfn "$prepared/$name" ".local/$name"; else
     echo "::error::.local/$name is not a link to the prepared resources"; exit 1; fi
 done < "$prepared/.entries"
-# The game's sounds (horizon-prepare sounds copies them from the official launcher's asset store) depend only on the
-# Minecraft version: kept once in $shared/sounds/<version>/ (sounds.json and sounds/) and copied into each preparation
-# as clones (APFS, or reflinks on Linux: no second copy of the bytes). Not links: vanilla's resource packs refuse
-# symbolic links inside a pack, so its sound oracles would find no sound files.
-assets="$prepared/horizon-client/$version/assets/minecraft"
-if [ -f "$shared/sounds/$version/sounds.json" ] && [ -d "$assets" ]; then
-  for entry in sounds.json sounds; do
-    [ -L "$assets/$entry" ] && rm "$assets/$entry"
-    [ -e "$assets/$entry" ] && continue
-    if [ "$(uname)" = Darwin ]; then cp -cR "$shared/sounds/$version/$entry" "$assets/"
-    else cp -R --reflink=auto "$shared/sounds/$version/$entry" "$assets/"; fi
-  done
-fi
-# The languages (horizon-prepare languages copies them from the official launcher's asset store, which no runner
-# has) depend only on the Minecraft version too: kept once in $shared/languages/<version>/ (assets/pack.mcmeta, the
-# language list, and assets/minecraft/lang/) and cloned into each preparation to fill missing files. Without them a
-# preparation has en_us alone, and pack_screen's harness, which draws ten languages, fails.
-languages="$shared/languages/$version/assets"
-if [ -d "$languages/minecraft/lang" ] && [ -d "$assets" ]; then
-  mkdir -p "$assets/lang"
-  # File by file: `cp -n` exits 1 on macOS (and on some coreutils) when it skips one, which ends the script.
-  for file in "$languages/minecraft/lang/"*; do
-    [ -e "$assets/lang/${file##*/}" ] && continue
-    if [ "$(uname)" = Darwin ]; then cp -c "$file" "$assets/lang/"; else cp --reflink=auto "$file" "$assets/lang/"; fi
-  done
-  if [ ! -e "$assets/../pack.mcmeta" ]; then
-    if [ "$(uname)" = Darwin ]; then
-      cp -c "$languages/pack.mcmeta" "$assets/../"
-    else
-      cp --reflink=auto "$languages/pack.mcmeta" "$assets/../"
-    fi
-  fi
-fi
 touch "$prepared"
 if [ "$persistent" = true ]; then
   echo "prepared in $((SECONDS - started)) s"
