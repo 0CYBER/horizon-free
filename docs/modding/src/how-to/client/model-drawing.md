@@ -314,7 +314,11 @@ with its styles and the frame's light. Its RGB colour is opaque. Glowing text us
 light; `Some(0)` is a black outline, not an absent outline. `text` and `text_width`
 return the styled advance rounded up, as vanilla `Font.width` does. Use half that width
 to centre a line. Kept text retains its glyphs, including obfuscated glyph choices,
-until it is drawn again. Resource reload invalidates kept geometry.
+until it is drawn again. Kept block-entity geometry (`draw.keep()`) is invalidated
+when the dimension, block state, block entity, light, or font glyph cache changes;
+when resource packs reload, the renderer resets its atlas, or the world is left; or
+when the block entity goes undrawn for 100 game ticks (or game time jumps backwards)
+and is swept.
 
 Spinning parts use the client's animation clock: level-running texture ticks plus the
 level's partial tick, not the camera's partial tick or the server's day time. Pausing

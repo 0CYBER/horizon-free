@@ -382,11 +382,14 @@ pub trait BlockEntityDrawContext {
         unimplemented!("BlockEntityDrawContext::draw_scale")
     }
     /// Keeps what this call drew, with neither `block_entity_submit` nor
-    /// `block_entity_render_bounding_box` called until its state, block entity,
-    /// light or resource packs change. Parts marked with `spin` keep turning on the
-    /// animation clock (`animation_time`); other geometry stays as submitted. Do not bake frame-dependent
-    /// values into kept vertices: item glint and time-dependent item models stop
-    /// where they were, and neighboring blocks do not invalidate the cache.
+    /// `block_entity_render_bounding_box` called until its dimension, state,
+    /// block entity, light, font glyph cache, or resource packs/renderer atlas
+    /// change, the world is left, or the block entity goes undrawn for 100 game
+    /// ticks (or game time jumps backwards) and is swept. Parts marked with
+    /// `spin` keep turning on the animation clock (`animation_time`); other
+    /// geometry stays as submitted. Do not bake frame-dependent values into kept
+    /// vertices: item glint and time-dependent item models stop where they were,
+    /// and neighboring blocks do not invalidate the cache.
     fn keep(&mut self) {
         unimplemented!("BlockEntityDrawContext::draw_keep")
     }

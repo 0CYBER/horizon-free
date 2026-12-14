@@ -526,16 +526,15 @@ impl BlockEntityDraw {
     fn scale(&mut self, by: [f32; 3]) {
         self.apply(Mat4::from_scale(Vec3::from_array(by)));
     }
-    /// Keeps what this call drew: the block is drawn the same again, with
-    /// neither `native_block_entity_submit` nor
-    /// `native_block_entity_render_bounding_box` called, until its state,
-    /// its block entity (what the server sent), its light or the resource
-    /// packs change. Call it only when what you drew reads none of
-    /// `partial`, `game_time`, the blocks around it or anything else of
-    /// yours, and moves nothing by itself but through `spin`: an idle machine,
-    /// or a shaft turning at a steady speed, not one whose speed changes from
-    /// frame to frame. Kept geometry stands still: an enchanted item's glint, and an
-    /// item drawn with `native_draw_item` whose model reads the time (a clock,
+    /// Keeps what this call drew: the block is drawn the same again, with neither
+    /// `native_block_entity_submit` nor `native_block_entity_render_bounding_box` called, until its
+    /// dimension, state, block entity (what the server sent), light, font glyph cache, or resource
+    /// packs/renderer atlas change, the world is left, or it goes undrawn for `KEPT_FOR` (100) game
+    /// ticks (or game time jumps backwards) and is swept. Call it only when what you drew reads
+    /// none of `partial`, `game_time`, the blocks around it or anything else of yours, and moves
+    /// nothing by itself but through `spin`: an idle machine, or a shaft turning at a steady speed,
+    /// not one whose speed changes from frame to frame. Kept geometry stands still: an enchanted
+    /// item's glint, and an item drawn with `native_draw_item` whose model reads the time (a clock,
     /// a compass), stop where they were.
     fn keep(&mut self) {
         self.kept = true;
@@ -1057,11 +1056,12 @@ impl Game<'_> {
         draw.still();
     }
     /// Keeps what this call drew, with neither `native_block_entity_submit` nor
-    /// `native_block_entity_render_bounding_box` called until its state, block entity,
-    /// light or resource packs change. Parts marked with `spin` keep turning on the
-    /// animation clock; other geometry stays as submitted. Do not bake frame-dependent
-    /// values into kept vertices: item glint and time-dependent item models stop
-    /// where they were, and neighboring blocks do not invalidate the cache.
+    /// `native_block_entity_render_bounding_box` called until its dimension, state, block entity,
+    /// light, font glyph cache, or resource packs/renderer atlas change, the world is left, or it
+    /// goes undrawn for `KEPT_FOR` (100) game ticks (or game time jumps backwards) and is swept.
+    /// Parts marked with `spin` keep turning on the animation clock; other geometry stays as
+    /// submitted. Do not bake frame-dependent values into kept vertices: item glint and
+    /// time-dependent item models stop where they were; neighboring blocks do not invalidate it.
     pub(super) fn native_draw_keep(&self, draw: &mut BlockEntityDraw) {
         draw.keep();
     }
