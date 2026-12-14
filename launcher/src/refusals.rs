@@ -92,7 +92,7 @@ pub fn crash_help(report: bool, refused: bool, glass: bool) -> String {
         );
     }
     tr(if report {
-        "When you report it on Discord, attach the crash report file (or paste it with Copy report) and say what you were doing."
+        "When you report it on Discord, copy the crash report with Copy report (it hides your server's address) and say what you were doing."
     } else {
         "The game ended without a crash report. When you report it on Discord, attach latest.log from the logs folder and say what you were doing."
     })
@@ -327,7 +327,7 @@ mod tests {
             "If this repeats, open the Console tab, press Share log… and post the link on Discord."
         );
         assert!(crash_help(false, false, true).contains("attach latest.log"));
-        assert!(crash_help(true, false, false).contains("crash report file"));
+        assert!(crash_help(true, false, false).contains("Copy report"));
     }
 
     #[test]
