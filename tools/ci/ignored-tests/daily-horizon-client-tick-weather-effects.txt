@@ -1,0 +1,2 @@
+# The tick_weather_effects hook test boots a client Game with prepared resources.
+horizon-client game::native_hooks::tick_weather_effects::tests::a_mod_takes_the_weather_effects_over lib daily resources

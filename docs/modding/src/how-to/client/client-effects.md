@@ -181,6 +181,10 @@ keeps the level's value, and the others are clamped to 0..=1. The hook may run m
 give the same answer each time. Only a client of a world (single player's included) asks it, never the game
 that ticks the world. NeoForge has no counterpart; Java mods change `ClientLevel` with a mixin.
 
+## Replacing the weather effects
+
+`tick_weather_effects` fires once per client tick before vanilla's per-tick weather effects (`ClientLevel.tickWeatherEffects`): rain splash particles around the camera, smoke where rain hits lava, magma blocks and lit campfires, and the ambient rain sound. It supplies the active `dimension`, `game_time`, `camera` position and `rain` level, and runs even when `rain` is `0.0` or Horizon's Weather option is off so a mod can drive its own weather. Return `Flow::Cancel` to skip vanilla's splash scan, particles and ambient rain sound for that tick (leaving the rain sound timer unchanged), and spawn replacement particles with `ClientHost::add_particle` or sounds with `ClientHost::play_local_sound`. Frame rain and snow columns are drawn separately and are not affected.
+
 ## Pausing and stopping sounds by source
 
 `ClientHost::sound_source_pause(source, paused)` pauses every sound of one `SoundSource` (`true`) or resumes them (`false`), for example to pause the game's music while a mod's own player runs:

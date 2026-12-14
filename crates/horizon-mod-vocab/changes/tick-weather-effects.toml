@@ -1,0 +1,3 @@
+ids = ["hook:tick_weather_effects", "type:TickWeatherEffectsEvent"]
+why = "Adds a cancellable client hook before vanilla's per-tick weather effects (ClientLevel.tickWeatherEffects: rain splash particles around the camera, smoke where rain hits lava/magma/lit campfires, and the ambient rain sound), supplying the dimension, game time, camera position and rain level so client weather and custom-dimension mods can take those effects over."
+migrate = "Additive. Listen on the client to observe or replace per-tick weather effects; return Flow::Cancel to skip vanilla's splash scan, particles and ambient rain sound for that tick."
