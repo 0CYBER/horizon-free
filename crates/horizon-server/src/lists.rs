@@ -233,9 +233,13 @@ fn reason(words: &[&str]) -> Option<String> {
 
 /// `whitelist add` on a running offline server: the offline entry, then the game reloads the list.
 fn add_offline(dir: &Path, name: &str) -> Result<(), String> {
-    if crate::api::Client::open(dir)?.is_none() {
+    let Some(client) = crate::api::Client::open(dir)? else {
         return Err(format!("no server is running in {}", dir.display()));
-    }
+    };
+    // A stopped game takes the entry but cannot reload it, and a retry would
+    // find it already listed: refuse before the write, so starting the game and
+    // running the command again saves and reloads together.
+    crate::cli::game_running(&client)?;
     let user = account(name, false)?;
     let mut white = load(WhiteList::new(dir.join("whitelist.json")))?;
     if white.contains(&user) {
@@ -514,6 +518,33 @@ mod tests {
 
     /// `PlayerList.op` writes `MinecraftServer.operatorUserPermissions()`: the level of
     /// `op-permission-level`, from `server.toml` or, when that does not set it, `server.properties`.
+    /// `whitelist add` on a running offline server whose game is stopped refuses
+    /// before the entry is written: a retry after the start then saves and
+    /// reloads, instead of finding it already listed and never reloading.
+    #[test]
+    fn an_offline_whitelist_add_with_the_game_stopped_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-whitelist-stopped-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".horizon")).unwrap();
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        {
+            let _lock = crate::supervisor::lock(&dir).unwrap();
+            let shared = crate::api::Shared::new(&dir);
+            shared.set_phase(crate::api::Phase::Stopped);
+            let _api = crate::api::start(shared).unwrap();
+            let error = add_offline(&dir, "Alex").unwrap_err();
+            assert!(error.contains("`horizon-server start`"), "{error}");
+            assert!(
+                !dir.join("whitelist.json").exists(),
+                "nothing is written while the game is stopped"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_stopped_op_gets_the_op_permission_level() {
         for (name, toml_level, file_text, expected) in [

@@ -18,6 +18,16 @@ fn running(dir: &Path) -> Result<Client, String> {
     Client::open(dir)?.ok_or_else(|| format!("no server is running in {}", dir.display()))
 }
 
+/// `cmd`, `kick` and `report` need the game itself. A supervisor that is up while the
+/// game is stopped (`stop` from in-game or RCON leaves it so) would otherwise wait
+/// `START_TIMEOUT` for a game that no one is starting.
+pub(crate) fn game_running(client: &Client) -> Result<(), String> {
+    if client.call("GET", "/api/v1/status", None)?["phase"] == "stopped" {
+        return Err("the game isn't running: `horizon-server start` starts it".into());
+    }
+    Ok(())
+}
+
 /// `start`: `run` in the background, its output in logs/supervisor.log; returns once the game is up.
 pub fn start(dir: &Path) -> Result<(), String> {
     if let Some(client) = Client::open(dir)? {
@@ -154,6 +164,7 @@ pub fn command(dir: &Path, words: &[String]) -> Result<(), String> {
     }
     let client = running(dir)?;
     // A game that is starting or restarting takes the command once it is up.
+    game_running(&client)?;
     wait_running(&client, None)?;
     let reply = client.call(
         "POST",
@@ -276,6 +287,7 @@ pub fn moderate(dir: &Path, command: &str, words: &[String]) -> Result<(), Strin
         body["reason"] = json!(words[1..].join(" "));
     }
     let client = running(dir)?;
+    game_running(&client)?;
     wait_running(&client, None)?;
     let reply = client.call("POST", &format!("/api/v1/players/{command}"), Some(&body))?;
     for line in reply["output"].as_array().into_iter().flatten() {
@@ -288,6 +300,7 @@ pub fn moderate(dir: &Path, command: &str, words: &[String]) -> Result<(), Strin
 pub fn report(dir: &Path, words: &[String]) -> Result<(), String> {
     let (seconds, line) = report_line(words)?;
     let client = running(dir)?;
+    game_running(&client)?;
     wait_running(&client, None)?;
     let reports = dir.join("reports");
     let before = capture_files(&reports);
@@ -685,6 +698,32 @@ mod tests {
         let found = capture_files(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found, [dir.join("profile-20251107-143844Z.hzperf")]);
+    }
+
+    /// A stopped game says so at once; before, the command waited `START_TIMEOUT`
+    /// (5 minutes) for a game that no one was starting.
+    #[test]
+    fn a_command_on_a_stopped_game_says_so_at_once() {
+        let dir = std::env::temp_dir().join(format!("hz-cli-stopped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".horizon")).unwrap();
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        {
+            // The supervisor holds the folder lock for as long as it runs.
+            let _lock = supervisor::lock(&dir).unwrap();
+            let shared = crate::api::Shared::new(&dir);
+            shared.set_phase(crate::api::Phase::Stopped);
+            let _api = crate::api::start(shared).unwrap();
+            let started = Instant::now();
+            let error = command(&dir, &words(&["list"])).unwrap_err();
+            assert!(error.contains("`horizon-server start`"), "{error}");
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "the refusal took {:?}",
+                started.elapsed()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
