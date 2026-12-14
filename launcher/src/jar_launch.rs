@@ -23,19 +23,50 @@ pub fn client(
     tx: Sender<Msg>,
 ) {
     std::thread::spawn(move || {
-        let say = |stderr: &str, shown: &str| crate::play_step::say(&tx, stderr, shown.into());
-        say(
+        let profile_step = crate::play_step::begin(
+            &tx,
             "applying the instance's profile",
-            tr("Applying the instance's profile…"),
+            tr("Applying the instance's profile…").into(),
         );
-        let prepared = profile(&mut command).and_then(|()| {
-            say("preparing Java jars", tr("Preparing Java jars…"));
-            with_consent(&tx, |permission| {
-                jars::prepare_launch(&mut command, &launch, permission)
-            })
-            .map_err(|error| error.to_string())
-            .and_then(|()| launch::wrap_stoppable(command, &launch, &stop))
-        });
+        let prepared = match profile(&mut command) {
+            Ok(()) => {
+                profile_step.done();
+                let jars_step = crate::play_step::begin(
+                    &tx,
+                    "preparing Java jars",
+                    tr("Preparing Java jars…").into(),
+                );
+                match with_consent(&tx, |permission| {
+                    jars::prepare_launch(&mut command, &launch, permission)
+                }) {
+                    Ok(()) => {
+                        jars_step.done();
+                        let wrap_step = horizon_launcher::backend::PlayStepTimer::start(
+                            "wrapping launch command",
+                        );
+                        match launch::wrap_stoppable(command, &launch, &stop) {
+                            Ok(cmd) => {
+                                wrap_step.done();
+                                Ok(cmd)
+                            }
+                            Err(error) => {
+                                wrap_step
+                                    .failed(horizon_launcher::backend::PlayStepFailure::Failed);
+                                Err(error)
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        jars_step.failed(horizon_launcher::backend::PlayStepFailure::Failed);
+                        Err(error.to_string())
+                    }
+                }
+            }
+            Err(error) => {
+                profile_step.failed(horizon_launcher::backend::PlayStepFailure::Failed);
+                Err(error)
+            }
+        };
         let _ = tx.send(Msg::JarClient {
             run,
             prepared: Box::new(prepared),

@@ -6,30 +6,61 @@ pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
     if let Some(error) = game_architecture_launch_error(tag) {
         return Err(error);
     }
-    play_step("reading the sign-in");
+    let sign_in_step = PlayStepTimer::start("reading the sign-in");
     let hint = |refused: String| format!("{refused} {}", crate::i18n::tr(SIGN_IN_HINT));
     let session = if crate::developer_offline::enabled(tag) && who.is_none() {
-        crate::developer_offline::require_capability(tag)?;
-        None
+        match crate::developer_offline::require_capability(tag) {
+            Ok(()) => {
+                sign_in_step.done_with("offline");
+                None
+            }
+            Err(e) => {
+                sign_in_step.failed(PlayStepFailure::Unavailable);
+                return Err(e);
+            }
+        }
     } else {
-        Some(match who {
+        let session = match who {
             None => account::session_for_game(&game_home()).map_err(|refused| {
+                let category = if refused.keyring.is_some() {
+                    PlayStepFailure::Keyring
+                } else {
+                    PlayStepFailure::Account
+                };
                 // A keyring that didn't answer isn't a missing sign-in (#12179).
-                match refused.keyring {
+                let msg = match refused.keyring {
                     Some(why) => why,
                     None => hint(refused.to_string()),
-                }
+                };
+                (category, msg)
             }),
-            Some(who) => account::session_for_game_as(&game_home(), who).map_err(hint),
-        }?)
+            Some(who) => account::session_for_game_as(&game_home(), who)
+                .map_err(|refused| (PlayStepFailure::Account, hint(refused))),
+        };
+        match session {
+            Ok(session) => {
+                sign_in_step.done();
+                Some(session)
+            }
+            Err((category, msg)) => {
+                sign_in_step.failed(category);
+                return Err(msg);
+            }
+        }
     };
+    let prepared_step = PlayStepTimer::start("checking prepared files");
     if let Err(e) = need_prepared(tag) {
+        prepared_step.failed(PlayStepFailure::Unavailable);
         account::discard_unread_sessions();
         return Err(e);
     }
-    play_step("checking the game's assets");
+    prepared_step.done();
+    let assets_step = PlayStepTimer::start("checking the game's assets");
     complete_assets(tag);
+    assets_step.done();
+    let index_step = PlayStepTimer::start("syncing the registry index");
     crate::browser::horizon::before_play(&game_home());
+    index_step.done();
     let mut cmd = client_command(tag);
     if let Some(session) = session {
         if let Some(file) = session.file {

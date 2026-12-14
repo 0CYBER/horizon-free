@@ -59,8 +59,10 @@ pub struct Release {
 pub mod api_fallback;
 mod look_settings;
 mod play_log;
+mod play_step_log;
 mod release_assets;
 mod release_notes;
+pub use play_step_log::{format_play_duration, play_step, PlayStepFailure, PlayStepTimer};
 pub use release_assets::PLATFORMS;
 pub use release_notes::{markdown_to_text, notes_summary};
 
@@ -3693,12 +3695,6 @@ pub fn need_prepared(tag: &str) -> Result<(), String> {
     ready(tag).map_err(String::from)
 }
 
-/// Says on stderr which step Play is at, one line each: a terminal run shows where it stops when
-/// it never gets to the game (#12179).
-pub fn play_step(step: &str) {
-    eprintln!("Horizon: Play: {step}…");
-}
-
 /// The client's command, once the owner gate lets it start and its resources are prepared. Past
 /// the gate, a sign-in that can't be renewed (no network, expired) still lets the game start,
 /// offline.
@@ -4951,70 +4947,8 @@ pub struct Running {
     pub leases_refused: Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// Launcher-owned tree-lock primitives and optional Windows runtime state.
-pub struct RuntimeGuard {
-    _leases: Vec<crate::run_leases::Claim>,
-    /// Why the command starts without its leases, for the launch log.
-    pub warning: Option<String>,
-    #[cfg(windows)]
-    _windows: Option<crate::windows_runtime::Guard>,
-}
-
 pub use crate::run_leases::control::startup_cleanup;
-
-pub fn prepare_command(cmd: Command) -> Result<(Command, RuntimeGuard), String> {
-    crate::developer_offline::validate(&cmd)?;
-    let mut warning = None;
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut leases = match crate::run_leases::shared(&cmd) {
-        Ok(leases) => leases,
-        // Leases keep cleanup away from what a running game uses, and only Horizon's own game
-        // runs from what the launcher cleans up: Java Edition starts without them (#18018).
-        // A busy tree is a cleanup that ends soon, and its message says to wait for it.
-        Err(error)
-            if !crate::run_leases::is_horizon(&cmd)
-                && !matches!(error, crate::native_cache::Error::Busy) =>
-        {
-            warning = Some(crate::i18n::trf(
-                "Starting without marking the game's folders as in use: {error}",
-                &[("error", &crate::native_mods::cache_error(error))],
-            ));
-            Vec::new()
-        }
-        Err(error @ crate::native_cache::Error::Io(_)) => {
-            return Err(crate::refusals::unwritable(
-                &crate::native_mods::cache_error(error),
-                cmd.get_current_dir(),
-                &data_dir(),
-            ));
-        }
-        Err(error) => return Err(crate::native_mods::cache_error(error)),
-    };
-    #[cfg(windows)]
-    let cmd = crate::windows_runtime::redirect(cmd);
-    #[cfg(windows)]
-    let guard = crate::windows_runtime::prepare(&cmd).map_err(|e| {
-        crate::i18n::trf(
-            "Could not run {program}: {error}",
-            &[
-                ("program", &cmd.get_program().to_string_lossy()),
-                ("error", &e.to_string()),
-            ],
-        )
-    })?;
-    // The staged copy is a new unit: the game can lease it only once it is registered.
-    #[cfg(windows)]
-    leases.extend(crate::windows_runtime::leases(&cmd).map_err(crate::native_mods::cache_error)?);
-    Ok((
-        cmd,
-        RuntimeGuard {
-            _leases: leases,
-            warning,
-            #[cfg(windows)]
-            _windows: guard,
-        },
-    ))
-}
+pub use play_log::{prepare_command, RuntimeGuard};
 
 /// Spawn a terminal-attached game through the same lifetime protocol as GUI launches.
 pub fn spawn_attached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
@@ -5173,11 +5107,15 @@ mod tests {
             url
         }
 
-        let remote = serving(&["HTTP/1.1 302 Found\r\nLocation: http://evil.example/x.jar\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"]);
+        let remote = serving(&[
+            "HTTP/1.1 302 Found\r\nLocation: http://evil.example/x.jar\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ]);
         let error = get_bytes(&remote).unwrap_err();
         assert!(error.contains("HTTPS"), "{error}");
 
-        let local = serving(&["HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"]);
+        let local = serving(&[
+            "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ]);
         assert_eq!(get_bytes(&local).unwrap(), b"body");
     }
 

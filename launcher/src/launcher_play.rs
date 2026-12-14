@@ -797,26 +797,41 @@ impl Launcher {
         let pack = self.starting_pack.clone();
         let launched = instance_id.clone();
         std::thread::spawn(move || {
-            // One step at a time, on stderr and in the window.
-            let say = |stderr: &str, shown: &str| play_step::say(&tx, stderr, shown.into());
-            say(
+            // One step at a time, timed on stderr and shown in the window.
+            let step = play_step::begin(
+                &tx,
                 "checking the game's assets",
-                tr("Checking the game's assets…"),
+                tr("Checking the game's assets…").into(),
             );
             backend::complete_assets(&tag);
+            step.done();
             // The game folder this start uses gets the index the launcher verified last, found as the start finds
             // it (`handle_game_session`), not by the window's list.
-            let home = match (&pack, launched.as_deref()) {
-                (Some(work), _) => horizon_launcher::instances::pack_for_launch(work).ok(),
-                (None, Some(id)) => horizon_launcher::instances::for_launch_id(id).ok(),
+            let home_result = match (&pack, launched.as_deref()) {
+                (Some(work), _) => Some(horizon_launcher::instances::pack_for_launch(work)),
+                (None, Some(id)) => Some(horizon_launcher::instances::for_launch_id(id)),
                 (None, None) => None,
-            }
-            .map(|i| i.home);
-            if let Some(home) = home {
-                horizon_launcher::browser::horizon::sync_copy(&home);
+            };
+            if let Some(result) = home_result {
+                let step = backend::PlayStepTimer::start("syncing the registry index");
+                match result {
+                    Ok(instance) => {
+                        let synced = horizon_launcher::browser::horizon::sync_copy(&instance.home);
+                        step.done_with(if synced.is_some() {
+                            "synced"
+                        } else {
+                            "skipped"
+                        });
+                    }
+                    Err(_) => step.failed(backend::PlayStepFailure::Unavailable),
+                }
             }
             if let Some(auto) = auto {
-                say("updating registry mods", tr("Updating registry mods…"));
+                let step = play_step::begin(
+                    &tx,
+                    "updating registry mods",
+                    tr("Updating registry mods…").into(),
+                );
                 // The project downloading now, once per project.
                 let last = std::cell::RefCell::new(String::new());
                 let progress = |project: &str| {
@@ -828,17 +843,33 @@ impl Launcher {
                     }
                 };
                 let lines = mods_page::auto_update(&[auto], auto_enabled, &progress);
-                if !lines.is_empty() {
+                let updated = !lines.is_empty();
+                if updated {
                     let _ = mods_tx.send(mods_page::Event::AutoUpdated(lines));
                 }
+                step.done_with(if updated { "updated" } else { "up to date" });
             }
-            say("reading the sign-in", tr("Reading the sign-in…"));
+            let step = play_step::begin(
+                &tx,
+                "reading the sign-in",
+                tr("Reading the sign-in…").into(),
+            );
             let session = if horizon_launcher::developer_offline::enabled(&tag) {
+                step.done_with("offline");
                 Ok(None)
             } else {
-                account::session_for_game(&backend::game_home()).map(Some)
+                let result = account::session_for_game(&backend::game_home()).map(Some);
+                match &result {
+                    Ok(_) => step.done(),
+                    Err(refused) => step.failed(if refused.keyring.is_some() {
+                        backend::PlayStepFailure::Keyring
+                    } else {
+                        backend::PlayStepFailure::Account
+                    }),
+                }
+                result
             };
-            say("starting the game", tr("Starting the game…"));
+            play_step::say(&tx, "starting the game", tr("Starting the game…").into());
             let _ = tx.send(Msg::Session(session));
         });
     }

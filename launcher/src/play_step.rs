@@ -11,6 +11,13 @@ pub(crate) fn say(tx: &Sender<Msg>, stderr: &str, shown: String) {
     let _ = tx.send(Msg::PlayStep(shown));
 }
 
+/// Starts a timed Play step: announces it on stderr and to the window, returning a timer that logs
+/// its elapsed duration on completion or category-only failure.
+pub(crate) fn begin(tx: &Sender<Msg>, stderr: &str, shown: String) -> backend::PlayStepTimer {
+    let _ = tx.send(Msg::PlayStep(shown));
+    backend::PlayStepTimer::start(stderr)
+}
+
 /// The step the start in progress said last.
 #[derive(Default)]
 pub(crate) struct PlayStep(Option<String>);
