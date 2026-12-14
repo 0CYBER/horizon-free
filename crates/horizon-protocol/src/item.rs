@@ -297,6 +297,9 @@ impl Component {
         if let Some(bytes) = v1_21_5::read(kind, r)? {
             return Ok(Self::Raw(bytes));
         }
+        if let Some(bytes) = v1_21_4::block_components_up(kind, r)? {
+            return Ok(Self::Raw(bytes));
+        }
         use component::*;
         Ok(match kind {
             MAX_STACK_SIZE
@@ -560,7 +563,8 @@ impl Component {
                     write_legacy_container(bytes).ok()
                 } else {
                     v1_21_5::write(kind, bytes)
-                };
+                }
+                .or_else(|| v1_21_4::block_components_down(kind, bytes));
                 w.bytes(legacy.as_deref().unwrap_or(bytes));
             }
             // Nothing renumbered (a 26.3 client): written as they are, as the enchantments below.

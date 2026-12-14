@@ -165,6 +165,9 @@ pub struct Quirks {
     pub vibration_source_identifier: bool,
     /// Through 1.21.8 these particle types carried no options at all.
     pub simple_spell_particles: bool,
+    /// The block holder sets of can_place_on, can_break and tool hold this version's own block ids (1.21.10
+    /// and 1.21.11 number blocks differently from the pinned version; the rest of those layouts is the pinned one).
+    pub block_components_renumbered: bool,
 }
 impl Quirks {
     pub const NONE: Self = Self {
@@ -188,6 +191,7 @@ impl Quirks {
         components_as_json: false,
         vibration_source_identifier: false,
         simple_spell_particles: false,
+        block_components_renumbered: false,
     };
 }
 
