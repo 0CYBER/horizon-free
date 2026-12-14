@@ -29,6 +29,16 @@ def case(name, entity, attributes, equip=None, then=None, read=()):
 ZOMBIE, STAND = 'minecraft:zombie', 'minecraft:armor_stand'
 CASES = [
     case('zombie_defaults', ZOMBIE, [], read=['minecraft:max_health', 'minecraft:attack_damage', 'minecraft:armor']),
+    # Every modelled attribute's saved base, and armor's permanent modifier, survive a load and a save.
+    case('zombie_saved_bases', ZOMBIE, [
+        '{id:"minecraft:follow_range",base:99.0d}',
+        '{id:"minecraft:knockback_resistance",base:0.5d}',
+        '{id:"minecraft:spawn_reinforcements",base:0.75d}',
+        '{id:"minecraft:jump_strength",base:0.9d}',
+        '{id:"minecraft:burning_time",base:3.0d}',
+        '{id:"minecraft:armor",base:5.0d,modifiers:[{id:"test:plate",amount:2.0d,operation:"add_value"}]}',
+    ], read=['minecraft:follow_range', 'minecraft:knockback_resistance', 'minecraft:spawn_reinforcements',
+             'minecraft:jump_strength', 'minecraft:burning_time', 'minecraft:armor']),
     # A base override and a non-transient modifier with an id on a modelled attribute, a base and a
     # modifier on one the game does not model (step_height), and an attribute the type lacks (luck).
     case('zombie_saved', ZOMBIE, [

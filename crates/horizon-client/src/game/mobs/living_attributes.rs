@@ -530,7 +530,31 @@ impl Game<'_> {
                 if let Some(a) = own_attribute(m, name) {
                     return Some(write_own_attribute(m, a, write));
                 }
-                self.write_generic_attribute(t, name, id, write, default)
+                let done = self.write_generic_attribute(t, name, id, write.clone(), default)?;
+                // Armor's load keeps its base and permanent modifiers in
+                // finalize's store too (a sulfur cube's own map keeps its
+                // own), so the command's accepted write lands there as well:
+                // a stale copy would seed a rebuilt live map and resurrect.
+                if done
+                    && name == "minecraft:armor"
+                    && let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob && !m.removed)
+                    && m.species() != horizon_client::mobs::Species::SulfurCube
+                {
+                    let mirror = match write {
+                        AttributeWrite::Add {
+                            modifier,
+                            permanent,
+                            ..
+                        } => AttributeWrite::Add {
+                            modifier,
+                            permanent,
+                            replace: true,
+                        },
+                        other => other,
+                    };
+                    write_own_attribute(m, Attr::Armor, mirror);
+                }
+                Some(done)
             }
             Target::Stand(_) => self.write_generic_attribute(t, name, id, write, default),
             _ => None,

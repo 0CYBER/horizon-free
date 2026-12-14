@@ -802,6 +802,15 @@ pub fn set_base(m: &mut Mob, a: Attr, v: f64) {
     m.extra.live.invalidate();
     refresh(m, a);
 }
+/// Drops a stored base, so the type's default answers again and no base is
+/// saved: what a load's last entry for the attribute is the default.
+pub fn clear_base(m: &mut Mob, a: Attr) {
+    if let Some(s) = m.extra.attributes.as_mut() {
+        s.bases.retain(|(x, _)| *x != a);
+    }
+    m.extra.live.invalidate();
+    refresh(m, a);
+}
 pub fn has_modifier(m: &Mob, a: Attr, id: &str) -> bool {
     m.extra
         .attributes

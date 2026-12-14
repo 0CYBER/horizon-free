@@ -713,7 +713,7 @@ pub fn to_nbt(m: &Mob, map: &mut horizon_core::nbt::Compound) {
 /// `TamableAnimal.readAdditionalSaveData`: Sitting is independent of Owner.
 pub fn from_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
     use horizon_core::nbt::Tag;
-    m.extra.owner = crate::save::uuid_from_tag(tag.get("Owner"));
+    m.extra.owner = crate::save::owner_uuid_from_tag(tag.get("Owner"));
     m.extra.tame = m.extra.owner.is_some();
     crate::mobs::tame::restore_sitting(m, crate::entity_nbt::flag(tag, "Sitting"));
     if let Some(Tag::String(v)) = tag.get("variant") {

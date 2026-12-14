@@ -118,7 +118,7 @@ EntityReference.of	skip:java		references are plain UUID arrays (extra.owner), lo
 EntityReference.getEntity	port	crates/horizon-client/src/game/world/persist.rs::Game::mob_by_uuid	gap: minor: mobs only; the player is matched by its own UUID where it is needed
 EntityReference.resolve	skip:java		class cast check
 EntityReference.store	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Owner is written as an int array UUID
-EntityReference.readWithOldOwnerConversion	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	gap: minor: Owner is read as an int array UUID (uuid_from_tag; UUID text also parses); a player name saved before 1.7.6 is not resolved to a UUID
+EntityReference.readWithOldOwnerConversion	port	crates/horizon-client/src/save.rs::owner_uuid_from_tag	an owner saved as a player name converts as vanilla resolves it (dedicated user cache, else profile service when online, else offline; single player checks this session's joiners, then offline)
 EntityReference.equals	skip:java		UUIDs are compared directly
 world/entity/EntitySelector.withinDistance	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::fight_has_players	the 192 block range around (0, 128, 0) for the dragon fight's valid players
 EntityType.appendCustomEntityStackConfig	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::apply_spawn_egg_entity_data	a spawn egg stack with a minecraft:entity_data component merges it over the spawned mob's own compound, from a spawn egg or a dispenser, with EntityType.updateCustomEntityTag's id and op guards

@@ -1151,6 +1151,10 @@ impl Game<'_> {
             pending: None,
             load: LoadPhase::default(),
         });
+        // PlayerList.placeNewPlayer caches the owner's profile before any
+        // chunk loads, so a legacy owner name of theirs converts to their
+        // UUID (`convertMobOwnerIfNecessary` checks the cache first).
+        horizon_client::save::note_known_player(&launch.player, owner);
         // MinecraftServer.prepareLevels: the saved tickets' chunks load; the
         // player's chunks come after.
         let view = &flags.load;

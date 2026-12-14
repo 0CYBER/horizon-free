@@ -105,8 +105,26 @@ pub fn values(mob: &Mob) -> (f32, f32) {
     let map = mob.extra.armor_attributes.as_deref();
     let armor_base =
         finalize::base_value_with(mob, Attr::Armor, || Some(f64::from(mob.kind.armor)));
-    let armor = effective(map, "minecraft:armor", armor_base, 0.0)
-        .unwrap_or_else(|| mob.kind.attribute_bounds.sanitize(Attr::Armor, armor_base));
+    // Whether the store took an armor entry (a base or a modifier): its
+    // base as loaded or written, with its modifiers
+    // (`AttributeInstance.value`). A mob whose store never took one answers
+    // from its map or the type's armor field, as before.
+    let modelled_armor = mob.extra.attributes.as_deref().is_some_and(|s| {
+        s.bases.iter().any(|(a, _)| *a == Attr::Armor)
+            || s.modifiers.iter().any(|x| x.attr == Attr::Armor)
+            || s.transient.iter().any(|x| x.attr == Attr::Armor)
+    });
+    // With a store entry the store answers: the command map holds only the
+    // type's defaults and the writes made on it, so it would miss a loaded
+    // base's permanent modifiers (and a cube's size, a shulker's cover)
+    // whenever a mirrored write invalidated the live map. A sulfur cube's
+    // armor stays on its own map.
+    let armor = if modelled_armor && mob.species() != super::Species::SulfurCube {
+        finalize::value(mob, Attr::Armor)
+    } else {
+        effective(map, "minecraft:armor", armor_base, 0.0)
+            .unwrap_or_else(|| mob.kind.attribute_bounds.sanitize(Attr::Armor, armor_base))
+    };
     // Without a map, the type's own toughness: its row's value, which nothing
     // writes past the bounds.
     let toughness_base = f64::from(mob.kind.armor_toughness);
@@ -303,6 +321,32 @@ mod tests {
         let mob = Mob::new(1, kind, Vec3::ZERO, 0.0);
         assert_eq!(values(&mob), (7.0, 2.0));
         assert!(mob.extra.live.built().is_none());
+    }
+    /// A mob whose store holds armor (a written base and a permanent
+    /// modifier) answers the store even when its command map holds the
+    /// written base alone: a base write mirrors to the store and
+    /// invalidates the live map, and until a read rebuilds it a hit must
+    /// still meet base + modifier, with nothing worn.
+    #[test]
+    fn stored_armor_answers_over_the_command_map_without_a_live_map() {
+        let (mut mob, catalog) = pig(0.0, 8.0);
+        mob.extra.live.invalidate();
+        finalize::set_base(&mut mob, Attr::Armor, 10.0);
+        finalize::add_modifier(
+            &mut mob,
+            Attr::Armor,
+            "test:plate",
+            2.0,
+            finalize::Op::AddValue,
+        );
+        let mut attrs = catalog.create("minecraft:pig").unwrap();
+        let key = catalog.id("minecraft:armor").unwrap();
+        attrs.edit(key, |value, observer| {
+            value.set_base_value(10.0, observer).unwrap();
+        });
+        mob.extra.armor_attributes = Some(Box::new(attrs));
+        assert!(mob.extra.live.built().is_none());
+        assert_eq!(values(&mob).0, 12.0);
     }
     /// The effect bonus counted in the `ADD_VALUE` phase gives what an
     /// `Instance` carrying it as one more `ADD_VALUE` modifier gives, under

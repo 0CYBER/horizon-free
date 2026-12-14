@@ -617,6 +617,63 @@ pub(super) fn cached_user_by_name(name: &str) -> Option<NameAndId> {
     USER_CACHE.lock().unwrap().as_ref()?.find_by_name(name)
 }
 
+/// `OldUsersConverter.convertMobOwnerIfNecessary` for a legacy owner name
+/// (`EntityReference.readWithOldOwnerConversion`): the dedicated server's
+/// name-to-id cache (`CachedUserNameToIdResolver.get`), which lower-cases
+/// the name first, then asks the profile service for a valid name in both
+/// modes (`lookupGameProfile` always asks the repository; `Main` and
+/// `Services.create` always build the real one) and only then takes the
+/// offline player, on an offline-mode server, for a name nobody answered
+/// for — and caches the answer either way. A name nobody knows, or an
+/// invalid one, on an online-mode server is nobody. Installed at startup
+/// (`install_legacy_owner_resolver`); single player resolves no name
+/// through here and takes its session's known players first, then the
+/// offline player, as vanilla's cache-then-singleplayer branches (the
+/// integrated usercache.json and the profile lookup are gaps there:
+/// `rest-019`). The caller has already taken a UUID spelling, as vanilla's
+/// codec read takes it first.
+pub(crate) fn legacy_mob_owner_uuid(name: &str) -> Option<u128> {
+    let mut guard = USER_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.as_mut() {
+        Some(cache) => legacy_mob_owner_uuid_in(cache, name),
+        // No cache is installed before the dedicated server starts it: the
+        // offline player of the lower-cased name, as the resolver's
+        // unknown-profile answer.
+        None => Some(horizon_protocol::crypto::offline_uuid(
+            &name.to_lowercase(),
+        )),
+    }
+}
+
+/// `CachedUserNameToIdResolver.get` over `cache`: `UserCache::get_by_name`,
+/// whose lookup is the profile service in both modes (asked again when the
+/// services give no answer) and whose offline fallback is `get_by_name`'s,
+/// taken only when they answer nobody. The cache guard is held across the
+/// lookup, as vanilla's synchronous cache get holds its own; restructuring
+/// `UserCache` to look up outside the lock is a follow-up.
+fn legacy_mob_owner_uuid_in(cache: &mut UserCache, name: &str) -> Option<u128> {
+    legacy_mob_owner_uuid_with(cache, name, |lower| {
+        profiles::look_up_by_name_patiently(
+            &profiles::discovery_url(),
+            lower,
+            profiles::LOOKUP_RETRY_DELAY,
+        )
+        .ok()?
+    })
+    .map(|user| user.id)
+}
+
+/// `legacy_mob_owner_uuid_in` over a given profile lookup (the tests').
+fn legacy_mob_owner_uuid_with(
+    cache: &mut UserCache,
+    name: &str,
+    lookup: impl FnOnce(&str) -> Option<NameAndId>,
+) -> Option<NameAndId> {
+    cache.get_by_name(name, lookup)
+}
+
 /// `server.toml`'s `[anticheat]`, beside server.properties when horizon-server runs the game; the
 /// default (on) without the file or the section, off (with an error logged) when the section is wrong.
 fn load_anticheat() -> horizon_anticheat::Config {
@@ -1917,6 +1974,9 @@ impl Game<'_> {
         // DedicatedServer.initServer: names nobody has resolve offline only without authentication.
         cache.resolve_offline_users = !props.online_mode;
         *USER_CACHE.lock().unwrap() = Some(cache);
+        // A legacy mob owner's name converts over this server's cache and
+        // the profile service (`convertMobOwnerIfNecessary`), as at load.
+        horizon_client::save::install_legacy_owner_resolver(legacy_mob_owner_uuid);
         // Services.create: the services' public keys, fetched in the
         // background (they check players' chat keys).
         let secure_chat = Arc::new(horizon_client::lan::SecureChat::new(
@@ -3717,6 +3777,55 @@ fn streaming_radius(dedicated: bool, has_guest: bool, render_distance: i32) -> i
 
 #[cfg(test)]
 mod tests {
+    /// A cache-miss legacy owner name on an offline-mode dedicated server:
+    /// vanilla's `lookupGameProfile` asks the profile service in both modes,
+    /// and only a name nobody answers for takes the offline player of the
+    /// lower-cased name (`CachedUserNameToIdResolver.get` lower-cases first),
+    /// cached under that name. A profile the services do answer with wins
+    /// even offline, and on an online-mode server an unanswered name is
+    /// nobody.
+    #[test]
+    fn a_legacy_owner_name_on_an_offline_dedicated_server_converts_to_the_lowercased_offline_player(
+    ) {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-legacy-owner-offline-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut cache, _warnings) = super::UserCache::load(dir.join("usercache.json"));
+        cache.resolve_offline_users = true;
+        let id = super::legacy_mob_owner_uuid_with(&mut cache, "Alex", |_| None)
+            .expect("an offline-mode server resolves a legacy owner name")
+            .id;
+        assert_eq!(id, horizon_protocol::crypto::offline_uuid("alex"));
+        assert_ne!(id, horizon_protocol::crypto::offline_uuid("Alex"));
+        let cached = cache
+            .find_by_name("ALEX")
+            .expect("the resolved offline player is cached");
+        assert_eq!(cached.id, id);
+        assert_eq!(cached.name, "alex");
+        // The services answer: their profile, cached, not the offline one.
+        cache.resolve_offline_users = true;
+        let profile = super::NameAndId {
+            id: 0x069a79f444e94726a5befca90e38aaf5,
+            name: "Steve".to_owned(),
+        };
+        let found = super::legacy_mob_owner_uuid_with(&mut cache, "Steve", |lower| {
+            assert_eq!(lower, "steve");
+            Some(profile.clone())
+        })
+        .expect("an answered name resolves offline too");
+        assert_eq!(found.id, profile.id);
+        assert_eq!(cache.find_by_name("steve").unwrap().id, profile.id);
+        // Online mode, nobody answers: nobody, and nothing cached.
+        cache.resolve_offline_users = false;
+        assert!(
+            super::legacy_mob_owner_uuid_with(&mut cache, "NobodyHere", |_| None).is_none()
+        );
+        assert!(cache.find_by_name("nobodyhere").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `[antidupe]` enabled but unable to run stops the start with the reason, where it used to
     /// log one line and run without anti-dupe; off stays off, and on says its mode and tracking.
     #[test]
