@@ -105,6 +105,36 @@ pub trait Tags {
             crate::world::phase::LoadAccess::Metadata,
         )
     }
+    /// Every bound item tag name in the current authoritative snapshot (`HolderLookup.listTagIds`,
+    /// `BuiltInRegistries.ITEM.getTags()`), including empty bound tags, sorted and without
+    /// duplicates. Does not intern new [`TagKey`] slots; call [`Tags::key`] only for tags whose
+    /// membership you want to query. Empty when no item tags are bound; `None` when authoritative
+    /// tags are unavailable.
+    fn item_tag_names(&self) -> Option<Vec<Identifier>> {
+        crate::world::phase::unprovided(
+            "Tags::item_tag_names",
+            "tags_item_tag_names",
+            crate::world::phase::LoadAccess::Metadata,
+        )
+    }
+    /// Every bound block tag name in the current authoritative snapshot, including empty bound
+    /// tags, without interning [`TagKey`] slots, as [`Tags::item_tag_names`].
+    fn block_tag_names(&self) -> Option<Vec<Identifier>> {
+        crate::world::phase::unprovided(
+            "Tags::block_tag_names",
+            "tags_block_tag_names",
+            crate::world::phase::LoadAccess::Metadata,
+        )
+    }
+    /// Every bound fluid tag name in the current authoritative snapshot, including empty bound
+    /// tags, without interning [`TagKey`] slots, as [`Tags::item_tag_names`].
+    fn fluid_tag_names(&self) -> Option<Vec<Identifier>> {
+        crate::world::phase::unprovided(
+            "Tags::fluid_tag_names",
+            "tags_fluid_tag_names",
+            crate::world::phase::LoadAccess::Metadata,
+        )
+    }
 }
 
 /// Resolve a tag name at the game boundary.

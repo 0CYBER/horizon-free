@@ -92,6 +92,28 @@ pub(super) fn fluid_tags(items: Option<&Items>, fluid: FluidKey) -> Option<Vec<T
     tags_holding(&items.fluid_tags, mod_api::__private::fluid_id(fluid)?)
 }
 
+/// Every bound tag name of `tags`, including empty tags, sorted by name, without interning
+/// `TagKey` slots. None, never a partial list, when any bound name is not a valid identifier.
+fn bound_tag_names(
+    tags: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+) -> Option<Vec<mod_api::Identifier>> {
+    let mut names: Vec<&str> = tags.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    names
+        .into_iter()
+        .map(|name| mod_api::Identifier::parse(name).ok())
+        .collect()
+}
+pub(super) fn item_tag_names(items: Option<&Items>) -> Option<Vec<mod_api::Identifier>> {
+    bound_tag_names(&items?.item_tags)
+}
+pub(super) fn block_tag_names(items: Option<&Items>) -> Option<Vec<mod_api::Identifier>> {
+    bound_tag_names(&items?.block_tags)
+}
+pub(super) fn fluid_tag_names(items: Option<&Items>) -> Option<Vec<mod_api::Identifier>> {
+    bound_tag_names(&items?.fluid_tags)
+}
+
 // A restricted host supplies the same authoritative item tables but cannot borrow Game.
 // Only that choice differs; key resolution, ordered reads and membership stay above.
 macro_rules! impl_tags {
@@ -130,6 +152,18 @@ macro_rules! impl_tags {
             fn fluid_tags(&self, fluid: mod_api::FluidKey) -> Option<Vec<mod_api::TagKey>> {
                 let $this = self;
                 $crate::game::native_tags::fluid_tags($items, fluid)
+            }
+            fn item_tag_names(&self) -> Option<Vec<mod_api::Identifier>> {
+                let $this = self;
+                $crate::game::native_tags::item_tag_names($items)
+            }
+            fn block_tag_names(&self) -> Option<Vec<mod_api::Identifier>> {
+                let $this = self;
+                $crate::game::native_tags::block_tag_names($items)
+            }
+            fn fluid_tag_names(&self) -> Option<Vec<mod_api::Identifier>> {
+                let $this = self;
+                $crate::game::native_tags::fluid_tag_names($items)
             }
         }
     };
@@ -334,5 +368,83 @@ mod tests {
         assert_eq!(items(Some(&table), missing), Some(vec![]));
         assert_eq!(is_in_tag(None, stone, tag), None);
         assert_eq!(items(None, tag), None);
+    }
+
+    #[test]
+    fn bound_tag_names_include_empty_tags_without_interning_keys() {
+        let is_interned = |target: &str| {
+            (0u32..)
+                .map_while(|slot| {
+                    horizon_mod_runtime::registry_keys::with_tag_name(slot, |name| {
+                        name.map(|n| n == target)
+                    })
+                })
+                .any(|matched| matched)
+        };
+        let populated = "test:bound_names_populated_no_intern";
+        let empty = "test:bound_names_empty_no_intern";
+        let empty_block = "test:bound_block_empty_no_intern";
+        let empty_fluid = "test:bound_fluid_empty_no_intern";
+        assert!(!is_interned(populated));
+        assert!(!is_interned(empty));
+        assert!(!is_interned(empty_block));
+        assert!(!is_interned(empty_fluid));
+
+        let mut table = Items::for_tests(
+            [
+                (populated.to_owned(), ["minecraft:stick".to_owned()].into()),
+                (empty.to_owned(), Default::default()),
+            ]
+            .into(),
+        );
+        table
+            .block_tags
+            .insert(empty_block.into(), Default::default());
+        table
+            .fluid_tags
+            .insert(empty_fluid.into(), Default::default());
+
+        struct TagView<'a>(Option<&'a Items>);
+        impl_tags!(TagView<'_>, view, view.0);
+
+        let id = |s: &str| mod_api::Identifier::parse(s).unwrap();
+        assert_eq!(
+            mod_api::Tags::item_tag_names(&TagView(Some(&table))),
+            Some(vec![id(empty), id(populated)])
+        );
+        assert_eq!(
+            mod_api::Tags::block_tag_names(&TagView(Some(&table))),
+            Some(vec![id(empty_block)])
+        );
+        assert_eq!(
+            mod_api::Tags::fluid_tag_names(&TagView(Some(&table))),
+            Some(vec![id(empty_fluid)])
+        );
+        assert_eq!(mod_api::Tags::item_tag_names(&TagView(None)), None);
+        assert_eq!(mod_api::Tags::block_tag_names(&TagView(None)), None);
+        assert_eq!(mod_api::Tags::fluid_tag_names(&TagView(None)), None);
+
+        assert!(
+            !is_interned(populated)
+                && !is_interned(empty)
+                && !is_interned(empty_block)
+                && !is_interned(empty_fluid),
+            "listing bound tag names must not intern TagKey slots"
+        );
+
+        table.item_tags.clear();
+        assert_eq!(
+            mod_api::Tags::item_tag_names(&TagView(Some(&table))),
+            Some(Vec::new())
+        );
+
+        table
+            .item_tags
+            .insert("Invalid Tag!".into(), Default::default());
+        assert_eq!(
+            mod_api::Tags::item_tag_names(&TagView(Some(&table))),
+            None,
+            "invalid tag identifier must not return a partial list"
+        );
     }
 }

@@ -15,6 +15,12 @@ fn server_hook_reaches_tags_through_its_host() {
         fn name(&self, tag: mod_api::TagKey) -> Option<mod_api::Identifier> {
             mod_api::__private::with_tag_name(tag, |name| mod_api::Identifier::parse(name?).ok())
         }
+        fn item_tag_names(&self) -> Option<Vec<mod_api::Identifier>> {
+            Some(vec![
+                mod_api::Identifier::parse("minecraft:empty_bound").unwrap(),
+                mod_api::Identifier::parse("minecraft:shovels").unwrap(),
+            ])
+        }
     }
     struct World;
     impl mod_api::Host for World {}
@@ -38,6 +44,11 @@ fn server_hook_reaches_tags_through_its_host() {
     })));
     let host: &dyn ServerHost = &guest::Guest;
     let shovels = mod_api::Identifier::parse("minecraft:shovels").unwrap();
+    let empty_bound = mod_api::Identifier::parse("minecraft:empty_bound").unwrap();
+    assert_eq!(
+        host.tags().item_tag_names(),
+        Some(vec![empty_bound, shovels.clone()])
+    );
     let key = host.tags().key(&shovels).expect("the host's tags answer");
     assert_eq!(host.tags().name(key), Some(shovels));
     guest::set_transport(None);
