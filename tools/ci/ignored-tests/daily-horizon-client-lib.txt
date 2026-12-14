@@ -473,6 +473,7 @@ horizon-client-lib multiplayer::tests::icon_arrows_join_and_move_servers lib dai
 horizon-client-lib net::tests::a_server_that_stops_answering_times_out lib daily network
 horizon-client-lib net::tests::direct_login_preserves_hostname_and_negotiates_brand lib daily network
 horizon-client-lib net::tests::lan_login_continues_after_authentication_failure lib daily slow
+horizon-client-lib parallel::tests::the_variable_does_not_override_a_setting_applied_first lib daily child-process
 horizon-client-lib pregen::tests::sweeps_every_chunk_of_the_area_once lib daily slow
 horizon-client-lib realms::client::tests::a_configuration_update_posts_the_vanilla_dto lib daily network
 horizon-client-lib realms::client::tests::a_distance_update_puts_its_value_into_the_path lib daily network
