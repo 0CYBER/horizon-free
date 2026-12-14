@@ -485,6 +485,22 @@ impl Game<'_> {
             .enchantments
             .has_component(stack, effect)
     }
+    /// `EnchantmentHelper.modifyDurabilityToRepairFromXp`, behind
+    /// `ItemResource::durability_to_repair_from_xp`, through the opaque backend. API
+    /// @API:item_components@.
+    pub(super) fn item_durability_to_repair_from_xp(
+        &mut self,
+        stack: &ItemStack,
+        points: u32,
+    ) -> u32 {
+        super::enchant_effects::repair_from_xp(
+            &world_stations!(self).enchantments,
+            Some(world_items!(self)),
+            stack,
+            points,
+            &mut self.world.random,
+        )
+    }
 }
 
 // Native mods use these helpers.
@@ -656,6 +672,29 @@ mod enchantment_conflict_tests {
             assert!(!game.enchantments_compatible("minecraft:sharpness", "minecraft:sharpness"));
             assert!(game.enchantments_compatible("minecraft:sharpness", "minecraft:unbreaking"));
             assert!(game.enchantments_compatible("minecraft:sharpness", "mod:unknown"));
+        });
+    }
+
+    /// `EnchantmentHelper.modifyDurabilityToRepairFromXp`: runs the stack's `repair_with_xp`
+    /// effects over the experience points, returning points unchanged when no effect applies.
+    #[test]
+    #[ignore = "daily"]
+    fn durability_to_repair_from_xp_runs_the_stacks_repair_with_xp_effects() {
+        with_game(|game| {
+            let mut expected_random = game.world.random.clone();
+
+            let mut mending = ItemStack::new("minecraft:diamond_pickaxe", 1);
+            mending.enchant("minecraft:mending", 1);
+            let mending = ItemResource::of(&test_snapshot(&mending));
+            assert_eq!(mending.durability_to_repair_from_xp(game, 7), 14);
+            assert_eq!(mending.durability_to_repair_from_xp(game, 0), 0);
+
+            let mut unbreaking = ItemStack::new("minecraft:diamond_pickaxe", 1);
+            unbreaking.enchant("minecraft:unbreaking", 3);
+            let unbreaking = ItemResource::of(&test_snapshot(&unbreaking));
+            assert_eq!(unbreaking.durability_to_repair_from_xp(game, 7), 7);
+
+            assert_eq!(game.world.random.next_long(), expected_random.next_long());
         });
     }
 }

@@ -1,0 +1,1 @@
+horizon-client game::native_components::enchantment_conflict_tests::durability_to_repair_from_xp_runs_the_stacks_repair_with_xp_effects lib daily resources

@@ -423,6 +423,12 @@ pub trait ItemsBackendMut {
         player: Option<PlayerRef>,
     ) -> Result<Option<ItemStack>, StackWriteError>;
     /// Side: server.
+    /// `EnchantmentHelper.modifyDurabilityToRepairFromXp`: durability points `stack`'s
+    /// `minecraft:repair_with_xp` enchantment effects repair for `points` of experience,
+    /// using the active server level's random source, floored at 0.
+    #[access(WorldOnly)]
+    fn item_durability_to_repair_from_xp(&mut self, stack: &ItemStack, points: u32) -> u32;
+    /// Side: server.
     /// Puts up to `amount` of `resource` into slot `slot` of those `at`'s side reaches, as a hopper
     /// would (`canPlaceItem`, the slot's limit, the same item and components), in transaction
     /// `tx`; what didn't fit.

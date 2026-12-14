@@ -1,0 +1,2 @@
+ids = ["handle:ItemResource::durability_to_repair_from_xp"]
+why = "Additive: ItemResource::durability_to_repair_from_xp(host, points) exposes EnchantmentHelper.modifyDurabilityToRepairFromXp on the server so mods can query how much durability a stack's minecraft:repair_with_xp enchantment effects repair for a given experience grant, using loaded enchantment definitions and the active level's random source."
