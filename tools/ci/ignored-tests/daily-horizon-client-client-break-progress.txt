@@ -1,0 +1,3 @@
+# The client_break_progress hook tests boot a client Game with prepared resources.
+horizon-client game::native_hooks::client_break_progress::tests::packet_block_destruction_reports_repeated_stages_and_removals_without_setter_reentry lib daily resources
+horizon-client game::native_hooks::client_break_progress::tests::local_remote_dig_reports_start_tick_stages_stop_and_finished_break lib daily resources

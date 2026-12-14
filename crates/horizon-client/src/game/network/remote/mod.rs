@@ -605,7 +605,7 @@ pub(super) struct Remote {
     /// while here the player is made at the first teleport.
     pub(super) logged_in: bool,
     status: String,
-    pub(super) entity_id: i32,
+    pub(in crate::game) entity_id: i32,
     local_entity_silent: bool,
     /// `Minecraft.cameraEntity` when the server put the view on another
     /// entity (ClientboundSetCameraPacket); None while it is the player.
@@ -680,7 +680,7 @@ pub(super) struct Remote {
     loaded_sent: bool,
     /// The dimension of the client level the mods heard made
     /// (`native_client_level_load`), to be told dropped once.
-    pub(super) heard_level: Option<String>,
+    pub(in crate::game) heard_level: Option<String>,
     /// `ClientPacketListener.levelLoadTracker`: the loading screen after a login
     /// or respawn, until the player's section is shown.
     pub(super) level_load: horizon_client::level_loading::LevelLoadTracker,
@@ -1492,10 +1492,10 @@ impl Game<'_> {
     }
 
     // mining.rs
-    pub(super) fn stop_remote_mining(&mut self) -> bool {
+    pub(in crate::game) fn stop_remote_mining(&mut self) -> bool {
         self.stop_remote_mining_body()
     }
-    fn remote_mining(&mut self, start: bool) -> bool {
+    pub(in crate::game) fn remote_mining(&mut self, start: bool) -> bool {
         self.remote_mining_body(start)
     }
     /// `MultiPlayerGameMode.destroyDelay`: ticks before the local player's next block

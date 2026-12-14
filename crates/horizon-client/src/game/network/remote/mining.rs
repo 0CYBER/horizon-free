@@ -27,6 +27,7 @@ impl Game<'_> {
             direction: 0,
             sequence: 0,
         }));
+        self.local_client_break_progress(pos, -1);
         self.reset_attack_strength();
         true
     }
@@ -173,6 +174,7 @@ impl Game<'_> {
                 per_tick: 0.0,
                 ticks: 0,
             });
+            self.local_client_break_progress(hit.pos, -1);
             return true;
         }
         let Some((pos, last_face, done)) = self.remote.as_ref().and_then(|r| r.destroying) else {
@@ -206,6 +208,7 @@ impl Game<'_> {
                 r.destroy_delay = 5;
             }
             self.mining = None;
+            self.local_client_break_progress(pos, -1);
         } else {
             if last_face != face {
                 self.send(S::PlayerAction(play::PlayerAction {
@@ -218,12 +221,15 @@ impl Game<'_> {
             if let Some(r) = self.remote.as_mut() {
                 r.destroying = Some((pos, face, done));
             }
-            self.mining = Some(Mining {
+            let mining = Mining {
                 pos,
                 progress: done,
                 per_tick: 0.0,
                 ticks,
-            });
+            };
+            let stage = mining.stage().map_or(-1, i32::from);
+            self.mining = Some(mining);
+            self.local_client_break_progress(pos, stage);
         }
         true
     }

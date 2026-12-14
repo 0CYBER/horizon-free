@@ -1,0 +1,2 @@
+ids = ["hook:client_break_progress", "type:ClientBreakProgressEvent"]
+why = "Client mods can observe block crack progress and removals on the client level for both server BlockDestruction packets and local digging (#22702). Listeners run only when subscribed; crack drawing and existing hooks are unchanged."

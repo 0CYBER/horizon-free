@@ -28,6 +28,11 @@ struct Hit { pos: [i32; 3], face: u8 }
 /// The held stack: `ItemStack.item`, which the debug-stick check reads.
 struct Stack { item: &'static str }
 struct Mining { pos: [i32; 3], progress: f32, per_tick: f32, ticks: u32 }
+impl Mining {
+    fn stage(&self) -> Option<u8> {
+        (self.progress > 0.0).then(|| ((self.progress * 10.0) as u8).min(9))
+    }
+}
 #[derive(Default)]
 struct Remote { destroy_delay: u32, destroying: Option<([i32; 3], u8, f32)>, destroying_item: String, is_destroying: bool }
 struct Ground { on_ground: bool }
@@ -78,7 +83,7 @@ struct Game {
     remote: Option<Remote>, mining: Option<Mining>, creative: bool,
     world: World, res: Resources, player: Option<Player>, audio: Audio,
     hit: Hit, sequence: i32, packets: Vec<play::PlayerAction>, restricted: bool,
-    veto: bool, border: Border,
+    veto: bool, border: Border, break_progress: Vec<([i32; 3], i32)>,
 }
 impl Game {
     fn main_hand_key(&self) -> String { String::new() }
@@ -94,6 +99,7 @@ impl Game {
             audio: Audio { played: Vec::new() },
             hit: Hit { pos: [0, 64, 0], face: 1 }, sequence: 0, packets: vec![],
             restricted: false, veto: false, border: Border { half: 1.0e6 },
+            break_progress: Vec::new(),
         }
     }
     fn pick(&self) -> Option<Hit> { Some(self.hit) }
@@ -122,6 +128,9 @@ impl Game {
     }
     // Tutorial.onDestroyBlock (tutorial.rs): the hints play no part in mining.
     fn tutorial_destroy<T>(&mut self, _: T, _: f32) {}
+    fn local_client_break_progress(&mut self, pos: [i32; 3], progress: i32) {
+        self.break_progress.push((pos, progress));
+    }
 METHOD
 }
 fn main() {
@@ -140,6 +149,7 @@ fn main() {
     assert!(game.stop_remote_mining());
     assert!(!game.stop_remote_mining());
     assert_eq!(game.packets.iter().map(|p| p.action).collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(game.break_progress, [([0, 64, 0], -1), ([0, 64, 0], -1)]);
 
     // Zero-hardness blocks and a tool fast enough to break in one tick.
     for (hardness, speed) in [(0.0, 1.0), (0.5, 15.0), (0.5, 30.0)] {
@@ -172,6 +182,10 @@ fn main() {
     assert_eq!(game.world.broken.len(), 1);
     assert_eq!(game.audio.played, ["hit"], "the client must not play the mining sound in the loop");
     assert_eq!(game.packets.iter().map(|p| p.action).collect::<Vec<_>>(), [0, 3]);
+    assert_eq!(
+        game.break_progress,
+        [([0, 64, 0], -1), ([0, 64, 0], 5), ([0, 64, 0], -1)]
+    );
     assert_eq!(game.remote.as_ref().unwrap().destroy_delay, 5);
     game.hit.pos[0] = 1;
     for _ in 0..5 {
@@ -245,6 +259,23 @@ fn main() {
         assert!(game.audio.played.is_empty());
         assert!(game.mining.is_none());
     }
+    // Repeated stages during a slow dig are each reported, followed by -1 on stop.
+    let mut game = Game::new(1.0, 1.0, false);
+    assert!(game.remote_mining(true));
+    assert!(game.remote_mining(false));
+    assert!(game.remote_mining(false));
+    assert!(game.remote_mining(false));
+    assert!(game.stop_remote_mining());
+    assert_eq!(
+        game.break_progress,
+        [
+            ([0, 64, 0], -1),
+            ([0, 64, 0], 0),
+            ([0, 64, 0], 0),
+            ([0, 64, 0], 1),
+            ([0, 64, 0], -1),
+        ]
+    );
 }
 '''.replace("METHOD", source[start:end].replace("pub(super) fn", "fn").replace("_body(", "("))
         with tempfile.TemporaryDirectory(prefix="remote-mining-") as directory:

@@ -294,6 +294,7 @@ impl Game<'_> {
             // ClientPacketListener.handleBlockDestruction: another player's crack.
             C::BlockDestruction(p) => {
                 self.destroy_block_progress(p.id, p.pos, i32::from(p.progress));
+                self.client_break_progress(p.id, p.pos, i32::from(p.progress));
             }
             C::SectionBlocksUpdate(p) => {
                 for (pos, state) in super::super::remote_chunks::section_blocks(&p) {
