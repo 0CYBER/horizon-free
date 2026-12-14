@@ -2644,6 +2644,28 @@ mod tests {
     }
 
     #[test]
+    fn a_cooldown_for_a_1_21_1_client_takes_its_item_id_or_is_omitted() {
+        let s = ClientSession::new(ServerVersion::V1_21_1);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        let send = |group: &str| {
+            let packet = play::Clientbound::Cooldown(play::Cooldown {
+                group: group.into(),
+                duration: 20,
+            });
+            s.clientbound(&packet.encode()).unwrap()
+        };
+        let sent = send("minecraft:ender_pearl").unwrap();
+        let mut r = Reader::new(&sent);
+        r.varint().unwrap(); // the packet id, in 1.21.1's numbering
+        assert_eq!(r.varint().unwrap(), 993);
+        assert_eq!(r.varint().unwrap(), 20);
+        assert_eq!(r.remaining(), 0);
+        // A group the client has no item for is omitted, not sent in the wrong layout.
+        assert!(send("minecraft:no_such_item").is_none());
+    }
+
+    #[test]
     fn a_1_20_2_client_gets_its_own_menu_ids_in_open_screen() {
         let s = ClientSession::new(ServerVersion::V1_20_2);
         s.reading.store(to_u8(State::Play), Ordering::Release);

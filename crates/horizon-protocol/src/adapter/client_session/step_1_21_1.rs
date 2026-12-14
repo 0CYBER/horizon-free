@@ -140,6 +140,7 @@ pub(super) fn clientbound(state: State, id: i32, payload: &[u8]) -> Result<Optio
         cb::PLAYER_POSITION => player_position(payload)?,
         cb::PLAYER_INFO_UPDATE => player_info(payload, false)?,
         cb::EXPLODE => explode(payload)?,
+
         _ => return Ok(None),
     }))
 }
@@ -700,6 +701,41 @@ mod tests {
             .unwrap()
             .expect("the writer changes it");
         assert_eq!(down, payload, "packet {id}");
+    }
+
+    #[test]
+    fn a_cooldown_group_takes_the_clients_item_id() {
+        let _ids =
+            super::super::ClientIds(super::super::CLIENT_IDS.replace(ServerVersion::V1_21_1.ids()));
+        let mut body = Writer::new();
+        play::Cooldown::write(
+            &play::Cooldown {
+                group: "minecraft:ender_pearl".into(),
+                duration: 20,
+            },
+            &mut body,
+        );
+        let down = cooldown(ServerVersion::V1_21_1, &body.data)
+            .unwrap()
+            .unwrap();
+        let mut want = Writer::new();
+        want.varint(993);
+        want.varint(20);
+        assert_eq!(down, want.data);
+        // A group the client has no item for is not sent.
+        let mut body = Writer::new();
+        play::Cooldown::write(
+            &play::Cooldown {
+                group: "minecraft:no_such_item".into(),
+                duration: 5,
+            },
+            &mut body,
+        );
+        assert!(
+            cooldown(ServerVersion::V1_21_1, &body.data)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
