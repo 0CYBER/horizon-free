@@ -1,0 +1,1 @@
+horizon-client game::remote::tests::client_menu_destroy_carried_only_clears_creative_cursor lib daily resources

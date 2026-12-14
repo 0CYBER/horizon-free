@@ -1,0 +1,2 @@
+ids = ["handle:MenuRef::destroy_carried"]
+why = "Client mods can discard the creative screen's locally owned carried cursor stack, matching its destroy slot without telling the server. Non-creative and server-owned menus are refused with None."

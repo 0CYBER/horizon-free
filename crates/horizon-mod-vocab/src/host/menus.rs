@@ -215,6 +215,17 @@ pub trait MenusClientBackendMut {
     /// opened. True means sent, not that the menu took it.
     #[access(WorldOnly)]
     fn menu_click_button(&mut self, menu: MenuRef, button: i32) -> bool;
+    /// Side: client.
+    /// Discard the carried (cursor) stack of the local player's open creative
+    /// inventory screen, as clicking its destroy slot does
+    /// (`CreativeModeInventoryScreen.slotClicked`): clears the locally owned
+    /// carried stack and resets drag/click state without telling the server.
+    /// Returns `Some(true)` when a non-empty carried stack was destroyed,
+    /// `Some(false)` when the creative cursor was already empty, and `None`
+    /// for stale, non-client, or non-creative menus (including server-owned
+    /// cursors on survival inventory and container menus).
+    #[access(WorldOnly)]
+    fn menu_destroy_carried(&mut self, menu: MenuRef) -> Option<bool>;
 }
 /// The handles' server writes of the `menus` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

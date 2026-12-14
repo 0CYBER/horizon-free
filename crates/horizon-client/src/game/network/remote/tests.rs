@@ -2269,6 +2269,99 @@ fn client_menu_close_and_button_click_reach_the_server() {
     });
 }
 
+/// `MenuRef::destroy_carried` clears only the creative screen's locally owned
+/// carried cursor stack and drag state without sending packets, refusing
+/// non-creative, server-owned, non-client and stale menus with `None`.
+#[test]
+#[ignore = "daily"]
+fn client_menu_destroy_carried_only_clears_creative_cursor() {
+    use super::super::{
+        Screen, execution_role::ExecutionRole, native_entity_refs::tests::with_game,
+    };
+    use horizon_client::items::ItemStack;
+    use horizon_core::nbt::Tag;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+
+    with_game(|game| {
+        let (mut reader, _writer) = connect_menu_test(game);
+        spawn_menu_test(game);
+        reader
+            .set_read_timeout(Some(std::time::Duration::from_millis(20)))
+            .unwrap();
+        let drain_packets = |reader: &mut horizon_protocol::connection::ConnReader| {
+            let mut count = 0usize;
+            while reader.recv().is_ok() {
+                count += 1;
+            }
+            count
+        };
+        let _ = drain_packets(&mut reader);
+
+        let inventory = game
+            .local_player()
+            .and_then(|player| game.player_container_menu(player))
+            .unwrap();
+
+        // Non-creative screens (Playing and survival Inventory) refuse without touching carried.
+        game.carried = Some(ItemStack::new("minecraft:stone", 16));
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(inventory.destroy_carried(game), None);
+        assert_eq!(game.carried.as_ref().map(|s| s.count), Some(16));
+
+        game.screen = Screen::Inventory;
+        assert_eq!(inventory.destroy_carried(game), None);
+        assert_eq!(game.carried.as_ref().map(|s| s.count), Some(16));
+
+        // Creative inventory screen: destroys local carried stack and resets drag state, no packets.
+        game.screen = Screen::Creative;
+        game.inv_drag = Some((0, vec![0]));
+        assert_eq!(inventory.destroy_carried(game), Some(true));
+        assert_eq!(inventory.carried(game), Some(None));
+        assert!(game.carried.is_none());
+        assert!(game.inv_drag.is_none());
+        assert_eq!(drain_packets(&mut reader), 0);
+
+        // Calling again when cursor is already empty returns Some(false) and sends nothing.
+        assert_eq!(inventory.destroy_carried(game), Some(false));
+        assert!(game.carried.is_none());
+        assert_eq!(drain_packets(&mut reader), 0);
+
+        // Non-client execution role refuses even while on the creative screen.
+        game.carried = Some(ItemStack::new("minecraft:dirt", 4));
+        game.options.execution_role = ExecutionRole::IntegratedServer;
+        assert_eq!(inventory.destroy_carried(game), None);
+        assert_eq!(game.carried.as_ref().map(|s| s.count), Some(4));
+        game.options.execution_role = ExecutionRole::Client;
+
+        // Server-owned container menu (and stale inventory handle) both refuse with None.
+        let loom = game
+            .remote
+            .as_ref()
+            .unwrap()
+            .builtin
+            .get("minecraft:menu")
+            .unwrap()
+            .id("minecraft:loom")
+            .unwrap();
+        game.handle_packet(C::OpenScreen(play::OpenScreen {
+            container: 5,
+            menu: loom,
+            title: Tag::String("Loom".into()),
+        }))
+        .unwrap();
+        let menu = game
+            .local_player()
+            .and_then(|player| game.player_container_menu(player))
+            .unwrap();
+        assert_eq!(game.screen, Screen::Inventory);
+        game.carried = Some(ItemStack::new("minecraft:diamond", 2));
+        assert_eq!(menu.destroy_carried(game), None);
+        assert_eq!(inventory.destroy_carried(game), None);
+        assert_eq!(game.carried.as_ref().map(|s| s.count), Some(2));
+        assert_eq!(drain_packets(&mut reader), 0);
+    });
+}
+
 /// `LocalPlayer.clientSideCloseContainer`: a server's container close takes down whatever
 /// screen is open (Paper's `closeInventory` sends window 0), each as its `removed` lets it
 /// go, and a dead player keeps the death screen.
