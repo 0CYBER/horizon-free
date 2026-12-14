@@ -105,6 +105,12 @@ impl Game<'_> {
     /// the dragon and its parts, hooks, players) answer None: their own
     /// passes and the player walk read the list for them.
     pub(in crate::game) fn blast_handle(&self, id: u32) -> Option<EntityHandle> {
+        // The resident table names the list and the join search finds the place, so a blast that lists
+        // thousands of entities does not scan the storages for each of them. The table's answer is one the scan
+        // below would give (ids are unique), and a table that cannot say falls through to it.
+        if let Some(handle) = self.indexed_walk_entity(id) {
+            return Some(handle);
+        }
         if let Some(i) = self.mobs.iter().position(|m| m.id == id) {
             return Some(EntityHandle::Mob(i));
         }

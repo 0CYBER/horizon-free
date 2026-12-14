@@ -64,7 +64,7 @@ impl Game<'_> {
     /// then decides). Only the list the table names is searched, and the id found there must be `id`. The table is
     /// only read (`EntityTable::peek_location`): a place that does not hold sends the caller to the walk and retires
     /// nothing, so a read through a mod's `EntityRef` changes no row of the table (the walk it replaces changed none).
-    pub(super) fn indexed_walk_entity(&self, id: u32) -> Option<EntityHandle> {
+    pub(in crate::game) fn indexed_walk_entity(&self, id: u32) -> Option<EntityHandle> {
         let at = self
             .resident_entities
             .table

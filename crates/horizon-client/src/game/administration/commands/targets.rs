@@ -1,9 +1,38 @@
 //! Target dispatch: the level, position and type a command's target names,
 //! by family. Moved out of `mod.rs` unchanged (arismoko/horizon#2791's discipline).
 use super::*;
+use horizon_client::join_seq::{JoinList, JoinSeq, Joined, residency::Kind};
 use horizon_client::mobs::Mob;
 
 impl Game<'_> {
+    /// Where the resident table files entity `id`, when it files it under `kind` in the level in place.
+    /// The table is only read (`EntityTable::peek_location`), as for a mod's `EntityRef` read.
+    fn indexed_join(&self, id: u32, kind: Kind) -> Option<JoinSeq> {
+        let at = self
+            .resident_entities
+            .table
+            .try_borrow_mut()
+            .ok()?
+            .peek_location(id)?;
+        (at.owner.kind == kind && at.owner.dimension == self.dim.key()).then_some(at.join)
+    }
+    /// `list.iter().find(|e| id_of(e) == id)`: through the table's row and the list's join search when the table
+    /// can say (`O(log n)`), else the scan. The entity found there must carry `id`, so a stale row never answers.
+    pub(in crate::game) fn find_listed<'a, T: Joined, const DIRECT: bool>(
+        &self,
+        list: &'a JoinList<T, DIRECT>,
+        kind: Kind,
+        id: u32,
+        id_of: impl Fn(&T) -> u32,
+    ) -> Option<&'a T> {
+        if let Some(join) = self.indexed_join(id, kind)
+            && let Some(i) = list.locate(join)
+            && id_of(&list[i]) == id
+        {
+            return Some(&list[i]);
+        }
+        list.iter().find(|e| id_of(e) == id)
+    }
     /// The level `t` is in (`Entity.level`): a server's players have their
     /// own, which need not be the one in place; everything else is in the
     /// level in place.
@@ -124,25 +153,16 @@ impl Game<'_> {
                 .mob_by_id(id)
                 .map(|m| [m.position.x, m.position.y, m.position.z]),
             Target::Item(id) => self
-                .dropped
-                .iter()
-                .find(|i| i.id == id)
+                .find_listed(&self.dropped, Kind::Item, id, |e| e.id)
                 .map(|i| [i.position.x, i.position.y, i.position.z]),
             Target::Orb(id) => self
-                .orbs
-                .iter()
-                .find(|o| o.id == id)
+                .find_listed(&self.orbs, Kind::Orb, id, |e| e.id)
                 .map(|o| [o.position.x, o.position.y, o.position.z]),
             Target::Projectile(id) => self
-                .creatures
-                .projectiles
-                .iter()
-                .find(|a| a.id == id)
+                .find_listed(&self.creatures.projectiles, Kind::Projectile, id, |e| e.id)
                 .map(|a| [a.position.x, a.position.y, a.position.z]),
             Target::Stand(id) => self
-                .armor_stands
-                .iter()
-                .find(|a| a.id == id)
+                .find_listed(&self.armor_stands, Kind::Stand, id, |e| e.id)
                 .map(|a| [a.position.x, a.position.y, a.position.z]),
             Target::Frame(id) => self.item_frames.iter().find(|f| f.id == id).map(|f| {
                 let (lo, hi) = f.bounds();
@@ -161,14 +181,10 @@ impl Game<'_> {
                 ]
             }),
             Target::Boat(id) => self
-                .boats
-                .iter()
-                .find(|b| b.id == id)
+                .find_listed(&self.boats, Kind::Boat, id, |e| e.id)
                 .map(|b| [b.position.x, b.position.y, b.position.z]),
             Target::Cart(id) => self
-                .carts
-                .iter()
-                .find(|c| c.id == id)
+                .find_listed(&self.carts, Kind::Cart, id, |e| e.id)
                 .map(|c| [c.position.x, c.position.y, c.position.z]),
             Target::Other(id) => self
                 .others
@@ -195,19 +211,13 @@ impl Game<'_> {
                 [p.x, p.y, p.z]
             }),
             Target::Tnt(id) => self
-                .tnts
-                .iter()
-                .find(|t| t.id == id)
+                .find_listed(&self.tnts, Kind::Tnt, id, |e| e.id)
                 .map(|t| [t.position.x, t.position.y, t.position.z]),
             Target::Falling(id) => self
-                .falling
-                .iter()
-                .find(|f| f.id == id)
+                .find_listed(&self.falling, Kind::Falling, id, |e| e.id)
                 .map(|f| [f.position.x, f.position.y, f.position.z]),
             Target::Rocket(id) => self
-                .rockets
-                .iter()
-                .find(|r| r.id == id)
+                .find_listed(&self.rockets, Kind::Rocket, id, |e| e.id)
                 .map(|r| [r.position.x, r.position.y, r.position.z]),
             Target::Cloud(id) => self.breath_clouds.iter().find(|c| c.id == id).map(|c| c.at),
             Target::Hook(id) => self.fishing_hook_by_id(id).map(|(h, _)| {
@@ -215,9 +225,7 @@ impl Game<'_> {
                 [p.x, p.y, p.z]
             }),
             Target::Trident(id) => self
-                .tridents
-                .iter()
-                .find(|t| t.id == id)
+                .find_listed(&self.tridents, Kind::Trident, id, |e| e.id)
                 .map(|t| [t.position.x, t.position.y, t.position.z]),
             Target::Fangs(id) => self.fangs.list.iter().find(|f| f.id == id).map(|f| f.pos),
             Target::Spawner(id) => self
