@@ -195,6 +195,42 @@ pub fn valid_vibration(listens: bool, event: &str, ctx: &Context) -> bool {
     // stack's dampensVibrations flag (including after Entity.kill removes it).
     !ctx.dampens && !ctx.dampening_state
 }
+/// The context a sensor relays a vibration it `heard` with
+/// (`SculkSensorBlock.activate`: `tryResonateVibration`'s resonance and
+/// `SCULK_SENSOR_TENDRILS_CLICKING`), `GameEvent.Context.of(sourceEntity)`:
+/// `ctx`, made for `heard.source`, is still that entity. It keeps the saved
+/// UUID it was heard with, which names a served player after their turn
+/// (`VibrationInfo.uuid`), and a projectile keeps its owner, which the next
+/// listener's `VibrationInfo` takes from it again (`getProjectileOwner`).
+/// `owner_is_player`: `tryGetPlayer` finds a player through that owner.
+pub fn relayed_context(mut ctx: Context, heard: &Info, owner_is_player: bool) -> Context {
+    ctx.source_uuid = heard.source_uuid.or(ctx.source_uuid);
+    ctx.owner = heard.owner.or(ctx.owner);
+    ctx.owner_uuid = heard.owner_uuid.or(ctx.owner_uuid);
+    ctx.player |= owner_is_player;
+    ctx
+}
+/// The context `Projectile.onHit` posts `PROJECTILE_LAND` with,
+/// `GameEvent.Context.of(projectile)`: the projectile `id` (0: not tracked,
+/// no entity to name) and its `owner`. `thrower` is the UUID of the served
+/// player who threw it (`Projectile.getOwner`), which
+/// `VibrationInfo.projectileOwnerUuid` takes: it lands outside their turn, or
+/// in the turn of the player it hit, where the player is someone else.
+/// `owner_is_player`: `tryGetPlayer` finds a player through that owner.
+pub fn projectile_land_context(
+    id: u32,
+    owner: Option<Who>,
+    thrower: Option<[i32; 4]>,
+    owner_is_player: bool,
+) -> Context {
+    Context {
+        source: (id != 0).then_some(EventSource::Entity(id)),
+        owner,
+        owner_uuid: thrower,
+        player: owner_is_player,
+        ..Context::default()
+    }
+}
 
 impl Selector {
     pub fn add_candidate(&mut self, new: Info, tick: i64) {
@@ -646,6 +682,48 @@ impl WardenSpawnTracker {
     }
 }
 
+/// A player of the level a shrieker warns from (`WardenSpawnTracker.tryWarn`):
+/// what `getNearbyPlayers` asks of them, and their own tracker.
+#[derive(Clone, Copy, Debug)]
+pub struct WarnedPlayer {
+    /// Where their feet are (`player.position()`).
+    pub position: [f64; 3],
+    pub spectator: bool,
+    pub alive: bool,
+    /// The player who set the shrieker off: warned wherever they are.
+    pub trigger: bool,
+    pub tracker: WardenSpawnTracker,
+}
+
+/// `WardenSpawnTracker.tryWarn(level, pos, triggerPlayer)` over the level's
+/// players: the living non-spectators closer than 16 blocks to `origin`, the
+/// shrieker's centre (`getNearbyPlayers`), and the trigger take the highest of
+/// their trackers, raised once ([`WardenSpawnTracker::try_warn`]). Everyone
+/// else keeps their own. The new warning level, or None (nothing changed)
+/// when a warden is near or one of them is cooling down.
+pub fn try_warn_nearby(
+    origin: [f64; 3],
+    players: &mut [WarnedPlayer],
+    warden_nearby: bool,
+) -> Option<i32> {
+    // `PLAYER_SEARCH_RADIUS`, through `Vec3.closerThan`: strictly closer.
+    const RADIUS: f64 = 16.0;
+    let near = |p: &WarnedPlayer| {
+        let d: f64 = (0..3).map(|i| (p.position[i] - origin[i]).powi(2)).sum();
+        !p.spectator && p.alive && d < RADIUS * RADIUS
+    };
+    let warned: Vec<usize> = (0..players.len())
+        .filter(|&i| players[i].trigger || near(&players[i]))
+        .collect();
+    let mut trackers: Vec<WardenSpawnTracker> =
+        warned.iter().map(|&i| players[i].tracker).collect();
+    let level = WardenSpawnTracker::try_warn(&mut trackers, warden_nearby)?;
+    for (&i, tracker) in warned.iter().zip(trackers) {
+        players[i].tracker = tracker;
+    }
+    Some(level)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,6 +1010,79 @@ mod tests {
         ));
     }
 
+    /// A sensor relays with `Context.of(sourceEntity)`, the entity it heard: the
+    /// click a served player's step sets off after their turn still names them
+    /// (the UUID that picks whose warden tracker a shrieker warns), and the
+    /// click of a player's arrow landing keeps its owner, so a shrieker hears
+    /// it (`tryGetPlayer`) and a warden blames the owner.
+    #[test]
+    fn a_relayed_vibration_keeps_the_source_it_was_heard_from() {
+        let guest = [0, 0, 0, 12];
+        let step = Info {
+            source: Some(Who::Player.into()),
+            source_uuid: Some(guest),
+            ..info("minecraft:step", 3.0)
+        };
+        // Made on the server's block tick, where the player names no one.
+        let on_tick = Context {
+            source: Some(Who::Player.into()),
+            living: true,
+            player: true,
+            ..Context::default()
+        };
+        let click = relayed_context(on_tick, &step, false);
+        assert_eq!(click.source_uuid, Some(guest));
+        assert_eq!(click.source, Some(Who::Player.into()));
+        assert!(click.player);
+        let landed = Info {
+            source: Some(EventSource::Entity(40)),
+            owner: Some(Who::Player),
+            owner_uuid: Some(guest),
+            ..info("minecraft:projectile_land", 3.0)
+        };
+        let arrow = Context {
+            source: Some(EventSource::Entity(40)),
+            ..Context::default()
+        };
+        let click = relayed_context(arrow, &landed, true);
+        assert_eq!(
+            (click.owner, click.owner_uuid),
+            (Some(Who::Player), Some(guest))
+        );
+        assert!(click.player);
+    }
+
+    /// A served player's trident lands outside their turn, and a projectile
+    /// that hits another served player lands in that one's turn, where the
+    /// player is someone else: the landing names who threw it by their UUID
+    /// (`VibrationInfo.projectileOwnerUuid`), and so does the click a sensor
+    /// relays from it on its tick, by which the shrieker it sets off picks
+    /// whose warden spawn tracker to warn.
+    #[test]
+    fn a_projectile_landing_names_the_player_who_threw_it() {
+        let thrower = [0, 0, 0, 12];
+        let landed = projectile_land_context(40, Some(Who::Player), Some(thrower), true);
+        assert_eq!(landed.source, Some(EventSource::Entity(40)));
+        assert_eq!(
+            (landed.owner, landed.owner_uuid),
+            (Some(Who::Player), Some(thrower))
+        );
+        // What the sensor hears (`sculk_listen`), and the click it relays.
+        let heard = Info {
+            source: landed.source,
+            owner: landed.owner,
+            source_uuid: landed.source_uuid,
+            owner_uuid: landed.owner_uuid,
+            ..info("minecraft:projectile_land", 3.0)
+        };
+        let trident = Context {
+            source: landed.source,
+            ..Context::default()
+        };
+        let click = relayed_context(trident, &heard, landed.player);
+        assert_eq!((click.owner_uuid, click.player), (Some(thrower), true));
+    }
+
     #[test]
     fn resonance_pitch_follows_the_tone_map() {
         assert!((resonance_pitch(0) - 0.5).abs() < 1e-6);
@@ -977,6 +1128,76 @@ mod tests {
         assert_eq!(trackers[0].cooldown_ticks, 200);
         // Everyone is cooling down now.
         assert_eq!(WardenSpawnTracker::try_warn(&mut trackers, false), None);
+    }
+
+    /// Each served player has a tracker of their own (`ServerPlayer.wardenSpawnTracker`):
+    /// a shriek near A raises A and whoever stands within 16 blocks, never a player
+    /// across the map, a spectator or the dead, whose level and cooldown stay theirs.
+    #[test]
+    fn a_shriek_warns_only_the_players_near_it() {
+        let level = |warning_level: i32| WardenSpawnTracker {
+            warning_level,
+            ..Default::default()
+        };
+        let player = |position: [f64; 3], tracker: WardenSpawnTracker| WarnedPlayer {
+            position,
+            spectator: false,
+            alive: true,
+            trigger: false,
+            tracker,
+        };
+        let origin = [0.5, 64.5, 0.5];
+        let mut players = [
+            // A set it off, two blocks away.
+            WarnedPlayer {
+                trigger: true,
+                ..player([2.5, 64.0, 0.5], level(1))
+            },
+            // B is a hundred blocks away, at a higher level.
+            player([100.5, 64.0, 0.5], level(3)),
+            // C stands just inside 16 blocks, D on it (closerThan is strict).
+            player([16.4, 64.5, 0.5], level(2)),
+            player([16.5, 64.5, 0.5], level(0)),
+            // A spectator and a dead player beside the shrieker are no one's.
+            WarnedPlayer {
+                spectator: true,
+                ..player([1.5, 64.0, 0.5], level(4))
+            },
+            WarnedPlayer {
+                alive: false,
+                ..player([1.5, 64.0, 0.5], level(4))
+            },
+        ];
+        // The highest near the shrieker is C's 2: A and C both go to 3.
+        assert_eq!(try_warn_nearby(origin, &mut players, false), Some(3));
+        let raised = WardenSpawnTracker {
+            ticks_since_last_warning: 0,
+            warning_level: 3,
+            cooldown_ticks: 200,
+        };
+        assert_eq!(players[0].tracker, raised);
+        assert_eq!(players[2].tracker, raised);
+        assert_eq!(players[1].tracker, level(3), "B is far away");
+        assert_eq!(players[3].tracker, level(0));
+        assert_eq!(players[4].tracker, level(4));
+        assert_eq!(players[5].tracker, level(4));
+        // B's next shriek, far from A and C, is not held by their cooldown.
+        players[1].trigger = true;
+        players[0].trigger = false;
+        assert_eq!(
+            try_warn_nearby([100.5, 64.5, 0.5], &mut players, false),
+            Some(4)
+        );
+        assert_eq!(players[0].tracker, raised);
+        // The trigger counts wherever it stands: A cooling down holds A's own shriek
+        // from across the map.
+        players[1].trigger = false;
+        players[0].trigger = true;
+        assert_eq!(
+            try_warn_nearby([100.5, 64.5, 0.5], &mut players, false),
+            None
+        );
+        assert_eq!(players[1].tracker.warning_level, 4);
     }
 
     #[test]

@@ -6139,8 +6139,9 @@ impl Game<'_> {
             return Ok(());
         }
         let atp = [at.x, at.y, at.z];
-        // Projectile.onHit: the landing is heard.
-        self.projectile_landed_event(p.id, p.owner, atp);
+        // Projectile.onHit: the landing is heard, as the shooter's, even in
+        // the turn of the player it hit.
+        self.projectile_landed_by(p.id, p.owner, p.guest, atp);
         // Both fireballs keep the `fireball` damage kind (a small one is
         // refused by a ghast's fire immunity, a large one's direct hit from
         // a player reflects: the arms below mark it via `damage_projectile`).

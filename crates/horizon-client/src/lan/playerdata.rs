@@ -66,11 +66,13 @@ const RETAINED_INPUTS: &str = "horizon:retained_inputs";
 /// (`guest.saved`), so a save keeps it rather than the older one loaded with
 /// the file (the LAN owner's tracker lives in `Game`, `save_warden_tracker`).
 /// Other saved keys are left as they are; no tracker (not loaded yet) changes
-/// nothing.
+/// nothing. The guest's own tracker (`Guest::warden`, which `store` writes)
+/// is set to the same, so the two agree.
 pub fn with_warden(guest: &mut Guest, tracker: Option<Tag>) -> &mut Guest {
     let Some(tracker) = tracker else {
         return guest;
     };
+    guest.warden = crate::sculk::WardenSpawnTracker::from_nbt(&tracker);
     let saved = guest
         .saved
         .get_or_insert_with(|| Tag::Compound(Default::default()));
@@ -343,6 +345,12 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
         .map(|s| [s[0] + 0.5, s[1], s[2] + 0.5]);
     guest.respawn_elsewhere = level.respawn_elsewhere.clone();
     guest.saved = level.player_extra.clone();
+    // ServerPlayer.readAdditionalSaveData: the saved tracker, else a new one.
+    guest.warden = guest
+        .saved
+        .as_ref()
+        .and_then(|tag| tag.get(WARDEN_TRACKER_KEY))
+        .map_or_else(Default::default, crate::sculk::WardenSpawnTracker::from_nbt);
     guest.carried = level
         .player_extra
         .as_ref()
@@ -880,6 +888,8 @@ fn store_with_attachments(
     let extra = level
         .player_extra
         .get_or_insert_with(|| Tag::Compound(Default::default()));
+    // ServerPlayer.addAdditionalSaveData: the player's own tracker, always.
+    put(extra, WARDEN_TRACKER_KEY, guest.warden.to_nbt());
     if let Tag::Compound(map) = extra {
         if guest.retained_cursor
             && let Some(stack) = &guest.carried

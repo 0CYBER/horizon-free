@@ -133,6 +133,42 @@ fn a_stored_warden_tracker_replaces_the_loaded_one() {
     assert!(matches!(saved.get("unrelated_key"), Some(Tag::Int(9))));
 }
 
+/// A guest's own tracker (`Guest::warden`): `store` writes it over the loaded
+/// one and `apply` reads it back as theirs, instead of the file's older one.
+#[test]
+fn a_guests_own_warden_tracker_round_trips() {
+    let mut g = guest();
+    g.saved = Some(Tag::compound(vec![
+        (
+            "warden_spawn_tracker",
+            Tag::compound(vec![
+                ("warning_level", Tag::Int(2)),
+                ("cooldown_ticks", Tag::Int(77)),
+                ("ticks_since_last_warning", Tag::Int(5)),
+            ]),
+        ),
+        ("unrelated_key", Tag::Int(9)),
+    ]));
+    let tracker = crate::sculk::WardenSpawnTracker {
+        ticks_since_last_warning: 0,
+        warning_level: 3,
+        cooldown_ticks: 200,
+    };
+    g.warden = tracker;
+    let (tag, _) = round_trip(&g);
+    let mut back = guest();
+    let mut level = Level::default();
+    level.read_player(&tag);
+    level.player_extra = Some(tag);
+    apply(&mut back, &level, &Default::default());
+    assert_eq!(back.warden, tracker);
+    let saved = back.saved.as_ref().unwrap();
+    let read =
+        crate::sculk::WardenSpawnTracker::from_nbt(saved.get("warden_spawn_tracker").unwrap());
+    assert_eq!(read, tracker);
+    assert!(matches!(saved.get("unrelated_key"), Some(Tag::Int(9))));
+}
+
 #[test]
 fn a_new_player_faces_the_world_spawn_angle() {
     let mut g = guest();
