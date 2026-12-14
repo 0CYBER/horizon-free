@@ -124,22 +124,32 @@ fn ticket_hash(x: i32, z: i32) -> u64 {
 /// The chunks decorated around a player at `center`, in vanilla's order.
 pub fn vanilla_order(center: (i32, i32), radius: i32) -> Vec<(i32, i32)> {
     use std::cmp::Reverse;
-    let mut tickets: Vec<(i32, i32)> = (-radius..=radius)
+    // A fastutil open hash set iterates its slots from the last to the first;
+    // equal keys keep the x-outer, z-inner order a stable sort gives them,
+    // through the position in the key rather than a stable sort. The hash is
+    // read once per ticket, not once per comparison.
+    let mut tickets: Vec<((i32, Reverse<u64>, u32), (i32, i32))> = (-radius..=radius)
         .flat_map(|dx| (-radius..=radius).map(move |dz| (center.0 + dx, center.1 + dz)))
+        .enumerate()
+        .map(|(i, (x, z))| {
+            (
+                (
+                    (x - center.0).abs().max((z - center.1).abs()),
+                    Reverse(ticket_hash(x, z) & (TICKET_SET_CAPACITY - 1)),
+                    i as u32,
+                ),
+                (x, z),
+            )
+        })
         .collect();
-    // A fastutil open hash set iterates its slots from the last to the first.
-    tickets.sort_by_key(|&(x, z)| {
-        (
-            (x - center.0).abs().max((z - center.1).abs()),
-            Reverse(ticket_hash(x, z) & (TICKET_SET_CAPACITY - 1)),
-        )
-    });
+    tickets.sort_unstable_by_key(|&(key, _)| key);
+    let tickets: VecDeque<(i32, i32)> = tickets.into_iter().map(|(_, t)| t).collect();
     // Every chunk this touches lies within `half` of the centre: tickets
     // reach `LIGHT_LEVEL - TICKET_LEVEL` further, and FULL tasks decorate
     // one more ring.
     let half = radius.max(0) + LIGHT_LEVEL - TICKET_LEVEL + 1;
     ticket_order(
-        tickets.into(),
+        tickets,
         TICKETS_IN_FLIGHT,
         (center.0 - half, center.1 - half),
         (2 * half + 1) as usize,
@@ -155,50 +165,67 @@ fn ticket_order(
     origin: (i32, i32),
     side: usize,
 ) -> Vec<(i32, i32)> {
-    use std::cmp::Reverse;
-    use std::collections::BinaryHeap;
-    let reach = LIGHT_LEVEL - TICKET_LEVEL;
+    const REACH: i32 = LIGHT_LEVEL - TICKET_LEVEL;
+    const DIAM: usize = (2 * REACH + 1) as usize;
     let cell = |(x, z): (i32, i32)| ((x - origin.0) as usize) * side + (z - origin.1) as usize;
     let mut active: Vec<(i32, i32)> = Vec::new();
     // Queued task per chunk (level, sequence), `NONE` when there is none;
-    // stale heap entries are skipped.
+    // stale entries are skipped.
     const NONE: (i32, u64) = (i32::MAX, 0);
     let mut queued = vec![NONE; side * side];
-    let mut heap = BinaryHeap::new();
+    // A task's level is `TICKET_LEVEL` to `LIGHT_LEVEL`: one FIFO queue per
+    // level pops in the `(level, sequence)` order a heap gave, without its log.
+    let mut queues: Vec<VecDeque<(i32, i32, u64)>> = (TICKET_LEVEL..=LIGHT_LEVEL)
+        .map(|_| VecDeque::new())
+        .collect();
     let mut sequence = 0u64;
     let mut full = vec![false; side * side];
     let mut seen = vec![false; side * side];
     let mut order = Vec::new();
     // Each ticket lowers the levels around it to 31 + its Chebyshev distance.
     let mut levels = vec![i32::MAX; side * side];
+    // The level of each cell of the 7x7 around a ticket: the same walk for
+    // every ticket, so no `abs`, `max` or cell arithmetic per visited block.
+    let own: [[i32; DIAM]; DIAM] = std::array::from_fn(|dx| {
+        std::array::from_fn(|dz| {
+            TICKET_LEVEL + (dx as i32 - REACH).abs().max((dz as i32 - REACH).abs())
+        })
+    });
     let mut add = |ticket: (i32, i32),
                    active: &mut Vec<(i32, i32)>,
                    queued: &mut [(i32, u64)],
-                   heap: &mut BinaryHeap<Reverse<(i32, u64, (i32, i32))>>,
+                   queues: &mut [VecDeque<(i32, i32, u64)>],
                    full: &[bool]| {
         active.push(ticket);
-        for x in ticket.0 - reach..=ticket.0 + reach {
-            for z in ticket.1 - reach..=ticket.1 + reach {
-                let own = TICKET_LEVEL + (x - ticket.0).abs().max((z - ticket.1).abs());
-                let i = cell((x, z));
-                levels[i] = levels[i].min(own);
-                let l = levels[i];
-                if full[i] {
+        for dx in -REACH..=REACH {
+            let x = ticket.0 + dx;
+            let base = cell((x, ticket.1 - REACH));
+            for dz in -REACH..=REACH {
+                let i = base + (dz + REACH) as usize;
+                let own = own[(dx + REACH) as usize][(dz + REACH) as usize];
+                // A level that did not go down queues nothing: the cell is
+                // already queued at it, or already handled it.
+                if own >= levels[i] {
                     continue;
                 }
-                if l < queued[i].0 {
-                    sequence += 1;
-                    queued[i] = (l, sequence);
-                    heap.push(Reverse((l, sequence, (x, z))));
+                levels[i] = own;
+                if full[i] || own >= queued[i].0 {
+                    continue;
                 }
+                sequence += 1;
+                queued[i] = (own, sequence);
+                queues[(own - TICKET_LEVEL) as usize].push_back((x, ticket.1 + dz, sequence));
             }
         }
     };
     while active.len() < in_flight {
         let Some(t) = tickets.pop_front() else { break };
-        add(t, &mut active, &mut queued, &mut heap, &full);
+        add(t, &mut active, &mut queued, &mut queues, &full);
     }
-    while let Some(Reverse((l, s, chunk))) = heap.pop() {
+    while let Some(bucket) = (0..queues.len()).find(|&b| !queues[b].is_empty()) {
+        let (x, z, s) = queues[bucket].pop_front().expect("the bucket is not empty");
+        let l = TICKET_LEVEL + bucket as i32;
+        let chunk = (x, z);
         let i = cell(chunk);
         if queued[i] != (l, s) {
             continue;
@@ -220,7 +247,7 @@ fn ticket_order(
         active.retain(|t| !(-2..=2).all(|dx| (-2..=2).all(|dz| full[cell((t.0 + dx, t.1 + dz))])));
         while active.len() < in_flight {
             let Some(t) = tickets.pop_front() else { break };
-            add(t, &mut active, &mut queued, &mut heap, &full);
+            add(t, &mut active, &mut queued, &mut queues, &full);
         }
     }
     order
