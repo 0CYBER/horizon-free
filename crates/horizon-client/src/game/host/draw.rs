@@ -276,10 +276,26 @@ impl DrawContext for GameDrawContext<'_, '_> {
         active: bool,
         highlighted: bool,
     ) -> Result<(), mod_api::text::TextFormError> {
+        self.widget_button_with_sprites(rect, label, active, highlighted, None)
+    }
+    fn widget_button_with_sprites(
+        &mut self,
+        rect: [f32; 4],
+        label: &Text,
+        active: bool,
+        highlighted: bool,
+        sprites: Option<&ButtonSprites>,
+    ) -> Result<(), mod_api::text::TextFormError> {
         let label = label.try_into_engine(&())?;
         let rect = self.translated_rect(rect);
-        self.game
-            .native_widget_button(&mut *self.surface, rect, &label, active, highlighted);
+        self.game.native_widget_button(
+            &mut *self.surface,
+            rect,
+            &label,
+            active,
+            highlighted,
+            sprites,
+        );
         Ok(())
     }
     fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {

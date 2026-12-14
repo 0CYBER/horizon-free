@@ -7,7 +7,7 @@
 //! [`Outcome::handled`](crate::client::widgets::Outcome::handled) the input.
 //!
 //! They behave as vanilla's `Button` and `EditBox` do: the game draws them with its own sprites,
-//! label and caret (`DrawContext::widget_button`, `DrawContext::widget_text_field`), so they get
+//! label and caret (`DrawContext::widget_button_with_sprites`, `DrawContext::widget_text_field`), so they get
 //! its narration and controller support, and a text field edits with the same core as the
 //! game's own ([`TextEdit`](crate::TextEdit)). Widget state and editing logic live in the mod.
 //! Only native builds connect the text fields' Copy, Cut and Paste shortcuts to the system clipboard.
@@ -75,7 +75,44 @@ impl Outcome {
     }
 }
 
-/// A push button (`Button`): a label on the game's `widget/button` sprite.
+/// Custom GUI atlas sprites for a [`Button`], plus an optional label-only offset.
+///
+/// Any omitted or unresolved state sprite falls back to `normal`, and if `normal` is also missing
+/// from the GUI atlas the button falls back to the vanilla nine-slice sprite for its current state.
+/// Custom sprites stretch across the button rectangle as a single quad, ignoring any nine-slice
+/// metadata on the atlas entry.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct ButtonSprites {
+    /// Sprite drawn when the button is active and neither hovered nor focused, and fallback when
+    /// `highlighted` or `disabled` is unset or unknown in the GUI atlas.
+    pub normal: String,
+    /// Sprite drawn when the button is active and hovered or focused; `None` falls back to
+    /// `normal`.
+    pub highlighted: Option<String>,
+    /// Sprite drawn when the button is inactive; `None` falls back to `normal`.
+    pub disabled: Option<String>,
+    /// Label-only offset `[dx, dy]` in GUI pixels. Moves only the drawn label, not the button
+    /// rectangle, hitbox, or overflow clip. Ignored if either coordinate is non-finite.
+    pub label_offset: [f32; 2],
+}
+
+impl ButtonSprites {
+    /// Custom button art with `normal` as its sprite, no per-state overrides, and zero label
+    /// offset.
+    pub fn new(normal: impl Into<String>) -> Self {
+        Self {
+            normal: normal.into(),
+            highlighted: None,
+            disabled: None,
+            label_offset: [0.0, 0.0],
+        }
+    }
+}
+
+/// A push button (`Button`): a label on the game's `widget/button` sprite, or custom GUI atlas
+/// sprites when [`Button::sprites`] is set.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
@@ -86,15 +123,19 @@ pub struct Button {
     pub label: Text,
     /// An inactive button is greyed out, takes no press and is skipped by Tab.
     pub active: bool,
+    /// Optional custom GUI atlas sprites and label offset; `None` draws the vanilla nine-slice
+    /// button art.
+    pub sprites: Option<ButtonSprites>,
 }
 
 impl Button {
-    /// An active button.
+    /// An active button with vanilla `widget/button` art.
     pub fn new(rect: [f32; 4], label: Text) -> Self {
         Self {
             rect,
             label,
             active: true,
+            sprites: None,
         }
     }
 }
@@ -403,7 +444,13 @@ impl Widgets {
             match widget {
                 Widget::Button(button) => {
                     let highlighted = button.active && (focused || over(button.rect, mouse));
-                    draw.widget_button(button.rect, &button.label, button.active, highlighted)?;
+                    draw.widget_button_with_sprites(
+                        button.rect,
+                        &button.label,
+                        button.active,
+                        highlighted,
+                        button.sprites.as_ref(),
+                    )?;
                 }
                 Widget::TextField(field) => {
                     let layout = draw.widget_text_field(&field.view(focused, now));

@@ -526,13 +526,44 @@ pub fn scrolling_text_around_at(
     now_ms: i64,
     color: u32,
 ) {
+    scrolling_text_around_offset_at(
+        batch,
+        atlas,
+        text,
+        center_x,
+        left,
+        right,
+        top,
+        bottom,
+        y,
+        [0.0, 0.0],
+        now_ms,
+        color,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scrolling_text_around_offset_at(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    text: &Text,
+    center_x: f32,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    y: f32,
+    [dx, dy]: [f32; 2],
+    now_ms: i64,
+    color: u32,
+) {
     let text = text.resolved();
     let width = atlas.font.width_text(&text);
     let room = right - left;
     if width <= room {
         let half = (width / 2.0).floor();
         let text_x = center_x.max(left + half).min(right - half);
-        batch.text_styled(atlas, &text, text_x - half, y, color, true);
+        batch.text_styled(atlas, &text, text_x - half + dx, y + dy, color, true);
         return;
     }
     // Scissored to the widget: what does not fit is read as the label
@@ -541,8 +572,8 @@ pub fn scrolling_text_around_at(
     batch.text_styled(
         atlas,
         &text,
-        scrolled_left(left, width - room, now_ms),
-        y,
+        scrolled_left(left, width - room, now_ms) + dx,
+        y + dy,
         color,
         true,
     );
@@ -607,6 +638,20 @@ pub fn menu_tab_label(
     );
 }
 
+/// Custom GUI atlas sprites and label-only offset for [`button_with_sprites`].
+#[derive(Clone, Copy, Debug)]
+pub struct CustomButtonSprites<'a> {
+    /// Sprite drawn when active and neither hovered nor focused, and fallback when a state
+    /// override is absent or unknown in the GUI atlas.
+    pub normal: &'a str,
+    /// Optional override when active and hovered or focused.
+    pub highlighted: Option<&'a str>,
+    /// Optional override when inactive.
+    pub disabled: Option<&'a str>,
+    /// Label-only offset `[dx, dy]` in GUI pixels; ignored if either coordinate is non-finite.
+    pub label_offset: [f32; 2],
+}
+
 /// Button (AbstractButton): nine-slice sprite plus the centred label.
 pub fn button(
     batch: &mut HudBatch,
@@ -622,6 +667,33 @@ pub fn button(
     button_as(batch, atlas, x, y, w, h, label, active, hover, |rect| {
         crate::widgets::Narratable::button(label.plain(), rect, active)
     });
+}
+
+/// Button with optional custom GUI atlas sprites and label-only offset.
+#[allow(clippy::too_many_arguments)]
+pub fn button_with_sprites(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    rect: [f32; 4],
+    label: &Text,
+    active: bool,
+    hover: bool,
+    sprites: Option<CustomButtonSprites<'_>>,
+) {
+    button_with_room_and_sprites(
+        batch,
+        atlas,
+        rect,
+        label,
+        active,
+        hover,
+        false,
+        0.0,
+        None,
+        sprites,
+        crate::hud_overlays::now_ms(),
+        |rect| crate::widgets::Narratable::button(label.plain(), rect, active),
+    );
 }
 /// A [`button`] with a job on its screen: its controller button and glyph come from `action`, so
 /// a new screen gets them by drawing this for its Done, Back, Cancel or Apply.
@@ -721,6 +793,35 @@ pub fn focused_button(
 fn button_with_room(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
+    rect: [f32; 4],
+    label: &Text,
+    active: bool,
+    hover: bool,
+    focused: bool,
+    room: f32,
+    id: Option<&'static str>,
+    narration: impl FnOnce([f32; 4]) -> crate::widgets::Narratable,
+) {
+    button_with_room_and_sprites(
+        batch,
+        atlas,
+        rect,
+        label,
+        active,
+        hover,
+        focused,
+        room,
+        id,
+        None,
+        crate::hud_overlays::now_ms(),
+        narration,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn button_with_room_and_sprites(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
     [x, y, w, h]: [f32; 4],
     label: &Text,
     active: bool,
@@ -728,6 +829,8 @@ fn button_with_room(
     focused: bool,
     room: f32,
     id: Option<&'static str>,
+    sprites: Option<CustomButtonSprites<'_>>,
+    now_ms: i64,
     narration: impl FnOnce([f32; 4]) -> crate::widgets::Narratable,
 ) {
     let plain = label.plain();
@@ -744,21 +847,42 @@ fn button_with_room(
     }
     crate::widgets::narratable(|| narration([x, y, w, h]).hovered(hover || focused));
     crate::widgets::widget_cursor(hover, active);
-    let sprite = if !active {
-        "gui/sprites/widget/button_disabled"
-    } else if hover || focused {
-        "gui/sprites/widget/button_highlighted"
+    let custom_rect = sprites.and_then(|custom| {
+        let state_override = if !active {
+            custom.disabled
+        } else if hover || focused {
+            custom.highlighted
+        } else {
+            None
+        };
+        state_override
+            .and_then(|name| atlas.sprites.get(name))
+            .or_else(|| atlas.sprites.get(custom.normal))
+            .copied()
+    });
+    if let Some(rect) = custom_rect {
+        batch.rect_uv(x, y, w, h, rect, u32::MAX);
     } else {
-        "gui/sprites/widget/button"
-    };
-    nine_slice(batch, atlas, sprite, x, y, w, h, u32::MAX);
+        let sprite = if !active {
+            "gui/sprites/widget/button_disabled"
+        } else if hover || focused {
+            "gui/sprites/widget/button_highlighted"
+        } else {
+            "gui/sprites/widget/button"
+        };
+        nine_slice(batch, atlas, sprite, x, y, w, h, u32::MAX);
+    }
     let color = if active {
         rgba(255, 255, 255, 255)
     } else {
         rgba(160, 160, 160, 255)
     };
+    let label_offset = sprites
+        .map(|custom| custom.label_offset)
+        .filter(|[dx, dy]| dx.is_finite() && dy.is_finite())
+        .unwrap_or([0.0, 0.0]);
     // Centred on the button, as the title's are, and only moved out from under a glyph.
-    scrolling_text_around_at(
+    scrolling_text_around_offset_at(
         batch,
         atlas,
         label,
@@ -768,7 +892,8 @@ fn button_with_room(
         y,
         y + h,
         y + ((h - 8.0) / 2.0).floor(),
-        crate::hud_overlays::now_ms(),
+        label_offset,
+        now_ms,
         color,
     );
 }
@@ -3159,5 +3284,272 @@ mod tests {
         let corners: Vec<_> = quad.iter().map(|v| (v.pos, v.uv)).collect();
         assert!(corners.contains(&([0.0, 0.0], [0.0, 0.0])));
         assert!(corners.contains(&([80.0, 40.0], [2.5, 1.25])));
+    }
+
+    #[test]
+    fn button_custom_sprites_select_per_state_and_fall_back_to_normal_or_vanilla() {
+        let mut atlas = atlas();
+        let make_rect = |u0: f32, v0: f32| Rect {
+            u0,
+            v0,
+            u1: u0 + 0.1,
+            v1: v0 + 0.1,
+            w: 20,
+            h: 20,
+        };
+        let vanilla_normal = make_rect(0.0, 0.0);
+        let vanilla_highlighted = make_rect(0.1, 0.0);
+        let vanilla_disabled = make_rect(0.2, 0.0);
+        let custom_normal = make_rect(0.3, 0.0);
+        let custom_highlighted = make_rect(0.4, 0.0);
+        let custom_disabled = make_rect(0.5, 0.0);
+
+        atlas
+            .sprites
+            .insert("gui/sprites/widget/button".into(), vanilla_normal);
+        atlas.sprites.insert(
+            "gui/sprites/widget/button_highlighted".into(),
+            vanilla_highlighted,
+        );
+        atlas.sprites.insert(
+            "gui/sprites/widget/button_disabled".into(),
+            vanilla_disabled,
+        );
+        atlas
+            .sprites
+            .insert("mymod:btn_normal".into(), custom_normal);
+        atlas
+            .sprites
+            .insert("mymod:btn_highlighted".into(), custom_highlighted);
+        atlas
+            .sprites
+            .insert("mymod:btn_disabled".into(), custom_disabled);
+
+        let rect = [10.0, 20.0, 100.0, 20.0];
+        let empty = Text::empty();
+        let draw_one = |active: bool, hover: bool, sprites: Option<CustomButtonSprites<'_>>| {
+            let mut batch = HudBatch::scratch([320, 240]);
+            button_with_sprites(&mut batch, &atlas, rect, &empty, active, hover, sprites);
+            quads(&batch)
+        };
+
+        // 1. Custom sprites stretch as one quad for each state (inactive wins over hover).
+        let full = CustomButtonSprites {
+            normal: "mymod:btn_normal",
+            highlighted: Some("mymod:btn_highlighted"),
+            disabled: Some("mymod:btn_disabled"),
+            label_offset: [0.0, 0.0],
+        };
+        for ((active, hover), expected_uv) in [
+            ((true, false), custom_normal),
+            ((true, true), custom_highlighted),
+            ((false, false), custom_disabled),
+            ((false, true), custom_disabled),
+        ] {
+            let qs = draw_one(active, hover, Some(full));
+            assert_eq!(qs.len(), 1, "custom sprite must stretch as a single quad");
+            assert_quad(
+                qs[0],
+                (
+                    [10.0, 20.0, 110.0, 40.0],
+                    [
+                        expected_uv.u0,
+                        expected_uv.v0,
+                        expected_uv.u1,
+                        expected_uv.v1,
+                    ],
+                ),
+            );
+        }
+
+        // 2. Even a sprite with nine-slice metadata stretches as one quad when passed as custom.
+        let vanilla_as_custom = CustomButtonSprites {
+            normal: "gui/sprites/widget/button",
+            highlighted: None,
+            disabled: None,
+            label_offset: [0.0, 0.0],
+        };
+        let stretched = draw_one(true, false, Some(vanilla_as_custom));
+        assert_eq!(stretched.len(), 1);
+        assert_quad(
+            stretched[0],
+            (
+                [10.0, 20.0, 110.0, 40.0],
+                [
+                    vanilla_normal.u0,
+                    vanilla_normal.v0,
+                    vanilla_normal.u1,
+                    vanilla_normal.v1,
+                ],
+            ),
+        );
+
+        // 3. Absent or unknown highlighted/disabled overrides fall back to custom normal.
+        let absent = CustomButtonSprites {
+            normal: "mymod:btn_normal",
+            highlighted: None,
+            disabled: None,
+            label_offset: [0.0, 0.0],
+        };
+        let unknown_states = CustomButtonSprites {
+            normal: "mymod:btn_normal",
+            highlighted: Some("mymod:missing_hl"),
+            disabled: Some("mymod:missing_dis"),
+            label_offset: [0.0, 0.0],
+        };
+        for sprites in [absent, unknown_states] {
+            for (active, hover) in [(true, true), (false, false), (false, true)] {
+                let qs = draw_one(active, hover, Some(sprites));
+                assert_eq!(qs.len(), 1);
+                assert_quad(
+                    qs[0],
+                    (
+                        [10.0, 20.0, 110.0, 40.0],
+                        [
+                            custom_normal.u0,
+                            custom_normal.v0,
+                            custom_normal.u1,
+                            custom_normal.v1,
+                        ],
+                    ),
+                );
+            }
+        }
+
+        // 4. Unknown custom normal falls back to exact vanilla nine-slice geometry per state.
+        let unknown_normal = CustomButtonSprites {
+            normal: "mymod:missing_normal",
+            highlighted: Some("mymod:missing_hl"),
+            disabled: Some("mymod:missing_dis"),
+            label_offset: [0.0, 0.0],
+        };
+        for (active, hover) in [(true, false), (true, true), (false, false), (false, true)] {
+            let fallback = draw_one(active, hover, Some(unknown_normal));
+            let vanilla = draw_one(active, hover, None);
+            assert!(
+                fallback.len() > 1,
+                "vanilla fallback should emit nine-slice geometry"
+            );
+            assert_eq!(fallback.len(), vanilla.len());
+            for (actual, expected) in fallback.into_iter().zip(vanilla) {
+                assert_quad(actual, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn button_label_offset_moves_label_only_and_ignores_non_finite() {
+        let mut atlas = atlas();
+        let bg = Rect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 0.1,
+            v1: 0.1,
+            w: 20,
+            h: 20,
+        };
+        atlas.sprites.insert("mymod:btn".into(), bg);
+
+        let draw_at = |rect: [f32; 4], label: &Text, offset: [f32; 2], now_ms: i64| {
+            let mut batch = HudBatch::scratch([320, 240]);
+            button_with_room_and_sprites(
+                &mut batch,
+                &atlas,
+                rect,
+                label,
+                true,
+                false,
+                false,
+                0.0,
+                None,
+                Some(CustomButtonSprites {
+                    normal: "mymod:btn",
+                    highlighted: None,
+                    disabled: None,
+                    label_offset: offset,
+                }),
+                now_ms,
+                |r| crate::widgets::Narratable::button(label.plain(), r, true),
+            );
+            quads(&batch)
+        };
+
+        // 1. Fitting label: finite offset shifts label quads by [dx, dy] without moving the button quad.
+        let rect = [10.0, 20.0, 100.0, 20.0];
+        let short = Text::literal("OK");
+        let base = draw_at(rect, &short, [0.0, 0.0], 0);
+        let shifted = draw_at(rect, &short, [5.0, -3.0], 0);
+        assert!(base.len() > 1, "label should emit glyph quads");
+        assert_eq!(base.len(), shifted.len());
+        assert_quad(shifted[0], base[0]);
+        for (s, b) in shifted[1..].iter().zip(&base[1..]) {
+            assert_quad(
+                *s,
+                (
+                    [b.0[0] + 5.0, b.0[1] - 3.0, b.0[2] + 5.0, b.0[3] - 3.0],
+                    b.1,
+                ),
+            );
+        }
+
+        // 2. Non-finite coordinates ignore the entire offset.
+        for bad in [
+            [f32::NAN, 4.0],
+            [4.0, f32::INFINITY],
+            [f32::NEG_INFINITY, -2.0],
+        ] {
+            let actual = draw_at(rect, &short, bad, 0);
+            assert_eq!(actual.len(), base.len());
+            for (a, b) in actual.into_iter().zip(&base) {
+                assert_quad(a, *b);
+            }
+        }
+
+        // 3. Overflowing label: pinned clock moves glyph by offset while preserving both clip axes.
+        let narrow = [10.0, 20.0, 30.0, 20.0];
+        let long = Text::literal("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+        let clip_left = narrow[0] + 2.0;
+        let clip_right = narrow[0] + narrow[2] - 2.0;
+        let clip_top = narrow[1];
+        let clip_bottom = narrow[1] + narrow[3];
+
+        // At now_ms = 10_000 (half-period for small overflow or exact start), compare y and x shift.
+        let over_base = draw_at(narrow, &long, [0.0, 0.0], 10_000);
+        let over_shifted = draw_at(narrow, &long, [3.0, 10.0], 10_000);
+        assert!(over_base.len() > 1 && over_shifted.len() > 1);
+        assert_quad(over_shifted[0], over_base[0]);
+        for (pos, _) in &over_shifted[1..] {
+            assert!(
+                pos[0] >= clip_left - 1e-5,
+                "x0 {} < clip_left {}",
+                pos[0],
+                clip_left
+            );
+            assert!(
+                pos[2] <= clip_right + 1e-5,
+                "x1 {} > clip_right {}",
+                pos[2],
+                clip_right
+            );
+            assert!(
+                pos[1] >= clip_top - 1e-5,
+                "y0 {} < clip_top {}",
+                pos[1],
+                clip_top
+            );
+            assert!(
+                pos[3] <= clip_bottom + 1e-5,
+                "y1 {} > clip_bottom {}",
+                pos[3],
+                clip_bottom
+            );
+        }
+        // The first unclipped glyph quad's y0 is shifted by +10.0 (clipped at bottom if it overflows).
+        assert!(
+            (over_shifted[1].0[1] - (over_base[1].0[1] + 10.0)).abs() < 1e-5,
+            "overflowing label should shift vertically by dy: shifted={:?}, base={:?}",
+            over_shifted[1].0,
+            over_base[1].0
+        );
     }
 }

@@ -1,0 +1,3 @@
+ids = ["type:client::widgets::Button", "type:client::widgets::Widget", "type:client::widgets::Widgets"]
+why = "Widget buttons now accept optional custom per-state GUI atlas sprites and a label-only offset via ButtonSprites. Adding Button::sprites changes the Wire layouts of Button, Widget, and Widgets, and the new DrawContext::widget_button_with_sprites host call takes them as a trailing Option<&ButtonSprites>."
+migrate = "Keep calling DrawContext::widget_button to keep vanilla button art, or call widget_button_with_sprites with Some(&ButtonSprites::new(normal)) for custom sprites. Button::new leaves sprites as None; rebuild wasm mods using those types against the updated SDK."

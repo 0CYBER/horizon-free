@@ -35,23 +35,34 @@ impl EffectsClientHost for Fake {
     }
 }
 
-/// What the widgets asked the game to draw: each button as (label, active, highlighted), each
-/// field's view; every character 6 pixels wide, from 4 pixels in.
+/// What the widgets asked the game to draw: each button as (label, active, highlighted, sprites),
+/// each field's view; every character 6 pixels wide, from 4 pixels in.
 #[derive(Default)]
 struct Recorder {
-    buttons: Vec<(Text, bool, bool)>,
+    buttons: Vec<(Text, bool, bool, Option<ButtonSprites>)>,
     fields: Vec<TextFieldView>,
 }
 impl DrawContext for Recorder {
     fn widget_button(
         &mut self,
-        _: [f32; 4],
+        rect: [f32; 4],
         label: &Text,
         active: bool,
         highlighted: bool,
     ) -> Result<(), crate::text::TextFormError> {
+        self.widget_button_with_sprites(rect, label, active, highlighted, None)
+    }
+    fn widget_button_with_sprites(
+        &mut self,
+        _: [f32; 4],
+        label: &Text,
+        active: bool,
+        highlighted: bool,
+        sprites: Option<&ButtonSprites>,
+    ) -> Result<(), crate::text::TextFormError> {
         label.validate_depth()?;
-        self.buttons.push((label.clone(), active, highlighted));
+        self.buttons
+            .push((label.clone(), active, highlighted, sprites.cloned()));
         Ok(())
     }
     fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {
@@ -252,8 +263,8 @@ fn drawing_asks_the_game_for_each_widget() {
     assert_eq!(
         draw.buttons,
         [
-            (Text::literal("Copy"), true, true),
-            (Text::literal("Done"), false, false)
+            (Text::literal("Copy"), true, true, None),
+            (Text::literal("Done"), false, false, None)
         ]
     );
     assert_eq!(
@@ -364,4 +375,56 @@ fn an_ignored_press_starts_no_double_click() {
     widgets.mouse_pressed(&host, [27.0, 15.0], 0, 0);
     let edit = &widgets.text_field(a).unwrap().edit;
     assert_eq!((edit.highlight, edit.cursor), (2, 2));
+}
+
+/// Custom button sprites and label offset forward to `DrawContext::widget_button_with_sprites`, while
+/// `Button::new` leaves them unset and keyboard/mouse input keep working.
+#[test]
+fn button_custom_sprites_forward_and_keep_input_behaviour() {
+    let host = Fake::default();
+    let mut widgets = Widgets::new();
+    let vanilla = widgets.add_button(Button::new(
+        [10.0, 10.0, 100.0, 20.0],
+        Text::literal("Vanilla"),
+    ));
+    let mut custom_button = Button::new([10.0, 40.0, 100.0, 20.0], Text::literal("Custom"));
+    let mut sprites = ButtonSprites::new("mymod:btn_normal");
+    sprites.highlighted = Some("mymod:btn_hover".into());
+    sprites.disabled = Some("mymod:btn_disabled".into());
+    sprites.label_offset = [4.0, -1.0];
+    custom_button.sprites = Some(sprites.clone());
+    let custom = widgets.add_button(custom_button);
+
+    assert_eq!(widgets.button(vanilla).unwrap().sprites, None);
+    assert_eq!(
+        widgets.button(custom).unwrap().sprites,
+        Some(sprites.clone())
+    );
+
+    let mut draw = Recorder::default();
+    widgets.draw(&mut draw, &host, [20.0, 45.0]).unwrap();
+    assert_eq!(draw.buttons.len(), 2);
+    assert_eq!(draw.buttons[0].3, None);
+    assert!(draw.buttons[1].2);
+    assert_eq!(draw.buttons[1].3, Some(sprites));
+
+    // Tab focuses vanilla, then custom; Enter and Space press the custom button.
+    assert_eq!(
+        widgets.key_pressed(&host, "key.keyboard.tab", 0),
+        Outcome::Handled
+    );
+    assert_eq!(widgets.focused(), Some(vanilla));
+    assert_eq!(
+        widgets.key_pressed(&host, "key.keyboard.tab", 0),
+        Outcome::Handled
+    );
+    assert_eq!(widgets.focused(), Some(custom));
+    assert_eq!(
+        widgets.key_pressed(&host, "key.keyboard.enter", 0),
+        Outcome::Pressed(custom)
+    );
+    assert_eq!(
+        widgets.key_pressed(&host, "key.keyboard.space", 0),
+        Outcome::Pressed(custom)
+    );
 }

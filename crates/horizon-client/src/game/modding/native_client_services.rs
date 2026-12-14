@@ -8,7 +8,7 @@ use horizon_client::{
     text::Text,
 };
 use horizon_items::items::ItemStack as EngineStack;
-use mod_api::{TextFieldLayout, TextFieldView};
+use mod_api::{ButtonSprites, TextFieldLayout, TextFieldView};
 
 impl Game<'_> {
     /// Paint GUI extraction calls through this window's atlas, including player faces.
@@ -62,25 +62,30 @@ impl Game<'_> {
             rgba(r, g, b, a),
         );
     }
-    /// A mod's button, drawn as the game's screens draw theirs (`ui::button`).
+    /// A mod's button, drawn as the game's screens draw theirs (`ui::button_with_sprites`).
     pub(super) fn native_widget_button(
         &self,
         batch: &mut HudBatch,
-        [x, y, w, h]: [f32; 4],
+        rect: [f32; 4],
         label: &Text,
         active: bool,
         highlighted: bool,
+        sprites: Option<&ButtonSprites>,
     ) {
-        horizon_client::ui::button(
+        let custom = sprites.map(|s| horizon_client::ui::CustomButtonSprites {
+            normal: &s.normal,
+            highlighted: s.highlighted.as_deref(),
+            disabled: s.disabled.as_deref(),
+            label_offset: s.label_offset,
+        });
+        horizon_client::ui::button_with_sprites(
             batch,
             &self.gui.atlas,
-            x,
-            y,
-            w,
-            h,
+            rect,
             label,
             active,
             highlighted,
+            custom,
         );
     }
     /// A mod's text field, drawn as the game's screens draw theirs (`ui::EditBox`), from the
@@ -192,7 +197,14 @@ mod tests {
         super::super::native_entity_refs::tests::with_client_game(|game| {
             let label = Text::literal("Done");
             let mut ours = HudBatch::scratch([320, 240]);
-            game.native_widget_button(&mut ours, [10.0, 10.0, 100.0, 20.0], &label, true, true);
+            game.native_widget_button(
+                &mut ours,
+                [10.0, 10.0, 100.0, 20.0],
+                &label,
+                true,
+                true,
+                None,
+            );
             let mut games = HudBatch::scratch([320, 240]);
             horizon_client::ui::button(
                 &mut games,
