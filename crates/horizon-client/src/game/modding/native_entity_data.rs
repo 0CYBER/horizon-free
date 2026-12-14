@@ -241,6 +241,24 @@ impl Game<'_> {
         let mob = self.res.mob_types().get(kind)?;
         Some(category_named(&mob.category))
     }
+    /// `EntityType.getCategory()` for a registered `EntityTypeKey` with no entity:
+    /// a mob type's declared category (vanilla's and mods' mob types), a mod's
+    /// general entity type's declared category, `Monster` for `minecraft:ender_dragon`,
+    /// and `Misc` for every other registered type.
+    pub(super) fn entity_type_category(&self, key: mod_api::EntityTypeKey) -> Option<MobCategory> {
+        let id = mod_api::__private::entity_type_key_id(key)?;
+        if id == "minecraft:ender_dragon" {
+            return Some(MobCategory::Monster);
+        }
+        if let Some(mob) = self.res.mob_types().get(id.as_str()) {
+            return Some(category_named(&mob.category));
+        }
+        let catalog = crate::game::general::general_type_catalog();
+        if let Some(slot) = catalog.slot(id.as_str()) {
+            return Some(crate::game::general::mob_category(catalog.category(slot)));
+        }
+        Some(MobCategory::Misc)
+    }
     /// Whether the entity is in its level: from when `entity_join_level` let
     /// it in (false while that hook runs for it and before) until it
     /// leaves or a mod removes it. Players, and the kinds that hook doesn't
@@ -486,6 +504,43 @@ mod tests {
             assert_eq!(
                 game.entity_type_classification("minecraft:no_such_kind"),
                 None
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn an_entity_types_category_reads_without_an_entity() {
+        with_game(|game| {
+            let cases = [
+                ("minecraft:zombie", MobCategory::Monster),
+                ("minecraft:cow", MobCategory::Creature),
+                ("minecraft:bat", MobCategory::Ambient),
+                ("minecraft:axolotl", MobCategory::Axolotls),
+                (
+                    "minecraft:glow_squid",
+                    MobCategory::UndergroundWaterCreature,
+                ),
+                ("minecraft:dolphin", MobCategory::WaterCreature),
+                ("minecraft:cod", MobCategory::WaterAmbient),
+                ("minecraft:ender_dragon", MobCategory::Monster),
+                ("minecraft:item", MobCategory::Misc),
+                ("minecraft:player", MobCategory::Misc),
+            ];
+            let _ = mod_api::__private::resolve_entity_types(cases.iter().map(|(id, _)| *id));
+            let keys: std::collections::HashMap<String, mod_api::EntityTypeKey> = game
+                .entity_type_keys()
+                .into_iter()
+                .map(|key| (game.entity_type_key_id(key), key))
+                .collect();
+            for (kind, expected) in cases {
+                let key = keys[kind];
+                assert_eq!(key.category(game), Some(expected), "{kind}");
+            }
+            let zombie = push_mob(game, 29, "minecraft:zombie");
+            assert_eq!(
+                zombie.classification(game),
+                keys["minecraft:zombie"].category(game)
             );
         });
     }

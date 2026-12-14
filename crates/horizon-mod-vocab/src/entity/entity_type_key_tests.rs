@@ -35,3 +35,41 @@ fn entity_type_key_derive_checks_host_slots_and_round_trips() {
         Some("minecraft:zombie")
     );
 }
+
+#[test]
+fn entity_type_key_category_reads_from_backend_and_returns_none_without_one() {
+    struct BareHost;
+    impl crate::Host for BareHost {}
+    crate::impl_host_areas!(BareHost);
+
+    struct CategoryHost {
+        zombie: EntityTypeKey,
+    }
+    impl crate::Host for CategoryHost {
+        fn backend(&self) -> Option<crate::BackendRef<'_>> {
+            Some(crate::BackendRef::of(self))
+        }
+    }
+    impl crate::host::keys::KeysBackend for CategoryHost {
+        fn entity_type_category(&self, key: EntityTypeKey) -> Option<crate::MobCategory> {
+            Some(if key == self.zombie {
+                crate::MobCategory::Monster
+            } else {
+                crate::MobCategory::Misc
+            })
+        }
+    }
+    impl crate::Backend for CategoryHost {}
+    crate::impl_host_areas!(CategoryHost);
+    crate::impl_backend_areas!(CategoryHost, except(keys));
+
+    registry_keys::resolve_entity_types(["minecraft:zombie", "minecraft:player"]).unwrap();
+    let zombie = registry_keys::resolved_entity_type_key("minecraft:zombie").unwrap();
+    let player = registry_keys::resolved_entity_type_key("minecraft:player").unwrap();
+
+    assert_eq!(zombie.category(&BareHost), None);
+
+    let host = CategoryHost { zombie };
+    assert_eq!(zombie.category(&host), Some(crate::MobCategory::Monster));
+    assert_eq!(player.category(&host), Some(crate::MobCategory::Misc));
+}

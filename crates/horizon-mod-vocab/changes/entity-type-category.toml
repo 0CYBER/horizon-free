@@ -1,0 +1,2 @@
+ids = ["handle:EntityTypeKey::category"]
+why = "Adds EntityTypeKey::category(host) -> Option<MobCategory> (backed by KeysBackend::entity_type_category) to read a registered entity type's declared MobCategory (EntityType.getCategory()) on either side without spawning an entity, sharing the same category mapping as entity_classification."

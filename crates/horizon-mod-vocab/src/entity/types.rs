@@ -75,6 +75,16 @@ impl TryFrom<u32> for EntityTypeKey {
     }
 }
 
+impl EntityTypeKey {
+    /// Reads `EntityType.getCategory()` for this registered type on either side without
+    /// spawning an entity: a mob type's declared category (vanilla's and mods' mob types),
+    /// a mod's general entity type's declared category, `Monster` for the ender dragon,
+    /// and `Misc` for every other registered type. Returns `None` with no backend.
+    pub fn category(self, host: &dyn Host) -> Option<MobCategory> {
+        crate::backend_of(host)?.entity_type_category(self)
+    }
+}
+
 /// A playing sound's channel, for `play_sound_source` and
 /// `play_streaming_source`: an id only, to tell sounds apart across the two
 /// hooks. It gives no control over the channel.

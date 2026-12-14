@@ -137,6 +137,12 @@ pub trait KeysBackend {
     #[access(Metadata)]
     fn entity_type_key_id(&self, key: EntityTypeKey) -> String;
     /// Side: both.
+    /// Registered `EntityType.getCategory()` for `key`: a mob type's declared category
+    /// (vanilla's and mods' mob types), a mod's general entity type's declared category,
+    /// `Monster` for the ender dragon, and `Misc` for every other registered type.
+    #[access(Metadata)]
+    fn entity_type_category(&self, key: EntityTypeKey) -> Option<MobCategory>;
+    /// Side: both.
     /// The canonical menu type id retained by the load-owned slot. Returns an empty string
     /// when registry reads are unavailable on the host.
     #[access(Metadata)]
