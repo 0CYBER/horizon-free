@@ -30,9 +30,12 @@ mod profiles;
 pub(in crate::game) use profiles::save_all_command_tests::{server_with_two_operators, world};
 pub(in crate::game) mod provenance;
 mod raid;
+mod say;
 mod selector_bounds;
 mod summon;
 mod targets;
+#[cfg(test)]
+mod team_chat_tests;
 mod terrain_cmds;
 mod test_locate;
 mod test_runs;
@@ -4179,110 +4182,13 @@ impl Game<'_> {
         Ok(count as i32)
     }
     /// `SayCommand.register`: resolve the source name and broadcast unsigned announcements.
+    /// `/me` and `/msg` go through it too; `say.rs` has the lines they send.
     fn cmd_say(&mut self, id: &str, ctx: &Context) -> R<i32> {
-        let raw = match ctx.get(if id == "me" { "action" } else { "message" }) {
-            Some(Arg::Str(s)) => s.clone(),
-            _ => String::new(),
-        };
-        let message = self.expand_selectors(&raw);
-        let name = self.source_display_name();
-        // A player's command whose output is captured (a function, `execute …
-        // run say`, the command harness) gets the announcement with that
-        // output, in order; everyone else gets the broadcast.
-        let captured_for = self.chat_capture.as_ref().and(self.lan_acting);
-        let line = match id {
-            "say" => {
-                // SayCommand broadcasts independently of the command source's feedback.
-                if let Some(host) = &self.lan {
-                    use horizon_client::lan::data::component_nbt;
-                    host.hub.broadcast_source_chat(
-                        "say_command",
-                        component_nbt(&name.component()),
-                        component_nbt(&message.component()),
-                        captured_for,
-                    );
-                }
-                Text::translate("chat.type.announcement", &[name, message])
-            }
-            "me" if self.lan.is_some()
-                && self.command_source.is_some_and(|s| s.entity.is_none()) =>
-            {
-                // EmoteCommands from a source that is no player (the console, a command block):
-                // every player gets it, an unsigned announcement like `say`'s, and the log keeps it.
-                let line = Text::translate("chat.type.emote", &[name.clone(), message.clone()]);
-                if let Some(host) = &self.lan {
-                    use horizon_client::lan::data::component_nbt;
-                    host.hub.broadcast_source_chat(
-                        "emote_command",
-                        component_nbt(&name.component()),
-                        component_nbt(&message.component()),
-                        None,
-                    );
-                }
-                if self.is_dedicated_server() {
-                    self.lan_log_event(horizon_client::lan::hub::HostEvent::Chat {
-                        line: line.plain(),
-                        secure: false,
-                    });
-                }
-                return Ok(1);
-            }
-            "me" => Text::translate("chat.type.emote", &[name, message]),
-            _ => {
-                let targets = self.entities(ctx, "targets", true)?;
-                if self.command_source.is_some_and(|s| s.entity.is_none()) {
-                    return Ok(self.whisper_from_source(&targets, &name, &message));
-                }
-                // Whispering to yourself: the incoming and outgoing lines.
-                let out = Text::translate(
-                    "commands.message.display.outgoing",
-                    &[self.player_display_name(), message.clone()],
-                )
-                .with_color(text::GRAY)
-                .italic();
-                self.system_message(out);
-                Text::translate(
-                    "commands.message.display.incoming",
-                    &[self.player_display_name(), message],
-                )
-                .with_color(text::GRAY)
-                .italic()
-            }
-        };
-        if id == "say" {
-            if self.lan.is_some() && self.is_dedicated_server() {
-                self.lan_log_event(horizon_client::lan::hub::HostEvent::Chat {
-                    line: line.plain(),
-                    secure: false,
-                });
-            }
-            if self.lan.is_some() && self.chat_capture.is_some() {
-                // The broadcast skipped the acting player: their copy goes with
-                // the captured output. Without one (the console), the broadcast
-                // reached everyone and the console logged it above.
-                if captured_for.is_some()
-                    && let Some(capture) = self.chat_capture.as_mut()
-                {
-                    capture.push(line);
-                }
-                return Ok(1);
-            }
-            self.player_message(line);
-            return Ok(1);
+        if id == "say" || id == "me" {
+            self.say_emote_lines(id, ctx)
+        } else {
+            self.whisper_lines(ctx)
         }
-        if let Some(capture) = self.chat_capture.as_mut() {
-            capture.push(line.clone());
-        }
-        let focused = self.screen == Screen::Chat;
-        self.ui.chat.add(
-            &self.gui.atlas,
-            line,
-            None,
-            horizon_client::chat::ChatSource::Player,
-            self.visual_ticks(),
-            focused,
-        );
-        Ok(1)
     }
     /// `MsgCommand.sendMessage` from a source that is no player (the console, a command block): the
     /// source is told the outgoing line of each target, and each player of the server gets the incoming
