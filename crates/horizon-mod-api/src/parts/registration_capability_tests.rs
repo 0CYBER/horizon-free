@@ -179,4 +179,54 @@ mod tests {
             Some("minecraft:zombie")
         );
     }
+
+    #[test]
+    fn block_container_refuses_over_256_slots_and_accepts_256_slots() {
+        let mut registrar = super::super::PartRegistrar::new("storage");
+        {
+            let registrar_api = &mut registrar as &mut dyn Registrar;
+            let vault = registrar_api.block_key("storage:vault");
+            let chest = registrar_api.block_key("storage:chest");
+            registrar_api.block_container(
+                &vault,
+                crate::ModContainer {
+                    slots: 257,
+                    ..Default::default()
+                },
+            );
+            assert!(
+                !registrar_api.is_block_capability_registered(&ITEMS, &vault),
+                "oversized container must not be registered"
+            );
+            registrar_api.block_container(
+                &chest,
+                crate::ModContainer {
+                    slots: 256,
+                    ..Default::default()
+                },
+            );
+            assert!(
+                registrar_api.is_block_capability_registered(&ITEMS, &chest),
+                "256-slot container must be accepted"
+            );
+        }
+        assert_eq!(registrar.refused.len(), 1);
+        let refusal = &registrar.refused[0];
+        assert!(refusal.contains("storage"), "{refusal}");
+        assert!(refusal.contains("storage:vault"), "{refusal}");
+        assert!(refusal.contains("257"), "{refusal}");
+        assert!(refusal.contains("256"), "{refusal}");
+        assert!(
+            !registrar
+                .parts
+                .default_block_containers
+                .contains_key("storage:vault")
+        );
+        assert_eq!(
+            registrar.parts.default_block_containers["storage:chest"][0]
+                .1
+                .slots,
+            256
+        );
+    }
 }

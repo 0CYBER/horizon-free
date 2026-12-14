@@ -217,6 +217,11 @@ pub struct ModContainer {
     pub outputs: Vec<usize>,
     pub menu: Option<String>,
 }
+
+impl ModContainer {
+    /// Maximum slot count supported by the byte-indexed block-entity `Items` NBT save format.
+    pub const MAX_SLOTS: usize = 256;
+}
 /// The fluid tanks of a mod block's block entity, in the container's shape:
 /// each tank's capacity in millibuckets, the tanks each face reaches, and
 /// the tanks a fill may reach and a drain may take. The tanks' contents are

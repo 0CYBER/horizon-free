@@ -2,12 +2,7 @@
 use super::*;
 
 impl PartRegistrar {
-    fn default_block<P>(
-        &mut self,
-        block: &crate::BlockKey,
-        declaration: P,
-        table: fn(&mut Parts) -> &mut HashMap<Box<str>, Vec<(usize, P)>>,
-    ) {
+    fn resolve_mod_block(&mut self, block: &crate::BlockKey) -> Option<String> {
         let id = self
             .registry_keys
             .borrow()
@@ -21,12 +16,24 @@ impl PartRegistrar {
                 "mod {} declared a default provider for an invalid block key",
                 self.mod_id
             ));
-            return;
+            return None;
         };
         if id.starts_with("minecraft:") {
             self.refused.push(format!("mod {} declared a mod block default provider for vanilla block {id}; use block_capability instead", self.mod_id));
-            return;
+            return None;
         }
+        Some(id)
+    }
+
+    fn default_block<P>(
+        &mut self,
+        block: &crate::BlockKey,
+        declaration: P,
+        table: fn(&mut Parts) -> &mut HashMap<Box<str>, Vec<(usize, P)>>,
+    ) {
+        let Some(id) = self.resolve_mod_block(block) else {
+            return;
+        };
         table(&mut self.parts)
             .entry(id.into())
             .or_default()
@@ -36,9 +43,23 @@ impl PartRegistrar {
 
 impl DefaultCapabilitiesRegistrar for PartRegistrar {
     fn block_container(&mut self, block: &crate::BlockKey, container: crate::ModContainer) {
-        self.default_block(block, container, |parts| {
-            &mut parts.default_block_containers
-        });
+        let Some(id) = self.resolve_mod_block(block) else {
+            return;
+        };
+        if container.slots > crate::ModContainer::MAX_SLOTS {
+            self.refused.push(format!(
+                "mod {} declared block container for {id} with {} slots, exceeding the {}-slot save-format limit",
+                self.mod_id,
+                container.slots,
+                crate::ModContainer::MAX_SLOTS,
+            ));
+            return;
+        }
+        self.parts
+            .default_block_containers
+            .entry(id.into())
+            .or_default()
+            .push((self.mod_index, container));
     }
     fn block_fluids(&mut self, block: &crate::BlockKey, fluids: crate::ModFluidTanks) {
         self.default_block(block, fluids, |parts| &mut parts.default_block_fluids);

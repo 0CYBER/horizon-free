@@ -3156,17 +3156,9 @@ impl Game<'_> {
                 if container.is_none() {
                     container = content_container(&state.name);
                 }
-                container.map(|mut c| {
-                    c.slots = c.slots.min(256);
-                    let n = c.slots;
-                    for list in c.faces.iter_mut().chain([&mut c.inputs, &mut c.outputs]) {
-                        list.retain(|&s| s < n);
-                    }
-                    c.menu = c
-                        .menu
-                        .filter(|m| mod_menu(m).is_some_and(|(_, size)| size == n));
-                    Arc::new(c)
-                })
+                container
+                    .and_then(|c| checked_block_container(&state.name, c))
+                    .map(Arc::new)
             });
             if let Some(c) = container {
                 out.insert(i, Arc::clone(c));
@@ -3815,6 +3807,27 @@ fn mod_menu(name: &str) -> Option<(&'static str, usize)> {
         .or_else(|| horizon_client::containers::mod_menu_type(name).map(|m| (m.id, m.slots)))
 }
 
+/// Validates a mod block's container against the 256-slot save format and strips
+/// out-of-range slot indices or mismatched menus.
+fn checked_block_container(block: &str, mut c: ModContainer) -> Option<ModContainer> {
+    if c.slots > ModContainer::MAX_SLOTS {
+        log::warn!(
+            "refusing mod block container for {block} with {} slots, exceeding the {}-slot save-format limit",
+            c.slots,
+            ModContainer::MAX_SLOTS,
+        );
+        return None;
+    }
+    let n = c.slots;
+    for list in c.faces.iter_mut().chain([&mut c.inputs, &mut c.outputs]) {
+        list.retain(|&s| s < n);
+    }
+    c.menu = c
+        .menu
+        .filter(|m| mod_menu(m).is_some_and(|(_, size)| size == n));
+    Some(c)
+}
+
 /// The container a content mod's block names in `block/<name>.json`; a vanilla
 /// block has none.
 fn content_container(block: &str) -> Option<ModContainer> {
@@ -4085,6 +4098,46 @@ mod tests {
         assert_eq!(container.menu.as_deref(), Some("minecraft:generic_9x3"));
         assert_eq!(super::content_container("minecraft:chest"), None);
         assert_eq!(super::content_container("ruby:unknown"), None);
+    }
+
+    #[test]
+    fn checked_block_container_refuses_over_256_slots_and_accepts_256_slots() {
+        use mod_api::ModContainer;
+        let oversized = ModContainer {
+            slots: 257,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::checked_block_container("ruby:vault", oversized),
+            None
+        );
+
+        let exact = ModContainer {
+            slots: 256,
+            inputs: vec![0, 255, 256],
+            ..Default::default()
+        };
+        let checked = super::checked_block_container("ruby:chest", exact).unwrap();
+        assert_eq!(checked.slots, 256);
+        assert_eq!(checked.inputs, [0, 255]);
+    }
+
+    #[test]
+    fn mod_menu_type_allows_more_than_256_slots() {
+        assert!(horizon_client::containers::register_mod_menu_types([(
+            "ruby:large_menu".into(),
+            257,
+            0,
+            Vec::new(),
+            None,
+            None,
+        )]));
+        let menu = horizon_client::containers::mod_menu_type("ruby:large_menu").unwrap();
+        assert_eq!(menu.slots, 257);
+        assert_eq!(
+            super::mod_menu("ruby:large_menu"),
+            Some(("ruby:large_menu", 257))
+        );
     }
 
     #[test]

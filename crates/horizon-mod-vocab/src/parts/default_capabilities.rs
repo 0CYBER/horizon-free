@@ -32,7 +32,9 @@ impl dyn Registrar + '_ {
 pub trait DefaultCapabilitiesRegistrar {
     /// Declare this mod block's item slots and optional menu. Vanilla blocks must use
     /// `block_capability` instead of replacing the game's block entity ownership.
-    /// The normal game table builder validates slots and faces; a provider with no slots is registered.
+    /// Containers with more than [`crate::ModContainer::MAX_SLOTS`] (256) slots are refused
+    /// because the saved block-entity item format is byte-indexed; a provider with 0..=256 slots
+    /// is registered and the normal game table builder validates slot indices and faces.
     fn block_container(&mut self, block: &crate::BlockKey, container: crate::ModContainer);
     /// Declare this block's fluid tanks, validated by the normal game table builder.
     fn block_fluids(&mut self, block: &crate::BlockKey, fluids: crate::ModFluidTanks);
