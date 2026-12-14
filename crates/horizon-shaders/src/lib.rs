@@ -32,6 +32,7 @@ mod preprocess;
 mod properties;
 mod screens;
 mod sky_visibility;
+mod subgroups;
 mod textures;
 mod translate;
 
@@ -66,6 +67,7 @@ pub use preprocess::{Diagnostic, Origin, Preprocessed, preprocess};
 pub use properties::{Entry, Note, Properties};
 pub use screens::{Item as ScreenItem, Screens};
 pub use sky_visibility::SkyVisibility;
+pub use subgroups::module_uses_subgroup;
 pub use textures::{
     CustomTexture, Dim as TextureDim, EVERY_STAGE, Texels, Texture, TextureSource, decode_png,
     load_textures, resolve_resources,

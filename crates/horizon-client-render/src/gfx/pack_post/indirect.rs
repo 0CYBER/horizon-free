@@ -89,3 +89,30 @@ impl Dispatch {
         pass.dispatch_workgroups(1, 1, 1);
     }
 }
+
+/// Returns a human-readable skip reason if `compute` requires GPU features or indirect buffers
+/// that are unavailable on `device`.
+pub(super) fn compute_skip_reason(
+    device: &wgpu::Device,
+    compute: &horizon_shaders::ComputeProgram,
+    gpu_indirect: bool,
+    has_buffer: impl FnOnce(u32) -> bool,
+) -> Option<String> {
+    if horizon_shaders::module_uses_subgroup(&compute.module)
+        && !device.features().contains(wgpu::Features::SUBGROUP)
+    {
+        return Some("this GPU does not support subgroups".to_owned());
+    }
+    if let Some(request) = compute.indirect {
+        if !gpu_indirect {
+            return Some("this GPU cannot dispatch indirect compute".to_owned());
+        }
+        if !has_buffer(request.buffer) {
+            return Some(format!(
+                "indirect buffer {} has no `bufferObject.{}`",
+                request.buffer, request.buffer
+            ));
+        }
+    }
+    None
+}
