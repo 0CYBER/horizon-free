@@ -643,7 +643,9 @@ where
                                     if let BandRule::Fill(_, index) = band_rule {
                                         let fill = variants.fill(index);
                                         if column.fills_runs(fill.block)
-                                            && worker.veins_miss(fill, BlockPos::new(x, y, z))?
+                                            && (fill.vein_count == 0
+                                                || worker
+                                                    .veins_miss(fill, BlockPos::new(x, y, z))?)
                                         {
                                             // A run above the minimum surface level stops
                                             // there too: below it the band takes its other
@@ -655,21 +657,43 @@ where
                                                 _ => band_low.max(write_min_y),
                                             };
                                             let mut run_low = y;
-                                            loop {
-                                                let next = run_low.wrapping_sub(1);
-                                                if next < lowest {
-                                                    break;
+                                            if fill.vein_count == 0 {
+                                                // No ore veins can interrupt: the run ends only
+                                                // at a non-solid block or the band/bounds limit.
+                                                // The range is inside the column cache.
+                                                debug_assert!(
+                                                    y <= column.high && lowest >= column.low
+                                                );
+                                                let mut idx = (y - column.low) as usize;
+                                                let lowest_idx = (lowest - column.low) as usize;
+                                                while idx > lowest_idx {
+                                                    let next_idx = idx - 1;
+                                                    tick(&mut budget)?;
+                                                    if column.cache.kinds[next_idx]
+                                                        != BlockKind::Solid
+                                                    {
+                                                        break;
+                                                    }
+                                                    idx = next_idx;
                                                 }
-                                                tick(&mut budget)?;
-                                                if column.kind(next) != BlockKind::Solid
-                                                    || !worker.veins_miss(
-                                                        fill,
-                                                        BlockPos::new(x, next, z),
-                                                    )?
-                                                {
-                                                    break;
+                                                run_low = column.low + idx as i32;
+                                            } else {
+                                                loop {
+                                                    let next = run_low.wrapping_sub(1);
+                                                    if next < lowest {
+                                                        break;
+                                                    }
+                                                    tick(&mut budget)?;
+                                                    if column.kind(next) != BlockKind::Solid
+                                                        || !worker.veins_miss(
+                                                            fill,
+                                                            BlockPos::new(x, next, z),
+                                                        )?
+                                                    {
+                                                        break;
+                                                    }
+                                                    run_low = next;
                                                 }
-                                                run_low = next;
                                             }
                                             column.fill_opaque(run_low, y, fill.block)?;
                                             above = above.wrapping_add(y.wrapping_sub(run_low));
