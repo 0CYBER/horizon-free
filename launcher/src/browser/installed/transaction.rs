@@ -98,6 +98,10 @@ pub(in crate::browser) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(result) = move_new_linux(from, to) {
         return result;
     }
+    #[cfg(target_os = "macos")]
+    if let Some(result) = move_new_macos(from, to) {
+        return result;
+    }
     #[cfg(windows)]
     return move_new_windows(from, to);
     #[cfg(not(windows))]
@@ -128,6 +132,26 @@ fn move_new_linux(from: &Path, to: &Path) -> Option<io::Result<()>> {
     (e.raw_os_error() != Some(libc::ENOSYS)).then_some(Err(e))
 }
 
+#[cfg(target_os = "macos")]
+fn move_new_macos(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let (Ok(from), Ok(to)) = (c(from), c(to)) else {
+        return Some(Err(ErrorKind::InvalidInput.into()));
+    };
+    let rc = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if rc == 0 {
+        return Some(Ok(()));
+    }
+    let e = io::Error::last_os_error();
+    // Filesystems without RENAME_EXCL (e.g. FAT, SMB): the caller claims the name.
+    (!matches!(
+        e.raw_os_error(),
+        Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::ENOSYS)
+    ))
+    .then_some(Err(e))
+}
+
 #[cfg(windows)]
 fn move_new_windows(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -153,19 +177,36 @@ fn move_new_windows(from: &Path, to: &Path) -> io::Result<()> {
 /// folder), so a late arrival there is never overwritten. The fallback
 /// where no atomic no-replace rename is used.
 #[allow(dead_code)]
-fn claim_move(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn claim_move(from: &Path, to: &Path) -> io::Result<()> {
     let meta = from.symlink_metadata()?;
     if meta.is_dir() {
         fs::create_dir(to)?;
-        fs::set_permissions(to, meta.permissions())?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            claim_move(&entry.path(), &to.join(entry.file_name()))?;
+        let mut moved = Vec::new();
+        let result = (|| -> io::Result<()> {
+            for entry in fs::read_dir(from)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                claim_move(&entry.path(), &to.join(&name))?;
+                moved.push(name);
+            }
+            fs::remove_dir(from)
+        })();
+        if let Err(e) = result {
+            for name in moved.into_iter().rev() {
+                let _ = claim_move(&to.join(&name), &from.join(&name));
+            }
+            let _ = fs::remove_dir(to);
+            return Err(e);
         }
-        fs::remove_dir(from)
+        let _ = fs::set_permissions(to, meta.permissions());
+        Ok(())
     } else if meta.is_file() {
         fs::hard_link(from, to)?;
-        fs::remove_file(from)
+        if let Err(e) = fs::remove_file(from) {
+            let _ = fs::remove_file(to);
+            return Err(e);
+        }
+        Ok(())
     } else {
         Err(ErrorKind::InvalidData.into())
     }
