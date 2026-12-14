@@ -1,0 +1,5 @@
+ids = [
+    "method:prelude::ConfigClientHost::set_translations",
+    "method:prelude::ConfigClientHost::clear_translations",
+]
+why = "Additive: ClientHost::set_translations(code, entries) and ClientHost::clear_translations() let a mod supply and clear per-language runtime translation entries that overlay resource-pack values and survive resource reloads and language switches."
