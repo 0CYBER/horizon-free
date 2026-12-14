@@ -336,6 +336,11 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
   `has_ceiling`, `min_y`, `world_height` and `logical_height`, and `darkness_factor`, the Darkness effect's
   strength without its pulse, times the Darkness Effect option (#21385). Only a pack whose files name them has
   them, so other packs' `Frame` is unchanged.
+- 2026-12-10: API 0.2 (addition, experimental): `[[materials]] blocks` take block tags, `#name` or
+  `#namespace:name` (`#logs`, `#c:ores`), resolved against the world's tags, a server's when connected. The first
+  entry that matches wins, a tag's blocks where the tag stands. A pack that names a tag is built again when the
+  world's tags change, one still building too. A tag that isn't a name (`#`, `##logs`, `#:logs`) refuses the pack
+  (#21380).
 - 2026-12-09: API 0.2 (addition, experimental): `[[textures]] depth = N` (2 to 256) makes the entry a
   `texture_3d<f32>` of N slices, its PNG holding them stacked top to bottom, slice 0 first, so its height is N slices
   of equal height. Its width and slice height are each at most 256 and its texels at most 16 MiB of RGBA8;

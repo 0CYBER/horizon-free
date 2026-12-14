@@ -753,6 +753,15 @@ fn materials_name_blocks_and_move_sprites_to_the_translucent_pass() {
     // An empty name after any namespace.
     assert!(Manifest::parse(&format!("{head}blocks = [\"#c:\"]\n")).is_err());
     assert!(Manifest::parse(&format!("{head}blocks = [\"#:\"]\n")).is_err());
+    // Nonempty but not a tag's name: a second `#`, an empty namespace, two colons, capitals.
+    for malformed in ["##logs", "#:logs", "#a:b:c", "#Logs", "#c:#ores", "#logs!"] {
+        let text = format!("{head}blocks = [\"{malformed}\"]\n");
+        assert!(Manifest::parse(&text).is_err(), "{malformed}");
+    }
+    for named in ["#minecraft:mineable/axe", "#c:ores", "#my_mod.x-1:a/b"] {
+        let text = format!("{head}blocks = [\"{named}\"]\n");
+        assert!(Manifest::parse(&text).is_ok(), "{named}");
+    }
     assert_eq!(
         m.translucent_layers(&[(0, 9), (2, 8)], 4),
         [false, false, true, false]
