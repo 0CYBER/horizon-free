@@ -422,8 +422,8 @@ Defaults marked "true" for the shadow-content keys are not stated by `[OF-SP]`; 
 | Key | Value | Meaning | Tier / source |
 |---|---|---|---|
 | `alphaTest.<program>` | `off` or `<func> <ref>`; func ∈ `NEVER LESS EQUAL LEQUAL GREATER NOTEQUAL GEQUAL GL_ALWAYS` | alpha test of a gbuffers program. With `gl_FragColor`/`gl_FragData` output the loader applies it to output 0; with `out` variables only `alphaTestRef` is passed and the pack discards itself | A `[OF-SP]`, `[IR:rendering]`, `[IR:Uniforms/rendering]` |
-| `blend.<program>` | `off` or `<src> <dst> <srcA> <dstA>` | blend factors of a gbuffers program; factors: `ZERO ONE SRC_COLOR ONE_MINUS_SRC_COLOR DST_COLOR ONE_MINUS_DST_COLOR SRC_ALPHA ONE_MINUS_SRC_ALPHA DST_ALPHA ONE_MINUS_DST_ALPHA SRC_ALPHA_SATURATE` | A |
-| `blend.<program>.<buffer>` | same | per output buffer (`colortex5`...); others keep the program's | A (`PER_BUFFER_BLENDING` E queries support) |
+| `blend.<program>` | `off` or `<src> <dst> <srcA> <dstA>` | blend factors of a program (`gbuffers`, `begin`, `prepare`, `deferred`, `composite`); factors: `ZERO ONE SRC_COLOR ONE_MINUS_SRC_COLOR DST_COLOR ONE_MINUS_DST_COLOR SRC_ALPHA ONE_MINUS_SRC_ALPHA DST_ALPHA ONE_MINUS_DST_ALPHA SRC_ALPHA_SATURATE` | A |
+| `blend.<program>.<buffer>` | same | per output buffer (`colortex5`...) for gbuffers programs; others keep the program's (does not apply to `deferred`/`composite`) | A (`PER_BUFFER_BLENDING` E queries support) |
 | `scale.<program>` | `<s>` or `<s> <ox> <oy>`, each 0..1 | viewport of a composite-style program within its output: only the region is drawn, buffer size unchanged | A `[OF-SP]`, `[IR:rendering]`; `[SD]` says offsets unsupported, OQ-22 |
 | `flip.<program>.<buffer>` | bool | force or suppress the main/alt flip of that buffer after that program (6.1.6) | A |
 | `size.buffer.<buffer>` | `<w> <h>`: integers = pixels, decimals = fraction of the render size | fixed size of a colortex buffer; gbuffers programs cannot render to it; one program renders only to buffers of one size | A `[OF-SP]`, `[IR:rendering]` |
@@ -435,7 +435,7 @@ Defaults marked "true" for the shadow-content keys are not stated by `[OF-SP]`; 
 | `beacon.beam.depth` | bool | the opaque inner beam writes depth (all depth buffers) | A, default false |
 
 The default blend for translucent geometry is `SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA` `[IR:rendering]`.
-Composite-style programs draw with blending disabled `[OF-SH Color Attachments]`. Other per-program defaults: OQ-23.
+Composite-style programs default to blending disabled `[OF-SH Color Attachments]`, but `blend.<program>` applies to them (blending every buffer the program writes; `blend.<program>.<buffer>` does not apply to deferred or composite programs). Other per-program defaults: OQ-23.
 
 #### Custom uniforms
 
@@ -549,7 +549,7 @@ component-wise on vectors. `[IR:custom_uniforms]`
 | `biome_precipitation` | int | 0 `PPT_NONE`, 1 `PPT_RAIN`, 2 `PPT_SNOW` | `[OF-SP]` |
 | `temperature` | float | biome temperature (`[OF-SP]`: 0..1; `[IR]`: vanilla range −0.7..2.0) | |
 | `rainfall` | float | biome downfall (humidity), 0..1 | |
-| `is_alive is_burning is_child is_glowing is_hurt is_in_lava is_in_water is_invisible is_on_ground is_ridden is_riding is_sneaking is_sprinting is_wet` | bool | state of the player (the camera entity) | `[OF-SP]`; `[IR]` also exposes six of them as uniforms |
+| `is_alive is_burning is_child is_glowing is_hurt is_in_lava is_in_water is_invisible is_on_ground is_ridden is_riding is_sneaking is_sprinting is_wet` | bool | state of the local player (not the camera/viewed entity) | `[OF-SP]`; `[IR]` also exposes six of them as uniforms |
 
 - `[OF-SP]` documents the rain/snow rule: precipitation falls where `biome_precipitation != PPT_NONE`, rain if
   `temperature >= 0.15`, otherwise snow.
@@ -856,7 +856,7 @@ How the smoothing is stepped (per frame with frame time, or per tick) is not doc
   the n-th buffer of the list. Without either, the program writes buffers 0–7 in order. At most 8 outputs at once. `[OF-SH]`, `[IR:Constants/rendertargets]`
 - Begin, prepare, gbuffers, deferred and composite programs can write any colortex buffer. `[IR:Buffers/colortex]`
 - A listed buffer that the shader does not write receives undefined data. `[IR:Constants/rendertargets]`
-- Composite-style programs write with blending off. Writing a buffer that the same program samples gives artefacts
+- Composite-style programs write with blending off by default (unless `blend.<program>` enables it, 3.2). Writing a buffer that the same program samples gives artefacts
   unless the flip (6.1.6) separates them. `[OF-SH]`
 - `final` writes to the screen; its output 0 is the displayed colour.
 
