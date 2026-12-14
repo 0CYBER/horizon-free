@@ -129,6 +129,11 @@ exposes. Ports to consoles and handhelds need them, and other projects can build
     keys (today `game/pad.rs` calls `gamepad::move_vector` and `Game::look_turn` itself).
   - **Menu focus.** Screens say which widget has focus and take "move focus" and "press" (today the pad's
     cursor drives vanilla's screens through mouse events).
+  - **Glyphs.** Engine widgets, `hud_kit` hints, the settings shell and the on-screen keyboard ask a
+    registered provider (`pad_glyph::GlyphProvider`, through `horizon_hooks::glyphs`) which glyph shows
+    an action and where its picture comes from; with none registered they draw the printed label on a
+    dark key, as a keyboard label shows. Horizon's own provider is registered at startup today and
+    moves to the platform crate with the rest of the controllers.
 
   The last two become a registered input source, a trait in the engine that the platform's pad code implements,
   in M6. Until then the pad code stays in its own modules, so that move is a pure file move.

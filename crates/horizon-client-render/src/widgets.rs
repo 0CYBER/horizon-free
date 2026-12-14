@@ -246,10 +246,11 @@ pub fn set_action_glyphs(on: bool) {
 }
 
 /// How much of a declared button's left the glyph takes from its label: a face button's, the only
-/// kind declared buttons show, and no family's is wider than its art.
+/// kind declared buttons show, and no family's is wider than its art. The registered glyph
+/// provider answers how wide that is.
 pub fn action_glyph_room() -> f32 {
     if ACTION_GLYPHS.get() {
-        crate::pad_glyph::FACE_WIDTH + 3.0
+        crate::pad_glyph::face_width() + 3.0
     } else {
         0.0
     }

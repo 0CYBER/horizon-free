@@ -1,8 +1,9 @@
 //! A controller button as the player sees it: Horizon's own art where the pad's family has one
 //! (`assets/horizon/textures/gui/controller/`, which a resource pack can replace), else the label
 //! printed on the pad, in its colour, on a dark key. Gameplay and menu prompts ask for what the
-//! button does (`GlyphOf`) in the player's [`Glyphs`]. [`Glyph::physical`] instead documents a
-//! physical button, independent of the roles assigned to it.
+//! button does (`GlyphOf`) in the player's [`Glyphs`], through the registered
+//! [`GlyphProvider`]. [`Glyph::physical`] instead documents a physical button, independent of
+//! the roles assigned to it.
 use crate::gamepad::{Button, GlyphOf, GlyphStyle, MenuJob, PadSettings};
 use crate::hud::{HudAtlas, HudBatch, rgba};
 use crate::pad_cursor;
@@ -135,12 +136,32 @@ static ART: &[Art] = art![
     Nintendo DPadRight "nx_right",
 ];
 
-/// Where the glyphs' pictures come from. The engine draws a glyph's picture only when a source
-/// is registered (`register_art`, at startup, before the first atlas is built); with none, every
-/// glyph is its label on a dark key. Horizon's own art is the source `install` registers, and a
-/// platform crate may register another (spec #14205, the glyph provider).
-pub trait GlyphArt: Sync {
-    /// The atlas sprite of `button` in `family`, if the source has a picture of it.
+/// Which glyph shows an action, and where its picture comes from: the provider the engine's
+/// widgets, `hud_kit` hints, the settings shell and the on-screen keyboard ask, through
+/// [`Glyph::of`] and [`Glyph::menu`] and the drawing below (spec #14205, the glyph provider).
+/// A platform crate registers one ([`register_provider`]) before the game starts; with none
+/// registered, a glyph is its printed label on a dark key, as a keyboard label shows.
+/// Horizon's own provider is the one
+/// `install` registers; it moves to the platform crate with the rest of the controllers.
+pub trait GlyphProvider: Sync {
+    /// The part that shows `of` under these settings; none while the action is unbound. The
+    /// default is the player's binding, or the menu job's part.
+    fn part(&self, of: GlyphOf, settings: &PadSettings) -> Option<Button> {
+        match of {
+            GlyphOf::Bound(_) => of.button(settings),
+            GlyphOf::Menu(job) => Some(self.menu_part(job)),
+        }
+    }
+    /// The part that does a menu job. Menus aren't rebindable, so it is always there.
+    fn menu_part(&self, job: MenuJob) -> Button {
+        job.button()
+    }
+    /// How wide a face button's glyph shows, in GUI pixels: the room a declared button's
+    /// label leaves it.
+    fn face_width(&self) -> f32 {
+        FACE_WIDTH
+    }
+    /// The atlas sprite of `button` in `family`, if the provider has a picture of it.
     fn sprite(&self, family: GlyphStyle, button: Button) -> Option<&'static str>;
     /// How wide that picture shows, in GUI pixels.
     fn width(&self, family: GlyphStyle, button: Button) -> Option<f32>;
@@ -148,31 +169,55 @@ pub trait GlyphArt: Sync {
     fn images(&self) -> Vec<(String, u32, u32, Vec<u8>)>;
 }
 
-static SOURCE: std::sync::OnceLock<&'static dyn GlyphArt> = std::sync::OnceLock::new();
+static PROVIDER: horizon_hooks::glyphs::Slot<dyn GlyphProvider> =
+    horizon_hooks::glyphs::Slot::new();
 
-/// Registers the glyphs' picture source, once, before the game starts. Later ones are ignored.
-pub fn register_art(source: &'static dyn GlyphArt) {
-    if SOURCE.set(source).is_err() {
-        log::warn!("A glyph art source is already registered; ignoring the second");
+/// Registers the glyph provider, before the game starts (as `horizon_hooks::register`). The
+/// first one registered is used; a later call, once the engine has asked, is refused.
+pub fn register_provider(
+    provider: &'static dyn GlyphProvider,
+) -> Result<(), horizon_hooks::TooLate> {
+    PROVIDER.register(provider)
+}
+
+/// Registers Horizon's own glyph provider.
+pub fn install() {
+    if let Err(e) = register_provider(&HorizonGlyphs) {
+        log::error!("Controllers: their glyph provider came too late: {e}");
     }
 }
 
-/// Registers Horizon's own controller art as the picture source.
-pub fn install() {
-    register_art(&HorizonArt);
-}
-
-/// The registered source. Unit tests of this crate always have Horizon's.
-fn source() -> Option<&'static dyn GlyphArt> {
+/// The registered provider. Unit tests of this crate always have Horizon's.
+fn provider() -> Option<&'static dyn GlyphProvider> {
+    let registered = PROVIDER.get();
     #[cfg(test)]
-    let _ = SOURCE.set(&HorizonArt);
-    SOURCE.get().copied()
+    let registered = registered.or(Some(&HorizonGlyphs));
+    registered
 }
 
-/// Horizon's own art: [`ART`].
-struct HorizonArt;
+/// The part that shows `of`: the provider's answer, or the binding itself with none
+/// registered, drawn as its label.
+fn part_of(
+    provider: Option<&dyn GlyphProvider>,
+    of: GlyphOf,
+    settings: &PadSettings,
+) -> Option<Button> {
+    match provider {
+        Some(provider) => provider.part(of, settings),
+        None => of.button(settings),
+    }
+}
 
-impl GlyphArt for HorizonArt {
+/// How wide a face button's glyph shows, as the provider answers; with none registered, the
+/// label key's room ([`FACE_WIDTH`]), so a declared button's label still clears it.
+pub fn face_width() -> f32 {
+    provider().map_or(FACE_WIDTH, |provider| provider.face_width())
+}
+
+/// Horizon's own glyphs: the player's bindings, and [`ART`].
+struct HorizonGlyphs;
+
+impl GlyphProvider for HorizonGlyphs {
     fn sprite(&self, family: GlyphStyle, button: Button) -> Option<&'static str> {
         find(button, family).map(|art| art.sprite)
     }
@@ -251,15 +296,28 @@ pub struct Glyph {
 }
 
 impl Glyph {
-    /// The glyph for `of` on these settings, in `glyphs`. None while a gameplay action is unbound.
+    /// The glyph for `of` on these settings, in `glyphs`, as the registered provider answers
+    /// ([`GlyphProvider::part`]). None while a gameplay action is unbound.
     pub fn of(of: GlyphOf, settings: &PadSettings, glyphs: Glyphs) -> Option<Self> {
-        let part = of.button(settings)?;
+        Self::of_from(provider(), of, settings, glyphs)
+    }
+    fn of_from(
+        provider: Option<&dyn GlyphProvider>,
+        of: GlyphOf,
+        settings: &PadSettings,
+        glyphs: Glyphs,
+    ) -> Option<Self> {
+        let part = part_of(provider, of, settings)?;
         Some(Self { part, glyphs })
     }
-    /// A menu job's glyph: menus aren't rebindable, so it is always there.
+    /// A menu job's glyph, as the registered provider answers
+    /// ([`GlyphProvider::menu_part`]): menus aren't rebindable, so it is always there.
     pub fn menu(job: MenuJob, glyphs: Glyphs) -> Self {
+        Self::menu_from(provider(), job, glyphs)
+    }
+    fn menu_from(provider: Option<&dyn GlyphProvider>, job: MenuJob, glyphs: Glyphs) -> Self {
         Self {
-            part: job.button(),
+            part: provider.map_or_else(|| job.button(), |provider| provider.menu_part(job)),
             glyphs,
         }
     }
@@ -376,7 +434,7 @@ fn sprite(button: Button, style: GlyphStyle) -> Option<&'static str> {
 /// The sprite this atlas can draw for the glyph; none (the boot screen's atlas) means text.
 pub fn art(atlas: &HudAtlas, glyph: Glyph) -> Option<&'static str> {
     let (family, button) = glyph.glyphs.on_pad(glyph.part);
-    source()?
+    provider()?
         .sprite(family, button)
         .filter(|name| atlas.sprites.contains_key(*name))
 }
@@ -391,7 +449,7 @@ fn art_width(art: &Art) -> f32 {
 /// How wide the glyph shows, in GUI pixels.
 pub fn width(atlas: &HudAtlas, glyph: Glyph) -> f32 {
     let (family, button) = glyph.glyphs.on_pad(glyph.part);
-    match art(atlas, glyph).and_then(|_| source()?.width(family, button)) {
+    match art(atlas, glyph).and_then(|_| provider()?.width(family, button)) {
         Some(width) => width,
         None => key_label_width(atlas, &glyph.text()),
     }
@@ -479,8 +537,8 @@ pub fn draw_key_label(
 pub fn images() -> impl Iterator<Item = (String, u32, u32, Vec<u8>)> {
     let (name, png) = (pad_cursor::SPRITE, pad_cursor::PNG);
     let (w, h, pixels) = decode(png).expect("Horizon's controller art is PNG");
-    source()
-        .map(|source| source.images())
+    provider()
+        .map(|provider| provider.images())
         .unwrap_or_default()
         .into_iter()
         .chain([(name.to_owned(), w, h, pixels)])
@@ -888,6 +946,95 @@ mod tests {
             "R2"
         );
         assert_eq!(g(Button::DPadLeft, GlyphStyle::Xbox).label(), "←");
+    }
+
+    /// A provider of its own: jump is always North, confirm is always East, no pictures.
+    struct Own;
+
+    impl GlyphProvider for Own {
+        fn part(&self, of: GlyphOf, settings: &PadSettings) -> Option<Button> {
+            match of {
+                GlyphOf::Bound("key.jump") => Some(Button::North),
+                of => of.button(settings),
+            }
+        }
+        fn menu_part(&self, job: MenuJob) -> Button {
+            match job {
+                MenuJob::Confirm => Button::East,
+                job => job.button(),
+            }
+        }
+        fn sprite(&self, _family: GlyphStyle, _button: Button) -> Option<&'static str> {
+            None
+        }
+        fn width(&self, _family: GlyphStyle, _button: Button) -> Option<f32> {
+            None
+        }
+        fn images(&self) -> Vec<(String, u32, u32, Vec<u8>)> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn the_provider_answers_which_glyph_shows_an_action() {
+        let settings = settings(false);
+        let jump = GlyphOf::Bound("key.jump");
+        // The registered provider's answer wins over the player's binding.
+        assert_eq!(part_of(Some(&Own), jump, &settings), Some(Button::North));
+        assert_eq!(Own.menu_part(MenuJob::Confirm), Button::East);
+        // Horizon's provider, and none at all, answer with the binding and the job's part.
+        let bound = settings.binding("key.jump");
+        assert_eq!(part_of(Some(&HorizonGlyphs), jump, &settings), bound);
+        assert_eq!(part_of(None, jump, &settings), bound);
+        assert_eq!(HorizonGlyphs.menu_part(MenuJob::Confirm), Button::South);
+        assert_eq!(HorizonGlyphs.face_width(), FACE_WIDTH);
+        // An unbound action has no glyph, provider or not.
+        let mut unbound = settings.clone();
+        unbound.bind("key.jump", None);
+        assert_eq!(part_of(Some(&HorizonGlyphs), jump, &unbound), None);
+        assert_eq!(part_of(None, jump, &unbound), None);
+    }
+
+    /// A provider that overrides only the menu part: confirm is East, the rest default.
+    struct MenuOwn;
+
+    impl GlyphProvider for MenuOwn {
+        fn menu_part(&self, job: MenuJob) -> Button {
+            match job {
+                MenuJob::Confirm => Button::East,
+                job => job.button(),
+            }
+        }
+        fn sprite(&self, _family: GlyphStyle, _button: Button) -> Option<&'static str> {
+            None
+        }
+        fn width(&self, _family: GlyphStyle, _button: Button) -> Option<f32> {
+            None
+        }
+        fn images(&self) -> Vec<(String, u32, u32, Vec<u8>)> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_menu_override_shows_the_same_glyph_through_of_and_menu() {
+        let settings = settings(false);
+        let xbox = Glyphs::of(&settings, GlyphStyle::Xbox);
+        let through_of = Glyph::of_from(
+            Some(&MenuOwn),
+            GlyphOf::Menu(MenuJob::Confirm),
+            &settings,
+            xbox,
+        )
+        .unwrap();
+        let through_menu = Glyph::menu_from(Some(&MenuOwn), MenuJob::Confirm, xbox);
+        assert_eq!(through_of, through_menu);
+        assert_eq!(through_of.part(), Button::East);
+        // Bound actions still answer from the player's binding.
+        assert_eq!(
+            part_of(Some(&MenuOwn), GlyphOf::Bound("key.jump"), &settings),
+            settings.binding("key.jump")
+        );
     }
 
     #[test]
