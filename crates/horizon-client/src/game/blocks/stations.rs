@@ -2706,6 +2706,204 @@ mod tests {
             });
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_mods_anvil_menu_runs_the_anvil_update_listeners() {
+        use mod_api::{
+            self, AnvilUpdateEvent, AnvilUpdateInputs, Flow, Hooks, HostSide, ItemStack, ModEntry,
+            PlayerRef,
+        };
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let api_stack = |id: &str, count: u32| -> ItemStack {
+            crate::game::api_values::test_snapshot(&super::ItemStack::new(id, count))
+        };
+
+        struct FirstListener {
+            target: Arc<Mutex<Option<PlayerRef>>>,
+            cancel: Arc<AtomicBool>,
+            seen: Arc<Mutex<Vec<(u128, i32, [i32; 3], Option<PlayerRef>)>>>,
+            reentrant_returned_none: Arc<AtomicBool>,
+            replacement: Arc<Mutex<Option<ItemStack>>>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for FirstListener {
+            fn anvil_update(
+                &self,
+                mut host: HostSide<'_>,
+                event: &mut AnvilUpdateEvent<'_>,
+            ) -> Flow {
+                let acting = match &host {
+                    HostSide::Server(server) => server.players().acting_player(),
+                    HostSide::Client(_) => None,
+                };
+                self.seen.lock().unwrap().push((
+                    event.player,
+                    event.player_entity_id,
+                    event.pos,
+                    acting,
+                ));
+                // Re-entrant call from inside an anvil_update listener must return None.
+                if let Some(player) = *self.target.lock().unwrap() {
+                    let reentrant = AnvilUpdateInputs {
+                        left: event.update.left.clone(),
+                        right: event.update.right.clone(),
+                        name: event.update.name.clone(),
+                        output: event.update.output.clone(),
+                        xp_cost: event.update.xp_cost,
+                        material_cost: event.update.material_cost,
+                    };
+                    let inner = player.anvil_update(host.reborrow(), event.pos, &reentrant);
+                    self.reentrant_returned_none
+                        .store(inner.is_none(), Ordering::Relaxed);
+                }
+                if self.cancel.load(Ordering::Relaxed) {
+                    return Flow::Cancel;
+                }
+                event.update.xp_cost *= 2;
+                event.update.material_cost = 0;
+                event.update.output = self.replacement.lock().unwrap().clone();
+                Flow::Continue
+            }
+        }
+
+        struct SecondListener {
+            ran_after_first: Arc<AtomicBool>,
+            expected: Arc<Mutex<Option<ItemStack>>>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for SecondListener {
+            fn anvil_update(&self, _: HostSide<'_>, event: &mut AnvilUpdateEvent<'_>) -> Flow {
+                assert_eq!(event.update.xp_cost, 6);
+                assert_eq!(event.update.material_cost, 0);
+                assert_eq!(event.update.output, *self.expected.lock().unwrap());
+                event.update.xp_cost += 2;
+                self.ran_after_first.store(true, Ordering::Relaxed);
+                Flow::Continue
+            }
+        }
+
+        let target = Arc::new(Mutex::new(None));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let reentrant_returned_none = Arc::new(AtomicBool::new(false));
+        let ran_after_first = Arc::new(AtomicBool::new(false));
+        let replacement = Arc::new(Mutex::new(None));
+
+        let mods = vec![
+            ModEntry::new(
+                "first",
+                Box::new(FirstListener {
+                    target: target.clone(),
+                    cancel: cancel.clone(),
+                    seen: seen.clone(),
+                    reentrant_returned_none: reentrant_returned_none.clone(),
+                    replacement: replacement.clone(),
+                }),
+            ),
+            ModEntry::new(
+                "second",
+                Box::new(SecondListener {
+                    ran_after_first: ran_after_first.clone(),
+                    expected: replacement.clone(),
+                }),
+            ),
+        ]
+        .into();
+
+        let pos = [4, 65, -2];
+
+        // Server side: fake player runs listeners in order in its turn, returns edits or None on cancel/stale.
+        mod_platform::testing::with_mods(Arc::clone(&mods), || {
+            super::super::native_entity_refs::tests::with_game(|game| {
+                let diamond_sword = api_stack("minecraft:diamond_sword", 1);
+                *replacement.lock().unwrap() = Some(diamond_sword.clone());
+                let inputs = AnvilUpdateInputs {
+                    left: api_stack("minecraft:iron_sword", 1),
+                    right: Some(api_stack("minecraft:iron_ingot", 2)),
+                    name: Some("Blade".into()),
+                    output: Some(api_stack("minecraft:iron_sword", 1)),
+                    xp_cost: 3,
+                    material_cost: 1,
+                };
+                let level = game.level(game.dim.id()).unwrap();
+                let fake = game.fake_player(level, 0xA11CE, "anvil_bot").unwrap();
+                *target.lock().unwrap() = Some(fake);
+
+                let edited = fake
+                    .anvil_update(HostSide::Server(game), pos, &inputs)
+                    .expect("uncancelled listeners return edits");
+                assert_eq!(edited.xp_cost, 8);
+                assert_eq!(edited.material_cost, 0);
+                assert_eq!(edited.output.as_ref(), Some(&diamond_sword));
+                assert!(reentrant_returned_none.load(Ordering::Relaxed));
+                assert!(ran_after_first.load(Ordering::Relaxed));
+                assert_eq!(
+                    *seen.lock().unwrap(),
+                    vec![(fake.uuid(), fake.entity().id() as i32, pos, Some(fake))]
+                );
+
+                // Cancel returns None and stops later listeners.
+                ran_after_first.store(false, Ordering::Relaxed);
+                cancel.store(true, Ordering::Relaxed);
+                assert!(
+                    fake.anvil_update(HostSide::Server(game), pos, &inputs)
+                        .is_none()
+                );
+                assert!(!ran_after_first.load(Ordering::Relaxed));
+
+                // Stale player handle returns None without calling listeners.
+                cancel.store(false, Ordering::Relaxed);
+                assert!(game.player_remove_fake(fake));
+                assert!(
+                    fake.anvil_update(HostSide::Server(game), pos, &inputs)
+                        .is_none()
+                );
+            });
+        });
+
+        // Client side: local player runs listeners in order on HostSide::Client.
+        cancel.store(false, Ordering::Relaxed);
+        ran_after_first.store(false, Ordering::Relaxed);
+        reentrant_returned_none.store(false, Ordering::Relaxed);
+        seen.lock().unwrap().clear();
+        mod_platform::testing::with_mods(mods, || {
+            crate::game::native_entity_refs::tests::with_client_game(|game| {
+                let diamond_sword = api_stack("minecraft:diamond_sword", 1);
+                *replacement.lock().unwrap() = Some(diamond_sword.clone());
+                let inputs = AnvilUpdateInputs {
+                    left: api_stack("minecraft:iron_sword", 1),
+                    right: Some(api_stack("minecraft:iron_ingot", 2)),
+                    name: Some("Blade".into()),
+                    output: Some(api_stack("minecraft:iron_sword", 1)),
+                    xp_cost: 3,
+                    material_cost: 1,
+                };
+                let local = game.local_player().unwrap();
+                *target.lock().unwrap() = Some(local);
+
+                let edited = local
+                    .anvil_update(HostSide::Client(game), pos, &inputs)
+                    .expect("client local player runs anvil_update listeners");
+                assert_eq!(edited.xp_cost, 8);
+                assert_eq!(edited.material_cost, 0);
+                assert_eq!(edited.output.as_ref(), Some(&diamond_sword));
+                assert!(reentrant_returned_none.load(Ordering::Relaxed));
+                assert!(ran_after_first.load(Ordering::Relaxed));
+
+                cancel.store(true, Ordering::Relaxed);
+                assert!(
+                    local
+                        .anvil_update(HostSide::Client(game), pos, &inputs)
+                        .is_none()
+                );
+            });
+        });
+    }
     #[test]
     #[ignore = "daily"]
     fn resource_tooltip_uses_inventory_lines_and_explicit_flags() {

@@ -1,0 +1,7 @@
+ids = [
+  "handle:PlayerRef::anvil_update",
+  "handle:AnvilUpdateEdits::new",
+  "type:AnvilUpdateInputs",
+  "type:AnvilUpdateEdits",
+]
+why = "Custom anvil menus can run all registered `anvil_update` listeners in order for a player handle on either side and receive their edits or cancellation (#22705), matching the vanilla anvil menu."

@@ -910,6 +910,19 @@ pub trait PlayersClientBackendMut {
         book: &RecipeBookTypeKey,
         settings: RecipeBookSettings,
     ) -> bool;
+    /// Side: client.
+    /// Runs every mod's `anvil_update` listeners for the local client player at `pos` with
+    /// `update`'s inputs, vanilla result and starting edits (`CommonHooks.onAnvilUpdate`).
+    /// Returns `Some(updated)` with the listeners' edits, or `None` when a listener cancelled,
+    /// when called re-entrantly from inside an `anvil_update` listener, when `player` is not
+    /// the logged-in local player, or when an input stack is refused.
+    #[access(WorldOnly)]
+    fn anvil_update_client(
+        &mut self,
+        player: PlayerRef,
+        pos: [i32; 3],
+        update: &AnvilUpdateInputs,
+    ) -> Option<AnvilUpdateEdits>;
 }
 /// The handles' writes of the `players` area, implemented by the game and reached through [`BackendMut`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait
@@ -1959,6 +1972,18 @@ pub trait PlayersBackendMut {
     #[access(WorldOnly)]
     fn player_select_entities(&mut self, player: PlayerRef, token: &str) -> Option<Vec<EntityRef>>;
     /// Side: server.
+    /// Runs every mod's `anvil_update` listeners for `player` at `pos` with `update`'s inputs,
+    /// vanilla result and starting edits, in that player's turn (`CommonHooks.onAnvilUpdate`).
+    /// Returns `Some(updated)` with the listeners' edits, or `None` when a listener cancelled,
+    /// when called re-entrantly from inside an `anvil_update` listener, when `player` is stale
+    /// or unavailable, or when an input stack is refused.
+    #[access(WorldOnly)]
+    fn anvil_update_server(
+        &mut self,
+        player: PlayerRef,
+        pos: [i32; 3],
+        update: &AnvilUpdateInputs,
+    ) -> Option<AnvilUpdateEdits>;
     /// `BlockState.getCloneItemStack(level, pos, include_data)`: the stack Pick Block gives
     /// this player for the block at `pos`, before `addBlockDataToItem`. Returns the block's
     /// own clone item (such as a crop's seed or a piston head's piston) unless a block part's

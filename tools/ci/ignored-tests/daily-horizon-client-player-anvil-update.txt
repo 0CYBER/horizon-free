@@ -1,0 +1,2 @@
+# Custom anvil menu PlayerRef::anvil_update test uses prepared game resources.
+horizon-client game::stations::tests::a_mods_anvil_menu_runs_the_anvil_update_listeners lib daily resources
