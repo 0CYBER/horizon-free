@@ -12,7 +12,7 @@
 //! source loader.
 use super::{BlockFacts, Fluid, RenderShape, SignTextDefaults, Sounds, StateFacts};
 use horizon_world::{
-    level::data::snapshots,
+    level::{data::snapshots, removal::BreakExperience},
     registry::{BlockRegistry, BlockStateId},
 };
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,8 @@ struct Snapshot {
     air: u32,
     woods: Vec<(u32, u32)>,
     sign_texts: Vec<(u32, u8, bool)>,
+    /// (block, kind 0 uniform / 1 constant / 2 spawner, a, b).
+    experience: Vec<(u32, u8, i32, i32)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -177,6 +179,19 @@ impl Snapshot {
             .map(|(block, text)| (c.string(block), text.color, text.glowing))
             .collect();
         sign_texts.sort_unstable();
+        let mut experience: Vec<_> = facts
+            .experience
+            .iter()
+            .map(|(block, kind)| {
+                let (k, a, b) = match *kind {
+                    BreakExperience::Uniform(min, max) => (0, min, max),
+                    BreakExperience::Constant(value) => (1, value, 0),
+                    BreakExperience::Spawner => (2, 0, 0),
+                };
+                (c.string(block), k, a, b)
+            })
+            .collect();
+        experience.sort_unstable();
         Snapshot {
             strings: c.strings,
             chains: c.chains,
@@ -185,6 +200,7 @@ impl Snapshot {
             air: facts.air.0,
             woods,
             sign_texts,
+            experience,
         }
     }
 
@@ -300,6 +316,21 @@ impl Snapshot {
                 .into_iter()
                 .map(|(block, color, glowing)| {
                     Ok((fresh(block)?, SignTextDefaults { color, glowing }))
+                })
+                .collect::<io::Result<_>>()?,
+            experience: self
+                .experience
+                .into_iter()
+                .map(|(block, kind, a, b)| {
+                    let kind = match kind {
+                        0 => BreakExperience::Uniform(a, b),
+                        1 => BreakExperience::Constant(a),
+                        2 => BreakExperience::Spawner,
+                        _ => {
+                            return Err(invalid("unknown experience kind in block facts snapshot"));
+                        }
+                    };
+                    Ok((fresh(block)?, kind))
                 })
                 .collect::<io::Result<_>>()?,
         })

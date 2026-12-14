@@ -1,0 +1,2 @@
+# break_experience: a content block copying an experience template drops its template's experience; needs the prepared resources.
+horizon-client-lib mod_content::tests::break_experience_tests::a_templated_block_drops_its_templates_experience lib daily resources

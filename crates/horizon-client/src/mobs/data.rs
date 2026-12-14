@@ -610,6 +610,7 @@ mod adjacent_flags_tests {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            experience: Default::default(),
         };
         let expected_flags = [
             0,

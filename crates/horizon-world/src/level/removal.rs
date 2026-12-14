@@ -142,28 +142,61 @@ pub fn lectern_book_position(pos: BlockPos, step: [i32; 2]) -> [f64; 3] {
     ]
 }
 
-/// `BlockBehaviour.spawnAfterBreak`'s experience for block `name` broken with
-/// an unenchanted tool: `DropExperienceBlock` ranges (a `UniformInt` draws
-/// `nextInt(max - min + 1) + min`, a `ConstantInt` draws nothing), redstone
-/// ores, the sculk family and spawners. None when the block gives none.
-pub fn break_experience<R: RandomSource>(random: &mut R, name: &str) -> Option<u32> {
-    let n = name.strip_prefix("minecraft:").unwrap_or(name);
-    let mut uniform = |min: i32, max: i32| random.next_int_bound(max - min + 1).unwrap_or(0) + min;
-    let xp = match n {
-        "coal_ore" | "deepslate_coal_ore" => uniform(0, 2),
-        "nether_gold_ore" => uniform(0, 1),
-        "lapis_ore" | "deepslate_lapis_ore" | "nether_quartz_ore" => uniform(2, 5),
-        "diamond_ore" | "deepslate_diamond_ore" | "emerald_ore" | "deepslate_emerald_ore" => {
-            uniform(3, 7)
+/// What a block's `spawnAfterBreak` drops as experience, read from the block's own
+/// behaviour facts (its class chain and `xpRange` field), so a content block that copies
+/// a template gets the template's experience under its own name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BreakExperience {
+    /// `UniformInt.of(min, max)`: draws `nextInt(max - min + 1) + min`.
+    Uniform(i32, i32),
+    /// `ConstantInt.of(value)`: draws nothing.
+    Constant(i32),
+    /// `SpawnerBlock.spawnAfterBreak`: `15 + nextInt(15) + nextInt(15)`, whatever the tool.
+    Spawner,
+}
+
+impl BreakExperience {
+    /// The experience a block of class chain `classes` (most derived first) with
+    /// `xp_range` (the behaviour facts' `xpRange` field) drops, if any:
+    /// `DropExperienceBlock`'s range, `RedStoneOreBlock`'s `UniformInt.of(1, 5)`, the
+    /// sculk sensors' and shrieker's `ConstantInt.of(5)` and the spawner's draw.
+    pub fn from_behaviour(
+        classes: &[&str],
+        xp_range: Option<(i32, i32)>,
+        xp_value: Option<i32>,
+    ) -> Option<Self> {
+        let has = |c: &str| classes.contains(&c);
+        if has("SpawnerBlock") {
+            return Some(Self::Spawner);
         }
-        "redstone_ore" | "deepslate_redstone_ore" => uniform(1, 5),
-        "sculk" => 1,
-        "sculk_catalyst" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" => 5,
-        "spawner" => {
+        if has("RedStoneOreBlock") {
+            return Some(Self::Uniform(1, 5));
+        }
+        if has("SculkSensorBlock") || has("SculkShriekerBlock") {
+            return Some(Self::Constant(5));
+        }
+        if let Some((min, max)) = xp_range {
+            return Some(Self::Uniform(min, max));
+        }
+        xp_value.map(Self::Constant)
+    }
+}
+
+/// `BlockBehaviour.spawnAfterBreak`'s experience for a block that drops `kind`,
+/// broken with an unenchanted tool. None when it gives none.
+pub fn break_experience<R: RandomSource>(
+    random: &mut R,
+    kind: Option<BreakExperience>,
+) -> Option<u32> {
+    let xp = match kind? {
+        BreakExperience::Uniform(min, max) => {
+            random.next_int_bound(max - min + 1).unwrap_or(0) + min
+        }
+        BreakExperience::Constant(value) => value,
+        BreakExperience::Spawner => {
             let a = random.next_int_bound(15).unwrap_or(0);
             15 + a + random.next_int_bound(15).unwrap_or(0)
         }
-        _ => return None,
     };
     (xp > 0).then_some(xp as u32)
 }

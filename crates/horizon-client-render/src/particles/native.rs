@@ -199,6 +199,7 @@ pub(super) mod tests {
                 air: BlockStateId(0),
                 woods: HashMap::new(),
                 sign_texts: HashMap::new(),
+                experience: Default::default(),
             };
             Self {
                 world: World::new(BlockStateId(0), 0),

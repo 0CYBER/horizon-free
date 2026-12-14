@@ -92,12 +92,13 @@ impl Game<'_> {
         let breaker = Some(self.native_acting_id());
         *experience = self.with_level(|_, level, _| {
             let pos = BlockPos::new(pos[0], pos[1], pos[2]);
+            let kind = level.facts.experience(&level.facts.get(state).name);
             let amount = level
                 .part_break_experience(pos, state, breaker, tool.as_ref())
                 .unwrap_or_else(|| {
                     horizon_world::level::removal::break_experience(
                         &mut level.world.random,
-                        &level.facts.get(state).name,
+                        kind,
                     )
                     .unwrap_or(0)
                 });
@@ -105,7 +106,7 @@ impl Game<'_> {
                 if tool
                     .as_ref()
                     .is_some_and(|tool| tool.enchantment_level("minecraft:silk_touch") > 0)
-                    && &*level.facts.get(state).name != "minecraft:spawner"
+                    && kind != Some(horizon_world::level::removal::BreakExperience::Spawner)
                 {
                     0
                 } else {

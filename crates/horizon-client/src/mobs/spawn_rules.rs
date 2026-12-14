@@ -944,6 +944,7 @@ mod mod_spawn_rule_tests {
                 air: AIR,
                 woods: Default::default(),
                 sign_texts: Default::default(),
+                experience: Default::default(),
             };
             let mut data = data::MobData::fallback(&facts);
             for (id, rule) in rules {

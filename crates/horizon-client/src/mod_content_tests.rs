@@ -12,6 +12,8 @@ mod block_entity_tests;
 mod block_state_properties_tests;
 #[path = "mod_content_block_state_tables_tests.rs"]
 mod block_state_tables_tests;
+#[path = "mod_content_break_experience_tests.rs"]
+mod break_experience_tests;
 #[path = "mod_content_exploration_maps_tests.rs"]
 mod exploration_maps_tests;
 #[path = "mod_content_farmland_tests.rs"]

@@ -803,15 +803,18 @@ impl GameLevel<'_> {
         // part/vanilla starting amount before the global break_block event; a
         // spawner ignores the tool. An explicit global override is applied as given.
         let name = self.facts.get(state).name.clone();
+        let kind = self.facts.experience(&name);
+        // The spawner's own `spawnAfterBreak` ignores the tool; so does a block copying it.
+        let spawner = kind == Some(removal::BreakExperience::Spawner);
         let silk = tool.is_some_and(|tool| tool.enchantment_level("minecraft:silk_touch") > 0);
         let experience = exp_to_drop
             .or_else(|| self.part_break_experience(pos, state, breaker, tool))
             .unwrap_or_else(|| {
-                removal::break_experience(&mut self.world.random, &name)
-                    .filter(|_| !silk || &*name == "minecraft:spawner")
+                removal::break_experience(&mut self.world.random, kind)
+                    .filter(|_| !silk || spawner)
                     .unwrap_or(0)
             });
-        let experience = if exp_to_drop.is_none() && silk && &*name != "minecraft:spawner" {
+        let experience = if exp_to_drop.is_none() && silk && !spawner {
             0
         } else {
             experience

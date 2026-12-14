@@ -980,6 +980,7 @@ mod tests {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            experience: Default::default(),
         };
         let collision = Arc::new(
             BlockCollisionRegistry::new(Arc::new(
