@@ -246,6 +246,13 @@ that other item instead, an item of the mod or a vanilla one, such as `"minecraf
 `Block.asItem` both read it, and the load fails naming the block when no such item exists. `"none"` is not an item id;
 write `"item": false`.
 
+By default, a block's item takes the block's translation key, `block.<namespace>.<path>`
+(`"use_block_description_prefix": true`, matching vanilla's `Item.Properties.useBlockDescriptionPrefix`).
+Setting `"use_block_description_prefix": false` (native: `use_block_description_prefix` on
+`mod_api::Block`) names the block's item with its own key, `item.<namespace>.<path>`, for mods whose
+language files key block items under `item.`. It requires `"item": true`, and an explicit
+`minecraft:item_name` component in `components` (set or removed) still wins.
+
 Pick-block takes the block's item by default. `"pick_item": "<item id>"` names a different one, with any `item` and
 `block_item`: vanilla's `getCloneItemStack`, which lets a mature crop pick its seed while `Block.asItem` stays what it
 is (air for `"item": false`). It is an item of the mod or a vanilla one, and the load fails naming the block when no

@@ -190,7 +190,7 @@ pub enum BlockStateProperty {
 /// Refused drafts are reported by the content admission path as
 /// `native blocks and items of <namespace>: <reason>`, without admitting part of that namespace.
 /// `Default` and [`Block::new`] leave out what a content file leaves out: every field is empty
-/// except `item`, true, as in a file.
+/// except `item` and `use_block_description_prefix`, true, as in a file.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
@@ -220,6 +220,11 @@ pub struct Block {
     pub default_state: BTreeMap<String, String>,
     /// Also add a block item with the same id; true unless set false, as in a file.
     pub item: bool,
+    /// Name the block's item by the block's translation key (`block.<namespace>.<path>`),
+    /// true unless set false, as in a file (`Item.Properties.useBlockDescriptionPrefix`).
+    /// When false, the item uses its own key (`item.<namespace>.<path>`). Needs `item` true;
+    /// a `minecraft:item_name` in `components` wins either way.
+    pub use_block_description_prefix: bool,
     /// The sound event a fence gate plays opening, instead of its wood's
     /// (`WoodType.fenceGateOpen`); needs a `*_fence_gate` template.
     pub open_sound: Option<String>,
@@ -327,6 +332,7 @@ impl Default for Block {
             state_properties: BTreeMap::new(),
             default_state: BTreeMap::new(),
             item: true,
+            use_block_description_prefix: true,
             open_sound: None,
             close_sound: None,
             block_item: None,

@@ -997,6 +997,7 @@ impl NewBlock<'_> {
 /// An item being added (declared, or a block's).
 struct NewItem {
     rename: Rename,
+    own_item_name: bool,
     max_stack_size: Option<u8>,
     rarity: Option<Rarity>,
     components: Vec<(String, J)>,
@@ -1695,6 +1696,7 @@ impl<'a> Plan<'a> {
                 })?;
                 items.push(NewItem {
                     rename: Rename::new(item, &b.decl.id),
+                    own_item_name: b.decl.own_item_name,
                     max_stack_size: None,
                     rarity: None,
                     components: component_patch(&b.decl.id, &b.decl.components)?,
@@ -1726,6 +1728,7 @@ impl<'a> Plan<'a> {
                 }
                 items.push(NewItem {
                     rename: Rename::new(&i.template, &i.id),
+                    own_item_name: false,
                     max_stack_size: i.max_stack_size,
                     rarity: i.rarity,
                     components: component_patch(&i.id, &i.components)?,
@@ -2025,6 +2028,13 @@ impl<'a> Plan<'a> {
             let mut v = v.clone();
             v.rename(&i.rename, false);
             if components {
+                if i.own_item_name {
+                    let key = i.rename.to.replacen(':', ".", 1).replace('/', ".");
+                    v.set(
+                        "minecraft:item_name",
+                        J::Obj(vec![("translate".into(), J::Str(format!("item.{key}")))]),
+                    );
+                }
                 if let Some(n) = i.max_stack_size {
                     v.set("minecraft:max_stack_size", J::Num(n.into()));
                 }

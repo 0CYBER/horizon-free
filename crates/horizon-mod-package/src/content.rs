@@ -508,6 +508,8 @@ struct BlockFile {
     scaffolding_collision: bool,
     #[serde(default = "yes")]
     item: bool,
+    #[serde(default = "yes")]
+    use_block_description_prefix: bool,
     #[serde(default)]
     open_sound: Option<String>,
     #[serde(default)]
@@ -554,6 +556,10 @@ pub struct Block {
     pub default_state: BTreeMap<String, String>,
     /// Also add a block item with the same id.
     pub item: bool,
+    /// Name the block's item by its own key (`item.<namespace>.<path>`) instead of
+    /// the block's (`block.<namespace>.<path>`): the inverse of `use_block_description_prefix`,
+    /// so `Default` leaves it false. Needs `item` true.
+    pub own_item_name: bool,
     /// The sound event a fence gate plays opening, instead of its wood's
     /// (`WoodType.fenceGateOpen`); needs a `*_fence_gate` template.
     pub open_sound: Option<String>,
@@ -1408,6 +1414,7 @@ impl Content {
                 state_properties: file.state_properties,
                 default_state: file.default_state,
                 item: file.item,
+                own_item_name: !file.use_block_description_prefix,
                 open_sound: file.open_sound,
                 close_sound: file.close_sound,
                 block_item: file.block_item,
@@ -1840,6 +1847,9 @@ fn check_block(file: &Block) -> Result<(), String> {
     }
     if !file.item && !file.components.is_empty() {
         return Err("item is false, so the block has no item to take components".into());
+    }
+    if !file.item && file.own_item_name {
+        return Err("item is false, so the block has no item to name".into());
     }
     check_components(&file.components, &[])?;
     // A block file has no `max_stack_size` / `rarity` keys, so those two take the same checks here.
@@ -2565,6 +2575,7 @@ capabilities = ["registries"]
                     ..BlockProperties::default()
                 },
                 item: true,
+                own_item_name: false,
                 open_sound: None,
                 close_sound: None,
                 block_item: None,
@@ -4440,6 +4451,30 @@ mod context_shape_tests {
         )
         .unwrap();
         assert!(scaffold.scaffolding_collision);
+    }
+
+    #[test]
+    fn block_file_use_block_description_prefix_defaults_true_and_requires_item() {
+        let plain: BlockFile =
+            serde_json::from_str(r#"{"template":"minecraft:iron_block"}"#).unwrap();
+        assert!(plain.use_block_description_prefix);
+        let own: BlockFile = serde_json::from_str(
+            r#"{"template":"minecraft:iron_block","use_block_description_prefix":false}"#,
+        )
+        .unwrap();
+        assert!(!own.use_block_description_prefix);
+        let invalid = Block {
+            id: "bridges:oak/log_bridge".into(),
+            template: "minecraft:iron_block".into(),
+            item: false,
+            own_item_name: true,
+            ..Default::default()
+        };
+        assert!(
+            check_block(&invalid)
+                .unwrap_err()
+                .contains("no item to name")
+        );
     }
 }
 

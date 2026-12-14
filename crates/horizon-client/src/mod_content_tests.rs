@@ -862,6 +862,91 @@ fn block_items_patch_their_template_item() {
 }
 
 #[test]
+fn a_block_item_takes_its_own_name_key_when_the_block_says_so() {
+    let scratch = std::env::temp_dir().join(format!(
+        "horizon-block-item-name-key-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    fs::create_dir_all(&base).unwrap();
+    fs::write(
+        base.join("facts.json"),
+        r#"{"states": [["minecraft:iron_block"]], "defaults": {"minecraft:iron_block": 0}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        r#"{"states": [{"item": "minecraft:iron_block"}]}"#,
+    )
+    .unwrap();
+    let items = r#"{"minecraft:iron_block": {"minecraft:max_stack_size": 64,
+        "minecraft:item_name": {"translate": "block.minecraft.iron_block"}}}"#;
+    let lang = r#"{"item.bridges.oak.log_bridge": "Oak Log Bridge",
+        "block.bridges.spruce.log_bridge": "Spruce Log Bridge"}"#;
+    let mods = [folder_mod(
+        &scratch.join("bridges"),
+        &[
+            ("horizon-mod.toml", &manifest("bridges", "")),
+            ("assets/bridges/lang/en_us.json", lang),
+            (
+                "data/bridges/horizon/block/spruce/log_bridge.json",
+                r#"{"template": "minecraft:iron_block"}"#,
+            ),
+            (
+                "data/bridges/horizon/block/birch/log_bridge.json",
+                r#"{"template": "minecraft:iron_block", "use_block_description_prefix": true}"#,
+            ),
+            (
+                "data/bridges/horizon/block/oak/log_bridge.json",
+                r#"{"template": "minecraft:iron_block", "use_block_description_prefix": false}"#,
+            ),
+            (
+                "data/bridges/horizon/block/dark_oak/log_bridge.json",
+                r#"{"template": "minecraft:iron_block", "use_block_description_prefix": false, "components": {"minecraft:item_name": {"translate": "custom.bridge"}}}"#,
+            ),
+            (
+                "data/bridges/horizon/block/jungle/log_bridge.json",
+                r#"{"template": "minecraft:iron_block", "use_block_description_prefix": false, "components": {"!minecraft:item_name": {}}}"#,
+            ),
+        ],
+    )];
+    let mut doc: J = serde_json::from_str(items).unwrap();
+    let plan = Plan::new(&base, &mods).unwrap();
+    plan.json("items.json", &mut doc).unwrap();
+    let doc: serde_json::Value = serde_json::to_value(&doc).unwrap();
+    let key = |id: &str| {
+        doc[id]["minecraft:item_name"]["translate"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let spruce_key = key("bridges:spruce/log_bridge");
+    assert_eq!(spruce_key, "block.bridges.spruce.log_bridge");
+    assert_eq!(
+        plan.names.get(&spruce_key).map(String::as_str),
+        Some("Spruce Log Bridge")
+    );
+    assert_eq!(
+        key("bridges:birch/log_bridge"),
+        "block.bridges.birch.log_bridge"
+    );
+    let oak_key = key("bridges:oak/log_bridge");
+    assert_eq!(oak_key, "item.bridges.oak.log_bridge");
+    assert_eq!(
+        plan.names.get(&oak_key).map(String::as_str),
+        Some("Oak Log Bridge")
+    );
+    assert_eq!(key("bridges:dark_oak/log_bridge"), "custom.bridge");
+    assert!(
+        doc["bridges:jungle/log_bridge"]
+            .get("minecraft:item_name")
+            .is_none()
+    );
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
 fn a_mods_atlas_sources_follow_vanillas() {
     let vanilla = r#"{"sources": [{"type": "directory", "source": "block", "prefix": "block/"}]}"#;
     let more = [serde_json::json!({"type": "directory", "source": "mek_chemical"})];
