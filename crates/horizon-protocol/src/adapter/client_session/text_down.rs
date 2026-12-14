@@ -8,7 +8,9 @@
 //! An event 1.21.4 has no action for, or does not accept from a server (`open_file`), is left out.
 //!
 //! The item components of a `show_item` are not converted.
+use crate::buf::{Reader, Writer};
 use horizon_core::nbt::{JavaString, Tag};
+use horizon_world::datafix::json::{self, Json};
 
 /// Rewrites the events of `tag` (a text component in NBT form) and of its `extra`, `with` and `separator`
 /// components, and of the `show_text` and `show_entity` components of its hover events.
@@ -144,6 +146,109 @@ fn hover_down(mut hover: Tag) -> Option<Tag> {
         ("action", string(&action)),
         ("contents", contents),
     ]))
+}
+
+/// Until 1.21.4 a block entity's text components are JSON strings in its NBT (`SignText` and `CustomName` read
+/// `ComponentSerialization.FLAT_CODEC`); 1.21.5 made them NBT components, a bare string for plain text. A sign's
+/// four `messages` and `filtered_messages` per side, and `CustomName`, become JSON text (the lines of a sign
+/// that mixes plain and styled text arrive wrapped as `{"": line}`, which goes first).
+///
+/// Their click and hover events take 1.21.4's spelling first (`component_down`).
+pub(crate) fn block_entity_text_down(tag: &mut Tag) {
+    let Tag::Compound(root) = tag else {
+        return;
+    };
+    for side in ["front_text", "back_text"] {
+        let Some(Tag::Compound(text)) = root.get_mut(&JavaString::from(side)) else {
+            continue;
+        };
+        for list in ["messages", "filtered_messages"] {
+            if let Some(Tag::List(lines)) = text.get_mut(&JavaString::from(list)) {
+                lines.iter_mut().for_each(|line| *line = json_text(line));
+            }
+        }
+    }
+    if let Some(name) = root.get_mut(&JavaString::from("CustomName")) {
+        *name = json_text(name);
+    }
+}
+
+/// A text component in NBT form as a string of its JSON.
+fn json_text(tag: &Tag) -> Tag {
+    let mut tag = tag.clone();
+    component_down(&mut tag);
+    Tag::String(JavaString(json::to_stable_string(&text_json(&tag))))
+}
+
+fn text_json(tag: &Tag) -> Json {
+    match tag {
+        Tag::String(s) => Json::Str(s.0.clone()),
+        Tag::List(items) => Json::Arr(items.iter().map(text_json).collect()),
+        Tag::Compound(c) => {
+            // A list of mixed elements wraps each of them: `{"": element}`.
+            if let (1, Some(wrapped)) = (c.len(), c.get(&JavaString::from(""))) {
+                return text_json(wrapped);
+            }
+            Json::Obj(
+                c.iter()
+                    .map(|(key, value)| {
+                        let flag = [
+                            "bold",
+                            "italic",
+                            "underlined",
+                            "strikethrough",
+                            "obfuscated",
+                        ]
+                        .contains(&key.to_string_lossy().as_str());
+                        let value = match value {
+                            Tag::Byte(b) if flag => Json::Bool(*b != 0),
+                            value => text_json(value),
+                        };
+                        (key.0.clone(), value)
+                    })
+                    .collect(),
+            )
+        }
+        other => json::from_nbt(other),
+    }
+}
+
+/// The JSON string `s` as a component tag, through the legacy component reader; `None`
+/// when it does not parse as one (the string then stays as it is).
+fn component_from_json(s: &str) -> Option<Tag> {
+    let mut w = Writer::new();
+    w.string(s);
+    crate::adapter::translate::v1_20_2::text::read_component(&mut Reader::new(&w.data)).ok()
+}
+
+/// A pre-1.21.5 block entity tag's sign lines and `CustomName`, from JSON strings to
+/// components (the mirror of `block_entity_text_down`).
+pub(crate) fn sign_text_up(tag: &mut Tag) {
+    let Tag::Compound(root) = tag else {
+        return;
+    };
+    for side in ["front_text", "back_text"] {
+        let Some(Tag::Compound(text)) = root.get_mut(&JavaString::from(side)) else {
+            continue;
+        };
+        for list in ["messages", "filtered_messages"] {
+            if let Some(Tag::List(lines)) = text.get_mut(&JavaString::from(list)) {
+                for line in lines.iter_mut() {
+                    if let Tag::String(s) = &*line
+                        && let Some(tag) = component_from_json(&s.to_string_lossy())
+                    {
+                        *line = tag;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(name) = root.get_mut(&JavaString::from("CustomName"))
+        && let Tag::String(s) = &*name
+        && let Some(tag) = component_from_json(&s.to_string_lossy())
+    {
+        *name = tag;
+    }
 }
 
 #[cfg(test)]
