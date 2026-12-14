@@ -3593,6 +3593,12 @@ impl Game<'_> {
                     value,
                     category: mod_api::__private::setting_category(mod_id, &spec.key)
                         .map(str::to_owned),
+                    show_when: mod_api::__private::setting_visibility(mod_id, &spec.key).map(
+                        |(when_key, value)| NativeSettingVisibility {
+                            key: when_key.to_owned(),
+                            value,
+                        },
+                    ),
                 }
             })
             .collect()

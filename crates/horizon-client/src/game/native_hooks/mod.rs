@@ -51,7 +51,10 @@ use horizon_client::{
     lan::menu::Slots,
     merchant::MerchantOffer,
     mobs::Who,
-    mod_list::{self, Installed, KeyMapping, NativePage, NativeSetting, NativeSettingValue},
+    mod_list::{
+        self, Installed, KeyMapping, NativePage, NativeSetting, NativeSettingValue,
+        NativeSettingVisibility,
+    },
     music::{Music, MusicLayer},
     particles::{ParticleOptions, ParticleType},
     text::Text,

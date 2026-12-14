@@ -139,6 +139,48 @@ impl std::fmt::Display for CategorizeSettingError {
 
 impl std::error::Error for CategorizeSettingError {}
 
+/// Why `Registrar::show_setting_when_choice` refused a visibility rule. Its own type, not
+/// [`SettingError`]: a variant added to `SettingError` would change that enum's layout and break
+/// every already-published mod that calls `register_setting`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum ShowSettingError {
+    /// No setting with this key is registered by the calling mod.
+    UnknownSetting(String),
+    /// The controlling setting is the same setting or was not registered earlier than the
+    /// controlled setting (which also prevents cycles).
+    NotEarlier {
+        /// The setting whose visibility is being configured.
+        setting: String,
+        /// The controlling setting key that was not registered earlier.
+        when_key: String,
+    },
+    /// The required value does not fit the controlling setting's kind or bounds.
+    InvalidValue,
+}
+
+impl std::fmt::Display for ShowSettingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownSetting(key) => {
+                write!(f, "no setting {key:?} is registered by this mod")
+            }
+            Self::NotEarlier { setting, when_key } => {
+                write!(
+                    f,
+                    "setting {when_key:?} must be registered earlier than {setting:?}"
+                )
+            }
+            Self::InvalidValue => {
+                f.write_str("the required value does not fit the controlling setting's kind")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ShowSettingError {}
+
 impl SettingSpec {
     fn new(key: impl Into<String>, label: impl Into<String>, kind: SettingKind) -> Self {
         Self {

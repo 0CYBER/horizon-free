@@ -1,0 +1,2 @@
+ids = ["method:SettingsRegistrar::show_setting_when_choice", "type:ShowSettingError"]
+why = "Additive: Registrar::show_setting_when_choice lets a native mod show a registered setting on its Options > Mods page only when an earlier registered setting holds a given SettingValue, using its own ShowSettingError so SettingSpec and SettingError keep wire compatibility for already-published mods."

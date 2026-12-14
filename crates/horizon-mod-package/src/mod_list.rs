@@ -112,6 +112,40 @@ pub struct NativeSetting {
     /// The translation key of the section its row belongs to, if any: settings
     /// sharing one are drawn under one heading on the mod's page.
     pub category: Option<String>,
+    /// Show this setting only when an earlier setting holds the required value, if any.
+    pub show_when: Option<NativeSettingVisibility>,
+}
+
+/// A visibility rule for a [`NativeSetting`]: the row appears on its mod's page only while the
+/// earlier setting `key` currently holds `value`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NativeSettingVisibility {
+    pub key: String,
+    pub value: mod_vocab::SettingValue,
+}
+
+impl NativePage {
+    /// Whether each setting in `self.settings` (by index) is currently visible on the mod's page.
+    /// Dependencies are strictly earlier in registration order, so visibility is evaluated in one
+    /// forward pass and chains transitively (if a controlling setting is hidden, its dependents
+    /// are hidden too).
+    pub fn visible_settings(&self) -> Vec<bool> {
+        let mut visible = vec![true; self.settings.len()];
+        for (idx, setting) in self.settings.iter().enumerate() {
+            if let Some(rule) = &setting.show_when {
+                visible[idx] = self
+                    .settings
+                    .iter()
+                    .enumerate()
+                    .take(idx)
+                    .find(|(_, target)| target.key == rule.key)
+                    .is_some_and(|(target_idx, target)| {
+                        visible[target_idx] && target.value.matches_setting_value(rule.value)
+                    });
+            }
+        }
+        visible
+    }
 }
 
 /// A setting's value as its row shows and changes it.
@@ -178,6 +212,27 @@ impl NativeSettingValue {
             let steps = ((raw - *min) / *step).round();
             *value = (*min + steps * *step).clamp(*min, *max);
         }
+    }
+    /// Whether this setting's current value equals a visibility rule's expected value.
+    /// Range values compare by canonical IEEE 754 bits (treating `-0.0` and `0.0` as equal).
+    pub fn matches_setting_value(&self, expected: mod_vocab::SettingValue) -> bool {
+        match (self, expected) {
+            (Self::Toggle(a), mod_vocab::SettingValue::Toggle(b)) => *a == b,
+            (Self::Choice { index: a, .. }, mod_vocab::SettingValue::Choice(b)) => *a == b,
+            (Self::Range { value: a, .. }, mod_vocab::SettingValue::Range(b)) => {
+                canonical_f64_bits(*a) == canonical_f64_bits(b)
+            }
+            (Self::Color(a), mod_vocab::SettingValue::Color(b)) => *a == b,
+            _ => false,
+        }
+    }
+}
+
+fn canonical_f64_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0.0_f64.to_bits()
+    } else {
+        value.to_bits()
     }
 }
 
@@ -747,5 +802,65 @@ mod native_setting_tests {
         assert_eq!(range.fraction(), 1.0, "2.8 snaps to 3.0");
         range.slide(-4.0);
         assert_eq!(range.fraction(), 0.0);
+    }
+
+    #[test]
+    fn visibility_rules_chain_transitively_and_normalize_signed_zero() {
+        use mod_vocab::SettingValue;
+        let range = NativeSettingValue::Range {
+            min: -1.0,
+            max: 1.0,
+            step: 0.5,
+            value: -0.0,
+        };
+        assert!(range.matches_setting_value(SettingValue::Range(0.0)));
+        assert!(range.matches_setting_value(SettingValue::Range(-0.0)));
+        assert!(!range.matches_setting_value(SettingValue::Range(0.5)));
+        assert!(!range.matches_setting_value(SettingValue::Toggle(false)));
+
+        let mut page = NativePage {
+            settings: vec![
+                NativeSetting {
+                    key: "mode".into(),
+                    label: "mode".into(),
+                    tooltip: None,
+                    value: NativeSettingValue::Choice {
+                        options: vec!["a".into(), "b".into()],
+                        index: 0,
+                    },
+                    category: None,
+                    show_when: None,
+                },
+                NativeSetting {
+                    key: "advanced".into(),
+                    label: "advanced".into(),
+                    tooltip: None,
+                    value: NativeSettingValue::Toggle(true),
+                    category: None,
+                    show_when: Some(NativeSettingVisibility {
+                        key: "mode".into(),
+                        value: SettingValue::Choice(1),
+                    }),
+                },
+                NativeSetting {
+                    key: "detail".into(),
+                    label: "detail".into(),
+                    tooltip: None,
+                    value: NativeSettingValue::Toggle(false),
+                    category: None,
+                    show_when: Some(NativeSettingVisibility {
+                        key: "advanced".into(),
+                        value: SettingValue::Toggle(true),
+                    }),
+                },
+            ],
+            ..Default::default()
+        };
+        // `advanced` is true, but hidden because `mode` is 0, so `detail` is hidden too.
+        assert_eq!(page.visible_settings(), vec![true, false, false]);
+        page.settings[0].value.click();
+        assert_eq!(page.visible_settings(), vec![true, true, true]);
+        page.settings[1].value.click();
+        assert_eq!(page.visible_settings(), vec![true, true, false]);
     }
 }

@@ -715,6 +715,37 @@ impl OptionsUi {
             .into_iter()
             .map(|band| band.map(|y| y + previous_scroll - self.scroll))
             .collect();
+        // Drop stale focus or slider drag targeting a native mod setting that is no longer in
+        // this layout (for example, hidden by a visibility rule), while leaving unrelated focus
+        // (such as the separately drawn search box) intact.
+        if let Some(focus) = &self.focus
+            && matches!(
+                focus,
+                FocusId::Act(Act::NativeSetting(..)) | FocusId::Slider(Opt::ModSetting(..))
+            )
+            && !out
+                .iter()
+                .enumerate()
+                .any(|(idx, wd)| matches_focus(focus, idx, wd))
+        {
+            self.focus = None;
+            self.focus_from_keyboard = false;
+            self.can_change_value = false;
+        }
+        if let Some(opt @ Opt::ModSetting(..)) = self.dragging
+            && !out
+                .iter()
+                .any(|wd| matches!(wd.kind, WKind::Slider { opt: o, .. } if o == opt))
+        {
+            self.dragging = None;
+        }
+        if let Some((opt @ Opt::ModSetting(..), _, _)) = self.slider_value
+            && !out
+                .iter()
+                .any(|wd| matches!(wd.kind, WKind::Slider { opt: o, .. } if o == opt))
+        {
+            self.slider_value = None;
+        }
         (out, top, bottom, content)
     }
 }
