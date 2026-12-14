@@ -5,9 +5,9 @@
 //! the helpers block entities draw with; then its model and vanilla layers, or in their place the
 //! renderer a mod registered for its type (`register_entity_renderers`); after them, the layers mods added
 //! to its type or player model (`register_entity_layers`, `EntityRenderersEvent.AddLayers`), then
-//! `render_living_post` and `render_player_post`. A canceled pre hook skips all of the entity's
-//! drawing this frame, the later passes' name tag, shadow, flames and leash included: they ask
-//! [`Game::render_canceled`], which the frame's entity pass starts afresh.
+//! `render_living_post` and `render_player_post`. A canceled pre hook skips the entity's model,
+//! name tag, and leash this frame (they ask [`Game::render_canceled`], which the frame's entity
+//! pass starts afresh), while flames and entity shadows are still submitted.
 pub use mod_api::game::{MobRender, PlayerRender};
 
 use super::{Game, native_block_entity_draw::BlockEntityDraw};
@@ -194,8 +194,10 @@ impl Game<'_> {
     pub(super) fn mob_render_listened(&self) -> MobRenderHooks {
         FRAME.with_borrow(|frame| frame.listened)
     }
-    /// Whether a mod's pre hook canceled the drawing of entity `id` this frame: the later passes
-    /// (flames, name tags, shadows, leashes) leave it out too.
+    /// Whether a mod's pre hook canceled the drawing of entity `id` this frame: the model, name
+    /// tag, and leash passes leave it out too, while flames and entity shadows are still submitted
+    /// (matching vanilla/NeoForge where `EntityRenderDispatcher` submits them outside
+    /// `RenderLivingEvent.Pre`).
     pub(in crate::game) fn render_canceled(&self, id: u32) -> bool {
         FRAME.with_borrow(|frame| !frame.canceled.is_empty() && frame.canceled.contains(&id))
     }

@@ -269,10 +269,10 @@ impl Game<'_> {
                 hooks && mod_api::__private::listened(mod_api::HookId::PlayerNameFormat);
             let viewer = self.player_team();
             let player_ids = named_by_player_list(&players);
-            let named = self.mobs.iter().filter_map(|m| {
+            let named = self.drawn_mobs().filter_map(|m| {
                 // Already named by the player list: a second tag would sit on the
-                // first (`named_by_player_list`). A mob a mod's pre hook canceled has none.
-                if player_ids.contains(&m.id) || self.render_canceled(m.id) {
+                // first (`named_by_player_list`).
+                if player_ids.contains(&m.id) {
                     return None;
                 }
                 // A mannequin with no name still shows its description.

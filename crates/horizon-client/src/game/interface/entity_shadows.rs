@@ -16,7 +16,7 @@ impl Game<'_> {
     /// `FallingBlockRenderer`, `EndCrystalRenderer` and `EnderDragonRenderer`
     /// (0.5). The camera entity seen from its own eyes is never extracted
     /// (`LevelRenderer`), so it casts none.
-    pub(super) fn entity_shadow_casters(&self, alpha: f64) -> Vec<(DVec3, f32, f32)> {
+    pub(in crate::game) fn entity_shadow_casters(&self, alpha: f64) -> Vec<(DVec3, f32, f32)> {
         let lerp = |p: Vec3, q: Vec3| {
             DVec3::new(
                 p.x + (q.x - p.x) * alpha,
@@ -24,7 +24,7 @@ impl Game<'_> {
                 p.z + (q.z - p.z) * alpha,
             )
         };
-        let mut casters: Vec<(DVec3, f32, f32)> = mob_casters(self.drawn_mobs(), alpha).collect();
+        let mut casters: Vec<(DVec3, f32, f32)> = mob_casters(&self.mobs, alpha).collect();
         let item = shadow_params("minecraft:item");
         casters.extend(
             self.dropped

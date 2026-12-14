@@ -1,0 +1,2 @@
+horizon-client game::native_render_pair_tests::a_canceled_burning_mob_keeps_flames_and_shadow_while_hiding_model_tag_and_leash lib daily resources
+horizon-client game::native_render_pair_tests::a_canceled_local_player_keeps_flames_unless_spectator lib daily resources
