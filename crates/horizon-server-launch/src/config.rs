@@ -8,6 +8,9 @@ use horizon_platform::java_properties::{Properties, date_string, now_millis};
 use horizon_platform::server_files::biome_regions::BiomeRegions;
 #[cfg(test)]
 use horizon_platform::server_files::biome_regions::MissingRegions;
+pub use horizon_platform::server_files::mob_spawning::{
+    MAX_SPAWN_LIMIT, SpawnLimitsConfig, check_despawn_ranges,
+};
 use horizon_platform::server_files::mod_http::ModHttp;
 use horizon_platform::server_files::properties::{
     DIFFICULTIES, GAME_MODES, ServerProperties, SystemEntropy,
@@ -138,6 +141,12 @@ enabled = true               # false pauses it and keeps the webhook
 # villager_lobotomize = true
 # villager_lobotomize_check_interval = 100   # ticks between rechecks of whether a villager can move
 # max_collisions = 8
+# despawn_range_hard = 80                    # immediate despawn radius in blocks (vanilla: 128, water_ambient: 64; keep well above 24 so mobs still spawn)
+# despawn_range_soft = 28                    # idle random-despawn start radius in blocks (vanilla: 32; must be < hard)
+# [entities.spawn_limits]                    # per-category natural spawn caps; omitted keys keep vanilla, 0 disables
+# monster = 35
+# ambient = 2
+# water_ambient = 5
 
 # Players in separate areas of a level are ticked in parallel, each area (a region) on a thread of its own
 # (docs/hosting.md). Not vanilla's serial tick, so off. To turn it on:
@@ -335,12 +344,16 @@ impl Proxy {
 
 /// `[entities]`: `villager_lobotomize = true` skips the brain of villagers that cannot move (stuck in a cell,
 /// riding something), rechecked every `villager_lobotomize_check_interval` ticks. The game reads it from the
-/// same file (game/dedicated.rs, `load_entities`).
+/// same file (game/interface/dedicated/mod.rs, `load_entities`).
 /// `[entities]`: `dab = true` runs a mob's AI less often the farther it is from the nearest player (Pufferfish's
 /// dynamic activation of brain; crates/horizon-client/src/mobs/dab.rs). Off by default: it is not vanilla's
 /// behaviour. A mob farther than `dab_start_distance` blocks runs its AI every
 /// `clamp(distance² >> dab_activation_dist_mod, 1, dab_max_tick_freq)` ticks. `max_collisions = N` limits how many
 /// other mobs one mob pushes in a tick (pushes it receives count too); 0 is vanilla's behaviour, no cap.
+/// `[entities.spawn_limits]` overrides vanilla's per-category natural mob spawn caps (`None` = vanilla default,
+/// `0` = disabled), and `despawn_range_hard` / `despawn_range_soft` tune vanilla's 128/32 despawn distances
+/// (`None` = vanilla default; `despawn_range_hard` up to 128, `despawn_range_soft` anywhere in `1..hard`;
+/// `water_ambient` stays capped at vanilla's 64 when `despawn_range_hard > 64`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Entities {
@@ -351,6 +364,12 @@ pub struct Entities {
     pub dab_max_tick_freq: u32,
     pub dab_activation_dist_mod: u32,
     pub max_collisions: u32,
+    #[serde(default, skip_serializing_if = "SpawnLimitsConfig::is_default")]
+    pub spawn_limits: SpawnLimitsConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub despawn_range_hard: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub despawn_range_soft: Option<u32>,
 }
 impl Default for Entities {
     fn default() -> Self {
@@ -363,6 +382,9 @@ impl Default for Entities {
             dab_max_tick_freq: 20,
             dab_activation_dist_mod: 8,
             max_collisions: 0,
+            spawn_limits: SpawnLimitsConfig::default(),
+            despawn_range_hard: None,
+            despawn_range_soft: None,
         }
     }
 }
@@ -377,6 +399,8 @@ impl Entities {
         if self.dab_activation_dist_mod > 30 {
             return Err("entities.dab_activation_dist_mod must be 30 or less".into());
         }
+        self.spawn_limits.check()?;
+        check_despawn_ranges(self.despawn_range_soft, self.despawn_range_hard)?;
         Ok(())
     }
 }
@@ -1488,12 +1512,26 @@ fn set(doc: &mut toml_edit::DocumentMut, section: &str, key: &str, value: &toml:
     {
         properties.remove(untyped);
     }
-    let Some(table) = doc
+    let Some(section_table) = doc
         .entry(section)
         .or_insert_with(toml_edit::table)
         .as_table_mut()
     else {
         return;
+    };
+    let (table, leaf_key) = if section != "properties"
+        && let Some((sub, leaf)) = key.split_once('.')
+    {
+        let Some(subtable) = section_table
+            .entry(sub)
+            .or_insert_with(toml_edit::table)
+            .as_table_mut()
+        else {
+            return;
+        };
+        (subtable, leaf)
+    } else {
+        (section_table, key)
     };
     let mut new = match value {
         toml::Value::String(s) => toml_edit::value(s.as_str()),
@@ -1503,12 +1541,12 @@ fn set(doc: &mut toml_edit::DocumentMut, section: &str, key: &str, value: &toml:
         other => toml_edit::value(other.to_string()),
     };
     if let (Some(old), Some(v)) = (
-        table.get(key).and_then(|i| i.as_value()),
+        table.get(leaf_key).and_then(|i| i.as_value()),
         new.as_value_mut(),
     ) {
         *v.decor_mut() = old.decor().clone();
     }
-    table.insert(key, new);
+    table.insert(leaf_key, new);
 }
 
 /// How a TOML value reads in server.properties.
@@ -2118,6 +2156,62 @@ words_file = \"../a.txt\"
         assert!(Config::parse("[entities]\nvillager_lobotomize = 1\n").is_err());
         assert!(Config::parse("[entities]\nvillager_lobotomise = true\n").is_err());
         assert!(Config::parse("[entities]\nvillager_lobotomize_check_interval = 0\n").is_err());
+    }
+
+    #[test]
+    fn spawn_limits_and_despawn_ranges_are_vanilla_when_omitted_and_validated() {
+        let def = Config::default().entities;
+        assert!(def.spawn_limits.is_default());
+        assert_eq!(def.despawn_range_hard, None);
+        assert_eq!(def.despawn_range_soft, None);
+        let rendered_default = render(&Config::default());
+        assert!(
+            !rendered_default.lines().any(|l| l.trim() == "[entities]"),
+            "{rendered_default}"
+        );
+
+        let tuned = Config::parse(&format!(
+            "{TEMPLATE}\n[entities]\ndespawn_range_hard = 80\ndespawn_range_soft = 28\n\
+             [entities.spawn_limits]\nmonster = 35\nambient = 0\nwater_ambient = 5\n"
+        ))
+        .unwrap();
+        assert_eq!(tuned.entities.despawn_range_hard, Some(80));
+        assert_eq!(tuned.entities.despawn_range_soft, Some(28));
+        assert_eq!(tuned.entities.spawn_limits.monster, Some(35));
+        assert_eq!(tuned.entities.spawn_limits.ambient, Some(0));
+        assert_eq!(tuned.entities.spawn_limits.water_ambient, Some(5));
+        assert_eq!(tuned.entities.spawn_limits.creature, None);
+        assert_eq!(tuned.entities.spawn_limits.axolotls, None);
+        assert_eq!(tuned.entities.spawn_limits.underground_water_creature, None);
+        assert_eq!(tuned.entities.spawn_limits.water_creature, None);
+        // Roundtrips through render without dropping or inventing keys.
+        assert_eq!(Config::parse(&render(&tuned)).unwrap(), tuned);
+
+        // Partial despawn overrides validate against vanilla's remaining bound (32 / 128).
+        let hard_only = Config::parse("[entities]\ndespawn_range_hard = 80\n").unwrap();
+        assert_eq!(hard_only.entities.despawn_range_hard, Some(80));
+        assert_eq!(hard_only.entities.despawn_range_soft, None);
+        let soft_only = Config::parse("[entities]\ndespawn_range_soft = 24\n").unwrap();
+        assert_eq!(soft_only.entities.despawn_range_soft, Some(24));
+        assert_eq!(soft_only.entities.despawn_range_hard, None);
+
+        for bad in [
+            "[entities.spawn_limits]\nmonster = -1\n",
+            "[entities.spawn_limits]\nmonster = 10001\n",
+            "[entities.spawn_limits]\nmonsters = 35\n",
+            "[entities.spawn_limits]\nmonster = \"35\"\n",
+            "[entities]\ndespawn_range_hard = 0\n",
+            "[entities]\ndespawn_range_soft = 0\n",
+            "[entities]\ndespawn_range_hard = 129\n",
+            "[entities]\ndespawn_range_hard = 32\n", // default soft is 32, so soft >= hard
+            "[entities]\ndespawn_range_soft = 128\n", // default hard is 128, so soft >= hard
+            "[entities]\ndespawn_range_hard = 80\ndespawn_range_soft = 80\n",
+            "[entities]\ndespawn_range_hard = 80\ndespawn_range_soft = 90\n",
+            "[entities]\ndespawn_range_hard = -10\n",
+            "[entities]\ndespawn_range = 80\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "expected error for:\n{bad}");
+        }
     }
 
     #[test]

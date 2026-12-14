@@ -154,7 +154,10 @@ impl Game<'_> {
         if self.native_level_world(level).is_none() {
             return false;
         }
-        set(self.spawn_policies.entry(level.dimension()).or_default());
+        set(self
+            .spawn_policies
+            .entry(level.dimension())
+            .or_insert_with(natural_spawning::SpawnPolicy::server_default));
         true
     }
     /// `ServerLevel.canSpawnEntitiesInChunk` as natural spawning answers it: the

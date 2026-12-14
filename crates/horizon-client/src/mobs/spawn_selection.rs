@@ -149,7 +149,7 @@ impl Category {
         matches!(self, Self::Creature | Self::Misc)
     }
     pub fn despawn_distance(self) -> i32 {
-        if self == Self::WaterAmbient { 64 } else { 128 }
+        super::spawn_tuning::despawn_hard_distance(self == Self::WaterAmbient)
     }
 }
 
@@ -1976,6 +1976,88 @@ mod tests {
         state.player_counts[0][Category::Monster.index()] = i32::MAX;
         assert!(state.can_spawn_global(Category::Monster));
         assert!(state.can_spawn_local(Category::Monster, 0, 0));
+    }
+
+    /// Configured `[entities.spawn_limits]` resolve onto vanilla defaults, allow `0` to disable a
+    /// category, and feed directly into vanilla's `LocalMobCapCalculator` including overlapping
+    /// players within 128 blocks.
+    #[test]
+    fn configured_spawn_limits_apply_to_global_and_overlapping_per_player_caps() {
+        let cfg = horizon_server_files::mob_spawning::SpawnLimitsConfig {
+            monster: Some(3),
+            ambient: Some(0),
+            ..Default::default()
+        };
+        let limits = super::super::spawn_tuning::resolve_spawn_limits(&cfg);
+        assert_eq!(limits.monster, 3);
+        assert_eq!(limits.ambient, 0);
+        assert_eq!(limits.creature, SpawnLimits::VANILLA.creature);
+        assert_eq!(limits.water_ambient, SpawnLimits::VANILLA.water_ambient);
+
+        // Two players 112 blocks apart (7 chunks): chunk (3, 0) is within 128 blocks of both,
+        // chunk (-5, 0) is only within 128 blocks of player 0, and chunk (12, 0) is only within
+        // 128 blocks of player 1.
+        let players = vec![
+            SpawnPlayer {
+                position: [8.0, 64.0, 8.0],
+                spectator: false,
+            },
+            SpawnPlayer {
+                position: [120.0, 64.0, 8.0],
+                spectator: false,
+            },
+        ];
+
+        // 1. Category set to 0 cannot spawn globally or locally even with zero mobs present.
+        let mut zero = SpawnState::uncounted(578, players.clone()).with_limits(limits);
+        assert!(!zero.can_spawn_global(Category::Ambient));
+        assert!(!zero.can_spawn_local(Category::Ambient, 0, 0));
+        assert!(
+            !zero
+                .filtered_categories(true, true)
+                .contains(&Category::Ambient)
+        );
+
+        // 2. Mobs in the shared overlap chunk (3, 0) count toward BOTH players: 3 monsters there
+        //    fill both players' local cap of 3, stopping spawns in exclusive and shared chunks.
+        let mut shared = SpawnState::uncounted(578, players.clone()).with_limits(limits);
+        for _ in 0..3 {
+            shared.add_local(3, 0, Category::Monster);
+            shared.counts[Category::Monster.index()] += 1;
+        }
+        assert!(
+            shared.can_spawn_global(Category::Monster),
+            "global cap is 3 * 578 / 289 = 6"
+        );
+        assert!(!shared.can_spawn_local(Category::Monster, -5, 0));
+        assert!(!shared.can_spawn_local(Category::Monster, 3, 0));
+        assert!(!shared.can_spawn_local(Category::Monster, 12, 0));
+
+        // 3. Mobs only near player 0 ((-5, 0)) cap player 0's exclusive area at 3 without starving
+        //    player 1's exclusive area ((12, 0)), while the overlap chunk ((3, 0)) still allows
+        //    spawning for under-cap player 1 per vanilla LocalMobCapCalculator.
+        let mut split = SpawnState::uncounted(578, players).with_limits(limits);
+        for _ in 0..3 {
+            split.add_local(-5, 0, Category::Monster);
+            split.counts[Category::Monster.index()] += 1;
+        }
+        assert!(!split.can_spawn_local(Category::Monster, -5, 0));
+        assert!(split.can_spawn_local(Category::Monster, 12, 0));
+        assert!(split.can_spawn_local(Category::Monster, 3, 0));
+    }
+
+    #[test]
+    fn category_despawn_distance_follows_configured_hard_range() {
+        assert_eq!(Category::Monster.despawn_distance(), 128);
+        assert_eq!(Category::WaterAmbient.despawn_distance(), 64);
+        super::super::spawn_tuning::with_despawn_ranges(Some(28), Some(80), || {
+            assert_eq!(Category::Monster.despawn_distance(), 80);
+            assert_eq!(Category::WaterAmbient.despawn_distance(), 64);
+        });
+        super::super::spawn_tuning::with_despawn_ranges(Some(20), Some(48), || {
+            assert_eq!(Category::Monster.despawn_distance(), 48);
+            assert_eq!(Category::WaterAmbient.despawn_distance(), 48);
+        });
     }
 
     /// The flags take categories away from vanilla's choice and never add one back: the

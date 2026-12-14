@@ -644,6 +644,48 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
   in the box before the cap applies, so cramming damage is vanilla's. It covers mobs pushing mobs: players,
   boats and minecarts push as in vanilla. It reaches the game as `HORIZON_MAX_ENTITY_COLLISIONS`, at the next
   start; with the setting at 0 a variable already in the server's environment still applies.
+- **Mob spawn caps (`[entities.spawn_limits]`).** Opt-in, vanilla when omitted. Overrides vanilla's per-category
+  natural mob spawn limits (`MobCategory.getMaxInstancesPerChunk`): `monster` (70), `creature` (10), `ambient`
+  (15), `axolotls` (5), `underground_water_creature` (5), `water_creature` (5), and `water_ambient` (20). Any
+  omitted key keeps its vanilla value; `0` disables *natural* spawning of that category (for example,
+  `ambient = 0` turns off bats — world-generation creatures, spawners, patrols, phantoms, raids, and
+  reinforcements still appear), and each key accepts `0` to `10000`. Horizon already implements vanilla 1.18+'s
+  per-player `LocalMobCapCalculator` alongside the global `limit * spawnable_chunks / 289` cap: every
+  non-persistent mob counts toward every non-spectator player within 128 blocks (8 chunks), including
+  overlapping players, and both the global and per-player caps read the configured `[entities.spawn_limits]`
+  automatically, so busy SMPs can scale down total entity counts without starving spread-out players. The game
+  reads the table from `server.toml` at startup as each level's starting limits; mods can still override a level
+  at runtime: `LevelRef::set_spawn_limit` updates one category while automatically preserving configured caps
+  for other categories, whereas `LevelRef::set_spawn_limits` replaces the whole struct (so mods doing a bulk
+  update should read `spawn_limits` first before modifying selected fields):
+
+  ```toml
+  [entities.spawn_limits]
+  monster = 35
+  ambient = 2
+  water_ambient = 5
+  ```
+
+- **Mob despawn distances (`[entities] despawn_range_hard`, `despawn_range_soft`).** Opt-in, vanilla when
+  omitted. Tunes vanilla's immediate hard despawn radius (128 blocks; 64 for `water_ambient`) and idle
+  random-despawn start radius (32 blocks, `MobCategory.getNoDespawnDistance`). Both must be greater than zero
+  when set, `despawn_range_hard` may be set up to vanilla's `128`, and `despawn_range_soft` may be set anywhere
+  in `1..hard` — tighter or looser than vanilla's 32 — as long as the effective soft distance (defaulting to
+  32) stays strictly less than the effective hard distance (defaulting to 128). Because vanilla never spawns mobs
+  within 24 blocks of a player, keep `despawn_range_hard` well above `24` (values `<= 24` prevent natural
+  spawning of mobs that despawn when far away). `water_ambient` keeps vanilla's 64-block hard cap whenever
+  `despawn_range_hard > 64` so shrinking `despawn_range_hard` (for example to `80`) never expands fish despawn
+  range; setting `despawn_range_hard` below `64` shrinks `water_ambient` too, and `water_ambient`'s effective
+  soft distance is clamped to its effective hard cap (`min(soft, min(64, hard))`). Both `Mob.checkDespawn` and
+  natural spawning's far-distance check read the configured radius, while every vanilla exemption (persistent
+  mobs, nametagged fish and axolotls, bosses, villagers, golems, leashed or riding mobs, bucketed aquatic mobs,
+  raiders in a raid, patrolling mobs within 128 blocks, and animals) behaves identically to vanilla:
+
+  ```toml
+  [entities]
+  despawn_range_hard = 80
+  despawn_range_soft = 28
+  ```
 - **Import.** `horizon-server init` in a folder with a `server.properties`, or `horizon-server import
   server.properties`, reads it with vanilla's own parser (`ServerProperties`). Keys with typed fields go into
   their sections; any other key that differs from vanilla's default goes into `[properties]`. Keys left at

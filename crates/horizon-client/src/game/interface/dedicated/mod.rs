@@ -993,60 +993,121 @@ fn load_mod_http() -> horizon_server_files::mod_http::ModHttp {
     }
 }
 
-/// `server.toml`'s `[entities]` (docs/server.md): `villager_lobotomize` and its check interval. Off without
-/// the file or the section, and (with an error logged) when the section is wrong.
-fn load_entities() {
-    let text = std::fs::read_to_string("server.toml").unwrap_or_default();
-    match parse_entities(&text) {
-        Ok((on, interval)) => {
-            if on {
-                log(
-                    "INFO",
-                    &format!(
-                        "villagers that cannot move skip their brain, rechecked every {interval} ticks (server.toml [entities])"
-                    ),
-                );
-            }
-            horizon_client::mobs::villager::lobotomy::configure(on, interval);
+/// Parsed `[entities]` settings that the dedicated server loads directly from `server.toml`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+struct EntitySettings {
+    villager_lobotomize: bool,
+    villager_lobotomize_check_interval: u32,
+    spawn_limits: horizon_server_files::mob_spawning::SpawnLimitsConfig,
+    despawn_range_hard: Option<u32>,
+    despawn_range_soft: Option<u32>,
+}
+
+impl Default for EntitySettings {
+    fn default() -> Self {
+        Self {
+            villager_lobotomize: false,
+            villager_lobotomize_check_interval:
+                horizon_client::mobs::villager::lobotomy::DEFAULT_INTERVAL,
+            spawn_limits: horizon_server_files::mob_spawning::SpawnLimitsConfig::default(),
+            despawn_range_hard: None,
+            despawn_range_soft: None,
         }
-        Err(e) => log(
-            "ERROR",
-            &format!("server.toml: {e}; villagers keep their brains"),
-        ),
     }
 }
 
-/// The `[entities]` section of a `server.toml`: (`villager_lobotomize`, its check interval in ticks). The
-/// section's other keys (`dab`...) belong to other settings, so they are skipped here; `horizon-server` refuses
-/// typos when it reads the file.
-fn parse_entities(text: &str) -> std::result::Result<(bool, u32), String> {
-    #[derive(serde::Deserialize)]
-    #[serde(default)]
-    struct Entities {
-        villager_lobotomize: bool,
-        villager_lobotomize_check_interval: u32,
-    }
-    impl Default for Entities {
-        fn default() -> Self {
-            Self {
-                villager_lobotomize: false,
-                villager_lobotomize_check_interval:
-                    horizon_client::mobs::villager::lobotomy::DEFAULT_INTERVAL,
+/// `server.toml`'s `[entities]` (docs/server.md): `villager_lobotomize`, `[entities.spawn_limits]`,
+/// and `despawn_range_hard` / `despawn_range_soft`. Vanilla defaults without the file or section,
+/// and (with an error logged) when the section is invalid.
+fn load_entities() {
+    let text = std::fs::read_to_string("server.toml").unwrap_or_default();
+    match parse_entities(&text) {
+        Ok(settings) => {
+            if settings.villager_lobotomize {
+                log(
+                    "INFO",
+                    &format!(
+                        "villagers that cannot move skip their brain, rechecked every {} ticks (server.toml [entities])",
+                        settings.villager_lobotomize_check_interval
+                    ),
+                );
+            }
+            horizon_client::mobs::villager::lobotomy::configure(
+                settings.villager_lobotomize,
+                settings.villager_lobotomize_check_interval,
+            );
+            let limits =
+                horizon_client::mobs::spawn_tuning::resolve_spawn_limits(&settings.spawn_limits);
+            if !settings.spawn_limits.is_default() {
+                log(
+                    "INFO",
+                    &format!(
+                        "natural mob spawn limits: monster={}, creature={}, ambient={}, axolotls={}, underground_water_creature={}, water_creature={}, water_ambient={} (server.toml [entities.spawn_limits])",
+                        limits.monster,
+                        limits.creature,
+                        limits.ambient,
+                        limits.axolotls,
+                        limits.underground_water_creature,
+                        limits.water_creature,
+                        limits.water_ambient,
+                    ),
+                );
+            }
+            horizon_client::mobs::spawn_tuning::configure_spawn_limits(limits);
+            horizon_client::mobs::spawn_tuning::configure_despawn_ranges(
+                settings.despawn_range_soft,
+                settings.despawn_range_hard,
+            );
+            if settings.despawn_range_hard.is_some() || settings.despawn_range_soft.is_some() {
+                log(
+                    "INFO",
+                    &format!(
+                        "mob despawn ranges: soft={} blocks, hard={} blocks (water_ambient hard={} blocks) (server.toml [entities])",
+                        horizon_client::mobs::spawn_tuning::despawn_soft_distance(false),
+                        horizon_client::mobs::spawn_tuning::despawn_hard_distance(false),
+                        horizon_client::mobs::spawn_tuning::despawn_hard_distance(true),
+                    ),
+                );
             }
         }
+        Err(e) => {
+            log(
+                "ERROR",
+                &format!("server.toml: {e}; using vanilla [entities] defaults"),
+            );
+            horizon_client::mobs::villager::lobotomy::configure(
+                false,
+                horizon_client::mobs::villager::lobotomy::DEFAULT_INTERVAL,
+            );
+            horizon_client::mobs::spawn_tuning::configure_spawn_limits(mod_api::SpawnLimits::VANILLA);
+            horizon_client::mobs::spawn_tuning::configure_despawn_ranges(None, None);
+        }
     }
+}
+
+/// The `[entities]` section of a `server.toml`. The section's other keys (`dab`, `max_collisions`)
+/// belong to environment-configured settings, so unknown top-level keys are skipped here;
+/// `horizon-server` refuses typos when it reads the file, and `[entities.spawn_limits]` always
+/// refuses unknown keys.
+fn parse_entities(text: &str) -> std::result::Result<EntitySettings, String> {
     let mut table = toml::from_str::<toml::Table>(text).map_err(|e| e.to_string())?;
     let Some(section) = table.remove("entities") else {
-        return Ok((
-            false,
-            Entities::default().villager_lobotomize_check_interval,
-        ));
+        return Ok(EntitySettings::default());
     };
-    let e: Entities = section.try_into().map_err(|e| format!("[entities]: {e}"))?;
+    let e: EntitySettings = section.try_into().map_err(|e| format!("[entities]: {e}"))?;
     if e.villager_lobotomize_check_interval == 0 {
         return Err("[entities]: villager_lobotomize_check_interval must be at least 1".into());
     }
-    Ok((e.villager_lobotomize, e.villager_lobotomize_check_interval))
+    e.spawn_limits
+        .check()
+        .map_err(|err| format!("[entities]: {err}"))?;
+    horizon_server_files::mob_spawning::check_despawn_ranges(
+        e.despawn_range_soft,
+        e.despawn_range_hard,
+    )
+    .map_err(|err| format!("[entities]: {err}"))?;
+    Ok(e)
 }
 
 /// The secret for Velocity's player information forwarding, from `forwarding.secret` beside server.properties.
@@ -2070,6 +2131,9 @@ impl Game<'_> {
         lists.player_idle_timeout = props.player_idle_timeout;
         let lists = Arc::new(Mutex::new(lists));
         self.server_lists = Some(lists.clone());
+        // Load `[entities]` before mod startup hooks and level opens so mods reading or
+        // partially overriding spawn limits see `server.toml`'s configured defaults.
+        load_entities();
         log("INFO", &format!("Preparing level \"{level_name}\""));
         let folder = world_dir.to_string_lossy().into_owned();
         // The mods' common and server configs, read before the server starts.
@@ -2321,7 +2385,6 @@ impl Game<'_> {
         let chat_filter = load_chat_filter();
         self.set_pvp_legacy_rules(load_combat());
         self.read_runtime_level_cap(|key| props.raw.get(key));
-        load_entities();
         self.set_mod_http(load_mod_http());
         // Horizon's far ring (docs/hosting.md): server.toml's `max_view_distance`.
         let far = props
@@ -4274,21 +4337,47 @@ mod tests {
     }
     #[test]
     fn entities_section_is_off_by_default_and_keeps_the_other_settings_keys() {
-        use super::parse_entities;
-        assert_eq!(parse_entities(""), Ok((false, 100)));
+        use super::{EntitySettings, parse_entities};
+        assert_eq!(parse_entities(""), Ok(EntitySettings::default()));
         assert_eq!(
             parse_entities(
                 "[entities]\nvillager_lobotomize = true\nvillager_lobotomize_check_interval = 40\n"
             ),
-            Ok((true, 40))
+            Ok(EntitySettings {
+                villager_lobotomize: true,
+                villager_lobotomize_check_interval: 40,
+                ..EntitySettings::default()
+            })
         );
         assert_eq!(
             parse_entities(
                 "[entities]\ndab = true\nmax_collisions = 8\nvillager_lobotomize = true\n"
             ),
-            Ok((true, 100))
+            Ok(EntitySettings {
+                villager_lobotomize: true,
+                ..EntitySettings::default()
+            })
         );
-        assert!(parse_entities("[entities]\nvillager_lobotomize_check_interval = 0\n").is_err());
+        let tuned = parse_entities(
+            "[entities]\ndespawn_range_hard = 80\ndespawn_range_soft = 28\n\
+             [entities.spawn_limits]\nmonster = 35\nambient = 0\n",
+        )
+        .unwrap();
+        assert_eq!(tuned.despawn_range_hard, Some(80));
+        assert_eq!(tuned.despawn_range_soft, Some(28));
+        assert_eq!(tuned.spawn_limits.monster, Some(35));
+        assert_eq!(tuned.spawn_limits.ambient, Some(0));
+        assert_eq!(tuned.spawn_limits.creature, None);
+
+        for bad in [
+            "[entities]\nvillager_lobotomize_check_interval = 0\n",
+            "[entities.spawn_limits]\nunknown_category = 5\n",
+            "[entities.spawn_limits]\nmonster = 10001\n",
+            "[entities]\ndespawn_range_hard = 80\ndespawn_range_soft = 80\n",
+            "[entities]\ndespawn_range_hard = 0\n",
+        ] {
+            assert!(parse_entities(bad).is_err(), "expected error for:\n{bad}");
+        }
     }
 
     #[test]

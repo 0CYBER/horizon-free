@@ -124,7 +124,9 @@ pub fn parse_change(
     } else {
         let like = current
             .get(section)
-            .and_then(|s| s.get(field))
+            .and_then(|s| lookup_field(s, field))
+            .cloned()
+            .or_else(|| optional_setting_type(section, field))
             .ok_or_else(|| {
                 format!("{key} is not a setting (`horizon-server config` lists them)")
             })?;
@@ -153,6 +155,34 @@ pub fn parse_change(
     Ok((section.to_owned(), field.to_owned(), value))
 }
 
+/// Looks up a flat key or one-level nested subtable key (`sub.leaf`) inside a section table.
+fn lookup_field<'a>(section_val: &'a toml::Value, field: &str) -> Option<&'a toml::Value> {
+    if let Some(direct) = section_val.get(field) {
+        return Some(direct);
+    }
+    let (sub, leaf) = field.split_once('.')?;
+    section_val.get(sub)?.get(leaf)
+}
+
+/// Type prototypes for optional settings omitted from the serialized default table
+/// (`skip_serializing_if`), so `config set` accepts them on a default `server.toml`.
+fn optional_setting_type(section: &str, field: &str) -> Option<toml::Value> {
+    match (section, field) {
+        ("entities", "despawn_range_hard" | "despawn_range_soft") => Some(toml::Value::Integer(0)),
+        (
+            "entities",
+            "spawn_limits.monster"
+            | "spawn_limits.creature"
+            | "spawn_limits.ambient"
+            | "spawn_limits.axolotls"
+            | "spawn_limits.underground_water_creature"
+            | "spawn_limits.water_creature"
+            | "spawn_limits.water_ambient",
+        ) => Some(toml::Value::Integer(0)),
+        _ => None,
+    }
+}
+
 /// The values vanilla uses for the numbers it clamps (`ChunkMap.setServerViewDistance` keeps the view
 /// distance within 2 to 32). The simulation distance has no clamp in vanilla: 0 and 1 tick less than 2, and
 /// past 32 the tickets reach no further.
@@ -169,6 +199,18 @@ pub(crate) fn range(section: &str, field: &str) -> Option<std::ops::RangeInclusi
         ) => Some(0..=1_048_576),
         ("server", "max_players") => Some(1..=1000),
         ("backups", "keep") => Some(config::BACKUPS_KEEP),
+        ("entities", "despawn_range_hard") => Some(1..=128),
+        ("entities", "despawn_range_soft") => Some(1..=127),
+        (
+            "entities",
+            "spawn_limits.monster"
+            | "spawn_limits.creature"
+            | "spawn_limits.ambient"
+            | "spawn_limits.axolotls"
+            | "spawn_limits.underground_water_creature"
+            | "spawn_limits.water_creature"
+            | "spawn_limits.water_ambient",
+        ) => Some(0..=i64::from(config::MAX_SPAWN_LIMIT)),
         _ => None,
     }
 }
@@ -264,7 +306,7 @@ pub fn apply(
     outcome.running = true;
     for (section, field, value) in &parsed {
         let key = format!("{section}.{field}");
-        let unchanged = current.get(section).and_then(|s| s.get(field)) == Some(value);
+        let unchanged = current.get(section).and_then(|s| lookup_field(s, field)) == Some(value);
         match live_line(section, field, value) {
             _ if unchanged => {}
             Some(line) if line.is_empty() => outcome.applied.push(key),
@@ -715,5 +757,55 @@ mod tests {
         }
         assert!(live_line("server", "view_distance", &number(8)).is_none());
         assert!(!paragraph.contains("view distance"));
+    }
+
+    #[test]
+    fn optional_entity_spawning_settings_work_with_config_set_on_a_default_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-entity-settings-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+
+        let outcome = apply(&dir, &["entities.despawn_range_soft=24"], None).unwrap();
+        assert_eq!(outcome.saved, ["entities.despawn_range_soft"]);
+        let cfg = config::Config::load(&dir).unwrap();
+        assert_eq!(cfg.entities.despawn_range_soft, Some(24));
+        assert_eq!(cfg.entities.despawn_range_hard, None);
+
+        let outcome = apply(
+            &dir,
+            &[
+                "entities.despawn_range_hard=80",
+                "entities.spawn_limits.monster=35",
+                "entities.spawn_limits.ambient=0",
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            outcome.saved,
+            [
+                "entities.despawn_range_hard",
+                "entities.spawn_limits.monster",
+                "entities.spawn_limits.ambient",
+            ]
+        );
+        let cfg = config::Config::load(&dir).unwrap();
+        assert_eq!(cfg.entities.despawn_range_soft, Some(24));
+        assert_eq!(cfg.entities.despawn_range_hard, Some(80));
+        assert_eq!(cfg.entities.spawn_limits.monster, Some(35));
+        assert_eq!(cfg.entities.spawn_limits.ambient, Some(0));
+        assert_eq!(cfg.entities.spawn_limits.creature, None);
+
+        // Invalid values are refused without overwriting the saved file.
+        assert!(apply(&dir, &["entities.despawn_range_hard=20"], None).is_err());
+        assert!(apply(&dir, &["entities.despawn_range_hard=0"], None).is_err());
+        assert!(apply(&dir, &["entities.spawn_limits.monsters=35"], None).is_err());
+        assert_eq!(config::Config::load(&dir).unwrap(), cfg);
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

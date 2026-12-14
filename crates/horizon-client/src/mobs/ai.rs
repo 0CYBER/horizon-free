@@ -3570,6 +3570,9 @@ pub fn requires_custom_persistence(m: &Mob) -> bool {
 /// Mob.checkDespawn, before the tick (players are the only despawn
 /// reference). Returns false when the mob is discarded.
 fn check_despawn(m: &mut Mob, w: &MobWorld) -> bool {
+    check_despawn_at(m, w.difficulty.effective, w.nearest_player)
+}
+fn check_despawn_at(m: &mut Mob, difficulty: f32, nearest_player: Option<Vec3>) -> bool {
     // A mannequin is a LivingEntity, which never despawns.
     if m.species() == Species::Mannequin {
         return true;
@@ -3582,10 +3585,10 @@ fn check_despawn(m: &mut Mob, w: &MobWorld) -> bool {
         _ => {}
     }
     // Mob.checkDespawn discards disallowed types even when persistent or NoAI.
-    if w.difficulty.effective == 0.0 && !super::spawn_rules::allowed_in_peaceful(m.species()) {
+    if difficulty == 0.0 && !super::spawn_rules::allowed_in_peaceful(m.species()) {
         return false;
     }
-    let Some(p) = w.nearest_player else {
+    let Some(p) = nearest_player else {
         return true;
     };
     let d = m.distance_sqr(p);
@@ -3599,24 +3602,23 @@ fn check_despawn(m: &mut Mob, w: &MobWorld) -> bool {
         || super::raider::keeps_alive(m, d)
         || super::zombie_villager::keeps_alive(m)
         || super::riders::keeps_alive(m));
-    // MobCategory.getDespawnDistance / getNoDespawnDistance
-    let despawn = if m.kind.category == "water_ambient" {
-        64.0
-    } else {
-        128.0
-    };
+    // MobCategory.getDespawnDistance / getNoDespawnDistance (with optional server.toml [entities] overrides)
+    let water_ambient = m.kind.category == "water_ambient";
+    let despawn = f64::from(super::spawn_tuning::despawn_hard_distance(water_ambient));
     if !persistent && d > despawn * despawn && removable {
         return false;
     }
+    let soft = f64::from(super::spawn_tuning::despawn_soft_distance(water_ambient));
+    let soft_sqr = soft * soft;
     if !persistent
         && m.ai.no_action_time > 600
         && m.random.next_int_bound(800).unwrap_or(1) == 0
-        && d > 32.0 * 32.0
+        && d > soft_sqr
         && removable
     {
         return false;
     }
-    if d < 32.0 * 32.0 {
+    if d < soft_sqr {
         m.ai.no_action_time = 0;
     }
     true
@@ -4594,6 +4596,104 @@ mod despawn_tests {
             }
             // A name is not persistence for anything else.
             assert!(!checked("minecraft:zombie", Some("Bubbles")));
+        });
+    }
+
+    #[test]
+    fn custom_despawn_ranges_shrink_hard_and_soft_checks_while_keeping_exempt_mobs() {
+        use crate::mobs::spawn_tuning::with_despawn_ranges;
+        use std::sync::Arc;
+
+        let mob_of = |id: &str, species: Species, category: &str, animal: bool| {
+            let mut kind = crate::mobs::sensor_scan_tests::kind();
+            let def = Arc::make_mut(&mut kind);
+            def.id = id.into();
+            def.species = species;
+            def.category = category.into();
+            def.flags.animal = animal;
+            Mob::new(1, kind, Vec3::new(0.0, 64.0, 0.0), 0.0)
+        };
+        let player_at = |dist: f64| Some(Vec3::new(dist, 64.0, 0.0));
+
+        // Unpersisted zombie at 85 blocks stays under vanilla (128), despawns immediately under hard = 80.
+        let mut zombie = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+        assert!(check_despawn_at(&mut zombie, 2.0, player_at(85.0)));
+        with_despawn_ranges(Some(28), Some(80), || {
+            let mut z_far = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+            assert!(
+                !check_despawn_at(&mut z_far, 2.0, player_at(85.0)),
+                "85 blocks > hard 80 despawns immediately"
+            );
+            let mut z_edge = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+            assert!(
+                check_despawn_at(&mut z_edge, 2.0, player_at(80.0)),
+                "exact hard boundary stays (strict >)"
+            );
+
+            // Persistent, leashed, riding, boss, and named aquatic mobs still never despawn.
+            let mut persistent = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+            persistent.persistent = true;
+            assert!(check_despawn_at(&mut persistent, 2.0, player_at(85.0)));
+
+            let mut leashed = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+            leashed.extra.leash = Some(crate::mobs::leash::Holder::Knot([0, 64, 0]));
+            assert!(check_despawn_at(&mut leashed, 2.0, player_at(85.0)));
+
+            let mut riding = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+            riding.extra.mount = Some(99);
+            assert!(check_despawn_at(&mut riding, 2.0, player_at(85.0)));
+
+            let mut wither = mob_of("minecraft:wither", Species::Wither, "monster", false);
+            assert!(check_despawn_at(&mut wither, 2.0, player_at(85.0)));
+
+            let mut named_cod = mob_of("minecraft:cod", Species::Cod, "water_ambient", false);
+            named_cod.custom_name = Some("Bubbles".into());
+            assert!(check_despawn_at(&mut named_cod, 2.0, player_at(85.0)));
+
+            // Unnamed water_ambient keeps vanilla's 64-block hard cap when hard = 80 (never expanded).
+            let mut cod = mob_of("minecraft:cod", Species::Cod, "water_ambient", false);
+            assert!(!check_despawn_at(&mut cod, 2.0, player_at(70.0)));
+        });
+
+        // Setting hard < 64 shrinks water_ambient too.
+        with_despawn_ranges(Some(20), Some(48), || {
+            let mut cod = mob_of("minecraft:cod", Species::Cod, "water_ambient", false);
+            assert!(!check_despawn_at(&mut cod, 2.0, player_at(50.0)));
+        });
+
+        // Soft range: at 30 blocks with no_action_time > 600, vanilla (32) resets no_action_time to 0,
+        // while soft = 28 leaves no_action_time > 600 and rolls the random despawn check.
+        let mut vanilla_soft = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+        vanilla_soft.ai.no_action_time = 601;
+        assert!(check_despawn_at(&mut vanilla_soft, 2.0, player_at(30.0)));
+        assert_eq!(vanilla_soft.ai.no_action_time, 0);
+
+        with_despawn_ranges(Some(28), Some(80), || {
+            let mut inside_soft = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+            inside_soft.ai.no_action_time = 601;
+            assert!(check_despawn_at(&mut inside_soft, 2.0, player_at(25.0)));
+            assert_eq!(inside_soft.ai.no_action_time, 0);
+
+            let mut between = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+            between.ai.no_action_time = 601;
+            let mut despawned = false;
+            for _ in 0..8000 {
+                if !check_despawn_at(&mut between, 2.0, player_at(30.0)) {
+                    despawned = true;
+                    break;
+                }
+                assert_eq!(between.ai.no_action_time, 601);
+            }
+            assert!(despawned, "idle mob beyond soft=28 eventually despawns");
+        });
+
+        // Soft range may also be widened above vanilla's 32 while staying below hard: at 36 blocks,
+        // soft = 40 resets no_action_time instead of rolling random despawn.
+        with_despawn_ranges(Some(40), None, || {
+            let mut widened = mob_of("minecraft:zombie", Species::Zombie, "monster", false);
+            widened.ai.no_action_time = 601;
+            assert!(check_despawn_at(&mut widened, 2.0, player_at(36.0)));
+            assert_eq!(widened.ai.no_action_time, 0);
         });
     }
 }

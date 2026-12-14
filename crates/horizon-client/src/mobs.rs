@@ -98,6 +98,7 @@ pub mod skin_layers;
 pub mod sniffer;
 pub mod spawn_rules;
 pub mod spawn_selection;
+pub mod spawn_tuning;
 pub mod spawner;
 pub mod spawning;
 pub mod spear_use;
