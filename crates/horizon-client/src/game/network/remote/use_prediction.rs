@@ -72,15 +72,36 @@ impl Game<'_> {
         {
             return (InteractionResult::Pass, DryUse::default());
         }
-        // BeehiveBlock.useItemOn: shears or a glass bottle on a full hive
-        // (honey level 5) is SUCCESS, so the click ends after UseItemOn and
-        // no UseItem follows (the server does the harvest, see `use_beehive`).
-        if held.is_some_and(|s| matches!(&*s.item, "minecraft:shears" | "minecraft:glass_bottle"))
-            && self
-                .hive_state(hit.pos)
-                .is_some_and(|(honey, _)| honey == Some(5))
-        {
-            return (InteractionResult::Success, DryUse::default());
+        let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
+        let (block_name, vault_active) = self
+            .pack
+            .assets
+            .registry
+            .state(state)
+            .map(|s| {
+                (
+                    s.name.clone(),
+                    s.properties.get("vault_state").map(String::as_str) == Some("active"),
+                )
+            })
+            .unwrap_or_default();
+        let hive_full = self
+            .hive_state(hit.pos)
+            .is_some_and(|(honey, _)| honey == Some(5));
+        let held_is_block_item = held
+            .and_then(|s| self.items().get(&s.item))
+            .is_some_and(|i| i.block.is_some());
+        let held_is_axe = held.is_some_and(|s| self.is_axe(&s.item));
+        if let Some(result) = client_block_use_answer(
+            &block_name,
+            vault_active,
+            hive_full,
+            held.map(|s| &*s.item),
+            held_is_block_item,
+            held_is_axe,
+            || held.is_some_and(|s| self.remote_block_place_can_place(hit, s)),
+        ) {
+            return (result, DryUse::default());
         }
         // ComposterBlock.useItemOn: a compostable item on a composter below
         // level 8 is SUCCESS on the client too (only the server adds the
@@ -89,6 +110,31 @@ impl Game<'_> {
             return (InteractionResult::Success, DryUse::default());
         }
         self.remote_block_template_hand_body(hand, hit, held, false)
+    }
+
+    /// `BlockPlaceContext.canPlace` on this client's level for `stack` clicked
+    /// at `hit`: whether the clicked block or the block on `hit.face` can be
+    /// replaced by `stack`.
+    fn remote_block_place_can_place(&mut self, hit: &super::super::Hit, stack: &ItemStack) -> bool {
+        let ctx = horizon_world::level::PlaceContext {
+            clicked_pos: horizon_core::position::BlockPos::new(hit.pos[0], hit.pos[1], hit.pos[2]),
+            face: horizon_core::geometry::Direction::ALL[face_direction(hit.face) as usize],
+            hit: Vec3::new(hit.point[0], hit.point[1], hit.point[2]),
+            inside: hit.inside,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            sneaking: self.remote_shift_down(),
+            item: stack.item.to_string(),
+            can_use_game_master_blocks: self.can_use_game_master_blocks(),
+        };
+        self.with_level(|b, level, _| {
+            let mut level = DryLevel::new(level);
+            b.block_place_can_place(
+                &mut level,
+                &mut horizon_world::level::Ticks::default(),
+                &ctx,
+            )
+        })
     }
 
     /// `remote_block_template` for one hand.
@@ -674,5 +720,277 @@ impl Game<'_> {
         }
         // applyAfterUseComponentSideEffects, then LivingEntityUseItemEvent.Finish.
         self.remote_use_item_finished(slot, &stack, &info);
+    }
+}
+
+/// Client-side `BlockBehaviour.useItemOn` answers for blocks whose client
+/// branch is decided by block state and held item without running a block-state
+/// edit on the dry level.
+fn client_block_use_answer(
+    block_name: &str,
+    vault_active: bool,
+    hive_full: bool,
+    held_item: Option<&str>,
+    held_is_block_item: bool,
+    held_is_axe: bool,
+    can_place_beside: impl FnOnce() -> bool,
+) -> Option<InteractionResult> {
+    match block_name {
+        // BeehiveBlock.useItemOn: a glass bottle on a full hive (honey level 5)
+        // is SUCCESS on the client too; the shears branch requires ServerLevel,
+        // so shears falls through on the client.
+        "minecraft:beehive" | "minecraft:bee_nest"
+            if hive_full && held_item == Some("minecraft:glass_bottle") =>
+        {
+            Some(InteractionResult::Success)
+        }
+        // VaultBlock.useItemOn: any non-empty item on an active vault returns
+        // SUCCESS_SERVER, which ends the click on the client without swinging.
+        "minecraft:vault" if vault_active && held_item.is_some() => {
+            Some(InteractionResult::Consume)
+        }
+        // RedStoneOreBlock.useItemOn: PASS only when holding a BlockItem whose
+        // BlockPlaceContext.canPlace() is true, SUCCESS otherwise.
+        "minecraft:redstone_ore" | "minecraft:deepslate_redstone_ore" => {
+            if held_is_block_item && can_place_beside() {
+                Some(InteractionResult::Pass)
+            } else {
+                Some(InteractionResult::Success)
+            }
+        }
+        // PumpkinBlock.useItemOn: shears on an uncarved pumpkin returns SUCCESS
+        // on the client too (the server carves it).
+        "minecraft:pumpkin" if held_item == Some("minecraft:shears") => {
+            Some(InteractionResult::Success)
+        }
+        // WeatheringCopperGolemStatueBlock.useItemOn: an axe on an unaffected
+        // (unoxidized, unwaxed) statue removes the statue and returns SUCCESS
+        // on the client too; weathered/waxed statues pass to AxeItem.useOn.
+        "minecraft:copper_golem_statue" if held_is_axe => Some(InteractionResult::Success),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod client_block_use_tests {
+    use super::client_block_use_answer;
+    use horizon_world::level::InteractionResult;
+
+    #[test]
+    fn beehive_shears_falls_through_while_glass_bottle_succeeds() {
+        for hive in ["minecraft:beehive", "minecraft:bee_nest"] {
+            assert_eq!(
+                client_block_use_answer(
+                    hive,
+                    false,
+                    true,
+                    Some("minecraft:shears"),
+                    false,
+                    false,
+                    || false
+                ),
+                None,
+                "shears on full {hive} must not stop the click on the client"
+            );
+            assert_eq!(
+                client_block_use_answer(
+                    hive,
+                    false,
+                    true,
+                    Some("minecraft:glass_bottle"),
+                    false,
+                    false,
+                    || false
+                ),
+                Some(InteractionResult::Success),
+                "glass bottle on full {hive} must return SUCCESS on the client"
+            );
+            assert_eq!(
+                client_block_use_answer(
+                    hive,
+                    false,
+                    false,
+                    Some("minecraft:glass_bottle"),
+                    false,
+                    false,
+                    || false
+                ),
+                None,
+                "glass bottle on non-full {hive} must fall through"
+            );
+        }
+    }
+
+    #[test]
+    fn active_vault_consumes_non_empty_click_without_client_swing() {
+        let active_with_item = client_block_use_answer(
+            "minecraft:vault",
+            true,
+            false,
+            Some("minecraft:trial_key"),
+            false,
+            false,
+            || false,
+        );
+        assert_eq!(active_with_item, Some(InteractionResult::Consume));
+        assert!(active_with_item.unwrap().consumes_action());
+        assert!(!active_with_item.unwrap().should_swing());
+
+        assert_eq!(
+            client_block_use_answer("minecraft:vault", true, false, None, false, false, || false),
+            None,
+            "empty hand on active vault falls through"
+        );
+        assert_eq!(
+            client_block_use_answer(
+                "minecraft:vault",
+                false,
+                false,
+                Some("minecraft:trial_key"),
+                false,
+                false,
+                || false,
+            ),
+            None,
+            "inactive vault falls through"
+        );
+    }
+
+    #[test]
+    fn redstone_ore_passes_only_for_placeable_block_item() {
+        for ore in ["minecraft:redstone_ore", "minecraft:deepslate_redstone_ore"] {
+            assert_eq!(
+                client_block_use_answer(
+                    ore,
+                    false,
+                    false,
+                    Some("minecraft:stone"),
+                    true,
+                    false,
+                    || true
+                ),
+                Some(InteractionResult::Pass),
+                "placeable BlockItem on {ore} must PASS"
+            );
+            assert_eq!(
+                client_block_use_answer(
+                    ore,
+                    false,
+                    false,
+                    Some("minecraft:stone"),
+                    true,
+                    false,
+                    || false
+                ),
+                Some(InteractionResult::Success),
+                "blocked BlockItem on {ore} must return SUCCESS"
+            );
+            assert_eq!(
+                client_block_use_answer(
+                    ore,
+                    false,
+                    false,
+                    Some("minecraft:apple"),
+                    false,
+                    false,
+                    || true
+                ),
+                Some(InteractionResult::Success),
+                "non-BlockItem on {ore} must return SUCCESS"
+            );
+            assert_eq!(
+                client_block_use_answer(ore, false, false, None, false, false, || true),
+                Some(InteractionResult::Success),
+                "empty hand on {ore} must return SUCCESS"
+            );
+        }
+    }
+
+    #[test]
+    fn pumpkin_succeeds_only_with_shears() {
+        assert_eq!(
+            client_block_use_answer(
+                "minecraft:pumpkin",
+                false,
+                false,
+                Some("minecraft:shears"),
+                false,
+                false,
+                || false
+            ),
+            Some(InteractionResult::Success)
+        );
+        assert_eq!(
+            client_block_use_answer(
+                "minecraft:pumpkin",
+                false,
+                false,
+                Some("minecraft:stick"),
+                false,
+                false,
+                || false
+            ),
+            None
+        );
+        assert_eq!(
+            client_block_use_answer(
+                "minecraft:carved_pumpkin",
+                false,
+                false,
+                Some("minecraft:shears"),
+                false,
+                false,
+                || false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn unaffected_copper_golem_statue_succeeds_with_axe() {
+        assert_eq!(
+            client_block_use_answer(
+                "minecraft:copper_golem_statue",
+                false,
+                false,
+                Some("minecraft:iron_axe"),
+                false,
+                true,
+                || false,
+            ),
+            Some(InteractionResult::Success)
+        );
+        assert_eq!(
+            client_block_use_answer(
+                "minecraft:copper_golem_statue",
+                false,
+                false,
+                Some("minecraft:stick"),
+                false,
+                false,
+                || false,
+            ),
+            None
+        );
+        for other in [
+            "minecraft:exposed_copper_golem_statue",
+            "minecraft:weathered_copper_golem_statue",
+            "minecraft:oxidized_copper_golem_statue",
+            "minecraft:waxed_copper_golem_statue",
+        ] {
+            assert_eq!(
+                client_block_use_answer(
+                    other,
+                    false,
+                    false,
+                    Some("minecraft:iron_axe"),
+                    false,
+                    true,
+                    || false
+                ),
+                None,
+                "axe on {other} must fall through to AxeItem.useOn"
+            );
+        }
     }
 }
