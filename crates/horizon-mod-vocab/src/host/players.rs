@@ -384,6 +384,15 @@ pub trait PlayersClientHost {
     /// from `player_tick_pre`). A spectator or no local player is left alone.
     #[access(WorldOnly)]
     fn set_local_player_on_ground(&mut self, on_ground: bool);
+    /// Side: client.
+    /// For a client mod: sets the local player's raw glide flag
+    /// (`LivingEntity.startFallFlying`), typically from `player_tick_pre` so the tick's own
+    /// glide detection sends `START_FALL_FLYING` as a jump-started glide does. Does not run
+    /// `Player.tryToStartFallFlying` eligibility checks (glider item, ground, flight,
+    /// levitation, fluid or vehicle); this is a client prediction that the server may clear.
+    /// True when the client has a local player; false otherwise.
+    #[access(WorldOnly)]
+    fn start_local_player_gliding(&mut self) -> bool;
 }
 /// The handles' reads of the `players` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

@@ -45,7 +45,8 @@ fn connect(game: &mut Game<'_>) -> horizon_protocol::connection::Pipe {
 }
 
 fn tick(game: &mut Game<'_>) {
-    game.tick_local_player(Vec::new(), Vec3::ZERO, 7).unwrap();
+    game.tick_local_player(Vec::new(), Vec3::ZERO, 7, None)
+        .unwrap();
 }
 
 /// Lights the column `at` stands in, as a server's arrival lights the one it puts a

@@ -1418,8 +1418,14 @@ impl Game<'_> {
         entity_collisions: Vec<horizon_core::geometry::Aabb>,
         pushed: Vec3,
         sprint_window: i32,
+        was_gliding_before_hook: Option<bool>,
     ) -> Result<()> {
-        self.tick_local_player_body(entity_collisions, pushed, sprint_window)
+        self.tick_local_player_body(
+            entity_collisions,
+            pushed,
+            sprint_window,
+            was_gliding_before_hook,
+        )
     }
 
     // tick_entities.rs

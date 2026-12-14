@@ -1,0 +1,2 @@
+ids = ["handle:LivingRef::start_gliding", "method:prelude::PlayersClientHost::start_local_player_gliding"]
+why = "Adds LivingRef::start_gliding (server) and ClientHost::start_local_player_gliding (client), exposing vanilla LivingEntity.startFallFlying as the raw fall-flying flag setter on both sides. Neither runs tryToStartFallFlying eligibility checks; server writes sync to watching players on the next entity flag sync, and client writes from player_tick_pre trigger the tick's START_FALL_FLYING packet."

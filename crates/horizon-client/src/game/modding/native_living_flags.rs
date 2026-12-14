@@ -1,6 +1,7 @@
 //! State flags of a living entity for native server mods, through a
 //! `LivingRef` (docs/modding/src/how-to/native-mods.md, "Entity and level
-//! handles"): the glide (`LivingEntity.isFallFlying` and `stopFallFlying`),
+//! handles"): the glide (`LivingEntity.isFallFlying`, `startFallFlying` and
+//! `stopFallFlying`),
 //! the sleep of a player or a villager (`isSleeping`, `getSleepingPos`,
 //! `startSleeping`, `stopSleeping`, `setSleepingPos` and `clearSleepingPos`),
 //! the jump of the player in place (`isJumping`, `setJumping`), climbing
@@ -86,6 +87,35 @@ impl Game<'_> {
             _ => None,
         }
     }
+    /// `LivingEntity.startFallFlying`: sets the raw glide flag on the player in
+    /// place, a guest or a mob, without running `Player.tryToStartFallFlying`
+    /// eligibility checks. The players around learn it with the entity's next
+    /// flag sync. True for a player, a guest or a mob; false for an armor
+    /// stand, the dragon, a stale handle or a client.
+    pub(super) fn living_start_gliding(&mut self, living: LivingRef) -> bool {
+        match self.native_living_target(living) {
+            Some(Target::Player) => {
+                let Some(p) = self.player.as_mut() else {
+                    return false;
+                };
+                p.fall_flying = true;
+                true
+            }
+            Some(Target::Guest(conn)) => self
+                .lan
+                .as_mut()
+                .and_then(|h| h.hub.update_guest(conn, |g| g.fall_flying = true))
+                .is_some(),
+            Some(Target::Mob(id)) => {
+                let Some(m) = self.mobs.iter_mut().find(|m| m.id == id && !m.removed) else {
+                    return false;
+                };
+                m.extra.fall_flying = true;
+                true
+            }
+            _ => false,
+        }
+    }
     /// `LivingEntity.stopFallFlying`: clears the glide flag, so the glide's
     /// wear and sound stop and the next fall is a fall. The players around
     /// learn it with the entity's next flag sync, as they do when a glide
@@ -114,6 +144,18 @@ impl Game<'_> {
             }
             _ => false,
         }
+    }
+    /// For a client mod: sets the local player's raw glide flag
+    /// (`LivingEntity.startFallFlying`), without running elytra eligibility
+    /// checks. Typically called from `player_tick_pre` so the tick's own glide
+    /// detection sends `START_FALL_FLYING`. True when the local player is
+    /// present; false otherwise.
+    pub(super) fn start_local_player_gliding(&mut self) -> bool {
+        let Some(p) = self.player.as_mut() else {
+            return false;
+        };
+        p.fall_flying = true;
+        true
     }
 
     /// Whether the entity sleeps in a bed (`LivingEntity.isSleeping`): the
@@ -1511,6 +1553,63 @@ pub(in crate::game) mod tests {
                     assert_eq!(player_climbs(game, 41), (climbs, remembered));
                 }
             })
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn start_gliding_sets_the_live_flag_and_refuses_other_kinds() {
+        with_game(|game| {
+            guest_server(game, false, true);
+            // A mob starts and reads back its glide flag without elytra checks.
+            let mob = cow(game, 50);
+            assert_eq!(mob.is_gliding(game), Some(false));
+            assert!(mob.start_gliding(game));
+            assert!(
+                game.mobs
+                    .iter()
+                    .find(|m| m.id == 50)
+                    .unwrap()
+                    .extra
+                    .fall_flying
+            );
+            assert_eq!(mob.is_gliding(game), Some(true));
+            assert!(mob.stop_gliding(game));
+            assert_eq!(mob.is_gliding(game), Some(false));
+
+            // An armor stand refuses to start gliding.
+            game.armor_stands
+                .push(horizon_client::entities::ArmorStand::new(
+                    51,
+                    Vec3::ZERO,
+                    0.0,
+                ));
+            let stand = game.living(game.entity(51).unwrap()).unwrap();
+            assert!(!stand.start_gliding(game));
+            assert_eq!(stand.is_gliding(game), None);
+
+            // The player in place starts and stops its own glide flag.
+            let player = game.living(game.entity(0).unwrap()).unwrap();
+            assert_eq!(player.is_gliding(game), Some(false));
+            assert!(player.start_gliding(game));
+            assert!(game.player.as_ref().unwrap().fall_flying);
+            assert_eq!(player.is_gliding(game), Some(true));
+            assert!(player.stop_gliding(game));
+            assert_eq!(player.is_gliding(game), Some(false));
+
+            // A guest starts and stops its own glide flag.
+            let (guest_living, _rx) = guest(game, 52);
+            assert_eq!(guest_living.is_gliding(game), Some(false));
+            assert!(guest_living.start_gliding(game));
+            assert!(game.command_guest(52).unwrap().fall_flying);
+            assert_eq!(guest_living.is_gliding(game), Some(true));
+            assert!(guest_living.stop_gliding(game));
+            assert!(!game.command_guest(52).unwrap().fall_flying);
+            assert_eq!(guest_living.is_gliding(game), Some(false));
+
+            // A stale handle refuses.
+            game.mobs.iter_mut().find(|m| m.id == 50).unwrap().removed = true;
+            assert!(!mob.start_gliding(game));
         });
     }
 }

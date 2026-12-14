@@ -374,6 +374,15 @@ pub trait LivingBackendMut {
     #[access(WorldOnly)]
     fn living_remove_all_effects(&mut self, living: LivingRef) -> bool;
     /// Side: server.
+    /// `LivingEntity.startFallFlying`: sets the raw glide flag on the player in
+    /// place, a guest or a mob, without running `Player.tryToStartFallFlying`
+    /// eligibility checks (glider item, ground, flight, levitation, fluid or
+    /// vehicle). The caller owns those checks; watching players learn the
+    /// change with the entity's next flag sync. True for a player, a guest or
+    /// a mob; false for an armor stand, the dragon, a stale handle or a client.
+    #[access(WorldOnly)]
+    fn living_start_gliding(&mut self, living: LivingRef) -> bool;
+    /// Side: server.
     /// `LivingEntity.stopFallFlying`: clears the glide flag, so the glide's
     /// wear and sound stop and the next fall is a fall. The players around
     /// learn it with the entity's next flag sync, as they do when a glide

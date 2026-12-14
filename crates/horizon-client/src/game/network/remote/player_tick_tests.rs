@@ -414,3 +414,117 @@ fn a_mod_that_does_not_listen_is_never_asked_for_the_name_tag() {
     let mods = vec![mod_api::ModEntry::new("other", Box::new(Other))].into();
     assert_eq!(tags_over_steve(mods), ["Steve"]);
 }
+
+#[test]
+#[ignore = "daily"]
+fn start_local_player_gliding_from_the_tick_pre_hook_reports_the_start() {
+    use horizon_protocol::{
+        connection::Connection,
+        packets::{
+            Empty, configuration as cfg, login,
+            play::{self, Serverbound as S},
+        },
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct StartGlide(Arc<AtomicBool>);
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for StartGlide {
+        fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
+            if let HostSide::Client(client) = host
+                && client.local_player() == Some(event.player)
+                && !self.0.swap(true, Ordering::SeqCst)
+            {
+                let living = client.living(event.player.entity()).unwrap();
+                assert_eq!(living.is_gliding(client), Some(false));
+                assert!(client.start_local_player_gliding());
+                assert_eq!(living.is_gliding(client), Some(true));
+            }
+        }
+    }
+
+    let fired = Arc::new(AtomicBool::new(false));
+    let mods = vec![mod_api::ModEntry::new(
+        "start_glide",
+        Box::new(StartGlide(Arc::clone(&fired))),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            game.options.execution_role = super::super::execution_role::ExecutionRole::Client;
+            // Without a local player, the client setter refuses.
+            game.player = None;
+            assert!(!<dyn mod_api::ClientHost>::start_local_player_gliding(game));
+
+            let (client, server) = horizon_protocol::connection::Pipe::pair();
+            let mut server = Connection::local(server);
+            server
+                .reader
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            game.connect_local(client, "glide-client").unwrap();
+            // Advance the in-process handshake to the play state so the client's
+            // play packets can be decoded on the server end.
+            server.recv().unwrap(); // Intention.
+            server.recv().unwrap(); // Hello.
+            server
+                .send(
+                    &login::Clientbound::LoginFinished(login::LoginFinished {
+                        profile: login::GameProfile {
+                            uuid: 456,
+                            name: "glide-client".into(),
+                            properties: vec![],
+                        },
+                        session: 1,
+                    })
+                    .encode(),
+                )
+                .unwrap();
+            server.recv().unwrap(); // Login acknowledged.
+            server.recv().unwrap(); // Brand.
+            server.recv().unwrap(); // Client information.
+            server
+                .send(&cfg::Clientbound::FinishConfiguration(Empty).encode())
+                .unwrap();
+            server.recv().unwrap(); // Finish configuration.
+
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.loaded_sent = true;
+            remote.profile = 456;
+            remote.entity_id = 42;
+            remote.level_load.finish();
+            game.player = horizon_client::motion::PlayerMotion::new(
+                game.motion,
+                horizon_core::geometry::Vec3::new(0.0, 64.0, 0.0),
+            )
+            .ok();
+            game.streaming
+                .insert_remote(&mut game.world, horizon_client::chunk::Chunk::empty(0, 0));
+
+            // The server setter refuses on a client-connected game.
+            let local_living = game.living(game.local_player().unwrap().entity()).unwrap();
+            assert!(!game.living_start_gliding(local_living));
+
+            game.tick_remote().unwrap();
+            assert!(fired.load(Ordering::SeqCst));
+            assert!(game.player.as_ref().unwrap().fall_flying);
+
+            game.send(S::Punch(Empty));
+            let mut started = false;
+            loop {
+                let (id, payload) = server.recv().unwrap();
+                match S::decode(id, &payload).unwrap() {
+                    S::PlayerCommand(play::PlayerCommand {
+                        id: 42,
+                        action: 6,
+                        data: 0,
+                    }) => started = true,
+                    S::Punch(_) => break,
+                    _ => {}
+                }
+            }
+            assert!(started, "expected START_FALL_FLYING PlayerCommand packet");
+        })
+    });
+}

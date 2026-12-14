@@ -1,0 +1,2 @@
+horizon-client game::native_living_flags::tests::start_gliding_sets_the_live_flag_and_refuses_other_kinds lib daily resources
+horizon-client game::remote::player_tick_tests::start_local_player_gliding_from_the_tick_pre_hook_reports_the_start lib daily resources
