@@ -29,6 +29,7 @@ impl FakePlayers {
             selected_slot: 0,
             given: Vec::new(),
             action_bar: Vec::new(),
+            creative: false,
             infinite_materials: false,
         })
     }
@@ -100,6 +101,8 @@ pub struct FakePlayer {
     pub given: Vec<ItemStack>,
     /// The lines shown above their hotbar, in order.
     pub action_bar: Vec<Text>,
+    /// Whether they are in creative mode (`Player.isCreative`).
+    pub creative: bool,
     /// Whether they have infinite materials (`Player.hasInfiniteMaterials`, creative's
     /// `instabuild`).
     pub infinite_materials: bool,

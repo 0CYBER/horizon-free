@@ -573,6 +573,9 @@ impl crate::prelude::ItemsBackend for FakeHost {
         // The fake registry models declared containers, not game bundle components.
         None
     }
+    fn item_has_enchantment_effect(&self, stack: &ItemStack, effect: &str) -> bool {
+        self.registries.has_enchantment_effect(stack, effect)
+    }
     fn item_container_slots(&self, stack: &ItemStack) -> Option<Vec<Option<ItemStack>>> {
         self.registries.container_slots(stack)
     }
@@ -647,6 +650,9 @@ impl crate::prelude::PlayersBackend for FakeHost {
     }
     fn player_has_infinite_materials(&self, player: PlayerRef) -> Option<bool> {
         Some(self.players.get(player.uuid())?.infinite_materials)
+    }
+    fn player_is_creative(&self, player: PlayerRef) -> Option<bool> {
+        Some(self.players.get(player.uuid())?.creative)
     }
     fn player_inventory(&self, player: PlayerRef) -> Option<Vec<ItemStack>> {
         let slots = &self.players.get(player.uuid())?.slots;

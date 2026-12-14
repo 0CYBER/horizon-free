@@ -128,6 +128,50 @@ fn without_infinite_materials_it_is_the_place_inside() {
 }
 
 #[test]
+fn bound_armour_follows_creative_while_infinite_materials_follows_ability() {
+    use crate::PREVENT_ARMOR_CHANGE;
+
+    let setup = |creative: bool, infinite_materials: bool| {
+        let (mut host, r) = host_with(&[("minecraft:iron_helmet", 1), ("minecraft:dirt", 64)]);
+        host.resolve_entity_types().unwrap();
+        host.registries
+            .item_enchantment_effect("minecraft:iron_helmet", PREVENT_ARMOR_CHANGE.as_str());
+        let (helmet, dirt) = (r[0].clone(), r[1].clone());
+        let steve = host.players.get_mut(STEVE).unwrap();
+        steve.creative = creative;
+        steve.infinite_materials = infinite_materials;
+        steve.slots.insert(103, helmet.to_stack(1).unwrap());
+        steve.slots.insert(0, dirt.to_stack(10).unwrap());
+        (host, helmet, dirt)
+    };
+
+    let extract_bound_helmet = |host: &mut FakeHost, helmet: &ItemResource| {
+        let server: &mut dyn ServerHost = host;
+        let items = server
+            .player(STEVE)
+            .unwrap()
+            .entity()
+            .capability(server, &ENTITY_ITEMS, ())
+            .unwrap();
+        server
+            .transaction(|host, tx| Ok::<_, ()>(items.extract(host, tx, 39, helmet, 1)))
+            .unwrap()
+    };
+
+    // Creative without infinite materials: bound armour comes off, hand still consumes.
+    let (mut host, helmet, dirt) = setup(true, false);
+    assert_eq!(extract_bound_helmet(&mut host, &helmet), 1);
+    assert_eq!(extract(&mut host, &infinite_hand(), &dirt, 4), 4);
+    assert_eq!(slots(&host), [(0, 6)]);
+
+    // Non-creative with infinite materials: bound armour stays on, hand does not consume.
+    let (mut host, helmet, dirt) = setup(false, true);
+    assert_eq!(extract_bound_helmet(&mut host, &helmet), 0);
+    assert_eq!(extract(&mut host, &infinite_hand(), &dirt, 4), 4);
+    assert_eq!(slots(&host), [(0, 10), (103, 1)]);
+}
+
+#[test]
 fn wrappers_nest_far_deeper_than_any_stack_would_recurse() {
     let (mut host, r) = host_with(&[("minecraft:dirt", 64)]);
     let dirt = &r[0];

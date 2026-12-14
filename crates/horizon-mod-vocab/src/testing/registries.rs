@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 pub struct FakeRegistries {
     components: HashMap<(String, String), Tag>,
     containers: HashMap<String, usize>,
+    enchantment_effects: HashSet<(String, String)>,
     loaded: HashSet<String>,
     fluid_sounds: HashMap<String, (&'static str, &'static str)>,
 }
@@ -53,6 +54,13 @@ impl FakeRegistries {
             .insert((item.to_owned(), component.to_owned()), value);
         self
     }
+    /// Marks item `item` as having enchantment effect `effect`, as
+    /// `ItemResource::has_enchantment_effect` asks.
+    pub fn item_enchantment_effect(&mut self, item: &str, effect: &str) -> &mut Self {
+        self.enchantment_effects
+            .insert((item.to_owned(), effect.to_owned()));
+        self
+    }
     /// Gives item `item` `slots` slots of the game's own, as `item_container` answers for a
     /// mod's backpack; they read empty.
     pub fn item_slots(&mut self, item: &str, slots: usize) -> &mut Self {
@@ -92,6 +100,12 @@ impl FakeRegistries {
             Some(Tag::Int(size)) => u32::try_from(size).unwrap_or(0),
             _ => 64,
         }
+    }
+    pub(super) fn has_enchantment_effect(&self, stack: &ItemStack, effect: &str) -> bool {
+        Self::resolved_item_id(stack.item()).is_some_and(|item| {
+            self.enchantment_effects
+                .contains(&(item.to_owned(), effect.to_owned()))
+        })
     }
     /// The slots `stack` holds, when its item has any.
     pub(super) fn container_slots(&self, stack: &ItemStack) -> Option<Vec<Option<ItemStack>>> {
