@@ -207,6 +207,7 @@ impl Game<'_> {
             let mut section_yield = false;
             {
                 let ticking = self.entity_ticking_area();
+                let listed = self.entity_tick_list_area();
                 let players = self.level_players();
                 let nearest = super::super::natural_spawning::NearestPlayers::new(&players);
                 // All but the snapshot is the same for every mob of the tick, so
@@ -413,10 +414,11 @@ impl Game<'_> {
                     let nearest_player = nearest
                         .nearest(m.position.x, m.position.y, m.position.z)
                         .map(|p| p.position);
-                    // ServerLevel's EntityTickList contains only entity-ticking mobs
+                    // ServerLevel's EntityTickList contains only the mobs of chunks whose
+                    // loading status is entity ticking
                     // (PersistentEntitySectionManager.startTicking/stopTicking).
                     // Keep this guard before both checkDespawn and its native event (#16749).
-                    if !resuming && !ticking(bx, bz) {
+                    if !resuming && !listed(bx, bz) {
                         keep[slot] = true;
                         cursor += 1;
                         continue;
@@ -523,6 +525,28 @@ impl Game<'_> {
                             difficulty
                         }
                     };
+                    // In the tick list but past the simulation distance: `ServerLevel.tick`
+                    // runs `checkDespawn`, then `inEntityTickingRange` skips the tick (#20587).
+                    if !resuming && !ticking(bx, bz) {
+                        let w = MobWorld {
+                            others: snapshot.as_slice(),
+                            difficulty,
+                            nearest_player,
+                            ..base.clone()
+                        };
+                        if horizon_client::mobs::ai::despawn_check(m, &w) {
+                            keep[slot] = true;
+                        } else {
+                            keep[slot] = false;
+                            died.remove(&m.id);
+                            village.mark(slot, &snapshot[slot], &snapshot[slot]);
+                            snapshot[slot].alive = false;
+                            snapshot[slot].removed = true;
+                        }
+                        m.despawn = mod_api::Despawn::default();
+                        cursor += 1;
+                        continue;
+                    }
                     horizon_client::mobs::apply_mob_pushes(m, &mut pushes);
                     horizon_client::mobs::blocks_changed(m, &path_changes);
                     if !resuming {

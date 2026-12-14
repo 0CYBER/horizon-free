@@ -1380,6 +1380,16 @@ impl Game<'_> {
         let levels = self.tickets.levels();
         move |x, z| levels.entity_ticking_at(x, z)
     }
+    /// `EntityTickList` membership (block coordinates): the chunk's loading
+    /// status is entity ticking, whatever the simulation distance
+    /// (`PersistentEntitySectionManager.startTicking`). `ServerLevel.tick` runs
+    /// `checkDespawn` for every such entity before `inEntityTickingRange`
+    /// decides whether it ticks, so past the simulation distance but inside
+    /// the view distance a mob is only checked for despawning (#20587).
+    pub(super) fn entity_tick_list_area(&self) -> impl Fn(i32, i32) -> bool + use<> {
+        let levels = self.tickets.levels();
+        move |x, z| levels.loaded_entity_ticking(x >> 4, z >> 4)
+    }
     /// The entity phase of `tick_creatures`: every mob's tick, deaths, and the
     /// projectiles and effects that follow from them.
     pub(super) fn tick_creature_entities(&mut self) -> Result<()> {

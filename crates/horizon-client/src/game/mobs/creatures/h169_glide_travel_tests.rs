@@ -182,11 +182,17 @@ fn h169_added_actual_wall_collision_uses_mob_damage_source() {
     });
 }
 
-#[test]
-fn hostile_mobs_in_non_entity_ticking_chunks_do_not_despawn() {
-    if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
-        return;
-    }
+/// A zombie in a loaded chunk, `cx` chunks east of a player at the origin, with
+/// the given view and simulation distances, after one entity phase: whether it is
+/// still there, and whether its chunk was in the tick list.
+fn distant_zombie_kept(
+    cx: i32,
+    view: i32,
+    simulation: i32,
+    persistent: bool,
+) -> Option<(bool, bool)> {
+    // Needs the prepared game resources.
+    std::env::var_os("HORIZON_TEST_RESOURCES")?;
     let mut resources = None;
     let mut game = crate::game::native_machines::tests::server_game(&mut resources);
     game.build_registries();
@@ -196,16 +202,16 @@ fn hostile_mobs_in_non_entity_ticking_chunks_do_not_despawn() {
     game.player = Some(
         horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(0.5, 65.0, 0.5)).unwrap(),
     );
-    game.settings.simulation_distance = 4;
-    game.settings.render_distance = 24;
-    let cx = 20;
+    game.settings.simulation_distance = simulation;
+    game.settings.render_distance = view;
     let pos_x = (cx * 16 + 8) as f64;
     game.world.chunks.insert(
         (cx, 0),
         Arc::new(horizon_client::chunk::Chunk::empty(cx, 0)),
     );
+    let persistence = u8::from(persistent);
     assert!(game.run_command(&format!(
-        "summon zombie {pos_x} 65.0 8.5 {{UUID:[I;16553,0,0,1],PersistenceRequired:0b}}"
+        "summon zombie {pos_x} 65.0 8.5 {{UUID:[I;16553,0,0,1],PersistenceRequired:{persistence}b}}"
     )));
     let mob_id = game
         .mobs
@@ -220,11 +226,38 @@ fn hostile_mobs_in_non_entity_ticking_chunks_do_not_despawn() {
     assert!(game.entity_ticking_area()(0, 0));
     assert!(game.world.loaded(pos_x as i32, 8));
     assert!(!game.entity_ticking_area()(pos_x as i32, 8));
+    let listed = game.entity_tick_list_area()(pos_x as i32, 8);
 
     game.tick_creature_entities().unwrap();
 
+    Some((game.mobs.iter().any(|m| m.id == mob_id), listed))
+}
+
+/// A loaded chunk outside every player's view (a portal's lazy ring) is not in
+/// the tick list, so its mobs are never checked for despawning (#16553).
+#[test]
+fn hostile_mobs_in_non_entity_ticking_chunks_do_not_despawn() {
+    let Some((kept, listed)) = distant_zombie_kept(20, 4, 4, false) else {
+        return;
+    };
+    assert!(!listed);
     assert!(
-        game.mobs.iter().any(|m| m.id == mob_id),
+        kept,
         "hostile mob in non-entity-ticking chunk must not despawn (#16553)"
     );
+}
+
+/// Inside the view distance but past the simulation distance, the chunk is in
+/// the tick list: `ServerLevel.tick` runs `checkDespawn` there before
+/// `inEntityTickingRange` skips the tick, so a zombie 320 blocks away goes and
+/// a persistent one stays (#20587).
+#[test]
+fn mobs_past_the_simulation_distance_are_still_checked_for_despawning() {
+    let Some((kept, listed)) = distant_zombie_kept(20, 24, 4, false) else {
+        return;
+    };
+    assert!(listed);
+    assert!(!kept, "a zombie past 128 blocks despawns in the tick list (#20587)");
+    let (kept, _) = distant_zombie_kept(20, 24, 4, true).unwrap();
+    assert!(kept, "a persistent zombie stays");
 }
