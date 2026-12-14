@@ -18,6 +18,8 @@ Zero-dependency, Google Highway-inspired portable SIMD and FFTW3-style CPU dispa
 
 All arithmetic enforces strict IEEE-754 separate multiply and add (never contracted to FMA, and `fma` is deliberately not enabled on x86 thunks) so vectorized kernels remain bit-exact with scalar Rust and vanilla Java.
 
+`Simd` + `F32<S>` + `Mask32<S>` provide `splat`, `load`, `store`, `add`, `sub`, `mul`, `div`, `abs`, `neg`, `lerp`, ordered quiet comparisons (`lt`, `le`, `gt`, `ge`, `eq`), mask combinators (`&`, `|`, `!`, `bitmask`, `any`, `all`), lane-wise `select`, and hardware 16-entry `Lut16F32` lookups. Vector `min`/`max` is intentionally omitted in favor of `cmp` + `select` so callers keep exact Java/Rust `NaN` and `-0.0` semantics across x86 and ARM64 NEON.
+
 ## Writing a kernel
 
 Use [`kernel!`] + [`F32<S>`] + [`Wisdom`] — no manual `WithSimd` structs or `OnceLock` boilerplate:
@@ -67,6 +69,7 @@ pub fn run_saxpy(a: f32, x: &[f32], y: &mut [f32]) {
 3. **Never touch `S::F32` or `F32<S>` inside closures.** Rust closures do not inherit `#[target_feature]` from enclosing functions. Use `#[inline(always)]` helper functions or methods instead.
 4. **Never enable `popcnt` or `lzcnt` on x86 thunks.** `tools/check_cpu_baseline.py` forbids both instructions anywhere in x86-64 release binaries (Windows binaries lack symbols to distinguish guarded from unguarded uses). Use nibble lookup tables or branchless bit ops on hot bitmask paths.
 5. **Never regress sparse or scalar workloads.** Verify across `HORIZON_SIMD=scalar|sse2|sse41|avx2` (and `avx512` / `neon` where available). Use `S::HAS_FAST_LUT16` and `S::F32_LANES` (both `const`) to gate paths that only pay off on hardware-LUT or wide ISAs.
+6. **Prefer `chunks_exact` / `chunks_exact_mut` over manual `i + n <= len` slicing.** It eliminates per-iteration slice bounds checks in tight SIMD loops. Note also that `Avx2Token::select_f32` uses explicit bitwise `vandps`/`vandnps`/`vorps` so LLVM does not fold in-place select-and-store loops into microcoded `vmaskmovps` on AMD Zen CPUs.
 
 ## Testing & debugging
 

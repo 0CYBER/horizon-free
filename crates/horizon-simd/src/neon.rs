@@ -48,6 +48,7 @@ impl Simd for NeonToken {
     const HAS_FAST_LUT16: bool = true;
 
     type F32 = float32x4_t;
+    type Mask32 = uint32x4_t;
     /// All 16 `f32` entries (64 bytes) stored in a 4-register NEON table for `vqtbl4q_u8`.
     type Lut16F32 = uint8x16x4_t;
 
@@ -82,6 +83,87 @@ impl Simd for NeonToken {
     fn mul_f32(self, a: float32x4_t, b: float32x4_t) -> float32x4_t {
         // SAFETY: `NeonToken` proves NEON support.
         unsafe { vmulq_f32(a, b) }
+    }
+    #[inline(always)]
+    fn div_f32(self, a: float32x4_t, b: float32x4_t) -> float32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vdivq_f32(a, b) }
+    }
+    #[inline(always)]
+    fn abs_f32(self, a: float32x4_t) -> float32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vabsq_f32(a) }
+    }
+    #[inline(always)]
+    fn neg_f32(self, a: float32x4_t) -> float32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vnegq_f32(a) }
+    }
+    #[inline(always)]
+    fn cmp_lt_f32(self, a: float32x4_t, b: float32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vcltq_f32(a, b) }
+    }
+    #[inline(always)]
+    fn cmp_le_f32(self, a: float32x4_t, b: float32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vcleq_f32(a, b) }
+    }
+    #[inline(always)]
+    fn cmp_gt_f32(self, a: float32x4_t, b: float32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vcgtq_f32(a, b) }
+    }
+    #[inline(always)]
+    fn cmp_ge_f32(self, a: float32x4_t, b: float32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vcgeq_f32(a, b) }
+    }
+    #[inline(always)]
+    fn cmp_eq_f32(self, a: float32x4_t, b: float32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vceqq_f32(a, b) }
+    }
+    #[inline(always)]
+    fn mask_and(self, a: uint32x4_t, b: uint32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vandq_u32(a, b) }
+    }
+    #[inline(always)]
+    fn mask_or(self, a: uint32x4_t, b: uint32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vorrq_u32(a, b) }
+    }
+    #[inline(always)]
+    fn mask_not(self, a: uint32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vmvnq_u32(a) }
+    }
+    #[inline(always)]
+    fn mask_bitmask(self, m: uint32x4_t) -> u32 {
+        const WEIGHTS: [u32; 4] = [1, 2, 4, 8];
+        // SAFETY: `WEIGHTS` has 4 `u32` elements and `NeonToken` proves NEON support.
+        unsafe { vaddvq_u32(vandq_u32(m, vld1q_u32(WEIGHTS.as_ptr()))) }
+    }
+    #[inline(always)]
+    fn mask_any(self, m: uint32x4_t) -> bool {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vmaxvq_u32(m) != 0 }
+    }
+    #[inline(always)]
+    fn mask_all(self, m: uint32x4_t) -> bool {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vminvq_u32(m) != 0 }
+    }
+    #[inline(always)]
+    fn select_f32(
+        self,
+        mask: uint32x4_t,
+        when_true: float32x4_t,
+        when_false: float32x4_t,
+    ) -> float32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vbslq_f32(mask, when_true, when_false) }
     }
     #[inline(always)]
     fn prepare_lut16_f32(self, table: &[f32; 16]) -> uint8x16x4_t {

@@ -1,4 +1,169 @@
 use super::*;
+use horizon_simd::F32;
+
+horizon_simd::kernel! {
+    /// Vectorized `RangeChoiceSampler::choose`: keeps `in_range[i]` where `min <= input[i] < max`
+    /// and selects `outside[i]` otherwise, bit-exact with scalar IEEE-754 comparisons.
+    fn range_choice_simd<'a, S: Simd>(
+        s: S,
+        min: f32,
+        max: f32,
+        in_range: &'a mut [f32],
+        input: &'a [f32],
+        outside: &'a [f32],
+    ) {
+        let n = S::F32_LANES;
+        let len = in_range.len().min(input.len()).min(outside.len());
+        let in_range = &mut in_range[..len];
+        let input = &input[..len];
+        let outside = &outside[..len];
+        let vmin = F32::splat(s, min);
+        let vmax = F32::splat(s, max);
+        let mut ir_chunks = in_range.chunks_exact_mut(n);
+        let inp_chunks = input.chunks_exact(n);
+        let out_chunks = outside.chunks_exact(n);
+        for ((irc, inpc), outc) in (&mut ir_chunks).zip(inp_chunks).zip(out_chunks) {
+            let inp = F32::load(s, inpc);
+            let keep = inp.ge(vmin) & inp.lt(vmax);
+            let inside = F32::load(s, irc);
+            let out = F32::load(s, outc);
+            keep.select(inside, out).store(irc);
+        }
+        for ((value, &inp), &out) in ir_chunks
+            .into_remainder()
+            .iter_mut()
+            .zip(input.chunks_exact(n).remainder())
+            .zip(outside.chunks_exact(n).remainder())
+        {
+            if !(inp >= min && inp < max) {
+                *value = out;
+            }
+        }
+    }
+}
+
+horizon_simd::kernel! {
+    /// Vectorized `LerpSampler` bulk blend preserving exact `alpha == 0.0 -> first` and
+    /// `alpha == 1.0 -> second` short-circuits and strict non-FMA `a + alpha * (b - a)`.
+    fn lerp_const_const_simd<'a, S: Simd>(s: S, buffer: &'a mut [f32], a: f32, b: f32) {
+        let n = S::F32_LANES;
+        let zero = F32::splat(s, 0.0);
+        let one = F32::splat(s, 1.0);
+        let va = F32::splat(s, a);
+        let vb = F32::splat(s, b);
+        let vdelta = vb - va;
+        let mut chunks = buffer.chunks_exact_mut(n);
+        for chunk in &mut chunks {
+            let alpha = F32::load(s, chunk);
+            let raw = va + alpha * vdelta;
+            alpha
+                .eq(zero)
+                .select(va, alpha.eq(one).select(vb, raw))
+                .store(chunk);
+        }
+        for alpha in chunks.into_remainder() {
+            *alpha = interpolate(*alpha, a, b);
+        }
+    }
+}
+
+horizon_simd::kernel! {
+    fn lerp_const_buf_simd<'a, S: Simd>(s: S, buffer: &'a mut [f32], a: f32, bs: &'a [f32]) {
+        let n = S::F32_LANES;
+        let len = buffer.len().min(bs.len());
+        let buffer = &mut buffer[..len];
+        let bs = &bs[..len];
+        let zero = F32::splat(s, 0.0);
+        let one = F32::splat(s, 1.0);
+        let va = F32::splat(s, a);
+        let mut buf_chunks = buffer.chunks_exact_mut(n);
+        let b_chunks = bs.chunks_exact(n);
+        for (bc, rc) in (&mut buf_chunks).zip(b_chunks) {
+            let alpha = F32::load(s, bc);
+            let vb = F32::load(s, rc);
+            let raw = va + alpha * (vb - va);
+            alpha
+                .eq(zero)
+                .select(va, alpha.eq(one).select(vb, raw))
+                .store(bc);
+        }
+        for (alpha, &b) in buf_chunks
+            .into_remainder()
+            .iter_mut()
+            .zip(bs.chunks_exact(n).remainder())
+        {
+            *alpha = interpolate(*alpha, a, b);
+        }
+    }
+}
+
+horizon_simd::kernel! {
+    fn lerp_buf_const_simd<'a, S: Simd>(s: S, buffer: &'a mut [f32], as_: &'a [f32], b: f32) {
+        let n = S::F32_LANES;
+        let len = buffer.len().min(as_.len());
+        let buffer = &mut buffer[..len];
+        let as_ = &as_[..len];
+        let zero = F32::splat(s, 0.0);
+        let one = F32::splat(s, 1.0);
+        let vb = F32::splat(s, b);
+        let mut buf_chunks = buffer.chunks_exact_mut(n);
+        let a_chunks = as_.chunks_exact(n);
+        for (bc, ac) in (&mut buf_chunks).zip(a_chunks) {
+            let alpha = F32::load(s, bc);
+            let va = F32::load(s, ac);
+            let raw = va + alpha * (vb - va);
+            alpha
+                .eq(zero)
+                .select(va, alpha.eq(one).select(vb, raw))
+                .store(bc);
+        }
+        for (alpha, &a) in buf_chunks
+            .into_remainder()
+            .iter_mut()
+            .zip(as_.chunks_exact(n).remainder())
+        {
+            *alpha = interpolate(*alpha, a, b);
+        }
+    }
+}
+
+horizon_simd::kernel! {
+    fn lerp_buf_buf_simd<'a, S: Simd>(
+        s: S,
+        buffer: &'a mut [f32],
+        as_: &'a [f32],
+        bs: &'a [f32],
+    ) {
+        let n = S::F32_LANES;
+        let len = buffer.len().min(as_.len()).min(bs.len());
+        let buffer = &mut buffer[..len];
+        let as_ = &as_[..len];
+        let bs = &bs[..len];
+        let zero = F32::splat(s, 0.0);
+        let one = F32::splat(s, 1.0);
+        let mut buf_chunks = buffer.chunks_exact_mut(n);
+        let a_chunks = as_.chunks_exact(n);
+        let b_chunks = bs.chunks_exact(n);
+        for ((bc, ac), rc) in (&mut buf_chunks).zip(a_chunks).zip(b_chunks) {
+            let alpha = F32::load(s, bc);
+            let va = F32::load(s, ac);
+            let vb = F32::load(s, rc);
+            let raw = va + alpha * (vb - va);
+            alpha
+                .eq(zero)
+                .select(va, alpha.eq(one).select(vb, raw))
+                .store(bc);
+        }
+        for ((alpha, &a), &b) in buf_chunks
+            .into_remainder()
+            .iter_mut()
+            .zip(as_.chunks_exact(n).remainder())
+            .zip(bs.chunks_exact(n).remainder())
+        {
+            *alpha = interpolate(*alpha, a, b);
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct RangeChoiceSampler {
@@ -14,18 +179,30 @@ impl RangeChoiceSampler {
     }
 
     /// Keeps `in_range`'s value where `input` is in range and takes `outside`'s elsewhere:
-    /// vanilla's conditional store, as a select on the values' bits.
+    /// vanilla's conditional store, as a branchless SIMD select.
     ///
     /// Its own function over three plain slices on purpose. Written inside `sample_volume` as
     /// `if self.contains(input) { *value } else { outside }`, the loop compiles to one branch
-    /// per value, mispredicted wherever the choice changes; this form is vectorized.
+    /// per value, mispredicted wherever the choice changes; this form runs branchlessly across
+    /// AVX-512F / AVX2 / NEON / SSE / Scalar via `horizon-simd`.
     #[inline(never)]
     fn choose(&self, in_range: &mut [f32], input: &[f32], outside: &[f32]) {
         let (min, max) = (self.min_inclusive, self.max_exclusive);
-        for ((value, &input), &outside) in in_range.iter_mut().zip(input).zip(outside) {
-            let keep = u32::from(input >= min && input < max).wrapping_neg();
-            *value = f32::from_bits((value.to_bits() & keep) | (outside.to_bits() & !keep));
+        if in_range.len().min(input.len()).min(outside.len()) < 8 {
+            for ((value, &input), &outside) in in_range.iter_mut().zip(input).zip(outside) {
+                let keep = u32::from(input >= min && input < max).wrapping_neg();
+                *value = f32::from_bits((value.to_bits() & keep) | (outside.to_bits() & !keep));
+            }
+            return;
         }
+        range_choice_simd(
+            super::arithmetic::density_bulk_isa(),
+            min,
+            max,
+            in_range,
+            input,
+            outside,
+        );
     }
 }
 impl DensitySampler for RangeChoiceSampler {
@@ -266,26 +443,19 @@ impl LerpSampler {
             .with_volume(context, volume, first_needed, |context, first| {
                 self.second
                     .with_volume(context, volume, second_needed, |_, second| {
+                        let isa = super::arithmetic::density_bulk_isa();
                         match (first, second) {
                             (Values::Constant(a), Values::Constant(b)) => {
-                                for alpha in buffer.iter_mut() {
-                                    *alpha = interpolate(*alpha, a, b);
-                                }
+                                lerp_const_const_simd(isa, buffer, a, b);
                             }
                             (Values::Constant(a), Values::Buffer(bs)) => {
-                                for (alpha, &b) in buffer.iter_mut().zip(bs) {
-                                    *alpha = interpolate(*alpha, a, b);
-                                }
+                                lerp_const_buf_simd(isa, buffer, a, bs);
                             }
                             (Values::Buffer(as_), Values::Constant(b)) => {
-                                for (alpha, &a) in buffer.iter_mut().zip(as_) {
-                                    *alpha = interpolate(*alpha, a, b);
-                                }
+                                lerp_buf_const_simd(isa, buffer, as_, b);
                             }
                             (Values::Buffer(as_), Values::Buffer(bs)) => {
-                                for ((alpha, &a), &b) in buffer.iter_mut().zip(as_).zip(bs) {
-                                    *alpha = interpolate(*alpha, a, b);
-                                }
+                                lerp_buf_buf_simd(isa, buffer, as_, bs);
                             }
                         }
                         Ok(())
@@ -445,5 +615,107 @@ impl IntervalSelectSampler {
             }
         }
         Some(masks)
+    }
+}
+
+#[cfg(test)]
+mod simd_tests {
+    use super::*;
+    use horizon_simd::Isa;
+
+    #[test]
+    fn range_choice_and_lerp_match_scalar_across_all_isas_and_edge_values() {
+        let len = 37;
+        let alphas: Vec<f32> = (0..len)
+            .map(|i| match i % 9 {
+                0 => 0.0,
+                1 => -0.0,
+                2 => 1.0,
+                3 => f32::NAN,
+                4 => -1.0,
+                5 => 2.0,
+                6 => f32::INFINITY,
+                7 => 0.25,
+                _ => 0.75,
+            })
+            .collect();
+        let firsts: Vec<f32> = (0..len)
+            .map(|i| match i % 7 {
+                0 => f32::NAN,
+                1 => f32::INFINITY,
+                2 => -0.0,
+                _ => (i as f32 - 15.0) * 0.5,
+            })
+            .collect();
+        let seconds: Vec<f32> = (0..len)
+            .map(|i| match i % 8 {
+                0 => f32::NEG_INFINITY,
+                1 => f32::NAN,
+                2 => 0.0,
+                _ => (20.0 - i as f32) * 0.375,
+            })
+            .collect();
+
+        // RangeChoiceSampler::choose across all ISAs (including unequal slice lengths).
+        let mut expected_rc = firsts.clone();
+        for ((v, &inp), &out) in expected_rc.iter_mut().zip(&alphas).zip(&seconds[..31]) {
+            if !(0.0..1.0).contains(&inp) {
+                *v = out;
+            }
+        }
+        for isa in Isa::supported_list() {
+            let mut got = firsts.clone();
+            range_choice_simd(isa, 0.0, 1.0, &mut got, &alphas, &seconds[..31]);
+            for (i, (&g, &e)) in got.iter().zip(&expected_rc).enumerate() {
+                if e.is_nan() {
+                    assert!(g.is_nan(), "range_choice idx={i} isa={isa:?}");
+                } else {
+                    assert_eq!(g.to_bits(), e.to_bits(), "range_choice idx={i} isa={isa:?}");
+                }
+            }
+        }
+
+        // All 4 LerpSampler variants across all ISAs.
+        let expected_cc: Vec<f32> = alphas.iter().map(|&t| interpolate(t, -1.5, 2.25)).collect();
+        let expected_cb: Vec<f32> = alphas
+            .iter()
+            .zip(&seconds)
+            .map(|(&t, &b)| interpolate(t, -1.5, b))
+            .collect();
+        let expected_bc: Vec<f32> = alphas
+            .iter()
+            .zip(&firsts)
+            .map(|(&t, &a)| interpolate(t, a, 2.25))
+            .collect();
+        let expected_bb: Vec<f32> = alphas
+            .iter()
+            .zip(&firsts)
+            .zip(&seconds)
+            .map(|((&t, &a), &b)| interpolate(t, a, b))
+            .collect();
+        for isa in Isa::supported_list() {
+            let mut cc = alphas.clone();
+            lerp_const_const_simd(isa, &mut cc, -1.5, 2.25);
+            let mut cb = alphas.clone();
+            lerp_const_buf_simd(isa, &mut cb, -1.5, &seconds);
+            let mut bc = alphas.clone();
+            lerp_buf_const_simd(isa, &mut bc, &firsts, 2.25);
+            let mut bb = alphas.clone();
+            lerp_buf_buf_simd(isa, &mut bb, &firsts, &seconds);
+            for (label, got, exp) in [
+                ("cc", &cc, &expected_cc),
+                ("cb", &cb, &expected_cb),
+                ("bc", &bc, &expected_bc),
+                ("bb", &bb, &expected_bb),
+            ] {
+                for (i, (&g, &e)) in got.iter().zip(exp).enumerate() {
+                    if e.is_nan() {
+                        assert!(g.is_nan(), "lerp_{label} idx={i} isa={isa:?}");
+                    } else {
+                        assert_eq!(g.to_bits(), e.to_bits(), "lerp_{label} idx={i} isa={isa:?}");
+                    }
+                }
+            }
+        }
     }
 }

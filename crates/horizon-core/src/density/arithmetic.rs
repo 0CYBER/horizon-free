@@ -1,4 +1,167 @@
 use super::*;
+use horizon_simd::{F32, Isa};
+
+/// Density bulk combinators are L1/L2 streaming loops where the widest hardware ISA wins cleanly
+/// without needing startup micro-calibration (while still honoring `HORIZON_SIMD`).
+pub(super) fn density_bulk_isa() -> Isa {
+    Isa::detect()
+}
+
+horizon_simd::kernel! {
+    /// Vectorized `UnaryOp::apply_bulk` for pure-`f32` operations with finite constants.
+    /// Matches `unary_apply!(op, v, true)` bit-for-bit across all ISAs (including `-0.0` & NaN).
+    fn unary_bulk_simd<'a, S: Simd>(s: S, op: UnaryOp, buffer: &'a mut [f32]) {
+        let n = S::F32_LANES;
+        macro_rules! loop_unary {
+            (|$v:ident| $body:expr) => {{
+                let mut chunks = buffer.chunks_exact_mut(n);
+                for chunk in &mut chunks {
+                    let $v = F32::load(s, chunk);
+                    ($body).store(chunk);
+                }
+                for value in chunks.into_remainder() {
+                    *value = op.apply(*value, true);
+                }
+            }};
+        }
+        match op {
+            UnaryOp::Abs => loop_unary!(|v| v.abs()),
+            UnaryOp::Negate => loop_unary!(|v| -v),
+            UnaryOp::Square => loop_unary!(|v| v * v),
+            UnaryOp::Cube => loop_unary!(|v| (v * v) * v),
+            UnaryOp::Reciprocal => {
+                let one = F32::splat(s, 1.0);
+                loop_unary!(|v| one / v);
+            }
+            UnaryOp::Sign => {
+                let zero = F32::splat(s, 0.0);
+                let one = F32::splat(s, 1.0);
+                let neg_one = F32::splat(s, -1.0);
+                loop_unary!(|v| v.gt(zero).select(one, v.lt(zero).select(neg_one, v)));
+            }
+            UnaryOp::Squeeze => {
+                let neg_one = F32::splat(s, -1.0);
+                let one = F32::splat(s, 1.0);
+                let two = F32::splat(s, 2.0);
+                let twenty_four = F32::splat(s, 24.0);
+                let nan = F32::splat(s, f32::NAN);
+                loop_unary!(|v| {
+                    let hi = v.le(one).select(v, v.eq(v).select(one, nan));
+                    let c = v.lt(neg_one).select(neg_one, hi);
+                    c / two - ((c * c) * c) / twenty_four
+                });
+            }
+            UnaryOp::LeakyRelu(factor) => {
+                let zero = F32::splat(s, 0.0);
+                let vf = F32::splat(s, factor);
+                loop_unary!(|v| v.gt(zero).select(v, v * vf));
+            }
+            UnaryOp::Add(right) => {
+                let vr = F32::splat(s, right);
+                loop_unary!(|v| v + vr);
+            }
+            UnaryOp::SubtractFrom(left) => {
+                let vl = F32::splat(s, left);
+                loop_unary!(|v| vl - v);
+            }
+            UnaryOp::Multiply(right) => {
+                let vr = F32::splat(s, right);
+                loop_unary!(|v| v * vr);
+            }
+            UnaryOp::DivideInto(left) => {
+                let vl = F32::splat(s, left);
+                loop_unary!(|v| vl / v);
+            }
+            UnaryOp::Minimum(right) => {
+                let vr = F32::splat(s, right);
+                loop_unary!(|v| vr.lt(v).select(vr, v));
+            }
+            UnaryOp::Maximum(right) => {
+                let vr = F32::splat(s, right);
+                loop_unary!(|v| vr.gt(v).select(vr, v));
+            }
+            UnaryOp::ConstantRangeChoice {
+                min_inclusive,
+                max_exclusive,
+                inside,
+                outside,
+            } => {
+                let vmin = F32::splat(s, min_inclusive);
+                let vmax = F32::splat(s, max_exclusive);
+                let vin = F32::splat(s, inside);
+                let vout = F32::splat(s, outside);
+                loop_unary!(|v| (v.ge(vmin) & v.lt(vmax)).select(vin, vout));
+            }
+            UnaryOp::Clamp { min, max } => {
+                let vmin = F32::splat(s, min);
+                let vmax = F32::splat(s, max);
+                let nan = F32::splat(s, f32::NAN);
+                if max.to_bits() == (-0.0_f32).to_bits() {
+                    loop_unary!(|v| {
+                        let hi = v.lt(vmax).select(v, v.eq(v).select(vmax, nan));
+                        v.lt(vmin).select(vmin, hi)
+                    });
+                } else {
+                    loop_unary!(|v| {
+                        let hi = v.le(vmax).select(v, v.eq(v).select(vmax, nan));
+                        v.lt(vmin).select(vmin, hi)
+                    });
+                }
+            }
+            UnaryOp::Sqrt
+            | UnaryOp::Log
+            | UnaryOp::PowerBase(_)
+            | UnaryOp::PowerExponent(_) => {
+                for value in buffer {
+                    *value = op.apply(*value, true);
+                }
+            }
+        }
+    }
+}
+
+horizon_simd::kernel! {
+    /// Vectorized `BinaryOp::apply_bulk` matching exact IEEE-754 non-FMA and bulk min/max rules.
+    fn binary_bulk_simd<'a, S: Simd>(
+        s: S,
+        op: BinaryOp,
+        buffer: &'a mut [f32],
+        right: &'a [f32],
+    ) {
+        let n = S::F32_LANES;
+        let len = buffer.len().min(right.len());
+        let buffer = &mut buffer[..len];
+        let right = &right[..len];
+        macro_rules! loop_binary {
+            (|$l:ident, $r:ident| $body:expr, |$sl:ident, $sr:ident| $scalar:expr) => {{
+                let mut l_chunks = buffer.chunks_exact_mut(n);
+                let r_chunks = right.chunks_exact(n);
+                for (lc, rc) in (&mut l_chunks).zip(r_chunks) {
+                    let $l = F32::load(s, lc);
+                    let $r = F32::load(s, rc);
+                    ($body).store(lc);
+                }
+                for (left, &r) in l_chunks.into_remainder().iter_mut().zip(right.chunks_exact(n).remainder()) {
+                    let $sl = *left;
+                    let $sr = r;
+                    *left = $scalar;
+                }
+            }};
+        }
+        match op {
+            BinaryOp::Add => loop_binary!(|l, r| l + r, |l, r| l + r),
+            BinaryOp::Subtract => loop_binary!(|l, r| l - r, |l, r| l - r),
+            BinaryOp::Multiply => loop_binary!(|l, r| l * r, |l, r| l * r),
+            BinaryOp::Divide => loop_binary!(|l, r| l / r, |l, r| l / r),
+            BinaryOp::Minimum { .. } => {
+                loop_binary!(|l, r| r.lt(l).select(r, l), |l, r| if r < l { r } else { l })
+            }
+            BinaryOp::Maximum { .. } => {
+                loop_binary!(|l, r| r.gt(l).select(r, l), |l, r| if r > l { r } else { l })
+            }
+        }
+    }
+}
 
 pub(super) fn java_power(base: f64, exponent: f64) -> f64 {
     // Native libm can propagate a signaling NaN base even for exponent zero;
@@ -180,44 +343,18 @@ impl UnaryOp {
             }
             return;
         }
-        macro_rules! apply {
-            ($operation:expr) => {
-                for value in buffer {
-                    *value = unary_apply!($operation, *value, true);
-                }
-            };
-        }
         match self {
-            Self::Abs => apply!(Self::Abs),
-            Self::Negate => apply!(Self::Negate),
-            Self::Square => apply!(Self::Square),
-            Self::Cube => apply!(Self::Cube),
-            Self::Sqrt => apply!(Self::Sqrt),
-            Self::Log => apply!(Self::Log),
-            Self::PowerBase(base) => apply!(Self::PowerBase(base)),
-            Self::PowerExponent(exponent) => apply!(Self::PowerExponent(exponent)),
-            Self::Reciprocal => apply!(Self::Reciprocal),
-            Self::Sign => apply!(Self::Sign),
-            Self::Squeeze => apply!(Self::Squeeze),
-            Self::LeakyRelu(factor) => apply!(Self::LeakyRelu(factor)),
-            Self::Add(right) => apply!(Self::Add(right)),
-            Self::SubtractFrom(left) => apply!(Self::SubtractFrom(left)),
-            Self::Multiply(right) => apply!(Self::Multiply(right)),
-            Self::DivideInto(left) => apply!(Self::DivideInto(left)),
-            Self::Minimum(right) => apply!(Self::Minimum(right)),
-            Self::Maximum(right) => apply!(Self::Maximum(right)),
-            Self::ConstantRangeChoice {
-                min_inclusive,
-                max_exclusive,
-                inside,
-                outside,
-            } => apply!(Self::ConstantRangeChoice {
-                min_inclusive,
-                max_exclusive,
-                inside,
-                outside
-            }),
-            Self::Clamp { min, max } => apply!(Self::Clamp { min, max }),
+            Self::Sqrt | Self::Log | Self::PowerBase(_) | Self::PowerExponent(_) => {
+                for value in buffer {
+                    *value = self.apply(*value, true);
+                }
+            }
+            _ if buffer.len() < 8 => {
+                for value in buffer {
+                    *value = self.apply(*value, true);
+                }
+            }
+            _ => unary_bulk_simd(density_bulk_isa(), self, buffer),
         }
     }
 }
@@ -342,21 +479,13 @@ impl BinaryOp {
         }
     }
     fn apply_bulk(self, buffer: &mut [f32], right: &[f32]) {
-        macro_rules! apply {
-            ($operation:expr) => {
-                for (left, &right) in buffer.iter_mut().zip(right) {
-                    *left = ($operation)(*left, right);
-                }
-            };
+        if buffer.len().min(right.len()) < 8 {
+            for (left, &r) in buffer.iter_mut().zip(right) {
+                *left = self.apply(*left, r, true);
+            }
+            return;
         }
-        match self {
-            Self::Add => apply!(|left, right| left + right),
-            Self::Subtract => apply!(|left, right| left - right),
-            Self::Multiply => apply!(|left, right| left * right),
-            Self::Divide => apply!(|left, right| left / right),
-            Self::Minimum { .. } => apply!(|left, right| if right < left { right } else { left }),
-            Self::Maximum { .. } => apply!(|left, right| if right > left { right } else { left }),
-        }
+        binary_bulk_simd(density_bulk_isa(), self, buffer, right);
     }
 }
 #[derive(Clone, Debug)]
@@ -598,6 +727,127 @@ mod bulk_tests {
                         expected.to_bits(),
                         "{operation:?}, index {i}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unary_and_binary_simd_match_scalar_across_all_isas_and_edge_values() {
+        let edges: [f32; 19] = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            0.5,
+            -0.5,
+            2.0,
+            -2.0,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            f32::from_bits(0x8000_0001),
+            f32::MAX,
+            f32::MIN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            -f32::NAN,
+            f32::from_bits(0x7fe0_0001),
+        ];
+        let mut inputs = Vec::with_capacity(67);
+        for i in 0..67 {
+            inputs.push(edges[i % edges.len()]);
+        }
+        let ops = [
+            UnaryOp::Abs,
+            UnaryOp::Negate,
+            UnaryOp::Square,
+            UnaryOp::Cube,
+            UnaryOp::Reciprocal,
+            UnaryOp::Sign,
+            UnaryOp::Squeeze,
+            UnaryOp::LeakyRelu(0.25),
+            UnaryOp::LeakyRelu(-0.0),
+            UnaryOp::Add(0.5),
+            UnaryOp::SubtractFrom(1.0),
+            UnaryOp::Multiply(-2.0),
+            UnaryOp::DivideInto(3.0),
+            UnaryOp::Minimum(0.0),
+            UnaryOp::Minimum(-0.0),
+            UnaryOp::Maximum(0.0),
+            UnaryOp::Maximum(-0.0),
+            UnaryOp::Clamp {
+                min: -1.0,
+                max: 1.0,
+            },
+            UnaryOp::Clamp {
+                min: -0.0,
+                max: 0.0,
+            },
+            UnaryOp::Clamp {
+                min: -1.0,
+                max: -0.0,
+            },
+            UnaryOp::Clamp {
+                min: 2.0,
+                max: -2.0,
+            },
+            UnaryOp::ConstantRangeChoice {
+                min_inclusive: -0.5,
+                max_exclusive: 1.0,
+                inside: 4.0,
+                outside: -4.0,
+            },
+        ];
+        for op in ops {
+            let expected: Vec<f32> = inputs.iter().map(|&v| op.apply(v, true)).collect();
+            for isa in Isa::supported_list() {
+                let mut got = inputs.clone();
+                unary_bulk_simd(isa, op, &mut got);
+                for (i, (&g, &e)) in got.iter().zip(&expected).enumerate() {
+                    if e.is_nan() {
+                        assert!(g.is_nan(), "{op:?} idx={i} isa={isa:?} expected NaN");
+                        if matches!(op, UnaryOp::Clamp { .. } | UnaryOp::Squeeze) {
+                            assert_eq!(
+                                g.to_bits(),
+                                e.to_bits(),
+                                "{op:?} NaN bits idx={i} isa={isa:?}"
+                            );
+                        }
+                    } else {
+                        assert_eq!(g.to_bits(), e.to_bits(), "{op:?} idx={i} isa={isa:?}");
+                    }
+                }
+            }
+        }
+
+        let right: Vec<f32> = (0..53).map(|i| edges[(i * 5 + 3) % edges.len()]).collect();
+        for op in [
+            BinaryOp::Add,
+            BinaryOp::Subtract,
+            BinaryOp::Multiply,
+            BinaryOp::Divide,
+            BinaryOp::Minimum {
+                right_min: f32::NEG_INFINITY,
+            },
+            BinaryOp::Maximum {
+                right_max: f32::INFINITY,
+            },
+        ] {
+            let mut expected = inputs.clone();
+            for (l, &r) in expected.iter_mut().zip(&right) {
+                *l = op.apply(*l, r, true);
+            }
+            for isa in Isa::supported_list() {
+                let mut got = inputs.clone();
+                binary_bulk_simd(isa, op, &mut got, &right);
+                for (i, (&g, &e)) in got.iter().zip(&expected).enumerate() {
+                    if e.is_nan() {
+                        assert!(g.is_nan(), "{op:?} idx={i} isa={isa:?} expected NaN");
+                    } else {
+                        assert_eq!(g.to_bits(), e.to_bits(), "{op:?} idx={i} isa={isa:?}");
+                    }
                 }
             }
         }

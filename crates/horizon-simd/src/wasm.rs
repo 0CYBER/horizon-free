@@ -34,6 +34,7 @@ impl Simd for Wasm128Token {
     const HAS_FAST_LUT16: bool = false;
 
     type F32 = v128;
+    type Mask32 = v128;
     type Lut16F32 = [f32; 16];
 
     #[inline(always)]
@@ -63,6 +64,66 @@ impl Simd for Wasm128Token {
     #[inline(always)]
     fn mul_f32(self, a: v128, b: v128) -> v128 {
         f32x4_mul(a, b)
+    }
+    #[inline(always)]
+    fn div_f32(self, a: v128, b: v128) -> v128 {
+        f32x4_div(a, b)
+    }
+    #[inline(always)]
+    fn abs_f32(self, a: v128) -> v128 {
+        f32x4_abs(a)
+    }
+    #[inline(always)]
+    fn neg_f32(self, a: v128) -> v128 {
+        f32x4_neg(a)
+    }
+    #[inline(always)]
+    fn cmp_lt_f32(self, a: v128, b: v128) -> v128 {
+        f32x4_lt(a, b)
+    }
+    #[inline(always)]
+    fn cmp_le_f32(self, a: v128, b: v128) -> v128 {
+        f32x4_le(a, b)
+    }
+    #[inline(always)]
+    fn cmp_gt_f32(self, a: v128, b: v128) -> v128 {
+        f32x4_gt(a, b)
+    }
+    #[inline(always)]
+    fn cmp_ge_f32(self, a: v128, b: v128) -> v128 {
+        f32x4_ge(a, b)
+    }
+    #[inline(always)]
+    fn cmp_eq_f32(self, a: v128, b: v128) -> v128 {
+        f32x4_eq(a, b)
+    }
+    #[inline(always)]
+    fn mask_and(self, a: v128, b: v128) -> v128 {
+        v128_and(a, b)
+    }
+    #[inline(always)]
+    fn mask_or(self, a: v128, b: v128) -> v128 {
+        v128_or(a, b)
+    }
+    #[inline(always)]
+    fn mask_not(self, a: v128) -> v128 {
+        v128_not(a)
+    }
+    #[inline(always)]
+    fn mask_bitmask(self, m: v128) -> u32 {
+        u32x4_bitmask(m) as u32
+    }
+    #[inline(always)]
+    fn mask_any(self, m: v128) -> bool {
+        v128_any_true(m)
+    }
+    #[inline(always)]
+    fn mask_all(self, m: v128) -> bool {
+        u32x4_all_true(m)
+    }
+    #[inline(always)]
+    fn select_f32(self, mask: v128, when_true: v128, when_false: v128) -> v128 {
+        v128_bitselect(when_true, when_false, mask)
     }
     #[inline(always)]
     fn prepare_lut16_f32(self, table: &[f32; 16]) -> [f32; 16] {

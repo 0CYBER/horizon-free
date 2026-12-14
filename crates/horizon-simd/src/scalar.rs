@@ -12,6 +12,7 @@ impl Simd for ScalarToken {
     const HAS_FAST_LUT16: bool = false;
 
     type F32 = f32;
+    type Mask32 = bool;
     type Lut16F32 = [f32; 16];
 
     #[inline(always)]
@@ -37,6 +38,66 @@ impl Simd for ScalarToken {
     #[inline(always)]
     fn mul_f32(self, a: f32, b: f32) -> f32 {
         a * b
+    }
+    #[inline(always)]
+    fn div_f32(self, a: f32, b: f32) -> f32 {
+        a / b
+    }
+    #[inline(always)]
+    fn abs_f32(self, a: f32) -> f32 {
+        a.abs()
+    }
+    #[inline(always)]
+    fn neg_f32(self, a: f32) -> f32 {
+        -a
+    }
+    #[inline(always)]
+    fn cmp_lt_f32(self, a: f32, b: f32) -> bool {
+        a < b
+    }
+    #[inline(always)]
+    fn cmp_le_f32(self, a: f32, b: f32) -> bool {
+        a <= b
+    }
+    #[inline(always)]
+    fn cmp_gt_f32(self, a: f32, b: f32) -> bool {
+        a > b
+    }
+    #[inline(always)]
+    fn cmp_ge_f32(self, a: f32, b: f32) -> bool {
+        a >= b
+    }
+    #[inline(always)]
+    fn cmp_eq_f32(self, a: f32, b: f32) -> bool {
+        a == b
+    }
+    #[inline(always)]
+    fn mask_and(self, a: bool, b: bool) -> bool {
+        a & b
+    }
+    #[inline(always)]
+    fn mask_or(self, a: bool, b: bool) -> bool {
+        a | b
+    }
+    #[inline(always)]
+    fn mask_not(self, a: bool) -> bool {
+        !a
+    }
+    #[inline(always)]
+    fn mask_bitmask(self, m: bool) -> u32 {
+        u32::from(m)
+    }
+    #[inline(always)]
+    fn mask_any(self, m: bool) -> bool {
+        m
+    }
+    #[inline(always)]
+    fn mask_all(self, m: bool) -> bool {
+        m
+    }
+    #[inline(always)]
+    fn select_f32(self, mask: bool, when_true: f32, when_false: f32) -> f32 {
+        if mask { when_true } else { when_false }
     }
     #[inline(always)]
     fn prepare_lut16_f32(self, table: &[f32; 16]) -> [f32; 16] {
