@@ -603,6 +603,26 @@ pub trait LevelsBackend {
         face: BlockFace,
         support: SupportType,
     ) -> Option<bool>;
+    /// Side: both.
+    /// `FireBlock.getIgniteOdds` and `getBurnOdds` (NeoForge's
+    /// `IBlockExtension.getFireSpreadSpeed` and `getFlammability`) of `state` at `pos`,
+    /// asked from its side `face`: the `(ignite, burn)` pair the game uses for fire
+    /// spread, burning out and fire placement. Resolved through the same priority chain
+    /// as fire: the block's `fire_odds` parts on an authoritative server, then the
+    /// world's `neoforge:flammable` data map, then vanilla's table; a waterlogged state
+    /// is `(0, 0)`. On a client, predicts from the loaded level without asking
+    /// server-side parts.
+    /// Returns [`LevelReadError::Stale`] for a gone or reopened level, and
+    /// [`LevelReadError::Unavailable`] for an unknown state, an unloaded or
+    /// out-of-height position, a nested query, or a client before login.
+    #[access(WorldOnly)]
+    fn level_fire_odds(
+        &self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockState,
+        face: Direction,
+    ) -> Result<(i32, i32), LevelReadError>;
     /// Side: server.
     /// How strongly the block at `pos` powers the block on its `direction` side, power it
     /// conducts included (`SignalGetter.getSignal(pos, direction)`, as a block reads its

@@ -519,23 +519,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     /// from its side `face`: the level's answer, else the world's
     /// `neoforge:flammable` value, else `FireBlock.bootStrap`'s table.
     fn fire_odds(&self, state: BlockStateId, pos: BlockPos, face: Direction) -> (i32, i32) {
-        if self.b.is_waterlogged(state) {
-            return (0, 0);
-        }
-        let mut odds = None;
-        self.level.before_fire_odds(state, pos, face, &mut odds);
-        let b = self.b;
-        let odds = odds.or_else(|| {
-            b.read_block_maps(|maps| maps.flammable(&b.table.info(b.block(state)).name))
-        });
-        match odds {
-            // Burn rolls are at most 300; spread speed has no upper cap.
-            Some((ignite, burn)) => (ignite.max(0), burn.clamp(0, 300)),
-            None => {
-                let data = self.b.data(state);
-                (data.ignite_odds, data.burn_odds)
-            }
-        }
+        self.b.fire_odds_read_only(self.level, state, pos, face)
     }
     /// `CampfireBlock.isSmokeSource`: a hay bale, unless the level answers.
     pub(crate) fn is_smoke_source(&self, state: BlockStateId) -> bool {
@@ -661,5 +645,36 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
 impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub(crate) fn direction_prop(&self, direction: Direction) -> super::states::PropKey {
         self.signals().direction_prop(direction)
+    }
+}
+
+impl super::Behaviours {
+    /// `FireBlock.getIgniteOdds` and `getBurnOdds` of `state` at `pos`, asked
+    /// from its side `face`, without mutable level access or ticks: the level's
+    /// `before_fire_odds` answer, else the world's `neoforge:flammable` value,
+    /// else `FireBlock.bootStrap`'s table. Waterlogged states return `(0, 0)`.
+    pub fn fire_odds_read_only<L: LevelAccess + ?Sized>(
+        &self,
+        level: &L,
+        state: BlockStateId,
+        pos: BlockPos,
+        face: Direction,
+    ) -> (i32, i32) {
+        if self.is_waterlogged(state) {
+            return (0, 0);
+        }
+        let mut odds = None;
+        level.before_fire_odds(state, pos, face, &mut odds);
+        let odds = odds.or_else(|| {
+            self.read_block_maps(|maps| maps.flammable(&self.table.info(self.block(state)).name))
+        });
+        match odds {
+            // Burn rolls are at most 300; spread speed has no upper cap.
+            Some((ignite, burn)) => (ignite.max(0), burn.clamp(0, 300)),
+            None => {
+                let data = self.data(state);
+                (data.ignite_odds, data.burn_odds)
+            }
+        }
     }
 }

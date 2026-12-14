@@ -59,3 +59,117 @@ fn a_block_part_answers_fire_odds_for_one_face() {
         })
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn the_fire_odds_read_takes_the_parts_answer_then_vanillas_table() {
+    use crate::game::api_values::TryIntoApi;
+    use horizon_client::chunk::Chunk;
+    use horizon_world::level::BlockMaps;
+    use mod_api::{LevelReadError, LevelRef, WorldEpoch};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let mods: mod_api::Mods =
+        vec![mod_api::ModEntry::new("fire_odds", Box::new(FireOddsMod))].into();
+    crate::game::api_values::install_parts(&mods).unwrap();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = game.pack.assets.registry;
+            let glass = registry
+                .default_state("minecraft:glass")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+            let planks = registry
+                .default_state("minecraft:oak_planks")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+            let wool = registry
+                .default_state("minecraft:white_wool")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+            let wet_slab = game
+                .block_state_id("minecraft:oak_slab[waterlogged=true]")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+
+            let level = game.level("minecraft:overworld").unwrap();
+            let pos = [1, 65, 0];
+
+            // Block part answers for its west face; other faces fall through to vanilla's table.
+            assert_eq!(
+                level.fire_odds(game, pos, glass, Direction::West),
+                Ok((5, 0))
+            );
+            assert_eq!(
+                level.fire_odds(game, pos, glass, Direction::East),
+                Ok((0, 0))
+            );
+
+            // Vanilla flammability table.
+            assert_eq!(
+                level.fire_odds(game, pos, planks, Direction::Up),
+                Ok((5, 20))
+            );
+            assert_eq!(
+                level.fire_odds(game, pos, wool, Direction::North),
+                Ok((30, 60))
+            );
+
+            // Waterlogged states never burn.
+            assert_eq!(
+                level.fire_odds(game, pos, wet_slab, Direction::Up),
+                Ok((0, 0))
+            );
+
+            // Data map sits between the block part and vanilla's table.
+            let flammable = json!({"ignite_odds": 7, "burn_odds": 40});
+            let b = game.res.behaviours();
+            let rank = |name: &str| {
+                b.table
+                    .block_by_name(name)
+                    .map_or(u32::MAX, |id| u32::from(id.0))
+            };
+            b.set_block_maps(Some(Arc::new(BlockMaps::from_values(
+                [("minecraft:glass", &flammable)],
+                std::iter::empty::<(&str, &serde_json::Value)>(),
+                std::iter::empty::<(&str, &serde_json::Value)>(),
+                rank,
+            ))));
+            assert_eq!(
+                level.fire_odds(game, pos, glass, Direction::West),
+                Ok((5, 0)),
+                "block part takes priority over neoforge:flammable data map"
+            );
+            assert_eq!(
+                level.fire_odds(game, pos, glass, Direction::East),
+                Ok((7, 40)),
+                "neoforge:flammable data map takes priority over vanilla table"
+            );
+            b.set_block_maps(None);
+
+            // Unloaded and out-of-height positions return Unavailable; stale level returns Stale.
+            assert_eq!(
+                level.fire_odds(game, [100, 65, 0], planks, Direction::Up),
+                Err(LevelReadError::Unavailable)
+            );
+            assert_eq!(
+                level.fire_odds(game, [1, 4000, 0], planks, Direction::Up),
+                Err(LevelReadError::Unavailable)
+            );
+            let stale = LevelRef::new(WorldEpoch::new(u64::MAX), level.dimension());
+            assert_eq!(
+                stale.fire_odds(game, pos, planks, Direction::Up),
+                Err(LevelReadError::Stale)
+            );
+        })
+    });
+}

@@ -1,0 +1,2 @@
+ids = ["handle:LevelRef::fire_odds"]
+why = "Adds LevelRef::fire_odds (LevelsBackend::level_fire_odds): reads the (ignite, burn) odds the game uses for a block state at a position and face through the same priority chain as fire spread (block parts, neoforge:flammable data map, then vanilla table)."
