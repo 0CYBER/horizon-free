@@ -1649,13 +1649,21 @@ fn merge(kind: Merge, layers: &[Vec<u8>]) -> Option<Vec<u8>> {
             }),
         ),
         // SpriteSourceList: the bottom file whole, each layer's sources
-        // appended to its own, from the bottom up. A layer whose sources
-        // are not a list is skipped, as vanilla logs and skips the file.
+        // appended to its own, from the bottom up. A layer the codec refuses
+        // (sources not a list, a malformed source or one of a type nobody
+        // registered) is skipped, as vanilla logs and skips that pack's file;
+        // the other packs' sources stay. When every pack's file is refused
+        // (an atlas only mods define, such as 1.21's mob_effects), the list is
+        // empty rather than the top file as it was, which would fail whole.
         Merge::Atlas => {
-            let mut layers = parsed
-                .into_iter()
-                .filter(|l| l.get("sources").is_none_or(Value::is_array));
-            let mut doc = layers.next()?;
+            let mut layers = parsed.into_iter().filter(|l| {
+                let error = crate::atlas_sources::decode_file(l).err();
+                if let Some(error) = &error {
+                    log::error!("a pack's atlas file skipped: {error}");
+                }
+                error.is_none()
+            });
+            let mut doc = layers.next().unwrap_or_default();
             let added = layers
                 .filter_map(|l| l.get("sources").and_then(Value::as_array).cloned())
                 .flatten()
@@ -2455,6 +2463,28 @@ mod tests {
         );
         let _ = fs::remove_dir_all(base);
     }
+    /// An atlas no vanilla file defines (1.21's mob_effects) whose only pack
+    /// file has a source of an unknown type (a type only a mod's code registers)
+    /// is an empty list, as SpriteSourceList.load skips that file: not the
+    /// file as it was, which would lose the whole atlas.
+    #[test]
+    fn an_atlas_whose_every_file_is_refused_has_no_sources() {
+        let atlas = merge(
+            Merge::Atlas,
+            &[
+                br#"{"sources":[{"type":"directory","source":"mob_effect","prefix":""},
+                {"type":"example:dynamic_effect"}]}"#
+                    .to_vec(),
+            ],
+        )
+        .unwrap();
+        let atlas = String::from_utf8(atlas).unwrap();
+        assert_eq!(
+            crate::atlas_sources::decode(&atlas).unwrap().len(),
+            0,
+            "{atlas}"
+        );
+    }
     #[test]
     fn stacked_resources_merge_like_vanilla() {
         let json = |v: &str| v.as_bytes().to_vec();
@@ -2528,14 +2558,34 @@ mod tests {
         let atlas = merge(
             Merge::Atlas,
             &[
-                json(r#"{"sources":[1],"unseen":true}"#),
-                json(r#"{"sources":[2]}"#),
+                json(r#"{"sources":[{"type":"single","resource":"a:x"}],"unseen":true}"#),
+                json(r#"{"sources":[{"type":"single","resource":"b:y"}]}"#),
             ],
         );
         assert_eq!(
             parse(atlas.unwrap()),
-            serde_json::json!({"sources":[1,2],"unseen":true})
+            serde_json::json!({"sources":[
+                {"type":"single","resource":"a:x"},
+                {"type":"single","resource":"b:y"}
+            ],"unseen":true})
         );
+        // One pack's file with a source of an unknown type (a type only a
+        // mod's code registers, in blocks.json) loses only that file, as
+        // SpriteSourceList.load skips the file it can't parse.
+        let atlas = merge(
+            Merge::Atlas,
+            &[
+                json(r#"{"sources":[{"type":"directory","source":"block","prefix":"block/"}]}"#),
+                json(
+                    r#"{"sources":[{"type":"single","resource":"m:a"},{"type":"example:unknown_source"}]}"#,
+                ),
+                json(r#"{"sources":[{"type":"single","resource":"n:b"}]}"#),
+            ],
+        );
+        let atlas = String::from_utf8(atlas.unwrap()).unwrap();
+        let sources = crate::atlas_sources::decode(&atlas).unwrap();
+        assert_eq!(sources.len(), 2, "{atlas}");
+        assert!(!atlas.contains("m:a") && atlas.contains("n:b"), "{atlas}");
         // BlockStateModelLoader: every definition kept, bottom first, for the
         // catalog to bind one by one; one that does not parse is skipped.
         let gate = merge(

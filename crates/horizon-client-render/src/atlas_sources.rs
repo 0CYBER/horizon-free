@@ -129,6 +129,13 @@ impl std::error::Error for DefinitionError {}
 /// the first one, and its type when no source has it.
 pub fn decode(text: &str) -> Result<Vec<SpriteSource>, DefinitionError> {
     let json: Value = serde_json::from_str(text).map_err(DefinitionError::Json)?;
+    decode_file(json.as_object().ok_or(DefinitionError::NoSources)?)
+}
+/// [`decode`] on one parsed file: what `SpriteSourceList.load` does to each
+/// pack's file before it appends the file's sources to the atlas.
+pub fn decode_file(
+    json: &serde_json::Map<String, Value>,
+) -> Result<Vec<SpriteSource>, DefinitionError> {
     let sources = json
         .get("sources")
         .and_then(Value::as_array)
